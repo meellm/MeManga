@@ -517,6 +517,139 @@ class TestCheckForUpdatesDryRun:
 
 
 # -------------------------------------------------------------------------
+# check --to: chapters outside the interval never touch selection state
+# -------------------------------------------------------------------------
+
+
+def _age_pending(state, title, number, days):
+    state._data["manga"][title]["pending_backup"][number]["first_seen"] = (
+        datetime.now() - timedelta(days=days)
+    ).isoformat()
+
+
+class TestCheckForUpdatesUpperBound:
+    def test_backup_beyond_bound_does_not_start_clock(self, state, monkeypatch):
+        from memanga.downloader import check_for_updates
+
+        state.set_last_chapter("Tomodachi", "10")
+        _patch_scrapers(monkeypatch, {
+            "primary.test": _scraper_returning(range(1, 11)),
+            "backup.test": _scraper_returning(range(1, 15)),
+        })
+
+        assert check_for_updates(MULTI_SOURCE_MANGA, state, to_chapter=12) == []
+        assert state.get_pending_backup("Tomodachi", "11") is not None
+        assert state.get_pending_backup("Tomodachi", "12") is not None
+        assert state.get_pending_backup("Tomodachi", "13") is None
+        assert state.get_pending_backup("Tomodachi", "14") is None
+
+    @pytest.mark.parametrize("bounds", [
+        dict(to_chapter=12),
+        dict(from_chapter=11, to_chapter=12),
+    ])
+    def test_due_backup_only_inside_bound(self, state, monkeypatch, bounds):
+        from memanga.downloader import check_for_updates
+
+        state.set_last_chapter("Tomodachi", "10")
+        for number in ("11", "13"):
+            state.set_pending_backup("Tomodachi", number, "backup.test", f"u/{number}")
+            _age_pending(state, "Tomodachi", number, 5)
+        state.save()
+        _patch_scrapers(monkeypatch, {
+            "primary.test": _scraper_returning(range(1, 11)),
+            "backup.test": _scraper_returning(range(1, 15)),
+        })
+        before = _state_snapshot(state)
+
+        preview = check_for_updates(MULTI_SOURCE_MANGA, state, dry_run=True, **bounds)
+        assert _state_snapshot(state) == before
+        real = check_for_updates(MULTI_SOURCE_MANGA, state, **bounds)
+
+        assert _numbers(preview) == _numbers(real) == ["11"]
+        assert real[0].is_backup
+        pending = state._data["manga"]["Tomodachi"]["pending_backup"]
+        # 13 is outside the interval: its clock is left exactly as it was.
+        assert pending["13"] == before["manga"]["Tomodachi"]["pending_backup"]["13"]
+        assert "12" in pending and "14" not in pending
+
+    def test_primary_beyond_bound_does_not_clear_pending(self, state, monkeypatch):
+        from memanga.downloader import check_for_updates
+
+        state.set_last_chapter("Tomodachi", "10")
+        state.set_pending_backup("Tomodachi", "12", "backup.test", "u/12")
+        _patch_scrapers(monkeypatch, {
+            "primary.test": _scraper_returning(range(1, 13)),
+            "backup.test": _scraper_returning(range(1, 13)),
+        })
+
+        new = check_for_updates(MULTI_SOURCE_MANGA, state, to_chapter=11)
+        assert _numbers(new) == ["11"]
+        assert not new[0].is_backup
+        assert state.get_pending_backup("Tomodachi", "12") is not None
+
+        # An unbounded check still lets the primary catch up as before.
+        check_for_updates(MULTI_SOURCE_MANGA, state)
+        assert state.get_pending_backup("Tomodachi", "12") is None
+
+    def test_to_alone_keeps_guard_on_whole_batch(self, state, monkeypatch):
+        """A bound never lets a suspicious batch past the guard or clears
+        its record: the guard scores the batch an unbounded check would."""
+        from memanga.downloader import check_for_updates
+
+        state.set_last_chapter("Tomodachi", "52.3")
+        state.set_catalogue_baseline("Tomodachi", 52.3)
+        _patch_scrapers(monkeypatch, {
+            "primary.test": _scraper_returning([52.3] + MANGAFIRE_BOGUS_BATCH),
+        })
+        assert check_for_updates(SINGLE_SOURCE_MANGA, state) == []
+        held = state.get_suspicious_batch("Tomodachi")
+        assert held is not None
+
+        # Chapter 53 alone fits the history, but is part of the held batch.
+        assert check_for_updates(SINGLE_SOURCE_MANGA, state, to_chapter=53) == []
+        record = state.get_suspicious_batch("Tomodachi")
+        assert record is not None
+        assert record["count"] == len(MANGAFIRE_BOGUS_BATCH)
+        assert state.get_catalogue_baseline("Tomodachi") == pytest.approx(52.3)
+
+    def test_forced_preview_counts_only_chapters_in_bound(self, state, monkeypatch):
+        from memanga.downloader import check_for_updates
+
+        state.set_last_chapter("Tomodachi", "52.3")
+        state.set_catalogue_baseline("Tomodachi", 52.3)
+        _patch_scrapers(monkeypatch, {
+            "primary.test": _scraper_returning([52.3] + MANGAFIRE_BOGUS_BATCH),
+        })
+        before = _state_snapshot(state)
+
+        report = {}
+        new = check_for_updates(
+            SINGLE_SOURCE_MANGA, state, to_chapter=60, force_suspicious=True,
+            dry_run=True, report=report,
+        )
+
+        assert _numbers(new) == ["53", "55", "56", "57", "58", "59", "60"]
+        assert report["forced"] == 7
+        assert _state_snapshot(state) == before
+
+    def test_explicit_interval_skips_guard_like_from(self, state, monkeypatch):
+        from memanga.downloader import check_for_updates
+
+        state.set_last_chapter("Tomodachi", "52.3")
+        state.set_catalogue_baseline("Tomodachi", 52.3)
+        _patch_scrapers(monkeypatch, {
+            "primary.test": _scraper_returning([52.3] + MANGAFIRE_BOGUS_BATCH),
+        })
+
+        new = check_for_updates(
+            SINGLE_SOURCE_MANGA, state, from_chapter=100, to_chapter=125,
+        )
+
+        assert _numbers(new) == ["103", "104", "124", "125"]
+        assert state.get_suspicious_batch("Tomodachi") is None
+
+
+# -------------------------------------------------------------------------
 # #102: existing catalogue backlog must not read as a suspicious jump
 # -------------------------------------------------------------------------
 

@@ -3,6 +3,7 @@ sanitization, format conversion, fallback delay logic."""
 
 from __future__ import annotations
 
+import copy
 import types
 import sys
 import time
@@ -463,6 +464,94 @@ class TestCheckForUpdates:
         new = check_for_updates(manga, state, from_chapter=1)
         assert len(new) == 60
         assert state.get_suspicious_batch("Mock") is None
+
+
+class TestCheckForUpdatesUpperBound:
+    """`check --from X --to Y`: an inclusive chapter-number interval."""
+
+    MANGA = {"title": "Mock", "url": "https://mock.test/m",
+             "source": "mock.test"}
+
+    @pytest.mark.parametrize("catalogue, kwargs, expected", [
+        # Both ends included.
+        (["1", "2", "3", "4", "5"], dict(from_chapter=2, to_chapter=4),
+         ["2", "3", "4"]),
+        # Equal ends select every chapter with that number.
+        (["2", "3", "3 Part 1", "4"], dict(from_chapter=3, to_chapter=3),
+         ["3", "3 Part 1"]),
+        # Decimal bounds compare exactly, with no tolerance on either end.
+        (["10", "10.5", "11", "11.5", "12"],
+         dict(from_chapter=10.5, to_chapter=11.5), ["10.5", "11", "11.5"]),
+        (["10", "10.5", "11"], dict(from_chapter=10.0005, to_chapter=11),
+         ["10.5", "11"]),
+        # Gaps are fine: bounds are chapter numbers, not list positions.
+        (["1", "5", "9", "20"], dict(from_chapter=2, to_chapter=10),
+         ["5", "9"]),
+        # --all --to Y: from the first chapter up to Y.
+        (["0", "1", "2", "3"], dict(from_chapter=0, to_chapter=2),
+         ["0", "1", "2"]),
+        # An interval with no chapters selects nothing.
+        (["1", "2", "5"], dict(from_chapter=3, to_chapter=4), []),
+    ])
+    def test_interval_is_inclusive(self, state, patch_get_scraper,
+                                   catalogue, kwargs, expected):
+        from memanga.downloader import check_for_updates
+        TestCheckForUpdates._set_mock_chapters(patch_get_scraper, catalogue)
+        new = check_for_updates(self.MANGA, state, **kwargs)
+        assert [c.number for c in new] == expected
+
+    def test_to_alone_caps_progress_based_check(self, state, patch_get_scraper):
+        from memanga.downloader import check_for_updates
+        TestCheckForUpdates._set_mock_chapters(
+            patch_get_scraper, [str(i) for i in range(1, 8)])
+        state.set_last_chapter("Mock", "2")
+        new = check_for_updates(self.MANGA, state, to_chapter=4)
+        assert [c.number for c in new] == ["3", "4"]
+        # Below progress there is nothing new to cap.
+        assert check_for_updates(self.MANGA, state, to_chapter=2) == []
+
+    def test_downloaded_chapters_stay_skipped(self, state, patch_get_scraper):
+        from memanga.downloader import check_for_updates
+        state.add_downloaded_chapter("Mock", "3")
+        new = check_for_updates(self.MANGA, state, from_chapter=2, to_chapter=4)
+        assert [c.number for c in new] == ["2", "4"]
+
+    def test_catalogue_is_not_bounded(self, state, patch_get_scraper):
+        from memanga.downloader import check_for_updates
+        new, all_ = check_for_updates(
+            self.MANGA, state, from_chapter=2, to_chapter=3, return_all=True)
+        assert [c.number for c in new] == ["2", "3"]
+        assert [c.number for c in all_] == ["1", "2", "3", "4", "5"]
+
+    def test_absent_to_keeps_from_behavior(self, state, patch_get_scraper):
+        from memanga.downloader import check_for_updates
+        new = check_for_updates(self.MANGA, state, from_chapter=3)
+        assert [c.number for c in new] == ["3", "4", "5"]
+
+    @pytest.mark.parametrize("kwargs", [
+        dict(from_chapter=5, to_chapter=4),
+        dict(to_chapter=-1),
+        dict(to_chapter=float("nan")),
+        dict(to_chapter=float("inf")),
+        dict(from_chapter=1, to_chapter=float("-inf")),
+        dict(from_chapter=-1, to_chapter=2),
+        dict(from_chapter=float("nan"), to_chapter=2),
+        dict(from_chapter=float("inf"), to_chapter=2),
+        dict(from_chapter=float("-inf"), to_chapter=2),
+    ])
+    def test_invalid_range_raises_before_fetching(self, state, monkeypatch,
+                                                  kwargs):
+        import memanga.downloader as dl
+        from memanga.downloader import check_for_updates
+
+        def _no_fetch(domain):
+            raise AssertionError("fetched despite an invalid range")
+
+        monkeypatch.setattr(dl.updates, "get_scraper", _no_fetch)
+        before = copy.deepcopy(state._data)
+        with pytest.raises(ValueError):
+            check_for_updates(self.MANGA, state, **kwargs)
+        assert state._data == before
 
 
 # ─────────────────────────────────────────────────────────────────────────

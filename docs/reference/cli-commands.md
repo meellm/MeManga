@@ -278,8 +278,9 @@ Modes:
   check              ask per chapter on a terminal; without a terminal,
                      or with --quiet, download nothing and exit 1
 
---dry-run wins over --download. --all and --from choose where to start;
-they don't download by themselves.
+--dry-run wins over --download. --all and --from choose where to start,
+--to where to stop (inclusive; alone it caps the new chapters); they
+don't download by themselves. Example: check TITLE --from 10 --to 20
 
 Exit codes: 0 no new chapters, chapters listed or all downloaded, or a
 suspicious batch withheld (warning on stderr); 1 every checked manga
@@ -296,6 +297,7 @@ manga failed; 130 interrupted; 143 terminated (SIGTERM).
 
 - `-t, --title TITLE`: Same as TARGET
 - `-f, --from FROM_CHAPTER`: Start from chapter N (for fresh downloads)
+- `--to TO_CHAPTER`: Stop at chapter N (inclusive); with --from or --all, download that range
 - `--all`: Start from the first chapter (backfill; skips the suspicious-batch check)
 - `--download, -a, --auto, -y, --yes`: Download new chapters without prompting (--auto and --yes are aliases)
 - `-q, --quiet`: Never prompt; without --download, new chapters are skipped and the run exits 1 (to hide warnings, use `memanga -q check`)

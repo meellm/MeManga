@@ -1,6 +1,7 @@
 """Update checking: find new chapters across primary and backup sources."""
 
 import logging
+import math
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -45,6 +46,7 @@ def check_for_updates(
     return_all: bool = False,
     force_suspicious: bool = False,
     *,
+    to_chapter: Optional[float] = None,
     dry_run: bool = False,
     report: Optional[Dict[str, Any]] = None,
 ):
@@ -82,6 +84,15 @@ def check_for_updates(
             the original CLI signature.
         force_suspicious: Accept a batch even if it looks suspicious
             (``memanga check --force-suspicious``).
+        to_chapter: Inclusive upper chapter number (``memanga check --to``).
+            Only chapters numbered from ``from_chapter`` (when given) up to
+            and including ``to_chapter`` are returned, and only they can
+            start or clear a pending-backup clock. Without ``from_chapter``
+            the start stays the last downloaded chapter. The suspicious-batch
+            guard and catalogue baseline still see the whole catalogue, as
+            in an unbounded check. ``ValueError`` (before anything is
+            fetched) when it is not finite, negative or below
+            ``from_chapter``.
         dry_run: Preview only (``memanga check --dry-run``). Selects the
             same chapters a real check would, but writes nothing to
             ``state``: no pending-backup clock is started or cleared, no
@@ -100,6 +111,16 @@ def check_for_updates(
         ``return_all=True``.
     """
     title = manga["title"]
+    if to_chapter is not None and (
+        not math.isfinite(to_chapter)
+        or to_chapter < 0
+        or (from_chapter is not None and (
+            not math.isfinite(from_chapter)
+            or from_chapter < 0
+            or to_chapter < from_chapter
+        ))
+    ):
+        raise ValueError(f"invalid chapter range: from {from_chapter} to {to_chapter}")
     sources = _get_sources_from_manga(manga)
     if report is None:
         report = {}
@@ -122,6 +143,15 @@ def check_for_updates(
         has_last_chapter = bool(last_chapter)
         last_num = Chapter(number=str(last_chapter)).numeric if has_last_chapter else 0.0
     
+    def in_range(ch: Chapter) -> bool:
+        """Inside the requested ``[from_chapter, to_chapter]`` interval."""
+        if to_chapter is None:
+            return True
+        return (
+            (from_chapter is None or ch.numeric >= from_chapter)
+            and ch.numeric <= to_chapter
+        )
+
     # Results to return
     chapters_to_download: List[ChapterWithSource] = []
 
@@ -300,7 +330,7 @@ def check_for_updates(
                     catalogue_trusted = False
             else:
                 if suspicion is not None and suspicion.suspicious:
-                    report["forced"] = len(scored)
+                    report["forced"] = sum(1 for ch in scored.values() if in_range(ch))
                 # Batch is normal, forced, or backup-confirmed. Drop any
                 # stale suspicious record so warnings don't linger.
                 if not dry_run:
@@ -312,6 +342,19 @@ def check_for_updates(
         # baseline so a big existing backlog is never re-scored as a jump.
         if not dry_run and catalogue_trusted and (primary_high > baseline or bootstrapped_manual_baseline):
             state.set_catalogue_baseline(title, primary_high)
+
+    # Bounded selection (``--to``): applied after the guard so it scores the
+    # same batch an unbounded check would, but before any pending-backup
+    # clock is touched, so chapters outside the interval change nothing.
+    # The lower end is exact here, not ``last_num``'s approximation.
+    if to_chapter is not None:
+        primary_chapters = {
+            num: ch for num, ch in primary_chapters.items() if in_range(ch)
+        }
+        backup_chapters = {
+            num: entry for num, entry in backup_chapters.items()
+            if in_range(entry[0])
+        }
 
     # Process primary chapters first (always download these)
     for ch_num, ch in primary_chapters.items():
