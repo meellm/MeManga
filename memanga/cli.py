@@ -7,6 +7,7 @@ A friendly CLI for tracking and downloading manga chapters.
 import argparse
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -438,6 +439,25 @@ def _partial_threshold_arg(value):
     if not (0.0 <= num <= 100.0):
         raise argparse.ArgumentTypeError(
             f"threshold must be between 0 and 100, got {num:g}"
+        )
+    return num
+
+
+def _chapter_bound_arg(value):
+    """argparse type for check --from/--to: a chapter number, 0 or more.
+
+    float() alone also accepts "nan" and "inf", which would silently
+    select nothing or everything.
+    """
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError(
+            f"invalid chapter number {value!r}: expected a number"
+        )
+    if not math.isfinite(num) or num < 0:
+        raise argparse.ArgumentTypeError(
+            f"chapter number must be 0 or more, got {value!r}"
         )
     return num
 
@@ -1750,6 +1770,8 @@ def cmd_check(args):
     from_chapter = getattr(args, 'from_chapter', None)
     if getattr(args, 'all', False):
         from_chapter = 0
+    # Inclusive upper bound; without --from/--all it caps a normal check.
+    to_chapter = getattr(args, 'to_chapter', None)
     dry_run = getattr(args, 'dry_run', False)
     # `--auto`/`--yes` are aliases of `--download`; programmatic callers
     # (the TUI) may still pass the old attribute names.
@@ -1765,6 +1787,10 @@ def cmd_check(args):
 
     if dry_run:
         console.print(_panel("[bold]🔍 Dry Run — Check Only (nothing is downloaded or recorded)[/bold]", border_style="yellow"))
+    elif to_chapter is not None and from_chapter is not None:
+        console.print(_panel(f"[bold]📥 Downloading Chapters {from_chapter:g} to {to_chapter:g}[/bold]", border_style="green"))
+    elif to_chapter is not None:
+        console.print(_panel(f"[bold]🔍 Checking for New Chapters up to {to_chapter:g}[/bold]", border_style="blue"))
     elif from_chapter is not None and from_chapter == 0:
         console.print(_panel("[bold]📥 Downloading All Chapters[/bold]", border_style="green"))
     elif from_chapter is not None:
@@ -1828,6 +1854,8 @@ def cmd_check(args):
                 from_chapter=from_chapter,
                 force_suspicious=force_suspicious,
             )
+            if to_chapter is not None:
+                check_kwargs.update(to_chapter=to_chapter)
             report = {}
             if dry_run:
                 check_kwargs.update(dry_run=True, report=report)
@@ -4768,8 +4796,9 @@ Examples:
             "                     aliases; scheduled runs use 'check --auto --quiet')\n"
             "  check              ask per chapter on a terminal; without a terminal,\n"
             "                     or with --quiet, download nothing and exit 1\n\n"
-            "--dry-run wins over --download. --all and --from choose where to start;\n"
-            "they don't download by themselves.\n\n"
+            "--dry-run wins over --download. --all and --from choose where to start,\n"
+            "--to where to stop (inclusive; alone it caps the new chapters); they\n"
+            "don't download by themselves. Example: check TITLE --from 10 --to 20\n\n"
             "Exit codes: 0 no new chapters, chapters listed or all downloaded, or a\n"
             "suspicious batch withheld (warning on stderr); 1 every checked manga\n"
             "failed, the target was not found, chapters needed confirmation, or\n"
@@ -4782,7 +4811,9 @@ Examples:
     p_check.add_argument("target", nargs="?", metavar="TARGET",
                          help="Check one manga only (title, or #N from 'memanga list')")
     p_check.add_argument("-t", "--title", help="Same as TARGET")
-    p_check.add_argument("-f", "--from", dest="from_chapter", type=float, help="Start from chapter N (for fresh downloads)")
+    p_check.add_argument("-f", "--from", dest="from_chapter", type=_chapter_bound_arg, help="Start from chapter N (for fresh downloads)")
+    p_check.add_argument("--to", dest="to_chapter", type=_chapter_bound_arg,
+                         help="Stop at chapter N (inclusive); with --from or --all, download that range")
     p_check.add_argument("--all", action="store_true", help="Start from the first chapter (backfill; skips the suspicious-batch check)")
     p_check.add_argument("--download", "-a", "--auto", "-y", "--yes", dest="download", action="store_true",
                          help="Download new chapters without prompting (--auto and --yes are aliases)")
@@ -5113,6 +5144,11 @@ def _main():
         if args.target and args.title and args.target != args.title:
             p_check.error("give the target once: TARGET or -t/--title")
         args.title = args.title or args.target
+        if (args.from_chapter is not None and args.to_chapter is not None
+                and args.to_chapter < args.from_chapter):
+            p_check.error(
+                f"--to {args.to_chapter:g} is below --from {args.from_chapter:g}; "
+                "the range must run from low to high")
 
     if args.command == "failed":
         action = getattr(args, "failed_action", None)

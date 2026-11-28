@@ -7088,6 +7088,93 @@ class TestCheckModes:
         assert "give the target once" in capsys.readouterr().err
         assert calls["download"] == []
 
+    @pytest.mark.parametrize("flags, expected", [
+        (["--from", "10", "--to", "20"], dict(from_chapter=10.0, to_chapter=20.0)),
+        (["--from=10.5", "--to=10.5"], dict(from_chapter=10.5, to_chapter=10.5)),
+        (["-f", "0", "--to", "3"], dict(from_chapter=0.0, to_chapter=3.0)),
+        (["--all", "--to", "3"], dict(from_chapter=0, to_chapter=3.0)),
+        (["--to", "7"], dict(from_chapter=None, to_chapter=7.0)),
+    ])
+    def test_to_bound_is_passed_to_check(self, run_cli, seeded, calls,
+                                         monkeypatch, flags, expected):
+        self._stdin(monkeypatch, False)
+        assert run_cli("check", "Alpha", *flags, "--download") == 0
+        assert len(calls["check_kwargs"]) == 1
+        kwargs = calls["check_kwargs"][0]
+        assert {k: kwargs.get(k) for k in expected} == expected
+
+    def test_without_to_the_check_call_is_unchanged(self, run_cli, seeded,
+                                                     calls, monkeypatch):
+        self._stdin(monkeypatch, False)
+        assert run_cli("check", "Alpha", "--from", "3", "--download") == 0
+        assert calls["check_kwargs"] == [
+            dict(from_chapter=3.0, force_suspicious=False)]
+
+    @pytest.mark.parametrize("flags, message", [
+        (["--from", "20", "--to", "10"], "--to 10 is below --from 20"),
+        (["--all", "--from", "5", "--to", "4"], "--to 4 is below --from 5"),
+        (["--to", "-1"], "chapter number must be 0 or more"),
+        (["--to", "nan"], "chapter number must be 0 or more"),
+        (["--to", "inf"], "chapter number must be 0 or more"),
+        (["--from=-inf", "--to", "3"], "chapter number must be 0 or more"),
+        (["--from", "nan"], "chapter number must be 0 or more"),
+        (["--to", "ten"], "invalid chapter number"),
+        (["--to"], "expected one argument"),
+    ])
+    def test_invalid_range_is_a_usage_error(self, run_cli, seeded, calls,
+                                            cli_state, isolated_home,
+                                            monkeypatch, capsys, flags,
+                                            message):
+        cli_state.add_downloaded_chapter("Alpha", "4")
+        cli_state.save()
+        state_path = isolated_home / ".config" / "memanga" / "state.json"
+        on_disk = state_path.read_bytes()
+        self._stdin(monkeypatch, False)
+        capsys.readouterr()
+
+        assert run_cli("check", "Alpha", *flags, "--download") == 2
+
+        assert message in " ".join(capsys.readouterr().err.split())
+        assert calls["check_kwargs"] == calls["download"] == []
+        assert state_path.read_bytes() == on_disk
+
+    def test_bounded_dry_run_lists_only_the_interval(
+            self, run_cli, config, cli_state, isolated_home, patch_get_scraper,
+            monkeypatch, capsys):
+        from memanga import cli
+        config.set("manga", [{
+            "title": "Mock", "source": "mock.test",
+            "url": "https://mock.test/m", "status": "reading",
+        }])
+        config.save()
+        downloads = []
+        monkeypatch.setattr(cli, "download_chapter",
+                            lambda *a, **k: downloads.append(a))
+        cli_state.add_downloaded_chapter("Other", "1")
+        cli_state.save()
+        state_path = isolated_home / ".config" / "memanga" / "state.json"
+        on_disk = state_path.read_bytes()
+        self._stdin(monkeypatch, False)
+        capsys.readouterr()
+
+        assert run_cli("check", "Mock", "--from", "2", "--to", "4",
+                       "--dry-run", "--download", "--format", "cbz") == 0
+
+        out = capsys.readouterr().out
+        assert out.count("[DRY RUN]") == 3
+        for n in ("2", "3", "4"):
+            assert f"[DRY RUN] Chapter {n}:" in out
+        for n in ("1", "5"):
+            assert f"[DRY RUN] Chapter {n}:" not in out
+        assert downloads == []
+        assert state_path.read_bytes() == on_disk
+
+    def test_help_lists_to(self, run_cli, capsys):
+        assert run_cli("check", "--help") == 0
+        out = " ".join(capsys.readouterr().out.split())
+        assert "--to TO_CHAPTER" in out
+        assert "Stop at chapter N (inclusive)" in out
+
     def test_default_on_terminal_still_prompts(self, run_cli, seeded, calls,
                                                monkeypatch):
         self._stdin(monkeypatch, True)
