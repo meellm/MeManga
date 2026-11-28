@@ -19,9 +19,9 @@ ROOT = Path(__file__).resolve().parents[2]
 PAGE = ROOT / "docs" / "reference" / "state.md"
 
 # Top-level keys that State writes only when first needed.
-LATER_TOP_LEVEL = {"search_history"}
+LATER_TOP_LEVEL = {"search_history", "trackers"}
 # Per-series keys that are written outside the import checks.
-OTHER_SERIES_FIELDS = {"catalogue_baseline", "suspicious_batch"}
+OTHER_SERIES_FIELDS = {"catalogue_baseline", "suspicious_batch", "tracker_sync"}
 
 
 @pytest.fixture(scope="module")

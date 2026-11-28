@@ -12,6 +12,7 @@ store per domain::
     state.searches       SearchHistoryStore  recent searches
     state.activity       ActivityStore       check/download history, stats
     state.source_health  SourceHealthStore   source probe results
+    state.trackers       TrackerStore        tracker accounts, remote snapshots
 
 New code should call the stores; the flat ``State`` methods remain as
 compatibility wrappers for existing callers.
@@ -27,6 +28,7 @@ from .notifications import NotificationStore
 from .reading import ReadingStore
 from .searches import SearchHistoryStore
 from .source_health import SourceHealthStore
+from .trackers import TrackerStore
 
 __all__ = [
     "ActivityStore",
@@ -40,4 +42,5 @@ __all__ = [
     "SourceHealthStore",
     "StateBackend",
     "StateDomain",
+    "TrackerStore",
 ]

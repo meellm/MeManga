@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Dict, Iterator, List, Optional, Tuple
 
 from .config import CONFIG_KEYS, Config
+from .trackers.model import DEFAULT_MAL_REDIRECT_URI
 
 REFERENCE_PATH = "docs/reference/config-keys.md"
 EXAMPLE_PATH = "examples/config.example.yaml"
@@ -90,6 +91,10 @@ SECTIONS: Dict[str, Section] = {
     "partial_chapters": Section(
         "Partial chapters",
         "What happens when some pages of a chapter cannot be downloaded."),
+    "trackers": Section(
+        "Trackers",
+        "Connections to AniList and MyAnimeList. Sign-in tokens are never "
+        "stored in this file."),
     "sources": Section(
         "Sources",
         "Which sources are turned off. The desktop app writes these keys."),
@@ -345,6 +350,25 @@ KEYS: Dict[str, KeyDoc] = {
         desktop="Settings → Advanced",
         commands=("memanga config", "memanga config --partial-threshold PCT")),
 
+    # ── Trackers ───────────────────────────────────────────────────────
+    "trackers.auto_sync": KeyDoc(
+        "Send your progress to the connected trackers by itself when you "
+        "finish a chapter of a linked series. Finished chapters are sent to "
+        "each tracker the series is linked to and may appear in your public "
+        "activity there."),
+    "trackers.anilist.client_id": KeyDoc(
+        "The client ID of your own AniList API client. Only the ID: MeManga "
+        "never needs the client secret. Empty uses the client ID built into "
+        "MeManga, when it has one."),
+    "trackers.mal.client_id": KeyDoc(
+        "The client ID of your own MyAnimeList API client. Empty uses the "
+        "client ID built into MeManga, when it has one."),
+    "trackers.mal.redirect_uri": KeyDoc(
+        "The redirect address registered for that MyAnimeList client, when "
+        f"it is not `{DEFAULT_MAL_REDIRECT_URI}`. MeManga listens "
+        "on it, on this computer only, while you sign in. Empty means that "
+        "address."),
+
     # ── Sources ────────────────────────────────────────────────────────
     "sources.disabled": KeyDoc(
         "Sources that are turned off, by domain. Search and the cover "
@@ -559,7 +583,18 @@ def _kind_text(key: str, default) -> str:
         if spec.get("items") == "host_port":
             return "list of `host:port` entries"
         return "list"
+    if spec.get("format"):
+        return _FORMAT_KINDS[spec["format"]]
     return "text, not empty" if spec.get("required") else "text"
+
+
+# How a text key with a fixed form (CONFIG_KEYS "format") is described.
+_FORMAT_KINDS = {
+    "anilist_client_id": "digits, or empty",
+    "mal_client_id": "letters, digits, `.`, `_`, `~` and `-`, or empty",
+    "loopback_url": ("an `http://` address on `localhost`, `127.0.0.1` or "
+                     "`[::1]` with a port and a path, or empty"),
+}
 
 
 def _value_text(key: str, value) -> str:

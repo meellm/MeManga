@@ -9,6 +9,7 @@
 - **[Reader](#reader):** [`reader.remove_after_read`](#reader-remove-after-read)
 - **[MangaDex](#mangadex):** [`mangadex.data_saver`](#mangadex-data-saver) · [`mangadex.removed_group_ids`](#mangadex-removed-group-ids)
 - **[Partial chapters](#partial-chapters):** [`partial_chapters.enabled`](#partial-chapters-enabled) · [`partial_chapters.threshold_percent`](#partial-chapters-threshold-percent)
+- **[Trackers](#trackers):** [`trackers.auto_sync`](#trackers-auto-sync) · [`trackers.anilist.client_id`](#trackers-anilist-client-id) · [`trackers.mal.client_id`](#trackers-mal-client-id) · [`trackers.mal.redirect_uri`](#trackers-mal-redirect-uri)
 - **[Sources](#sources):** [`sources.disabled`](#sources-disabled) · [`sources.first_run_seeded`](#sources-first-run-seeded) · [`sources.recurated_asura`](#sources-recurated-asura)
 - **[Library and file layout](#library-and-file-layout):** [`schema_version`](#schema-version) · [`manga`](#manga)
 
@@ -352,6 +353,50 @@ The largest share of pages, in percent, that may fail for a chapter to be kept.
 - **Type:** number from 0 to 100
 - **Default:** `5`
 - **Change it:** in the desktop app, Settings → Advanced; `memanga config` (asks questions); `memanga config --partial-threshold PCT`; `memanga config set partial_chapters.threshold_percent VALUE`.
+
+## Trackers
+
+Connections to AniList and MyAnimeList. Sign-in tokens are never stored in this file.
+
+### trackers.auto_sync
+
+<Badge type="info" text="Not in v0.5.0" />
+
+Send your progress to the connected trackers by itself when you finish a chapter of a linked series. Finished chapters are sent to each tracker the series is linked to and may appear in your public activity there.
+
+- **Type:** `true` or `false`
+- **Default:** `true`
+- **Change it:** `memanga config set trackers.auto_sync VALUE`.
+
+### trackers.anilist.client_id
+
+<Badge type="info" text="Not in v0.5.0" />
+
+The client ID of your own AniList API client. Only the ID: MeManga never needs the client secret. Empty uses the client ID built into MeManga, when it has one.
+
+- **Type:** digits, or empty
+- **Default:** empty
+- **Change it:** `memanga config set trackers.anilist.client_id VALUE`.
+
+### trackers.mal.client_id
+
+<Badge type="info" text="Not in v0.5.0" />
+
+The client ID of your own MyAnimeList API client. Empty uses the client ID built into MeManga, when it has one.
+
+- **Type:** letters, digits, `.`, `_`, `~` and `-`, or empty
+- **Default:** empty
+- **Change it:** `memanga config set trackers.mal.client_id VALUE`.
+
+### trackers.mal.redirect_uri
+
+<Badge type="info" text="Not in v0.5.0" />
+
+The redirect address registered for that MyAnimeList client, when it is not `http://localhost:38917/oauth/callback`. MeManga listens on it, on this computer only, while you sign in. Empty means that address.
+
+- **Type:** an `http://` address on `localhost`, `127.0.0.1` or `[::1]` with a port and a path, or empty
+- **Default:** empty
+- **Change it:** `memanga config set trackers.mal.redirect_uri VALUE`.
 
 ## Sources
 

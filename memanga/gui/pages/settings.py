@@ -11,7 +11,6 @@ import json
 import logging
 import subprocess
 import threading
-from datetime import datetime
 from PySide6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QScrollArea, QWidget, QFileDialog,
@@ -26,7 +25,8 @@ from ... import doctor
 from ..components.error_details import detail_tooltip, notify_error, summarize_error
 from ..components.toast import Toast
 from .._subprocess import no_window_kwargs
-from ...backup import EXPORT_VERSION, BackupVersionError, validate_backup
+from ...backup import (BackupVersionError, export_payload, validate_backup,
+                       validate_tracker_fields)
 from ...emailer import kindle_format_error
 from ...cron import (ScheduleStatus, install_schedule, parse_schedule_time,
                      remove_schedule, schedule_status,
@@ -913,12 +913,8 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, AdvancedTabMixin,
         if not path:
             return
         try:
-            data = {
-                "version": EXPORT_VERSION,
-                "exported_at": datetime.now().isoformat(),
-                "manga": self.app.config.get("manga", []),
-                "state": self.app.app_state.get("manga", {}),
-            }
+            data = export_payload(self.app.config.get("manga", []),
+                                  self.app.app_state.get("manga", {}))
             with open(path, "w") as f:
                 json.dump(data, f, indent=2, default=str)
             Toast(self, f"Exported {len(data['manga'])} manga", kind="success")
@@ -941,10 +937,18 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, AdvancedTabMixin,
             if not isinstance(manga_list, list):
                 Toast(self, "Invalid file", kind="error")
                 return
+            # Tracker links are checked and remote snapshots dropped
+            # before anything is written.
+            try:
+                imported_state = validate_tracker_fields(
+                    manga_list, data.get("state", {}))
+            except BackupVersionError as exc:
+                Toast(self, str(exc), kind="error")
+                return
             if replace:
                 self.app.config.set("manga", manga_list)
                 self.app.config.save()
-                self.app.app_state.set("manga", data.get("state", {}))
+                self.app.app_state.set("manga", imported_state)
                 Toast(self, f"Replaced with {len(manga_list)} manga", kind="success")
             else:
                 existing = self.app.config.get("manga", [])
@@ -968,7 +972,7 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, AdvancedTabMixin,
                 self.app.config.set("manga", existing)
                 self.app.config.save()
                 self.app.app_state.merge_missing_manga_state(
-                    data.get("state", {}),
+                    imported_state,
                     merge_existing_downloaded=True,
                     title_aliases=state_title_aliases,
                 )

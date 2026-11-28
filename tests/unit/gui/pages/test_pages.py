@@ -2141,6 +2141,72 @@ class TestSettingsPage:
         app_window._pages["settings"]._import(replace=True)
         assert app_window.config.get("manga", []) == []
 
+    @pytest.mark.parametrize("replace", [False, True])
+    def test_import_rejects_malformed_tracker_links(self, app_window, qapp,
+                                                    monkeypatch, tmp_path,
+                                                    replace):
+        import json
+        from PySide6.QtWidgets import QFileDialog
+        bad = tmp_path / "links.json"
+        bad.write_text(json.dumps({"version": 1, "manga": [
+            {"title": "Linked", "sources": [], "status": "plan",
+             "trackers": {"anilist": {"id": 101, "account_id": 5}}}],
+            "state": {"Linked": {"read_elsewhere_upto": 3}}}))
+        monkeypatch.setattr(QFileDialog, "getOpenFileName",
+                            staticmethod(lambda *a, **k: (str(bad), "")))
+        app_window.config.set("manga", [])
+        app_window.app_state.set("manga", {})
+        app_window._pages["settings"]._import(replace=replace)
+        assert app_window.config.get("manga", []) == []
+        assert app_window.app_state.get("manga", {}) == {}
+
+    @pytest.mark.parametrize("replace", [False, True])
+    def test_import_keeps_links_and_drops_remote_snapshots(
+            self, app_window, qapp, monkeypatch, tmp_path, replace):
+        import json
+        from PySide6.QtWidgets import QFileDialog
+        backup = tmp_path / "linked.json"
+        backup.write_text(json.dumps({"version": 1, "manga": [
+            {"title": "Linked", "sources": [], "status": "plan",
+             "trackers": {"anilist": {"id": 101}}}],
+            "state": {"Linked": {
+                "read_elsewhere_upto": 3,
+                "tracker_sync": {"anilist": {"media_id": 101,
+                                             "remote_status": "CURRENT",
+                                             "connection_id": "planted"}}}}}))
+        monkeypatch.setattr(QFileDialog, "getOpenFileName",
+                            staticmethod(lambda *a, **k: (str(backup), "")))
+        app_window.config.set("manga", [])
+        app_window.app_state.set("manga", {})
+        app_window._pages["settings"]._import(replace=replace)
+        entry = app_window.config.get("manga", [])[0]
+        assert entry["trackers"] == {"anilist": {"id": 101}}
+        linked = app_window.app_state.get("manga", {})["Linked"]
+        assert linked["read_elsewhere_upto"] == 3
+        assert "tracker_sync" not in linked
+
+    def test_export_omits_remote_snapshots(self, app_window, qapp,
+                                           monkeypatch, tmp_path):
+        import json
+        from PySide6.QtWidgets import QFileDialog
+        from memanga.trackers.model import RemoteEntry, snapshot_record
+        out = tmp_path / "export.json"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName",
+                            staticmethod(lambda *a, **k: (str(out), "")))
+        app_window.config.set("manga", [
+            {"title": "Linked", "sources": [], "status": "plan",
+             "trackers": {"anilist": {"id": 101}}}])
+        state = app_window.app_state
+        state.trackers.connect_account("anilist", 424242, "reader-name")
+        state.trackers.set_snapshot("Linked", "anilist", snapshot_record(
+            RemoteEntry(provider="anilist", media_id=101, status="DROPPED"),
+            "2026-11-29T10:00:00"))
+        app_window._pages["settings"]._export()
+        data = json.loads(out.read_text())
+        assert data["manga"][0]["trackers"] == {"anilist": {"id": 101}}
+        assert "tracker_sync" not in data["state"]["Linked"]
+        assert "reader-name" not in out.read_text()
+
     # ── About (issue #343) ──
 
     @pytest.fixture

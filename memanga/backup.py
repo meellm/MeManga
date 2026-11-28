@@ -10,12 +10,22 @@ blindly::
 Importers call :func:`validate_backup` before touching the payload and
 show :class:`BackupVersionError` messages to the user as-is, so keep
 them short and self-explanatory.
+
+Exporters build the payload with :func:`export_payload`. Tracker data
+splits in two: a series' tracker links (public media ids, in its
+``manga`` entry) and ``read_elsewhere_upto`` (reading progress) are the
+user's and travel with a backup; the snapshots of the remote lists
+(``tracker_sync``) are not exported, and an import drops them, so a file
+can't plant remote state. Tracker accounts are never in the ``manga``
+part of state, so they are never exported.
 """
 
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from .chapters import chapter_order_key
+from .trackers.mapping import MAX_PROGRESS, valid_progress
+from .trackers.model import LINKS_KEY, binding_problem, bindings_value, parse_bindings
 
 EXPORT_VERSION = 1
 
@@ -119,7 +129,85 @@ def validate_backup_contents(data: dict) -> Tuple[List[dict], Dict[str, dict]]:
                     f"Invalid backup: state for {title!r}: {key} must be {expected}"
                 )
 
-    return manga, manga_state
+    return manga, strip_remote_state(manga_state)
+
+
+# Per-series state that describes a remote account's list, not the
+# user's reading: never exported, and dropped from every import.
+REMOTE_STATE_FIELDS = frozenset({"tracker_sync"})
+
+
+def without_remote_state(entry: Any) -> Any:
+    """One series' state without :data:`REMOTE_STATE_FIELDS` (a new dict
+    when something was dropped; anything else as it is)."""
+    if isinstance(entry, dict) and REMOTE_STATE_FIELDS & set(entry):
+        return {k: v for k, v in entry.items() if k not in REMOTE_STATE_FIELDS}
+    return entry
+
+
+def strip_remote_state(manga_state: Dict[str, Any]) -> Dict[str, Any]:
+    """The ``state`` part of a backup without remote snapshots."""
+    return {title: without_remote_state(entry)
+            for title, entry in manga_state.items()}
+
+
+def validate_tracker_fields(manga: Any, manga_state: Any) -> Dict[str, Any]:
+    """Check only the tracker data of a version-validated payload.
+
+    For importers that do not run :func:`validate_backup_contents` (the
+    desktop app): a malformed tracker link or ``read_elsewhere_upto`` is
+    refused with :class:`BackupVersionError` before anything is written,
+    and the returned state has no remote snapshots.
+    """
+    for index, entry in enumerate(manga if isinstance(manga, list) else [], 1):
+        if isinstance(entry, dict) and LINKS_KEY in entry:
+            expected, ok = _MANGA_FIELD_CHECKS[LINKS_KEY]
+            if not ok(entry[LINKS_KEY]):
+                raise BackupVersionError(
+                    f"Invalid backup: manga entry {index} "
+                    f"({entry.get('title')!r}): {LINKS_KEY} must be {expected}"
+                )
+    if not isinstance(manga_state, dict):
+        return {}
+    expected, ok = _STATE_FIELD_CHECKS["read_elsewhere_upto"]
+    for title, entry in manga_state.items():
+        value = entry.get("read_elsewhere_upto") if isinstance(entry, dict) else None
+        if value is not None and not ok(value):
+            raise BackupVersionError(
+                f"Invalid backup: state for {title!r}: read_elsewhere_upto "
+                f"must be {expected}"
+            )
+    return strip_remote_state(manga_state)
+
+
+def export_manga_entry(entry: Any) -> Any:
+    """A series config entry as it is exported: a copy whose tracker
+    links hold only valid public ids, so the file passes this version's
+    import checks. A link that is not valid is left out."""
+    if not isinstance(entry, dict) or LINKS_KEY not in entry:
+        return entry
+    exported = dict(entry)
+    ids = parse_bindings(entry[LINKS_KEY])
+    if ids:
+        exported[LINKS_KEY] = bindings_value(ids)
+    else:
+        del exported[LINKS_KEY]
+    return exported
+
+
+def export_payload(manga: List[Any], manga_state: Dict[str, Any],
+                   exported_at: Optional[str] = None) -> Dict[str, Any]:
+    """The export file's contents for a library and its per-series state.
+
+    The inputs are not changed. Remote snapshots are left out; tracker
+    links keep only their public ids.
+    """
+    return {
+        "version": EXPORT_VERSION,
+        "exported_at": exported_at or datetime.now().isoformat(),
+        "manga": [export_manga_entry(entry) for entry in manga],
+        "state": strip_remote_state(manga_state if isinstance(manga_state, dict) else {}),
+    }
 
 
 def _is_chapter_label(value: Any) -> bool:
@@ -156,6 +244,9 @@ _MANGA_FIELD_CHECKS: Dict[str, Tuple[str, Callable[[Any], bool]]] = {
     "source": ("text", lambda v: isinstance(v, str)),
     "sources": ("a list of URLs or source objects", _is_source_list),
     "fallback_delay_days": ("a whole number", _is_count),
+    # Tracker links: {"anilist": {"id": 1}, "mal": {"id": 2}}, nothing else.
+    LINKS_KEY: ('tracker ids such as {"anilist": {"id": 1}}',
+                lambda v: binding_problem(v) is None),
 }
 
 
@@ -176,6 +267,8 @@ _STATE_FIELD_CHECKS: Dict[str, Tuple[str, Callable[[Any], bool]]] = {
     "saved_chapter_groups": ("an object", lambda v: isinstance(v, dict)),
     "reading_progress": ("an object", lambda v: isinstance(v, dict)),
     "reader_positions": ("an object", lambda v: isinstance(v, dict)),
+    "read_elsewhere_upto": (f"a whole number from 0 to {MAX_PROGRESS}",
+                            lambda v: valid_progress(v) is not None),
     "new_chapters_available": ("a whole number", _is_count),
     "last_chapter": ("a chapter number", _is_chapter_label),
     "last_updated": ("a date string", lambda v: isinstance(v, str)),
@@ -379,6 +472,8 @@ def merge_manga_state(local: Dict[str, Any], imported: Dict[str, Any]) -> Dict[s
         local = {}
     if not isinstance(imported, dict):
         imported = {}
+    # Remote snapshots are never taken from a file; local ones stay.
+    imported = without_remote_state(imported)
 
     merged = {**imported, **local}
 
@@ -405,6 +500,12 @@ def merge_manga_state(local: Dict[str, Any], imported: Dict[str, Any]) -> Dict[s
         local.get("new_chapters_available", 0),
         imported.get("new_chapters_available", 0),
     ) or 0
+
+    upto = [v for v in (valid_progress(local.get("read_elsewhere_upto")),
+                        valid_progress(imported.get("read_elsewhere_upto")))
+            if v is not None]
+    if upto:
+        merged["read_elsewhere_upto"] = max(upto)
 
     if "last_chapter" in imported or "last_chapter" in local:
         merged["last_chapter"] = _max_chapter(
@@ -455,5 +556,5 @@ def merge_backup_state(
         elif title in merged:
             merged[title] = merge_manga_state(merged[title], imported_entry)
         else:
-            merged[title] = imported_entry
+            merged[title] = without_remote_state(imported_entry)
     return merged

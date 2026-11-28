@@ -2980,6 +2980,73 @@ class TestImportExportStreams:
         assert run_cli("import", "-", *mode) == 0
         assert cli.state.get_reader_position("Imported", "3") == position
 
+    # ── tracker links, imported progress and remote snapshots ──
+
+    @pytest.mark.parametrize("links", [
+        {"kitsu": {"id": 1}}, {"anilist": {"id": "101"}},
+        {"anilist": {"id": 101, "account_id": 5}}, "anilist:101",
+    ])
+    @pytest.mark.parametrize("mode", [(), ("--dry-run",), ("--replace", "--yes")])
+    def test_malformed_tracker_links_rejected_before_any_write(
+            self, run_cli, seeded, monkeypatch, capsys, links, mode):
+        before = seeded()
+        payload = dict(self.BACKUP)
+        payload["manga"] = [dict(self.BACKUP["manga"][0], trackers=links)]
+        self._stdin(monkeypatch, json.dumps(payload))
+        capsys.readouterr()
+        assert run_cli("import", "-", *mode) == 1
+        err = capsys.readouterr().err
+        assert "Cannot import" in err
+        assert "trackers must be" in err
+        assert seeded() == before
+
+    @pytest.mark.parametrize("mode", [(), ("--replace", "--yes")])
+    def test_import_keeps_links_and_progress_and_drops_snapshots(
+            self, run_cli, seeded, config, monkeypatch, mode):
+        from memanga import cli
+        payload = dict(self.BACKUP)
+        payload["manga"] = [dict(self.BACKUP["manga"][0],
+                                 trackers={"anilist": {"id": 101}})]
+        payload["state"] = {"Imported": {
+            "read_elsewhere_upto": 12,
+            "tracker_sync": {"anilist": {"media_id": 101, "remote_status": "CURRENT",
+                                         "remote_progress": 12,
+                                         "connection_id": "planted"}}}}
+        self._stdin(monkeypatch, json.dumps(payload))
+        assert run_cli("import", "-", *mode) == 0
+        entry = next(m for m in config.get("manga") if m["title"] == "Imported")
+        assert entry["trackers"] == {"anilist": {"id": 101}}
+        imported = cli.state.get("manga", {})["Imported"]
+        assert imported["read_elsewhere_upto"] == 12
+        assert "tracker_sync" not in imported
+
+    def test_export_omits_snapshots_and_accounts(
+            self, run_cli, seeded, config, config_dir, monkeypatch, capsys):
+        from memanga.state import State
+        from memanga.trackers.model import RemoteEntry, snapshot_record
+        config.set("manga", [dict(self.LOCAL[0], trackers={"anilist": {"id": 101}})])
+        config.save()
+        local = State(config_dir=config_dir)
+        local.trackers.connect_account("anilist", 424242, "reader-name")
+        local.trackers.set_snapshot("Local", "anilist", snapshot_record(
+            RemoteEntry(provider="anilist", media_id=101, status="DROPPED",
+                        progress=10), "2026-11-29T10:00:00"))
+        local.library.raise_read_elsewhere_upto("Local", 10)
+        local.save()
+        capsys.readouterr()
+
+        assert run_cli("export", "-") == 0
+
+        text = capsys.readouterr().out
+        data = json.loads(text)
+        assert data["manga"][0]["trackers"] == {"anilist": {"id": 101}}
+        assert data["state"]["Local"]["read_elsewhere_upto"] == 10
+        assert data["state"]["Local"]["downloaded"] == ["5"]
+        assert "tracker_sync" not in text
+        assert "connection_id" not in text
+        assert "424242" not in text.replace(data["exported_at"], "")
+        assert "reader-name" not in text
+
     def test_state_that_cannot_merge_with_local_state_writes_nothing(
             self, run_cli, seeded, config_dir, monkeypatch, capsys):
         """Belt and braces: a valid backup that still can't merge with the

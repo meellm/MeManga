@@ -109,7 +109,8 @@ WRAPPERS = {
 CORE_METHODS = {"get", "set", "save", "flush", "clear_all"}
 
 STORE_ATTRS = ("library", "catalogue", "backups", "failures", "reading",
-               "notifications", "searches", "activity", "source_health")
+               "notifications", "searches", "activity", "source_health",
+               "trackers")
 
 
 def _store_class(attr):
@@ -124,6 +125,7 @@ def _store_class(attr):
         "searches": state_stores.SearchHistoryStore,
         "activity": state_stores.ActivityStore,
         "source_health": state_stores.SourceHealthStore,
+        "trackers": state_stores.TrackerStore,
     }[attr]
 
 

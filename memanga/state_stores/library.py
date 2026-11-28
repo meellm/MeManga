@@ -5,8 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional
 
-from ..backup import merge_backup_state
+from ..backup import merge_backup_state, without_remote_state
 from ..chapters import chapter_sort_key, chapter_value
+from ..trackers.mapping import MAX_PROGRESS, read_elsewhere_marks, valid_progress
 from ._base import StateDomain, snapshot
 
 
@@ -138,6 +139,63 @@ class LibraryStore(StateDomain):
         """Whether a chapter was previously marked as read-elsewhere."""
         return str(chapter) in self.get_external(manga_title)
 
+    # ── Progress read elsewhere, from a tracker ────────────────────────
+    # ``read_elsewhere_upto`` is the user's reading progress as a tracker
+    # reported it ("chapters up to N were read elsewhere"). It is reading
+    # data, exported like ``external_chapters``, and becomes
+    # ``external_chapters`` once the chapter list is known.
+
+    def get_read_elsewhere_upto(self, manga_title: str) -> Optional[int]:
+        """The progress read elsewhere, or None when none was recorded."""
+        return valid_progress(
+            self._backend._entry_value(manga_title, "read_elsewhere_upto"))
+
+    def raise_read_elsewhere_upto(self, manga_title: str, upto: int) -> bool:
+        """Record that chapters up to ``upto`` were read elsewhere.
+
+        Only ever raises the recorded value. Returns whether it changed.
+        Marks the state dirty.
+        """
+        value = valid_progress(upto)
+        if value is None:
+            raise ValueError(
+                f"progress must be a whole number from 0 to {MAX_PROGRESS}")
+        with self._backend._locked() as data:
+            current = valid_progress(
+                data.get("manga", {}).get(manga_title, {}).get("read_elsewhere_upto"))
+            if value == 0 or (current is not None and value <= current):
+                return False
+            self._backend._ensure_manga_entry(manga_title)
+            data["manga"][manga_title]["read_elsewhere_upto"] = value
+            self._backend._mark_dirty()
+            return True
+
+    def resolve_read_elsewhere(self, manga_title: str,
+                               chapters: Optional[List[Any]] = None) -> List[str]:
+        """Mark the chapters covered by ``read_elsewhere_upto`` as read
+        elsewhere, and return the newly marked ones.
+
+        ``chapters`` are the chapter labels to consider; by default the
+        cached ``available_chapters``. Chapters already read or marked
+        are left alone; nothing is marked downloaded. Idempotent.
+        """
+        with self._backend._locked() as data:
+            entry = data.get("manga", {}).get(manga_title)
+            if not isinstance(entry, dict):
+                return []
+            if chapters is None:
+                chapters = [c.get("number") for c in entry.get("available_chapters") or []
+                            if isinstance(c, dict) and c.get("number") not in (None, "")]
+            marks = read_elsewhere_marks(entry.get("read_elsewhere_upto"), chapters,
+                                         entry.get("read_chapters") or [],
+                                         entry.get("external_chapters") or [])
+            if marks:
+                external = entry.setdefault("external_chapters", [])
+                external.extend(marks)
+                external.sort(key=chapter_sort_key)
+                self._backend._mark_dirty()
+            return marks
+
     # ── Whole-entry operations ─────────────────────────────────────────
 
     def reset_progress(self, manga_title: str, from_chapter: float = 0) -> None:
@@ -251,5 +309,5 @@ class LibraryStore(StateDomain):
             else:
                 for title, state_data in imported_state.items():
                     if not manga.get(title):
-                        manga[title] = snapshot(state_data)
+                        manga[title] = snapshot(without_remote_state(state_data))
             self._backend.save()

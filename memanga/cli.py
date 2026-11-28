@@ -30,8 +30,8 @@ from rich.text import Text
 from rich import box
 
 from .backup import (
-    EXPORT_VERSION,
     BackupVersionError,
+    export_payload,
     merge_backup_state,
     validate_backup,
     validate_backup_contents,
@@ -3341,12 +3341,7 @@ def cmd_export(args):
     manga_list = config.get("manga", [])
     manga_state = state.get("manga", {})
 
-    export_data = {
-        "version": EXPORT_VERSION,
-        "exported_at": datetime.now().isoformat(),
-        "manga": manga_list,
-        "state": manga_state,
-    }
+    export_data = export_payload(manga_list, manga_state)
 
     output_file = args.file or DEFAULT_EXPORT_FILE
 

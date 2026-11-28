@@ -156,6 +156,7 @@ on both sides:
 | `undelivered_chapters`, `resolved_deliveries` | A Kindle delivery that was sent or dismissed on either side stays done. A failed delivery stays queued only when it provably failed after that; when the order cannot be told, it is dropped rather than risk sending the chapter twice. |
 | `reading_progress` | The side with the later `last_read`. |
 | `new_chapters_available` | The higher number. |
+| `read_elsewhere_upto` | The higher number. |
 | `last_chapter` | The higher chapter. |
 | `last_updated` | The later time. |
 | `created` | The one here; the file's only when there is none here. |
@@ -228,6 +229,7 @@ conversion. For `state.json` it is currently `1`.
 | `notifications` | list | The desktop app's notifications; see [Notifications](#notifications). The newest 100 are kept. |
 | `source_health` | object | The result of the last tests of each source, by domain; see [Source state](#source-state). |
 | `search_history` | list of text | Recent searches in the desktop app, newest first. Missing until the first search. The newest 8 are kept. |
+| `trackers` | object | The connected tracker accounts, by tracker (`anilist`, `mal`): `account` (`id` and `name`), `connection_id`, `connected_at` and the connection's status. Never exported. Missing until a tracker is connected. |
 
 ### Each series
 
@@ -259,6 +261,13 @@ history, so adding it again later continues where it was. `memanga remove
 | `reading_progress` | object | `last_chapter`, the chapter last opened in the reader, and `last_read`, when. The desktop app's Continue reading uses it. |
 | `reader_positions` | object | By chapter: where reading stopped inside it, as `mode` (the reader layout), `updated_at` and `page_index` or `scroll_ratio` (0 to 1). Removed when the chapter is finished or marked read. |
 | `external_chapters` | list of chapters | Chapters you marked as read somewhere else. They are not downloaded. |
+| `read_elsewhere_upto` | number | Progress a tracker reported: chapters up to this number were read elsewhere. They become `external_chapters` once the chapter list is known. |
+
+**Trackers**
+
+| Field | Type | What it holds |
+|---|---|---|
+| `tracker_sync` | object | By tracker: what its list said about the series when it was last fetched, with `media_id`, `remote_status`, `remote_progress` and the connection it belongs to. Not exported; an import ignores it. |
 
 **What the sources offer**
 
