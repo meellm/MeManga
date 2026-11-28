@@ -12,7 +12,8 @@ request rate: a ``429`` blocks further requests for its ``Retry-After``
 ``X-RateLimit-Remaining`` at 1 or less blocks until the window resets,
 each block lasting at most ``MAX_BLOCK``, and once a response has given
 ``X-RateLimit-Limit`` the requests are spread evenly over the window,
-which also keeps bursts down. A pause the
+which also keeps bursts down. A provider without such headers can have
+a fixed smallest spacing (``MIN_INTERVAL``). A pause the
 budget does not allow is reported as
 :class:`~memanga.trackers.model.RateLimited` before anything is sent, so
 a caller that must not wait (a CLI run with a deadline) never sleeps.
@@ -40,6 +41,7 @@ from requests.structures import CaseInsensitiveDict
 
 from .. import __version__
 from .model import (
+    MAL,
     PROVIDER_LABELS,
     AuthRequired,
     Permanent,
@@ -75,6 +77,10 @@ MAX_BLOCK = 600.0
 # Stop before the last request of the window: other clients of the same
 # account or address share it.
 _LOW_REMAINING = 1
+# Smallest spacing in seconds between requests to a provider that states
+# no limit in its responses. MyAnimeList documents none and answers
+# excess with 403.
+MIN_INTERVAL = {MAL: 1.0}
 
 
 class ProviderBlocked(RateLimited):
@@ -170,6 +176,8 @@ class RateLimiter:
 
     Thread-safe. Times are on the monotonic ``clock``; ``wall`` (Unix
     time) only converts ``X-RateLimit-Reset`` and HTTP dates.
+    ``min_interval`` is the smallest spacing between requests, whatever
+    the responses say.
     """
 
     def __init__(
@@ -177,15 +185,20 @@ class RateLimiter:
         *,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
+        min_interval: float = 0.0,
     ):
+        if not (math.isfinite(min_interval) and min_interval >= 0):
+            raise ValueError("min_interval must be a number of at least 0")
         self._clock = clock
         self.wall = wall
         self._lock = threading.Lock()
         self._blocked_until = 0.0
         # When the last request was let through, and the spacing between
-        # requests once the provider has said its limit.
+        # requests: at least min_interval, wider once the provider has
+        # said its limit.
         self._last_slot: Optional[float] = None
-        self._interval = 0.0
+        self._min_interval = float(min_interval)
+        self._interval = self._min_interval
 
     def _ready(self, now: float) -> float:
         ready = max(now, self._blocked_until)
@@ -224,7 +237,7 @@ class RateLimiter:
         with self._lock:
             now = self._clock()
             if limit is not None and limit > 0:
-                self._interval = RATE_WINDOW / limit
+                self._interval = max(self._min_interval, RATE_WINDOW / limit)
             if block is not None:
                 self._blocked_until = max(self._blocked_until, now + block)
 
@@ -239,7 +252,9 @@ def shared_limiter(provider: str) -> RateLimiter:
     check_provider(provider)
     with _shared_lock:
         if provider not in _shared:
-            _shared[provider] = RateLimiter()
+            _shared[provider] = RateLimiter(
+                min_interval=MIN_INTERVAL.get(provider, 0.0)
+            )
         return _shared[provider]
 
 
@@ -314,9 +329,13 @@ class Transport:
         *,
         headers: Optional[Mapping[str, str]] = None,
         json_body: Any = None,
+        form_body: Optional[Mapping[str, str]] = None,
         budget: Optional[Budget] = None,
     ) -> Response:
         """Make one request and return its JSON object.
+
+        The body is ``json_body`` as JSON or ``form_body`` form-encoded,
+        never both.
 
         Raises :class:`Transient` (offline, timeout, 5xx; :class:`OutOfTime`
         when the budget is used up), :class:`RateLimited` (429, or a pacing
@@ -328,6 +347,8 @@ class Transport:
         its JSON, a JSON 401 or 403 included, for the provider client to
         classify.
         """
+        if json_body is not None and form_body is not None:
+            raise ValueError("send either a JSON or a form body")
         budget = budget if budget is not None else Budget()
         taken, wait = self.limiter.reserve(budget.allowed_wait())
         if not taken:
@@ -342,8 +363,11 @@ class Transport:
         sent: Dict[str, str] = {"User-Agent": USER_AGENT, "Accept": "application/json"}
         sent.update(headers or {})
         start = self._clock()
+        body_args: Dict[str, Any] = {"json": json_body}
+        if form_body is not None:
+            body_args["data"] = dict(form_body)
         status, response_headers, body, problem = self._exchange(
-            method, url, sent, json_body, timeout, budget
+            method, url, sent, body_args, timeout, budget
         )
         logger.debug(
             "%s %s %s -> %s in %.1fs",
@@ -385,7 +409,7 @@ class Transport:
         method: str,
         url: str,
         headers: Dict[str, str],
-        json_body: Any,
+        body_args: Dict[str, Any],
         timeout: Tuple[float, float],
         budget: Budget,
     ) -> Tuple[Optional[int], Mapping[str, str], bytes, str]:
@@ -398,7 +422,7 @@ class Transport:
                 method,
                 url,
                 headers=headers,
-                json=json_body,
+                **body_args,
                 timeout=timeout,
                 stream=True,
                 allow_redirects=False,

@@ -197,6 +197,17 @@ def test_request_shape():
     assert call["timeout"] == (http.CONNECT_TIMEOUT, http.READ_TIMEOUT)
 
 
+def test_form_body_is_sent_form_encoded_and_never_with_json():
+    t, session, _ = transport(response(200, {"data": {}}))
+    t.send("PATCH", URL, form_body={"num_chapters_read": "4"})
+    call = session.calls[0]
+    assert call["data"] == {"num_chapters_read": "4"}
+    assert call["json"] is None
+    with pytest.raises(ValueError):
+        t.send("POST", URL, json_body={"a": 1}, form_body={"b": "2"})
+    assert len(session.calls) == 1
+
+
 def test_debug_log_holds_no_headers_or_body(caplog):
     t, _, _ = transport(response(200, {"data": {"echo": SECRET}}),
                         _failing_request(requests.ConnectionError))
@@ -253,6 +264,22 @@ def test_no_built_in_rate_before_the_provider_says_one():
     send(t)
     send(t)
     assert clock.slept == []
+
+
+def test_smallest_spacing_holds_without_and_below_a_reported_limit():
+    clock = Clock()
+    limiter = RateLimiter(clock=clock, wall=clock.wall, min_interval=1.0)
+    fast = {"X-RateLimit-Limit": "600", "X-RateLimit-Remaining": "500"}
+    t = Transport("mal", session=FakeSession(response(200, {"data": {}}),
+                                             response(200, {"data": {}}, fast),
+                                             response(200, {"data": {}})),
+                  limiter=limiter, clock=clock, sleep=clock.sleep)
+    send(t)
+    send(t)
+    send(t)
+    assert clock.slept == [pytest.approx(1.0), pytest.approx(1.0)]
+    with pytest.raises(ValueError):
+        RateLimiter(min_interval=-1)
 
 
 def test_low_remaining_waits_for_the_window():

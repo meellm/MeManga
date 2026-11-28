@@ -1,4 +1,5 @@
-"""Tracker providers, errors, remote list entries and series links.
+"""Tracker providers, errors, remote list entries, the results the
+provider clients return, and series links.
 
 A series is linked to a tracker by the provider's public media id,
 stored in the series' config entry as ``trackers: {"anilist": {"id": 1}}``.
@@ -11,7 +12,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Tuple
 from urllib.parse import urlsplit
 
 ANILIST = "anilist"
@@ -129,6 +130,52 @@ class RemoteEntry:
             raise ValueError("updated_at must be a whole number of seconds")
         if self.entry_id is not None and remote_id(self.entry_id) is None:
             raise ValueError("entry id must be a positive whole number")
+
+
+@dataclass(frozen=True)
+class Account:
+    """The signed-in user of a provider."""
+
+    id: int
+    name: str
+
+
+@dataclass(frozen=True)
+class MediaInfo:
+    """What a provider's list says about a series, for matching and display.
+
+    ``titles`` are distinct and the provider's main title comes first; it
+    may be empty. ``mal_id`` is a MyAnimeList id another provider holds for
+    the series, as a cross-reference. ``format`` is the provider's raw
+    text. ``cover_url`` is an https address or None.
+    """
+
+    titles: Tuple[str, ...] = ()
+    synonyms: Tuple[str, ...] = ()
+    mal_id: Optional[int] = None
+    format: Optional[str] = None
+    is_adult: Optional[bool] = None
+    cover_url: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class ListItem:
+    """One series on the user's list."""
+
+    entry: RemoteEntry
+    media: MediaInfo
+
+
+@dataclass(frozen=True)
+class MangaList:
+    """The user's whole manga list on a provider, one item per series.
+
+    ``possibly_truncated`` is True when the list reached a provider's
+    collection cap, so its least recently updated entries may be missing.
+    """
+
+    items: Tuple[ListItem, ...]
+    possibly_truncated: bool = False
 
 
 # Fields of a snapshot record in state that describe the remote entry.

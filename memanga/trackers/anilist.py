@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from urllib.parse import urlsplit
 
@@ -47,7 +46,11 @@ from .mapping import valid_progress
 from .model import (
     ANILIST,
     MAX_REMOTE_ID,
+    Account,
     AuthRequired,
+    ListItem,
+    MangaList,
+    MediaInfo,
     Permanent,
     RateLimited,
     RemoteEntry,
@@ -118,53 +121,6 @@ def _save_mutation(with_status: bool) -> str:
         f"mutation ({params}) {{ SaveMediaListEntry({args}) {{"
         f" {_ENTRY_FIELDS} media {{ id type chapters }} }} }}"
     )
-
-
-# ── Results ─────────────────────────────────────────────────────────────
-
-
-@dataclass(frozen=True)
-class Account:
-    """The signed-in AniList user."""
-
-    id: int
-    name: str
-
-
-@dataclass(frozen=True)
-class MediaInfo:
-    """What the list says about a series, for matching and display.
-
-    ``titles`` are distinct and the user's preferred title comes first;
-    it may be empty. ``cover_url`` is an https address or None.
-    """
-
-    titles: Tuple[str, ...] = ()
-    synonyms: Tuple[str, ...] = ()
-    mal_id: Optional[int] = None
-    format: Optional[str] = None
-    is_adult: Optional[bool] = None
-    cover_url: Optional[str] = None
-
-
-@dataclass(frozen=True)
-class ListItem:
-    """One series on the user's list."""
-
-    entry: RemoteEntry
-    media: MediaInfo
-
-
-@dataclass(frozen=True)
-class MangaList:
-    """The user's whole manga list, one item per series.
-
-    ``possibly_truncated`` is True when the list reached the provider's
-    collection cap, so its least recently updated entries may be missing.
-    """
-
-    items: Tuple[ListItem, ...]
-    possibly_truncated: bool = False
 
 
 # ── Response checks ─────────────────────────────────────────────────────
