@@ -75,6 +75,12 @@ class TestCards:
         assert "2 chapters downloaded" in desc
         assert "1 new" in desc
 
+    def test_manga_row_without_a_source(self, theme):
+        from memanga.gui.components.manga_row import MangaRow
+        row = MangaRow(None, manga={"title": "Planned", "status": "plan",
+                                    "sources": []})
+        assert _desc(row).startswith("Plan to read, No source, ")
+
     def test_continue_card_named_by_title(self, theme, sample_manga):
         from PySide6.QtGui import QPixmap
         from PySide6.QtWidgets import QProgressBar

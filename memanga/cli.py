@@ -53,6 +53,7 @@ from .process_lock import (LOCK_FILENAME, ConfigDirBusy, ConfigDirLock,
 from .chapters import ChapterWithSource, chapter_order_key, chapter_sort_key, chapter_value
 from .state import State
 from .downloader import DEFAULT_FALLBACK_DELAY_DAYS, DEFAULT_PAGE_RETRIES, check_for_updates, download_chapter, get_supported_sources, DownloaderError, restart_browsers, _find_chapter_on_backup, _get_sources_from_manga, _configure_mangadex
+from .downloader.sources import manga_has_source
 from .scrapers import UnsupportedSourceError, get_scraper
 from .scrapers.catalog import source_catalog, source_coverage
 from .search import compute_search_sources, probe_chapter_counts, sweep
@@ -383,7 +384,17 @@ def use_context(ctx: CliContext) -> CliContext:
 # CLI Commands
 # ============================================================================
 
-VALID_STATUSES = ["reading", "on-hold", "dropped", "completed"]
+# "plan" is the desktop app's plan-to-read status; it ranks after
+# "reading" there too. The other statuses keep their `list --sort` order.
+VALID_STATUSES = ["reading", "plan", "on-hold", "dropped", "completed"]
+
+_STATUS_COLORS = {
+    "reading": "green",
+    "plan": "blue",
+    "on-hold": "yellow",
+    "dropped": "red",
+    "completed": "cyan",
+}
 
 # Issue #250: version of the `--json` payloads emitted by list, status,
 # failed and doctor. Bump on incompatible changes (renamed/removed keys
@@ -465,19 +476,15 @@ def _chapter_bound_arg(value):
 def _get_status_display(manga: Dict[str, Any]) -> str:
     """Get formatted status display."""
     status = manga.get("status", "reading")
-    colors = {
-        "reading": "green",
-        "on-hold": "yellow",
-        "dropped": "red",
-        "completed": "cyan",
-    }
-    return f"[{colors.get(status, 'white')}]{_esc(status)}[/]"
+    return f"[{_STATUS_COLORS.get(status, 'white')}]{_esc(status)}[/]"
 
 
 def _get_sources_display(manga: Dict[str, Any]) -> str:
     """Get display string for manga sources."""
     from urllib.parse import urlparse
     
+    if not manga_has_source(manga):
+        return "No source"
     if "sources" in manga:
         sources = []
         for s in manga["sources"]:
@@ -967,7 +974,7 @@ def cmd_remove(args):
 
 
 def cmd_set_status(args):
-    """Set manga status (reading, on-hold, dropped, completed).
+    """Set manga status (reading, plan, on-hold, dropped, completed).
 
     Deprecated by issue #348: `edit TARGET --status STATUS` replaces it.
     Kept for one release, hidden from help and completion; stdout and
@@ -1002,10 +1009,8 @@ def cmd_set_status(args):
     config.set("manga", manga_list)
     config.save()
     
-    # Status colors
-    colors = {"reading": "green", "on-hold": "yellow", "dropped": "red", "completed": "cyan"}
-    old_color = colors.get(old_status, "white")
-    new_color = colors.get(new_status, "white")
+    old_color = _STATUS_COLORS.get(old_status, "white")
+    new_color = _STATUS_COLORS.get(new_status, "white")
     
     console.print(
         f"[cyan]{_esc(found['title'])}[/cyan]: "
@@ -1765,6 +1770,12 @@ def cmd_check(args):
         found, _, candidates = _find_manga(args.title, manga_list)
         if not found:
             return _target_error(args.title, candidates)
+        if not manga_has_source(found):
+            return _error(
+                f"[yellow]'{_esc(found['title'])}' has no source to check.[/yellow]\n"
+                f"[dim]Set one with: memanga edit "
+                f"{_esc(_quoted_title(found['title']))} --url URL[/dim]"
+            )
         manga_list = [found]
     
     from_chapter = getattr(args, 'from_chapter', None)
@@ -1845,6 +1856,12 @@ def cmd_check(args):
             console.print(f"[dim]Skipping:[/dim] [cyan]{_esc(title)}[/cyan] {_esc(f'[{status}]')}")
             continue
         
+        # An entry saved without a source has nothing to check; a
+        # library-wide run passes over it (a named one stopped above).
+        if not manga_has_source(manga):
+            console.print(f"[dim]Skipping:[/dim] [cyan]{_esc(title)}[/cyan] {_esc('[no source]')}")
+            continue
+
         console.print(f"[dim]Checking:[/dim] [cyan]{_esc(title)}[/cyan]...")
         total_checked += 1
         

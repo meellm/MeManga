@@ -2323,6 +2323,24 @@ class TestDetailPage:
         app_window.show_page("detail", manga=manga); qapp.processEvents()
         assert app_window._pages["detail"]._kindle_check.isChecked() is checked
 
+    def test_source_free_entry_shows_no_source_and_takes_a_url(
+            self, app_window, qapp, monkeypatch):
+        from PySide6.QtWidgets import QLabel
+        manga = {"title": "Planned", "status": "plan", "mode": "manual",
+                 "sources": []}
+        app_window.config.set("manga", [manga])
+        app_window.show_page("detail", manga=manga); qapp.processEvents()
+        page = app_window._pages["detail"]
+        assert "No source" in [lbl.text() for lbl in page.findChildren(QLabel)
+                               if lbl.isVisibleTo(page)]
+        monkeypatch.setattr(page, "_refetch_cover", lambda *a: None)
+        url = "https://mangadex.org/title/abc/planned"
+        page._edit_url.setText(url)
+        page._save_edit()
+        [saved] = app_window.config.get("manga", [])
+        assert saved["sources"] == [{"url": url, "source": "mangadex.org"}]
+        assert "url" not in saved and "source" not in saved
+
     def test_status_dropdown_persists(self, app_window, qapp, sample_manga):
         app_window.config.set("manga", [sample_manga])
         app_window.show_page("detail", manga=sample_manga); qapp.processEvents()
@@ -3053,6 +3071,57 @@ class TestDownloadsQueueing:
             "chapter": "1", "path": "",
         })
         assert app_window.app_state.get_new_chapters(title) == 0
+
+    def _complete_everywhere(self, app_window, qapp, mocker, data):
+        """Hand one check_complete payload to the app, the Downloads page
+        and the sidebar. Returns the Downloads toasts, the check history
+        added, and whether "Synced just now" was nudged."""
+        app_window.show_page("downloads"); qapp.processEvents()
+        page = app_window._pages["downloads"]
+        toast = mocker.patch("memanga.gui.pages.downloads.Toast")
+        history_before = app_window.app_state.get_check_history()
+        silent = []
+        app_window.events.subscribe("check_complete_silent",
+                                    lambda d: silent.append(d))
+        app_window._on_check_complete(data)
+        page._on_check_complete(data)
+        app_window._sidebar._on_check_done(data)
+        app_window.events.poll()
+        toasts = [c.args[1] for c in toast.call_args_list]
+        history = app_window.app_state.get_check_history()
+        return toasts, history != history_before, bool(silent)
+
+    @pytest.mark.parametrize("queue_all", [False, True])
+    def test_check_that_checked_nothing_claims_no_success(
+            self, app_window, qapp, sample_manga, mocker, queue_all):
+        # A check whose only outcome was errors (no source, offline,
+        # every manga failed): the error is the whole answer.
+        toasts, recorded, nudged = self._complete_everywhere(
+            app_window, qapp, mocker,
+            {"results": [], "errors": 1, "queue_all": queue_all})
+        assert toasts == []
+        assert not recorded and not nudged
+        assert app_window._sidebar._sync_status.text() == "Check failed"
+
+    @pytest.mark.parametrize("mode, numbers, errors, expected", [
+        # Checked, nothing new: still a success.
+        ("auto", (), 0, "No new chapters found"),
+        # Mixed sweep: one manga checked, another failed.
+        ("auto", (), 1, "No new chapters found"),
+        ("manual", ("1", "2"), 1,
+         "2 new chapter(s) available — open the manga to download"),
+    ])
+    def test_check_with_results_keeps_its_outcome(
+            self, app_window, qapp, sample_manga, mocker,
+            mode, numbers, errors, expected):
+        manga = {**sample_manga, "mode": mode}
+        app_window.config.set("manga", [manga])
+        toasts, recorded, nudged = self._complete_everywhere(
+            app_window, qapp, mocker,
+            {"results": [self._result(manga, *numbers)], "errors": errors})
+        assert toasts == [expected]
+        assert recorded and nudged
+        assert app_window._sidebar._sync_status.text() == "All caught up"
 
 
 # ─────────────────────────────────────────────────────────────────────────

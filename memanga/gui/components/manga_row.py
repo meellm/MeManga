@@ -69,6 +69,10 @@ class MangaRow(QFrame):
         if not source:
             sources = manga.get("sources", [])
             source = sources[0].get("source", "") if sources else ""
+        if not source:
+            from ...downloader.sources import manga_has_source
+            if not manga_has_source(manga):
+                source = "No source"
         sub = QLabel(source)
         sub.setStyleSheet(f"font-size: {T.FONT_SIZE_XS}pt; color: {T.FG_MUTED};")
         info.addWidget(sub)

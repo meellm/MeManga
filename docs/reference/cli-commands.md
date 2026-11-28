@@ -60,7 +60,7 @@ memanga list [options]
 **Options**
 
 - `--json`: Machine-readable JSON output
-- `--status {reading,on-hold,dropped,completed}`: Only show manga with this status (repeat for several)
+- `--status {reading,plan,on-hold,dropped,completed}`: Only show manga with this status (repeat for several)
 - `--sort {list,title,status,last-chapter,downloaded}`: Sort order (default: list, the order manga were added). Ties keep list order; # stays the list number for #N
 - `--reverse`: Reverse the sort; manga with no numeric last chapter or an unknown status stay last
 
@@ -78,7 +78,7 @@ memanga add [options]
 - `-u, --url URL`: Primary source URL
 - `-b, --backup BACKUP`: Backup source URL
 - `--fallback-days FALLBACK_DAYS`: Days to wait before using the backup (0 or more; default: 2); needs --backup
-- `--status {reading,on-hold,dropped,completed}`: Initial status (default: reading)
+- `--status {reading,plan,on-hold,dropped,completed}`: Initial status (default: reading)
 - `--mode {auto,manual}`: Desktop-app download mode (default: auto)
 - `--kindle`: Turn the desktop app's per-manga Kindle toggle on (without either flag, email.kindle_scope decides)
 - `--no-kindle`: Turn the desktop app's per-manga Kindle toggle off
@@ -133,7 +133,7 @@ Change only the fields given; everything else is kept. Output format is global (
 - `--no-backup`: Remove every backup source and its fallback delay
 - `--fallback-days FALLBACK_DAYS`: Days to wait before using the backup (0 or more); needs a backup source
 - `-t, --title TITLE`: Rename manga title (moves its history and downloads)
-- `--status {reading,on-hold,dropped,completed}`: New status
+- `--status {reading,plan,on-hold,dropped,completed}`: New status
 - `--mode {auto,manual}`: Desktop-app download mode
 - `--kindle`: Turn the desktop app's per-manga Kindle toggle on
 - `--no-kindle`: Turn the desktop app's per-manga Kindle toggle off
@@ -144,7 +144,7 @@ Only one of `--kindle` and `--no-kindle` can be given.
 ## memanga set
 
 ```text
-memanga set target {reading,on-hold,dropped,completed}
+memanga set target {reading,plan,on-hold,dropped,completed}
 ```
 
 Deprecated: use 'memanga edit TARGET --status STATUS'. 'set' will be removed in the next release.
@@ -152,7 +152,7 @@ Deprecated: use 'memanga edit TARGET --status STATUS'. 'set' will be removed in 
 **Arguments**
 
 - `target`: Manga title, or #N for its number in 'memanga list'
-- `{reading,on-hold,dropped,completed}`: New status
+- `{reading,plan,on-hold,dropped,completed}`: New status
 
 ## memanga read
 
@@ -489,7 +489,7 @@ memanga search [options] query
 - `--source SOURCE`: Search a single source only (e.g. mangadex.org)
 - `--limit N`: Cap results per source
 - `--add N`: Add result #N without prompting
-- `--status {reading,on-hold,dropped,completed}`: Status for the added manga (with --add or the prompt)
+- `--status {reading,plan,on-hold,dropped,completed}`: Status for the added manga (with --add or the prompt)
 - `--no-chips`: Skip chapter counts: no chapter-list fetch per result, which can take several requests each (faster, less traffic)
 
 ## memanga export

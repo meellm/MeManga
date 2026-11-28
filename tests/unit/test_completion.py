@@ -149,7 +149,8 @@ class TestBashCompletion:
     def test_option_choices(self, script):
         assert _complete(script, "check", "--format", "c") == ["cbz"]
         assert set(_complete(script, "list", "--status", "")) == {
-            "reading", "on-hold", "dropped", "completed"}
+            "reading", "plan", "on-hold", "dropped", "completed"}
+        assert _complete(script, "edit", "Some Title", "--status", "pl") == ["plan"]
 
     def test_positional_choices(self, script):
         assert _complete(script, "completion", "") == ["bash"]

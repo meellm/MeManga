@@ -784,13 +784,15 @@ class TestCheckUpdates:
     filter that the library-wide sweep applies to non-reading manga."""
 
     def _run_check(self, worker, event_bus, state, monkeypatch,
-                   manga_list, force):
+                   manga_list, force, fail=()):
         import time
         import memanga.downloader as downloader
         checked = []
 
         def _fake_check(manga, _state, return_all=False):
             checked.append(manga.get("title"))
+            if manga.get("title") in fail:
+                raise RuntimeError("source down")
             return ([], []) if return_all else []
 
         monkeypatch.setattr(downloader, "check_for_updates", _fake_check)
@@ -823,6 +825,71 @@ class TestCheckUpdates:
              "source": "mock.test", "url": "u"},
         ], force=True)
         assert checked == ["Plan one"]
+
+    @pytest.mark.parametrize("force", [False, True])
+    def test_source_free_entry_is_never_checked(self, worker, event_bus,
+                                                state, monkeypatch, force):
+        errors = []
+        event_bus.subscribe("check_error", lambda d: errors.append(d))
+        checked = self._run_check(worker, event_bus, state, monkeypatch, [
+            {"title": "Reading one", "status": "reading",
+             "source": "mock.test", "url": "u"},
+            {"title": "No source one", "status": "reading", "sources": []},
+        ], force=force)
+        assert checked == ["Reading one"]
+        # The sweep passes over it; an explicit check says why, once.
+        assert [e["title"] for e in errors] == (
+            ["No source one"] if force else [])
+        assert set(state.get_all_source_health()) <= {"mock.test"}
+
+    @pytest.mark.parametrize("manga_list, fail, results, errors, outright", [
+        # Explicit check of a source-free entry: nothing was checked.
+        ([{"title": "No source one", "status": "reading", "sources": []}],
+         (), 0, 1, True),
+        # Every requested check failed.
+        ([{"title": "Down one", "status": "reading",
+           "source": "mock.test", "url": "u"}],
+         ("Down one",), 0, 1, True),
+        # Checked, nothing new: a success, not a failure.
+        ([{"title": "Reading one", "status": "reading",
+           "source": "mock.test", "url": "u"}],
+         (), 1, 0, False),
+        # Mixed: one checked, one failed, one without a source.
+        ([{"title": "Reading one", "status": "reading",
+           "source": "mock.test", "url": "u"},
+          {"title": "Down one", "status": "reading",
+           "source": "mock.test", "url": "u"},
+          {"title": "No source one", "status": "reading", "sources": []}],
+         ("Down one",), 1, 2, False),
+    ])
+    def test_complete_counts_errors(self, worker, event_bus, state,
+                                    monkeypatch, manga_list, fail,
+                                    results, errors, outright):
+        from memanga.gui.workers import check_failed_outright
+        published = []
+        done = []
+        event_bus.subscribe("check_error", lambda d: published.append(d))
+        event_bus.subscribe("check_complete", lambda d: done.append(d))
+        self._run_check(worker, event_bus, state, monkeypatch, manga_list,
+                        force=True, fail=fail)
+        assert len(done[0]["results"]) == results
+        assert done[0]["errors"] == len(published) == errors
+        assert check_failed_outright(done[0]) is outright
+
+    def test_sweep_with_nothing_to_check_is_not_a_failure(
+            self, worker, event_bus, state, monkeypatch):
+        # The sweep passes over source-free and non-reading entries
+        # quietly; that is an empty check, not a failed one.
+        from memanga.gui.workers import check_failed_outright
+        done = []
+        event_bus.subscribe("check_complete", lambda d: done.append(d))
+        self._run_check(worker, event_bus, state, monkeypatch, [
+            {"title": "No source one", "status": "reading", "sources": []},
+            {"title": "Plan one", "status": "plan",
+             "source": "mock.test", "url": "u"},
+        ], force=False)
+        assert done[0]["results"] == [] and done[0]["errors"] == 0
+        assert check_failed_outright(done[0]) is False
 
     def test_correlated_check_tags_progress(self, worker, event_bus, state,
                                             monkeypatch):

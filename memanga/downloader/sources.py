@@ -62,6 +62,18 @@ def _get_sources_from_manga(manga: Dict[str, Any]) -> List[Dict[str, str]]:
     }]
 
 
+def manga_has_source(manga: Dict[str, Any]) -> bool:
+    """False for an entry saved without a source: a ``sources`` list with
+    no usable URL, such as ``sources: []``. Library checks skip it.
+
+    The legacy single ``source``/``url`` form always counts as having a
+    source, so a broken legacy entry still reports its error.
+    """
+    if "sources" not in manga:
+        return True
+    return bool(_get_sources_from_manga(manga))
+
+
 def get_supported_sources() -> List[str]:
     """Get list of supported source domains."""
     return list_supported_sources()

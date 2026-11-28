@@ -577,6 +577,17 @@ class TestSources:
         assert result.status == doctor.WARNING
         assert result.details["tracked_errors"] == ["bad.test"]
         assert result.details["cached"] == 3
+        assert result.details["no_source"] == 0
+
+    def test_counts_manga_without_a_source(self, config, state):
+        config.set("manga", [dict(title="A", source="good.test", url="https://good.test/a"),
+                             dict(title="B", status="plan", sources=[]),
+                             dict(title="C", sources=[dict(url="")])])
+        state.update_source_health("good.test", True)
+        result = doctor.check_sources(config, state)
+        assert result.status == doctor.OK
+        assert result.details["no_source"] == 2
+        assert result.details["tracked"] == ["good.test"]
 
     def test_untracked_errors_do_not_warn(self, config, state):
         for _ in range(3):

@@ -143,6 +143,20 @@ class TestSourceExtraction:
         out = _get_sources_from_manga(m)
         assert len(out) == 1
 
+    @pytest.mark.parametrize("manga,expected", [
+        ({"title": "X", "sources": []}, False),
+        ({"title": "X", "sources": [{"source": "bad", "url": ""}, ""]}, False),
+        ({"title": "X", "sources": ["https://good.test/x"]}, True),
+        ({"title": "X", "sources": [{"url": "https://good.test/x"}]}, True),
+        ({"title": "X", "source": "good.test", "url": "https://good.test/x"}, True),
+        # Legacy form, even blank: its existing error path is kept.
+        ({"title": "X", "source": "", "url": ""}, True),
+        ({"title": "X"}, True),
+    ])
+    def test_manga_has_source(self, manga, expected):
+        from memanga.downloader.sources import manga_has_source
+        assert manga_has_source(manga) is expected
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # Backup-source fallback delay logic

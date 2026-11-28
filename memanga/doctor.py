@@ -615,6 +615,8 @@ def check_sources(config, state) -> CheckResult:
         if status in counts:
             counts[status] += 1
 
+    from .downloader.sources import manga_has_source
+
     tracked = _tracked_domains(config)
     tracked_errors = [d for d in tracked if health.get(d, {}).get("status") == "error"]
     details = {
@@ -623,6 +625,9 @@ def check_sources(config, state) -> CheckResult:
         "tracked": tracked,
         "tracked_errors": tracked_errors,
         "tracked_unknown": [d for d in tracked if d not in health],
+        # Manga saved without a source; checks pass over them.
+        "no_source": sum(1 for m in config.get("manga", []) or []
+                         if isinstance(m, dict) and not manga_has_source(m)),
     }
 
     if not health:

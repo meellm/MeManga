@@ -16,7 +16,7 @@ from ..chapters import format_chapter_value
 from ..config import Config
 from ..state import State
 from .events import EventBus
-from .workers import BackgroundWorker
+from .workers import BackgroundWorker, check_failed_outright
 from .cache import CoverCache
 from .network_status import NetworkMonitor, configured_endpoints, invalid_hosts
 from . import theme as T
@@ -603,6 +603,11 @@ class MeMangaApp(QMainWindow):
             # Persist the popped sentinels and the freshly-set last_chapter.
             self.config.set("manga", self.config.get("manga", []))
             self.config.save()
+
+        if check_failed_outright(data):
+            # Nothing was checked; the error is already reported. Keep
+            # the last check (and "Synced …") as it was.
+            return
 
         if total_new > 0:
             self.app_state.add_notification("check", f"Found {total_new} new chapter(s)")

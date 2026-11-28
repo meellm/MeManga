@@ -401,7 +401,7 @@ class TestAddPolicyFields:
         assert entry == {"title": "Policy Test", "source": "mangadex.org",
                          "url": "https://mangadex.org/title/a/x"}
 
-    @pytest.mark.parametrize("status", ["reading", "on-hold", "dropped", "completed"])
+    @pytest.mark.parametrize("status", ["reading", "plan", "on-hold", "dropped", "completed"])
     def test_status_is_saved(self, run_cli, config, status):
         assert self._add(run_cli, "--status", status) == 0
         [entry] = config.get("manga", [])
@@ -449,7 +449,7 @@ class TestAddPolicyFields:
 
     @pytest.mark.parametrize("existing", [False, True], ids=["new", "existing"])
     @pytest.mark.parametrize(("flags", "message"), [
-        (("--status", "plan"), "--status"),
+        (("--status", "paused"), "--status"),
         (("--status", "Reading"), "--status"),
         (("--mode", "automatic"), "--mode"),
         (("--kindle", "--no-kindle"), "not allowed with"),
@@ -533,6 +533,16 @@ class TestSetStatusCommand:
         self._seed(config)
         run_cli("set", "Stat", "completed")
         assert self._status(config) == "completed"
+
+    @pytest.mark.parametrize("argv", [
+        ("edit", "Stat", "--status", "plan"),
+        ("set", "Stat", "plan"),
+    ])
+    def test_plan_status_is_accepted(self, run_cli, config, argv):
+        # The desktop app's plan-to-read status.
+        self._seed(config)
+        assert run_cli(*argv) == 0
+        assert self._status(config) == "plan"
 
     def test_set_warns_with_edit_replacement(self, run_cli, config, capsys):
         # Issue #348: `set` still works for one release, with the exact
@@ -827,7 +837,7 @@ class TestUpdatePolicyFields:
         ("Multi", ("--backup", BACKUP2, "--no-backup"), 2, "not allowed with"),
         ("Multi", ("--kindle", "--no-kindle"), 2, "not allowed with"),
         ("Multi", ("--mode", "automatic"), 2, "--mode"),
-        ("Multi", ("--status", "plan"), 2, "--status"),
+        ("Multi", ("--status", "paused"), 2, "--status"),
         ("Multi", ("--fallback-days", "-1"), 2, "--fallback-days"),
         ("Multi", ("--fallback-days", "1.5"), 2, "--fallback-days"),
         ("Multi", ("--no-backup", "--fallback-days", "1"), 1, "cannot be combined"),
@@ -3958,6 +3968,25 @@ class TestListFilterSort:
         assert run_cli("list", "--json", "--status", "dropped") == 0
         assert _stdout_json(capsys) == {"schema_version": 1, "count": 0, "manga": []}
 
+    def test_plan_entry_without_source(self, run_cli, library, config, capsys):
+        # An app-written plan-to-read entry saved without a source.
+        manga = config.get("manga")
+        manga.append({"title": "Epsilon", "status": "plan", "sources": []})
+        config.set("manga", manga)
+        config.save()
+        assert self._titles(run_cli, capsys, "--status", "plan") == ["Epsilon"]
+        # reading < plan < on-hold < dropped < completed
+        assert self._titles(run_cli, capsys, "--sort", "status") == [
+            "Alpha", "Delta", "Epsilon", "gamma", "beta"]
+        assert run_cli("list", "--json", "--status", "plan") == 0
+        [entry] = _stdout_json(capsys)["manga"]
+        assert (entry["source"], entry["url"], entry["sources"],
+                entry["source_display"], entry["backup_count"]) == (
+            None, None, [], "No source", 0)
+        assert run_cli("list", "--status", "plan") == 0
+        out = capsys.readouterr().out
+        assert "Epsilon" in out and "plan" in out and "No source" in out
+
     def test_invalid_status_is_usage_error(self, run_cli, library, capsys):
         assert run_cli("list", "--status", "paused") == 2
         assert "invalid choice" in capsys.readouterr().err
@@ -6624,6 +6653,68 @@ class TestCheckExitCodes:
         err = capsys.readouterr().err
         assert "Could not save state: disk full" in err
         assert "Interrupted" in err
+
+
+class TestSourceFreeCheck:
+    """A manga saved with `sources: []` (no source chosen yet)."""
+
+    @pytest.fixture
+    def seeded(self, config):
+        config.set("manga", [
+            {"title": "Alpha", "source": "mangadex.org",
+             "url": "https://mangadex.org/title/0/x", "status": "reading"},
+            {"title": "Unsourced", "status": "reading", "sources": []},
+            {"title": "Planned", "status": "plan", "sources": []},
+        ])
+        config.save()
+
+    @pytest.fixture
+    def checked(self, monkeypatch, tmp_path):
+        from memanga import cli
+        from memanga.scrapers.base import Chapter
+
+        seen = []
+
+        def _check(manga, *a, **k):
+            seen.append(manga["title"])
+            return [Chapter(number="1")]
+
+        def _download(manga, ch, *a, **k):
+            path = tmp_path / f"{manga['title']}-{ch.number}.pdf"
+            path.write_bytes(b"pdf")
+            return path
+        monkeypatch.setattr(cli, "check_for_updates", _check)
+        monkeypatch.setattr(cli, "download_chapter", _download)
+        monkeypatch.setattr(cli, "_find_chapter_on_backup", lambda *a, **k: None)
+        return seen
+
+    @pytest.mark.parametrize("flag", ["--auto", "--dry-run"])
+    def test_sweep_skips_it_without_error(self, run_cli, seeded, checked,
+                                          capsys, flag):
+        capsys.readouterr()
+        assert run_cli("check", flag) == 0
+        captured = capsys.readouterr()
+        assert checked == ["Alpha"]
+        assert "Skipping: Unsourced [no source]" in captured.out
+        assert "checked 1 manga, 0 could not be checked" in captured.out
+        assert captured.err == ""
+
+    def test_named_check_says_how_to_set_a_source(self, run_cli, seeded,
+                                                  checked, capsys):
+        capsys.readouterr()
+        assert run_cli("check", "Planned") == 1
+        captured = capsys.readouterr()
+        assert checked == []
+        assert "'Planned' has no source to check." in captured.err
+        assert "memanga edit Planned --url URL" in captured.err
+        assert "Checking" not in captured.out
+
+    def test_edit_url_gives_it_a_source(self, run_cli, seeded, config):
+        url = "https://mangadex.org/title/p/x"
+        assert run_cli("edit", "Planned", "--url", url) == 0
+        planned = config.get("manga")[2]
+        assert planned["sources"] == [{"url": url, "source": "mangadex.org"}]
+        assert "url" not in planned and "source" not in planned
 
 
 class TestChapterCheckpoint:

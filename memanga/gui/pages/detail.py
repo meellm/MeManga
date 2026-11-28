@@ -233,6 +233,12 @@ class DetailPage(BasePage):
                 f"font-size: 11pt; font-weight: 500;"
             )
             src_row.addWidget(pill, 0, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            from ...downloader.sources import manga_has_source
+            if not manga_has_source(manga):
+                no_source = QLabel("No source")
+                no_source.setProperty("role", "hint")
+                src_row.addWidget(no_source, 0, Qt.AlignmentFlag.AlignVCenter)
 
         if primary_url:
             # Elided to the room left, full URL in the tooltip and the
@@ -1217,6 +1223,9 @@ class DetailPage(BasePage):
                             {"url": new_url, "source": new_domain},
                             {"url": new_backup, "source": backup_domain},
                         ]
+                    elif "sources" in m and not m["sources"]:
+                        # Saved without a source: this URL becomes the first.
+                        m["sources"] = [{"url": new_url, "source": new_domain}]
                     elif "sources" in m:
                         m["sources"][0] = {"url": new_url, "source": new_domain}
                         if not new_backup and len(m.get("sources", [])) > 1:

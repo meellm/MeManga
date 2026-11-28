@@ -78,6 +78,15 @@ def cover_request_headers(url: str) -> Dict[str, str]:
     return headers
 
 
+def check_failed_outright(payload) -> bool:
+    """True when a ``check_complete`` payload checked nothing and
+    reported at least one error (offline, no source, every check
+    failed). Its errors already reached the user, so callers show no
+    "No new chapters" / "All caught up" outcome and do not record a
+    last check. A check with any result keeps the usual handling."""
+    return not payload.get("results") and bool(payload.get("errors"))
+
+
 class BackgroundWorker:
     """Runs download/check/search tasks in background threads."""
 
@@ -236,6 +245,10 @@ class BackgroundWorker:
         ``check_complete`` event so the Downloads page queues the resolved
         chapters for every manga regardless of mode — manual-mode manga
         are otherwise only surfaced, never auto-queued.
+
+        ``check_complete`` also carries ``errors``: how many
+        ``check_error`` events this check published. See
+        :func:`check_failed_outright`.
         """
         def _complete_payload(results, **extra):
             payload = {"results": results, **extra}
@@ -265,7 +278,8 @@ class BackgroundWorker:
         if self._is_offline():
             self._events.publish("check_error", _error_payload(
                 "Offline", "Can't check for updates while offline."))
-            self._events.publish("check_complete", _complete_payload([]))
+            self._events.publish("check_complete",
+                                 _complete_payload([], errors=1))
             return
         logger.info("Checking %d manga for updates", len(manga_list))
         for m in manga_list:
@@ -275,19 +289,32 @@ class BackgroundWorker:
         def _task():
             try:
                 from ..downloader import check_for_updates
+                from ..downloader.sources import manga_has_source
             except Exception as e:
                 logger.exception("Failed to import downloader: %s", e)
                 self._events.publish(
                     "check_error", _error_payload("Import Error", str(e)))
-                self._events.publish("check_complete", _complete_payload([]))
+                self._events.publish("check_complete",
+                                     _complete_payload([], errors=1))
                 return
             results = []
+            errors = 0
             for i, manga in enumerate(manga_list):
                 status = manga.get("status", "reading")
                 if not force and status != "reading":
                     logger.debug("Skipping '%s' — status=%s", manga.get('title'), status)
                     continue
                 title = manga.get("title", "")
+                # Saved without a source: the sweep passes over it, and an
+                # explicit check reports it once instead of a traceback.
+                if not manga_has_source(manga):
+                    logger.debug("Skipping '%s' — no source", title)
+                    if force:
+                        self._events.publish("check_error", _error_payload(
+                            title, "No source set. Add one with Edit on the "
+                                   "manga's page."))
+                        errors += 1
+                    continue
                 logger.info("Checking '%s' (%d/%d)", title, i + 1, len(manga_list))
                 self._events.publish(
                     "check_progress",
@@ -325,10 +352,12 @@ class BackgroundWorker:
                         state.update_source_health(domain, success=False, error_msg=str(e))
                     self._events.publish(
                         "check_error", _error_payload(title, str(e)))
+                    errors += 1
             logger.info("Check done: %d manga checked", len(results))
             self._events.publish(
                 "check_complete",
-                _complete_payload(results, queue_all=queue_all),
+                _complete_payload(results, queue_all=queue_all,
+                                  errors=errors),
             )
 
         self._safe_submit(_task)
