@@ -1,0 +1,523 @@
+"""`memanga tracker status | connect | disconnect`.
+
+The terminal side only: printing, prompting and reading what the user
+pastes. The sign-in steps are in :mod:`memanga.trackers.auth` and the
+connection rules in :mod:`memanga.trackers.accounts`, which the desktop
+app shares.
+
+`connect` and `disconnect` run with the config folder locked (main()
+takes the lock for every command but `tracker status`). Nothing is
+written before the provider has confirmed the account and any question
+has been answered, so a sign-in that stops for any reason, Ctrl-C
+included, leaves the previous connection as it was.
+"""
+
+from __future__ import annotations
+
+import getpass
+import logging
+import os
+import sys
+import time
+from datetime import datetime
+from typing import Any, Optional, TextIO
+
+from rich.prompt import Confirm
+
+from . import cli
+from .output import register_secret
+from .trackers import accounts, auth
+from .trackers.model import (
+    ANILIST,
+    MAL,
+    PROVIDER_LABELS,
+    TrackerError,
+    redirect_uri_problem,
+)
+from .trackers.tokens import FILE, Tokens, plaintext_token_notice
+
+logger = logging.getLogger(__name__)
+
+_NOTHING_CHANGED = "Nothing was changed."
+_ANILIST_PROMPT = (
+    "Approve MeManga in the browser, then paste the token it shows. If the "
+    "page shows an error instead, paste the whole address from the address bar."
+)
+_MAL_PASTE_PROMPT = (
+    "Approve MeManga, then copy the whole address the browser ends on (the "
+    "page will not load) and paste it here."
+)
+
+
+def cmd_tracker(args) -> int:
+    action = args.tracker_action
+    if action == "status":
+        return _status(args)
+    if action == "connect":
+        return _connect(args)
+    return _disconnect(args)
+
+
+def _fail(message: str, *, nothing_changed: bool = False) -> int:
+    if nothing_changed:
+        message = f"{message} {_NOTHING_CHANGED}"
+    cli.err_console.print(f"[red]❌ {cli._esc(message)}[/red]")
+    return cli.EXIT_ERROR
+
+
+def _warn(message: str) -> None:
+    cli._diagnostic(
+        logging.WARNING, f"[yellow]⚠️  {cli._esc(message)}[/yellow]", "%s", message
+    )
+
+
+def _plural(count: int, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
+# ── Status ──────────────────────────────────────────────────────────────
+
+
+def _row_payload(row: accounts.ProviderStatus) -> dict:
+    payload = {
+        "provider": row.provider,
+        "label": row.label,
+        "connected": row.connected,
+        "account": row.account,
+        "auth_state": row.auth_state,
+        "reason": row.reason,
+        "token_store": row.token_store,
+        "expires_at": accounts.iso_time(row.expires_at),
+        "days_left": row.days_left,
+        "client_id": "set" if row.client_id_set else "not set",
+        "bound": row.bound,
+    }
+    if row.provider == MAL:
+        payload["access_expires_at"] = accounts.iso_time(row.access_expires_at)
+    return payload
+
+
+def _status(args) -> int:
+    rows = accounts.status(cli.config, cli.state)
+    if args.json:
+        cli._print_json(
+            {
+                "schema_version": cli.JSON_SCHEMA_VERSION,
+                "trackers": [_row_payload(row) for row in rows],
+            }
+        )
+        return cli.EXIT_OK
+    esc = cli._esc
+    for row in rows:
+        settings = (
+            f"Client ID {'set' if row.client_id_set else 'not set'} · "
+            f"{row.bound} linked series"
+        )
+        if not row.connected:
+            cli.console.print(
+                f"[bold]{esc(row.label)}[/bold]: Not connected. Run "
+                f"`memanga tracker connect {row.provider}`."
+            )
+            cli.console.print(f"  [dim]{esc(settings)}[/dim]")
+            continue
+        name = row.account or "an unnamed account"
+        cli.console.print(f"[bold]{esc(row.label)}[/bold]: connected as {esc(name)}")
+        sign_in = f"Sign-in: {row.auth_state}"
+        if row.reason:
+            sign_in += f" ({row.reason})"
+        if row.token_store:
+            sign_in += (
+                f", in the {'sign-in file' if row.token_store == FILE else 'keyring'}"
+            )
+        colour = "green" if row.auth_state == accounts.OK else "yellow"
+        cli.console.print(f"  [{colour}]{esc(sign_in)}[/{colour}]")
+        if row.auth_state != accounts.OK:
+            cli.console.print(
+                f"  [yellow]Run `memanga tracker connect {row.provider}` to sign in again.[/yellow]"
+            )
+        if row.provider == MAL:
+            cli.console.print("  [dim]Expiry: renews automatically[/dim]")
+        elif row.expires_at is None:
+            cli.console.print("  [dim]Expiry: unknown[/dim]")
+        else:
+            expiry = (
+                f"Expires {_local_date(row.expires_at)} ({_days_text(row.days_left)})"
+            )
+            if row.needs_attention and row.auth_state == accounts.OK:
+                cli.console.print(
+                    f"  [yellow]{esc(expiry)}. Run `memanga tracker connect "
+                    f"{row.provider}` before then.[/yellow]"
+                )
+            else:
+                cli.console.print(f"  [dim]{esc(expiry)}[/dim]")
+        cli.console.print(f"  [dim]{esc(settings)}[/dim]")
+    return cli.EXIT_OK
+
+
+def _local_date(value: int) -> str:
+    try:
+        return datetime.fromtimestamp(value).strftime("%Y-%m-%d")
+    except (OverflowError, OSError, ValueError):
+        return "unknown"
+
+
+def _days_text(days: Optional[int]) -> str:
+    if days is None:
+        return "unknown"
+    if days < 0:
+        return "expired"
+    return f"{_plural(days, 'day')} left"
+
+
+# ── Reading what the user pastes ────────────────────────────────────────
+
+
+def read_hidden(
+    prompt: str,
+    *,
+    fd: Optional[int] = None,
+    out: Optional[TextIO] = None,
+    limit: int = auth.MAX_INPUT,
+) -> Optional[str]:
+    """One line typed or pasted on the terminal, never echoed. None when
+    input ended on an empty line.
+
+    On POSIX the terminal is put in non-canonical mode with echo off, so
+    a long paste is not cut at the terminal's line limit (1,024 bytes on
+    macOS). Enter ends the line, backspace removes one character, Ctrl-C
+    interrupts, end-of-input on an empty line cancels. Reading stops past
+    ``limit`` bytes; the rest of the paste is discarded and the caller
+    refuses the input as too long. The terminal settings are restored on
+    every way out. Without ``termios`` (Windows) or a terminal,
+    :func:`getpass.getpass` reads the line.
+    """
+    out = out if out is not None else sys.stderr
+    if fd is None:
+        try:
+            fd = sys.stdin.fileno()
+        except (AttributeError, ValueError, OSError):
+            fd = None
+    try:
+        import termios
+    except ImportError:
+        return _getpass(prompt, out)
+    if fd is None:
+        return _getpass(prompt, out)
+    try:
+        saved = termios.tcgetattr(fd)
+    except (termios.error, OSError):
+        return _getpass(prompt, out)
+    mode = list(saved)
+    mode[6] = list(saved[6])
+    mode[3] &= ~(termios.ECHO | termios.ECHONL | termios.ICANON)
+    mode[3] |= termios.ISIG
+    mode[6][termios.VMIN] = 1
+    mode[6][termios.VTIME] = 0
+    data = bytearray()
+    cancelled = overflow = False
+    out.write(prompt)
+    out.flush()
+    try:
+        termios.tcsetattr(fd, termios.TCSANOW, mode)
+        done = False
+        while not done:
+            chunk = os.read(fd, 1024)
+            if not chunk:
+                cancelled = not data
+                break
+            for byte in chunk:
+                if byte in (10, 13):
+                    done = True
+                    break
+                if byte == 4:  # Ctrl-D
+                    if not data:
+                        cancelled = done = True
+                        break
+                    continue
+                if byte in (8, 127):
+                    if data:
+                        del data[-1]
+                    continue
+                data.append(byte)
+                if len(data) > limit:
+                    overflow = done = True
+                    break
+        if overflow:
+            termios.tcflush(fd, termios.TCIFLUSH)
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+        out.write("\n")
+        out.flush()
+    if cancelled:
+        return None
+    text = data.decode("utf-8", "replace")
+    register_secret(text)
+    return text
+
+
+def _getpass(prompt: str, out: TextIO) -> Optional[str]:
+    try:
+        text = getpass.getpass(prompt, stream=out)
+    except EOFError:
+        return None
+    register_secret(text)
+    return text
+
+
+def _read_line() -> Optional[str]:
+    """One line from stdin that is not a terminal; None at its end."""
+    line = sys.stdin.readline(auth.MAX_INPUT + 2)
+    if not line:
+        return None
+    register_secret(line)
+    return line.rstrip("\r\n")
+
+
+def _read_token_file(path: str) -> str:
+    """The text of ``path`` (``-`` for stdin), at most MAX_INPUT bytes."""
+    limit = auth.MAX_INPUT
+    if path == "-":
+        stream: Any = getattr(sys.stdin, "buffer", None)
+        raw = (
+            stream.read(limit + 1) if stream is not None else sys.stdin.read(limit + 1)
+        )
+        data = raw.encode("utf-8", "replace") if isinstance(raw, str) else raw
+    else:
+        try:
+            with open(path, "rb") as f:
+                data = f.read(limit + 1)
+        except OSError as e:
+            raise auth.SignInError(
+                f"Could not read {path}: {e.strerror or type(e).__name__}",
+                provider=ANILIST,
+            ) from None
+    if len(data) > limit:
+        raise auth.SignInError(
+            "That is too long to be a token or a sign-in address.", provider=ANILIST
+        )
+    text = data.decode("utf-8-sig", "replace")
+    register_secret(text)
+    return text
+
+
+def _show_address(url: str, *, open_browser: bool) -> None:
+    """Print the sign-in address and, when asked and possible, open it."""
+    sys.stdout.write(f"Open this address to sign in:\n{url}\n")
+    sys.stdout.flush()
+    if not open_browser:
+        return
+    if (
+        os.name == "posix"
+        and sys.platform != "darwin"
+        and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    ):
+        # Without a desktop, Python would start a text browser in this
+        # terminal; the address above is enough.
+        return
+    try:
+        import webbrowser
+
+        webbrowser.open(url, new=2)
+    except Exception as e:
+        logger.debug("Could not open a browser (%s)", type(e).__name__)
+
+
+# ── Connect ─────────────────────────────────────────────────────────────
+
+
+def _how_to(provider: str, problem: str, redirect_uri: str) -> int:
+    label = PROVIDER_LABELS[provider]
+    lines = [problem, f"To connect {label}, register a client of your own:"]
+    lines += [
+        f"  {n}. {step}"
+        for n, step in enumerate(auth.registration_steps(provider, redirect_uri), 1)
+    ]
+    lines.append(f"Then run: memanga config set trackers.{provider}.client_id ID")
+    sys.stderr.write("\n".join(lines) + "\n")
+    return cli.EXIT_ERROR
+
+
+def _anilist_sign_in(args, client_id: str) -> accounts.Verified:
+    url = auth.anilist_authorize_url(client_id)
+    _show_address(url, open_browser=args.token_file is None and not args.no_browser)
+    if args.token_file is not None:
+        text = _read_token_file(args.token_file)
+    else:
+        cli.err_console.print(cli._esc(_ANILIST_PROMPT))
+        text = read_hidden("Token (hidden): ")
+        if text is None:
+            raise auth.SignInCancelled("Cancelled.", provider=ANILIST)
+    token = auth.extract_anilist_token(text)
+    return accounts.verify(ANILIST, Tokens(token))
+
+
+def _mal_sign_in(args, client_id: str, redirect_uri: str) -> accounts.Verified:
+    from .trackers import mal
+
+    sign_in = auth.begin_mal(client_id, redirect_uri)
+    if args.paste:
+        _show_address(sign_in.url, open_browser=not args.no_browser)
+        if cli._stdin_is_tty():
+            cli.err_console.print(cli._esc(_MAL_PASTE_PROMPT))
+            text = read_hidden("Address (hidden): ")
+        else:
+            text = _read_line()
+        if text is None:
+            raise auth.SignInCancelled("Cancelled.", provider=MAL)
+        code = auth.parse_mal_redirect(text, sign_in)
+    else:
+        try:
+            listener = auth.LoopbackListener(sign_in).__enter__()
+        except auth.ListenerUnavailable as e:
+            if e.in_use:
+                raise auth.SignInError(
+                    f"Port {e.port} is in use. Close the program using it, or "
+                    "run again with --paste.",
+                    provider=MAL,
+                ) from None
+            raise auth.SignInError(
+                f"Could not listen on port {e.port}. Run again with --paste.",
+                provider=MAL,
+            ) from None
+        try:
+            _show_address(sign_in.url, open_browser=not args.no_browser)
+            minutes = int(auth.LISTEN_TIMEOUT // 60)
+            cli.err_console.print(
+                f"[dim]Waiting for the browser to come back (up to {minutes} "
+                "minutes). Press Ctrl-C to stop.[/dim]"
+            )
+            code = listener.wait(auth.LISTEN_TIMEOUT)
+        finally:
+            listener.close()
+    grant = mal.exchange_code(client_id, code, sign_in.verifier, sign_in.redirect_uri)
+    expires_at = None if grant.expires_in is None else time.time() + grant.expires_in
+    return accounts.verify(MAL, grant.tokens, expires_at=expires_at)
+
+
+def _confirm(question: str) -> bool:
+    return Confirm.ask(cli._esc(question), default=False)
+
+
+def _connect(args) -> int:
+    provider = args.provider
+    label = PROVIDER_LABELS[provider]
+    client_id = accounts.client_id_for(cli.config, provider)
+    redirect_uri = accounts.mal_redirect_uri(cli.config) if provider == MAL else ""
+    problem = auth.client_id_problem(provider, client_id)
+    if problem is not None:
+        if client_id:
+            return _fail(problem, nothing_changed=True)
+        return _how_to(provider, problem, redirect_uri)
+    if provider == MAL and redirect_uri_problem(redirect_uri) is not None:
+        return _fail(
+            "trackers.mal.redirect_uri is not a loopback address "
+            "(http://localhost:PORT/PATH).",
+            nothing_changed=True,
+        )
+    if provider == ANILIST and args.token_file is None and not cli._stdin_is_tty():
+        return _fail(
+            "There is no terminal to paste the AniList token into. Use "
+            "--token-file FILE, or --token-file - to read it from stdin.",
+            nothing_changed=True,
+        )
+    try:
+        if provider == ANILIST:
+            verified = _anilist_sign_in(args, client_id)
+        else:
+            verified = _mal_sign_in(args, client_id, redirect_uri)
+    except TrackerError as e:
+        return _fail(str(e), nothing_changed=True)
+
+    plan = accounts.plan_connect(cli.state, provider, verified.account)
+    if plan.kind == accounts.SWITCH and not args.yes:
+        old = plan.old_name or "another account"
+        if not cli._stdin_is_tty():
+            return cli._non_interactive_error(
+                f"{label} is connected as {old}; nothing was changed. Run "
+                f"again with --yes to switch to {plan.new_name}."
+            )
+        if not _confirm(
+            f"{label} is connected as {old}. Switch to {plan.new_name}? Saved "
+            f"sync details for {plan.snapshots} series will be rebuilt."
+        ):
+            cli.console.print(_NOTHING_CHANGED)
+            return cli.EXIT_OK
+    try:
+        result = accounts.commit_connect(
+            cli.state.config_dir, cli.state, provider, verified, plan
+        )
+    except TrackerError as e:
+        return _fail(str(e))
+
+    verb = "Reconnected to" if result.kind == accounts.SAME else "Connected to"
+    cli.console.print(
+        f"[green]✅ {verb} {cli._esc(label)} as {cli._esc(verified.account.name)}.[/green]"
+    )
+    cli.console.print(
+        f"Finished chapters will be sent to {label} and may appear in your "
+        "public activity there."
+    )
+    if provider == ANILIST and verified.expires_at is not None:
+        cli.console.print(
+            f"[dim]This sign-in expires on {_local_date(verified.expires_at)}; "
+            "connect again before then.[/dim]"
+        )
+    if result.token_store == FILE:
+        _warn(plaintext_token_notice(result.token_file))
+    for warning in result.warnings:
+        _warn(warning)
+    return cli.EXIT_OK
+
+
+# ── Disconnect ──────────────────────────────────────────────────────────
+
+
+def _disconnect(args) -> int:
+    provider = args.provider
+    label = PROVIDER_LABELS[provider]
+    block = cli.state.trackers.get_account(provider)
+    links = len(accounts.bound_titles(cli.config, provider))
+    unlink = args.forget_links and links > 0
+    if block is None and not unlink:
+        cli.console.print(f"{label} is not connected.")
+        return cli.EXIT_OK
+    if block is not None:
+        name = block["account"].get("name")
+        question = (
+            f"Disconnect {label}"
+            + (f" ({name})" if isinstance(name, str) and name else "")
+            + "? The sign-in and saved sync details are removed from this computer."
+        )
+        if unlink:
+            question += f" {_plural(links, 'series link')} will be removed too."
+    else:
+        question = f"{label} is not connected. Remove {_plural(links, 'series link')}?"
+    if not args.yes:
+        if not cli._stdin_is_tty():
+            return cli._non_interactive_error(
+                f"disconnecting {label} needs confirmation; nothing was changed. "
+                "Run again with --yes."
+            )
+        if not _confirm(question):
+            cli.console.print(_NOTHING_CHANGED)
+            return cli.EXIT_OK
+    try:
+        result = accounts.disconnect(
+            cli.config, cli.state, provider, forget_links=args.forget_links
+        )
+    except TrackerError as e:
+        return _fail(str(e))
+    links_text = _plural(result.links, "link") + (
+        " removed." if result.links_removed else " kept."
+    )
+    if result.connected:
+        cli.console.print(
+            f"[green]✅ Disconnected from {cli._esc(label)}.[/green] Removed sync "
+            f"details for {result.snapshots} series. {links_text}"
+        )
+        cli.console.print(
+            f"To revoke access, remove MeManga in your {label} account settings."
+        )
+    else:
+        cli.console.print(f"{label} is not connected. {links_text}")
+    return cli.EXIT_OK

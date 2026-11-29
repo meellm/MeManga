@@ -711,3 +711,81 @@ def test_refresh_needs_a_client_id(client_id):
     with pytest.raises(ValueError):
         mal.refresh_grant(client_id, OLD.refresh, transport=make_transport(session))
     assert session.calls == []
+
+
+# ── Authorization code exchange (sign-in) ───────────────────────────────
+
+AUTH_CODE = "def502authcodesentinel01234"
+VERIFIER = "v" * 86
+REDIRECT = "http://localhost:38917/oauth/callback"
+
+
+def exchange(*replies):
+    session = FakeSession(*replies)
+    return session, (lambda: mal.exchange_code(
+        CLIENT_ID, AUTH_CODE, VERIFIER, REDIRECT, transport=make_transport(session)))
+
+
+def test_code_exchange_sends_exactly_the_documented_form():
+    session, run = exchange(grant())
+    result = run()
+    assert result.tokens == NEW and result.expires_in == 2592000
+    call, = session.calls
+    assert (call["method"], call["url"]) == ("POST", mal.TOKEN_URL)
+    assert call["data"] == {"client_id": CLIENT_ID, "grant_type": "authorization_code",
+                            "code": AUTH_CODE, "code_verifier": VERIFIER,
+                            "redirect_uri": REDIRECT}
+    assert "Authorization" not in call["headers"]
+    assert call["allow_redirects"] is False
+
+
+@pytest.mark.parametrize("answer", [
+    reply({"error": "invalid_grant", "message": "bad"}, 400),
+    reply({"error": "invalid_client"}, 401),
+    reply(b"", 401),
+])
+def test_refused_code_is_a_fixed_message(answer):
+    session, run = exchange(answer)
+    with pytest.raises(AuthRequired) as info:
+        run()
+    assert str(info.value) == "MyAnimeList did not accept the sign-in. Start again."
+    assert AUTH_CODE not in str(info.value) and len(session.calls) == 1
+
+
+@pytest.mark.parametrize("answer, error, detail", [
+    (reply({"error": "invalid_request"}, 400), Permanent, "invalid_request"),
+    (reply({}, 503), Transient, "HTTP 503"),
+    (reply({"error": "x"}, 403), http.ProviderBlocked, "HTTP 403"),
+    (grant(refresh=None), Permanent, "no refresh token"),
+    (grant(token_type="mac"), Permanent, "unexpected"),
+])
+def test_other_exchange_failures_keep_their_class(answer, error, detail):
+    session, run = exchange(answer)
+    with pytest.raises(error) as info:
+        run()
+    assert "could not complete the MyAnimeList sign-in" in str(info.value)
+    assert detail in str(info.value)
+    assert_secret_free(str(info.value))
+    assert AUTH_CODE not in str(info.value) and VERIFIER not in str(info.value)
+
+
+@pytest.mark.parametrize("args", [
+    ("", AUTH_CODE, VERIFIER, REDIRECT),
+    (CLIENT_ID, "", VERIFIER, REDIRECT),
+    (CLIENT_ID, "has space", VERIFIER, REDIRECT),
+    (CLIENT_ID, AUTH_CODE, "short", REDIRECT),
+    (CLIENT_ID, AUTH_CODE, VERIFIER, ""),
+])
+def test_code_exchange_checks_its_input_before_sending(args):
+    session = FakeSession()
+    with pytest.raises(ValueError):
+        mal.exchange_code(*args, transport=make_transport(session))
+    assert session.calls == []
+
+
+def test_code_and_verifier_are_registered_as_secrets():
+    from memanga.output import redact
+    _, run = exchange(grant())
+    run()
+    assert AUTH_CODE not in redact(f"x {AUTH_CODE} {VERIFIER}")
+    assert VERIFIER not in redact(f"x {AUTH_CODE} {VERIFIER}")

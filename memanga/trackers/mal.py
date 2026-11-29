@@ -57,6 +57,7 @@ from .model import (
     MangaList,
     MediaInfo,
     Permanent,
+    RateLimited,
     RemoteEntry,
     Transient,
     mal_client_id_problem,
@@ -395,6 +396,86 @@ def refresh_grant(
         budget=budget,
     )
     return _grant(response)
+
+
+_SIGN_IN_REFUSED = "MyAnimeList did not accept the sign-in. Start again."
+# RFC 7636 code_verifier: 43 to 128 unreserved characters.
+_VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")
+# What the redirect parser accepts as an authorization code.
+_AUTH_CODE = re.compile(r"[\x21-\x7e]{1,4096}")
+
+
+def exchange_code(
+    client_id: str,
+    code: str,
+    verifier: str,
+    redirect_uri: str,
+    *,
+    transport: Optional[Transport] = None,
+    budget: Optional[Budget] = None,
+) -> Grant:
+    """Exchange the authorization ``code`` of a sign-in for tokens.
+
+    Sends exactly ``client_id``, ``grant_type=authorization_code``,
+    ``code``, ``code_verifier`` and ``redirect_uri`` (the one the
+    authorization request used) as a form, and no client secret: MeManga
+    is a public client. Makes one request, never retries and stores
+    nothing.
+
+    The answer must hold a refresh token; without one the sign-in could
+    not be kept, so it fails with Permanent. ``invalid_grant`` or HTTP 401
+    → AuthRequired ("did not accept the sign-in"); any other failure keeps
+    its class and says the sign-in could not be completed.
+    """
+    if (
+        not isinstance(client_id, str)
+        or not client_id
+        or mal_client_id_problem(client_id) is not None
+    ):
+        raise ValueError("not a MyAnimeList client ID")
+    if not isinstance(code, str) or not _AUTH_CODE.fullmatch(code):
+        raise ValueError("not an authorization code")
+    if not isinstance(verifier, str) or not _VERIFIER.fullmatch(verifier):
+        raise ValueError("not a code verifier")
+    if not isinstance(redirect_uri, str) or not redirect_uri:
+        raise ValueError("the redirect address is needed")
+    register_secret(code)
+    register_secret(verifier)
+    transport = transport if transport is not None else Transport(MAL)
+    if transport.provider != MAL:
+        raise ValueError("the transport is not for MyAnimeList")
+    try:
+        response = transport.send(
+            "POST",
+            TOKEN_URL,
+            form_body={
+                "client_id": client_id,
+                "grant_type": "authorization_code",
+                "code": code,
+                "code_verifier": verifier,
+                "redirect_uri": redirect_uri,
+            },
+            budget=budget,
+        )
+        grant = _grant(response)
+    except AuthRequired:
+        raise AuthRequired(_SIGN_IN_REFUSED, provider=MAL) from None
+    except RateLimited as e:
+        raise type(e)(
+            f"could not complete the MyAnimeList sign-in ({e})",
+            provider=MAL,
+            retry_after=e.retry_after,
+        ) from None
+    except (Transient, Permanent) as e:
+        raise type(e)(
+            f"could not complete the MyAnimeList sign-in ({e})", provider=MAL
+        ) from None
+    if grant.tokens.refresh is None:
+        raise Permanent(
+            "could not complete the MyAnimeList sign-in (no refresh token was sent)",
+            provider=MAL,
+        )
+    return grant
 
 
 def mal_tokens(

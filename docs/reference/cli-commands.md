@@ -42,6 +42,7 @@ Only one of `--verbose` and `--quiet` can be given.
 - [`memanga import`](#memanga-import): Import manga list and state from JSON
 - [`memanga failed`](#memanga-failed): List, retry or clear failed and partial chapter downloads
 - [`memanga send`](#memanga-send): Send downloaded chapters to Kindle
+- [`memanga tracker`](#memanga-tracker): Connect AniList or MyAnimeList, show or remove the connection
 - [`memanga doctor`](#memanga-doctor): Diagnose setup problems (runtime/install, paths, browsers, email, scheduler)
 - [`memanga setup`](#memanga-setup): Prepare a first run: config, download folder and browsers
 - [`memanga tui`](#memanga-tui): Interactive terminal UI
@@ -656,6 +657,104 @@ chapters could not be sent (with --dry-run: would not be sent).
 
 Only one of `--list`, `--clear` and `--dry-run` can be given.
 
+## memanga tracker
+
+Connect AniList or MyAnimeList, show or remove the connection.
+
+```text
+memanga tracker [ACTION]
+```
+
+```text
+Connect this config folder to your AniList or MyAnimeList account.
+
+  tracker status [--json]        show the connections (reads only)
+  tracker connect PROVIDER       sign in, in the browser
+  tracker disconnect PROVIDER    remove the sign-in from this computer
+
+PROVIDER is anilist or mal. Each needs a client ID of your own:
+connect says where to register one when none is set. The sign-in is
+kept in the system keyring, or in tracker_tokens.json in the config
+folder when there is no usable keyring; never in config.yaml or
+state.json.
+
+Exit codes: 0 success, nothing to do, or a question was declined;
+1 the sign-in did not finish, or could not be stored or removed;
+2 usage error; 130 interrupted.
+```
+
+### memanga tracker status
+
+Show the tracker connections.
+
+```text
+memanga tracker status [options]
+```
+
+Show each tracker's connection in this config folder. Reads only: nothing is sent to the trackers and nothing is changed.
+
+**Options**
+
+- `--json`: Machine-readable JSON output
+
+### memanga tracker connect
+
+Sign in to a tracker.
+
+```text
+memanga tracker connect [options] PROVIDER
+```
+
+```text
+Sign in to PROVIDER in the browser and keep the sign-in.
+
+AniList: approve MeManga, then paste the token the page shows (or
+the whole address from the address bar). --token-file reads it from
+a file instead, or from stdin with '-'.
+
+MyAnimeList: approve MeManga; the browser comes back to MeManga on
+this computer. On a machine without a browser use --paste: open the
+address anywhere, approve, then paste the address the browser ends
+on (it will not load).
+
+Connecting another account asks first; --yes answers for you.
+```
+
+**Arguments**
+
+- `PROVIDER`: anilist or mal
+
+**Options**
+
+- `--no-browser`: Only print the sign-in address; do not open a browser
+- `--paste`: MyAnimeList: paste the address the browser ends on instead of waiting for it (for a machine without a browser)
+- `--token-file FILE`: AniList: read the token or the address from FILE, or - for stdin
+- `-y, --yes`: Switch to another account without asking
+
+### memanga tracker disconnect
+
+Remove a tracker's sign-in from this computer.
+
+```text
+memanga tracker disconnect [options] PROVIDER
+```
+
+```text
+Remove PROVIDER's sign-in and saved sync details from this config
+folder. Series links stay unless --forget-links. Nothing is sent to
+the tracker: to revoke access, remove MeManga in your account
+settings there. Asks first; --yes answers for you.
+```
+
+**Arguments**
+
+- `PROVIDER`: anilist or mal
+
+**Options**
+
+- `--forget-links`: Also unlink every series from this tracker
+- `-y, --yes`: Disconnect without asking
+
 ## memanga doctor
 
 Diagnose setup problems (runtime/install, paths, browsers, email, scheduler).
@@ -669,7 +768,7 @@ Run local health checks. Exits 0 when no check fails, 1 when any selected check 
 **Options**
 
 - `--json`: Machine-readable JSON output
-- `--check NAME`: Run only this check; repeatable. One of: runtime, config, state, download_dir, email, keyring, smtp, scheduler, sources, browsers
+- `--check NAME`: Run only this check; repeatable. One of: runtime, config, state, download_dir, email, keyring, trackers, smtp, scheduler, sources, browsers
 - `--smtp`: Log in to the configured SMTP server (network; skipped by default)
 - `--launch-browsers`: Launch Firefox and Chromium headless instead of only checking they are installed
 - `--strict`: Also exit non-zero on warnings

@@ -544,3 +544,69 @@ def test_other_config_folders_do_not_share_refresh_state(tmp_path):
     t_a = RefreshingTokens(store_a, MAL, CID_A, Refresher(), clock=lambda: 10_000.0)
     assert t_a.expires_at is None
     assert t_a.access_token() == OLD.access
+
+
+# ── Pruning and the read-only probe (connect / disconnect / status) ─────
+
+CID_C = "c" * 32
+
+
+def test_prune_removes_only_that_providers_other_records(tmp_path):
+    store, _ = make_store(tmp_path, discard=True)
+    store.save(MAL, CID_A, OLD)
+    store.save(MAL, CID_B, NEW)
+    store.save(ANILIST, CID_C, Tokens("anilist-access-sentinel-9999"))
+    assert store.prune(MAL, keep=CID_B) == 1
+    assert store.load(MAL, CID_A) is None
+    assert store.load(MAL, CID_B) == NEW
+    assert store.load(ANILIST, CID_C) is not None
+    assert store.prune(MAL, keep=CID_B) == 0
+    assert store.prune(MAL) == 1
+    assert store.load(ANILIST, CID_C) is not None
+    assert store.prune(ANILIST) == 1
+    assert not store.path.exists()
+
+
+def test_prune_without_a_file_writes_nothing(tmp_path):
+    store, keyring = make_store(tmp_path)
+    store.save(MAL, CID_A, OLD)
+    assert store.prune(MAL) == 0
+    assert not store.path.exists()
+    assert store.load(MAL, CID_A) == OLD  # keyring entries are not listed
+
+
+def test_prune_never_touches_another_config_folder(tmp_path):
+    store_a, _ = make_store(tmp_path / "a", discard=True)
+    store_b, _ = make_store(tmp_path / "b", discard=True)
+    store_a.save(MAL, CID_A, OLD)
+    store_b.save(MAL, CID_B, NEW)
+    before = store_a.path.read_bytes()
+    store_b.prune(MAL)
+    assert store_a.path.read_bytes() == before
+
+
+@posix_only
+def test_location_never_changes_the_token_file(tmp_path):
+    store, keyring = make_store(tmp_path, discard=True)
+    store.save(MAL, CID_A, OLD)
+    os.chmod(store.path, 0o644)
+    before = (store.path.read_bytes(), os.stat(store.path).st_mtime_ns)
+    keyring.log.clear()
+    assert store.location(MAL, CID_A) == FILE
+    assert store.location(MAL, CID_B) is None
+    assert stat.S_IMODE(os.stat(store.path).st_mode) == 0o644
+    assert (store.path.read_bytes(), os.stat(store.path).st_mtime_ns) == before
+    assert {op for op, _service, _key in keyring.log} <= {"get"}
+
+
+def test_location_of_an_unreadable_keyring_is_an_error(tmp_path):
+    store, _ = make_store(tmp_path, fail_get=True)
+    with pytest.raises(TokenStoreError) as info:
+        store.location(MAL, CID_A)
+    assert_secret_free(str(info.value))
+
+
+def test_connection_id_check_is_public():
+    assert tokens.valid_connection_id(CID_A)
+    for bad in ("A" * 32, "a" * 31, None, 7, "planted"):
+        assert not tokens.valid_connection_id(bad)

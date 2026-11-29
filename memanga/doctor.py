@@ -52,6 +52,7 @@ CHECK_NAMES = (
     "download_dir",
     "email",
     "keyring",
+    "trackers",
     "smtp",
     "scheduler",
     "sources",
@@ -431,6 +432,49 @@ def check_keyring(config, state=None) -> CheckResult:
         return CheckResult("keyring", WARNING,
                            f"Keyring backend stores secrets unencrypted ({backend})", details)
     return CheckResult("keyring", OK, f"Using keyring backend {backend}", details)
+
+
+def check_trackers(config, state, token_store=None) -> CheckResult:
+    """Tracker connections, from what this config folder holds.
+
+    Local only: no request, no refresh, nothing written (a MyAnimeList
+    probe could need a refresh, which writes). No account name or id is
+    shown, since doctor output goes into bug reports.
+    """
+    from .trackers import accounts
+
+    try:
+        rows = accounts.status(config, state, token_store)
+    except Exception as e:
+        # The type only: nothing from a token store reaches the report.
+        return CheckResult("trackers", FAIL,
+                           f"Could not read the tracker connections ({type(e).__name__})")
+    details = {}
+    problems = []
+    for row in rows:
+        details[row.provider] = {
+            "connected": row.connected,
+            "auth_state": row.auth_state,
+            "reason": row.reason,
+            "token_store": row.token_store,
+            "days_left": row.days_left,
+            "bound": row.bound,
+        }
+        if not row.needs_attention:
+            continue
+        if row.auth_state != accounts.OK:
+            why = row.reason or "the sign-in is no longer accepted"
+        elif row.days_left is not None and row.days_left < 0:
+            why = "the sign-in has expired"
+        else:
+            why = f"the sign-in expires in {row.days_left} days"
+        problems.append(f"{row.label}: {why}; run 'memanga tracker connect {row.provider}'")
+    connected = [row.label for row in rows if row.connected]
+    if not connected:
+        return CheckResult("trackers", SKIP, "No tracker connected", details)
+    if problems:
+        return CheckResult("trackers", WARNING, "; ".join(problems), details)
+    return CheckResult("trackers", OK, "Connected: " + ", ".join(connected), details)
 
 
 def _smtp_login(server: str, port: int, user: str, password: str,
@@ -887,6 +931,7 @@ def run_checks(config, state, only=None, smtp: bool = False,
         "download_dir": check_download_dir,
         "email": check_email,
         "keyring": check_keyring,
+        "trackers": check_trackers,
         "smtp": lambda c, s: check_smtp(c, s, live=smtp),
         "scheduler": check_scheduler,
         "sources": check_sources,

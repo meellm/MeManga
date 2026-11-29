@@ -54,6 +54,7 @@ from .chapters import ChapterWithSource, chapter_order_key, chapter_sort_key, ch
 from .state import State
 from .downloader import DEFAULT_FALLBACK_DELAY_DAYS, DEFAULT_PAGE_RETRIES, check_for_updates, download_chapter, get_supported_sources, DownloaderError, restart_browsers, _find_chapter_on_backup, _get_sources_from_manga, _configure_mangadex
 from .downloader.sources import manga_has_source
+from .trackers.model import PROVIDERS
 from .scrapers import UnsupportedSourceError, get_scraper
 from .scrapers.catalog import source_catalog, source_coverage
 from .search import compute_search_sources, probe_chapter_counts, sweep
@@ -300,6 +301,9 @@ def _needs_config_lock(args) -> bool:
         return not (args.list or args.dry_run)
     if args.command == "cron":
         return args.action != "status"
+    if args.command == "tracker":
+        # `tracker status` only reads, like `config show`.
+        return getattr(args, "tracker_action", None) != "status"
     if args.command == "search":
         # Only --add or the interactive prompt add a manga.
         return not args.json or args.add is not None
@@ -4444,6 +4448,12 @@ def cmd_tui(args):
         Prompt.ask("[dim]Press Enter to continue[/dim]")
 
 
+def cmd_tracker(args):
+    """`memanga tracker status|connect|disconnect`; see cli_trackers."""
+    from . import cli_trackers
+    return cli_trackers.cmd_tracker(args)
+
+
 def cmd_completion(args):
     """Print a shell completion script built from the parser (#248).
 
@@ -4587,6 +4597,7 @@ Examples:
   memanga open "Solo Leveling"          # Open its download folder
   memanga setup                         # Prepare a first run (browsers too)
   memanga doctor                        # Diagnose setup problems
+  memanga tracker connect anilist       # Connect your AniList account
   memanga cron install                  # Set up daily checks
   memanga watch --every 6h              # Check every 6 hours (Docker)
   memanga config                        # Configure settings
@@ -5070,6 +5081,81 @@ Examples:
                         help="Send several chapters without asking")
     p_send.set_defaults(func=cmd_send)
 
+    # tracker
+    p_tracker = subparsers.add_parser(
+        "tracker",
+        help="Connect AniList or MyAnimeList, show or remove the connection",
+        description=(
+            "Connect this config folder to your AniList or MyAnimeList account.\n\n"
+            "  tracker status [--json]        show the connections (reads only)\n"
+            "  tracker connect PROVIDER       sign in, in the browser\n"
+            "  tracker disconnect PROVIDER    remove the sign-in from this computer\n\n"
+            "PROVIDER is anilist or mal. Each needs a client ID of your own:\n"
+            "connect says where to register one when none is set. The sign-in is\n"
+            "kept in the system keyring, or in tracker_tokens.json in the config\n"
+            "folder when there is no usable keyring; never in config.yaml or\n"
+            "state.json.\n\n"
+            "Exit codes: 0 success, nothing to do, or a question was declined;\n"
+            "1 the sign-in did not finish, or could not be stored or removed;\n"
+            "2 usage error; 130 interrupted."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker.set_defaults(func=cmd_tracker)
+    tracker_actions = p_tracker.add_subparsers(
+        dest="tracker_action", title="actions", metavar="ACTION")
+    p_tracker_status = tracker_actions.add_parser(
+        "status", help="Show the tracker connections",
+        description="Show each tracker's connection in this config folder. "
+                    "Reads only: nothing is sent to the trackers and nothing "
+                    "is changed.")
+    p_tracker_status.add_argument("--json", action="store_true",
+                                  help="Machine-readable JSON output")
+    p_tracker_connect = tracker_actions.add_parser(
+        "connect", help="Sign in to a tracker",
+        description=(
+            "Sign in to PROVIDER in the browser and keep the sign-in.\n\n"
+            "AniList: approve MeManga, then paste the token the page shows (or\n"
+            "the whole address from the address bar). --token-file reads it from\n"
+            "a file instead, or from stdin with '-'.\n\n"
+            "MyAnimeList: approve MeManga; the browser comes back to MeManga on\n"
+            "this computer. On a machine without a browser use --paste: open the\n"
+            "address anywhere, approve, then paste the address the browser ends\n"
+            "on (it will not load).\n\n"
+            "Connecting another account asks first; --yes answers for you."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker_connect.add_argument("provider", choices=PROVIDERS, metavar="PROVIDER",
+                                   help="anilist or mal")
+    p_tracker_connect.add_argument("--no-browser", action="store_true",
+                                   help="Only print the sign-in address; do not open a browser")
+    p_tracker_connect.add_argument(
+        "--paste", action="store_true",
+        help="MyAnimeList: paste the address the browser ends on instead of "
+             "waiting for it (for a machine without a browser)")
+    p_tracker_connect.add_argument(
+        "--token-file", metavar="FILE",
+        help="AniList: read the token or the address from FILE, or - for stdin")
+    p_tracker_connect.add_argument("-y", "--yes", action="store_true",
+                                   help="Switch to another account without asking")
+    p_tracker_disconnect = tracker_actions.add_parser(
+        "disconnect", help="Remove a tracker's sign-in from this computer",
+        description=(
+            "Remove PROVIDER's sign-in and saved sync details from this config\n"
+            "folder. Series links stay unless --forget-links. Nothing is sent to\n"
+            "the tracker: to revoke access, remove MeManga in your account\n"
+            "settings there. Asks first; --yes answers for you."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker_disconnect.add_argument("provider", choices=PROVIDERS, metavar="PROVIDER",
+                                      help="anilist or mal")
+    p_tracker_disconnect.add_argument("--forget-links", action="store_true",
+                                      help="Also unlink every series from this tracker")
+    p_tracker_disconnect.add_argument("-y", "--yes", action="store_true",
+                                      help="Disconnect without asking")
+
     # doctor (issue #250)
     p_doctor = subparsers.add_parser(
         "doctor",
@@ -5142,6 +5228,24 @@ Examples:
     return parser
 
 
+def _check_tracker_args(parser, args):
+    """Refuse a wrong `tracker` combination (exit 2) before anything is
+    locked, loaded, opened or asked."""
+    p_tracker = _subparser(parser, "tracker")
+    action = getattr(args, "tracker_action", None)
+    if action is None:
+        p_tracker.error("choose an action: status, connect or disconnect")
+    if action != "connect":
+        return
+    p_connect = _subparser(p_tracker, "connect")
+    if args.provider == "mal" and args.token_file is not None:
+        p_connect.error("MyAnimeList sign-in needs the browser step. On a "
+                        "machine without a browser, use --paste.")
+    if args.provider == "anilist" and args.paste:
+        p_connect.error("--paste is for MyAnimeList. For AniList paste the "
+                        "token when asked, or use --token-file.")
+
+
 def _main():
     _cli_only = bool(os.environ.get("MEMANGA_CLI_ONLY"))
     parser = build_parser()
@@ -5194,6 +5298,9 @@ def _main():
                 p_send.error("--list and --clear need --pending")
             if not args.target or not args.chapters:
                 p_send.error("give TARGET and at least one CHAPTER, or --pending")
+
+    if args.command == "tracker":
+        _check_tracker_args(parser, args)
 
     if args.command == "config" and args.config_action:
         legacy = [flag for flag, value in (

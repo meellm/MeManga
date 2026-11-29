@@ -20,9 +20,10 @@ version holds no account identifier. Tokens are never stored here.
 
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import datetime
-from typing import Any, Dict, List, Mapping, Optional, TypeGuard
+from typing import Any, Dict, List, Mapping, Optional, Tuple, TypeGuard
 
 from ..trackers.model import (
     SNAPSHOT_FIELDS,
@@ -38,6 +39,8 @@ SNAPSHOTS_KEY = "tracker_sync"
 # Account block fields owned by connect_account; update_account leaves
 # them alone.
 _IDENTITY_FIELDS = frozenset({"account", "connection_id", "connected_at"})
+# 128 random bits as hex, as made here (and expected by the token store).
+_CONNECTION_ID = re.compile(r"[0-9a-f]{32}")
 
 
 class TrackerStore(StateDomain):
@@ -56,15 +59,28 @@ class TrackerStore(StateDomain):
             return snapshot(block) if _is_account(block) else None
 
     def connect_account(
-        self, provider: str, account_id: int, name: str, **details: Any
+        self,
+        provider: str,
+        account_id: int,
+        name: str,
+        *,
+        connection_id: Optional[str] = None,
+        **details: Any,
     ) -> bool:
         """Record the account ``provider`` is now connected to, and save.
 
         The same account keeps its connection, so its snapshots stay
-        valid. Another account (or the first one) gets a new
+        valid. Another account (or the first one, or a block whose
+        ``connection_id`` is not one made here) gets a new
         ``connection_id``, and the provider's snapshots, which describe
         the previous account's list, are dropped. Returns True in that
         case. ``details`` are extra non-secret fields of the block.
+
+        ``connection_id`` is the id to give a new connection, so that its
+        tokens can be stored before the block that names them; it is not
+        used when the account stays the same. When the save raises, the
+        previous block and snapshots are put back in memory and the error
+        is raised.
         """
         check_provider(provider)
         if remote_id(account_id) is None:
@@ -73,30 +89,47 @@ class TrackerStore(StateDomain):
             raise ValueError("account name must be text")
         if _IDENTITY_FIELDS & set(details):
             raise ValueError("account identity fields are set by connect_account")
+        if connection_id is not None and not _valid_id(connection_id):
+            raise ValueError("not a connection id")
         with self._backend._locked() as data:
-            accounts = data.get(ACCOUNTS_KEY)
-            if not isinstance(accounts, dict):
-                accounts = data[ACCOUNTS_KEY] = {}
-            old = accounts.get(provider)
-            block: Dict[str, Any]
-            if (
-                _is_account(old)
-                and old["account"].get("id") == account_id
-                and isinstance(old.get("connection_id"), str)
-            ):
-                same = True
-                block = old
-            else:
-                same = False
-                block = {
-                    "connection_id": secrets.token_hex(16),
-                    "connected_at": datetime.now().isoformat(),
-                }
-                _drop_snapshots(data, provider)
-            block["account"] = {"id": account_id, "name": name}
-            block.update(snapshot(details))
-            accounts[provider] = block
-            self._backend.save()
+            had_accounts = ACCOUNTS_KEY in data
+            previous = snapshot(data.get(ACCOUNTS_KEY))
+            dropped: List[Tuple[Dict[str, Any], Any]] = []
+            try:
+                accounts = data.get(ACCOUNTS_KEY)
+                if not isinstance(accounts, dict):
+                    accounts = data[ACCOUNTS_KEY] = {}
+                old = accounts.get(provider)
+                block: Dict[str, Any]
+                if (
+                    _is_account(old)
+                    and old["account"].get("id") == account_id
+                    and _valid_id(old["connection_id"])
+                ):
+                    same = True
+                    block = old
+                else:
+                    same = False
+                    block = {
+                        "connection_id": connection_id or secrets.token_hex(16),
+                        "connected_at": datetime.now().isoformat(),
+                    }
+                    _drop_snapshots(data, provider, dropped)
+                block["account"] = {"id": account_id, "name": name}
+                block.update(snapshot(details))
+                accounts[provider] = block
+                self._backend.save()
+            except BaseException:
+                if had_accounts:
+                    data[ACCOUNTS_KEY] = previous
+                else:
+                    data.pop(ACCOUNTS_KEY, None)
+                for entry, record in dropped:
+                    records = entry.get(SNAPSHOTS_KEY)
+                    if not isinstance(records, dict):
+                        records = entry[SNAPSHOTS_KEY] = {}
+                    records[provider] = record
+                raise
             return not same
 
     def update_account(self, provider: str, **fields: Any) -> bool:
@@ -215,6 +248,10 @@ class TrackerStore(StateDomain):
             ]
 
 
+def _valid_id(value: Any) -> bool:
+    return isinstance(value, str) and _CONNECTION_ID.fullmatch(value) is not None
+
+
 def _accounts(data: Dict[str, Any]) -> Dict[str, Any]:
     accounts = data.get(ACCOUNTS_KEY)
     return accounts if isinstance(accounts, dict) else {}
@@ -244,12 +281,19 @@ def _is_current(data: Dict[str, Any], provider: str, record: Any) -> bool:
     )
 
 
-def _drop_snapshots(data: Dict[str, Any], provider: str) -> int:
-    """Remove every snapshot of ``provider``. Caller holds the lock."""
+def _drop_snapshots(
+    data: Dict[str, Any],
+    provider: str,
+    removed: Optional[List[Tuple[Dict[str, Any], Any]]] = None,
+) -> int:
+    """Remove every snapshot of ``provider``. Caller holds the lock.
+    ``removed`` collects ``(manga entry, record)`` to put them back."""
     dropped = 0
     for entry in data.get("manga", {}).values():
         records = entry.get(SNAPSHOTS_KEY) if isinstance(entry, dict) else None
         if isinstance(records, dict) and provider in records:
+            if removed is not None:
+                removed.append((entry, records[provider]))
             del records[provider]
             dropped += 1
             if not records:

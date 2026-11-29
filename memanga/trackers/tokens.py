@@ -112,10 +112,13 @@ def key_name(provider: str, connection_id: str, kind: str) -> str:
     return f"tracker:{provider}:{connection_id}:{kind}"
 
 
+def valid_connection_id(value: Any) -> bool:
+    """Whether ``value`` is a connection id as TrackerStore makes them."""
+    return isinstance(value, str) and _CONNECTION_ID.fullmatch(value) is not None
+
+
 def _check_connection(connection_id: Any) -> str:
-    if not isinstance(connection_id, str) or not _CONNECTION_ID.fullmatch(
-        connection_id
-    ):
+    if not valid_connection_id(connection_id):
         raise ValueError("not a connection id")
     return connection_id
 
@@ -204,11 +207,18 @@ class TokenStore:
 
     def location(self, provider: str, connection_id: str) -> Optional[str]:
         """``FILE`` or ``KEYRING`` for where the connection's tokens are,
-        or None when none are stored."""
+        or None when none are stored.
+
+        Read-only: unlike :meth:`load` it never changes the token file,
+        not even a mode that is too open (that is only reported in the
+        log), so a read-only command can call it without the config
+        folder lock. Raises :class:`TokenStoreError` when the keyring or
+        the file cannot be read.
+        """
         check_provider(provider)
         _check_connection(connection_id)
         with self._lock:
-            data = self._read_file()
+            data = self._read_file(repair=False)
             if data is not None and _record_tokens(data, provider, connection_id):
                 return FILE
             if self._keyring_load(provider, connection_id) is not None:
@@ -240,10 +250,11 @@ class TokenStore:
             return None
         return Tokens(access, refresh if valid_token(refresh) else None)
 
-    def _read_file(self) -> Optional[Dict[str, Any]]:
+    def _read_file(self, *, repair: bool = True) -> Optional[Dict[str, Any]]:
         """The token file's connections as ``{"connections": {...}}``,
         keeping only well-formed records, or None when there is no usable
-        file. Raises TokenStoreError when it exists but cannot be read."""
+        file. Raises TokenStoreError when it exists but cannot be read.
+        A file readable by others is made private only with ``repair``."""
         try:
             before = os.lstat(self.path)
         except FileNotFoundError:
@@ -266,11 +277,14 @@ class TokenStore:
         except OSError:
             raise TokenStoreError("could not read the tracker sign-in file") from None
         if os.name != "nt" and stat.S_IMODE(before.st_mode) & 0o077:
-            try:
-                os.chmod(self.path, 0o600)
-            except OSError:
-                pass
-            logger.warning("%s was readable by others; made it private", self.path)
+            if repair:
+                try:
+                    os.chmod(self.path, 0o600)
+                except OSError:
+                    pass
+                logger.warning("%s was readable by others; made it private", self.path)
+            else:
+                logger.warning("%s is readable by others", self.path)
         data = None
         if len(raw) <= _MAX_FILE_BYTES:
             try:
@@ -438,6 +452,38 @@ class TokenStore:
                     del connections[connection_id]
                     self._write_file(connections, provider)
             self._keyring_delete(provider, connection_id, verify=True)
+
+    def prune(self, provider: str, keep: Optional[str] = None) -> int:
+        """Remove the provider's records in the token file under any
+        connection other than ``keep`` (all of them when ``keep`` is
+        None), and return how many were removed.
+
+        Covers a connect that stopped after saving new tokens but before
+        recording their connection, and tokens left by an earlier
+        connection. The file belongs to this config folder, so another
+        installation is never touched. Keyring entries cannot be listed
+        portably and are not pruned. Raises TokenStoreError when the file
+        cannot be read or written.
+        """
+        check_provider(provider)
+        if keep is not None:
+            _check_connection(keep)
+        with self._lock:
+            data = self._read_file()
+            if data is None:
+                return 0
+            connections = dict(data["connections"])
+            stale = [
+                cid
+                for cid, record in connections.items()
+                if record.get("provider") == provider and cid != keep
+            ]
+            if not stale:
+                return 0
+            for cid in stale:
+                del connections[cid]
+            self._write_file(connections, provider)
+            return len(stale)
 
     def _keyring_delete(self, provider: str, connection_id: str, *, verify: bool):
         try:

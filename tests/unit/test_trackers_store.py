@@ -279,3 +279,61 @@ class TestCompatibility:
     def test_schema_version_is_unchanged(self):
         from memanga.state import STATE_SCHEMA_VERSION
         assert STATE_SCHEMA_VERSION == 1
+
+
+class TestConnectionIdForTokensFirst:
+    """Stage 5 connect: tokens are stored under an id made beforehand,
+    and a failed save leaves the previous connection in memory."""
+
+    CID = "d" * 32
+
+    def test_new_connection_uses_the_given_id(self, state):
+        assert state.trackers.connect_account(
+            "anilist", 1, "reader", connection_id=self.CID, auth_state="ok") is True
+        assert _reload(state).trackers.get_account("anilist")["connection_id"] == self.CID
+
+    def test_same_account_keeps_its_own_id(self, connected):
+        before = connected.trackers.get_account("anilist")["connection_id"]
+        assert connected.trackers.connect_account(
+            "anilist", 1, "reader", connection_id=self.CID) is False
+        assert connected.trackers.get_account("anilist")["connection_id"] == before
+
+    def test_block_with_a_malformed_id_counts_as_new(self, connected):
+        connected._data["trackers"]["anilist"]["connection_id"] = "hand-edited"
+        assert connected.trackers.connect_account(
+            "anilist", 1, "reader", connection_id=self.CID) is True
+        assert connected.trackers.get_account("anilist")["connection_id"] == self.CID
+
+    @pytest.mark.parametrize("bad", ["planted", "D" * 32, "d" * 31, 5])
+    def test_given_id_must_look_like_one_made_here(self, state, bad):
+        with pytest.raises(ValueError):
+            state.trackers.connect_account("anilist", 1, "x", connection_id=bad)
+        assert "trackers" not in state._data
+
+    @pytest.mark.parametrize("first", [True, False])
+    def test_failed_save_puts_the_previous_block_and_snapshots_back(
+            self, connected, monkeypatch, first):
+        if first:
+            connected.trackers.disconnect("anilist")
+        else:
+            connected.trackers.set_snapshot("A", "anilist", _record())
+        connected.trackers.connect_account("mal", 7, "m")
+        before = json.loads(json.dumps(connected._data))
+
+        def broken():
+            raise OSError("disk full")
+        monkeypatch.setattr(connected, "save", broken)
+        with pytest.raises(OSError):
+            connected.trackers.connect_account(
+                "anilist", 2, "other", connection_id=self.CID, auth_state="ok")
+        assert connected._data == before
+        if not first:
+            assert connected.trackers.get_snapshot("A", "anilist") is not None
+
+    def test_failed_save_of_the_first_block_leaves_no_trackers_key(self, state, monkeypatch):
+        def broken():
+            raise OSError("disk full")
+        monkeypatch.setattr(state, "save", broken)
+        with pytest.raises(OSError):
+            state.trackers.connect_account("anilist", 1, "x", connection_id=self.CID)
+        assert "trackers" not in state._data
