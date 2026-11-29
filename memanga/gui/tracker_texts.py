@@ -749,3 +749,290 @@ def sync_closed_failed_text(error: Any) -> str:
 def sync_closed_toast(stopped: bool) -> str:
     what = "stopped" if stopped else "finished"
     return f"Tracker sync {what} (details in Notifications)"
+
+
+# ── Detail: the Trackers block, Link, Unlink, Choose source ─────────────
+# ``view`` is a ``tracker_detail.PairView`` and ``facts`` a
+# ``tracker_detail.ProgressFacts``; only their attributes are read. No
+# sentence holds an account name or id, a connection id or a command.
+
+BLOCK_HEADING = "Trackers"
+SYNC_HINT = "To send or raise progress, use Sync now in Settings → Trackers."
+LINK_LABEL = "Link…"
+OPEN_LABEL = "Open page"
+UNLINK_LABEL = "Unlink…"
+LINKING = "Linking…"
+UNLINKING = "Unlinking…"
+LINK_WAITING = "Waiting for a tracker update to finish…"
+REPLACE_LABEL = "Replace link"
+CHOOSE_SOURCE = "Choose source…"
+CHOOSE_SOURCE_NAME = "Choose a source"
+NO_SOURCE_CHAPTERS = "No source yet, so there is no chapter list. Choose a source above."
+MANUAL_HINT = "Manual: download chapters individually below"
+MANUAL_TOAST = "Mode: Manual — chapters won't auto-download"
+_UNKNOWN_STATUS = "status not known to this version"
+_MARK_REASONS = {
+    "unreachable": "the tracker could not be reached",
+    "refused": "the tracker refused the update",
+    "out_of_range": "the chapter number is outside what the tracker accepts",
+    "not_on_list": "the series is not on your list there",
+}
+
+
+def _iso_date(value: Any) -> Optional[str]:
+    """The local date of an ISO time with a zone, or None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        when = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        return None
+    try:
+        return when.astimezone().strftime("%Y-%m-%d")
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _tracker_status(view: Any) -> str:
+    """The tracker's own status in words, never the local one."""
+    words = _STATUS_WORDS.get(view.status) if view.status else None
+    if words is None:
+        return _UNKNOWN_STATUS
+    if view.repeating and words != "Re-reading":
+        return f"{words} · re-reading"
+    return words
+
+
+def pair_line(view: Any) -> str:
+    name = label(view.provider)
+    if not view.linked:
+        return f"{name}: not linked"
+    if not view.connected:
+        return f"{name}: linked (id {view.media_id}). {name} is not connected."
+    if view.record == "damaged":
+        return f"{name}: linked (id {view.media_id}). The stored details cannot be read."
+    if view.record != "snapshot":
+        return f"{name}: linked (id {view.media_id}). Not read from {name} yet."
+    chapter = f"chapter {view.progress}"
+    if view.total:
+        chapter += f" of {view.total}"
+    parts = [_tracker_status(view), chapter]
+    date = _iso_date(view.fetched_at)
+    if date is not None:
+        parts.append(f"read from {name} on {date}")
+    return f"{name}: {' · '.join(parts)} (id {view.media_id})"
+
+
+def pair_state(view: Any) -> str:
+    """The stored sync state of a linked pair, and what a new sign-in
+    needs; empty when there is nothing to say."""
+    sync = view.sync
+    here = view.here or 0
+    words = ""
+    if sync == "up_to_date":
+        words = "Up to date."
+    elif sync == "ahead":
+        words = (f"{here} here. Not sent." if view.progress is None
+                 else f"{here} here, {view.progress} there. Not sent.")
+    elif sync == "behind":
+        words = f"{view.progress} there, {here} here."
+    elif sync == "queued":
+        words = "Queued to send."
+    elif sync == "retrying":
+        words = f"Trying again at {local_time(view.retry_at)}."
+    elif sync in ("needs_attention", "failed"):
+        head = "Needs attention" if sync == "needs_attention" else "Not sent"
+        reason = _MARK_REASONS.get(view.error)
+        words = f"{head}: {reason}." if reason else f"{head}."
+    if view.linked and view.sign_in:
+        name = label(view.provider)
+        again = f"{name} needs a new sign-in. Reconnect it in Settings → Trackers."
+        words = f"{words} {again}" if words else again
+    return words
+
+
+def link_name(provider: Any) -> str:
+    return f"Link to {label(provider)}"
+
+
+def open_name(provider: Any) -> str:
+    return f"Open the {label(provider)} page"
+
+
+def unlink_name(provider: Any) -> str:
+    return f"Unlink from {label(provider)}"
+
+
+def link_description(title: Any, provider: Any) -> str:
+    return f"Link {title} to its {label(provider)} entry (asks for the id or page)"
+
+
+def open_description(title: Any, provider: Any, url: Any) -> str:
+    return f"{title} on {label(provider)}: {url}"
+
+
+def unlink_description(title: Any, provider: Any) -> str:
+    return f"Unlink {title} from {label(provider)} (asks first)"
+
+
+def link_title(provider: Any) -> str:
+    return link_name(provider)
+
+
+def unlink_title(provider: Any) -> str:
+    return unlink_name(provider)
+
+
+def link_field_name(provider: Any) -> str:
+    return f"{label(provider)} id or page address"
+
+
+def link_intro(provider: Any) -> str:
+    name = label(provider)
+    return (
+        f"Enter the {name} id of the series, or the address of its {name} manga "
+        f"page. Nothing is sent to {name}, and it need not be connected."
+    )
+
+
+def replace_question(title: Any, provider: Any, old: Any, new: Any) -> str:
+    name = label(provider)
+    return (
+        f"{title} is linked to {name} id {old}. Replace it with id {new}? The stored "
+        f"{name} details of the old link, and an update waiting to be sent for it, "
+        "are dropped. Nothing is sent."
+    )
+
+
+def unlink_question(title: Any, provider: Any, waiting: bool) -> str:
+    name = label(provider)
+    text = (
+        f"Unlink {title} from {name}? Nothing is sent; the entry on your {name} list "
+        f"stays. The stored {name} details of this series are removed."
+    )
+    if waiting:
+        text += " An update waiting to be sent is dropped."
+    return text
+
+
+def link_toast(provider: Any, data: Dict[str, Any]) -> str:
+    if data.get("replaced") is not None:
+        return "Link replaced. Nothing was sent."
+    if not data.get("changed"):
+        return f"Already linked to that {label(provider)} entry."
+    return f"Linked to {label(provider)}. Nothing was sent."
+
+
+def unlink_toast(provider: Any, removed: Any) -> str:
+    if not removed:
+        return "Nothing to unlink."
+    return f"Unlinked from {label(provider)}. Nothing was sent."
+
+
+def link_failure_text(code: Optional[str], provider: Any, data: Dict[str, Any]) -> str:
+    """The sentence for a failed link or unlink. The engine's sentence for
+    a refused id or address is fixed text and never repeats the input."""
+    name = label(provider)
+    if code == "ref":
+        return str(data.get("text") or f"Expected the {name} id or the address of its page.")
+    if code == "owner":
+        return (
+            f"That {name} entry is already linked to ‘{data.get('owner')}’. Unlink it "
+            "there first."
+        )
+    if code == "changed":
+        return "The link changed meanwhile. Nothing was changed."
+    if code == "gone":
+        return "That series is no longer in the library."
+    if code in ("load_error", "files"):
+        return "The library files could not be read. Nothing was changed."
+    if code == "rollback_state":
+        return (
+            "The change failed and the tracker details could not be put back. The "
+            "library was not changed. Try again."
+        )
+    if code == "rollback_config":
+        return (
+            "The change failed and the library file could not be put back as it was. "
+            "Check the library before going on."
+        )
+    if code == "busy":
+        return SYNC_BUSY
+    return f"Something went wrong ({data.get('error') or 'error'}). Nothing was changed."
+
+
+def mode_hint(facts: Any) -> str:
+    """What the series' mode does next. "Auto" sentences say what the next
+    check downloads, and that a first batch that looks too large is held."""
+    if not facts.auto:
+        return MANUAL_HINT
+    if facts.held:
+        return (
+            f"Auto: a first batch of {plural(facts.held, 'chapter')} is held back. It is "
+            "accepted from the command line, not in the app."
+        )
+    if not facts.has_source:
+        start = facts.last_chapter or facts.baseline
+        if start:
+            return f"Auto: once a source is chosen, the next check downloads chapters after {start}"
+        return "Auto: once a source is chosen, the next check downloads every chapter it finds"
+    if not facts.downloaded:
+        if facts.last_chapter:
+            return (
+                f"Auto: the next check downloads chapters after {facts.last_chapter}. "
+                "A first batch that looks too large is held back instead."
+            )
+        return "Auto: the next check downloads every chapter the source lists"
+    return "Auto: new chapters download after each check"
+
+
+def mode_toast(facts: Any) -> str:
+    return MANUAL_TOAST if not facts.auto else f"Mode: {mode_hint(facts)}"
+
+
+def mode_not_changed(error: Any) -> str:
+    return f"The mode was not changed ({error or 'error'})."
+
+
+def source_not_set(error: Any) -> str:
+    return f"The source was not set ({error or 'error'}). Nothing was changed."
+
+
+def baseline_not_saved(error: Any) -> str:
+    return (
+        "Nothing was saved: where automatic downloads start could not be recorded "
+        f"({error or 'error'})."
+    )
+
+
+def _without_auto(hint: str) -> str:
+    rest = hint[len("Auto: "):] if hint.startswith("Auto: ") else hint
+    return rest[:1].upper() + rest[1:]
+
+
+def source_set_text(facts: Any) -> str:
+    if not facts.auto:
+        return "Source set. Nothing downloads by itself: this series is on Manual."
+    return f"Source set. {_without_auto(mode_hint(facts))}"
+
+
+def choose_source_description(title: Any, facts: Any) -> str:
+    """What choosing a source leads to, said before it is pressed."""
+    if not facts.auto:
+        return (
+            f"Choose a source for {title}. It is on Manual: nothing downloads by "
+            "itself."
+        )
+    return f"Choose a source for {title}. {mode_hint(facts)}"
+
+
+def row_source_text(progress: Any) -> str:
+    """The Library list row of a source-free series with read progress."""
+    return f"No source · read to {progress}"
+
+
+def source_refused(reason: Any) -> str:
+    """A chosen address that the source rule refuses (its fixed reason)."""
+    return f"The source was not set: {reason or 'the address is not supported'}."

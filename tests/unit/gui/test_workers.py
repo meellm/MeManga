@@ -922,6 +922,47 @@ class TestCheckUpdates:
         assert done[0]["request_id"] == "Correlated one:1"
 
 
+
+class TestFirstCheckAfterTrackerProgress:
+    """A source-free manual series read to 40 elsewhere gets a source and
+    its starting point, then Auto: its first check takes only what comes
+    after 40, and the check itself downloads nothing."""
+
+    def test_only_chapters_after_the_progress(self, worker, event_bus, state,
+                                              patch_get_scraper, monkeypatch):
+        import time
+        from memanga.scrapers.base import Chapter
+
+        patch_get_scraper._chapters = [
+            Chapter(number=str(n), title="", url=f"https://mock.test/c/{n}")
+            for n in range(38, 43)]
+        title = "Read Along"
+        state.library.raise_read_elsewhere_upto(title, 40)
+        manga = {"title": title, "status": "reading", "mode": "manual",
+                 "sources": []}
+        manga["sources"] = [{"url": "https://mock.test/m", "source": "mock.test"}]
+        assert state.library.ensure_download_baseline(title) == "40"
+        manga["mode"] = "auto"
+        downloads = []
+        monkeypatch.setattr(worker, "download_chapter",
+                            lambda *a, **k: downloads.append((a, k)))
+
+        done = []
+        event_bus.subscribe("check_complete", lambda d: done.append(d))
+        worker.check_updates([manga], state, config=None, force=True)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not done:
+            event_bus.poll()
+            time.sleep(0.02)
+        event_bus.poll()
+        assert done, "check_complete never fired"
+        [result] = done[0]["results"]
+        assert sorted((c.number for c in result["chapters"]), key=float) == ["41", "42"]
+        assert downloads == []
+        assert state.get_suspicious_batch(title) is None
+        assert state.library.get_read_elsewhere_upto(title) == 40
+
+
 class TestSearchRelevanceFilter:
     """Regression for the 'searching Blue Lock returns Beastars, Tokyo
     Ghoul, …' bug. Single-manga aggregators (TGManga, BeastarsManga,

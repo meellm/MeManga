@@ -7,8 +7,8 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from ..backup import merge_backup_state, without_remote_state
 from ..chapters import chapter_sort_key, chapter_value
-from ..trackers.mapping import (MAX_PROGRESS, local_target, read_elsewhere_marks,
-                                valid_progress)
+from ..trackers.mapping import (MAX_PROGRESS, download_baseline, local_target,
+                                read_elsewhere_marks, valid_progress)
 from ._base import StateDomain, snapshot
 
 
@@ -185,6 +185,41 @@ class LibraryStore(StateDomain):
             return local_target(read if isinstance(read, list) else [],
                                 external if isinstance(external, list) else [],
                                 entry.get("read_elsewhere_upto"))
+
+    def ensure_download_baseline(self, manga_title: str) -> Optional[str]:
+        """Record where automatic downloads of a series start, from the
+        progress a tracker reported, and save the state.
+
+        ``last_chapter`` becomes ``download_baseline(read_elsewhere_upto,
+        last_chapter)``: the progress, when there is one and no
+        ``last_chapter`` is set yet (it is never lowered or replaced).
+        Returns the value written, or None when nothing was written. Only
+        ``last_chapter`` and ``last_updated`` change; if the save raises,
+        both are put back in memory and the error is raised.
+        """
+        missing = object()
+        with self._backend._locked() as data:
+            entry = data.get("manga", {}).get(manga_title)
+            if not isinstance(entry, dict):
+                return None
+            value = download_baseline(entry.get("read_elsewhere_upto"),
+                                      entry.get("last_chapter"))
+            if value is None:
+                return None
+            before: Dict[str, Any] = {key: entry.get(key, missing)
+                                      for key in ("last_chapter", "last_updated")}
+            entry["last_chapter"] = value
+            entry["last_updated"] = datetime.now().isoformat()
+            try:
+                self._backend.save()
+            except BaseException:
+                for key, old in before.items():
+                    if old is missing:
+                        entry.pop(key, None)
+                    else:
+                        entry[key] = old
+                raise
+            return value
 
     def resolve_read_elsewhere(self, manga_title: str,
                                chapters: Optional[List[Any]] = None) -> List[str]:

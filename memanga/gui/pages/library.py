@@ -535,11 +535,16 @@ class LibraryPage(BasePage):
             cover_url = manga.get("cover_url")
             thumb = self.app.cover_cache.get_cover(cover_url, size=(36, 48)) if cover_url else None
             new_count = self.app.app_state.get_new_chapters(title)
+            # A series without a source shows how far it was read.
+            from ...downloader.sources import manga_has_source
+            progress = (None if manga_has_source(manga)
+                        else self.app.app_state.library.get_progress(title))
 
             row = MangaRow(
                 self._scroll_content, manga=manga, state_data=state_data,
                 cover_image=thumb, on_click=self._on_manga_click,
                 on_right_click=self._on_right_click, new_count=new_count,
+                progress=progress,
             )
             self._grid_layout.addWidget(row, i, 0)
             self._cards.append((manga, row))

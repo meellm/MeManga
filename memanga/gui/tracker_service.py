@@ -32,6 +32,12 @@ Jobs:
   nothing, marks nothing to be sent and starts no check. From the read
   until the request ends no automatic job starts, so a drain cannot store
   tracker details that the plan's older ones would replace.
+- ``link`` / ``unlink``: Link and Unlink on a series' Detail page. They run
+  the engine's ``link`` and ``unlink`` unchanged: local, offline, no
+  request, no keyring and no connection needed, nothing marked to be sent.
+  A replace is a second request with the id it replaces, checked on this
+  thread. They go to the front of the queue like the account jobs, but
+  automatic jobs are not held for them.
 - Account jobs for Settings → Trackers: ``status`` (the keyring facts),
   ``verify`` (the identity request and, for the same or a first account,
   the save), ``commit`` (the save after an account switch was confirmed)
@@ -114,9 +120,12 @@ SYNC_PREVIEW = "sync_preview"
 SYNC_APPLY = "sync_apply"
 IMPORT_FETCH = "import_fetch"
 IMPORT_APPLY = "import_apply"
+LINK = "link"
+UNLINK = "unlink"
 _ACCOUNT_JOBS = (VERIFY, COMMIT, DISCONNECT)
 # Jobs that go to the front of the queue and end a running drain.
-_FRONT_JOBS = _ACCOUNT_JOBS + (SYNC_PREVIEW, SYNC_APPLY, IMPORT_FETCH, IMPORT_APPLY)
+_FRONT_JOBS = _ACCOUNT_JOBS + (
+    SYNC_PREVIEW, SYNC_APPLY, IMPORT_FETCH, IMPORT_APPLY, LINK, UNLINK)
 # Automatic jobs, held back while a sync request is open.
 _AUTOMATIC_JOBS = (FINISH, DRAIN_ALL)
 REASONS = ("finish", "startup", "online", "check", "timer", "connect", "sync")
@@ -136,6 +145,7 @@ KIND_CONNECT = "connect"
 KIND_DISCONNECT = "disconnect"
 KIND_SYNC = "sync"
 KIND_IMPORT = "import"
+KIND_LINK = "link"  # Link and Unlink on the Detail page
 # Requests during which no automatic job starts.
 _HOLDING_KINDS = (KIND_SYNC, KIND_IMPORT)
 STEP_STATUS = "status"
@@ -152,6 +162,8 @@ STEP_OUTDATED = "outdated"
 STEP_READING = "reading"  # import: {provider, step} before each request
 STEP_PLAN = "plan"  # import: the session is ready (import_session)
 STEP_REFUSED = "refused"  # import: the engine refused Import; still open
+STEP_LINKED = "linked"  # link: {id, changed, replaced}
+STEP_UNLINKED = "unlinked"  # unlink: {removed}
 CANCELLED = "cancelled"
 TIMED_OUT = "timed_out"
 NOT_ACCEPTED = "not_accepted"
@@ -178,6 +190,14 @@ CONNECTION_CHANGED = "connection_changed"
 SIGN_IN = "sign_in"
 ROLLBACK_CONFIG = "rollback_config"
 ROLLBACK_STATE = "rollback_state"
+# Link and Unlink failures beside busy, internal and the two above.
+REF = "ref"  # not an id or that tracker's https manga page: {text}
+OTHER_ID = "other_id"  # the series is linked to another id: {existing_id, id}
+OWNER = "owner"  # that entry is linked to another series: {owner}
+CHANGED = "changed"  # the link is not the one a replace was about
+GONE = "gone"  # the series is not in the library
+LOAD_ERROR = "load_error"
+FILES = "files"
 _PLAN_KEYS = ("providers", "truncated", "read_at", "counts", "totals")
 
 _PAIR_KEYS = ("title", "provider", "outcome", "progress", "at_total", "completed_there")
@@ -255,7 +275,9 @@ class _Request:
         self.forget_links = False
         self.client_id = ""
         self.redirect_uri = ""
-        self.text: Optional[str] = None  # AniList paste, until verify
+        self.text: Optional[str] = None  # AniList paste, or a link's typed text
+        self.title: Optional[str] = None  # the series of a link or unlink
+        self.replace_id: Optional[int] = None  # the id a link replaces
         self.pasted: Optional[str] = None  # MyAnimeList paste
         self.tokens: Any = None  # MyAnimeList tokens, until verify
         self.expires_at: Optional[float] = None
@@ -644,6 +666,47 @@ class TrackerService:
             req.apply_args = True
         return self._enqueue(IMPORT_APPLY, None, KIND_IMPORT, rid=rid, front=True)
 
+    def link(
+        self, title: str, provider: str, text: Any, replace_id: Optional[int] = None
+    ) -> int:
+        """Link the series ``title`` on ``provider`` to the id or page
+        address ``text`` (``linked`` result), offline. With ``replace_id``
+        an existing link to that id is replaced; the series must still be
+        linked to it when the job runs (else ``changed``). One tracker
+        action at a time: ``busy`` while a sign-in, an account job, a sync,
+        an import or another link is open, or while the service is paused.
+        The text stays in this request until the job reads it."""
+        return self._link_request(LINK, title, provider, text, replace_id)
+
+    def unlink(self, title: str, provider: str) -> int:
+        """Remove the series' link to ``provider`` and its stored details
+        (``unlinked`` result), offline. ``busy`` as for :meth:`link`."""
+        return self._link_request(UNLINK, title, provider, None, None)
+
+    def _link_request(
+        self,
+        job: str,
+        title: str,
+        provider: str,
+        text: Any,
+        replace_id: Optional[int],
+    ) -> int:
+        if provider not in _LABELS:
+            raise ValueError("unknown tracker")
+        with self._lock:
+            req = self._new_locked(KIND_LINK, provider)
+            busy = self._account_busy_locked() or self._paused
+            if not busy and not self._closed:
+                req.title = title
+                req.text = text if isinstance(text, str) else ""
+                req.replace_id = replace_id
+                self._active = req
+        if busy:
+            self._end(req, STEP_FAILED, BUSY)
+        else:
+            self._enqueue(job, None, KIND_LINK, rid=req.rid, front=True)
+        return req.rid
+
     def cancel(self, rid: int) -> bool:
         """End request ``rid``: its sign-in stops, its queued jobs are
         dropped and nothing more is delivered for it. True when no save
@@ -651,14 +714,16 @@ class TrackerService:
         its save started (it runs to its end; tracker_accounts_changed
         reports the outcome). For an import: True while no Import of it
         runs (nothing is stored but upkeep); False while it runs, and the
-        request goes on to its outcome."""
+        request goes on to its outcome. A link or unlink likewise: True
+        until its job starts, nothing written; False after."""
         with self._lock:
             req = self._requests.get(rid)
             if req is None:
                 return True
-            if req.kind == KIND_IMPORT and req.saving:
-                # Import is local, short and not interruptible: it runs to
-                # its end and its outcome is posted as usual.
+            if req.kind in (KIND_IMPORT, KIND_LINK) and req.saving:
+                # Import, link and unlink are local, short and not
+                # interruptible: they run to their end and their outcome
+                # is posted as usual.
                 return False
             started = req.saving
             req.cancelled = True
@@ -882,7 +947,7 @@ class TrackerService:
         self, kind: str, title: Optional[str], reason: str, rid: Optional[int] = None
     ) -> None:
         if kind in (STATUS, VERIFY, COMMIT, DISCONNECT, SYNC_PREVIEW, SYNC_APPLY,
-                    IMPORT_FETCH, IMPORT_APPLY):
+                    IMPORT_FETCH, IMPORT_APPLY, LINK, UNLINK):
             with self._lock:
                 req = self._requests.get(rid) if rid is not None else None
                 if req is None or req.cancelled or self._closed:
@@ -896,6 +961,8 @@ class TrackerService:
                 SYNC_APPLY: self._sync_apply_job,
                 IMPORT_FETCH: self._import_fetch_job,
                 IMPORT_APPLY: self._import_apply_job,
+                LINK: self._link_job,
+                UNLINK: self._unlink_job,
             }[kind](req)
             return
         config, state = self._get_config(), self._get_state()
@@ -1338,6 +1405,129 @@ class TrackerService:
         self._end(req, STEP_DONE, None, import_done_payload(result, state))
         if result.config_saved:
             self._events.publish("library_updated", {"action": "tracker_import"})
+
+    # ── Link and Unlink ────────────────────────────────────────────────
+
+    def _link_start(self, req: _Request) -> Optional[str]:
+        """Mark the request as started, under the lock, and take its text;
+        None when it was cancelled before (then nothing is written)."""
+        with self._lock:
+            if req.cancelled or self._closed:
+                return None
+            req.saving = True
+            text, req.text = req.text, None
+        self._post(req, STEP_SAVING)
+        return text or ""
+
+    def _link_failed(
+        self, req: _Request, error: BaseException, media_id: Optional[int] = None
+    ) -> None:
+        """The code of a failed link or unlink: fixed texts, ids, a library
+        title and class names only, never the typed text."""
+        try:
+            from ..trackers import importer
+        except Exception:  # then it is an internal failure
+            importer = None
+        if importer is not None and isinstance(error, importer.LinkConflict):
+            if error.existing_id is not None:
+                self._end(req, STEP_FAILED, OTHER_ID,
+                          {"existing_id": error.existing_id, "id": media_id})
+            else:
+                self._end(req, STEP_FAILED, OWNER, {"owner": error.owner})
+            return
+        if importer is not None and isinstance(error, importer.RollbackFailed):
+            code = ROLLBACK_STATE if error.file == "state" else ROLLBACK_CONFIG
+            logger.warning("Tracker link failed and was not put back (%s)", error.file)
+            self._end(req, STEP_FAILED, code, {"error": type(error).__name__})
+            return
+        if (
+            importer is not None
+            and isinstance(error, importer.PlanError)
+            and error.code in (LOAD_ERROR, FILES)
+        ):
+            self._end(req, STEP_FAILED, error.code, {})
+            return
+        name = type(error).__name__
+        logger.warning("Tracker link did not finish (%s)", name)
+        self._end(req, STEP_FAILED, INTERNAL, {"error": name})
+
+    def _link_job(self, req: _Request) -> None:
+        """The engine's ``link``, and nothing else: no request, no keyring,
+        no stored entry, no mark, no change to status, mode or sources.
+        Results are posted after the config and state locks are let go."""
+        text = self._link_start(req)
+        if text is None:
+            return
+        provider, title = req.provider, req.title
+        assert provider is not None and title is not None
+        config, state = self._get_config(), self._get_state()
+        media_id: Optional[int] = None
+        refused: Optional[str] = None
+        result: Any = None
+        try:
+            from ..trackers import importer
+            from ..trackers.model import manga_bindings
+
+            try:
+                media_id = importer.parse_media_ref(provider, text)
+            except ValueError as e:
+                refused = str(e)
+            finally:
+                del text
+            if refused is None:
+                with config._lock, state._lock:
+                    entry = _entry(config, title)
+                    replace = req.replace_id is not None
+                    if entry is None:
+                        refused = GONE
+                    elif replace and manga_bindings(entry).get(provider) != req.replace_id:
+                        refused = CHANGED
+                    else:
+                        result = importer.link(
+                            config, state, title, provider, media_id, replace=replace
+                        )
+        except Exception as e:
+            self._link_failed(req, e, media_id)
+            return
+        if result is None:
+            if refused in (GONE, CHANGED):
+                self._end(req, STEP_FAILED, refused)
+            else:
+                # The engine's fixed sentence; it never repeats the input.
+                self._end(req, STEP_FAILED, REF, {"text": refused})
+            return
+        self._end(
+            req,
+            STEP_LINKED,
+            None,
+            {"id": media_id, "changed": result.changed, "replaced": result.replaced},
+        )
+        if result.changed:
+            self._events.publish("library_updated", {"action": "tracker_link", "title": title})
+
+    def _unlink_job(self, req: _Request) -> None:
+        """The engine's ``unlink``, and nothing else."""
+        if self._link_start(req) is None:
+            return
+        provider, title = req.provider, req.title
+        assert provider is not None and title is not None
+        config, state = self._get_config(), self._get_state()
+        removed: Optional[bool] = None
+        try:
+            from ..trackers import importer
+
+            with config._lock, state._lock:
+                if _entry(config, title) is not None:
+                    removed = importer.unlink(config, state, title, provider)
+        except Exception as e:
+            self._link_failed(req, e)
+            return
+        if removed is None:
+            self._end(req, STEP_FAILED, GONE)
+            return
+        self._end(req, STEP_UNLINKED, None, {"removed": removed})
+        if removed:
+            self._events.publish("library_updated", {"action": "tracker_link", "title": title})
 
     # ── Sign-in thread (MyAnimeList) ───────────────────────────────────
 

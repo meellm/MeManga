@@ -273,6 +273,15 @@ class MeMangaApp(QMainWindow):
             # No invisible Tab stops on page scroll areas (issue #396).
             disable_scroll_area_focus(page)
 
+    def register_tracker_request(self, rid, receiver):
+        """Hand the results of tracker request ``rid`` to ``receiver``. The
+        Settings page takes every request's mailbox; pages other than it
+        register through here."""
+        self._pages["settings"].register_tracker_request(rid, receiver)
+
+    def unregister_tracker_request(self, rid):
+        self._pages["settings"].unregister_tracker_request(rid)
+
     def show_page(self, name: str, **kwargs):
         if name == self._current_page and not kwargs:
             return

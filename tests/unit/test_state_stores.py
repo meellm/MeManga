@@ -859,3 +859,69 @@ class TestGuiFlow:
         s = _reload(s)
         assert s.get_notifications() == []
         assert s.get_recent_searches() == []
+
+
+class TestDownloadBaseline:
+    """Where automatic downloads of a series start, from the progress a
+    tracker reported: written once, saved at once, never lowered."""
+
+    TITLE = "Read Along"
+
+    def _entry(self, state):
+        return json.loads(state.state_path.read_text())["manga"][self.TITLE]
+
+    def _seed(self, state, upto=None, last=None):
+        state.library.mark_external(self.TITLE, "1")  # makes the entry
+        if upto is not None:
+            state.library.raise_read_elsewhere_upto(self.TITLE, upto)
+        if last is not None:
+            state.library.set_last_chapter(self.TITLE, last)
+        state.save()
+        return state.state_path.read_bytes()
+
+    def test_progress_and_no_start_writes_it_and_saves(self, state):
+        self._seed(state, upto=40)
+        before = self._entry(state)
+        assert state.library.ensure_download_baseline(self.TITLE) == "40"
+        after = self._entry(state)  # on disk, not only in memory
+        assert after["last_chapter"] == "40"
+        assert after["last_updated"] != before["last_updated"]
+        assert ({k: v for k, v in after.items() if k not in ("last_chapter", "last_updated")}
+                == {k: v for k, v in before.items()
+                    if k not in ("last_chapter", "last_updated")})
+        assert after["read_elsewhere_upto"] == 40
+        # A second call writes nothing.
+        saved = state.state_path.read_bytes()
+        assert state.library.ensure_download_baseline(self.TITLE) is None
+        assert state.state_path.read_bytes() == saved
+
+    @pytest.mark.parametrize("upto, last", [
+        (None, None),   # no progress
+        (None, "7"),
+        (40, "12"),     # an existing start, lower: kept
+        (40, "55"),     # higher: kept
+        (40, "Extra"),  # a label: kept
+    ])
+    def test_nothing_to_write_leaves_the_file(self, state, upto, last):
+        raw = self._seed(state, upto=upto, last=last)
+        assert state.library.ensure_download_baseline(self.TITLE) is None
+        assert state.state_path.read_bytes() == raw
+        assert state.library.get_last_chapter(self.TITLE) == last
+
+    def test_unknown_series_writes_nothing(self, state):
+        raw = self._seed(state, upto=40)
+        assert state.library.ensure_download_baseline("Not Here") is None
+        assert state.state_path.read_bytes() == raw
+
+    def test_a_failed_save_puts_the_old_values_back(self, state, monkeypatch):
+        raw = self._seed(state, upto=40)
+        memory = state.library.get_entry(self.TITLE)
+
+        def refuse():
+            raise OSError("disk full")
+        monkeypatch.setattr(state, "save", refuse)
+        with pytest.raises(OSError):
+            state.library.ensure_download_baseline(self.TITLE)
+        assert state.library.get_entry(self.TITLE) == memory
+        assert state.library.get_last_chapter(self.TITLE) is None
+        assert state.state_path.read_bytes() == raw

@@ -430,3 +430,36 @@ class TestFitsTheWindow:
         assert name.text() == full and name.toolTip() == full
         assert not name.wordWrap()
         assert name.height() < 2 * name.fontMetrics().height()
+
+    def test_a_title_of_two_lines_leaves_the_controls_whole(
+            self, app_window, qapp, detail, sample_manga):
+        """At the minimum width a wrapped title took its second line out
+        of the controls card and cut the reader-layout control off."""
+        from PySide6.QtCore import QPoint
+        from PySide6.QtWidgets import QLabel
+        page = detail(manga=dict(
+            sample_manga, title="A Fairly Long Invented Title For The Hero"))
+
+        def settle(width, height):
+            app_window.resize(width, height)
+            for _ in range(3):
+                qapp.processEvents()
+            return next(label for label in page.findChildren(QLabel)
+                        if label.property("role") == "detail_title"
+                        and label.isVisible())
+
+        def whole(label):
+            card = page._controls_card
+            assert label.height() >= label.heightForWidth(label.width())
+            assert card.height() >= card.heightForWidth(card.width())
+            combo = page._layout_combo
+            bottom = combo.mapTo(card, QPoint(0, combo.height())).y()
+            assert bottom <= card.height(), (bottom, card.height())
+
+        label = settle(900, 600)
+        # The case holds only if the title really wraps here.
+        assert (label.heightForWidth(label.width())
+                >= 2 * label.fontMetrics().lineSpacing())
+        whole(label)
+        whole(settle(1100, 750))
+        whole(settle(900, 600))
