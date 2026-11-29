@@ -943,6 +943,38 @@ class TestTrackers:
         assert "token store unavailable" in result.message
         assert self.TOKEN not in self._text(result)
 
+    def _sync_state(self, config, state, keyring, *marks):
+        config.set("manga", [{"title": t, "trackers": {"anilist": {"id": n}}}
+                             for n, t in enumerate("ABCD", 1)])
+        self._connect(state, keyring, expires_at=4_000_000_000)
+        for title, mark in zip("ABCD", marks):
+            state.trackers.set_pending(title, "anilist", "ABCD".index(title) + 1, mark)
+
+    def test_queued_ahead_and_back_off_are_reported_not_warned(self, config, state):
+        keyring = self._Keyring()
+        self._sync_state(config, state, keyring, {"state": "pending", "attempts": 0},
+                         {"state": "retrying", "attempts": 2})
+        state.trackers.update_account("anilist", backoff_until=4_000_000_000,
+                                      backoff_kind="rate")
+        result = self._check(config, state, keyring)
+        assert result.status == doctor.OK
+        details = result.details["anilist"]
+        assert (details["pending"], details["needs_attention"], details["failed"]) == (2, 0, 0)
+        assert details["backoff_until"] is not None
+
+    def test_updates_that_need_attention_or_failed_warn(self, config, state):
+        keyring = self._Keyring()
+        self._sync_state(config, state, keyring,
+                         {"state": "needs_attention", "last_error": "not_on_list"},
+                         {"state": "failed", "last_error": "refused"})
+        result = self._check(config, state, keyring)
+        assert result.status == doctor.WARNING
+        assert "AniList: 2 updates need attention; run 'memanga tracker sync'" in result.message
+        assert (result.details["anilist"]["needs_attention"],
+                result.details["anilist"]["failed"]) == (1, 1)
+        for secret in (self.NAME, self.TOKEN, "424242"):
+            assert secret not in self._text(result)
+
     def test_trackers_is_a_selectable_check(self, config, state):
         results = doctor.run_checks(config, state, only={"trackers"})
         assert [r.name for r in results] == ["trackers"]

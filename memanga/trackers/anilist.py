@@ -1,5 +1,5 @@
 """AniList client: the signed-in user, their manga list, one list entry,
-and progress updates.
+the chapter counts of series, and progress updates.
 
 AniList has one GraphQL endpoint. A request is authenticated with the
 user's access token as a ``Bearer`` header; the token comes from the
@@ -25,7 +25,12 @@ What the API documents and this client relies on:
 - HTTP 403, or an error with status 403, means the API is disabled for
   now or the address is blocked. Unless the message is ``Invalid token``,
   it is not about the token: the caller backs off
-  (:class:`~memanga.trackers.http.ProviderBlocked`).
+  (:class:`~memanga.trackers.http.ProviderBlocked`);
+- ``Page`` takes at most 50 per page, and ``Page.media(id_in, type)``
+  filters by series id and type. ``Media.chapters`` is the chapter count
+  when the series is complete, so it is unknown for a running series.
+  What a page leaves out (an unknown id, for example) is not documented;
+  a series that is not returned is treated as not found.
 
 Every value read from a response is checked for its type and range, and
 the ids in it must be the ones asked for; anything else fails the whole
@@ -71,9 +76,12 @@ COLLECTION_CAP = 11_000
 # still has more after this is refused rather than returned in part.
 MAX_CHUNKS = 30
 
-# The only statuses MeManga writes: a progress update may mark an entry
-# current or completed, nothing else.
-WRITE_STATUSES = ("CURRENT", "COMPLETED")
+# The only status MeManga writes, with a progress update: current. It
+# never sends COMPLETED.
+WRITE_STATUSES = ("CURRENT",)
+# Largest page of series the totals read asks for (the documented maximum
+# of perPage).
+TOTALS_PER_PAGE = 50
 
 # Error messages that mean the token is not accepted, compared after
 # strip() and casefold(). Exact, never a substring.
@@ -107,6 +115,13 @@ _ENTRY_QUERY = (
     "query ($userId: Int!, $mediaId: Int!) {"
     " MediaList(userId: $userId, mediaId: $mediaId, type: MANGA) {"
     " " + _ENTRY_FIELDS + " media { id type chapters } } }"
+)
+
+
+_TOTALS_QUERY = (
+    "query ($ids: [Int], $perPage: Int) {"
+    " Page(page: 1, perPage: $perPage) {"
+    " media(id_in: $ids, type: MANGA) { id type chapters } } }"
 )
 
 
@@ -552,6 +567,41 @@ class AniListClient:
         )
         return found
 
+    def series_totals(
+        self, media_ids: Any, *, budget: Optional[Budget] = None
+    ) -> Dict[int, Optional[int]]:
+        """The chapter count of each series in ``media_ids`` (None when
+        AniList does not know it), read in pages of TOTALS_PER_PAGE, one
+        request per page and none for an empty list. A series AniList does
+        not return is left out of the result. An item that is not one of
+        the ids asked for, or not a manga, fails the call."""
+        ids: List[int] = []
+        for value in media_ids:
+            if remote_id(value) is None:
+                raise ValueError("ids must be positive whole numbers")
+            if value not in ids:
+                ids.append(value)
+        found: Dict[int, Optional[int]] = {}
+        for start in range(0, len(ids), TOTALS_PER_PAGE):
+            asked = ids[start : start + TOTALS_PER_PAGE]
+            data = self._request(
+                _TOTALS_QUERY, {"ids": asked, "perPage": TOTALS_PER_PAGE}, budget
+            )
+            page = _object(data.get("Page"), "series list")
+            media = page.get("media")
+            if not isinstance(media, list):
+                raise _bad("series list")
+            for raw in media:
+                item = _object(raw, "series")
+                media_id = _id(item.get("id"), "series")
+                if media_id not in asked or item.get("type") != "MANGA":
+                    raise _bad("series")
+                chapters = _optional_count(item.get("chapters"), "chapter count")
+                if media_id in found and found[media_id] != chapters:
+                    raise _bad("series list")
+                found[media_id] = chapters
+        return found
+
     def save_progress(
         self,
         user_id: int,
@@ -562,9 +612,8 @@ class AniListClient:
         budget: Optional[Budget] = None,
     ) -> RemoteEntry:
         """Set the progress of ``media_id`` on the list, and its status
-        when ``status`` is given (``CURRENT`` or ``COMPLETED`` only). The
-        series is added when it is not listed. Nothing else is sent, so
-        the provider keeps every other field.
+        when ``status`` is given (``CURRENT`` only). The series is added
+        when it is not listed. Nothing else is sent.
 
         ``user_id`` is the signed-in user; the saved entry must be theirs,
         for ``media_id``, with the progress sent, or the call fails.
@@ -574,7 +623,7 @@ class AniListClient:
         if valid_progress(progress) is None:
             raise ValueError("progress is outside the supported range")
         if status is not None and status not in WRITE_STATUSES:
-            raise ValueError("MeManga only writes CURRENT or COMPLETED")
+            raise ValueError("MeManga only writes CURRENT")
         variables: Dict[str, Any] = {"mediaId": media_id, "progress": progress}
         if status is not None:
             variables["status"] = status

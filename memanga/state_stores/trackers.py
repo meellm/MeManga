@@ -16,6 +16,15 @@ about a series; it lives under the series so rename and remove carry or
 drop it. Snapshots name their connection by an opaque random
 ``connection_id``, never by the account id, so an export made by any
 version holds no account identifier. Tokens are never stored here.
+
+A record may also hold ``pending``: a mark that the series' progress is to
+be sent to the tracker, with its retry bookkeeping and never a progress
+value (the value sent is worked out when it is sent). A mark can exist
+before any snapshot (a series not fetched yet), as a record holding only
+``connection_id``, ``media_id`` and ``pending``. Stored errors are codes
+from a closed set; no provider text is kept. The account block may hold
+the provider's back-off (``backoff_until``, ``backoff_kind``,
+``backoff_step``), set through :meth:`TrackerStore.update_account`.
 """
 
 from __future__ import annotations
@@ -35,6 +44,27 @@ from ._base import StateDomain, snapshot
 
 ACCOUNTS_KEY = "trackers"
 SNAPSHOTS_KEY = "tracker_sync"
+PENDING_KEY = "pending"
+
+# What a record is for the linked series (record_state).
+RECORD_NONE = "none"
+RECORD_SNAPSHOT = "snapshot"
+RECORD_DAMAGED = "damaged"
+
+# Mark states and the stored error codes (a closed set).
+MARK_PENDING = "pending"
+MARK_RETRYING = "retrying"
+MARK_NEEDS_ATTENTION = "needs_attention"
+MARK_FAILED = "failed"
+MARK_STATES = (MARK_PENDING, MARK_RETRYING, MARK_NEEDS_ATTENTION, MARK_FAILED)
+MARK_ERRORS = ("unreachable", "refused", "out_of_range", "not_on_list")
+# Keys a record may hold without being a snapshot.
+_MARK_ONLY_KEYS = frozenset({"connection_id", "media_id", PENDING_KEY})
+_PENDING_KEYS = frozenset(
+    {"since", "state", "attempts", "next_attempt_at", "last_error"}
+)
+# Retry counts above this are not counts MeManga made.
+_MAX_ATTEMPTS = 1000
 
 # Account block fields owned by connect_account; update_account leaves
 # them alone.
@@ -211,8 +241,13 @@ class TrackerStore(StateDomain):
                 records = entry[SNAPSHOTS_KEY] = {}
             old = records.get(provider)
             kept: Dict[str, Any] = {}
-            if _is_current(data, provider, old) and old.get("media_id") == record.get(
-                "media_id"
+            # Sync bookkeeping (a pending mark) stays with the same
+            # connection and series, whether or not the old record was a
+            # valid snapshot (a mark set before any fetch, or a damaged one).
+            if (
+                isinstance(old, dict)
+                and old.get("connection_id") == connection
+                and old.get("media_id") == record.get("media_id")
             ):
                 kept = {k: v for k, v in old.items() if k not in SNAPSHOT_FIELDS}
             new = {**kept, **{k: snapshot(record.get(k)) for k in SNAPSHOT_FIELDS}}
@@ -247,6 +282,129 @@ class TrackerStore(StateDomain):
                 if _is_current(data, provider, _snapshots(data, title).get(provider))
             ]
 
+    # ── Pending marks ──────────────────────────────────────────────────
+
+    def record_state(self, manga_title: str, provider: str, media_id: int) -> str:
+        """What the stored record of a series on ``provider`` is for the
+        linked ``media_id``:
+
+        - ``none``: no record, a record of another connection or another
+          series, or a mark with no snapshot;
+        - ``snapshot``: a valid snapshot of this connection and series;
+        - ``damaged``: a record of this connection and series whose
+          snapshot fields do not validate.
+        """
+        check_provider(provider)
+        with self._backend._locked() as data:
+            record = _snapshots(data, manga_title).get(provider)
+            if not _is_mine(data, provider, record, media_id):
+                return RECORD_NONE
+            assert isinstance(record, dict)
+            if set(record) <= _MARK_ONLY_KEYS:
+                return RECORD_NONE
+            if entry_from_record(provider, record) is None:
+                return RECORD_DAMAGED
+            return RECORD_SNAPSHOT
+
+    def get_pending(
+        self, manga_title: str, provider: str, media_id: int
+    ) -> Optional[Dict[str, Any]]:
+        """The pending mark of a series on ``provider`` for the linked
+        ``media_id``, or None. A mark that does not validate reads as a
+        plain ``pending`` mark with no attempts: a mark only ever causes a
+        flush, and a flush checks everything itself."""
+        check_provider(provider)
+        with self._backend._locked() as data:
+            record = _snapshots(data, manga_title).get(provider)
+            if not _is_mine(data, provider, record, media_id):
+                return None
+            assert isinstance(record, dict)
+            if PENDING_KEY not in record:
+                return None
+            return _read_pending(record[PENDING_KEY])
+
+    def set_pending(
+        self, manga_title: str, provider: str, media_id: int, mark: Mapping[str, Any]
+    ) -> bool:
+        """Store the pending mark of a series on ``provider``. A record of
+        another connection or series is replaced by a mark-only record.
+        Returns False (and stores nothing) when ``provider`` is not
+        connected. Marks the state dirty."""
+        check_provider(provider)
+        if remote_id(media_id) is None:
+            raise ValueError("media id must be a positive whole number")
+        value = _checked_pending(mark)
+        with self._backend._locked() as data:
+            block = _accounts(data).get(provider)
+            if not _is_account(block):
+                return False
+            self._backend._ensure_manga_entry(manga_title)
+            entry = data["manga"][manga_title]
+            records = entry.get(SNAPSHOTS_KEY)
+            if not isinstance(records, dict):
+                records = entry[SNAPSHOTS_KEY] = {}
+            record = records.get(provider)
+            if not _is_mine(data, provider, record, media_id):
+                record = records[provider] = {
+                    "connection_id": block["connection_id"],
+                    "media_id": media_id,
+                }
+            assert isinstance(record, dict)
+            record[PENDING_KEY] = value
+            self._backend._mark_dirty()
+            return True
+
+    def clear_pending(self, manga_title: str, provider: str) -> bool:
+        """Remove the pending mark of a series on ``provider``. A record
+        left with no snapshot fields goes too. Returns whether a mark was
+        there. Marks the state dirty."""
+        check_provider(provider)
+        with self._backend._locked() as data:
+            entry = data.get("manga", {}).get(manga_title)
+            records = entry.get(SNAPSHOTS_KEY) if isinstance(entry, dict) else None
+            record = records.get(provider) if isinstance(records, dict) else None
+            if not isinstance(record, dict) or PENDING_KEY not in record:
+                return False
+            assert isinstance(records, dict) and isinstance(entry, dict)
+            del record[PENDING_KEY]
+            if set(record) <= _MARK_ONLY_KEYS:
+                del records[provider]
+                if not records:
+                    del entry[SNAPSHOTS_KEY]
+            self._backend._mark_dirty()
+            return True
+
+    def pending_pairs(self, provider: str) -> List[Tuple[str, int]]:
+        """``(title, media_id)`` of every series with a pending mark on
+        ``provider`` for the current connection, oldest mark first."""
+        check_provider(provider)
+        with self._backend._locked() as data:
+            block = _accounts(data).get(provider)
+            if not _is_account(block):
+                return []
+            found: List[Tuple[str, str, int]] = []
+            for title in data.get("manga", {}):
+                record = _snapshots(data, title).get(provider)
+                media_id = (
+                    remote_id(record.get("media_id"))
+                    if isinstance(record, dict)
+                    else None
+                )
+                if (
+                    isinstance(record, dict)
+                    and PENDING_KEY in record
+                    and media_id is not None
+                    and record.get("connection_id") == block["connection_id"]
+                ):
+                    since = _read_pending(record[PENDING_KEY]).get("since") or ""
+                    found.append((since, title, media_id))
+            found.sort(key=lambda item: (item[0], item[1]))
+            return [(title, media_id) for _since, title, media_id in found]
+
+    def count_pending(self, provider: str) -> int:
+        """How many series have a pending mark on ``provider``."""
+        return len(self.pending_pairs(provider))
+
 
 def _valid_id(value: Any) -> bool:
     return isinstance(value, str) and _CONNECTION_ID.fullmatch(value) is not None
@@ -263,6 +421,72 @@ def _is_account(block: Any) -> TypeGuard[Dict[str, Any]]:
         and isinstance(block.get("account"), dict)
         and isinstance(block.get("connection_id"), str)
     )
+
+
+def _is_mine(data: Dict[str, Any], provider: str, record: Any, media_id: Any) -> bool:
+    """Whether ``record`` belongs to the current connection and to the
+    series ``media_id``."""
+    block = _accounts(data).get(provider)
+    return (
+        _is_account(block)
+        and isinstance(record, dict)
+        and record.get("connection_id") == block["connection_id"]
+        and remote_id(media_id) is not None
+        and record.get("media_id") == media_id
+    )
+
+
+def _iso(value: Any) -> Optional[str]:
+    """``value`` when it is an ISO time with a zone, else None."""
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    try:
+        when = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return value if when.tzinfo is not None else None
+
+
+def _pending_problem(value: Any) -> Optional[str]:
+    if not isinstance(value, Mapping) or not set(value) <= _PENDING_KEYS:
+        return "not a pending mark"
+    if value.get("state") not in MARK_STATES:
+        return "unknown mark state"
+    attempts = value.get("attempts", 0)
+    if (
+        isinstance(attempts, bool)
+        or not isinstance(attempts, int)
+        or not 0 <= attempts <= _MAX_ATTEMPTS
+    ):
+        return "attempts must be a whole number of at least 0"
+    for key in ("since", "next_attempt_at"):
+        if value.get(key) is not None and _iso(value.get(key)) is None:
+            return f"{key} must be an ISO time with a zone"
+    error = value.get("last_error")
+    if error is not None and error not in MARK_ERRORS:
+        return "unknown error code"
+    return None
+
+
+def _checked_pending(value: Any) -> Dict[str, Any]:
+    problem = _pending_problem(value)
+    if problem is not None:
+        raise ValueError(problem)
+    mark = {"state": value["state"], "attempts": value.get("attempts", 0)}
+    for key in ("since", "next_attempt_at", "last_error"):
+        if value.get(key) is not None:
+            mark[key] = value[key]
+    return mark
+
+
+def _read_pending(value: Any) -> Dict[str, Any]:
+    if _pending_problem(value) is None:
+        return _checked_pending(value)
+    mark: Dict[str, Any] = {"state": MARK_PENDING, "attempts": 0}
+    since = _iso(value.get("since")) if isinstance(value, Mapping) else None
+    if since is not None:
+        mark["since"] = since
+    return mark
 
 
 def _snapshots(data: Dict[str, Any], manga_title: str) -> Dict[str, Any]:

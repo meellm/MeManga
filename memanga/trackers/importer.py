@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import urlsplit
 
-from .accounts import OK, REAUTH_REQUIRED, client_id_for
+from .accounts import OK, REAUTH_REQUIRED, client_id_for, mark_reauth_required
 from .mapping import (
     COMPLETED,
     ON_HOLD,
@@ -800,17 +800,6 @@ def _check_cancel(cancel: Optional[Callable[[], bool]]) -> None:
         raise Cancelled("Cancelled. Nothing was changed.")
 
 
-def _mark_reauth(state: Any, provider: str, connection_id: str) -> None:
-    block = state.trackers.get_account(provider)
-    if block is None or block.get("connection_id") != connection_id:
-        return
-    try:
-        state.trackers.update_account(provider, auth_state=REAUTH_REQUIRED)
-        state.save()
-    except Exception as e:  # the sign-in error is what the user needs
-        logger.debug("Could not record the sign-in state (%s)", type(e).__name__)
-
-
 def fetch_lists(
     config: Any,
     state: Any,
@@ -819,6 +808,7 @@ def fetch_lists(
     *,
     token_store: Optional[TokenStore] = None,
     transports: Optional[Dict[str, Any]] = None,
+    budget: Any = None,
 ) -> Fetched:
     """Read the whole list of each provider (G4).
 
@@ -826,7 +816,9 @@ def fetch_lists(
     must say the sign-in belongs to the connected account; the whole list
     is read; the connection must still be the same afterwards. Any
     failure stops the fetch: a partial list is never returned.
-    ``cancel()`` is asked between steps.
+    ``cancel()`` is asked between steps. ``budget`` (a
+    :class:`~memanga.trackers.http.Budget`) bounds the requests; by
+    default each one has the transport's own limits.
     """
     wanted = set(providers)
     for provider in wanted:
@@ -849,9 +841,9 @@ def fetch_lists(
         )
         try:
             if provider == ANILIST:
-                account = opened.client.viewer()
+                account = opened.client.viewer(budget=budget)
             else:
-                account = opened.client.user()
+                account = opened.client.user(budget=budget)
             if account.id != opened.account_id:
                 raise TrackerError(
                     f"The stored {label} sign-in belongs to another account; "
@@ -860,11 +852,11 @@ def fetch_lists(
                 )
             _check_cancel(cancel)
             if provider == ANILIST:
-                fetched = opened.client.manga_list(account.id)
+                fetched = opened.client.manga_list(account.id, budget=budget)
             else:
-                fetched = opened.client.manga_list()
+                fetched = opened.client.manga_list(budget=budget)
         except AuthRequired:
-            _mark_reauth(state, provider, opened.connection_id)
+            mark_reauth_required(state, provider, opened.connection_id)
             raise
         except ValueError:
             # A setting the client refuses, such as a MyAnimeList client

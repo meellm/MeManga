@@ -229,7 +229,7 @@ conversion. For `state.json` it is currently `1`.
 | `notifications` | list | The desktop app's notifications; see [Notifications](#notifications). The newest 100 are kept. |
 | `source_health` | object | The result of the last tests of each source, by domain; see [Source state](#source-state). |
 | `search_history` | list of text | Recent searches in the desktop app, newest first. Missing until the first search. The newest 8 are kept. |
-| `trackers` | object | The connected tracker accounts, by tracker (`anilist`, `mal`): `account` (`id` and `name`), `connection_id`, `connected_at` and the connection's status. Never exported. Missing until a tracker is connected. |
+| `trackers` | object | The connected tracker accounts, by tracker (`anilist`, `mal`): `account` (`id` and `name`), `connection_id`, `connected_at`, the connection's status and, while a tracker asked MeManga to wait, `backoff_until`. Never exported. Missing until a tracker is connected. |
 
 ### Each series
 
@@ -267,7 +267,7 @@ history, so adding it again later continues where it was. `memanga remove
 
 | Field | Type | What it holds |
 |---|---|---|
-| `tracker_sync` | object | By tracker: what its list said about the series when it was last fetched, with `media_id`, `remote_status`, `remote_progress` and the connection it belongs to. Not exported; an import ignores it. |
+| `tracker_sync` | object | By tracker: what its list said about the series when it was last fetched, with `media_id`, `remote_status`, `remote_progress` and the connection it belongs to, and `pending` while the series' progress waits to be sent (its state and retry times, never a progress value). Not exported; an import ignores it. |
 
 **What the sources offer**
 

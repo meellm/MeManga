@@ -203,13 +203,15 @@ def verify(
 class ConnectPlan:
     """What :func:`commit_connect` will do: ``kind`` is ``new``, ``same``
     or ``switch``. For a switch, ``old_name`` is the connected account's
-    name and ``snapshots`` the series whose sync details are rebuilt."""
+    name, ``snapshots`` the series whose sync details are rebuilt and
+    ``pending`` the queued updates that are dropped."""
 
     provider: str
     kind: str
     new_name: str
     old_name: Optional[str] = None
     snapshots: int = 0
+    pending: int = 0
     _block: Optional[Dict[str, Any]] = field(default=None, repr=False, compare=False)
 
 
@@ -230,6 +232,7 @@ def plan_connect(state: Any, provider: str, account: Account) -> ConnectPlan:
         account.name,
         old_name if isinstance(old_name, str) else None,
         len(state.trackers.titles_with_snapshots(provider)),
+        state.trackers.count_pending(provider),
         _block=block,
     )
 
@@ -334,6 +337,28 @@ def commit_connect(
     return ConnectResult(plan.kind, location, store.path, tuple(warnings))
 
 
+def mark_reauth_required(
+    state: Any, provider: str, connection_id: str, *, save: bool = True
+) -> bool:
+    """Record that the provider no longer accepts the sign-in of the
+    connection ``connection_id``, when that is still the connection.
+    Saves the state unless ``save`` is False (the caller saves). Returns
+    whether it was recorded. A failed save is logged, not raised: the
+    sign-in error is what the user needs to see."""
+    check_provider(provider)
+    block = state.trackers.get_account(provider)
+    if block is None or block.get("connection_id") != connection_id:
+        return False
+    try:
+        state.trackers.update_account(provider, auth_state=REAUTH_REQUIRED)
+        if save:
+            state.save()
+    except Exception as e:
+        logger.debug("Could not record the sign-in state (%s)", type(e).__name__)
+        return False
+    return True
+
+
 def _forget(store: TokenStore, provider: str, connection_id: str) -> None:
     """Best effort: remove tokens saved for a connect that did not finish."""
     try:
@@ -348,13 +373,15 @@ def _forget(store: TokenStore, provider: str, connection_id: str) -> None:
 @dataclass(frozen=True)
 class DisconnectResult:
     """``connected``: there was a connection. ``snapshots``: series whose
-    sync details were dropped. ``links``: series linked to the provider;
-    ``links_removed`` says whether they were unlinked."""
+    sync details were dropped; ``pending`` how many of them had a queued
+    update. ``links``: series linked to the provider; ``links_removed``
+    says whether they were unlinked."""
 
     connected: bool
     snapshots: int
     links: int
     links_removed: bool
+    pending: int = 0
 
 
 def disconnect(
@@ -396,6 +423,7 @@ def disconnect(
             store.prune(provider)
         except TokenStoreError as e:
             logger.debug("Could not prune the token file (%s)", type(e).__name__)
+    pending = state.trackers.count_pending(provider)
     snapshots = state.trackers.disconnect(provider)
     titles = bound_titles(config, provider)
     if forget_links and titles:
@@ -407,7 +435,9 @@ def disconnect(
         for title in titles:
             config.update_manga(title, unlink)
         config.save()
-    return DisconnectResult(block is not None, snapshots, len(titles), forget_links)
+    return DisconnectResult(
+        block is not None, snapshots, len(titles), forget_links, pending
+    )
 
 
 # ── Status ──────────────────────────────────────────────────────────────

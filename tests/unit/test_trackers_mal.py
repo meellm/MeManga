@@ -457,8 +457,7 @@ def test_progress_update_with_status(state):
 
 
 @pytest.mark.parametrize("sent, answered", [("reading", "completed"),
-                                            ("completed", "reading"),
-                                            ("completed", "on_hold")])
+                                            ("reading", "on_hold")])
 def test_progress_update_answer_must_hold_the_status_sent(sent, answered):
     c, _, _ = client(reply(status(4, state=answered)))
     with pytest.raises(Permanent) as info:
@@ -477,6 +476,7 @@ def test_progress_update_without_status_accepts_any_status(answered):
 @pytest.mark.parametrize("kwargs", [
     {"media_id": 5, "progress": 4, "status": "dropped"},
     {"media_id": 5, "progress": 4, "status": "plan_to_read"},
+    {"media_id": 5, "progress": 4, "status": "completed"},
     {"media_id": 5, "progress": -1},
     {"media_id": 5, "progress": 100_000},
     {"media_id": 5, "progress": True},
@@ -789,3 +789,49 @@ def test_code_and_verifier_are_registered_as_secrets():
     run()
     assert AUTH_CODE not in redact(f"x {AUTH_CODE} {VERIFIER}")
     assert VERIFIER not in redact(f"x {AUTH_CODE} {VERIFIER}")
+
+
+# ── Token endpoint refusals about the connection ──────────────
+
+@pytest.mark.parametrize("answer", [
+    lambda: reply({"error": "invalid_client"}, 400),
+    lambda: reply({"error": "unauthorized_client"}, 400),
+    lambda: reply({"message": "no code"}, 400),
+    lambda: grant(access=None),
+    lambda: grant(token_type="mac"),
+])
+def test_a_refusal_not_about_the_grant_is_a_sign_in_problem(answer):
+    session = FakeSession(answer())
+    with pytest.raises(model.SignInProblem) as info:
+        mal.refresh_grant(CLIENT_ID, OLD.refresh, transport=make_transport(session))
+    assert isinstance(info.value, Permanent)  # still a Permanent for older callers
+    assert_secret_free(str(info.value))
+
+
+@pytest.mark.parametrize("answer, error", [
+    (lambda: reply({"error": "invalid_grant"}, 400), AuthRequired),
+    (lambda: reply({"error": "invalid_client"}, 401), AuthRequired),
+    (lambda: reply({"error": "forbidden"}, 403), ProviderBlocked),
+])
+def test_grant_and_service_refusals_are_not_sign_in_problems(answer, error):
+    session = FakeSession(answer())
+    with pytest.raises(error) as info:
+        mal.refresh_grant(CLIENT_ID, OLD.refresh, transport=make_transport(session))
+    assert not isinstance(info.value, model.SignInProblem)
+
+
+def test_a_sign_in_problem_during_a_request_keeps_the_stored_tokens(tmp_path):
+    c, session, store, keyring, _ = connected(
+        tmp_path, reply({"error": "invalid_token"}, 401), reply({"error": "invalid_client"}, 400))
+    before = dict(keyring.values)
+    with pytest.raises(model.SignInProblem):
+        c.user()
+    assert keyring.values == before and store.load("mal", CID) == OLD
+    assert len(session.calls) == 2
+
+
+def test_a_code_exchange_refusal_keeps_the_sign_in_problem_class():
+    session, run = exchange(reply({"error": "invalid_client"}, 400))
+    with pytest.raises(model.SignInProblem) as info:
+        run()
+    assert "could not complete the MyAnimeList sign-in" in str(info.value)

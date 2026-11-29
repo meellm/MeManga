@@ -4473,8 +4473,8 @@ def cmd_tui(args):
 
 
 def cmd_tracker(args):
-    """`memanga tracker status|connect|disconnect|import|link|unlink`; see
-    cli_trackers."""
+    """`memanga tracker status|connect|disconnect|import|link|unlink|sync`;
+    see cli_trackers."""
     from . import cli_trackers
     return cli_trackers.cmd_tracker(args)
 
@@ -5109,7 +5109,7 @@ Examples:
     # tracker
     p_tracker = subparsers.add_parser(
         "tracker",
-        help="Connect AniList or MyAnimeList, import your lists, link series",
+        help="Connect AniList or MyAnimeList, import your lists, link and sync series",
         description=(
             "Connect this config folder to your AniList or MyAnimeList account.\n\n"
             "  tracker status [--json]        show the connections (reads only)\n"
@@ -5118,7 +5118,9 @@ Examples:
             "  tracker import                 add your tracker lists to the library\n"
             "  tracker link TARGET PROVIDER ID_OR_URL\n"
             "                                 link a series to a tracker entry\n"
-            "  tracker unlink TARGET PROVIDER remove a series' link\n\n"
+            "  tracker unlink TARGET PROVIDER remove a series' link\n"
+            "  tracker sync [TARGET]          send progress to the trackers, after a\n"
+            "                                 preview\n\n"
             "PROVIDER is anilist or mal. Each needs a client ID of your own:\n"
             "connect says where to register one when none is set. The sign-in is\n"
             "kept in the system keyring, or in tracker_tokens.json in the config\n"
@@ -5257,6 +5259,54 @@ Examples:
                                   help="Title or #N from `memanga list`")
     p_tracker_unlink.add_argument("provider", choices=PROVIDERS, metavar="PROVIDER",
                                   help="anilist or mal")
+    p_tracker_sync = tracker_actions.add_parser(
+        "sync", help="Send reading progress to the trackers",
+        description=(
+            "Read the linked series on each connected tracker, then show what\n"
+            "would change: progress raised here where a tracker is further, and\n"
+            "progress sent where this computer is further. Nothing changes until\n"
+            "you confirm. Progress only goes up. A status is sent only to mark a\n"
+            "planned or paused series you are reading here as reading there, or\n"
+            "to add a series as reading. MeManga never sends Completed. On\n"
+            "AniList the last chapter of a series is held, because AniList then\n"
+            "marks the series Completed and sets the volumes read; it is sent\n"
+            "only when you confirm it.\n\n"
+            "Some updates are held for their own question: adding a series back\n"
+            "to a list it was removed from, marking a dropped series as reading,\n"
+            "sending progress for a series being re-read there, and that last\n"
+            "chapter. --yes answers the other questions and skips these, unless\n"
+            "--include-held (the first three) or --complete-and-set-volumes (the\n"
+            "last chapter) is given.\n\n"
+            "  --dry-run [--json]        preview only; nothing is sent or changed\n\n"
+            "Without a terminal nothing is done unless --yes is given.\n\n"
+            "Exit codes: 0 done, nothing to do, or a question was declined; 1 the\n"
+            "trackers could not be read, or confirmation was needed; 2 usage\n"
+            "error; 3 a confirmed update was not sent; 130 interrupted."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker_sync.add_argument("target", metavar="TARGET", nargs="?",
+                                help="Only this series (a title or #N from "
+                                     "`memanga list`); default: every linked series")
+    p_tracker_sync.add_argument("--provider", choices=PROVIDERS, metavar="PROVIDER",
+                                help="Only this tracker (anilist or mal); default: "
+                                     "every connected one")
+    p_tracker_sync.add_argument("--dry-run", action="store_true",
+                                help="Show the preview; send and change nothing")
+    p_tracker_sync.add_argument("--json", action="store_true",
+                                help="With --dry-run: the preview as JSON")
+    p_tracker_sync.add_argument("-y", "--yes", action="store_true",
+                                help="Raise and send without asking; held updates "
+                                     "are skipped")
+    p_tracker_sync.add_argument("--include-held", action="store_true",
+                                help="With --yes: also add series back, mark dropped "
+                                     "series as reading, and send progress for "
+                                     "re-read series. Never a held last chapter.")
+    p_tracker_sync.add_argument("--complete-and-set-volumes", action="store_true",
+                                help="With --yes: also send a held last chapter. "
+                                     "AniList then marks the series Completed and "
+                                     "sets its volumes read to the series' volume "
+                                     "count, replacing the number you have there.")
 
     # doctor (issue #250)
     p_doctor = subparsers.add_parser(
@@ -5337,7 +5387,7 @@ def _check_tracker_args(parser, args):
     action = getattr(args, "tracker_action", None)
     if action is None:
         p_tracker.error("choose an action: status, connect, disconnect, "
-                        "import, link or unlink")
+                        "import, link, unlink or sync")
     if action == "import":
         p_import = _subparser(p_tracker, "import")
         if args.apply is not None:
@@ -5355,6 +5405,19 @@ def _check_tracker_args(parser, args):
                            "cannot be combined with --dry-run or --yes")
         if args.dry_run and args.yes:
             p_import.error("--dry-run cannot be combined with --yes")
+        return
+    if action == "sync":
+        p_sync = _subparser(p_tracker, "sync")
+        if args.json and not args.dry_run:
+            p_sync.error("--json needs --dry-run")
+        if args.dry_run and (args.yes or args.include_held
+                             or args.complete_and_set_volumes):
+            p_sync.error("--dry-run sends nothing; it cannot be combined with "
+                         "--yes, --include-held or --complete-and-set-volumes")
+        if args.include_held and not args.yes:
+            p_sync.error("--include-held needs --yes")
+        if args.complete_and_set_volumes and not args.yes:
+            p_sync.error("--complete-and-set-volumes needs --yes")
         return
     if action != "connect":
         return

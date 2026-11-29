@@ -42,7 +42,7 @@ Only one of `--verbose` and `--quiet` can be given.
 - [`memanga import`](#memanga-import): Import manga list and state from JSON
 - [`memanga failed`](#memanga-failed): List, retry or clear failed and partial chapter downloads
 - [`memanga send`](#memanga-send): Send downloaded chapters to Kindle
-- [`memanga tracker`](#memanga-tracker): Connect AniList or MyAnimeList, import your lists, link series
+- [`memanga tracker`](#memanga-tracker): Connect AniList or MyAnimeList, import your lists, link and sync series
 - [`memanga doctor`](#memanga-doctor): Diagnose setup problems (runtime/install, paths, browsers, email, scheduler)
 - [`memanga setup`](#memanga-setup): Prepare a first run: config, download folder and browsers
 - [`memanga tui`](#memanga-tui): Interactive terminal UI
@@ -659,7 +659,7 @@ Only one of `--list`, `--clear` and `--dry-run` can be given.
 
 ## memanga tracker
 
-Connect AniList or MyAnimeList, import your lists, link series.
+Connect AniList or MyAnimeList, import your lists, link and sync series.
 
 ```text
 memanga tracker [ACTION]
@@ -675,6 +675,8 @@ Connect this config folder to your AniList or MyAnimeList account.
   tracker link TARGET PROVIDER ID_OR_URL
                                  link a series to a tracker entry
   tracker unlink TARGET PROVIDER remove a series' link
+  tracker sync [TARGET]          send progress to the trackers, after a
+                                 preview
 
 PROVIDER is anilist or mal. Each needs a client ID of your own:
 connect says where to register one when none is set. The sign-in is
@@ -841,6 +843,54 @@ sync details. Nothing is sent: the entry stays on your list there.
 
 - `TARGET`: Title or #N from `memanga list`
 - `PROVIDER`: anilist or mal
+
+### memanga tracker sync
+
+Send reading progress to the trackers.
+
+```text
+memanga tracker sync [options] [TARGET]
+```
+
+```text
+Read the linked series on each connected tracker, then show what
+would change: progress raised here where a tracker is further, and
+progress sent where this computer is further. Nothing changes until
+you confirm. Progress only goes up. A status is sent only to mark a
+planned or paused series you are reading here as reading there, or
+to add a series as reading. MeManga never sends Completed. On
+AniList the last chapter of a series is held, because AniList then
+marks the series Completed and sets the volumes read; it is sent
+only when you confirm it.
+
+Some updates are held for their own question: adding a series back
+to a list it was removed from, marking a dropped series as reading,
+sending progress for a series being re-read there, and that last
+chapter. --yes answers the other questions and skips these, unless
+--include-held (the first three) or --complete-and-set-volumes (the
+last chapter) is given.
+
+  --dry-run [--json]        preview only; nothing is sent or changed
+
+Without a terminal nothing is done unless --yes is given.
+
+Exit codes: 0 done, nothing to do, or a question was declined; 1 the
+trackers could not be read, or confirmation was needed; 2 usage
+error; 3 a confirmed update was not sent; 130 interrupted.
+```
+
+**Arguments**
+
+- `TARGET`: Only this series (a title or #N from `memanga list`); default: every linked series
+
+**Options**
+
+- `--provider PROVIDER`: Only this tracker (anilist or mal); default: every connected one
+- `--dry-run`: Show the preview; send and change nothing
+- `--json`: With --dry-run: the preview as JSON
+- `-y, --yes`: Raise and send without asking; held updates are skipped
+- `--include-held`: With --yes: also add series back, mark dropped series as reading, and send progress for re-read series. Never a held last chapter.
+- `--complete-and-set-volumes`: With --yes: also send a held last chapter. AniList then marks the series Completed and sets its volumes read to the series' volume count, replacing the number you have there.
 
 ## memanga doctor
 

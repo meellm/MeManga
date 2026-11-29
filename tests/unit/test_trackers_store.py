@@ -337,3 +337,101 @@ class TestConnectionIdForTokensFirst:
         with pytest.raises(OSError):
             state.trackers.connect_account("anilist", 1, "x", connection_id=self.CID)
         assert "trackers" not in state._data
+
+
+class TestPendingMarks:
+    """Marks that a series' progress waits to be sent."""
+
+    MARK = {"since": "2026-11-29T03:10:00+00:00", "state": "pending", "attempts": 0}
+
+    def test_a_mark_before_any_snapshot_survives_the_first_snapshot(self, connected):
+        assert connected.trackers.set_pending("A", "anilist", 101, self.MARK) is True
+        assert connected.trackers.record_state("A", "anilist", 101) == "none"
+        connected.trackers.set_snapshot("A", "anilist", _record())
+        assert connected.trackers.get_pending("A", "anilist", 101) == self.MARK
+        assert connected.trackers.record_state("A", "anilist", 101) == "snapshot"
+        record = _reload(connected)._data["manga"]["A"]["tracker_sync"]["anilist"]
+        assert set(record["pending"]) == {"since", "state", "attempts"}
+        assert "progress" not in json.dumps(record["pending"])
+
+    def test_a_mark_survives_a_refresh_of_a_damaged_record(self, connected):
+        connected.trackers.set_snapshot("A", "anilist", _record())
+        connected.trackers.set_pending("A", "anilist", 101, self.MARK)
+        with connected._lock:
+            connected._data["manga"]["A"]["tracker_sync"]["anilist"]["remote_progress"] = "x"
+        assert connected.trackers.record_state("A", "anilist", 101) == "damaged"
+        connected.trackers.set_snapshot("A", "anilist", _record())
+        assert connected.trackers.record_state("A", "anilist", 101) == "snapshot"
+        assert connected.trackers.get_pending("A", "anilist", 101) == self.MARK
+
+    def test_record_state_table(self, connected, state):
+        store = connected.trackers
+        assert store.record_state("A", "anilist", 101) == "none"  # no record
+        store.set_pending("A", "anilist", 101, self.MARK)
+        assert store.record_state("A", "anilist", 101) == "none"  # mark only
+        store.set_snapshot("A", "anilist", _record())
+        assert store.record_state("A", "anilist", 101) == "snapshot"
+        assert store.record_state("A", "anilist", 102) == "none"  # another series
+        with connected._lock:
+            record = connected._data["manga"]["A"]["tracker_sync"]["anilist"]
+            record["remote_status"] = ""
+        assert store.record_state("A", "anilist", 101) == "damaged"
+        with connected._lock:
+            record["connection_id"] = "f" * 32
+        assert store.record_state("A", "anilist", 101) == "none"  # another connection
+        assert store.get_pending("A", "anilist", 101) is None
+
+    def test_clear_pending_drops_a_mark_only_record_and_keeps_a_snapshot(self, connected):
+        store = connected.trackers
+        store.set_pending("A", "anilist", 101, self.MARK)
+        assert store.clear_pending("A", "anilist") is True
+        assert "tracker_sync" not in connected._data["manga"]["A"]
+        store.set_snapshot("A", "anilist", _record())
+        store.set_pending("A", "anilist", 101, self.MARK)
+        assert store.clear_pending("A", "anilist") is True
+        assert store.get_snapshot("A", "anilist")["remote_progress"] == 10
+        assert store.get_pending("A", "anilist", 101) is None
+        assert store.clear_pending("A", "anilist") is False
+
+    def test_a_malformed_mark_reads_as_a_plain_pending_mark(self, connected):
+        store = connected.trackers
+        store.set_snapshot("A", "anilist", _record())
+        with connected._lock:
+            connected._data["manga"]["A"]["tracker_sync"]["anilist"]["pending"] = {
+                "state": "sending", "attempts": "many", "last_error": "provider said x"}
+        assert store.get_pending("A", "anilist", 101) == {"state": "pending", "attempts": 0}
+        assert store.pending_pairs("anilist") == [("A", 101)]
+
+    @pytest.mark.parametrize("mark", [
+        {"state": "sending"},
+        {"state": "failed", "last_error": "AniList said no"},
+        {"state": "pending", "attempts": -1},
+        {"state": "pending", "attempts": True},
+        {"state": "pending", "since": "yesterday"},
+        {"state": "pending", "next_attempt_at": "2026-11-29T03:10:00"},
+        {"state": "pending", "progress": 12},
+    ])
+    def test_only_valid_marks_are_stored(self, connected, mark):
+        with pytest.raises(ValueError):
+            connected.trackers.set_pending("A", "anilist", 101, mark)
+        assert "A" not in connected._data["manga"]
+
+    def test_a_mark_needs_a_connection(self, state):
+        assert state.trackers.set_pending("A", "anilist", 101, self.MARK) is False
+        assert state.trackers.pending_pairs("anilist") == []
+
+    def test_pending_pairs_are_oldest_first_for_the_current_connection(self, connected):
+        store = connected.trackers
+        store.set_pending("B", "anilist", 102, {**self.MARK, "since": "2026-11-29T05:00:00+00:00"})
+        store.set_pending("A", "anilist", 101, self.MARK)
+        store.set_pending("C", "anilist", 103, {**self.MARK, "state": "failed",
+                                                 "last_error": "refused"})
+        assert store.pending_pairs("anilist") == [("A", 101), ("C", 103), ("B", 102)]
+        assert store.count_pending("anilist") == 3
+        connected.trackers.connect_account("anilist", 2, "other")  # another account
+        assert store.pending_pairs("anilist") == []
+
+    def test_disconnect_drops_the_marks(self, connected):
+        connected.trackers.set_pending("A", "anilist", 101, self.MARK)
+        assert connected.trackers.disconnect("anilist") == 1
+        assert "tracker_sync" not in connected._data["manga"]["A"]

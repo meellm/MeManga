@@ -356,17 +356,17 @@ def test_progress_update_sends_only_progress():
 
 
 def test_progress_update_with_status():
-    c, session = client(gql({"data": {"SaveMediaListEntry": entry(5, progress=40,
-                                                                   status="COMPLETED")}}))
-    c.save_progress(USER, 5, 40, status="COMPLETED")
+    c, session = client(gql({"data": {"SaveMediaListEntry": entry(5, progress=40)}}))
+    c.save_progress(USER, 5, 40, status="CURRENT")
     body = session.bodies()[0]
-    assert body["variables"] == {"mediaId": 5, "progress": 40, "status": "COMPLETED"}
+    assert body["variables"] == {"mediaId": 5, "progress": 40, "status": "CURRENT"}
     assert _arguments(body["query"]) == {"mediaId", "progress", "status"}
 
 
 @pytest.mark.parametrize("kwargs", [{"progress": 100_000}, {"progress": -1},
                                     {"progress": True}, {"progress": 3, "status": "DROPPED"},
-                                    {"progress": 3, "status": "PLANNING"}])
+                                    {"progress": 3, "status": "PLANNING"},
+                                    {"progress": 3, "status": "COMPLETED"}])
 def test_progress_update_refuses_what_is_never_written(kwargs):
     c, session = client()
     with pytest.raises(ValueError):
@@ -380,3 +380,57 @@ def test_progress_update_response_must_match_the_request(saved):
     c, _ = client(gql({"data": {"SaveMediaListEntry": saved}}))
     with pytest.raises(Permanent):
         c.save_progress(USER, 5, 4)
+
+
+# ── Chapter counts of series not on the list ────────────────────────────
+
+def page(*media):
+    return gql({"data": {"Page": {"media": list(media)}}})
+
+
+def manga(media_id, chapters=None, kind="MANGA"):
+    return {"id": media_id, "type": kind, "chapters": chapters}
+
+
+def test_series_totals_reads_one_page():
+    c, session = client(page(manga(5, 17), manga(6)))
+    assert c.series_totals([5, 6, 5]) == {5: 17, 6: None}
+    [body] = session.bodies()
+    assert body["variables"] == {"ids": [5, 6], "perPage": 50}
+    assert "media(id_in: $ids, type: MANGA) { id type chapters }" in body["query"]
+    assert "mutation" not in body["query"]
+
+
+def test_series_totals_asks_fifty_at_a_time():
+    ids = list(range(1, 52))
+    c, session = client(page(*[manga(i, i) for i in ids[:50]]), page(manga(51, 3)))
+    found = c.series_totals(ids)
+    assert len(found) == 51 and found[51] == 3
+    assert [len(b["variables"]["ids"]) for b in session.bodies()] == [50, 1]
+
+
+def test_series_totals_of_nothing_makes_no_request():
+    c, session = client()
+    assert c.series_totals([]) == {}
+    assert session.calls == []
+
+
+def test_a_series_that_is_not_returned_is_left_out():
+    c, _ = client(page(manga(5, 17)))
+    assert c.series_totals([5, 6]) == {5: 17}
+
+
+@pytest.mark.parametrize("item", [manga(7, 17), manga(5, 17, kind="ANIME"),
+                                  manga(5, -1), {"id": 5, "type": "MANGA",
+                                                 "chapters": "17"}])
+def test_series_totals_refuses_what_was_not_asked_for(item):
+    c, _ = client(page(item))
+    with pytest.raises(Permanent):
+        c.series_totals([5])
+
+
+def test_series_totals_refuses_bad_ids_before_a_request():
+    c, session = client()
+    with pytest.raises(ValueError):
+        c.series_totals([5, 0])
+    assert session.calls == []

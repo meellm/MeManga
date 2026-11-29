@@ -439,12 +439,15 @@ def check_trackers(config, state, token_store=None) -> CheckResult:
 
     Local only: no request, no refresh, nothing written (a MyAnimeList
     probe could need a refresh, which writes). No account name or id is
-    shown, since doctor output goes into bug reports.
+    shown, since doctor output goes into bug reports. Queued updates,
+    series ahead locally and a tracker's back-off are reported, not
+    warned about; updates that need attention or failed are.
     """
-    from .trackers import accounts
+    from .trackers import accounts, sync
 
     try:
         rows = accounts.status(config, state, token_store)
+        counts = sync.overview(config, state)
     except Exception as e:
         # The type only: nothing from a token store reaches the report.
         return CheckResult("trackers", FAIL,
@@ -459,7 +462,17 @@ def check_trackers(config, state, token_store=None) -> CheckResult:
             "token_store": row.token_store,
             "days_left": row.days_left,
             "bound": row.bound,
+            "pending": counts[row.provider].pending,
+            "needs_attention": counts[row.provider].needs_attention,
+            "failed": counts[row.provider].failed,
+            "ahead": counts[row.provider].ahead,
+            "backoff_until": accounts.iso_time(counts[row.provider].backoff_until),
         }
+        stuck = counts[row.provider].needs_attention + counts[row.provider].failed
+        if row.connected and stuck:
+            noun = "update needs" if stuck == 1 else "updates need"
+            problems.append(f"{row.label}: {stuck} {noun} attention; run "
+                            "'memanga tracker sync'")
         if not row.needs_attention:
             continue
         if row.auth_state != accounts.OK:

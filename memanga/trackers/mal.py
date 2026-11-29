@@ -59,6 +59,7 @@ from .model import (
     Permanent,
     RateLimited,
     RemoteEntry,
+    SignInProblem,
     Transient,
     mal_client_id_problem,
     remote_id,
@@ -75,9 +76,9 @@ PAGE_LIMIT = 1000
 # than returned in part.
 MAX_PAGES = 50
 
-# The only statuses MeManga writes: a progress update may mark an entry
-# reading or completed, nothing else.
-WRITE_STATUSES = ("reading", "completed")
+# The only status MeManga writes, with a progress update: reading. It never
+# sends completed: MyAnimeList then also changes the volumes read.
+WRITE_STATUSES = ("reading",)
 
 _LIST_FIELDS = "list_status,alternative_titles,media_type,num_chapters,main_picture"
 _ENTRY_FIELDS = "my_list_status,num_chapters"
@@ -316,8 +317,10 @@ def _classify(response: Response, *, not_found: str) -> Dict[str, Any]:
 
 def _grant(response: Response) -> Grant:
     """Tokens from a token endpoint answer. ``invalid_grant`` or HTTP
-    401 → AuthRequired; 403 → ProviderBlocked; any other refusal →
-    Permanent with the provider's error code.
+    401 → AuthRequired; 403 → ProviderBlocked; any other refusal, or an
+    answer without usable tokens → SignInProblem (a Permanent about the
+    connection, such as an unknown client), with the provider's error
+    code. The stored tokens are kept in every case.
 
     ``expires_in`` is only advisory: a value that is missing or not a
     whole number of seconds from 1 s to one year is read as unknown,
@@ -332,7 +335,7 @@ def _grant(response: Response) -> Grant:
             "MyAnimeList refused the connection for now (HTTP 403)", provider=MAL
         )
     if status != 200:
-        raise Permanent(
+        raise SignInProblem(
             "MyAnimeList refused the sign-in request"
             + (f" ({code})" if code else f" (HTTP {status})"),
             provider=MAL,
@@ -344,11 +347,14 @@ def _grant(response: Response) -> Grant:
     for value in (access, refresh):
         if isinstance(value, str):
             register_secret(value)
+    bad_answer = SignInProblem(
+        "MyAnimeList sent an unexpected sign-in answer", provider=MAL
+    )
     token_type = data.get("token_type")
     if not isinstance(token_type, str) or token_type.casefold() != "bearer":
-        raise _bad("sign-in answer")
+        raise bad_answer
     if not valid_token(access) or (refresh is not None and not valid_token(refresh)):
-        raise _bad("sign-in answer")
+        raise bad_answer
     expires_in = data.get("expires_in")
     if (
         isinstance(expires_in, bool)
@@ -690,9 +696,8 @@ class MalClient:
         budget: Optional[Budget] = None,
     ) -> RemoteEntry:
         """Set the chapters read of ``media_id``, and its status when
-        ``status`` is given (``reading`` or ``completed`` only). The
-        series is added when it is not listed. Nothing else is sent, so
-        the provider keeps every other field.
+        ``status`` is given (``reading`` only). The series is added when it
+        is not listed. Nothing else is sent.
 
         The answer must hold the progress sent, and the status when one
         was sent, or the call fails. It names no series and no chapter
@@ -703,7 +708,7 @@ class MalClient:
         if valid_progress(progress) is None:
             raise ValueError("progress is outside the supported range")
         if status is not None and status not in WRITE_STATUSES:
-            raise ValueError("MeManga only writes reading or completed")
+            raise ValueError("MeManga only writes reading")
         form: Dict[str, str] = {"num_chapters_read": str(progress)}
         if status is not None:
             form["status"] = status

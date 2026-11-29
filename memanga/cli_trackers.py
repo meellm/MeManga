@@ -1,10 +1,10 @@
-"""`memanga tracker status | connect | disconnect | import | link | unlink`.
+"""`memanga tracker status | connect | disconnect | import | link | unlink | sync`.
 
 The terminal side only: printing, prompting and reading what the user
 pastes. The sign-in steps are in :mod:`memanga.trackers.auth`, the
-connection rules in :mod:`memanga.trackers.accounts` and the import and
-link rules in :mod:`memanga.trackers.importer`, which the desktop app
-shares.
+connection rules in :mod:`memanga.trackers.accounts`, the import and
+link rules in :mod:`memanga.trackers.importer` and the sync rules in
+:mod:`memanga.trackers.sync`, which the desktop app shares.
 
 `connect` and `disconnect` run with the config folder locked (main()
 takes the lock for every command but `tracker status`). Nothing is
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import getpass
 import logging
+import math
 import os
 import sys
 import time
@@ -28,13 +29,14 @@ from rich.prompt import Confirm, Prompt
 from . import cli
 from .output import register_secret
 from .search import compute_search_sources, sweep
-from .trackers import accounts, auth, importer
+from .trackers import accounts, auth, importer, sync
 from .trackers.model import (
     ANILIST,
     MAL,
     PROVIDER_LABELS,
     PROVIDERS,
     TrackerError,
+    manga_bindings,
     redirect_uri_problem,
 )
 from .trackers.tokens import FILE, Tokens, plaintext_token_notice
@@ -64,6 +66,8 @@ def cmd_tracker(args) -> int:
         return _link(args)
     if action == "unlink":
         return _unlink(args)
+    if action == "sync":
+        return _sync(args)
     return _disconnect(args)
 
 
@@ -87,7 +91,7 @@ def _plural(count: int, word: str) -> str:
 # ── Status ──────────────────────────────────────────────────────────────
 
 
-def _row_payload(row: accounts.ProviderStatus) -> dict:
+def _row_payload(row: accounts.ProviderStatus, counts: sync.Overview) -> dict:
     payload = {
         "provider": row.provider,
         "label": row.label,
@@ -100,19 +104,40 @@ def _row_payload(row: accounts.ProviderStatus) -> dict:
         "days_left": row.days_left,
         "client_id": "set" if row.client_id_set else "not set",
         "bound": row.bound,
+        "pending": counts.pending,
+        "needs_attention": counts.needs_attention,
+        "failed": counts.failed,
+        "ahead": counts.ahead,
+        "backoff_until": accounts.iso_time(counts.backoff_until),
     }
     if row.provider == MAL:
         payload["access_expires_at"] = accounts.iso_time(row.access_expires_at)
     return payload
 
 
+def _counts_text(counts: sync.Overview) -> Optional[str]:
+    """ "3 updates queued · 1 needs attention · 2 ahead locally", or None."""
+    parts = []
+    if counts.pending:
+        parts.append(f"{_plural(counts.pending, 'update')} queued")
+    if counts.needs_attention:
+        parts.append(f"{counts.needs_attention} needs attention")
+    if counts.failed:
+        parts.append(f"{counts.failed} failed")
+    if counts.ahead:
+        parts.append(f"{counts.ahead} ahead locally")
+    return " · ".join(parts) if parts else None
+
+
 def _status(args) -> int:
     rows = accounts.status(cli.config, cli.state)
+    counts = sync.overview(cli.config, cli.state)
     if args.json:
         cli._print_json(
             {
                 "schema_version": cli.JSON_SCHEMA_VERSION,
-                "trackers": [_row_payload(row) for row in rows],
+                "auto_sync": sync.auto_sync_enabled(cli.config),
+                "trackers": [_row_payload(row, counts[row.provider]) for row in rows],
             }
         )
         return cli.EXIT_OK
@@ -159,7 +184,24 @@ def _status(args) -> int:
                 )
             else:
                 cli.console.print(f"  [dim]{esc(expiry)}[/dim]")
+        found = counts[row.provider]
+        counted = _counts_text(found)
+        if counted:
+            colour = "yellow" if found.needs_attention or found.failed else "dim"
+            cli.console.print(
+                f"  [{colour}]{esc(counted)} (run `memanga tracker sync`)[/{colour}]"
+            )
+        if found.backoff_until is not None:
+            cli.console.print(
+                f"  [yellow]{esc(sync.backoff_text(row.provider, found.backoff_until))}."
+                "[/yellow]"
+            )
         cli.console.print(f"  [dim]{esc(settings)}[/dim]")
+    if not sync.auto_sync_enabled(cli.config):
+        cli.console.print(
+            "[dim]Auto-sync is off: finished chapters wait for "
+            "`memanga tracker sync`.[/dim]"
+        )
     return cli.EXIT_OK
 
 
@@ -445,9 +487,14 @@ def _connect(args) -> int:
                 f"{label} is connected as {old}; nothing was changed. Run "
                 f"again with --yes to switch to {plan.new_name}."
             )
+        dropped = (
+            f" {_plural(plan.pending, 'queued update')} will be dropped."
+            if plan.pending
+            else ""
+        )
         if not _confirm(
             f"{label} is connected as {old}. Switch to {plan.new_name}? Saved "
-            f"sync details for {plan.snapshots} series will be rebuilt."
+            f"sync details for {plan.snapshots} series will be rebuilt.{dropped}"
         ):
             cli.console.print(_NOTHING_CHANGED)
             return cli.EXIT_OK
@@ -524,6 +571,8 @@ def _disconnect(args) -> int:
             f"[green]✅ Disconnected from {cli._esc(label)}.[/green] Removed sync "
             f"details for {result.snapshots} series. {links_text}"
         )
+        if result.pending:
+            cli.console.print(f"Dropped {_plural(result.pending, 'queued update')}.")
         cli.console.print(
             f"To revoke access, remove MeManga in your {label} account settings."
         )
@@ -747,9 +796,12 @@ def _choose(plan: importer.Plan) -> bool:
     if eligible:
         cli.console.print("These can download new chapters automatically:")
         for n, row in enumerate(eligible, 1):
+            title = row.new_title or row.key
             cli.console.print(
-                f"  {n}. {cli._esc(row.new_title or row.key)} "
-                f"[dim](chapters after {row.progress} will download)[/dim]"
+                f"  {n}. {cli._esc(title)} [dim](chapters after {row.progress} "
+                "count as new; a large first batch is held until you run "
+                f"`memanga check {cli._esc(cli._quoted_title(title))} --download "
+                "--force-suspicious`)[/dim]"
             )
         while True:
             answer = _ask("Auto-download which of these? (numbers, Enter: none)")
@@ -779,10 +831,11 @@ def _apply(plan: importer.Plan) -> int:
     )
     cli.console.print("Nothing was sent to the trackers.")
     if result.ahead:
+        them = "it" if result.ahead == 1 else "them"
         cli.console.print(
             f"{_plural(result.ahead, 'series')} {'is' if result.ahead == 1 else 'are'} "
-            "ahead locally of a tracker; nothing was sent for "
-            f"{'it' if result.ahead == 1 else 'them'}."
+            f"ahead locally of a tracker; nothing was sent for {them}. Run "
+            f"`memanga tracker sync` to send {them}."
         )
     return cli.EXIT_OK
 
@@ -957,4 +1010,367 @@ def _unlink(args) -> int:
         return cli.EXIT_OK
     cli.console.print(f"[green]✅ Unlinked '{esc(title)}' from {label}.[/green]")
     cli.console.print(f"Nothing was sent; the entry stays on your {label} list.")
+    return cli.EXIT_OK
+
+
+# ── Sync ────────────────────────────────────────────────────────────────
+
+_TAG_TEXT = {
+    sync.TAG_QUEUED: "queued",
+    sync.TAG_AHEAD: "ahead",
+    sync.TAG_AFTER_PULL: "after the pull",
+    sync.TAG_NEW: "new on your list",
+}
+
+
+def _held_text(row: sync.SyncRow) -> str:
+    """The held row's line in the preview, and its question on a terminal:
+    everything confirming it does."""
+    label = PROVIDER_LABELS[row.provider]
+    n = row.send
+    if row.kind == sync.LAST_CHAPTER:
+        if row.remote is None:
+            return (
+                f"{row.title}: not on your {label} list, and chapter {n} is its "
+                f"last chapter. If it is added, {label} may mark it Completed and "
+                f"set the volumes read to the full count. Add it as Reading at {n}?"
+            )
+        return (
+            f"{row.title}: chapter {n} is the last chapter on {label}. If it is "
+            f"sent, {label} marks the series Completed and sets your volumes read "
+            "there to the full count, replacing the number you have. Send it?"
+        )
+    if row.kind == sync.ADD_AGAIN:
+        if sync.needs_last_chapter_consent(row):
+            return (
+                f"{row.title}: no longer on your {label} list. Chapter {n} is its "
+                f"last chapter: {label} may mark it Completed and set the volumes "
+                f"read to the full count. Add it again as Reading at {n}?"
+            )
+        return (
+            f"{row.title}: no longer on your {label} list; add it again as "
+            f"Reading at {n}?"
+        )
+    if row.kind == sync.RESUME:
+        return (
+            f"{row.title}: dropped on {label}, Reading here; mark it as reading there?"
+        )
+    return (
+        f"{row.title}: being re-read on {label} (chapter {row.remote}); send "
+        f"chapter {n}?"
+    )
+
+
+def _push_text(row: sync.SyncRow) -> str:
+    label = PROVIDER_LABELS[row.provider]
+    remote = "not listed" if row.remote is None else str(row.remote)
+    text = f"{row.title}: {label} {remote} → {row.send}"
+    if row.status_to is not None:
+        text += f", {row.status_from or 'new'} → {row.status_to}"
+    if row.tag is not None:
+        text += f" ({_TAG_TEXT[row.tag]})"
+    if row.at_total:
+        text += " (last chapter; the status is left to you)"
+    return text
+
+
+def _print_sync_plan(plan: sync.SyncPlan) -> None:
+    esc = cli._esc
+    if plan.pull:
+        cli.console.print("Raise the progress here:")
+        for row in plan.pull:
+            cli.console.print(
+                f"  {esc(row.title)}: here {row.local} → {row.send} "
+                f"({esc(PROVIDER_LABELS[row.provider])})"
+            )
+    if plan.push:
+        cli.console.print("Send to the trackers:")
+        for row in plan.push:
+            cli.console.print(f"  {esc(_push_text(row))}")
+    if plan.held:
+        cli.console.print("Held, each asked on its own (--yes skips these):")
+        for row in plan.held:
+            cli.console.print(f"  {esc(_held_text(row))}")
+    for note in plan.notes:
+        _warn(note.text)
+    if plan.empty and plan.read:
+        cli.console.print("Nothing to send or raise.")
+
+
+def _sync_row_payload(row: sync.SyncRow) -> dict:
+    return {
+        "title": row.title,
+        "provider": row.provider,
+        "kind": row.kind,
+        "local": row.local,
+        "remote": row.remote,
+        "send": row.send,
+        "status_from": row.status_from,
+        "status_to": row.status_to,
+        "tag": row.tag,
+        "at_total": row.at_total,
+        "also_changes": (
+            ["status", "volumes"] if sync.needs_last_chapter_consent(row) else []
+        ),
+    }
+
+
+def _sync_payload(plan: sync.SyncPlan) -> dict:
+    return {
+        "schema_version": cli.JSON_SCHEMA_VERSION,
+        "pull": [_sync_row_payload(r) for r in plan.pull],
+        "push": [_sync_row_payload(r) for r in plan.push],
+        "held": [_sync_row_payload(r) for r in plan.held],
+        "notes": [
+            {"provider": n.provider, "title": n.title, "text": n.text}
+            for n in plan.notes
+        ],
+    }
+
+
+_NEEDS_INCLUDE_HELD = (sync.ADD_AGAIN, sync.RESUME, sync.REREAD)
+
+
+def _names(titles: list) -> str:
+    return ", ".join(dict.fromkeys(titles))
+
+
+def _sync_answers(args, plan: sync.SyncPlan):
+    """``(pull, push, held rows)`` as the user answered; --yes answers the
+    first two. Under --yes a held row is applied only when every flag it
+    needs was given: --include-held for adding back, resuming and re-read
+    progress, --complete-and-set-volumes for a last chapter to AniList. On
+    a terminal each held row is one question naming all it does. A
+    ``resume`` row is the status that goes with a progress push, so it is
+    neither asked nor applied when the push was declined."""
+    pull = bool(plan.pull) and (
+        args.yes
+        or _confirm(f"Raise the progress here for {_plural(len(plan.pull), 'series')}?")
+    )
+    pushes = [r for r in plan.push if pull or not r.after_pull]
+    push = bool(pushes) and (
+        args.yes or _confirm(f"Send {_plural(len(pushes), 'update')}?")
+    )
+    candidates = [
+        r
+        for r in plan.held
+        if (pull or not r.after_pull) and (push or r.kind != sync.RESUME)
+    ]
+    held = []
+    if args.yes:
+        include = bool(getattr(args, "include_held", False))
+        complete = bool(getattr(args, "complete_and_set_volumes", False))
+        for_include: list = []
+        for_complete: list = []
+        for row in candidates:
+            wants_include = row.kind in _NEEDS_INCLUDE_HELD
+            wants_complete = sync.needs_last_chapter_consent(row)
+            if (include or not wants_include) and (complete or not wants_complete):
+                held.append(row)
+                continue
+            if wants_include and not include:
+                for_include.append(row.title)
+            if wants_complete and not complete:
+                for_complete.append(row.title)
+        skipped = len(candidates) - len(held)
+        if skipped:
+            parts = []
+            if for_include:
+                parts.append(f"add --include-held for {_names(for_include)}")
+            if for_complete:
+                parts.append(
+                    "add --complete-and-set-volumes for the last chapter of "
+                    f"{_names(for_complete)}"
+                )
+            parts.append("or answer each on a terminal")
+            advice = "; ".join(parts)
+            cli.console.print(
+                cli._esc(
+                    f"Held, not applied: {_plural(skipped, 'update')}. "
+                    f"{advice[0].upper()}{advice[1:]}."
+                )
+            )
+    else:
+        held = [r for r in candidates if _confirm(_held_text(r))]
+    return pull, push, held, pushes
+
+
+_RESULT_TEXT = {
+    sync.UP_TO_DATE: "already up to date",
+    sync.ABSENT: "no longer on your list; not sent. Run `memanga tracker sync` "
+    "on a terminal to add it again",
+    sync.DROPPED_MARK: "nothing to send",
+}
+
+
+def _status_words(status: Optional[str]) -> str:
+    """The line's ending for a status MeManga sent; it only sends Reading."""
+    return "" if status is None else " Now Reading there."
+
+
+def _completion_words(pair: sync.PairResult) -> Optional[str]:
+    """The ending of a sent update's line. None when the provider marked
+    the series Completed without the user's last-chapter consent: the
+    caller prints that as a warning."""
+    label = PROVIDER_LABELS[pair.provider]
+    if pair.completed_there:
+        if pair.confirmed_last:
+            return (
+                f" {label} marked it Completed and sets the volumes read with "
+                "that, as shown before you confirmed."
+            )
+        return None
+    if not pair.at_total:
+        return _status_words(pair.status)
+    if pair.confirmed_last:
+        return " That is the last chapter there."
+    return (
+        " That is the last chapter there. MeManga does not mark it Completed "
+        f"on {label}, because {label} then also changes the volumes read; set "
+        "it there yourself when you want."
+    )
+
+
+def _print_sync_result(result: sync.SyncResult) -> None:
+    esc = cli._esc
+    for row in result.pulled:
+        cli.console.print(
+            f"[green]✅ {esc(row.title)}: progress here raised to {row.send}.[/green]"
+        )
+    for pair in result.drained.pairs:
+        label = PROVIDER_LABELS[pair.provider]
+        head = f"{label}: {pair.title}"
+        if pair.outcome in (sync.SENT, sync.ADDED):
+            did = (
+                f"chapter {pair.progress} sent."
+                if pair.outcome == sync.SENT
+                else f"added at chapter {pair.progress} as Reading."
+            )
+            words = _completion_words(pair)
+            if words is None:
+                _warn(
+                    f"{head} {did} {label} marked it Completed by itself and may "
+                    "have changed the volumes read there."
+                )
+            else:
+                cli.console.print(f"[green]✅ {esc(head)} {did}{esc(words)}[/green]")
+        elif pair.outcome == sync.HELD_LAST:
+            if pair.reason == sync.LAST_CHAPTER_CHANGED:
+                _warn(
+                    f"{head} not sent: the last chapter changed since the preview. "
+                    "Run it again."
+                )
+            else:
+                _warn(
+                    f"{head} not sent: chapter {pair.progress} is the last chapter "
+                    f"there, and {label} would mark the series Completed and set the "
+                    f'volumes read. Run memanga tracker sync "{pair.title}" to '
+                    "confirm it."
+                )
+        elif pair.outcome == sync.REREADING:
+            if pair.at_total:
+                cli.console.print(
+                    f"{esc(head)}: being re-read there and at its last chapter; not "
+                    f"sent. Finish the re-read on {esc(label)}."
+                )
+            else:
+                cli.console.print(f"{esc(head)}: being re-read there; not sent.")
+        elif pair.outcome in _RESULT_TEXT:
+            cli.console.print(f"{esc(head)}: {esc(_RESULT_TEXT[pair.outcome])}.")
+        elif pair.outcome == sync.QUEUED:
+            _warn(f"{head}: not sent ({pair.reason}); it will be tried again.")
+        elif pair.outcome == sync.NEEDS_ATTENTION:
+            _warn(f"{head}: not sent ({pair.reason}); automatic tries have stopped.")
+        else:
+            _warn(f"{head}: not sent ({pair.reason or pair.outcome}).")
+    for note in result.drained.notes:
+        _warn(note.text)
+
+
+def _sync(args) -> int:
+    if not args.dry_run and not args.yes and not cli._stdin_is_tty():
+        return cli._non_interactive_error(
+            "syncing needs confirmation; nothing was changed. Run again with "
+            "--yes, or with --dry-run to preview."
+        )
+    target = None
+    if args.target is not None:
+        target = _target_title(args.target)
+        if target is None:
+            return cli.EXIT_ERROR
+    connected = [p for p in PROVIDERS if cli.state.trackers.get_account(p) is not None]
+    if args.provider is not None:
+        if args.provider not in connected:
+            return _fail(
+                f"{PROVIDER_LABELS[args.provider]} is not connected. Run "
+                f"`memanga tracker connect {args.provider}` first.",
+                nothing_changed=True,
+            )
+        scope = [args.provider]
+    else:
+        scope = connected
+    if not scope:
+        return _fail(
+            "No tracker is connected. Run `memanga tracker connect anilist` or "
+            "`memanga tracker connect mal` first.",
+            nothing_changed=True,
+        )
+    if target is not None:
+        entry = next(
+            m for m in cli.config.get("manga", []) or [] if m.get("title") == target
+        )
+        linked = manga_bindings(entry)
+        scope = [p for p in scope if p in linked]
+        if not scope:
+            which = (
+                PROVIDER_LABELS[args.provider]
+                if args.provider
+                else "a connected tracker"
+            )
+            return _fail(
+                f"'{target}' is not linked to {which}. Run `memanga tracker link "
+                f"{cli._quoted_title(target)} PROVIDER ID_OR_URL` first.",
+                nothing_changed=True,
+            )
+    if not args.json:
+        names = " and ".join(PROVIDER_LABELS[p] for p in scope)
+        cli.err_console.print(f"[dim]Reading {cli._esc(names)}...[/dim]")
+    plan = sync.preview(cli.config, cli.state, target=target, providers=scope)
+    nothing_read = not plan.read and bool(plan.failed)
+    if args.dry_run:
+        if args.json:
+            cli._print_json(_sync_payload(plan))
+        else:
+            _print_sync_plan(plan)
+            cli.console.print("Dry run: nothing was sent or changed.")
+        return cli.EXIT_ERROR if nothing_read else cli.EXIT_OK
+    _print_sync_plan(plan)
+    if nothing_read:
+        return cli.EXIT_ERROR
+    if plan.empty:
+        sync.apply(cli.config, cli.state, plan, pull=False, push=False)
+        return cli.EXIT_OK
+    try:
+        pull, push, held, pushes = _sync_answers(args, plan)
+    except EOFError:
+        pull = push = False
+        held = []
+        pushes = []
+    if not (pull or push or held):
+        cli.console.print(_NOTHING_CHANGED)
+        return cli.EXIT_OK
+    sending = (pushes if push else []) + held
+    seconds = sync.estimate_seconds(sending)
+    if seconds > 60:
+        cli.console.print(
+            f"[dim]Sending {_plural(len(sending), 'update')} takes about "
+            f"{math.ceil(seconds / 60)} minutes at the trackers' limits.[/dim]"
+        )
+    result = sync.apply(cli.config, cli.state, plan, pull=pull, push=push, held=held)
+    _print_sync_result(result)
+    done = {
+        (p.title, p.provider) for p in result.drained.pairs if p.outcome in sync.DONE
+    }
+    if any(pair not in done for pair in result.confirmed):
+        return cli.EXIT_PARTIAL
     return cli.EXIT_OK

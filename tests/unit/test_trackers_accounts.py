@@ -540,3 +540,50 @@ def test_status_rows_for_mal_and_an_expiring_anilist_sign_in(folder):
     assert mal.expires_at is None and mal.access_expires_at == 1_800_000_000
     assert mal.days_left is None and not mal.needs_attention
     assert not anilist.client_id_set
+
+
+# ── Queued updates on disconnect and account change ───────────
+
+MARK = {"since": "2026-11-29T03:10:00+00:00", "state": "pending", "attempts": 0}
+
+
+def test_disconnect_reports_and_drops_the_queued_updates(folder):
+    root, state, store, _ = folder
+    config = _bound_config(root)
+    connect(state, store, "anilist", Account(1, "a"), OLD)
+    add_snapshot(state, "A")
+    state.trackers.set_pending("A", "anilist", 101, MARK)
+    state.trackers.set_pending("B", "anilist", 102, MARK)  # no snapshot yet
+    state.flush()
+    result = accounts.disconnect(config, state, "anilist", token_store=store)
+    assert (result.snapshots, result.pending) == (2, 2)
+    assert state.trackers.pending_pairs("anilist") == []
+    assert "tracker_sync" not in State(config_dir=root)._data["manga"]["B"]
+
+
+def test_an_account_switch_names_and_drops_the_queued_updates(folder):
+    root, state, store, _ = folder
+    connect(state, store, "anilist", Account(1, "a"), OLD)
+    add_snapshot(state, "A")
+    state.trackers.set_pending("A", "anilist", 101, MARK)
+    state.flush()
+    plan = accounts.plan_connect(state, "anilist", Account(2, "b"))
+    assert (plan.kind, plan.snapshots, plan.pending) == (SWITCH, 1, 1)
+    connect(state, store, "anilist", Account(2, "b"), NEW_TOKENS)
+    assert state.trackers.pending_pairs("anilist") == []
+    same = accounts.plan_connect(state, "anilist", Account(2, "b"))
+    assert same.pending == 0
+
+
+def test_mark_reauth_required_only_touches_the_same_connection(folder):
+    root, state, store, _ = folder
+    connect(state, store, "anilist", Account(1, "a"), OLD)
+    cid = state.trackers.get_account("anilist")["connection_id"]
+    assert accounts.mark_reauth_required(state, "anilist", "f" * 32) is False
+    assert state.trackers.get_account("anilist")["auth_state"] == "ok"
+    assert accounts.mark_reauth_required(state, "anilist", cid, save=False) is True
+    assert state._dirty is True
+    assert State(config_dir=root).trackers.get_account("anilist")["auth_state"] == "ok"
+    assert accounts.mark_reauth_required(state, "anilist", cid) is True
+    reloaded = State(config_dir=root).trackers.get_account("anilist")
+    assert reloaded["auth_state"] == "reauth_required"

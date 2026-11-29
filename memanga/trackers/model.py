@@ -69,6 +69,12 @@ class Permanent(TrackerError):
     help."""
 
 
+class SignInProblem(Permanent):
+    """The provider's token endpoint refused a refresh for a reason that is
+    not the sign-in itself (for example an unknown client). It is about the
+    connection, not about one series, and the stored tokens are kept."""
+
+
 def check_provider(provider: Any) -> str:
     """``provider`` when it is a known provider id; raise ValueError."""
     if provider not in PROVIDERS:
