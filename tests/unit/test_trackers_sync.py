@@ -1637,3 +1637,266 @@ def test_a_pacing_pause_over_the_read_limit_becomes_a_back_off(make_lib):
 def test_check_limits():
     assert sync.CHECK_LIMITS == sync.Limits(40.0, 60.0, 5.0, 5.0)
     assert sync.READ_LIMITS == sync.Limits(10.0, 15.0, 3.0, 3.0)
+
+
+# ── Drains beside a live interface: stop, and still linked ─────────────
+
+def test_a_stop_from_the_start_sends_nothing_and_counts_no_attempt(make_lib, monkeypatch):
+    lib = make_lib(series("A", {ANILIST: 30001}), series("B", {MAL: 40002}))
+    for title, provider, media_id in (("A", ANILIST, 30001), ("B", MAL, 40002)):
+        lib.upto(title, 9)
+        lib.fake.add(provider, media_id, CURRENT[provider], 1)
+        # Marked in memory only, as a completion leaves it.
+        lib.state.trackers.set_pending(title, provider, media_id,
+                                       {"since": FETCHED, "state": "pending", "attempts": 0})
+    saves = []
+    real = State.save
+    monkeypatch.setattr(State, "save", lambda self: (saves.append(1), real(self)))
+    result = lib.drain(stop=lambda: True)
+    assert lib.fake.calls == []
+    assert {p.outcome for p in result.pairs} == {sync.WAITING}
+    for title, provider in (("A", ANILIST), ("B", MAL)):
+        assert lib.pending(title, provider) == {"since": FETCHED, "state": "pending",
+                                                "attempts": 0}
+    assert len(saves) == 1
+
+
+def test_a_stop_after_the_first_series_leaves_the_rest(make_lib):
+    lib = make_lib(series("A", {ANILIST: 30001}), series("B", {ANILIST: 30002}),
+                   series("C", {MAL: 40003}))
+    for title, provider, media_id in (("A", ANILIST, 30001), ("B", ANILIST, 30002),
+                                      ("C", MAL, 40003)):
+        lib.upto(title, 9)
+        lib.mark(title, provider)
+        lib.fake.add(provider, media_id, CURRENT[provider], 1)
+    stopped = []
+    # The stop comes while the first write is on the wire: that write is
+    # still recorded, nothing after it starts.
+    lib.fake.hook = lambda provider, kind: stopped.append(True) if kind == "save" else None
+    result = lib.drain(stop=lambda: bool(stopped))
+    assert outcomes(result) == [("A", ANILIST, sync.SENT), ("B", ANILIST, sync.WAITING),
+                                ("C", MAL, sync.WAITING)]
+    assert [media_of(c) for c in lib.fake.writes()] == [30001]
+    assert lib.pending("A", ANILIST) is None
+    for title, provider in (("B", ANILIST), ("C", MAL)):
+        assert lib.pending(title, provider) == {"since": FETCHED, "state": "pending",
+                                                "attempts": 0}
+
+
+@pytest.mark.parametrize("change", ["renamed", "removed", "relinked"])
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_a_series_changed_during_its_fetch_is_neither_written_nor_left_behind(
+        make_lib, provider, change):
+    lib = make_lib(one(provider))
+    lib.upto("A", 9)
+    lib.mark("A", provider)
+    lib.fake.add(provider, MID[provider], CURRENT[provider], 1)
+
+    def during_fetch(kind_provider, kind):
+        if kind != "entry":
+            return
+        if change == "renamed":
+            lib.config.set("manga", [series("B", {provider: MID[provider]})])
+            lib.state.rename_manga("A", "B")
+        elif change == "removed":
+            lib.config.set("manga", [])
+            lib.state.remove_manga("A")
+        else:
+            lib.config.set("manga", [series("A", {provider: MID[provider] + 1})])
+    lib.fake.hook = during_fetch
+    [pair] = lib.drain().pairs
+    assert (pair.outcome, pair.reason) == (sync.DROPPED_MARK, "no longer linked")
+    assert lib.fake.writes() == []
+    manga = json.loads(lib.files()["state.json"])["manga"]
+    if change == "relinked":
+        assert "pending" not in json.dumps(manga["A"])
+        assert lib.state.trackers.get_snapshot("A", provider) is None
+    else:
+        assert "A" not in manga
+
+
+def test_a_series_removed_during_a_failed_fetch_is_not_left_behind(make_lib):
+    lib = make_lib(one(ANILIST))
+    lib.upto("A", 9)
+    lib.mark("A", ANILIST)
+
+    def remove_then_fail(provider, kind):
+        lib.config.set("manga", [])
+        lib.state.remove_manga("A")
+        raise requests.ConnectionError("offline")
+    lib.fake.hook = remove_then_fail
+    [pair] = lib.drain().pairs
+    assert pair.outcome == sync.DROPPED_MARK
+    assert "A" not in json.loads(lib.files()["state.json"])["manga"]
+
+
+def _change_during(lib, provider, change, new_id):
+    """What the user (or another part of the app) does while a request of
+    series A is on the wire."""
+    if change == "renamed":
+        lib.config.set("manga", [series("B", {provider: MID[provider]})])
+        lib.state.rename_manga("A", "B")
+    elif change == "removed":
+        lib.config.set("manga", [])
+        lib.state.remove_manga("A")
+    elif change == "relinked":
+        lib.config.set("manga", [series("A", {provider: new_id})])
+        # The new link already has data of its own; it must stay as it is.
+        lib.state.trackers.set_pending("A", provider, new_id,
+                                       {"since": FETCHED, "state": "pending",
+                                        "attempts": 0})
+    else:  # reconnected to another account
+        lib.state.trackers.connect_account(provider, 999, "other-account")
+
+
+def _assert_nothing_stored_for_a(lib, provider, change, new_id):
+    manga = json.loads(lib.files()["state.json"])["manga"]
+    if change in ("renamed", "removed"):
+        assert "A" not in manga
+    if change == "renamed":
+        # The renamed series keeps its own mark for the next drain.
+        assert lib.state.trackers.get_pending("B", provider, MID[provider])["state"] \
+            == "pending"
+    if change == "relinked":
+        assert lib.state.trackers.get_pending("A", provider, new_id)["state"] == "pending"
+        assert lib.state.trackers.record_state("A", provider, new_id) == "none"
+    if change == "reconnected":
+        assert lib.state.trackers.record_state("A", provider, MID[provider]) == "none"
+
+
+@pytest.mark.parametrize("returned", [True, False], ids=["count-read", "not-returned"])
+@pytest.mark.parametrize("change", ["renamed", "removed", "relinked", "reconnected"])
+def test_a_series_changed_during_the_chapter_count_read_gets_nothing_stored(
+        make_lib, change, returned):
+    lib = make_lib(one(ANILIST))
+    lib.upto("A", 9)
+    lib.mark("A", ANILIST)  # never listed: the count is read before an add
+    if returned:
+        lib.fake.series[MID[ANILIST]] = 40
+    else:
+        lib.fake.unknown.add(MID[ANILIST])
+    new_id = MID[ANILIST] + 1
+
+    def during(provider, kind):
+        if kind == "totals":
+            _change_during(lib, ANILIST, change, new_id)
+    lib.fake.hook = during
+    [pair] = lib.drain().pairs
+    assert (pair.outcome, pair.reason) == (sync.DROPPED_MARK, "no longer linked")
+    assert [c.kind for c in lib.fake.calls] == ["entry", "totals"]
+    _assert_nothing_stored_for_a(lib, ANILIST, change, new_id)
+
+
+@pytest.mark.parametrize("change", ["renamed", "removed", "relinked", "reconnected"])
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_a_series_changed_while_its_write_is_on_the_wire_gets_nothing_stored(
+        make_lib, provider, change):
+    lib = make_lib(one(provider))
+    lib.upto("A", 9)
+    lib.snap("A", provider, CURRENT[provider], 1)
+    lib.mark("A", provider)
+    lib.fake.add(provider, MID[provider], CURRENT[provider], 1)
+    new_id = MID[provider] + 1
+
+    def during(kind_provider, kind):
+        if kind == "save":
+            _change_during(lib, provider, change, new_id)
+    lib.fake.hook = during
+    [pair] = lib.drain().pairs
+    # The write reached the provider and is not undone or repeated...
+    assert len(lib.fake.writes()) == 1
+    assert lib.fake.entries[(provider, MID[provider])]["progress"] == 9
+    # ...but its result is not recorded anywhere.
+    assert (pair.outcome, pair.reason) == (sync.DROPPED_MARK, "no longer linked")
+    _assert_nothing_stored_for_a(lib, provider, change, new_id)
+    if change == "renamed":
+        assert lib.state.trackers.get_snapshot("B", provider)["remote_progress"] == 1
+
+
+# ── An answer from an older connection never changes the current one ────
+
+def _limited(kind):
+    if kind == "429":
+        return reply({}, 429, {"Retry-After": "120"})
+    return reply({"errors": [{"message": "Forbidden", "status": 403}], "data": None}, 403)
+
+
+def _switch_or_drop(lib, change, seen):
+    if change == "switched":
+        lib.state.trackers.connect_account(ANILIST, 999, "other-account")
+        seen.append(lib.state.trackers.get_account(ANILIST))
+    else:
+        lib.state.trackers.disconnect(ANILIST)
+        seen.append(None)
+
+
+@pytest.mark.parametrize("answer", ["429", "403"])
+@pytest.mark.parametrize("change", ["switched", "disconnected"])
+def test_a_back_off_answer_after_a_connection_change_is_discarded(make_lib, answer,
+                                                                  change):
+    lib = make_lib(one(ANILIST), series("B", {ANILIST: 30002}))
+    for title, media_id in (("A", MID[ANILIST]), ("B", 30002)):
+        lib.upto(title, 9)
+        lib.snap(title, ANILIST, "CURRENT", 1)
+        lib.mark(title, ANILIST)
+    seen = []
+
+    def during(provider, kind):
+        if kind == "entry" and not seen:
+            _switch_or_drop(lib, change, seen)
+    lib.fake.hook = during
+    lib.fake.script(ANILIST, "entry", _limited(answer))
+    result = lib.drain()
+    # The new connection (or none) is exactly as the change left it: no
+    # back-off from the old request.
+    assert lib.state.trackers.get_account(ANILIST) == seen[0]
+    assert sync.CONNECTION_CHANGED_NOTE in [n.text for n in result.notes]
+    assert {p.outcome for p in result.pairs} == {sync.WAITING}
+    assert len(lib.fake.calls) == 1 and lib.fake.writes() == []
+    # The old connection's marks went with it (a switch or a disconnect
+    # drops them); nothing recreated them.
+    assert lib.state.trackers.pending_pairs(ANILIST) == []
+    saved = json.loads(lib.files()["state.json"])
+    for title in ("A", "B"):
+        assert "tracker_sync" not in saved["manga"][title]
+
+
+@pytest.mark.parametrize("answer", ["429", "403"])
+def test_a_back_off_answer_to_a_sync_read_after_a_switch_is_discarded(make_lib, answer):
+    lib = make_lib(one(ANILIST))
+    lib.upto("A", 9)
+    seen = []
+
+    def during(provider, kind):
+        if kind == "list" and not seen:
+            _switch_or_drop(lib, "switched", seen)
+    lib.fake.hook = during
+    lib.fake.script(ANILIST, "list", _limited(answer))
+    before = lib.files()
+    plan = lib.preview()
+    assert plan.failed == (ANILIST,)
+    assert "connection changed" in plan.notes[0].text
+    assert lib.state.trackers.get_account(ANILIST) == seen[0]
+    assert "backoff_until" not in seen[0]
+    # The switch saved the state itself; the old read saved nothing more.
+    assert json.loads(lib.files()["state.json"])["trackers"]["anilist"] == seen[0]
+    assert before != lib.files()
+
+
+def test_a_landed_write_after_a_switch_keeps_the_new_connection_back_off(make_lib):
+    lib = make_lib(one(ANILIST))
+    lib.upto("A", 9)
+    lib.snap("A", ANILIST, "CURRENT", 1)
+    lib.mark("A", ANILIST)
+    lib.fake.add(ANILIST, MID[ANILIST], "CURRENT", 1)
+
+    def during(provider, kind):
+        if kind == "save":
+            lib.state.trackers.connect_account(ANILIST, 999, "other-account")
+            lib.state.trackers.update_account(ANILIST, backoff_until=int(NOW) + 300,
+                                              backoff_kind="rate")
+    lib.fake.hook = during
+    [pair] = lib.drain().pairs
+    assert pair.outcome == sync.DROPPED_MARK
+    block = lib.state.trackers.get_account(ANILIST)
+    assert (block["backoff_until"], block["backoff_kind"]) == (int(NOW) + 300, "rate")

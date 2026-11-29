@@ -801,6 +801,15 @@ class TestCliFlow:
 
 
 class TestGuiFlow:
+    def test_mark_read_says_whether_the_chapter_was_newly_read(self, state):
+        # The reader tells a first finish from a reopened chapter by this.
+        assert state.reading.mark_read("Series", "1") is True
+        assert state.reading.mark_read("Series", "1") is False
+        assert state.mark_chapter_read("Series", "2") is True
+        assert state.mark_chapter_read("Series", "2") is False
+        assert state.mark_chapter_read("Series", "") is False
+        assert state.get_read_chapters("Series") == ["1", "2"]
+
     def test_reader_detail_and_library_badges(self, state):
         t = "Series"
         state.catalogue.set_available(t, [{"number": str(n)} for n in range(1, 6)])

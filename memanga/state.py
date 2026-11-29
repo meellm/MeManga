@@ -581,9 +581,9 @@ class State:
         """See :meth:`ReadingStore.clear_position`."""
         self.reading.clear_position(manga_title, chapter)
 
-    def mark_chapter_read(self, manga_title: str, chapter) -> None:
-        """See :meth:`ReadingStore.mark_read`."""
-        self.reading.mark_read(manga_title, chapter)
+    def mark_chapter_read(self, manga_title: str, chapter) -> bool:
+        """See :meth:`ReadingStore.mark_read`; True when newly read."""
+        return self.reading.mark_read(manga_title, chapter)
 
     def unmark_chapter_read(self, manga_title: str, chapter) -> None:
         """See :meth:`ReadingStore.unmark_read`."""

@@ -30,7 +30,10 @@ consent, and a re-read entry is never written there.
 
 The caller holds the config folder lock for :func:`drain` and
 :func:`apply`. Within one process, one lock per config folder and
-tracker keeps two drains from interleaving a fetch and a write.
+tracker keeps two drains from interleaving a fetch and a write. A drain
+can run beside a live interface (the desktop app): it can be stopped
+between series, and it checks again that a series is still linked
+before it stores or sends anything for it.
 """
 
 from __future__ import annotations
@@ -185,6 +188,12 @@ WAITING = "waiting"
 DROPPED_MARK = "dropped"
 # A last-chapter update that was not confirmed (or not for this chapter).
 HELD_LAST = "held_last_chapter"
+# Why a drain left a tracker's remaining series alone when it was stopped.
+STOPPED_NOTE = "stopped"
+# Why an answer was not recorded: the connection changed during the request.
+CONNECTION_CHANGED_NOTE = (
+    "the connection changed during the request; nothing was recorded"
+)
 # Reasons of a HELD_LAST result.
 LAST_CHAPTER_HELD = "last chapter held"
 LAST_CHAPTER_CHANGED = "the last chapter changed since the preview"
@@ -314,7 +323,28 @@ def backoff_of(
     return (kind if kind in (RATE, BLOCKED) else RATE), int(until)
 
 
-def _set_rate_backoff(state: Any, provider: str, retry_after: Any, now: float) -> int:
+def _same_connection(state: Any, provider: str, connection_id: Optional[str]) -> bool:
+    """Whether ``connection_id`` (when given) is still the provider's
+    connection. An answer to a request made on an older connection (an
+    account switch or a disconnect meanwhile) must not change the
+    current one; the same rule as ``mark_reauth_required``."""
+    if connection_id is None:
+        return True
+    block = state.trackers.get_account(provider)
+    return block is not None and block.get("connection_id") == connection_id
+
+
+def _set_rate_backoff(
+    state: Any,
+    provider: str,
+    retry_after: Any,
+    now: float,
+    connection_id: Optional[str] = None,
+) -> Optional[int]:
+    """Record a 429 back-off; None (nothing recorded) when the request was
+    made on another connection than the current one."""
+    if not _same_connection(state, provider, connection_id):
+        return None
     wait = _number(retry_after)
     wait = RATE_BACKOFF_DEFAULT if wait is None else wait
     wait = min(max(wait, RATE_BACKOFF_MIN), RATE_BACKOFF_MAX)
@@ -325,7 +355,12 @@ def _set_rate_backoff(state: Any, provider: str, retry_after: Any, now: float) -
     return until
 
 
-def _set_blocked_backoff(state: Any, provider: str, now: float) -> int:
+def _set_blocked_backoff(
+    state: Any, provider: str, now: float, connection_id: Optional[str] = None
+) -> Optional[int]:
+    """Record a 403 back-off; None as for :func:`_set_rate_backoff`."""
+    if not _same_connection(state, provider, connection_id):
+        return None
     block = state.trackers.get_account(provider) or {}
     step = block.get(BACKOFF_STEP)
     if isinstance(step, bool) or not isinstance(step, int) or step < 0:
@@ -340,7 +375,11 @@ def _set_blocked_backoff(state: Any, provider: str, now: float) -> int:
     return until
 
 
-def _clear_backoff(state: Any, provider: str) -> None:
+def _clear_backoff(
+    state: Any, provider: str, connection_id: Optional[str] = None
+) -> None:
+    if not _same_connection(state, provider, connection_id):
+        return
     block = state.trackers.get_account(provider) or {}
     if any(key in block for key in (BACKOFF_UNTIL, BACKOFF_KIND, BACKOFF_STEP)):
         state.trackers.update_account(
@@ -545,6 +584,7 @@ class _Drain:
         resume: Set[Tuple[str, str]],
         reread: Set[Tuple[str, str]],
         complete: Dict[Tuple[str, str], int],
+        stop: Optional[Callable[[], bool]],
         token_store: Any,
         transports: Dict[str, Any],
         clock: Callable[[], float],
@@ -559,6 +599,7 @@ class _Drain:
         self.resume = resume
         self.reread = reread
         self.complete = complete
+        self.stop = stop
         self.token_store = token_store
         self.transports = transports
         self.clock = clock
@@ -614,6 +655,9 @@ class _Drain:
                 ready.append((title, media_id, mark))
             if not ready:
                 return
+            if self._stopping():
+                self._stopped(ProviderNote(provider, STOPPED_NOTE), ready)
+                return
             try:
                 self._gate(provider)
                 budget = self._budget()
@@ -622,6 +666,9 @@ class _Drain:
                 self._stopped(stop.note, ready)
                 return
             for n, (title, media_id, mark) in enumerate(ready):
+                if self._stopping():
+                    self._stopped(ProviderNote(provider, STOPPED_NOTE), ready[n:])
+                    return
                 left = budget.remaining()
                 if left is not None and left < self.limits.min_pair_seconds:
                     self._stopped(
@@ -633,6 +680,35 @@ class _Drain:
                 except _Stop as stop:
                     self._stopped(stop.note, ready[n:])
                     return
+
+    def _stopping(self) -> bool:
+        return self.stop is not None and bool(self.stop())
+
+    def _still_linked(
+        self, title: str, provider: str, media_id: int, connection_id: str
+    ) -> bool:
+        """Whether ``title`` is still in the library, linked to
+        ``media_id``, on the connection this drain opened (the library and
+        the connection may change while a request runs). Called before any
+        result of a series is stored. When not, the result is discarded:
+        nothing is stored for it and no state entry is created. Only this
+        series' own mark on this connection goes; a new link, a renamed
+        series or another connection keeps its data. A write that already
+        reached the provider is not undone."""
+        entry = _library(self.config).get(title)
+        block = self.state.trackers.get_account(provider)
+        same = block is not None and block.get("connection_id") == connection_id
+        if (
+            same
+            and entry is not None
+            and manga_bindings(entry).get(provider) == media_id
+        ):
+            return True
+        store = self.state.trackers
+        if same and store.get_pending(title, provider, media_id) is not None:
+            store.clear_pending(title, provider)
+        self._result(title, provider, DROPPED_MARK, reason="no longer linked")
+        return False
 
     def _budget(self) -> Budget:
         seconds = self.limits.provider_seconds
@@ -715,6 +791,8 @@ class _Drain:
         except Exception as e:
             self._failure(provider, opened, title, media_id, mark, e)
             return
+        if not self._still_linked(title, provider, media_id, opened.connection_id):
+            return
         now = self.clock()
         pair = (title, provider)
         label = PROVIDER_LABELS[provider]
@@ -742,6 +820,10 @@ class _Drain:
                     totals = opened.client.series_totals([media_id], budget=budget)
                 except Exception as e:
                     self._failure(provider, opened, title, media_id, mark, e)
+                    return
+                if not self._still_linked(
+                    title, provider, media_id, opened.connection_id
+                ):
                     return
                 if media_id not in totals:
                     store.set_pending(
@@ -920,9 +1002,13 @@ class _Drain:
                 "%s marked a series Completed by itself after a progress update",
                 PROVIDER_LABELS[provider],
             )
+        # The library may have changed while the write was on the wire: the
+        # write stands at the provider, but its result is not stored.
+        if not self._still_linked(title, provider, media_id, opened.connection_id):
+            return
         store.set_snapshot(title, provider, snapshot_record(saved, _iso(self.clock())))
         store.clear_pending(title, provider)
-        _clear_backoff(self.state, provider)
+        _clear_backoff(self.state, provider, opened.connection_id)
         self._result(
             title,
             provider,
@@ -950,11 +1036,19 @@ class _Drain:
         store = self.state.trackers
         label = PROVIDER_LABELS[provider]
         now = self.clock()
-        if isinstance(error, ProviderBlocked):
-            until = _set_blocked_backoff(self.state, provider, now)
-            raise _Stop(ProviderNote(provider, backoff_text(provider, until), until))
         if isinstance(error, RateLimited):
-            until = _set_rate_backoff(self.state, provider, error.retry_after, now)
+            # ProviderBlocked is a RateLimited too.
+            cid = opened.connection_id
+            if isinstance(error, ProviderBlocked):
+                until = _set_blocked_backoff(self.state, provider, now, cid)
+            else:
+                until = _set_rate_backoff(
+                    self.state, provider, error.retry_after, now, cid
+                )
+            if until is None:
+                # The connection changed during the request: its answer is
+                # discarded and the rest of this drain's series wait.
+                raise _Stop(ProviderNote(provider, CONNECTION_CHANGED_NOTE))
             raise _Stop(ProviderNote(provider, backoff_text(provider, until), until))
         if isinstance(error, AuthRequired):
             mark_reauth_required(self.state, provider, opened.connection_id, save=False)
@@ -967,6 +1061,10 @@ class _Drain:
             )
         if isinstance(error, SignInProblem):
             raise _Stop(ProviderNote(provider, str(error)))
+        if isinstance(error, (Permanent, Transient)) and not self._still_linked(
+            title, provider, media_id, opened.connection_id
+        ):
+            return
         if isinstance(error, Permanent):
             store.set_pending(
                 title, provider, media_id, _stopped_mark(mark, MARK_FAILED, REFUSED)
@@ -1012,6 +1110,7 @@ def drain(
     resume: Iterable[Tuple[str, str]] = (),
     reread: Iterable[Tuple[str, str]] = (),
     complete: Optional[Mapping[Tuple[str, str], int]] = None,
+    stop: Optional[Callable[[], bool]] = None,
     token_store: Any = None,
     transports: Optional[Dict[str, Any]] = None,
     clock: Callable[[], float] = time.time,
@@ -1028,8 +1127,15 @@ def drain(
     ``tracker sync``; ``resume`` and ``reread`` name the held rows the
     user confirmed, ``complete`` the confirmed last chapters by series,
     used only when the fresh fetch gives the same chapter). Each series is
-    fetched before any write and written at most once. The state is saved once, at the end, also when
-    interrupted. The config is never written.
+    fetched before any write and written at most once. The state is saved
+    once, at the end, also when interrupted. The config is never written.
+
+    ``stop`` (called before each tracker's first request and before each
+    series) ends the drain early when it returns true: the series not yet
+    started are ``waiting``, their marks untouched and no attempt counted.
+    A request already sent is not interrupted; its result is recorded. A
+    series renamed, removed or relinked meanwhile gets nothing stored or
+    sent (``dropped``, "no longer linked").
     """
     if mode not in (AUTO, EXPLICIT):
         raise ValueError("mode must be auto or explicit")
@@ -1045,6 +1151,7 @@ def drain(
         resume=set(resume),
         reread=set(reread),
         complete=dict(complete or {}),
+        stop=stop,
         token_store=token_store,
         transports=transports or {},
         clock=clock,
@@ -1166,16 +1273,26 @@ class _ReadFailed(Exception):
         self.text = text
 
 
-def _read_error(state: Any, provider: str, error: BaseException, now: float) -> str:
+def _read_error(
+    state: Any,
+    provider: str,
+    error: BaseException,
+    now: float,
+    connection_id: Optional[str] = None,
+) -> str:
     """What a failed sync read means for the user; back-off is recorded
-    and saved at once (connection upkeep)."""
+    and saved at once (connection upkeep), on the connection the read was
+    made on only."""
     label = PROVIDER_LABELS[provider]
-    if isinstance(error, ProviderBlocked):
-        until = _set_blocked_backoff(state, provider, now)
-        state.save()
-        return backoff_text(provider, until)
     if isinstance(error, RateLimited):
-        until = _set_rate_backoff(state, provider, error.retry_after, now)
+        if isinstance(error, ProviderBlocked):
+            until = _set_blocked_backoff(state, provider, now, connection_id)
+        else:
+            until = _set_rate_backoff(
+                state, provider, error.retry_after, now, connection_id
+            )
+        if until is None:
+            return f"{label}: {CONNECTION_CHANGED_NOTE}"
         state.save()
         return backoff_text(provider, until)
     if isinstance(error, AuthRequired):
@@ -1368,7 +1485,9 @@ def _read_provider(
                 raise
         return found, truncated, connection_id, series
     except (TrackerError, ValueError) as e:
-        raise _ReadFailed(_read_error(state, provider, e, clock())) from None
+        raise _ReadFailed(
+            _read_error(state, provider, e, clock(), block.get("connection_id"))
+        ) from None
 
 
 def _read_entries(
