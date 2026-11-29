@@ -20,6 +20,7 @@ from PySide6.QtGui import QColor
 
 from .. import theme as T
 from .brand_mark import BrandMark
+from ..workers import check_failed_outright
 from ..assets.icons import icon
 from ... import __version__
 
@@ -333,7 +334,7 @@ class Sidebar(QWidget):
         self.app.events.subscribe("check_progress", self._on_check_progress)
         self.app.events.subscribe(
             "check_complete",
-            lambda d: None if (d or {}).get("request_id") is not None else self._on_check_done(),
+            lambda d: None if (d or {}).get("request_id") is not None else self._on_check_done(d),
         )
 
         return w
@@ -352,9 +353,11 @@ class Sidebar(QWidget):
         self._sync_counter.setText(f"{done}/{total}")
         self._sync_dot.set_active(True)
 
-    def _on_check_done(self):
+    def _on_check_done(self, data=None):
         self._sync_progress.setValue(100)
-        self._sync_status.setText("All caught up")
+        self._sync_status.setText(
+            "Check failed" if check_failed_outright(data or {})
+            else "All caught up")
         self._sync_dot.set_active(False)
         QTimer.singleShot(2000, lambda: self._sync_progress.setValue(0))
         self._refresh_sync_card()

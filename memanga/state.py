@@ -23,7 +23,7 @@ from .schema import (SCHEMA_VERSION_KEY, SchemaVersionError, add_schema_version,
 from .state_stores import (ActivityStore, BackupStore, CatalogueStore,
                            FailureStore, LibraryStore, NotificationStore,
                            ReadingStore, SearchHistoryStore,
-                           SourceHealthStore)
+                           SourceHealthStore, TrackerStore)
 from .state_stores._base import snapshot as _snapshot_value
 # Re-exported: existing callers import the chapter helpers from here.
 from .chapters import (  # noqa: F401
@@ -61,7 +61,8 @@ class State:
     Issue #225: domain rules live in focused stores that share this
     object's file, lock and dirty flag (see ``memanga.state_stores``):
     ``library``, ``catalogue``, ``backups``, ``failures``, ``reading``,
-    ``notifications``, ``searches``, ``activity`` and ``source_health``.
+    ``notifications``, ``searches``, ``activity``, ``source_health`` and
+    ``trackers``.
     The flat methods below the persistence layer are compatibility
     wrappers that delegate to those stores.
     """
@@ -106,6 +107,7 @@ class State:
         self.searches = SearchHistoryStore(self)
         self.activity = ActivityStore(self)
         self.source_health = SourceHealthStore(self)
+        self.trackers = TrackerStore(self)
         self._data, restored = self._load()
         if restored:
             self._write_back_restored()
@@ -579,9 +581,9 @@ class State:
         """See :meth:`ReadingStore.clear_position`."""
         self.reading.clear_position(manga_title, chapter)
 
-    def mark_chapter_read(self, manga_title: str, chapter) -> None:
-        """See :meth:`ReadingStore.mark_read`."""
-        self.reading.mark_read(manga_title, chapter)
+    def mark_chapter_read(self, manga_title: str, chapter) -> bool:
+        """See :meth:`ReadingStore.mark_read`; True when newly read."""
+        return self.reading.mark_read(manga_title, chapter)
 
     def unmark_chapter_read(self, manga_title: str, chapter) -> None:
         """See :meth:`ReadingStore.unmark_read`."""

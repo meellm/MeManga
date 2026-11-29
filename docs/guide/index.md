@@ -37,6 +37,8 @@ import { release } from '../.vitepress/release'
   scheduled checks.
 - [Send chapters to a Kindle](./kindle): email delivery from setup to
   troubleshooting.
+- [Sync with AniList or MyAnimeList](./trackers): import your lists and keep
+  your reading progress in step. Development version only.
 - [Troubleshooting](./troubleshooting): when MeManga does not start, log
   files, the browser download, moving and uninstalling.
 

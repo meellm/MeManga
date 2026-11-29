@@ -784,13 +784,15 @@ class TestCheckUpdates:
     filter that the library-wide sweep applies to non-reading manga."""
 
     def _run_check(self, worker, event_bus, state, monkeypatch,
-                   manga_list, force):
+                   manga_list, force, fail=()):
         import time
         import memanga.downloader as downloader
         checked = []
 
         def _fake_check(manga, _state, return_all=False):
             checked.append(manga.get("title"))
+            if manga.get("title") in fail:
+                raise RuntimeError("source down")
             return ([], []) if return_all else []
 
         monkeypatch.setattr(downloader, "check_for_updates", _fake_check)
@@ -824,6 +826,71 @@ class TestCheckUpdates:
         ], force=True)
         assert checked == ["Plan one"]
 
+    @pytest.mark.parametrize("force", [False, True])
+    def test_source_free_entry_is_never_checked(self, worker, event_bus,
+                                                state, monkeypatch, force):
+        errors = []
+        event_bus.subscribe("check_error", lambda d: errors.append(d))
+        checked = self._run_check(worker, event_bus, state, monkeypatch, [
+            {"title": "Reading one", "status": "reading",
+             "source": "mock.test", "url": "u"},
+            {"title": "No source one", "status": "reading", "sources": []},
+        ], force=force)
+        assert checked == ["Reading one"]
+        # The sweep passes over it; an explicit check says why, once.
+        assert [e["title"] for e in errors] == (
+            ["No source one"] if force else [])
+        assert set(state.get_all_source_health()) <= {"mock.test"}
+
+    @pytest.mark.parametrize("manga_list, fail, results, errors, outright", [
+        # Explicit check of a source-free entry: nothing was checked.
+        ([{"title": "No source one", "status": "reading", "sources": []}],
+         (), 0, 1, True),
+        # Every requested check failed.
+        ([{"title": "Down one", "status": "reading",
+           "source": "mock.test", "url": "u"}],
+         ("Down one",), 0, 1, True),
+        # Checked, nothing new: a success, not a failure.
+        ([{"title": "Reading one", "status": "reading",
+           "source": "mock.test", "url": "u"}],
+         (), 1, 0, False),
+        # Mixed: one checked, one failed, one without a source.
+        ([{"title": "Reading one", "status": "reading",
+           "source": "mock.test", "url": "u"},
+          {"title": "Down one", "status": "reading",
+           "source": "mock.test", "url": "u"},
+          {"title": "No source one", "status": "reading", "sources": []}],
+         ("Down one",), 1, 2, False),
+    ])
+    def test_complete_counts_errors(self, worker, event_bus, state,
+                                    monkeypatch, manga_list, fail,
+                                    results, errors, outright):
+        from memanga.gui.workers import check_failed_outright
+        published = []
+        done = []
+        event_bus.subscribe("check_error", lambda d: published.append(d))
+        event_bus.subscribe("check_complete", lambda d: done.append(d))
+        self._run_check(worker, event_bus, state, monkeypatch, manga_list,
+                        force=True, fail=fail)
+        assert len(done[0]["results"]) == results
+        assert done[0]["errors"] == len(published) == errors
+        assert check_failed_outright(done[0]) is outright
+
+    def test_sweep_with_nothing_to_check_is_not_a_failure(
+            self, worker, event_bus, state, monkeypatch):
+        # The sweep passes over source-free and non-reading entries
+        # quietly; that is an empty check, not a failed one.
+        from memanga.gui.workers import check_failed_outright
+        done = []
+        event_bus.subscribe("check_complete", lambda d: done.append(d))
+        self._run_check(worker, event_bus, state, monkeypatch, [
+            {"title": "No source one", "status": "reading", "sources": []},
+            {"title": "Plan one", "status": "plan",
+             "source": "mock.test", "url": "u"},
+        ], force=False)
+        assert done[0]["results"] == [] and done[0]["errors"] == 0
+        assert check_failed_outright(done[0]) is False
+
     def test_correlated_check_tags_progress(self, worker, event_bus, state,
                                             monkeypatch):
         import time
@@ -853,6 +920,47 @@ class TestCheckUpdates:
         assert progress
         assert progress[0]["request_id"] == "Correlated one:1"
         assert done[0]["request_id"] == "Correlated one:1"
+
+
+
+class TestFirstCheckAfterTrackerProgress:
+    """A source-free manual series read to 40 elsewhere gets a source and
+    its starting point, then Auto: its first check takes only what comes
+    after 40, and the check itself downloads nothing."""
+
+    def test_only_chapters_after_the_progress(self, worker, event_bus, state,
+                                              patch_get_scraper, monkeypatch):
+        import time
+        from memanga.scrapers.base import Chapter
+
+        patch_get_scraper._chapters = [
+            Chapter(number=str(n), title="", url=f"https://mock.test/c/{n}")
+            for n in range(38, 43)]
+        title = "Read Along"
+        state.library.raise_read_elsewhere_upto(title, 40)
+        manga = {"title": title, "status": "reading", "mode": "manual",
+                 "sources": []}
+        manga["sources"] = [{"url": "https://mock.test/m", "source": "mock.test"}]
+        assert state.library.ensure_download_baseline(title) == "40"
+        manga["mode"] = "auto"
+        downloads = []
+        monkeypatch.setattr(worker, "download_chapter",
+                            lambda *a, **k: downloads.append((a, k)))
+
+        done = []
+        event_bus.subscribe("check_complete", lambda d: done.append(d))
+        worker.check_updates([manga], state, config=None, force=True)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not done:
+            event_bus.poll()
+            time.sleep(0.02)
+        event_bus.poll()
+        assert done, "check_complete never fired"
+        [result] = done[0]["results"]
+        assert sorted((c.number for c in result["chapters"]), key=float) == ["41", "42"]
+        assert downloads == []
+        assert state.get_suspicious_batch(title) is None
+        assert state.library.get_read_elsewhere_upto(title) == 40
 
 
 class TestSearchRelevanceFilter:
@@ -1389,3 +1497,194 @@ class TestSharedChapterPipeline:
 
         assert self._names(events)[-1] == "download_cancelled"
         assert not state.is_chapter_downloaded("Vinland Saga", "71")
+
+
+class TestSearchChannels:
+    """A search on its own channel (the source chooser's) reaches only its
+    own subscribers and its own cancel slot; the Search page's channel is
+    the default, with the event names it always had."""
+
+    SUFFIXES = ("started", "result", "source_done", "source_failed", "complete")
+
+    @pytest.fixture
+    def gates(self, monkeypatch):
+        """Fake scrapers: each source answers one hit for the query; a
+        source with a gate waits for it."""
+        import types
+        import memanga.scrapers as scrapers
+
+        gates: dict[str, threading.Event] = {}
+
+        class Fake:
+            def __init__(self, domain):
+                self.domain = domain
+
+            def search(self, query):
+                gate = gates.get(self.domain)
+                if gate is not None:
+                    gate.wait(10)
+                return [types.SimpleNamespace(
+                    title=f"{query} on {self.domain}",
+                    url=f"https://{self.domain}/{query}",
+                    cover_url=None, description=None)]
+        monkeypatch.setattr(scrapers, "get_scraper", lambda domain: Fake(domain))
+        yield gates
+        for gate in gates.values():
+            gate.set()
+
+    def _record(self, bus, *channels):
+        seen = []
+        for channel in channels:
+            for suffix in self.SUFFIXES:
+                name = f"{channel}_{suffix}"
+                bus.subscribe(name, lambda data, n=name: seen.append((n, data)))
+        return seen
+
+    @staticmethod
+    def _until(bus, test, timeout=5.0):
+        import time
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            bus.poll()
+            if test():
+                return True
+            time.sleep(0.02)
+        bus.poll()
+        return test()
+
+    def test_each_channel_publishes_only_its_own_events(self, worker, event_bus, gates):
+        seen = self._record(event_bus, "search", "source_choice")
+        worker.search_manga("piece", ["a.test", "b.test"], channel="source_choice")
+        assert self._until(event_bus, lambda: any(
+            n == "source_choice_complete" for n, _d in seen))
+        names = [n for n, _d in seen]
+        assert not any(n.startswith("search_") for n in names)
+        assert set(names) == {"source_choice_started", "source_choice_result",
+                              "source_choice_source_done", "source_choice_complete"}
+        assert names.count("source_choice_result") == 2
+
+        seen.clear()
+        worker.search_manga("piece", ["a.test"])  # the Search page's
+        assert self._until(event_bus, lambda: any(n == "search_complete" for n, _d in seen))
+        names = [n for n, _d in seen]
+        assert set(names) == {"search_started", "search_result", "search_source_done",
+                              "search_complete"}
+        result = next(d for n, d in seen if n == "search_result")
+        assert set(result) == {"title", "url", "cover_url", "description", "source", "seq"}
+
+    def test_a_new_search_or_a_cancel_ends_only_its_own_channel(self, worker, event_bus,
+                                                                 gates):
+        seen = self._record(event_bus, "search", "source_choice")
+        gates["slow.test"] = threading.Event()
+        worker.search_manga("old", ["slow.test"])
+        first = worker._search_cancel["search"]
+        worker.search_manga("pick", ["slow.test"], channel="source_choice")
+        chooser = worker._search_cancel["source_choice"]
+
+        worker.search_manga("new", ["fast.test"])  # replaces the Search page's only
+        assert first.is_set() and not chooser.is_set()
+        assert self._until(event_bus, lambda: any(
+            n == "search_complete" and d["query"] == "new" for n, d in seen))
+
+        worker.cancel_search("source_choice")
+        assert chooser.is_set()
+        assert "source_choice" not in worker._search_cancel
+        worker.cancel_search("source_choice")  # nothing left: no error
+        gates["slow.test"].set()
+        assert not self._until(event_bus, lambda: any(
+            n.endswith("_complete") and d["query"] in ("old", "pick") for n, d in seen),
+            timeout=1.0)
+
+        gates["slower.test"] = threading.Event()
+        worker.search_manga("a", ["slower.test"])
+        worker.search_manga("b", ["slower.test"], channel="source_choice")
+        both = [worker._search_cancel["search"], worker._search_cancel["source_choice"]]
+        worker.shutdown()
+        assert all(cancel.is_set() for cancel in both)
+        assert worker._search_cancel == {} and worker._search_pool == {}
+
+    def test_a_search_returns_the_number_its_events_carry(self, worker, event_bus,
+                                                         gates):
+        import types
+
+        seen = self._record(event_bus, "search", "source_choice")
+        first = worker.search_manga("piece", ["a.test"])
+        second = worker.search_manga("piece", ["b.test"], channel="source_choice")
+        assert isinstance(first, int) and isinstance(second, int) and first != second
+        assert self._until(event_bus, lambda: sum(
+            n.endswith("_complete") for n, _d in seen) == 2)
+        carried = {("source_choice" if name.startswith("source_choice_") else "search",
+                    data["seq"]) for name, data in seen}
+        assert carried == {("search", first), ("source_choice", second)}
+        worker.network = types.SimpleNamespace(is_online=False)
+        assert worker.search_manga("piece", ["a.test"], channel="source_choice") == -1
+
+
+class TestImportedLibraryCheck:
+    """The app's own check on a library made by the engine's import: an
+    opted-in row downloads only after its baseline, and a first batch that
+    looks too large is held back. The source is a fake scraper; nothing is
+    downloaded."""
+
+    TITLE = "Read Along"
+
+    def _imported(self, tmp_path, progress):
+        from memanga.trackers import importer
+        from memanga.trackers.model import ANILIST
+        from test_trackers_importer import NOW, SOURCE, Library, item, plan_for
+
+        lib = Library(tmp_path / "library", ())
+        plan = plan_for(lib, item(ANILIST, 50, "CURRENT", progress, titles=(self.TITLE,)),
+                        item(ANILIST, 60, "CURRENT", 12, titles=("No Source Yet",)))
+        plan.set_source("anilist:50", SOURCE)
+        plan.set_auto_download("anilist:50", True)
+        importer.apply_plan(plan, lib.config, lib.state, now=NOW)
+        return lib
+
+    def _check(self, worker, event_bus, monkeypatch, lib, numbers):
+        import time
+        import memanga.downloader as downloader
+        from memanga.downloader import updates
+        from memanga.scrapers.base import Chapter
+
+        class Catalogue:
+            def get_chapters(self, url):
+                return [Chapter(number=str(n), url=f"https://x.test/{n}") for n in numbers]
+        monkeypatch.setattr(updates, "get_scraper", lambda source: Catalogue())
+        downloads = []
+        monkeypatch.setattr(downloader, "download_chapter",
+                            lambda *a, **k: downloads.append(a))
+        monkeypatch.setattr(worker, "download_chapter",
+                            lambda *a, **k: downloads.append(a))
+        done = []
+        event_bus.subscribe("check_complete", done.append)
+        worker.check_updates(lib.config.get("manga"), lib.state, lib.config)
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and not done:
+            event_bus.poll()
+            time.sleep(0.02)
+        event_bus.poll()
+        [payload] = done
+        assert downloads == []
+        return {r["manga"]["title"]: r for r in payload["results"]}
+
+    def test_an_opted_in_row_gets_only_the_chapters_after_its_baseline(
+            self, worker, event_bus, tmp_path, monkeypatch):
+        lib = self._imported(tmp_path, 40)
+        assert lib.state.get_last_chapter(self.TITLE) == "40"
+        results = self._check(worker, event_bus, monkeypatch, lib, range(38, 43))
+        assert [c.number for c in results[self.TITLE]["chapters"]] == ["41", "42"]
+        assert "No Source Yet" not in results  # source-free: passed over
+        assert lib.state.get_suspicious_batch(self.TITLE) is None
+
+    def test_a_large_first_batch_is_held_back_and_reported(
+            self, worker, event_bus, tmp_path, monkeypatch):
+        lib = self._imported(tmp_path, 5)
+        results = self._check(worker, event_bus, monkeypatch, lib, range(1, 153))
+        assert results[self.TITLE]["chapters"] == []
+        held = lib.state.get_suspicious_batch(self.TITLE)
+        assert held is not None and held["count"] == 147
+        warnings = [n for n in lib.state.get_notifications()
+                    if n.get("type") == "warn" and self.TITLE in n.get("message", "")]
+        assert len(warnings) == 1
+        assert lib.state.get_last_chapter(self.TITLE) == "5"

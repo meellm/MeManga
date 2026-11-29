@@ -75,6 +75,12 @@ class TestCards:
         assert "2 chapters downloaded" in desc
         assert "1 new" in desc
 
+    def test_manga_row_without_a_source(self, theme):
+        from memanga.gui.components.manga_row import MangaRow
+        row = MangaRow(None, manga={"title": "Planned", "status": "plan",
+                                    "sources": []})
+        assert _desc(row).startswith("Plan to read, No source, ")
+
     def test_continue_card_named_by_title(self, theme, sample_manga):
         from PySide6.QtGui import QPixmap
         from PySide6.QtWidgets import QProgressBar
@@ -226,7 +232,7 @@ class TestSettings:
     def test_tab_names_have_no_icon_padding(self, app_window):
         tabs = app_window._pages["settings"]._tab_buttons
         assert [_name(b) for b in tabs.values()] == [
-            "General", "Kindle / Email", "Advanced", "About"]
+            "General", "Kindle / Email", "Trackers", "Advanced", "About"]
 
     def test_fields_are_named_by_their_label(self, app_window):
         page = app_window._pages["settings"]

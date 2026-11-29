@@ -15,7 +15,9 @@ class MangaRow(QFrame):
 
     def __init__(self, parent, manga: dict, state_data: dict = None,
                  cover_image: QPixmap = None, on_click=None, on_right_click=None,
-                 new_count: int = 0):
+                 new_count: int = 0, progress: int = None):
+        """``progress`` is the read progress of a series without a source;
+        its row then reads "No source · read to N"."""
         super().__init__(parent)
         self.setProperty("class", "card")
         self.setFixedHeight(56)
@@ -69,6 +71,13 @@ class MangaRow(QFrame):
         if not source:
             sources = manga.get("sources", [])
             source = sources[0].get("source", "") if sources else ""
+        if not source:
+            from ...downloader.sources import manga_has_source
+            if not manga_has_source(manga):
+                source = "No source"
+                if isinstance(progress, int) and progress >= 1:
+                    from ..tracker_texts import row_source_text
+                    source = row_source_text(progress)
         sub = QLabel(source)
         sub.setStyleSheet(f"font-size: {T.FONT_SIZE_XS}pt; color: {T.FG_MUTED};")
         info.addWidget(sub)

@@ -9,11 +9,13 @@ from PySide6.QtWidgets import (
     QApplication, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
     QScrollArea, QWidget, QComboBox, QCheckBox, QLineEdit, QLayout,
 )
-from PySide6.QtCore import Qt, QSize, QTimer
-from PySide6.QtGui import QKeySequence
+from PySide6.QtCore import Qt, QSize, QTimer, QUrl
+from PySide6.QtGui import QDesktopServices, QKeySequence
 from ...chapters import format_chapter_value
 from .base import BasePage
 from .. import theme as T
+from .. import tracker_texts as TT
+from ..tracker_detail import WAITING, is_auto, pair_view, pair_views, progress_facts
 from ..components.toast import Toast
 from ..components.dialogs import InputDialog
 from ..components.remove_manga_modal import (RemoveMangaModal, remove_manga,
@@ -65,6 +67,16 @@ class DetailPage(BasePage):
         self._first_chapter_row = None
         # One rebuild for a burst of finished downloads.
         self._chapter_refresh_pending = False
+        # The Trackers block (made again at each rebuild, refreshed in
+        # place between rebuilds), the hero lines it shares facts with,
+        # and the dialogs opened from the page, kept until they close.
+        self._tracker_block = None
+        self._mode_hint = None
+        self._choose_source_btn = None
+        self._edit_btn = None
+        self._tracker_dialog = None
+        self._chooser = None
+        self._focus_after_chooser = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -110,6 +122,12 @@ class DetailPage(BasePage):
         self.app.events.subscribe("chapter_removed", self._on_chapter_removed)
         # The hero cover can still be downloading when the page opens.
         self.app.events.subscribe("cover_loaded", self._on_cover_loaded)
+        # What is stored about the trackers changed (a link, an import, a
+        # sync, a connection): the block and the hero lines are read
+        # again in place. Nothing here asks a tracker or queues a job.
+        from ..tracker_service import EVENT_ACCOUNTS_CHANGED, EVENT_FINISHED
+        for event in ("library_updated", EVENT_FINISHED, EVENT_ACCOUNTS_CHANGED):
+            self.app.events.subscribe(event, self._on_tracker_facts_changed)
 
     def on_show(self, **kwargs):
         manga = kwargs.get("manga")
@@ -157,8 +175,23 @@ class DetailPage(BasePage):
             elif item.layout():
                 self._clear_child_layout(item.layout())
 
+    def _entry_now(self):
+        """This series' entry in the library as it is now, or None. A
+        tracker link or an import replaces the library's entries with
+        copies, so the dict this page holds may be an old one."""
+        title = (self._manga or {}).get("title")
+        for entry in self.app.config.get("manga", []) or []:
+            if isinstance(entry, dict) and entry.get("title") == title:
+                return entry
+        return None
+
     def _rebuild(self):
         self._clear_layout()
+        current = self._entry_now()
+        if current is not None:
+            self._manga = current
+        self._tracker_block = None
+        self._choose_source_btn = None
 
         manga = self._manga
         title = manga.get("title", "Unknown")
@@ -211,11 +244,13 @@ class DetailPage(BasePage):
             info_layout.addWidget(by_label)
 
         # Title — use the new detail_title typography role.
-        title_label = QLabel(title)
+        # Wrapped titles report their height (see WrappingLabel): the
+        # column is top-aligned, and a title of two lines otherwise took
+        # its second line out of the controls card.
+        title_label = WrappingLabel(title)
         # Titles come from source sites; show them literally.
         title_label.setTextFormat(Qt.TextFormat.PlainText)
         title_label.setProperty("role", "detail_title")
-        title_label.setWordWrap(True)
         info_layout.addWidget(title_label)
         info_layout.addSpacing(6)
 
@@ -233,6 +268,19 @@ class DetailPage(BasePage):
                 f"font-size: 11pt; font-weight: 500;"
             )
             src_row.addWidget(pill, 0, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            from ...downloader.sources import manga_has_source
+            if not manga_has_source(manga):
+                no_source = QLabel("No source")
+                no_source.setProperty("role", "hint")
+                src_row.addWidget(no_source, 0, Qt.AlignmentFlag.AlignVCenter)
+                # Its text and names are set once the hero has its parent.
+                choose = QPushButton()
+                choose.setProperty("size", "sm")
+                choose.setCursor(Qt.CursorShape.PointingHandCursor)
+                choose.clicked.connect(self._choose_source)
+                src_row.addWidget(choose, 0, Qt.AlignmentFlag.AlignVCenter)
+                self._choose_source_btn = choose
 
         if primary_url:
             # Elided to the room left, full URL in the tooltip and the
@@ -329,12 +377,9 @@ class DetailPage(BasePage):
 
         info_layout.addWidget(controls_card)
 
-        # Mode hint label (below controls card)
-        mode_hint = WrappingLabel(
-            "Manual: download chapters individually below"
-            if current_mode == "manual"
-            else "Auto: new chapters download after each check"
-        )
+        # Mode hint label (below controls card); its text says what the
+        # next check downloads, and is set once the hero has its parent.
+        mode_hint = WrappingLabel()
         mode_hint.setProperty("role", "hint")
         self._mode_hint = mode_hint
         info_layout.addWidget(mode_hint)
@@ -363,8 +408,8 @@ class DetailPage(BasePage):
 
         info_layout.addSpacing(12)
 
-        # Stats
-        stats_label = WrappingLabel(self._stats_text(state_data))
+        # Stats (text set with the mode hint, below)
+        stats_label = WrappingLabel()
         stats_label.setStyleSheet(f"font-size: {T.FONT_SIZE_SM}pt; color: {T.FG_SECONDARY};")
         info_layout.addWidget(stats_label)
         self._stats_label = stats_label
@@ -413,6 +458,7 @@ class DetailPage(BasePage):
         edit_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         edit_btn.clicked.connect(self._show_edit_form)
         manage_l.addWidget(edit_btn)
+        self._edit_btn = edit_btn
 
         remove_btn = QPushButton("Remove")
         remove_btn.setProperty("variant", "danger")
@@ -431,6 +477,10 @@ class DetailPage(BasePage):
         main_wrapper = QWidget()
         main_wrapper.setLayout(main_row)
         self._layout.addWidget(main_wrapper)
+        if self._choose_source_btn is not None:
+            self._choose_source_btn.setText(TT.CHOOSE_SOURCE)
+            self._choose_source_btn.setAccessibleName(TT.CHOOSE_SOURCE_NAME)
+        self._refresh_facts()
 
         # ── Edit form (hidden by default) ──
         self._edit_frame = QFrame()
@@ -491,6 +541,15 @@ class DetailPage(BasePage):
 
         self._edit_frame.setVisible(False)
         self._layout.addWidget(self._edit_frame)
+
+        # ── Trackers: full width, between the edit form and the chapters.
+        # Made with its parent; its own widgets are made inside it.
+        from ..components.tracker_block import TrackerBlock
+        self._layout.addSpacing(T.PAD_MD)
+        self._tracker_block = TrackerBlock(self._scroll_content,
+                                           on_action=self._tracker_action)
+        self._layout.addWidget(self._tracker_block)
+        self._refresh_tracker_block()
 
         # ── Chapter list section ──
         # Wrapped in a refreshable container so individual per-chapter
@@ -652,11 +711,14 @@ class DetailPage(BasePage):
         merged = ctx["merged"]
 
         if not merged:
-            empty = QLabel(
-                "No chapters yet. Use 'Check Updates' to see what's available."
-            )
+            from ...downloader.sources import manga_has_source
+            empty = QLabel()
             empty.setProperty("role", "meta")
             layout.addWidget(empty)
+            empty.setText(
+                "No chapters yet. Use 'Check Updates' to see what's available."
+                if manga_has_source(self._manga) else TT.NO_SOURCE_CHAPTERS
+            )
             return
 
         # Section header: "Chapters" h3 + "{dl} downloaded · {total} total · {new} new"
@@ -1051,35 +1113,73 @@ class DetailPage(BasePage):
         Accepts either a label ("Auto"/"Manual") or the internal key
         ("auto"/"manual") — the new ModeDropdown emits the latter,
         but the old QComboBox emitted the former.
+
+        Switching to Auto first records where automatic downloads start
+        (``LibraryStore.ensure_download_baseline``, the state saved), then
+        writes the mode: a series is never saved as Auto without that
+        starting point. A failed save changes nothing and says so.
         """
         if not self._manga:
             return
         norm = (label or "").strip().lower()
         new_mode = "manual" if norm == "manual" else "auto"
-        manga_list = self.app.config.get("manga", [])
-        for m in manga_list:
-            if m.get("title") == self._manga.get("title"):
-                m["mode"] = new_mode
-                self._manga = m
-                break
-        self.app.config.set("manga", manga_list)
-        self.app.config.save()
+        entry = self._entry_now()
+        if entry is None:
+            return
+        self._manga = entry
+        title = entry.get("title", "")
+        if new_mode == "auto" and progress_facts(entry, self.app.app_state).baseline:
+            try:
+                self.app.app_state.library.ensure_download_baseline(title)
+            except Exception as error:
+                self._mode_not_changed(error)
+                return
+        error = self._write_entry(title, {"mode": new_mode})
+        if error is not None:
+            self._mode_not_changed(error)
+            return
+        facts = self._refresh_facts()
+        Toast(self, TT.mode_toast(facts) if facts else TT.MANUAL_TOAST, kind="info")
 
-        # Update the inline hint text
-        if hasattr(self, "_mode_hint") and self._mode_hint:
-            self._mode_hint.setText(
-                "(Manual: download chapters individually below)"
-                if new_mode == "manual"
-                else "(Auto: new chapters download after each check)"
-            )
+    def _mode_not_changed(self, error: BaseException):
+        """The dropdown goes back to the saved mode; nothing was changed."""
+        try:
+            self._mode_combo.set_value("auto" if is_auto(self._manga) else "manual")
+        except RuntimeError:
+            pass  # deleted by a rebuild
+        self._refresh_facts()
+        Toast(self, TT.mode_not_changed(type(error).__name__), kind="error")
 
-        Toast(
-            self,
-            "Mode: Manual — chapters won't auto-download"
-            if new_mode == "manual"
-            else "Mode: Auto — new chapters will download on next check",
-            kind="info",
-        )
+    def _write_entry(self, title: str, values: dict):
+        """Set ``values`` on the series' config entry and save. On a failed
+        save the old values are put back in memory (not saved again), so
+        the library never shows what was not saved. Returns the error, or
+        None."""
+        missing = object()
+        before: dict = {}
+
+        def _set(entry):
+            for key, value in values.items():
+                before[key] = entry.get(key, missing)
+                entry[key] = value
+
+        def _put_back(entry):
+            for key, old in before.items():
+                if old is missing:
+                    entry.pop(key, None)
+                else:
+                    entry[key] = old
+            return False  # no save
+
+        try:
+            found = self.app.config.update_manga(title, _set)
+        except Exception as error:
+            try:
+                self.app.config.update_manga(title, _put_back)
+            except Exception:
+                pass
+            return error
+        return None if found else LookupError("not in the library")
 
     # ── Reader layout (Continuous / Single page / Two-up) ──
 
@@ -1193,6 +1293,20 @@ class DetailPage(BasePage):
                       kind="error")
                 return
 
+        # The first source of an Auto series: where automatic downloads
+        # start is recorded (state saved) before the form's own save.
+        from ...downloader.sources import manga_has_source
+        current = self._entry_now()
+        if (new_url and current is not None and not manga_has_source(current)
+                and is_auto(current)
+                and progress_facts(current, self.app.app_state).baseline):
+            try:
+                self.app.app_state.library.ensure_download_baseline(old_title)
+            except Exception as error:
+                Toast(self, TT.baseline_not_saved(type(error).__name__),
+                      kind="error")
+                return
+
         # Fallback delay — only meaningful with a backup source. Drop the
         # field entirely when the user removes the backup so config stays clean.
         try:
@@ -1217,6 +1331,9 @@ class DetailPage(BasePage):
                             {"url": new_url, "source": new_domain},
                             {"url": new_backup, "source": backup_domain},
                         ]
+                    elif "sources" in m and not m["sources"]:
+                        # Saved without a source: this URL becomes the first.
+                        m["sources"] = [{"url": new_url, "source": new_domain}]
                     elif "sources" in m:
                         m["sources"][0] = {"url": new_url, "source": new_domain}
                         if not new_backup and len(m.get("sources", [])) > 1:
@@ -1547,24 +1664,216 @@ class DetailPage(BasePage):
             self._cover_label = None  # deleted by a rebuild
 
     @staticmethod
-    def _stats_text(state_data) -> str:
-        downloaded = state_data.get("downloaded", [])
-        last_ch = state_data.get("last_chapter") or "-"
+    def _stats_text(state_data, progress=None) -> str:
+        """Downloads as before. With nothing downloaded, a recorded start
+        reads "New chapters start after Ch. X" and read progress "Read to
+        chapter N": neither claims a file."""
+        downloaded = state_data.get("downloaded", []) or []
+        last_ch = state_data.get("last_chapter")
         last_updated = state_data.get("last_updated") or "Never"
         if last_updated != "Never" and "T" in last_updated:
             last_updated = last_updated.split("T")[0]
-        return f"Downloaded: {len(downloaded)} chapters  |  Last: Ch. {last_ch}  |  Updated: {last_updated}"
+        if downloaded or not last_ch:
+            middle = f"Last: Ch. {last_ch or '-'}"
+        else:
+            middle = f"New chapters start after Ch. {last_ch}"
+        line = (f"Downloaded: {len(downloaded)} chapters  |  {middle}"
+                f"  |  Updated: {last_updated}")
+        if not downloaded and isinstance(progress, int) and progress >= 1:
+            line += f"  |  Read to chapter {progress}"
+        return line
 
     def _refresh_stats(self):
         """Re-read the hero stats line from state without a rebuild."""
-        if self._stats_label is None or not self._manga:
-            return
-        state_data = self.app.app_state.get_manga_state(
-            self._manga.get("title", ""))
+        self._refresh_facts()
+
+    def _refresh_facts(self):
+        """Re-read the stats line, the mode hint and what Choose source
+        says, in place. Returns the facts, or None."""
+        if not self._manga:
+            return None
+        title = self._manga.get("title", "")
+        state = self.app.app_state
+        facts = progress_facts(self._manga, state)
         try:
-            self._stats_label.setText(self._stats_text(state_data))
+            if self._stats_label is not None:
+                self._stats_label.setText(
+                    self._stats_text(state.get_manga_state(title), facts.progress))
         except RuntimeError:
             self._stats_label = None  # deleted by a rebuild
+        try:
+            if self._mode_hint is not None:
+                self._mode_hint.setText(TT.mode_hint(facts))
+        except RuntimeError:
+            self._mode_hint = None
+        try:
+            if self._choose_source_btn is not None:
+                self._choose_source_btn.setAccessibleDescription(
+                    TT.choose_source_description(title, facts))
+        except RuntimeError:
+            self._choose_source_btn = None
+        return facts
+
+    # ── Trackers ──
+
+    def _refresh_tracker_block(self):
+        block = self._tracker_block
+        if block is None or not self._manga:
+            return
+        try:
+            block.refresh(self._manga.get("title", ""),
+                          pair_views(self._manga, self.app.app_state))
+        except RuntimeError:
+            self._tracker_block = None  # deleted by a rebuild
+
+    def _on_tracker_facts_changed(self, _data=None):
+        """Read the block and the hero lines again, in place, while this
+        page shows a series. State and config reads only."""
+        if not self._manga or not self.isVisible():
+            return
+        entry = self._entry_now()
+        if entry is None:
+            return
+        self._manga = entry
+        self._refresh_tracker_block()
+        self._refresh_facts()
+
+    def _tracker_action(self, action: str, provider: str):
+        if not self._manga or self._tracker_dialog is not None:
+            return
+        entry = self._entry_now()
+        if entry is None:
+            return
+        self._manga = entry
+        title = entry.get("title", "")
+        view = pair_view(entry, self.app.app_state, provider)
+        if action == "open":
+            if view.url:
+                QDesktopServices.openUrl(QUrl(view.url))
+            return
+        service = getattr(self.app, "trackers", None)
+        if service is None:
+            return
+        from ..components.tracker_link_dialogs import (TrackerLinkDialog,
+                                                       TrackerUnlinkDialog)
+        common = dict(series=title, provider=provider, service=service,
+                      register=self.app.register_tracker_request,
+                      unregister=self.app.unregister_tracker_request,
+                      on_closed=lambda outcome, p=provider, a=action:
+                      self._tracker_dialog_closed(p, a, outcome))
+        if action == "link" and not view.linked:
+            dialog = TrackerLinkDialog(self, **common)
+        elif action == "unlink" and view.linked:
+            dialog = TrackerUnlinkDialog(self, waiting=view.sync in WAITING,
+                                         **common)
+        else:
+            return
+        self._tracker_dialog = dialog
+        dialog.open()
+
+    def _tracker_dialog_closed(self, provider: str, action: str, outcome):
+        """Back from Link or Unlink: the block is read again in place (the
+        same buttons), and the focus returns to the button that opened the
+        dialog, or to that row's first button when it is now hidden."""
+        self._tracker_dialog = None
+        if not self._manga:
+            return
+        entry = self._entry_now()
+        if entry is not None:
+            self._manga = entry
+        self._refresh_tracker_block()
+        self._refresh_facts()
+        if outcome:
+            step, data = outcome
+            text = (TT.link_toast(provider, data) if step == "linked"
+                    else TT.unlink_toast(provider, data.get("removed")))
+            Toast(self, text, kind="success")
+        block = self._tracker_block
+        if block is None:
+            return
+        try:
+            button = block.button(provider, action)
+            if button.isHidden():
+                button = block.first_shown(provider)
+            button.setFocus(Qt.FocusReason.OtherFocusReason)
+        except RuntimeError:
+            self._tracker_block = None
+
+    # ── Choose source (a series without one) ──
+
+    def _choose_source(self):
+        """The source chooser, unchanged: nothing searched on open, one
+        sweep per press of Search, nothing selected for the user."""
+        if (not self._manga or self._chooser is not None
+                or self._tracker_dialog is not None):
+            return
+        from ..components.source_chooser import SourceChooserDialog
+        app = self.app
+
+        def sources():
+            from ...search import compute_search_sources
+            return compute_search_sources(app.config)
+
+        def online():
+            network = getattr(app, "network", None)
+            return network is None or bool(network.is_online)
+
+        title = self._manga.get("title", "")
+        self._focus_after_chooser = self._choose_source_btn
+        chooser = SourceChooserDialog(
+            self, title=title, titles=[], worker=app.worker, events=app.events,
+            get_sources=sources, is_online=online,
+            on_done=lambda url, t=title: self._source_chosen(t, url))
+        self._chooser = chooser
+        # After the chooser's own handler, which answers on_done.
+        chooser.finished.connect(self._chooser_closed)
+        chooser.open()
+
+    def _source_chosen(self, title: str, url):
+        """Write ``sources`` and nothing else; on an Auto series the
+        starting point for automatic downloads is saved first. No mode or
+        status change, no check, no download."""
+        if url is None or not self._manga or self._manga.get("title") != title:
+            return
+        from ...downloader.sources import (manga_has_source, source_host,
+                                           source_url_issue)
+        issue = source_url_issue(url)
+        if issue is not None:
+            Toast(self, TT.source_refused(issue[1]), kind="error")
+            return
+        entry = self._entry_now()
+        if entry is None or manga_has_source(entry):
+            return
+        self._manga = entry
+        state = self.app.app_state
+        facts = progress_facts(entry, state)
+        if facts.auto and facts.baseline:
+            try:
+                state.library.ensure_download_baseline(title)
+            except Exception as error:
+                Toast(self, TT.source_not_set(type(error).__name__), kind="error")
+                return
+        error = self._write_entry(
+            title, {"sources": [{"url": url, "source": source_host(url) or ""}]})
+        if error is not None:
+            self._refresh_facts()
+            Toast(self, TT.source_not_set(type(error).__name__), kind="error")
+            return
+        self.app.events.publish("library_updated", {"title": title, "action": "edit"})
+        self._rebuild()
+        self._focus_after_chooser = self._edit_btn
+        Toast(self, TT.source_set_text(progress_facts(self._manga, state)),
+              kind="success")
+
+    def _chooser_closed(self, _code: int = 0):
+        self._chooser = None
+        target, self._focus_after_chooser = self._focus_after_chooser, None
+        if target is None:
+            return
+        try:
+            target.setFocus(Qt.FocusReason.OtherFocusReason)
+        except RuntimeError:
+            pass  # deleted by a rebuild
 
     def _on_chapter_removed(self, data):
         """The reader removed a finished chapter's file after reading;

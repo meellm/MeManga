@@ -16,9 +16,11 @@ from ..chapters import format_chapter_value
 from ..config import Config
 from ..state import State
 from .events import EventBus
-from .workers import BackgroundWorker
+from .workers import BackgroundWorker, check_failed_outright
 from .cache import CoverCache
 from .network_status import NetworkMonitor, configured_endpoints, invalid_hosts
+from . import tracker_service
+from .tracker_service import TrackerService
 from . import theme as T
 from .components.sidebar import Sidebar
 from .components.offline_banner import OfflineBanner
@@ -95,6 +97,19 @@ class MeMangaApp(QMainWindow):
         if self.config.get("gui.network_check", True):
             self.network.start()  # no-op when no valid host is left
 
+        # Tracker updates: one background thread for every
+        # tracker request and keyring call; nothing of it runs on the Qt
+        # thread. It reads the current config and state at each job.
+        self.trackers = TrackerService(
+            self.events, lambda: self.config, lambda: self.app_state,
+            network=lambda: getattr(self, "network", None))
+        # Said once per session: a new sign-in needed, an internal error.
+        self._tracker_seen: set = set()
+        self._tracker_timer = QTimer(self)
+        self._tracker_timer.setSingleShot(True)
+        self._tracker_timer.timeout.connect(
+            lambda: self.trackers.request_drain("timer"))
+
         # Wire up event handlers
         self.events.subscribe("cover_fetch_request", self._on_cover_fetch_request)
         self.events.subscribe("cover_loaded", self._on_cover_load_failed)
@@ -106,6 +121,10 @@ class MeMangaApp(QMainWindow):
         self.events.subscribe("kindle_sent", self._on_kindle_sent)
         self.events.subscribe("kindle_skipped", self._on_kindle_skipped)
         self.events.subscribe("kindle_error", self._on_kindle_error)
+        self.events.subscribe(tracker_service.EVENT_FINISHED,
+                              self._on_tracker_sync_finished)
+        self.events.subscribe(tracker_service.EVENT_ACCOUNTS_CHANGED,
+                              self._on_tracker_accounts_changed)
 
         # Window setup
         self.setWindowTitle(f"MeManga v{__version__}")
@@ -185,6 +204,10 @@ class MeMangaApp(QMainWindow):
         if self.config.get("gui.auto_check", True):
             QTimer.singleShot(3000, self._auto_check)
 
+        # Queued tracker updates that are due go out shortly after start.
+        QTimer.singleShot(tracker_service.START_DELAY_MS,
+                          lambda: self.trackers.request_drain("startup"))
+
         # Backfill missing covers a few seconds after launch. Many older
         # entries were added before the MangaDex fallback existed and still
         # show blank cards; this pass populates them quietly in the
@@ -249,6 +272,15 @@ class MeMangaApp(QMainWindow):
             self._pages[name] = page
             # No invisible Tab stops on page scroll areas (issue #396).
             disable_scroll_area_focus(page)
+
+    def register_tracker_request(self, rid, receiver):
+        """Hand the results of tracker request ``rid`` to ``receiver``. The
+        Settings page takes every request's mailbox; pages other than it
+        register through here."""
+        self._pages["settings"].register_tracker_request(rid, receiver)
+
+    def unregister_tracker_request(self, rid):
+        self._pages["settings"].unregister_tracker_request(rid)
 
     def show_page(self, name: str, **kwargs):
         if name == self._current_page and not kwargs:
@@ -579,6 +611,12 @@ class MeMangaApp(QMainWindow):
                     for c in all_chapters
                 ]
                 self.app_state.set_available_chapters(title, cached)
+                # Progress a tracker reported ("read up to N") becomes
+                # per-chapter "read elsewhere" marks now that the chapter
+                # list is known. Adds only; marks nothing downloaded and
+                # queues no tracker update.
+                if self.app_state.library.get_read_elsewhere_upto(title) is not None:
+                    self.app_state.library.resolve_read_elsewhere(title)
 
             # Resolve "I'm on chapter N" onboarding sentinel. Done after
             # caching available_chapters so we always have something to walk.
@@ -604,6 +642,11 @@ class MeMangaApp(QMainWindow):
             self.config.set("manga", self.config.get("manga", []))
             self.config.save()
 
+        if check_failed_outright(data):
+            # Nothing was checked; the error is already reported. Keep
+            # the last check (and "Synced …") as it was.
+            return
+
         if total_new > 0:
             self.app_state.add_notification("check", f"Found {total_new} new chapter(s)")
             self.events.publish("notification_added", {})
@@ -614,6 +657,45 @@ class MeMangaApp(QMainWindow):
         # Still nudge the sidebar so the "Synced just now" timestamp
         # refreshes even when there's nothing new.
         self.events.publish("check_complete_silent", {})
+        # Tracker updates that are due go out after a library check.
+        self.trackers.request_drain("check")
+
+    def _on_tracker_sync_finished(self, data):
+        """A tracker job ended: show what needs the user (see
+        tracker_service.notices) and arm the retry timer. Runs on the Qt
+        thread; the payload holds no secrets."""
+        notes, toast = tracker_service.notices(data, self._tracker_seen)
+        for ntype, message in notes:
+            self.app_state.add_notification(ntype, message)
+        if notes:
+            self.events.publish("notification_added", {})
+        if toast:
+            try:
+                from .components.toast import Toast
+                page = self._stack.currentWidget()
+                if page is not None:
+                    Toast(page, toast, kind="warning")
+            except Exception:
+                pass
+        delay = tracker_service.timer_delay(data, datetime.now().timestamp())
+        if delay is None:
+            self._tracker_timer.stop()
+        else:
+            self._tracker_timer.start(int(delay * 1000))
+
+    def _on_tracker_accounts_changed(self, data):
+        """A tracker was connected or disconnected in Settings. A new
+        connection gets its own sign-in notice when it later needs one,
+        and updates waiting for it go out (when auto-sync is on and
+        something is due)."""
+        if not isinstance(data, dict):
+            return
+        change = data.get("change")
+        if change not in ("connected", "disconnected"):
+            return  # a failed save changed no connection
+        self._tracker_seen.discard(f"signin:{data.get('provider')}")
+        if change == "connected":
+            self.trackers.request_drain("connect")
 
     def _on_kindle_sent(self, data):
         # Issue #338: with delete-after-send on, say what happened to the
@@ -840,6 +922,8 @@ class MeMangaApp(QMainWindow):
         QTimer.singleShot(500, self._backfill_missing_covers)
         if self.config.get("gui.auto_check", True):
             QTimer.singleShot(800, self._auto_check)
+        QTimer.singleShot(tracker_service.ONLINE_DELAY_MS,
+                          lambda: self.trackers.request_drain("online"))
 
     def _auto_check(self):
         # Network gate — the worker would also short-circuit, but
@@ -877,6 +961,12 @@ class MeMangaApp(QMainWindow):
         reader = self._pages.get("reader")
         if reader is not None:
             reader.shutdown_page_loader()
+        # Tracker work stops between series; a request still running after
+        # the grace is abandoned with its daemon thread (its mark stays,
+        # so the next start sends at most once). Completions marked from
+        # here on are saved by the flush below.
+        self._tracker_timer.stop()
+        self.trackers.shutdown()
         self.app_state.flush()
         self.worker.shutdown()
         if hasattr(self, "network"):

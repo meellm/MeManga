@@ -60,6 +60,10 @@ again, it continues from about where you stopped.
 A chapter counts as read when you reach its end. After that it opens from
 the first page again.
 
+In the development version, a chapter that counts as read can be sent to
+the trackers its series is linked to. Your place in a chapter is never
+sent. See [how progress is sent](../guide/trackers#how-progress-is-sent).
+
 ## Prefetch the next chapter
 
 In [manual mode](./library#auto-and-manual-mode) the next chapter may not be

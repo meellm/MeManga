@@ -15,10 +15,12 @@ import pytest
 from memanga.backup import (
     EXPORT_VERSION,
     BackupVersionError,
+    export_payload,
     merge_backup_state,
     merge_manga_state,
     validate_backup,
     validate_backup_contents,
+    validate_tracker_fields,
     _MIGRATIONS,
 )
 
@@ -524,3 +526,127 @@ class TestValidateBackupContents:
         }
         data = {"version": 1, "manga": [], "state": {"A": entry}}
         assert validate_backup_contents(data)[1] == {"A": entry}
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# Tracker data: links and imported progress travel, snapshots never do
+# ─────────────────────────────────────────────────────────────────────────
+
+SNAPSHOT = {"anilist": {"media_id": 101, "remote_status": "DROPPED",
+                        "remote_progress": 10, "connection_id": "c0ffee"}}
+
+
+class TestTrackerBackups:
+    @pytest.mark.parametrize("links", [
+        {"anilist": {"id": 101}}, {"anilist": {"id": 101}, "mal": {"id": 2}}, {},
+    ])
+    def test_valid_links_are_imported(self, links):
+        entry = {"title": "A", "sources": [], "trackers": links}
+        assert validate_backup_contents(
+            {"version": 1, "manga": [entry]}) == ([entry], {})
+
+    @pytest.mark.parametrize("links", [
+        [], "anilist", {"kitsu": {"id": 1}}, {"anilist": 101},
+        {"anilist": {"id": "101"}}, {"anilist": {"id": 0}},
+        {"anilist": {"id": 101, "account_id": 5}},
+    ])
+    def test_malformed_links_are_rejected(self, links):
+        data = {"version": 1, "manga": [{"title": "A", "trackers": links}]}
+        with pytest.raises(BackupVersionError,
+                           match=r"entry 1 \('A'\): trackers must be"):
+            validate_backup_contents(data)
+        with pytest.raises(BackupVersionError, match="trackers must be"):
+            validate_tracker_fields(data["manga"], {})
+
+    @pytest.mark.parametrize("value", [-1, "10", 1.5, True, 100_000, []])
+    def test_malformed_read_elsewhere_upto_is_rejected(self, value):
+        state = {"A": {"read_elsewhere_upto": value}}
+        with pytest.raises(BackupVersionError,
+                           match="state for 'A': read_elsewhere_upto"):
+            validate_backup_contents({"version": 1, "manga": [], "state": state})
+        with pytest.raises(BackupVersionError, match="read_elsewhere_upto"):
+            validate_tracker_fields([], state)
+
+    def test_snapshots_in_a_file_are_dropped(self):
+        state = {"A": {"read_elsewhere_upto": 10, "tracker_sync": SNAPSHOT},
+                 "B": {"tracker_sync": "not even an object"}}
+        data = {"version": 1, "manga": [], "state": state}
+        expected = {"A": {"read_elsewhere_upto": 10}, "B": {}}
+        assert validate_backup_contents(data)[1] == expected
+        assert validate_tracker_fields([], state) == expected
+        # The payload itself is not changed.
+        assert state["A"]["tracker_sync"] == SNAPSHOT
+
+    def test_merge_never_takes_snapshots_from_a_file(self):
+        local = {"downloaded": ["1"], "tracker_sync": {"mal": {"media_id": 2}}}
+        imported = {"downloaded": ["2"], "tracker_sync": SNAPSHOT}
+        assert merge_manga_state(local, imported)["tracker_sync"] == {
+            "mal": {"media_id": 2}}
+        assert "tracker_sync" not in merge_manga_state({}, imported)
+        merged = merge_backup_state({}, {"New": imported})
+        assert "tracker_sync" not in merged["New"]
+
+    @pytest.mark.parametrize("local, imported, expected", [
+        (10, 4, 10), (4, 10, 10), (None, 7, 7), (7, None, 7),
+        ("bad", 7, 7), (7, "bad", 7),
+    ])
+    def test_read_elsewhere_upto_merges_to_the_higher(self, local, imported, expected):
+        sides = [{} if v is None else {"read_elsewhere_upto": v}
+                 for v in (local, imported)]
+        assert merge_manga_state(*sides)["read_elsewhere_upto"] == expected
+
+    def test_merge_without_read_elsewhere_upto_adds_none(self):
+        assert "read_elsewhere_upto" not in merge_manga_state(
+            {"downloaded": ["1"]}, {"downloaded": ["2"]})
+
+    def test_export_keeps_links_and_progress_but_no_snapshot(self):
+        manga = [
+            {"title": "A", "sources": [], "status": "plan", "mode": "manual",
+             "trackers": {"anilist": {"id": 101, "account_id": 9},
+                          "mal": {"id": "2"}, "kitsu": {"id": 3}}},
+            {"title": "B", "url": "u", "trackers": "garbage"},
+            {"title": "C", "url": "u"},
+        ]
+        state = {"A": {"read_elsewhere_upto": 10, "external_chapters": ["1"],
+                       "tracker_sync": SNAPSHOT},
+                 "C": {"downloaded": ["1"]}}
+        payload = export_payload(manga, state, exported_at="2026-11-29T10:00:00")
+
+        assert payload["version"] == EXPORT_VERSION
+        assert payload["exported_at"] == "2026-11-29T10:00:00"
+        assert payload["manga"][0]["trackers"] == {"anilist": {"id": 101}}
+        assert "trackers" not in payload["manga"][1]
+        assert payload["manga"][2] == manga[2]
+        assert payload["state"] == {
+            "A": {"read_elsewhere_upto": 10, "external_chapters": ["1"]},
+            "C": {"downloaded": ["1"]}}
+        # The library and state given are left as they were.
+        assert manga[0]["trackers"]["kitsu"] == {"id": 3}
+        assert state["A"]["tracker_sync"] == SNAPSHOT
+        # And this version imports what it exported.
+        assert validate_backup_contents(payload) == (payload["manga"], payload["state"])
+
+    def test_export_holds_no_account_data(self, state):
+        state.trackers.connect_account("anilist", 424242, "reader-name")
+        from memanga.trackers.model import RemoteEntry, snapshot_record
+        state.trackers.set_snapshot("A", "anilist", snapshot_record(
+            RemoteEntry(provider="anilist", media_id=101, status="CURRENT"),
+            "2026-11-29T10:00:00"))
+        state.library.raise_read_elsewhere_upto("A", 3)
+        payload = export_payload([], state.get("manga", {}))
+
+        def leaves(value):
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    yield key
+                    yield from leaves(item)
+            elif isinstance(value, list):
+                for item in value:
+                    yield from leaves(item)
+            else:
+                yield value
+
+        found = set(leaves(payload))
+        assert not {424242, "reader-name", "connection_id", "tracker_sync",
+                    "account"} & found
+        assert payload["state"]["A"]["read_elsewhere_upto"] == 3

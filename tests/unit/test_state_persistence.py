@@ -1141,3 +1141,35 @@ class TestPreserveCorrupt:
             preserve_corrupt(target)
         assert sorted(p.name for p in tmp_path.iterdir()) == ["state.json"]
         assert target.read_text() == "{bad"
+
+
+class TestAtomicWriteBytes:
+    """The byte writer used to put a file back exactly as it was."""
+
+    def test_writes_the_bytes_unchanged_and_keeps_no_backup(self, tmp_path):
+        from memanga.persist import atomic_write_bytes
+        target = tmp_path / "state.json"
+        target.write_bytes(b"old")
+        data = b'{"a": 1}\r\n\xe2\x9c\x93\n'
+        atomic_write_bytes(target, data)
+        assert target.read_bytes() == data
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["state.json"]
+
+    def test_failed_write_leaves_the_file_and_no_temp(self, tmp_path, monkeypatch):
+        from memanga.persist import SaveError, atomic_write_bytes
+        target = tmp_path / "config.yaml"
+        target.write_bytes(b"before")
+
+        def fail(src, dst):
+            raise OSError("No space left on device")
+        monkeypatch.setattr("memanga.persist.os.replace", fail)
+        with pytest.raises(SaveError):
+            atomic_write_bytes(target, b"after")
+        assert target.read_bytes() == b"before"
+        assert sorted(p.name for p in tmp_path.iterdir()) == ["config.yaml"]
+
+    def test_refuses_text(self, tmp_path):
+        from memanga.persist import atomic_write_bytes
+        with pytest.raises(TypeError):
+            atomic_write_bytes(tmp_path / "x", "text")
+        assert list(tmp_path.iterdir()) == []

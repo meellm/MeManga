@@ -89,6 +89,7 @@ export default defineConfig({
           { text: 'Use a backup source', link: '/guide/backup-sources' },
           { text: 'Check on a schedule', link: '/guide/schedule' },
           { text: 'Send chapters to a Kindle', link: '/guide/kindle' },
+          { text: 'Sync with AniList or MyAnimeList', link: '/guide/trackers' },
           { text: 'Run a command after each download', link: '/guide/post-processing' },
           { text: 'Run MeManga in Docker', link: '/guide/docker' },
           { text: 'Troubleshooting', link: '/guide/troubleshooting' }

@@ -401,7 +401,7 @@ class TestAddPolicyFields:
         assert entry == {"title": "Policy Test", "source": "mangadex.org",
                          "url": "https://mangadex.org/title/a/x"}
 
-    @pytest.mark.parametrize("status", ["reading", "on-hold", "dropped", "completed"])
+    @pytest.mark.parametrize("status", ["reading", "plan", "on-hold", "dropped", "completed"])
     def test_status_is_saved(self, run_cli, config, status):
         assert self._add(run_cli, "--status", status) == 0
         [entry] = config.get("manga", [])
@@ -449,7 +449,7 @@ class TestAddPolicyFields:
 
     @pytest.mark.parametrize("existing", [False, True], ids=["new", "existing"])
     @pytest.mark.parametrize(("flags", "message"), [
-        (("--status", "plan"), "--status"),
+        (("--status", "paused"), "--status"),
         (("--status", "Reading"), "--status"),
         (("--mode", "automatic"), "--mode"),
         (("--kindle", "--no-kindle"), "not allowed with"),
@@ -533,6 +533,16 @@ class TestSetStatusCommand:
         self._seed(config)
         run_cli("set", "Stat", "completed")
         assert self._status(config) == "completed"
+
+    @pytest.mark.parametrize("argv", [
+        ("edit", "Stat", "--status", "plan"),
+        ("set", "Stat", "plan"),
+    ])
+    def test_plan_status_is_accepted(self, run_cli, config, argv):
+        # The desktop app's plan-to-read status.
+        self._seed(config)
+        assert run_cli(*argv) == 0
+        assert self._status(config) == "plan"
 
     def test_set_warns_with_edit_replacement(self, run_cli, config, capsys):
         # Issue #348: `set` still works for one release, with the exact
@@ -827,7 +837,7 @@ class TestUpdatePolicyFields:
         ("Multi", ("--backup", BACKUP2, "--no-backup"), 2, "not allowed with"),
         ("Multi", ("--kindle", "--no-kindle"), 2, "not allowed with"),
         ("Multi", ("--mode", "automatic"), 2, "--mode"),
-        ("Multi", ("--status", "plan"), 2, "--status"),
+        ("Multi", ("--status", "paused"), 2, "--status"),
         ("Multi", ("--fallback-days", "-1"), 2, "--fallback-days"),
         ("Multi", ("--fallback-days", "1.5"), 2, "--fallback-days"),
         ("Multi", ("--no-backup", "--fallback-days", "1"), 1, "cannot be combined"),
@@ -2970,6 +2980,73 @@ class TestImportExportStreams:
         assert run_cli("import", "-", *mode) == 0
         assert cli.state.get_reader_position("Imported", "3") == position
 
+    # ── tracker links, imported progress and remote snapshots ──
+
+    @pytest.mark.parametrize("links", [
+        {"kitsu": {"id": 1}}, {"anilist": {"id": "101"}},
+        {"anilist": {"id": 101, "account_id": 5}}, "anilist:101",
+    ])
+    @pytest.mark.parametrize("mode", [(), ("--dry-run",), ("--replace", "--yes")])
+    def test_malformed_tracker_links_rejected_before_any_write(
+            self, run_cli, seeded, monkeypatch, capsys, links, mode):
+        before = seeded()
+        payload = dict(self.BACKUP)
+        payload["manga"] = [dict(self.BACKUP["manga"][0], trackers=links)]
+        self._stdin(monkeypatch, json.dumps(payload))
+        capsys.readouterr()
+        assert run_cli("import", "-", *mode) == 1
+        err = capsys.readouterr().err
+        assert "Cannot import" in err
+        assert "trackers must be" in err
+        assert seeded() == before
+
+    @pytest.mark.parametrize("mode", [(), ("--replace", "--yes")])
+    def test_import_keeps_links_and_progress_and_drops_snapshots(
+            self, run_cli, seeded, config, monkeypatch, mode):
+        from memanga import cli
+        payload = dict(self.BACKUP)
+        payload["manga"] = [dict(self.BACKUP["manga"][0],
+                                 trackers={"anilist": {"id": 101}})]
+        payload["state"] = {"Imported": {
+            "read_elsewhere_upto": 12,
+            "tracker_sync": {"anilist": {"media_id": 101, "remote_status": "CURRENT",
+                                         "remote_progress": 12,
+                                         "connection_id": "planted"}}}}
+        self._stdin(monkeypatch, json.dumps(payload))
+        assert run_cli("import", "-", *mode) == 0
+        entry = next(m for m in config.get("manga") if m["title"] == "Imported")
+        assert entry["trackers"] == {"anilist": {"id": 101}}
+        imported = cli.state.get("manga", {})["Imported"]
+        assert imported["read_elsewhere_upto"] == 12
+        assert "tracker_sync" not in imported
+
+    def test_export_omits_snapshots_and_accounts(
+            self, run_cli, seeded, config, config_dir, monkeypatch, capsys):
+        from memanga.state import State
+        from memanga.trackers.model import RemoteEntry, snapshot_record
+        config.set("manga", [dict(self.LOCAL[0], trackers={"anilist": {"id": 101}})])
+        config.save()
+        local = State(config_dir=config_dir)
+        local.trackers.connect_account("anilist", 424242, "reader-name")
+        local.trackers.set_snapshot("Local", "anilist", snapshot_record(
+            RemoteEntry(provider="anilist", media_id=101, status="DROPPED",
+                        progress=10), "2026-11-29T10:00:00"))
+        local.library.raise_read_elsewhere_upto("Local", 10)
+        local.save()
+        capsys.readouterr()
+
+        assert run_cli("export", "-") == 0
+
+        text = capsys.readouterr().out
+        data = json.loads(text)
+        assert data["manga"][0]["trackers"] == {"anilist": {"id": 101}}
+        assert data["state"]["Local"]["read_elsewhere_upto"] == 10
+        assert data["state"]["Local"]["downloaded"] == ["5"]
+        assert "tracker_sync" not in text
+        assert "connection_id" not in text
+        assert "424242" not in text.replace(data["exported_at"], "")
+        assert "reader-name" not in text
+
     def test_state_that_cannot_merge_with_local_state_writes_nothing(
             self, run_cli, seeded, config_dir, monkeypatch, capsys):
         """Belt and braces: a valid backup that still can't merge with the
@@ -3867,7 +3944,7 @@ class TestListJson:
             "source": "mangadex.org", "source_display": "mangadex.org",
             "url": "https://mangadex.org/t/1",
             "sources": [{"source": "mangadex.org", "url": "https://mangadex.org/t/1"}],
-            "last_chapter": None, "downloaded_count": 0,
+            "last_chapter": None, "downloaded_count": 0, "progress": None,
             "mode": "auto", "send_to_kindle": True, "backup_count": 0,
         }
         assert multi["status"] == "on-hold"
@@ -3877,6 +3954,8 @@ class TestListJson:
         assert multi["last_chapter"] == "2"
         assert multi["downloaded_count"] == 2
         assert multi["backup_count"] == 1
+        # Read progress, not the download count.
+        assert multi["progress"] is None
 
 
 class TestListJsonKindleScope:
@@ -3957,6 +4036,25 @@ class TestListFilterSort:
     def test_status_filter_no_match(self, run_cli, library, capsys):
         assert run_cli("list", "--json", "--status", "dropped") == 0
         assert _stdout_json(capsys) == {"schema_version": 1, "count": 0, "manga": []}
+
+    def test_plan_entry_without_source(self, run_cli, library, config, capsys):
+        # An app-written plan-to-read entry saved without a source.
+        manga = config.get("manga")
+        manga.append({"title": "Epsilon", "status": "plan", "sources": []})
+        config.set("manga", manga)
+        config.save()
+        assert self._titles(run_cli, capsys, "--status", "plan") == ["Epsilon"]
+        # reading < plan < on-hold < dropped < completed
+        assert self._titles(run_cli, capsys, "--sort", "status") == [
+            "Alpha", "Delta", "Epsilon", "gamma", "beta"]
+        assert run_cli("list", "--json", "--status", "plan") == 0
+        [entry] = _stdout_json(capsys)["manga"]
+        assert (entry["source"], entry["url"], entry["sources"],
+                entry["source_display"], entry["backup_count"]) == (
+            None, None, [], "No source", 0)
+        assert run_cli("list", "--status", "plan") == 0
+        out = capsys.readouterr().out
+        assert "Epsilon" in out and "plan" in out and "No source" in out
 
     def test_invalid_status_is_usage_error(self, run_cli, library, capsys):
         assert run_cli("list", "--status", "paused") == 2
@@ -6624,6 +6722,68 @@ class TestCheckExitCodes:
         err = capsys.readouterr().err
         assert "Could not save state: disk full" in err
         assert "Interrupted" in err
+
+
+class TestSourceFreeCheck:
+    """A manga saved with `sources: []` (no source chosen yet)."""
+
+    @pytest.fixture
+    def seeded(self, config):
+        config.set("manga", [
+            {"title": "Alpha", "source": "mangadex.org",
+             "url": "https://mangadex.org/title/0/x", "status": "reading"},
+            {"title": "Unsourced", "status": "reading", "sources": []},
+            {"title": "Planned", "status": "plan", "sources": []},
+        ])
+        config.save()
+
+    @pytest.fixture
+    def checked(self, monkeypatch, tmp_path):
+        from memanga import cli
+        from memanga.scrapers.base import Chapter
+
+        seen = []
+
+        def _check(manga, *a, **k):
+            seen.append(manga["title"])
+            return [Chapter(number="1")]
+
+        def _download(manga, ch, *a, **k):
+            path = tmp_path / f"{manga['title']}-{ch.number}.pdf"
+            path.write_bytes(b"pdf")
+            return path
+        monkeypatch.setattr(cli, "check_for_updates", _check)
+        monkeypatch.setattr(cli, "download_chapter", _download)
+        monkeypatch.setattr(cli, "_find_chapter_on_backup", lambda *a, **k: None)
+        return seen
+
+    @pytest.mark.parametrize("flag", ["--auto", "--dry-run"])
+    def test_sweep_skips_it_without_error(self, run_cli, seeded, checked,
+                                          capsys, flag):
+        capsys.readouterr()
+        assert run_cli("check", flag) == 0
+        captured = capsys.readouterr()
+        assert checked == ["Alpha"]
+        assert "Skipping: Unsourced [no source]" in captured.out
+        assert "checked 1 manga, 0 could not be checked" in captured.out
+        assert captured.err == ""
+
+    def test_named_check_says_how_to_set_a_source(self, run_cli, seeded,
+                                                  checked, capsys):
+        capsys.readouterr()
+        assert run_cli("check", "Planned") == 1
+        captured = capsys.readouterr()
+        assert checked == []
+        assert "'Planned' has no source to check." in captured.err
+        assert "memanga edit Planned --url URL" in captured.err
+        assert "Checking" not in captured.out
+
+    def test_edit_url_gives_it_a_source(self, run_cli, seeded, config):
+        url = "https://mangadex.org/title/p/x"
+        assert run_cli("edit", "Planned", "--url", url) == 0
+        planned = config.get("manga")[2]
+        assert planned["sources"] == [{"url": url, "source": "mangadex.org"}]
+        assert "url" not in planned and "source" not in planned
 
 
 class TestChapterCheckpoint:

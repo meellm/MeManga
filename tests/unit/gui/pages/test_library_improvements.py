@@ -229,6 +229,35 @@ class TestCovers:
         assert not cache.is_placeholder(rail_card._cover.pixmap())
 
 
+
+class TestListRowProgress:
+    """A series without a source shows in the list how far it was read;
+    a row with a source, or without progress, reads as before."""
+
+    def test_source_free_rows_say_how_far_they_were_read(
+            self, app_window, library, sample_manga):
+        from PySide6.QtWidgets import QLabel
+        read = {"title": "Read Along", "status": "plan", "mode": "manual",
+                "sources": []}
+        unread = {"title": "Not Started", "status": "plan", "mode": "manual",
+                  "sources": []}
+        sourced = dict(sample_manga)
+        app_window.config.set("manga", [read, unread, sourced])
+        for title in (read["title"], sourced["title"]):
+            app_window.app_state.library.raise_read_elsewhere_upto(title, 20)
+        library._view_mode = "list"
+        library._refresh()
+        rows = {manga["title"]: row for manga, row in library._cards}
+        texts = {title: [label.text() for label in row.findChildren(QLabel)]
+                 for title, row in rows.items()}
+        assert "No source · read to 20" in texts["Read Along"]
+        assert "No source · read to 20" in rows["Read Along"].accessibleDescription()
+        assert "No source" in texts["Not Started"]
+        assert not any("read to" in t for t in texts["Not Started"])
+        assert not any("read to" in t or "No source" in t
+                       for t in texts[sourced["title"]])
+
+
 def _tab_sequence(start, count):
     """The next ``count`` widgets Tab would visit after ``start``."""
     from PySide6.QtCore import Qt

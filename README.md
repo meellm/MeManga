@@ -38,6 +38,8 @@ for new chapters. It knows
 - **Download your way.** Save chapters as PDF, EPUB, CBZ, ZIP or image
   folders.
 - **Read in the app.** The desktop app has its own reader.
+- **Keep your trackers in step.** Import AniList or MyAnimeList lists and
+  sync your reading progress.
 - **Send to Kindle.** Deliver chapters to a Kindle by email.
 - **Check on a schedule.** Look for new chapters on a computer, a server or
   in Docker.

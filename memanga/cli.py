@@ -30,8 +30,8 @@ from rich.text import Text
 from rich import box
 
 from .backup import (
-    EXPORT_VERSION,
     BackupVersionError,
+    export_payload,
     merge_backup_state,
     validate_backup,
     validate_backup_contents,
@@ -53,6 +53,8 @@ from .process_lock import (LOCK_FILENAME, ConfigDirBusy, ConfigDirLock,
 from .chapters import ChapterWithSource, chapter_order_key, chapter_sort_key, chapter_value
 from .state import State
 from .downloader import DEFAULT_FALLBACK_DELAY_DAYS, DEFAULT_PAGE_RETRIES, check_for_updates, download_chapter, get_supported_sources, DownloaderError, restart_browsers, _find_chapter_on_backup, _get_sources_from_manga, _configure_mangadex
+from .downloader.sources import manga_has_source
+from .trackers.model import PROVIDERS, manga_bindings
 from .scrapers import UnsupportedSourceError, get_scraper
 from .scrapers.catalog import source_catalog, source_coverage
 from .search import compute_search_sources, probe_chapter_counts, sweep
@@ -299,6 +301,9 @@ def _needs_config_lock(args) -> bool:
         return not (args.list or args.dry_run)
     if args.command == "cron":
         return args.action != "status"
+    if args.command == "tracker":
+        # `tracker status` only reads, like `config show`.
+        return getattr(args, "tracker_action", None) != "status"
     if args.command == "search":
         # Only --add or the interactive prompt add a manga.
         return not args.json or args.add is not None
@@ -383,7 +388,17 @@ def use_context(ctx: CliContext) -> CliContext:
 # CLI Commands
 # ============================================================================
 
-VALID_STATUSES = ["reading", "on-hold", "dropped", "completed"]
+# "plan" is the desktop app's plan-to-read status; it ranks after
+# "reading" there too. The other statuses keep their `list --sort` order.
+VALID_STATUSES = ["reading", "plan", "on-hold", "dropped", "completed"]
+
+_STATUS_COLORS = {
+    "reading": "green",
+    "plan": "blue",
+    "on-hold": "yellow",
+    "dropped": "red",
+    "completed": "cyan",
+}
 
 # Issue #250: version of the `--json` payloads emitted by list, status,
 # failed and doctor. Bump on incompatible changes (renamed/removed keys
@@ -462,22 +477,33 @@ def _chapter_bound_arg(value):
     return num
 
 
+# Local statuses `tracker import --status` filters on.
+IMPORT_STATUSES = ["reading", "plan", "on-hold", "completed"]
+
+
+def _import_statuses_arg(value):
+    """argparse type for `tracker import --status`: comma-separated
+    statuses."""
+    statuses = [part.strip() for part in value.split(",")]
+    if not statuses or any(s not in IMPORT_STATUSES for s in statuses):
+        raise argparse.ArgumentTypeError(
+            "expected one or more of " + ", ".join(IMPORT_STATUSES)
+            + ", separated by commas")
+    return statuses
+
+
 def _get_status_display(manga: Dict[str, Any]) -> str:
     """Get formatted status display."""
     status = manga.get("status", "reading")
-    colors = {
-        "reading": "green",
-        "on-hold": "yellow",
-        "dropped": "red",
-        "completed": "cyan",
-    }
-    return f"[{colors.get(status, 'white')}]{_esc(status)}[/]"
+    return f"[{_STATUS_COLORS.get(status, 'white')}]{_esc(status)}[/]"
 
 
 def _get_sources_display(manga: Dict[str, Any]) -> str:
     """Get display string for manga sources."""
     from urllib.parse import urlparse
     
+    if not manga_has_source(manga):
+        return "No source"
     if "sources" in manga:
         sources = []
         for s in manga["sources"]:
@@ -543,6 +569,9 @@ def _list_entries(statuses=None, sort: str = DEFAULT_LIST_SORT, reverse: bool = 
             "sources": sources,
             "last_chapter": state.get_last_chapter(title),
             "downloaded_count": len(state.get_downloaded_chapters(title)),
+            # Read progress (finished, read elsewhere, or from a tracker);
+            # not the download count and not the reading cursor.
+            "progress": state.library.get_progress(title),
             "mode": manga.get("mode") or "auto",
             "send_to_kindle": manga_sends_to_kindle(manga, scope),
             "backup_count": max(len(sources) - 1, 0),
@@ -604,13 +633,19 @@ def cmd_list(args):
 
     for entry in entries:
         last_ch = entry["last_chapter"]
+        if last_ch:
+            last_text = str(last_ch)
+        elif entry["progress"] is not None:
+            last_text = f"read to {entry['progress']}"
+        else:
+            last_text = "—"
 
         table.add_row(
             str(entry["n"]),
             _esc(entry["title"]),
             _get_status_display(entry),
             _esc(entry["source_display"]),
-            str(last_ch) if last_ch else "—",
+            last_text,
             str(entry["downloaded_count"]),
             _esc(entry["mode"]) + "\n" + ("on" if entry["send_to_kindle"] else "off"),
         )
@@ -967,7 +1002,7 @@ def cmd_remove(args):
 
 
 def cmd_set_status(args):
-    """Set manga status (reading, on-hold, dropped, completed).
+    """Set manga status (reading, plan, on-hold, dropped, completed).
 
     Deprecated by issue #348: `edit TARGET --status STATUS` replaces it.
     Kept for one release, hidden from help and completion; stdout and
@@ -1002,10 +1037,8 @@ def cmd_set_status(args):
     config.set("manga", manga_list)
     config.save()
     
-    # Status colors
-    colors = {"reading": "green", "on-hold": "yellow", "dropped": "red", "completed": "cyan"}
-    old_color = colors.get(old_status, "white")
-    new_color = colors.get(new_status, "white")
+    old_color = _STATUS_COLORS.get(old_status, "white")
+    new_color = _STATUS_COLORS.get(new_status, "white")
     
     console.print(
         f"[cyan]{_esc(found['title'])}[/cyan]: "
@@ -1114,6 +1147,8 @@ def cmd_read(args):
             err_console.print("[dim]Nothing was changed.[/dim]")
             return EXIT_ERROR
 
+    tracked = False
+    marked = []
     if mark_read:
         changed = [ch for ch in chapters if ch not in read_set]
         # Only chapters becoming read: an already-read chapter may have
@@ -1122,6 +1157,13 @@ def cmd_read(args):
             state.mark_chapter_read(title, ch)
             # A finished chapter reopens at its start, as in the reader.
             state.clear_reader_position(title, ch)
+        # The trackers these chapters put the series ahead of are marked
+        # here, so the read set and the marks reach disk in one save,
+        # before any request.
+        tracked = bool(changed) and bool(manga_bindings(found))
+        if tracked:
+            from . import cli_trackers
+            marked = cli_trackers.mark_after_read(title, changed)
     else:
         changed = [ch for ch in chapters if ch in read_set]
         for ch in changed:
@@ -1138,6 +1180,9 @@ def cmd_read(args):
         )
     if unchanged:
         console.print(f"[dim]Already {verb}: {_chapter_list_text(unchanged)}[/dim]")
+    if tracked:
+        from . import cli_trackers
+        cli_trackers.send_after_read(title, marked)
 
 
 # Issue #357: how long `open` waits for the opener to report an error.
@@ -1765,6 +1810,12 @@ def cmd_check(args):
         found, _, candidates = _find_manga(args.title, manga_list)
         if not found:
             return _target_error(args.title, candidates)
+        if not manga_has_source(found):
+            return _error(
+                f"[yellow]'{_esc(found['title'])}' has no source to check.[/yellow]\n"
+                f"[dim]Set one with: memanga edit "
+                f"{_esc(_quoted_title(found['title']))} --url URL[/dim]"
+            )
         manga_list = [found]
     
     from_chapter = getattr(args, 'from_chapter', None)
@@ -1845,6 +1896,12 @@ def cmd_check(args):
             console.print(f"[dim]Skipping:[/dim] [cyan]{_esc(title)}[/cyan] {_esc(f'[{status}]')}")
             continue
         
+        # An entry saved without a source has nothing to check; a
+        # library-wide run passes over it (a named one stopped above).
+        if not manga_has_source(manga):
+            console.print(f"[dim]Skipping:[/dim] [cyan]{_esc(title)}[/cyan] {_esc('[no source]')}")
+            continue
+
         console.print(f"[dim]Checking:[/dim] [cyan]{_esc(title)}[/cyan]...")
         total_checked += 1
         
@@ -2017,6 +2074,11 @@ def cmd_check(args):
             f"[yellow]⚠️  {total_errored}/{total_checked} manga could not be checked.[/yellow]",
             "%d/%d manga could not be checked.", total_errored, total_checked,
         )
+    # Queued tracker updates go after the summary. They never change the
+    # summary line or the exit code.
+    if not dry_run and any(state.trackers.get_account(p) for p in PROVIDERS):
+        from . import cli_trackers
+        cli_trackers.send_after_check()
     if total_unconfirmed:
         return _non_interactive_error(
             f"skipped {total_unconfirmed} chapter(s) that need confirmation; "
@@ -3324,12 +3386,7 @@ def cmd_export(args):
     manga_list = config.get("manga", [])
     manga_state = state.get("manga", {})
 
-    export_data = {
-        "version": EXPORT_VERSION,
-        "exported_at": datetime.now().isoformat(),
-        "manga": manga_list,
-        "state": manga_state,
-    }
+    export_data = export_payload(manga_list, manga_state)
 
     output_file = args.file or DEFAULT_EXPORT_FILE
 
@@ -4432,6 +4489,13 @@ def cmd_tui(args):
         Prompt.ask("[dim]Press Enter to continue[/dim]")
 
 
+def cmd_tracker(args):
+    """`memanga tracker status|connect|disconnect|import|link|unlink|sync`;
+    see cli_trackers."""
+    from . import cli_trackers
+    return cli_trackers.cmd_tracker(args)
+
+
 def cmd_completion(args):
     """Print a shell completion script built from the parser (#248).
 
@@ -4575,6 +4639,7 @@ Examples:
   memanga open "Solo Leveling"          # Open its download folder
   memanga setup                         # Prepare a first run (browsers too)
   memanga doctor                        # Diagnose setup problems
+  memanga tracker connect anilist       # Connect your AniList account
   memanga cron install                  # Set up daily checks
   memanga watch --every 6h              # Check every 6 hours (Docker)
   memanga config                        # Configure settings
@@ -4732,11 +4797,14 @@ Examples:
     p_set.set_defaults(func=cmd_set_status)
 
     # read / unread (issue #356): the read state the desktop reader keeps.
-    for name, mark_read, help_text, all_help in (
+    for name, mark_read, help_text, all_help, tracker_text in (
         ("read", True, "Mark chapters of a manga as read",
-         "Mark every downloaded chapter read"),
+         "Mark every downloaded chapter read",
+         "Chapters newly marked read are sent to the manga's linked trackers\n"
+         "(trackers.auto_sync); a tracker failure does not change the exit code.\n\n"),
         ("unread", False, "Mark chapters of a manga as unread",
-         "Mark every read chapter unread"),
+         "Mark every read chapter unread",
+         "Nothing is sent to the trackers.\n\n"),
     ):
         p_mark = subparsers.add_parser(
             name, help=help_text,
@@ -4747,6 +4815,7 @@ Examples:
                 "or more, or --all. Every CHAPTER is checked before anything changes.\n"
                 "Marking read also resets the chapter's saved page, as finishing it\n"
                 "in the reader does. Files and download history are never touched.\n\n"
+                f"{tracker_text}"
                 "Exit codes: 0 success (also when nothing needed changing); 1 the\n"
                 "manga or a chapter was not found or is ambiguous; 2 usage error."
             ),
@@ -4799,6 +4868,8 @@ Examples:
             "--dry-run wins over --download. --all and --from choose where to start,\n"
             "--to where to stop (inclusive; alone it caps the new chapters); they\n"
             "don't download by themselves. Example: check TITLE --from 10 --to 20\n\n"
+            "After the check, queued tracker updates are sent (trackers.auto_sync;\n"
+            "not with --dry-run). They never change the exit code.\n\n"
             "Exit codes: 0 no new chapters, chapters listed or all downloaded, or a\n"
             "suspicious batch withheld (warning on stderr); 1 every checked manga\n"
             "failed, the target was not found, chapters needed confirmation, or\n"
@@ -5058,6 +5129,208 @@ Examples:
                         help="Send several chapters without asking")
     p_send.set_defaults(func=cmd_send)
 
+    # tracker
+    p_tracker = subparsers.add_parser(
+        "tracker",
+        help="Connect AniList or MyAnimeList, import your lists, link and sync series",
+        description=(
+            "Connect this config folder to your AniList or MyAnimeList account.\n\n"
+            "  tracker status [--json]        show the connections (reads only)\n"
+            "  tracker connect PROVIDER       sign in, in the browser\n"
+            "  tracker disconnect PROVIDER    remove the sign-in from this computer\n"
+            "  tracker import                 add your tracker lists to the library\n"
+            "  tracker link TARGET PROVIDER ID_OR_URL\n"
+            "                                 link a series to a tracker entry\n"
+            "  tracker unlink TARGET PROVIDER remove a series' link\n"
+            "  tracker sync [TARGET]          send progress to the trackers, after a\n"
+            "                                 preview\n\n"
+            "PROVIDER is anilist or mal. Each needs a client ID of your own:\n"
+            "connect says where to register one when none is set. The sign-in is\n"
+            "kept in the system keyring, or in tracker_tokens.json in the config\n"
+            "folder when there is no usable keyring; never in config.yaml or\n"
+            "state.json.\n\n"
+            "Exit codes: 0 success, nothing to do, or a question was declined;\n"
+            "1 the sign-in did not finish, or could not be stored or removed;\n"
+            "2 usage error; 130 interrupted."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker.set_defaults(func=cmd_tracker)
+    tracker_actions = p_tracker.add_subparsers(
+        dest="tracker_action", title="actions", metavar="ACTION")
+    p_tracker_status = tracker_actions.add_parser(
+        "status", help="Show the tracker connections",
+        description="Show each tracker's connection in this config folder. "
+                    "Reads only: nothing is sent to the trackers and nothing "
+                    "is changed.")
+    p_tracker_status.add_argument("--json", action="store_true",
+                                  help="Machine-readable JSON output")
+    p_tracker_connect = tracker_actions.add_parser(
+        "connect", help="Sign in to a tracker",
+        description=(
+            "Sign in to PROVIDER in the browser and keep the sign-in.\n\n"
+            "AniList: approve MeManga, then paste the token the page shows (or\n"
+            "the whole address from the address bar). --token-file reads it from\n"
+            "a file instead, or from stdin with '-'.\n\n"
+            "MyAnimeList: approve MeManga; the browser comes back to MeManga on\n"
+            "this computer. On a machine without a browser use --paste: open the\n"
+            "address anywhere, approve, then paste the address the browser ends\n"
+            "on (it will not load).\n\n"
+            "Connecting another account asks first; --yes answers for you."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker_connect.add_argument("provider", choices=PROVIDERS, metavar="PROVIDER",
+                                   help="anilist or mal")
+    p_tracker_connect.add_argument("--no-browser", action="store_true",
+                                   help="Only print the sign-in address; do not open a browser")
+    p_tracker_connect.add_argument(
+        "--paste", action="store_true",
+        help="MyAnimeList: paste the address the browser ends on instead of "
+             "waiting for it (for a machine without a browser)")
+    p_tracker_connect.add_argument(
+        "--token-file", metavar="FILE",
+        help="AniList: read the token or the address from FILE, or - for stdin")
+    p_tracker_connect.add_argument("-y", "--yes", action="store_true",
+                                   help="Switch to another account without asking")
+    p_tracker_disconnect = tracker_actions.add_parser(
+        "disconnect", help="Remove a tracker's sign-in from this computer",
+        description=(
+            "Remove PROVIDER's sign-in and saved sync details from this config\n"
+            "folder. Series links stay unless --forget-links. Nothing is sent to\n"
+            "the tracker: to revoke access, remove MeManga in your account\n"
+            "settings there. Asks first; --yes answers for you."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker_disconnect.add_argument("provider", choices=PROVIDERS, metavar="PROVIDER",
+                                      help="anilist or mal")
+    p_tracker_disconnect.add_argument("--forget-links", action="store_true",
+                                      help="Also unlink every series from this tracker")
+    p_tracker_disconnect.add_argument("-y", "--yes", action="store_true",
+                                      help="Disconnect without asking")
+    p_tracker_import = tracker_actions.add_parser(
+        "import", help="Add your tracker lists to the library",
+        description=(
+            "Read your whole list on each connected tracker and add it to the\n"
+            "library: a preview first, then what you choose. Series already in\n"
+            "the library are linked, never changed. New series get no source\n"
+            "and no auto-download unless you choose them; a series dropped on\n"
+            "the tracker becomes plan-to-read. Nothing is sent to the trackers.\n\n"
+            "  --dry-run [--json]        preview only; nothing is written\n"
+            "  --plan-out FILE           write the plan to edit; nothing is imported\n"
+            "  --apply FILE [--yes]      apply an edited plan (made in the last 24 hours)\n\n"
+            "Without a terminal nothing is applied unless --yes is given; --yes\n"
+            "without --apply applies the preview as it is (no sources, no\n"
+            "auto-download).\n\n"
+            "Exit codes: 0 success, or a question was declined; 1 a list could\n"
+            "not be read, or the plan was refused; 2 usage error; 130 interrupted."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker_import.add_argument("--provider", choices=PROVIDERS, metavar="PROVIDER",
+                                  help="Read only this tracker (anilist or mal); "
+                                       "default: every connected one")
+    p_tracker_import.add_argument("--status", type=_import_statuses_arg,
+                                  metavar="STATUS[,STATUS...]",
+                                  help="Only series that would get one of these local "
+                                       "statuses: " + ", ".join(IMPORT_STATUSES))
+    p_tracker_import.add_argument("--prefer", choices=PROVIDERS, metavar="PROVIDER",
+                                  help="Follow this tracker's status where both "
+                                       "list a series")
+    p_tracker_import.add_argument("--dry-run", action="store_true",
+                                  help="Show the preview; write nothing")
+    p_tracker_import.add_argument("--json", action="store_true",
+                                  help="With --dry-run: the plan as JSON")
+    p_tracker_import.add_argument("--plan-out", metavar="FILE",
+                                  help="Write the plan to a new FILE (readable by you "
+                                       "only) and import nothing")
+    p_tracker_import.add_argument("--apply", metavar="FILE",
+                                  help="Apply the plan in FILE")
+    p_tracker_import.add_argument("-y", "--yes", action="store_true",
+                                  help="Apply without asking")
+    p_tracker_link = tracker_actions.add_parser(
+        "link", help="Link a series to a tracker entry",
+        description=(
+            "Link the series TARGET (a title or #N from `memanga list`) to a\n"
+            "series on PROVIDER, by its id or the address of its manga page\n"
+            "(https://anilist.co/manga/ID or https://myanimelist.net/manga/ID).\n"
+            "Nothing is sent and the tracker need not be connected, so the id\n"
+            "is not checked there. Status, mode and sources are not changed.\n"
+            "Another id on the same tracker is only replaced with --replace."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker_link.add_argument("target", metavar="TARGET",
+                                help="Title or #N from `memanga list`")
+    p_tracker_link.add_argument("provider", choices=PROVIDERS, metavar="PROVIDER",
+                                help="anilist or mal")
+    p_tracker_link.add_argument("ref", metavar="ID_OR_URL",
+                                help="The tracker's id of the series, or its page address")
+    p_tracker_link.add_argument("--replace", action="store_true",
+                                help="Replace another id the series is linked to "
+                                     "on this tracker")
+    p_tracker_unlink = tracker_actions.add_parser(
+        "unlink", help="Remove a series' link to a tracker",
+        description=(
+            "Remove the link of the series TARGET to PROVIDER and its saved\n"
+            "sync details. Nothing is sent: the entry stays on your list there."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker_unlink.add_argument("target", metavar="TARGET",
+                                  help="Title or #N from `memanga list`")
+    p_tracker_unlink.add_argument("provider", choices=PROVIDERS, metavar="PROVIDER",
+                                  help="anilist or mal")
+    p_tracker_sync = tracker_actions.add_parser(
+        "sync", help="Send reading progress to the trackers",
+        description=(
+            "Read the linked series on each connected tracker, then show what\n"
+            "would change: progress raised here where a tracker is further, and\n"
+            "progress sent where this computer is further. Nothing changes until\n"
+            "you confirm. Progress only goes up. A status is sent only to mark a\n"
+            "planned or paused series you are reading here as reading there, or\n"
+            "to add a series as reading. MeManga never sends Completed. On\n"
+            "AniList the last chapter of a series is held, because AniList then\n"
+            "marks the series Completed and sets the volumes read; it is sent\n"
+            "only when you confirm it.\n\n"
+            "Some updates are held for their own question: adding a series back\n"
+            "to a list it was removed from, marking a dropped series as reading,\n"
+            "sending progress for a series being re-read there, and that last\n"
+            "chapter. --yes answers the other questions and skips these, unless\n"
+            "--include-held (the first three) or --complete-and-set-volumes (the\n"
+            "last chapter) is given.\n\n"
+            "  --dry-run [--json]        preview only; nothing is sent or changed\n\n"
+            "Without a terminal nothing is done unless --yes is given.\n\n"
+            "Exit codes: 0 done, nothing to do, or a question was declined; 1 the\n"
+            "trackers could not be read, or confirmation was needed; 2 usage\n"
+            "error; 3 a confirmed update was not sent; 130 interrupted."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker_sync.add_argument("target", metavar="TARGET", nargs="?",
+                                help="Only this series (a title or #N from "
+                                     "`memanga list`); default: every linked series")
+    p_tracker_sync.add_argument("--provider", choices=PROVIDERS, metavar="PROVIDER",
+                                help="Only this tracker (anilist or mal); default: "
+                                     "every connected one")
+    p_tracker_sync.add_argument("--dry-run", action="store_true",
+                                help="Show the preview; send and change nothing")
+    p_tracker_sync.add_argument("--json", action="store_true",
+                                help="With --dry-run: the preview as JSON")
+    p_tracker_sync.add_argument("-y", "--yes", action="store_true",
+                                help="Raise and send without asking; held updates "
+                                     "are skipped")
+    p_tracker_sync.add_argument("--include-held", action="store_true",
+                                help="With --yes: also add series back, mark dropped "
+                                     "series as reading, and send progress for "
+                                     "re-read series. Never a held last chapter.")
+    p_tracker_sync.add_argument("--complete-and-set-volumes", action="store_true",
+                                help="With --yes: also send a held last chapter. "
+                                     "AniList then marks the series Completed and "
+                                     "sets its volumes read to the series' volume "
+                                     "count, replacing the number you have there.")
+
     # doctor (issue #250)
     p_doctor = subparsers.add_parser(
         "doctor",
@@ -5130,6 +5403,56 @@ Examples:
     return parser
 
 
+def _check_tracker_args(parser, args):
+    """Refuse a wrong `tracker` combination (exit 2) before anything is
+    locked, loaded, opened or asked."""
+    p_tracker = _subparser(parser, "tracker")
+    action = getattr(args, "tracker_action", None)
+    if action is None:
+        p_tracker.error("choose an action: status, connect, disconnect, "
+                        "import, link, unlink or sync")
+    if action == "import":
+        p_import = _subparser(p_tracker, "import")
+        if args.apply is not None:
+            for flag, value in (("--provider", args.provider),
+                                ("--status", args.status),
+                                ("--prefer", args.prefer),
+                                ("--plan-out", args.plan_out)):
+                if value is not None:
+                    p_import.error(f"--apply cannot be combined with {flag}: "
+                                   "the plan file already says what to import")
+        if args.json and not args.dry_run:
+            p_import.error("--json needs --dry-run")
+        if args.plan_out is not None and (args.dry_run or args.yes):
+            p_import.error("--plan-out writes the plan and imports nothing; it "
+                           "cannot be combined with --dry-run or --yes")
+        if args.dry_run and args.yes:
+            p_import.error("--dry-run cannot be combined with --yes")
+        return
+    if action == "sync":
+        p_sync = _subparser(p_tracker, "sync")
+        if args.json and not args.dry_run:
+            p_sync.error("--json needs --dry-run")
+        if args.dry_run and (args.yes or args.include_held
+                             or args.complete_and_set_volumes):
+            p_sync.error("--dry-run sends nothing; it cannot be combined with "
+                         "--yes, --include-held or --complete-and-set-volumes")
+        if args.include_held and not args.yes:
+            p_sync.error("--include-held needs --yes")
+        if args.complete_and_set_volumes and not args.yes:
+            p_sync.error("--complete-and-set-volumes needs --yes")
+        return
+    if action != "connect":
+        return
+    p_connect = _subparser(p_tracker, "connect")
+    if args.provider == "mal" and args.token_file is not None:
+        p_connect.error("MyAnimeList sign-in needs the browser step. On a "
+                        "machine without a browser, use --paste.")
+    if args.provider == "anilist" and args.paste:
+        p_connect.error("--paste is for MyAnimeList. For AniList paste the "
+                        "token when asked, or use --token-file.")
+
+
 def _main():
     _cli_only = bool(os.environ.get("MEMANGA_CLI_ONLY"))
     parser = build_parser()
@@ -5182,6 +5505,9 @@ def _main():
                 p_send.error("--list and --clear need --pending")
             if not args.target or not args.chapters:
                 p_send.error("give TARGET and at least one CHAPTER, or --pending")
+
+    if args.command == "tracker":
+        _check_tracker_args(parser, args)
 
     if args.command == "config" and args.config_action:
         legacy = [flag for flag, value in (

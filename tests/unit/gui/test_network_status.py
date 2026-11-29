@@ -393,7 +393,8 @@ class TestWorkerOfflineGates:
                           state=None, config=None)
         event_bus.poll()
         assert errors and errors[0]["title"] == "Offline"
-        assert completes == [{"results": []}]
+        # errors=1: nothing was checked, so no "No new chapters" outcome.
+        assert completes == [{"results": [], "errors": 1}]
 
     def test_search_offline_short_circuits(self, event_bus):
         from memanga.gui.workers import BackgroundWorker

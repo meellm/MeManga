@@ -577,6 +577,17 @@ class TestSources:
         assert result.status == doctor.WARNING
         assert result.details["tracked_errors"] == ["bad.test"]
         assert result.details["cached"] == 3
+        assert result.details["no_source"] == 0
+
+    def test_counts_manga_without_a_source(self, config, state):
+        config.set("manga", [dict(title="A", source="good.test", url="https://good.test/a"),
+                             dict(title="B", status="plan", sources=[]),
+                             dict(title="C", sources=[dict(url="")])])
+        state.update_source_health("good.test", True)
+        result = doctor.check_sources(config, state)
+        assert result.status == doctor.OK
+        assert result.details["no_source"] == 2
+        assert result.details["tracked"] == ["good.test"]
 
     def test_untracked_errors_do_not_warn(self, config, state):
         for _ in range(3):
@@ -846,3 +857,125 @@ class TestAbout:
         text = doctor.format_about(self._info(os=f"{home}/odd", machine="me@example.com"))
         assert home not in text
         assert "me@example.com" not in text
+
+
+class TestTrackers:
+    """The `trackers` check is local and never shows an account name, id
+    or token."""
+
+    NAME = "sentinel-account-name"
+    TOKEN = "sentinel-access-token-4242"
+
+    class _Keyring:
+        def __init__(self):
+            self.values = {}
+            self.ops = []
+
+        def get_password(self, service, key):
+            self.ops.append("get")
+            return self.values.get((service, key))
+
+        def set_password(self, service, key, value):
+            self.ops.append("set")
+            self.values[(service, key)] = value
+
+        def delete_password(self, service, key):
+            self.ops.append("delete")
+            self.values.pop((service, key), None)
+
+    def _connect(self, state, keyring, provider="anilist", expires_at=None):
+        from memanga.trackers.tokens import Tokens, TokenStore
+        state.trackers.connect_account(provider, 424242, self.NAME, auth_state="ok",
+                                       expires_at=expires_at, token_store="keyring")
+        cid = state.trackers.get_account(provider)["connection_id"]
+        TokenStore(state.config_dir, keyring=keyring).save(provider, cid, Tokens(self.TOKEN))
+
+    def _check(self, config, state, keyring):
+        from memanga.trackers.tokens import TokenStore
+        return doctor.check_trackers(config, state, TokenStore(state.config_dir, keyring=keyring))
+
+    def _text(self, result):
+        return json.dumps(result.to_dict())
+
+    def test_nothing_connected_is_skipped(self, config, state):
+        result = self._check(config, state, self._Keyring())
+        assert result.status == doctor.SKIP and result.message == "No tracker connected"
+
+    def test_healthy_connection_shows_no_identity(self, config, state):
+        keyring = self._Keyring()
+        self._connect(state, keyring, expires_at=4_000_000_000)
+        keyring.ops.clear()
+        result = self._check(config, state, keyring)
+        assert result.status == doctor.OK and result.message == "Connected: AniList"
+        assert result.details["anilist"]["auth_state"] == "ok"
+        assert result.details["anilist"]["token_store"] == "keyring"
+        for secret in (self.NAME, self.TOKEN, "424242"):
+            assert secret not in self._text(result)
+        assert set(keyring.ops) <= {"get"}
+
+    def test_missing_sign_in_warns_with_the_command(self, config, state):
+        keyring = self._Keyring()
+        self._connect(state, keyring, "mal")
+        keyring.values.clear()
+        result = self._check(config, state, keyring)
+        assert result.status == doctor.WARNING
+        assert "MyAnimeList: sign-in not found" in result.message
+        assert "memanga tracker connect mal" in result.message
+        assert self.NAME not in self._text(result)
+
+    def test_expiring_anilist_sign_in_warns(self, config, state):
+        import time
+        keyring = self._Keyring()
+        self._connect(state, keyring, expires_at=int(time.time()) + 5 * 86400 + 60)
+        result = self._check(config, state, keyring)
+        assert result.status == doctor.WARNING
+        assert "expires in 5 days" in result.message
+
+    def test_an_unreadable_token_store_warns_without_detail(self, config, state):
+        keyring = self._Keyring()
+        self._connect(state, keyring)
+
+        def broken(service, key):
+            raise RuntimeError(f"backend detail {self.TOKEN}")
+        keyring.get_password = broken
+        result = self._check(config, state, keyring)
+        assert result.status == doctor.WARNING
+        assert "token store unavailable" in result.message
+        assert self.TOKEN not in self._text(result)
+
+    def _sync_state(self, config, state, keyring, *marks):
+        config.set("manga", [{"title": t, "trackers": {"anilist": {"id": n}}}
+                             for n, t in enumerate("ABCD", 1)])
+        self._connect(state, keyring, expires_at=4_000_000_000)
+        for title, mark in zip("ABCD", marks):
+            state.trackers.set_pending(title, "anilist", "ABCD".index(title) + 1, mark)
+
+    def test_queued_ahead_and_back_off_are_reported_not_warned(self, config, state):
+        keyring = self._Keyring()
+        self._sync_state(config, state, keyring, {"state": "pending", "attempts": 0},
+                         {"state": "retrying", "attempts": 2})
+        state.trackers.update_account("anilist", backoff_until=4_000_000_000,
+                                      backoff_kind="rate")
+        result = self._check(config, state, keyring)
+        assert result.status == doctor.OK
+        details = result.details["anilist"]
+        assert (details["pending"], details["needs_attention"], details["failed"]) == (2, 0, 0)
+        assert details["backoff_until"] is not None
+
+    def test_updates_that_need_attention_or_failed_warn(self, config, state):
+        keyring = self._Keyring()
+        self._sync_state(config, state, keyring,
+                         {"state": "needs_attention", "last_error": "not_on_list"},
+                         {"state": "failed", "last_error": "refused"})
+        result = self._check(config, state, keyring)
+        assert result.status == doctor.WARNING
+        assert "AniList: 2 updates need attention; run 'memanga tracker sync'" in result.message
+        assert (result.details["anilist"]["needs_attention"],
+                result.details["anilist"]["failed"]) == (1, 1)
+        for secret in (self.NAME, self.TOKEN, "424242"):
+            assert secret not in self._text(result)
+
+    def test_trackers_is_a_selectable_check(self, config, state):
+        results = doctor.run_checks(config, state, only={"trackers"})
+        assert [r.name for r in results] == ["trackers"]
+        assert results[0].status == doctor.SKIP

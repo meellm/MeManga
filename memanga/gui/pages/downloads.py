@@ -13,6 +13,7 @@ from .. import theme as T
 from ..components.error_details import summarize_error
 from ..components.progress_item import ProgressItem
 from ..components.toast import Toast
+from ..workers import check_failed_outright
 
 
 class DownloadsPage(BasePage):
@@ -549,6 +550,8 @@ class DownloadsPage(BasePage):
     def _on_check_complete(self, data):
         if data.get("request_id") is not None:
             return
+        if check_failed_outright(data):
+            return  # its error toast already says why
         results = data.get("results", [])
         # Set by an explicit "Download All" / "Download from chapter" action.
         # Such a request must queue the resolved chapters regardless of mode;

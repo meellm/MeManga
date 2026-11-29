@@ -17,6 +17,8 @@ from .persist import atomic_write_text
 from .process_lock import ConfigDirBusy, ConfigDirLock, ConfigDirLockError
 from .schema import (SCHEMA_VERSION_KEY, SchemaVersionError, add_schema_version,
                      migrate as migrate_schema)
+from .trackers.model import (anilist_client_id_problem, mal_client_id_problem,
+                             redirect_uri_problem)
 
 logger = logging.getLogger(__name__)
 
@@ -407,6 +409,14 @@ class Config:
             "partial_chapters": {
                 "enabled": False,
                 "threshold_percent": 5,  # max % of pages allowed to fail
+            },
+            # List trackers. Series are linked to a tracker in their own
+            # entry (``trackers`` in a manga entry); tokens are never here.
+            # An empty client ID means the built-in one, when there is one.
+            "trackers": {
+                "auto_sync": True,
+                "anilist": {"client_id": ""},
+                "mal": {"client_id": "", "redirect_uri": ""},
             },
         }
     
@@ -807,6 +817,18 @@ CONFIG_KEYS = {
         "kind": "list", "read_only": "memanga config --mangadex-remove-group"},
     "partial_chapters.enabled": {"kind": "bool"},
     "partial_chapters.threshold_percent": {"kind": "float", "min": 0, "max": 100},
+    # "format" names a check in _FORMAT_CHECKS; an empty value always passes.
+    "trackers.auto_sync": {"kind": "bool"},
+    "trackers.anilist.client_id": {"kind": "str", "format": "anilist_client_id"},
+    "trackers.mal.client_id": {"kind": "str", "format": "mal_client_id"},
+    "trackers.mal.redirect_uri": {"kind": "str", "format": "loopback_url"},
+}
+
+# Checks of text keys with a fixed form; see memanga.trackers.model.
+_FORMAT_CHECKS = {
+    "anilist_client_id": anilist_client_id_problem,
+    "mal_client_id": mal_client_id_problem,
+    "loopback_url": redirect_uri_problem,
 }
 
 
@@ -892,6 +914,12 @@ def parse_config_value(key, text):
         hour, minute = text.strip().split(":")
         return f"{int(hour):02d}:{int(minute):02d}"
     if kind == "str":
+        if "format" in spec:
+            # An ID or address: surrounding spaces are a copy artefact.
+            text = text.strip()
+            problem = _FORMAT_CHECKS[spec["format"]](text)
+            if problem:
+                raise ValueError(problem)
         if spec.get("required") and not text.strip():
             raise ValueError("must not be empty")
         return text
@@ -989,4 +1017,6 @@ def config_value_problem(key, value):
         return "expected text"
     if spec.get("required") and not value.strip():
         return "must not be empty"
+    if "format" in spec:
+        return _FORMAT_CHECKS[spec["format"]](value)
     return None

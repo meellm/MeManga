@@ -105,6 +105,15 @@ class TestSeries:
             "Blue Lock", "Paused"]
         assert library.series(status="dropped") == []
 
+    def test_plan_entry_without_source(self, isolated_home, tmp_path):
+        root = _write_library(tmp_path / "cfg", [
+            {"title": "Planned", "status": "plan", "mode": "manual",
+             "sources": []},
+        ])
+        [planned] = Library(root).series(status="plan")
+        assert (planned.title, planned.mode, planned.sources,
+                planned.last_chapter) == ("Planned", "manual", (), None)
+
     def test_get_matches_the_exact_title(self, library_dir):
         library = Library(library_dir)
         assert library.get("Paused").position == 3

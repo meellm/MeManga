@@ -94,18 +94,22 @@ class ReadingStore(StateDomain):
     # chapter the user has opened in the Reader, so the Library card and
     # Detail chapter rows can show a per-chapter read indicator.
 
-    def mark_read(self, manga_title: str, chapter) -> None:
-        """Add `chapter` to the per-manga read set (idempotent)."""
+    def mark_read(self, manga_title: str, chapter) -> bool:
+        """Add `chapter` to the per-manga read set (idempotent). Returns
+        True when it was newly added, False when it was already read or
+        is empty."""
         if chapter is None or str(chapter).strip() == "":
-            return
+            return False
         with self._backend._locked() as data:
             self._backend._ensure_manga_entry(manga_title)
             entry = data["manga"][manga_title]
             read_list = entry.setdefault("read_chapters", [])
             ch = str(chapter)
-            if ch not in read_list:
-                read_list.append(ch)
-                self._backend._mark_dirty()
+            if ch in read_list:
+                return False
+            read_list.append(ch)
+            self._backend._mark_dirty()
+            return True
 
     def unmark_read(self, manga_title: str, chapter) -> None:
         """Remove `chapter` from the per-manga read set (no-op if absent)."""

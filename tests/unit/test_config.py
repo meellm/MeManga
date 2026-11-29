@@ -376,6 +376,13 @@ class TestConfigKeys:
         ("cron.time", "6:5", "06:05"),
         ("delivery.post_processing.command", "", ""),
         ("email.kindle_email", "me@kindle.com", "me@kindle.com"),
+        ("trackers.auto_sync", "off", False),
+        ("trackers.anilist.client_id", " 12345 ", "12345"),
+        ("trackers.anilist.client_id", "", ""),
+        ("trackers.mal.client_id", "0123abcdef", "0123abcdef"),
+        ("trackers.mal.redirect_uri", "http://127.0.0.1:8080/cb",
+         "http://127.0.0.1:8080/cb"),
+        ("trackers.mal.redirect_uri", "", ""),
     ])
     def test_parse_accepts(self, key, text, expected):
         from memanga.config import parse_config_value
@@ -405,6 +412,11 @@ class TestConfigKeys:
         ("delivery.naming_template", "  "),
         ("gui.auto_check_interval", "5"),
         ("mangadex.removed_group_ids", "x"),
+        ("trackers.auto_sync", "sometimes"),
+        ("trackers.anilist.client_id", "AbCdEfSecretValue0123"),
+        ("trackers.mal.client_id", "two words"),
+        ("trackers.mal.redirect_uri", "https://example.test/callback"),
+        ("trackers.mal.redirect_uri", "http://localhost/callback"),
     ])
     def test_parse_rejects(self, key, text):
         from memanga.config import parse_config_value
@@ -449,6 +461,10 @@ class TestConfigKeys:
         ("gui.network_check_hosts", [443]),
         # Issue #405
         ("gui.search_chapter_counts", "no"),
+        ("trackers.auto_sync", "yes"),
+        ("trackers.anilist.client_id", "not-an-id"),
+        ("trackers.anilist.client_id", 12345),
+        ("trackers.mal.redirect_uri", "http://example.test:8080/cb"),
     ])
     def test_value_problem(self, key, value):
         from memanga.config import config_value_problem
@@ -563,6 +579,69 @@ class TestValidationAtLoad:
 
     def test_valid_file_has_no_notice(self, config):
         assert self._load(config, "manga: []\n").validation_notice is None
+
+
+class TestTrackerSettings:
+    """Tracker settings are additive: older files load unchanged."""
+
+    @staticmethod
+    def _load(config, text, **kwargs):
+        from memanga.config import Config
+        config.config_path.write_text(text, encoding="utf-8")
+        return Config(config.config_dir, **kwargs)
+
+    def test_file_without_trackers_gets_the_defaults(self, config):
+        text = ("schema_version: 1\nmanga:\n- title: Legacy\n"
+                "  url: https://mangadex.org/title/x\n  source: mangadex.org\n")
+        loaded = self._load(config, text)
+        assert loaded.load_error is None
+        assert loaded.validation_problems == []
+        assert loaded.get("trackers.auto_sync") is True
+        assert loaded.get("trackers.anilist.client_id") == ""
+        assert loaded.get("trackers.mal.redirect_uri") == ""
+        assert loaded.get("manga") == [{"title": "Legacy",
+                                        "url": "https://mangadex.org/title/x",
+                                        "source": "mangadex.org"}]
+        assert loaded.get("schema_version") == 1
+
+    def test_links_and_unknown_tracker_keys_survive_a_save(self, config):
+        loaded = self._load(
+            config,
+            "trackers:\n  future_provider:\n    client_id: x\n"
+            "manga:\n- title: A\n  sources: []\n"
+            "  trackers:\n    anilist:\n      id: 101\n")
+        loaded.save()
+        loaded.reload()
+        assert loaded.get("trackers.future_provider.client_id") == "x"
+        assert loaded.get("manga")[0]["trackers"] == {"anilist": {"id": 101}}
+
+    @pytest.mark.parametrize("text, problem", [
+        ("trackers: 5\n", "trackers: expected a section"),
+        ("trackers:\n  anilist: []\n", "trackers.anilist: expected a section"),
+    ])
+    def test_broken_trackers_section_is_refused_and_kept(self, config, text, problem):
+        from memanga.config import ConfigError
+        with pytest.raises(ConfigError, match=problem):
+            self._load(config, text)
+        assert config.config_path.read_text(encoding="utf-8") == text
+
+    def test_empty_trackers_section_takes_its_defaults(self, config):
+        loaded = self._load(config, "trackers:\n")
+        assert loaded.load_error is None
+        assert loaded.get("trackers.mal.client_id") == ""
+
+    def test_pasted_secret_is_never_echoed(self, config):
+        secret = "AbCdEfSecretValue0123"
+        loaded = self._load(
+            config, f"trackers:\n  anilist:\n    client_id: {secret}\n")
+        notice = loaded.validation_notice
+        assert "trackers.anilist.client_id" in notice
+        assert secret not in notice
+        from memanga.config import parse_config_value
+        with pytest.raises(ValueError) as excinfo:
+            parse_config_value("trackers.anilist.client_id", secret)
+        assert secret not in str(excinfo.value)
+        assert "client secret" in str(excinfo.value)
 
     @pytest.mark.parametrize("value", [
         float("nan"), float("inf"), float("-inf"), 10 ** 400])

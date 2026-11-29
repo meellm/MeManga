@@ -52,6 +52,7 @@ CHECK_NAMES = (
     "download_dir",
     "email",
     "keyring",
+    "trackers",
     "smtp",
     "scheduler",
     "sources",
@@ -433,6 +434,62 @@ def check_keyring(config, state=None) -> CheckResult:
     return CheckResult("keyring", OK, f"Using keyring backend {backend}", details)
 
 
+def check_trackers(config, state, token_store=None) -> CheckResult:
+    """Tracker connections, from what this config folder holds.
+
+    Local only: no request, no refresh, nothing written (a MyAnimeList
+    probe could need a refresh, which writes). No account name or id is
+    shown, since doctor output goes into bug reports. Queued updates,
+    series ahead locally and a tracker's back-off are reported, not
+    warned about; updates that need attention or failed are.
+    """
+    from .trackers import accounts, sync
+
+    try:
+        rows = accounts.status(config, state, token_store)
+        counts = sync.overview(config, state)
+    except Exception as e:
+        # The type only: nothing from a token store reaches the report.
+        return CheckResult("trackers", FAIL,
+                           f"Could not read the tracker connections ({type(e).__name__})")
+    details = {}
+    problems = []
+    for row in rows:
+        details[row.provider] = {
+            "connected": row.connected,
+            "auth_state": row.auth_state,
+            "reason": row.reason,
+            "token_store": row.token_store,
+            "days_left": row.days_left,
+            "bound": row.bound,
+            "pending": counts[row.provider].pending,
+            "needs_attention": counts[row.provider].needs_attention,
+            "failed": counts[row.provider].failed,
+            "ahead": counts[row.provider].ahead,
+            "backoff_until": accounts.iso_time(counts[row.provider].backoff_until),
+        }
+        stuck = counts[row.provider].needs_attention + counts[row.provider].failed
+        if row.connected and stuck:
+            noun = "update needs" if stuck == 1 else "updates need"
+            problems.append(f"{row.label}: {stuck} {noun} attention; run "
+                            "'memanga tracker sync'")
+        if not row.needs_attention:
+            continue
+        if row.auth_state != accounts.OK:
+            why = row.reason or "the sign-in is no longer accepted"
+        elif row.days_left is not None and row.days_left < 0:
+            why = "the sign-in has expired"
+        else:
+            why = f"the sign-in expires in {row.days_left} days"
+        problems.append(f"{row.label}: {why}; run 'memanga tracker connect {row.provider}'")
+    connected = [row.label for row in rows if row.connected]
+    if not connected:
+        return CheckResult("trackers", SKIP, "No tracker connected", details)
+    if problems:
+        return CheckResult("trackers", WARNING, "; ".join(problems), details)
+    return CheckResult("trackers", OK, "Connected: " + ", ".join(connected), details)
+
+
 def _smtp_login(server: str, port: int, user: str, password: str,
                 timeout=None, smtp_tls=None) -> None:
     """Log in the way delivery does (implicit TLS or STARTTLS, per
@@ -615,6 +672,8 @@ def check_sources(config, state) -> CheckResult:
         if status in counts:
             counts[status] += 1
 
+    from .downloader.sources import manga_has_source
+
     tracked = _tracked_domains(config)
     tracked_errors = [d for d in tracked if health.get(d, {}).get("status") == "error"]
     details = {
@@ -623,6 +682,9 @@ def check_sources(config, state) -> CheckResult:
         "tracked": tracked,
         "tracked_errors": tracked_errors,
         "tracked_unknown": [d for d in tracked if d not in health],
+        # Manga saved without a source; checks pass over them.
+        "no_source": sum(1 for m in config.get("manga", []) or []
+                         if isinstance(m, dict) and not manga_has_source(m)),
     }
 
     if not health:
@@ -882,6 +944,7 @@ def run_checks(config, state, only=None, smtp: bool = False,
         "download_dir": check_download_dir,
         "email": check_email,
         "keyring": check_keyring,
+        "trackers": check_trackers,
         "smtp": lambda c, s: check_smtp(c, s, live=smtp),
         "scheduler": check_scheduler,
         "sources": check_sources,

@@ -67,6 +67,15 @@ describes the file and how a merge combines it with your library.
 Sending chapters to a Kindle is set up under **Settings → Kindle / Email**.
 [Send chapters to a Kindle](../guide/kindle) explains it step by step.
 
+## Trackers
+
+<Badge type="warning" text="Development version" />
+
+**Settings → Trackers** connects AniList and MyAnimeList with a client ID of
+your own, and has **Send finished chapters to connected trackers**,
+**Import from trackers…** and **Sync now…**.
+[Sync with AniList or MyAnimeList](../guide/trackers) explains each step.
+
 ## Run a command after each download
 
 **Settings → Advanced → Post-Processing** runs a command of your own after

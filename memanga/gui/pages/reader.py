@@ -305,7 +305,13 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         if not title:
             return
         self._read_marked = True
-        self.app.app_state.mark_chapter_read(title, str(self._chapter))
+        newly_read = self.app.app_state.mark_chapter_read(title, str(self._chapter))
+        # Tracker updates: only a chapter read for the first time counts;
+        # reopening a finished chapter sends nothing. The service marks
+        # in memory and does every request on its own thread.
+        trackers = getattr(self.app, "trackers", None)
+        if newly_read and trackers is not None:
+            trackers.chapter_finished(title, [str(self._chapter)])
         # Issue #106: a finished chapter should reopen from its first
         # page, not keep resuming at the saved end-of-chapter position.
         self.app.app_state.clear_reader_position(title, str(self._chapter))

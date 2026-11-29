@@ -57,11 +57,12 @@ class Series:
     #: Position in the library, the ``#N`` the CLI accepts (1-based).
     position: int
     title: str
-    #: "reading", "on-hold", "dropped" or "completed".
+    #: "reading", "plan", "on-hold", "dropped" or "completed".
     status: str
     #: "auto" or "manual".
     mode: str
-    #: Primary source first, then the backup sources.
+    #: Primary source first, then the backup sources. Empty for a manga
+    #: saved without a source.
     sources: Tuple[Source, ...]
     last_chapter: Optional[str]
     #: In chapter order.

@@ -95,6 +95,39 @@ def atomic_write_text(path: Path, text: str, backup_path: Optional[Path] = None)
         _fsync_dir(path.parent)
 
 
+def atomic_write_bytes(path: Path, data: bytes):
+    """Write ``data`` to ``path`` atomically, byte for byte, with no backup.
+
+    The same steps as atomic_write_text (temp file in the same directory,
+    flushed to disk, os.replace, directory fsync) in binary mode, so the
+    bytes are never changed (no newline translation). Used to put a file
+    back exactly as it was. Storage errors are raised as SaveError.
+    """
+    path = Path(path)
+    if not isinstance(data, (bytes, bytearray)):
+        raise TypeError("data must be bytes")
+    try:
+        fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    except OSError as e:
+        raise SaveError(path, e) from e
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp_path, path)
+    except BaseException as e:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        if isinstance(e, OSError) and not isinstance(e, SaveError):
+            raise SaveError(path, e) from e
+        raise
+    finally:
+        _fsync_dir(path.parent)
+
+
 def _fsync_dir(directory: Path):
     """Flush a directory entry change (rename, create) to disk.
 

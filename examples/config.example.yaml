@@ -178,3 +178,28 @@ partial_chapters:
   # The largest share of pages, in percent, that may fail for a chapter to
   # be kept.
   threshold_percent: 5
+
+# Trackers
+trackers:
+  # Send your progress to the connected trackers by itself when you finish
+  # a chapter of a linked series. Finished chapters are sent to each
+  # tracker the series is linked to and may appear in your public activity
+  # there.
+  auto_sync: true
+
+  anilist:
+    # The client ID of your own AniList API client. Only the ID: MeManga
+    # never needs the client secret. Empty uses the client ID built into
+    # MeManga, when it has one.
+    client_id: ""
+
+  mal:
+    # The client ID of your own MyAnimeList API client. Empty uses the
+    # client ID built into MeManga, when it has one.
+    client_id: ""
+
+    # The redirect address registered for that MyAnimeList client, when
+    # it is not http://localhost:38917/oauth/callback. MeManga listens
+    # on it, on this computer only, while you sign in. Empty means that
+    # address.
+    redirect_uri: ""

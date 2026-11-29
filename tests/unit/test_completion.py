@@ -149,7 +149,8 @@ class TestBashCompletion:
     def test_option_choices(self, script):
         assert _complete(script, "check", "--format", "c") == ["cbz"]
         assert set(_complete(script, "list", "--status", "")) == {
-            "reading", "on-hold", "dropped", "completed"}
+            "reading", "plan", "on-hold", "dropped", "completed"}
+        assert _complete(script, "edit", "Some Title", "--status", "pl") == ["plan"]
 
     def test_positional_choices(self, script):
         assert _complete(script, "completion", "") == ["bash"]
@@ -178,6 +179,21 @@ class TestBashCompletion:
         assert "retry" in _complete(script, "failed", "")
         assert "--json" in _complete(script, "config", "show", "--")
         assert _complete(script, "failed", "retry", "--j") == []
+
+    def test_tracker_import_link_unlink(self, script):
+        actions = _complete(script, "tracker", "")
+        assert {"import", "link", "unlink"} <= set(actions)
+        options = _complete(script, "tracker", "import", "--")
+        assert {"--dry-run", "--plan-out", "--apply", "--prefer", "--yes"} <= set(options)
+        assert _complete(script, "tracker", "import", "--prefer", "") == ["anilist", "mal"]
+        assert "--replace" in _complete(script, "tracker", "link", "--")
+
+    def test_tracker_sync(self, script):
+        assert "sync" in _complete(script, "tracker", "")
+        options = _complete(script, "tracker", "sync", "--")
+        assert {"--dry-run", "--json", "--yes", "--include-held", "--provider",
+                "--complete-and-set-volumes"} <= set(options)
+        assert _complete(script, "tracker", "sync", "--provider", "") == ["anilist", "mal"]
 
     # `--opt=value`: bash splits it into `--opt`, `=`, `value` by default
     # (COMP_WORDBREAKS has "="); without "=" there it stays one word.

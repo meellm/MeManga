@@ -64,6 +64,17 @@ treated as new and are not downloaded by a check.
 
 Leave the field empty to start from the beginning.
 
+## Trackers on a series' page
+
+<Badge type="warning" text="Development version" />
+
+The **Trackers** block shows what MeManga last read from AniList and
+MyAnimeList for the series, and has **Link…**, **Unlink…** and **Open page**.
+Linking works offline and sends nothing. A series imported without a source
+shows **No source** and **Choose source…**. To send or raise progress, use
+**Sync now…** in **Settings → Trackers**. See
+[Sync with AniList or MyAnimeList](../guide/trackers#link-a-series).
+
 ## The chapter list
 
 A series' page lists its chapters. Each row shows where the chapter stands:
