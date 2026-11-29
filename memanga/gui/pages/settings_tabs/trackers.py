@@ -1,4 +1,4 @@
-"""Settings > Trackers: auto-sync, and per tracker its status, client ID,
+"""Settings > Trackers: auto-sync, Sync now, and per tracker its status, client ID,
 the MyAnimeList redirect address, how to register a client, and the
 Connect / Disconnect buttons.
 
@@ -74,6 +74,18 @@ class TrackersTabMixin:
         f.addWidget(self._tracker_auto_sync)
         self._tracker_auto_sync_hint = _plain(TT.AUTO_SYNC_HINT, hint=True)
         f.addWidget(self._tracker_auto_sync_hint)
+
+        sync_row = QHBoxLayout()
+        self._tracker_sync_btn = QPushButton(TT.SYNC_NOW_LABEL)
+        self._tracker_sync_btn.setAccessibleName(TT.SYNC_NOW_NAME)
+        self._tracker_sync_btn.setMinimumHeight(36)
+        self._tracker_sync_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._tracker_sync_btn.clicked.connect(lambda _=False: self._open_tracker_sync())
+        sync_row.addWidget(self._tracker_sync_btn)
+        sync_row.addStretch(1)
+        f.addLayout(sync_row)
+        self._tracker_sync_hint = _plain(hint=True)
+        f.addWidget(self._tracker_sync_hint)
 
         self._tracker_ui = {}
         for provider in TT.PROVIDERS:
@@ -163,7 +175,7 @@ class TrackersTabMixin:
 
     def _order_tracker_tabs(self):
         """Tab follows the visual order, top to bottom."""
-        chain = [self._tracker_auto_sync]
+        chain = [self._tracker_auto_sync, self._tracker_sync_btn]
         for provider in TT.PROVIDERS:
             ui = self._tracker_ui[provider]
             chain.append(ui["entry"])
@@ -232,6 +244,17 @@ class TrackersTabMixin:
         rows = facts.get("rows") or {}
         summary = self._tracker_summary or {}
         redirect = _redirect_uri(cfg)
+        connected = any(state.trackers.get_account(p) for p in TT.PROVIDERS)
+        dialog_open = getattr(self, "_tracker_dialog", None) is not None
+        if not connected:
+            sync_hint = TT.SYNC_NEEDS_CONNECTION
+        elif busy or dialog_open:
+            sync_hint = TT.BUSY_TEXT
+        else:
+            sync_hint = ""
+        self._tracker_sync_btn.setEnabled(not sync_hint)
+        self._tracker_sync_btn.setAccessibleDescription(sync_hint)
+        _show(self._tracker_sync_hint, sync_hint)
         for provider, ui in self._tracker_ui.items():
             name = TT.label(provider)
             block = state.trackers.get_account(provider)

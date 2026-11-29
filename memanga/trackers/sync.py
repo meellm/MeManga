@@ -1228,15 +1228,54 @@ def needs_last_chapter_consent(row: SyncRow) -> bool:
 
 @dataclass(frozen=True)
 class SyncNote:
+    """A line of the sync preview that is not a row. ``text`` is the
+    CLI's wording; ``code`` says what the note is about (``NOTE_*``), so
+    another front end can word it without parsing the text."""
+
     text: str
     provider: Optional[str] = None
     title: Optional[str] = None
+    code: Optional[str] = None
+
+
+# Note codes.
+NOTE_NOT_CONNECTED = "not_connected"
+NOTE_SIGN_IN = "sign_in"
+NOTE_BACKOFF = "backoff"
+NOTE_SETTINGS = "settings"
+NOTE_READ_FAILED = "read_failed"
+NOTE_STOPPED = "stopped"
+NOTE_UNCONFIRMED = "unconfirmed"
+NOTE_NEEDS_ATTENTION = "needs_attention"
+NOTE_NOT_RETURNED = "not_returned"
+NOTE_OUT_OF_RANGE = "out_of_range"
+NOTE_REREAD_AT_TOTAL = "reread_at_total"
+
+# How long a plan may be applied after its read, in seconds.
+PLAN_MAX_AGE = 900.0
+# Why a plan may no longer be applied (plan_problem).
+PLAN_EXPIRED = "expired"
+PLAN_CONNECTION = "connection"
+PLAN_LIBRARY = "library"
+PLAN_PROGRESS = "progress"
+
+
+class PlanOutdated(Exception):
+    """``apply(require_current=True)`` refused a plan; ``code`` is one of
+    the ``PLAN_*`` values. Nothing was stored or sent."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
 
 
 @dataclass(frozen=True)
 class SyncPlan:
     """What ``tracker sync`` would do. ``read`` are the trackers whose
-    entries were read; ``failed`` those that could not be."""
+    entries were read; ``failed`` those that could not be. ``links`` are
+    the linked series of the trackers read, as they were at the read
+    (``(title, provider): media id``), so :func:`plan_problem` can tell
+    whether the library changed since."""
 
     pull: Tuple[SyncRow, ...]
     push: Tuple[SyncRow, ...]
@@ -1253,6 +1292,7 @@ class SyncPlan:
     totals: Dict[Tuple[str, str], Optional[int]] = field(
         default_factory=dict, repr=False
     )
+    links: Dict[Tuple[str, str], int] = field(default_factory=dict, repr=False)
 
     @property
     def empty(self) -> bool:
@@ -1268,9 +1308,10 @@ _MARK_NOTES = {
 
 
 class _ReadFailed(Exception):
-    def __init__(self, text: str):
+    def __init__(self, text: str, code: str = NOTE_READ_FAILED):
         super().__init__(text)
         self.text = text
+        self.code = code
 
 
 def _read_error(
@@ -1279,10 +1320,10 @@ def _read_error(
     error: BaseException,
     now: float,
     connection_id: Optional[str] = None,
-) -> str:
-    """What a failed sync read means for the user; back-off is recorded
-    and saved at once (connection upkeep), on the connection the read was
-    made on only."""
+) -> Tuple[str, str]:
+    """What a failed sync read means for the user, and its note code;
+    back-off is recorded and saved at once (connection upkeep), on the
+    connection the read was made on only."""
     label = PROVIDER_LABELS[provider]
     if isinstance(error, RateLimited):
         if isinstance(error, ProviderBlocked):
@@ -1292,17 +1333,22 @@ def _read_error(
                 state, provider, error.retry_after, now, connection_id
             )
         if until is None:
-            return f"{label}: {CONNECTION_CHANGED_NOTE}"
+            return f"{label}: {CONNECTION_CHANGED_NOTE}", NOTE_READ_FAILED
         state.save()
-        return backoff_text(provider, until)
+        return backoff_text(provider, until), NOTE_BACKOFF
     if isinstance(error, AuthRequired):
-        return f"{label} no longer accepts the sign-in; run `memanga tracker connect {provider}`"
+        return (
+            f"{label} no longer accepts the sign-in; run "
+            f"`memanga tracker connect {provider}`",
+            NOTE_SIGN_IN,
+        )
     if isinstance(error, ValueError):
         return (
             f"{label} could not be used with the current settings "
-            f"(trackers.{provider}.client_id)"
+            f"(trackers.{provider}.client_id)",
+            NOTE_SETTINGS,
         )
-    return str(error) or f"{label} could not be read"
+    return str(error) or f"{label} could not be read", NOTE_READ_FAILED
 
 
 def preview(
@@ -1316,6 +1362,7 @@ def preview(
     clock: Callable[[], float] = time.time,
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
+    stop: Optional[Callable[[], bool]] = None,
 ) -> SyncPlan:
     """Read the trackers and work out the sync rows (H10). Reads only;
     the one thing it may write is connection upkeep (a due MyAnimeList
@@ -1326,7 +1373,13 @@ def preview(
     whole list. For linked series not on the AniList list, one more read
     gives their chapter counts (50 per request). Each tracker is read on
     its own: one that fails is noted and left out. A series missing from a
-    list that may be truncated is noted, not offered to add.
+    list that may be truncated is noted, not offered to add. Every note
+    carries a ``NOTE_*`` code.
+
+    ``stop`` is asked before each tracker and before the AniList
+    chapter-count read; when it returns true, that tracker is not read
+    (``failed``, with a ``stopped`` note). A request already sent is not
+    interrupted.
     """
     transports = transports or {}
     library = _library(config)
@@ -1344,6 +1397,7 @@ def preview(
     unconfirmed: Set[Tuple[str, str]] = set()
     connections: Dict[str, str] = {}
     totals: Dict[Tuple[str, str], Optional[int]] = {}
+    links: Dict[Tuple[str, str], int] = {}
     for provider in PROVIDERS:
         if provider not in scope:
             continue
@@ -1358,7 +1412,13 @@ def preview(
         label = PROVIDER_LABELS[provider]
         block = state.trackers.get_account(provider)
         if block is None:
-            notes.append(SyncNote(f"{label} is not connected", provider))
+            notes.append(
+                SyncNote(f"{label} is not connected", provider, code=NOTE_NOT_CONNECTED)
+            )
+            failed.append(provider)
+            continue
+        if stop is not None and stop():
+            notes.append(SyncNote(f"{label} was not read", provider, code=NOTE_STOPPED))
             failed.append(provider)
             continue
         try:
@@ -1374,15 +1434,17 @@ def preview(
                 clock=clock,
                 monotonic=monotonic,
                 sleep=sleep,
+                stop=stop,
             )
         except _ReadFailed as e:
-            notes.append(SyncNote(e.text, provider))
+            notes.append(SyncNote(e.text, provider, code=e.code))
             failed.append(provider)
             continue
         found, truncated, connection_id, series = got
         connections[provider] = connection_id
         read.append(provider)
         for title, media_id in linked:
+            links[(title, provider)] = media_id
             if media_id in found or not truncated:
                 entry = found.get(media_id)
                 entries[(title, provider)] = entry
@@ -1396,6 +1458,7 @@ def preview(
                         f'`memanga tracker sync "{title}"`',
                         provider,
                         title,
+                        NOTE_UNCONFIRMED,
                     )
                 )
     pull, push, held = _rows(config, state, library, titles, entries, totals, notes)
@@ -1410,6 +1473,7 @@ def preview(
         entries,
         connections,
         totals,
+        links,
     )
 
 
@@ -1426,6 +1490,7 @@ def _read_provider(
     clock: Callable[[], float],
     monotonic: Callable[[], float],
     sleep: Callable[[float], None],
+    stop: Optional[Callable[[], bool]] = None,
 ) -> Tuple[Dict[int, Optional[RemoteEntry]], bool, str, Dict[int, Optional[int]]]:
     """``({media id: entry or None (absent)}, possibly truncated,
     connection id, {media id: chapter count} of the linked series not on
@@ -1433,13 +1498,16 @@ def _read_provider(
     label = PROVIDER_LABELS[provider]
     if block.get("auth_state") == REAUTH_REQUIRED:
         raise _ReadFailed(
-            f"{label} needs a new sign-in; run `memanga tracker connect {provider}`"
+            f"{label} needs a new sign-in; run `memanga tracker connect {provider}`",
+            NOTE_SIGN_IN,
         )
     backoff = backoff_of(block, clock())
     if backoff is not None and backoff[0] == RATE:
         wait = backoff[1] - clock()
         if wait > SYNC_LIMITS.max_wait:
-            raise _ReadFailed(backoff_text(provider, backoff[1]) + "; skipped")
+            raise _ReadFailed(
+                backoff_text(provider, backoff[1]) + "; skipped", NOTE_BACKOFF
+            )
         sleep(max(0.0, wait))
     budget = Budget(None, max_wait=SYNC_LIMITS.max_wait, clock=monotonic)
     found: Dict[int, Optional[RemoteEntry]] = {}
@@ -1474,6 +1542,8 @@ def _read_provider(
             ):
                 absent.append(media_id)
         if provider == ANILIST and absent:
+            if stop is not None and stop():
+                raise _ReadFailed(f"{label} was not read", NOTE_STOPPED)
             if opened is None:
                 opened = open_client(
                     config, state, provider, token_store, transport=transport
@@ -1485,9 +1555,10 @@ def _read_provider(
                 raise
         return found, truncated, connection_id, series
     except (TrackerError, ValueError) as e:
-        raise _ReadFailed(
-            _read_error(state, provider, e, clock(), block.get("connection_id"))
-        ) from None
+        text, code = _read_error(
+            state, provider, e, clock(), block.get("connection_id")
+        )
+        raise _ReadFailed(text, code) from None
 
 
 def _read_entries(
@@ -1567,7 +1638,14 @@ def _rows(
                 MARK_FAILED,
             ):
                 why = _MARK_NOTES.get(mark.get("last_error"), "needs attention")
-                notes.append(SyncNote(f"{title} on {label}: {why}", provider, title))
+                notes.append(
+                    SyncNote(
+                        f"{title} on {label}: {why}",
+                        provider,
+                        title,
+                        NOTE_NEEDS_ATTENTION,
+                    )
+                )
             if entry is None:
                 if after < 1:
                     continue
@@ -1580,6 +1658,7 @@ def _rows(
                                 "series; it is not added",
                                 provider,
                                 title,
+                                NOTE_NOT_RETURNED,
                             )
                         )
                         continue
@@ -1614,6 +1693,7 @@ def _rows(
                         "supported range",
                         provider,
                         title,
+                        NOTE_OUT_OF_RANGE,
                     )
                 )
                 continue
@@ -1632,6 +1712,7 @@ def _rows(
                             f"last chapter; not sent. Finish the re-read on {label}.",
                             provider,
                             title,
+                            NOTE_REREAD_AT_TOTAL,
                         )
                     )
                     continue
@@ -1704,6 +1785,58 @@ def _rows(
     return pull, push, held
 
 
+def depends_on(row: SyncRow) -> Tuple[bool, bool]:
+    """``(needs the pull, needs the push)``: an "after the pull" row exists
+    only because of the pull; a ``resume`` row is the status that goes
+    with its progress push."""
+    return row.after_pull, row.kind == RESUME
+
+
+def offered(
+    plan: SyncPlan, *, pull: bool, push: bool
+) -> Tuple[Tuple[SyncRow, ...], Tuple[SyncRow, ...]]:
+    """``(push rows, held rows)`` that may be applied when the pull and
+    the push are answered so: the one rule for every front end."""
+
+    def met(row: SyncRow) -> bool:
+        needs_pull, needs_push = depends_on(row)
+        return (pull or not needs_pull) and (push or not needs_push)
+
+    pushes = tuple(r for r in plan.push if push and met(r))
+    return pushes, tuple(r for r in plan.held if met(r))
+
+
+def plan_problem(
+    config: Any,
+    state: Any,
+    plan: SyncPlan,
+    *,
+    clock: Callable[[], float] = time.time,
+    max_age: float = PLAN_MAX_AGE,
+) -> Optional[str]:
+    """Why ``plan`` may no longer be applied (a ``PLAN_*`` code), or None.
+    Reads only. In order: the read is older than ``max_age``; a tracker
+    read for it is no longer connected, or to another connection; a
+    linked series of the read is gone or linked to another id; the
+    progress here of a series with a row changed. Series linked after the
+    read were never offered and are not a problem."""
+    if clock() - plan.fetched_at > max_age:
+        return PLAN_EXPIRED
+    for provider, connection_id in plan.connections.items():
+        block = state.trackers.get_account(provider)
+        if block is None or block.get("connection_id") != connection_id:
+            return PLAN_CONNECTION
+    library = _library(config)
+    for (title, provider), media_id in plan.links.items():
+        entry = library.get(title)
+        if entry is None or manga_bindings(entry).get(provider) != media_id:
+            return PLAN_LIBRARY
+    for row in plan.pull + plan.push + plan.held:
+        if (state.library.get_progress(row.title) or 0) != row.local:
+            return PLAN_PROGRESS
+    return None
+
+
 @dataclass(frozen=True)
 class SyncResult:
     """What :func:`apply` did: the series whose progress was raised here,
@@ -1728,8 +1861,18 @@ def apply(
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     rand: Callable[[], float] = random.random,
+    require_current: bool = False,
+    stop: Optional[Callable[[], bool]] = None,
 ) -> SyncResult:
     """Do what the user confirmed (H10).
+
+    With ``require_current`` the plan is checked first
+    (:func:`plan_problem`); a problem raises :class:`PlanOutdated` before
+    anything is stored or sent. Rows are chosen by :func:`offered`, so a
+    held row whose pull or push was declined is ignored, whoever passes
+    it. ``stop`` goes to the drain: raises and marks are stored first; a
+    stop leaves the series not yet started ``waiting``, with no attempt
+    counted.
 
     The fetched entries are stored; with ``pull``, the progress here is
     raised (``read_elsewhere_upto``, then the cached chapter list is
@@ -1746,6 +1889,10 @@ def apply(
     that consent, and the drain uses it only when its fresh fetch gives
     the same number. Push rows never carry that consent.
     """
+    if require_current:
+        problem = plan_problem(config, state, plan, clock=clock)
+        if problem is not None:
+            raise PlanOutdated(problem)
     store = state.trackers
     library = _library(config)
     now = clock()
@@ -1768,12 +1915,9 @@ def apply(
                 state.library.resolve_read_elsewhere(row.title)
             pulled.append(row)
     held_keys = {row.key for row in held}
-    chosen: List[SyncRow] = []
-    if push:
-        chosen += [r for r in plan.push if pull or not r.after_pull]
-    chosen += [
-        r for r in plan.held if r.key in held_keys and (pull or not r.after_pull)
-    ]
+    pushes, offered_held = offered(plan, pull=pull, push=push)
+    chosen: List[SyncRow] = list(pushes)
+    chosen += [r for r in offered_held if r.key in held_keys]
     confirmed: List[Tuple[str, str]] = []
     resume: Set[Tuple[str, str]] = set()
     reread: Set[Tuple[str, str]] = set()
@@ -1822,6 +1966,7 @@ def apply(
             resume=resume,
             reread=reread,
             complete=complete,
+            stop=stop,
             token_store=token_store,
             transports=transports,
             clock=clock,

@@ -102,6 +102,9 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, TrackersTabMixin,
         # Trackers whose save outlived its closed dialog: one toast later.
         self._tracker_toast_on_change = set()
         self._tracker_dialog = None
+        # Sync requests whose dialog closed while they were applied: their
+        # outcome is told in Notifications when they end.
+        self._tracker_sync_closed = set()
         self._import_wait = None
         self._email_test_signals = _EmailTestSignals(self)
         self._email_test_signals.result.connect(self._set_email_test_result)
@@ -1184,6 +1187,15 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, TrackersTabMixin,
         summary = data.get("summary") if isinstance(data, dict) else None
         if isinstance(summary, dict) and summary:
             self._tracker_summary = summary
+        if (isinstance(data, dict) and data.get("reason") == TS.KIND_SYNC
+                and data.get("request") in self._tracker_sync_closed):
+            # Its dialog was closed during the apply: the outcome is never
+            # lost, it goes to Notifications.
+            self._tracker_sync_closed.discard(data.get("request"))
+            ntype, text, toast = TS.sync_closed_notice(data)
+            self.app.app_state.add_notification(ntype, text)
+            self.app.events.publish("notification_added", {})
+            Toast(self, toast, kind="info")
         self._refresh_trackers()
         if self._tracker_tab_shown():
             self._request_tracker_status()
@@ -1208,6 +1220,34 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, TrackersTabMixin,
             on_closed=self._on_tracker_dialog_closed)
         self._tracker_dialog = dialog
         dialog.open()
+
+    def _open_tracker_sync(self):
+        service = getattr(self.app, "trackers", None)
+        if service is None or self._tracker_dialog is not None:
+            return
+        state = self.app.app_state
+        providers = [p for p in TT.PROVIDERS if state.trackers.get_account(p)]
+        if not providers:
+            return
+        from ..components.tracker_dialogs import TrackerSyncDialog
+        dialog = TrackerSyncDialog(
+            self, service=service, providers=providers,
+            register=self.register_tracker_request,
+            unregister=self.unregister_tracker_request,
+            get_block=state.trackers.get_account,
+            on_closed=self._on_sync_dialog_closed)
+        self._tracker_dialog = dialog
+        self._refresh_trackers()
+        dialog.open()
+
+    def _on_sync_dialog_closed(self, pending_rid):
+        self._tracker_dialog = None
+        if pending_rid is not None:
+            self._tracker_sync_closed.add(pending_rid)
+        # The counts may have changed: ask for them again.
+        self._tracker_facts = None
+        self._refresh_trackers()
+        self._request_tracker_status()
 
     def _open_tracker_disconnect(self, provider):
         service = getattr(self.app, "trackers", None)

@@ -1900,3 +1900,312 @@ def test_a_landed_write_after_a_switch_keeps_the_new_connection_back_off(make_li
     assert pair.outcome == sync.DROPPED_MARK
     block = lib.state.trackers.get_account(ANILIST)
     assert (block["backoff_until"], block["backoff_kind"]) == (int(NOW) + 300, "rate")
+
+
+# ── Sync now in the app: note codes, plan check, what is offered, stop ─
+
+def _note_codes(plan):
+    return [(n.provider, n.title, n.code) for n in plan.notes]
+
+
+def _notes_not_connected(make_lib):
+    lib = make_lib(series("A", {MAL: 40001}), connect=(ANILIST,))
+    lib.upto("A", 3)
+    return lib.preview(), [(MAL, None, sync.NOTE_NOT_CONNECTED)]
+
+
+def _notes_sign_in_stored(make_lib):
+    lib = make_lib(one(ANILIST))
+    lib.upto("A", 3)
+    lib.state.trackers.update_account(ANILIST, auth_state="reauth_required")
+    return lib.preview(), [(ANILIST, None, sync.NOTE_SIGN_IN)]
+
+
+def _notes_sign_in_answered(make_lib):
+    lib = make_lib(one(ANILIST))
+    lib.upto("A", 3)
+    lib.fake.script(ANILIST, "viewer", reply(
+        {"errors": [{"message": "Invalid token", "status": 400}], "data": None}, 400))
+    return lib.preview(), [(ANILIST, None, sync.NOTE_SIGN_IN)]
+
+
+def _notes_backoff_stored(make_lib):
+    lib = make_lib(one(ANILIST))
+    lib.upto("A", 3)
+    lib.state.trackers.update_account(ANILIST, backoff_until=int(NOW) + 300,
+                                      backoff_kind="rate")
+    return lib.preview(), [(ANILIST, None, sync.NOTE_BACKOFF)]
+
+
+def _notes_backoff_answered(make_lib):
+    lib = make_lib(one(ANILIST))
+    lib.upto("A", 3)
+    lib.fake.script(ANILIST, "viewer", reply({}, 429, {"Retry-After": "30"}))
+    return lib.preview(), [(ANILIST, None, sync.NOTE_BACKOFF)]
+
+
+def _notes_unreachable(make_lib):
+    lib = make_lib(one(MAL))
+    lib.upto("A", 3)
+    lib.fake.script(MAL, "user", requests.ConnectionError("offline"))
+    return lib.preview(), [(MAL, None, sync.NOTE_READ_FAILED)]
+
+
+def _notes_other_account(make_lib):
+    lib = make_lib(one(ANILIST))
+    lib.upto("A", 3)
+    lib.fake.users[ANILIST] = 1
+    return lib.preview(), [(ANILIST, None, sync.NOTE_READ_FAILED)]
+
+
+def _notes_unconfirmed(make_lib, monkeypatch):
+    lib = make_lib(series("Fresh", {ANILIST: 30004}))
+    lib.upto("Fresh", 3)
+    monkeypatch.setattr(sync, "fetch_lists", lambda *a, **k: Fetched(
+        {ANILIST: MangaList((), possibly_truncated=True)}, {ANILIST: CIDS[ANILIST]}))
+    return lib.preview(), [(ANILIST, "Fresh", sync.NOTE_UNCONFIRMED)]
+
+
+def _notes_needs_attention(make_lib):
+    lib = make_lib(one(MAL))
+    lib.upto("A", 3)
+    lib.mark("A", MAL, state="needs_attention", last_error="unreachable")
+    lib.fake.add(MAL, MID[MAL], "reading", 1)
+    return lib.preview(), [(MAL, "A", sync.NOTE_NEEDS_ATTENTION)]
+
+
+def _notes_not_returned(make_lib):
+    lib = make_lib(one(ANILIST))
+    lib.upto("A", 3)
+    lib.fake.unknown.add(MID[ANILIST])
+    return lib.preview(), [(ANILIST, "A", sync.NOTE_NOT_RETURNED)]
+
+
+def _notes_out_of_range(make_lib):
+    lib = make_lib(one(ANILIST))
+    lib.upto("A", 3)
+    lib.fake.add(ANILIST, MID[ANILIST], "CURRENT", 150_000)
+    return lib.preview(), [(ANILIST, "A", sync.NOTE_OUT_OF_RANGE)]
+
+
+def _notes_reread_at_total(make_lib):
+    lib = make_lib(one(MAL))
+    lib.upto("A", 17)
+    lib.fake.add(MAL, MID[MAL], "completed", 2, total=17, rereading=True)
+    return lib.preview(), [(MAL, "A", sync.NOTE_REREAD_AT_TOTAL)]
+
+
+NOTE_SITES = {
+    "not-connected": _notes_not_connected,
+    "sign-in-stored": _notes_sign_in_stored,
+    "sign-in-answered": _notes_sign_in_answered,
+    "backoff-stored": _notes_backoff_stored,
+    "backoff-answered": _notes_backoff_answered,
+    "unreachable": _notes_unreachable,
+    "other-account": _notes_other_account,
+    "unconfirmed": _notes_unconfirmed,
+    "needs-attention": _notes_needs_attention,
+    "not-returned": _notes_not_returned,
+    "out-of-range": _notes_out_of_range,
+    "reread-at-total": _notes_reread_at_total,
+}
+
+
+@pytest.mark.parametrize("site", sorted(NOTE_SITES))
+def test_every_note_site_carries_its_code(make_lib, monkeypatch, site):
+    builder = NOTE_SITES[site]
+    args = (make_lib, monkeypatch) if site == "unconfirmed" else (make_lib,)
+    plan, expected = builder(*args)
+    assert _note_codes(plan) == expected
+    assert all(n.text for n in plan.notes)
+
+
+def test_the_read_error_codes_and_the_cli_preview_json_keep_their_shape(every):
+    state = every.state
+    cases = [
+        (sync.AuthRequired("x", provider=ANILIST), sync.NOTE_SIGN_IN),
+        (ValueError("no client"), sync.NOTE_SETTINGS),
+        (sync.TrackerError("boom", provider=ANILIST), sync.NOTE_READ_FAILED),
+    ]
+    for error, code in cases:
+        text, found = sync._read_error(state, ANILIST, error, NOW)
+        assert found == code and text
+    # A back-off answered for an older connection changes nothing: read_failed.
+    text, found = sync._read_error(state, ANILIST, sync.RateLimited("x", provider=ANILIST,
+                                                                    retry_after=5),
+                                   NOW, "f" * 32)
+    assert found == sync.NOTE_READ_FAILED and sync.CONNECTION_CHANGED_NOTE in text
+
+    from memanga import cli_trackers
+    plan = every.preview()
+    payload = cli_trackers._sync_payload(plan)
+    assert payload["notes"] == [{"provider": n.provider, "title": n.title,
+                                 "text": n.text} for n in plan.notes]
+    row_keys = {"title", "provider", "kind", "local", "remote", "send", "status_from",
+                "status_to", "tag", "at_total", "also_changes"}
+    assert all(set(r) == row_keys
+               for r in payload["pull"] + payload["push"] + payload["held"])
+    assert "code" not in json.dumps(payload["notes"])
+
+
+PLAN_CHANGES = {
+    "connection-gone": (lambda lib: lib.state.trackers.disconnect(MAL),
+                        sync.PLAN_CONNECTION),
+    "connection-other": (lambda lib: lib.state.trackers.connect_account(
+        MAL, 999, "sentinel-other", connection_id="c" * 32, auth_state="ok"),
+        sync.PLAN_CONNECTION),
+    "removed": (lambda lib: lib.config.set("manga", []), sync.PLAN_LIBRARY),
+    "renamed": (lambda lib: lib.config.set("manga", [
+        series("Renamed", {ANILIST: 30001, MAL: 40001})]), sync.PLAN_LIBRARY),
+    "relinked": (lambda lib: lib.config.set("manga", [
+        series("Pulled", {ANILIST: 30099, MAL: 40001})]), sync.PLAN_LIBRARY),
+    "link-removed": (lambda lib: lib.config.set("manga", [
+        series("Pulled", {ANILIST: 30001})]), sync.PLAN_LIBRARY),
+    "progress": (lambda lib: lib.upto("Pulled", 13), sync.PLAN_PROGRESS),
+}
+
+
+def test_a_fresh_plan_holds_its_links_and_is_current(pulled):
+    plan = pulled.preview()
+    assert plan.links == {("Pulled", ANILIST): 30001, ("Pulled", MAL): 40001}
+    assert sync.plan_problem(pulled.config, pulled.state, plan,
+                             clock=pulled.clock) is None
+    pulled.clock.now += 900
+    assert sync.plan_problem(pulled.config, pulled.state, plan,
+                             clock=pulled.clock) is None
+    pulled.clock.now += 1
+    assert sync.plan_problem(pulled.config, pulled.state, plan,
+                             clock=pulled.clock) == sync.PLAN_EXPIRED
+
+
+@pytest.mark.parametrize("change", sorted(PLAN_CHANGES) + ["expired"])
+def test_an_outdated_plan_is_refused_before_anything_is_stored(pulled, change):
+    plan = pulled.preview()
+    if change == "expired":
+        pulled.clock.now += 901
+        expected = sync.PLAN_EXPIRED
+    else:
+        mutate, expected = PLAN_CHANGES[change]
+        mutate(pulled)
+        pulled.config.save()
+        pulled.state.save()
+    assert sync.plan_problem(pulled.config, pulled.state, plan,
+                             clock=pulled.clock) == expected
+    before, calls = pulled.files(), len(pulled.fake.calls)
+    with pytest.raises(sync.PlanOutdated) as raised:
+        pulled.apply(plan, pull=True, push=True, require_current=True)
+    assert raised.value.code == expected
+    assert pulled.files() == before and len(pulled.fake.calls) == calls
+    assert pulled.state.library.get_read_elsewhere_upto("Pulled") in (12, 13)
+    assert pulled.state.trackers.get_pending("Pulled", MAL, 40001) is None
+
+
+def test_the_plan_check_takes_the_first_problem_in_order(pulled):
+    plan = pulled.preview()
+    pulled.upto("Pulled", 13)                     # progress
+    pulled.config.set("manga", [])                # library
+    assert sync.plan_problem(pulled.config, pulled.state, plan,
+                             clock=pulled.clock) == sync.PLAN_LIBRARY
+    pulled.state.trackers.disconnect(MAL)         # connection
+    assert sync.plan_problem(pulled.config, pulled.state, plan,
+                             clock=pulled.clock) == sync.PLAN_CONNECTION
+    pulled.clock.now += 901                       # expired
+    assert sync.plan_problem(pulled.config, pulled.state, plan,
+                             clock=pulled.clock) == sync.PLAN_EXPIRED
+
+
+def test_without_the_check_an_old_plan_is_applied_as_before(pulled):
+    plan = pulled.preview()
+    pulled.clock.now += 3600
+    pulled.apply(plan, pull=True, push=True)
+    assert [body(w) for w in pulled.fake.writes()] == [update_body(MAL, 40001, 50)]
+
+
+@pytest.fixture
+def resumed(make_lib):
+    """A raise from AniList, and a MyAnimeList entry that is dropped there
+    and behind: its push and its resume row both need the raise."""
+    lib = make_lib(series("Both", {ANILIST: 30001, MAL: 40001}))
+    lib.upto("Both", 12)
+    lib.fake.add(ANILIST, 30001, "CURRENT", 50)
+    lib.fake.add(MAL, 40001, "dropped", 40)
+    return lib
+
+
+def test_what_each_row_depends_on_and_what_is_offered(every):
+    plan = every.preview()
+    deps = {r.key: sync.depends_on(r) for r in plan.push + plan.held}
+    assert deps[("push", "Pulled", MAL)] == (True, False)
+    assert deps[("resume", "Dropped", ANILIST)] == (False, True)
+    assert {v for k, v in deps.items()
+            if k not in (("push", "Pulled", MAL), ("resume", "Dropped", ANILIST))} \
+        == {(False, False)}
+    pushes, held = sync.offered(plan, pull=False, push=False)
+    assert pushes == () and {r.kind for r in held} == {"add_again", "reread"}
+    pushes, held = sync.offered(plan, pull=False, push=True)
+    assert ("push", "Pulled", MAL) not in {r.key for r in pushes}
+    assert {r.kind for r in held} == {"add_again", "resume", "reread"}
+    pushes, held = sync.offered(plan, pull=True, push=True)
+    assert pushes == plan.push and held == plan.held
+
+
+def test_a_held_row_whose_need_is_declined_is_ignored_by_the_engine(resumed):
+    plan = resumed.preview()
+    [resume] = [r for r in plan.held if r.kind == "resume"]
+    assert sync.depends_on(resume) == (True, True)
+    resumed.apply(plan, pull=False, push=True, held=[resume])   # no raise
+    resumed.apply(plan, pull=True, push=False, held=[resume])   # no send
+    assert resumed.fake.writes(MAL) == []
+    assert resumed.fake.entries[(MAL, 40001)]["status"] == "dropped"
+    assert resumed.pending("Both", MAL) is None
+
+
+def test_an_apply_stopped_from_the_start_stores_the_raise_and_the_marks(pulled):
+    plan = pulled.preview()
+    calls = len(pulled.fake.calls)
+    result = pulled.apply(plan, pull=True, push=True, stop=lambda: True)
+    assert len(pulled.fake.calls) == calls
+    assert {p.outcome for p in result.drained.pairs} == {sync.WAITING}
+    on_disk = State(config_dir=pulled.root)
+    assert on_disk.library.get_read_elsewhere_upto("Pulled") == 50
+    mark = on_disk.trackers.get_pending("Pulled", MAL, 40001)
+    assert (mark["state"], mark["attempts"]) == ("pending", 0)
+
+
+def test_an_apply_stopped_after_the_first_series_leaves_the_rest(make_lib):
+    lib = make_lib(series("A", {ANILIST: 30001}), series("B", {ANILIST: 30002}))
+    for title, media_id in (("A", 30001), ("B", 30002)):
+        lib.upto(title, 9)
+        lib.fake.add(ANILIST, media_id, "CURRENT", 1)
+    plan = lib.preview()
+    stopped = []
+    lib.fake.hook = lambda provider, kind: stopped.append(1) if kind == "save" else None
+    result = lib.apply(plan, pull=False, push=True, stop=lambda: bool(stopped))
+    assert outcomes(result.drained) == [("A", ANILIST, sync.SENT),
+                                        ("B", ANILIST, sync.WAITING)]
+    assert lib.pending("A", ANILIST) is None
+    mark = lib.pending("B", ANILIST)
+    assert (mark["state"], mark["attempts"]) == ("pending", 0)
+
+
+def test_a_read_stopped_from_the_start_asks_nothing_and_stores_nothing(pulled):
+    before = pulled.files()
+    plan = pulled.preview(stop=lambda: True)
+    assert pulled.fake.calls == [] and pulled.files() == before
+    assert plan.read == () and plan.failed == (ANILIST, MAL)
+    assert _note_codes(plan) == [(ANILIST, None, sync.NOTE_STOPPED),
+                                 (MAL, None, sync.NOTE_STOPPED)]
+
+
+def test_a_read_stopped_after_the_first_tracker_leaves_the_second_unread(pulled):
+    plan = pulled.preview(stop=lambda: bool(pulled.fake.of(ANILIST)))
+    assert plan.read == (ANILIST,) and plan.failed == (MAL,)
+    assert pulled.fake.of(MAL) == []
+    assert _note_codes(plan) == [(MAL, None, sync.NOTE_STOPPED)]
+
+
+def test_a_read_stopped_before_the_chapter_count_read_leaves_anilist_out(every):
+    fake = every.fake
+    plan = every.preview(stop=lambda: any(c.kind == "list" for c in fake.of(ANILIST)))
+    assert [c.kind for c in fake.of(ANILIST)] == ["viewer", "list"]
+    assert ANILIST in plan.failed and fake.of(MAL) == []

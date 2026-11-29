@@ -21,6 +21,11 @@ Jobs:
 - ``drain_all(reason)``: every due mark within the check budget, after the
   start, when the network is back, after a library check, after a new
   connection, and on a timer.
+- ``sync_preview`` / ``sync_apply``: Sync now on Settings → Trackers. The
+  read stores nothing but connection upkeep; the apply does what the user
+  ticked, after the engine checked that the read is still current. From
+  the read until the request ends no automatic job starts, so Apply finds
+  what the read saw.
 - Account jobs for Settings → Trackers: ``status`` (the keyring facts),
   ``verify`` (the identity request and, for the same or a first account,
   the save), ``commit`` (the save after an account switch was confirmed)
@@ -99,23 +104,29 @@ STATUS = "status"
 VERIFY = "verify"
 COMMIT = "commit"
 DISCONNECT = "disconnect"
+SYNC_PREVIEW = "sync_preview"
+SYNC_APPLY = "sync_apply"
 _ACCOUNT_JOBS = (VERIFY, COMMIT, DISCONNECT)
-REASONS = ("finish", "startup", "online", "check", "timer", "connect")
+# Jobs that go to the front of the queue and end a running drain.
+_FRONT_JOBS = _ACCOUNT_JOBS + (SYNC_PREVIEW, SYNC_APPLY)
+# Automatic jobs, held back while a sync request is open.
+_AUTOMATIC_JOBS = (FINISH, DRAIN_ALL)
+REASONS = ("finish", "startup", "online", "check", "timer", "connect", "sync")
 SKIP_AUTO_SYNC_OFF = "auto_sync_off"
 SKIP_OFFLINE = "offline"
 SKIP_NOT_CONNECTED = "not_connected"
 SKIP_STOPPED = "stopped"
 
-# How the user sends a held update or signs in again. One place, so the
-# Sync now page can replace the command later. Signing in again is done
-# in the app: the CLI cannot run while the app holds the folder lock.
-SYNC_ACTION = 'run memanga tracker sync "{title}"'
+# How the user sends a held update or signs in again: in the app, since
+# the CLI cannot run while the app holds the folder lock.
+SYNC_ACTION = "open Settings → Trackers and press Sync now"
 CONNECT_ACTION = "open Settings → Trackers and reconnect {label}"
 
 # Request kinds, the steps a request reports, and failure codes.
 KIND_STATUS = "status"
 KIND_CONNECT = "connect"
 KIND_DISCONNECT = "disconnect"
+KIND_SYNC = "sync"
 STEP_STATUS = "status"
 STEP_STARTED = "started"
 STEP_CHECKING = "checking"
@@ -124,6 +135,9 @@ STEP_SAVING = "saving"
 STEP_CONNECTED = "connected"
 STEP_DISCONNECTED = "disconnected"
 STEP_FAILED = "failed"
+STEP_PREVIEW = "preview"
+STEP_DONE = "done"
+STEP_OUTDATED = "outdated"
 CANCELLED = "cancelled"
 TIMED_OUT = "timed_out"
 NOT_ACCEPTED = "not_accepted"
@@ -222,10 +236,13 @@ class _Request:
         self.tokens: Any = None  # MyAnimeList tokens, until verify
         self.expires_at: Optional[float] = None
         self.slot: Any = None  # (verified, plan) while a switch is asked
+        self.sync_stop = threading.Event()  # Stop, or the dialog closed
+        self.apply_args: Any = None  # (pull, push, held rows) once asked
 
     def forget(self) -> None:
         self.text = self.pasted = None
         self.tokens = self.slot = None
+        self.apply_args = None
 
     def __repr__(self) -> str:
         return f"_Request({self.rid}, {self.kind!r})"
@@ -367,8 +384,8 @@ class TrackerService:
         with self._lock:
             return (
                 self._active is not None
-                or self._running in _ACCOUNT_JOBS
-                or any(job[0] in _ACCOUNT_JOBS for job in self._jobs)
+                or self._running in _FRONT_JOBS
+                or any(job[0] in _FRONT_JOBS for job in self._jobs)
             )
 
     # ── Qt thread: account requests (no I/O; results via take()) ───────
@@ -485,6 +502,64 @@ class TrackerService:
             self._enqueue(DISCONNECT, None, KIND_DISCONNECT, rid=req.rid, front=True)
         return req.rid
 
+    def sync_preview(self) -> int:
+        """Read every connected tracker for Sync now (``preview`` result).
+        One tracker action at a time: ``busy`` while a sign-in, an account
+        job or another sync is open, or while an import waits."""
+        with self._lock:
+            req = self._new_locked(KIND_SYNC, None)
+            busy = self._account_busy_locked() or self._paused
+            if not busy and not self._closed:
+                self._active = req
+        if busy:
+            self._end(req, STEP_FAILED, BUSY)
+        else:
+            self._enqueue(SYNC_PREVIEW, None, KIND_SYNC, rid=req.rid, front=True)
+        return req.rid
+
+    def sync_apply(
+        self, rid: int, pull: bool, push: bool, held: Iterable[Any] = ()
+    ) -> bool:
+        """Apply the read of ``rid``: raise when ``pull``, send when
+        ``push``, and the held rows named by their keys (``[kind, title,
+        provider]``), exactly those. False, and nothing runs, for an
+        unknown key, a request without a read, or a second call."""
+        with self._lock:
+            req = self._requests.get(rid)
+            if (
+                req is None
+                or req.kind != KIND_SYNC
+                or req.cancelled
+                or req.finished
+                or req.slot is None
+                or req.apply_args is not None
+            ):
+                return False
+            by_key = {tuple(row.key): row for row in req.slot.held}
+            try:
+                keys = [tuple(key) for key in held]
+            except TypeError:
+                return False
+            if any(key not in by_key for key in keys):
+                return False
+            req.apply_args = (bool(pull), bool(push), [by_key[key] for key in keys])
+        return self._enqueue(SYNC_APPLY, None, KIND_SYNC, rid=rid, front=True)
+
+    def sync_stop(self, rid: int) -> bool:
+        """Stop the apply of ``rid`` between two series; what was done
+        stays and the result says so."""
+        with self._lock:
+            req = self._requests.get(rid)
+            if (
+                req is None
+                or req.kind != KIND_SYNC
+                or req.finished
+                or req.apply_args is None
+            ):
+                return False
+            req.sync_stop.set()
+            return True
+
     def cancel(self, rid: int) -> bool:
         """End request ``rid``: its sign-in stops, its queued jobs are
         dropped and nothing more is delivered for it. True when no save
@@ -499,6 +574,7 @@ class TrackerService:
             req.cancelled = True
             req.stop_listen.set()
             req.wake.set()
+            req.sync_stop.set()  # an apply under way ends between series
             req.forget()
             self._jobs = deque(job for job in self._jobs if job[3] != rid)
             self._mail.pop(rid, None)
@@ -506,8 +582,9 @@ class TrackerService:
                 self._status_rid = None
             if self._active is req:
                 self._active = None
-            if not self._paused and not any(job[0] in _ACCOUNT_JOBS for job in self._jobs):
+            if not self._paused and not any(job[0] in _FRONT_JOBS for job in self._jobs):
                 self._interrupt.clear()
+            self._wake.notify_all()  # held-back automatic jobs may start
             return not started
 
     def take(self, rid: int) -> List[Result]:
@@ -528,7 +605,7 @@ class TrackerService:
     def resume(self) -> None:
         with self._lock:
             self._paused = False
-            if not any(job[0] in _ACCOUNT_JOBS for job in self._jobs):
+            if not any(job[0] in _FRONT_JOBS for job in self._jobs):
                 self._interrupt.clear()
             self._wake.notify_all()
 
@@ -591,6 +668,7 @@ class TrackerService:
             req.wake.set()
             if self._active is req:
                 self._active = None
+            self._wake.notify_all()
 
     def _fail(
         self,
@@ -652,15 +730,31 @@ class TrackerService:
             self._wake.notify()
             return True
 
+    def _next_locked(self) -> Optional[int]:
+        """The index of the next job that may start, or None. While a sync
+        request is open, automatic jobs wait (the read must stay what
+        Apply finds); status and front jobs do not."""
+        if self._paused:
+            return None
+        syncing = self._active is not None and self._active.kind == KIND_SYNC
+        for n, job in enumerate(self._jobs):
+            if syncing and job[0] in _AUTOMATIC_JOBS:
+                continue
+            return n
+        return None
+
     def _serve(self) -> None:
         while True:
             with self._lock:
-                while (not self._jobs or self._paused) and not self._closed:
+                while not self._closed and self._next_locked() is None:
                     self._wake.wait()
                 if self._closed:
                     return
-                job = self._jobs.popleft()
-                if job[0] in _ACCOUNT_JOBS:
+                n = self._next_locked()
+                assert n is not None
+                job = self._jobs[n]
+                del self._jobs[n]
+                if job[0] in _FRONT_JOBS:
                     self._interrupt.clear()
                 if job[0] == STATUS and self._status_rid == job[3]:
                     self._status_rid = None
@@ -697,7 +791,7 @@ class TrackerService:
     def _run(
         self, kind: str, title: Optional[str], reason: str, rid: Optional[int] = None
     ) -> None:
-        if kind in (STATUS, VERIFY, COMMIT, DISCONNECT):
+        if kind in (STATUS, VERIFY, COMMIT, DISCONNECT, SYNC_PREVIEW, SYNC_APPLY):
             with self._lock:
                 req = self._requests.get(rid) if rid is not None else None
                 if req is None or req.cancelled or self._closed:
@@ -707,6 +801,8 @@ class TrackerService:
                 VERIFY: self._verify_job,
                 COMMIT: self._commit_job,
                 DISCONNECT: self._disconnect_job,
+                SYNC_PREVIEW: self._sync_preview_job,
+                SYNC_APPLY: self._sync_apply_job,
             }[kind](req)
             return
         config, state = self._get_config(), self._get_state()
@@ -934,6 +1030,121 @@ class TrackerService:
                 EVENT_ACCOUNTS_CHANGED, {"provider": provider, "change": "disconnected"}
             )
 
+    # ── Sync now ───────────────────────────────────────────────────────
+
+    def _engine_kwargs(self) -> Dict[str, Any]:
+        return {
+            "token_store": self._token_store,
+            "transports": self._transports,
+            "clock": self._clock,
+            "monotonic": self._monotonic,
+            "sleep": self._sleep,
+        }
+
+    def _sync_preview_job(self, req: _Request) -> None:
+        """The read. It stores nothing but connection upkeep; the plan
+        stays in the request, never in a result."""
+        config, state = self._get_config(), self._get_state()
+        try:
+            from ..trackers import sync
+
+            connected = [p for p in _LABELS if state.trackers.get_account(p)]
+            plan = sync.preview(
+                config,
+                state,
+                providers=connected,
+                stop=lambda: self._stop.is_set() or req.cancelled,
+                **self._engine_kwargs(),
+            )
+            data = sync_preview_payload(plan)
+        except Exception as e:
+            name = type(e).__name__
+            logger.warning("Tracker sync read did not finish (%s)", name)
+            self._end(req, STEP_FAILED, INTERNAL, {"error": name, "phase": "read"})
+            return
+        with self._lock:
+            if req.cancelled or self._closed:
+                return
+            req.slot = plan
+        if plan.empty or not plan.read:
+            # Nothing to apply: the request ends here, and nothing is stored.
+            self._end(req, STEP_PREVIEW, None, data)
+        else:
+            self._post(req, STEP_PREVIEW, data=data)
+
+    def _sync_apply_job(self, req: _Request) -> None:
+        """Apply what was ticked, if the read is still current. Its stop is
+        the shutdown flag or this request's own (Stop, or the dialog
+        closed), never the interrupt of a front job."""
+        with self._lock:
+            if req.cancelled or self._closed or req.apply_args is None:
+                return
+            plan = req.slot
+            pull, push, rows = req.apply_args
+        config, state = self._get_config(), self._get_state()
+        from ..trackers import sync
+
+        try:
+            problem = sync.plan_problem(config, state, plan, clock=self._clock)
+        except Exception as e:
+            self._end(
+                req, STEP_FAILED, INTERNAL, {"error": type(e).__name__, "phase": "read"}
+            )
+            return
+        if problem is not None:
+            self._end(req, STEP_OUTDATED, problem)
+            return
+        with self._lock:
+            if req.cancelled or self._closed:
+                return
+            req.saving = True  # from here a cancel stops, it does not undo
+        self._events.publish(EVENT_STARTED, {"reason": KIND_SYNC, "title": None})
+        payload: Dict[str, Any] = {
+            "reason": KIND_SYNC,
+            "title": None,
+            "skipped": None,
+            "error": None,
+            "pairs": [],
+            "summary": {},
+            "next_due": None,
+            "request": req.rid,
+            "raised": 0,
+            "stopped": False,
+        }
+        result = None
+        try:
+            result = sync.apply(
+                config,
+                state,
+                plan,
+                pull=pull,
+                push=push,
+                held=rows,
+                require_current=True,
+                stop=lambda: self._stop.is_set() or req.sync_stop.is_set(),
+                **self._engine_kwargs(),
+            )
+        except sync.PlanOutdated as e:
+            payload["skipped"] = "outdated"
+            self._end(req, STEP_OUTDATED, e.code)
+        except Exception as e:
+            name = type(e).__name__
+            logger.warning("Tracker sync did not finish (%s)", name)
+            payload["error"] = name
+            self._end(req, STEP_FAILED, INTERNAL, {"error": name, "phase": "apply"})
+        try:
+            payload["summary"] = summary(config, state)
+            payload["next_due"] = next_due(config, state)
+        except Exception as e:
+            logger.warning("Tracker counts not read (%s)", type(e).__name__)
+        if result is not None:
+            done = sync_done_payload(result, payload["summary"])
+            payload["pairs"] = [pair_payload(p) for p in result.drained.pairs]
+            payload["raised"] = len(result.pulled)
+            payload["stopped"] = done["stopped"]
+            self._end(req, STEP_DONE, None, done)
+        self._events.publish(EVENT_FINISHED, payload)
+
     # ── Sign-in thread (MyAnimeList) ───────────────────────────────────
 
     def _mal_signin(self, req: _Request, listen: bool) -> None:
@@ -1072,6 +1283,117 @@ def _failure(
 
 def pair_payload(pair: Any) -> Dict[str, Any]:
     return {key: getattr(pair, key) for key in _PAIR_KEYS}
+
+
+def sync_row_payload(row: Any) -> Dict[str, Any]:
+    """One preview row for the dialog: plain values, and what it needs
+    from the engine's own rules (no rule is re-derived in the app)."""
+    from ..trackers import sync
+
+    needs_pull, needs_push = sync.depends_on(row)
+    return {
+        "key": list(row.key),
+        "kind": row.kind,
+        "title": row.title,
+        "provider": row.provider,
+        "local": row.local,
+        "remote": row.remote,
+        "send": row.send,
+        "status_from": row.status_from,
+        "status_to": row.status_to,
+        "tag": row.tag,
+        "at_total": row.at_total,
+        "needs_pull": needs_pull,
+        "needs_push": needs_push,
+        "last_chapter": sync.needs_last_chapter_consent(row),
+        "seconds": sync.estimate_seconds([row]),
+    }
+
+
+def sync_preview_payload(plan: Any) -> Dict[str, Any]:
+    """The read for the dialog. Notes travel as codes, never as the
+    engine's text (which names commands)."""
+    return {
+        "read": list(plan.read),
+        "failed": list(plan.failed),
+        "fetched_at": plan.fetched_at,
+        "pull": [sync_row_payload(r) for r in plan.pull],
+        "push": [sync_row_payload(r) for r in plan.push],
+        "held": [sync_row_payload(r) for r in plan.held],
+        "notes": [
+            {"code": n.code, "provider": n.provider, "title": n.title}
+            for n in plan.notes
+        ],
+    }
+
+
+def sync_done_payload(result: Any, counts: Dict[str, Any]) -> Dict[str, Any]:
+    """What an apply did: library titles and chapter numbers only."""
+    from ..trackers import sync
+
+    stopped = any(note.text == sync.STOPPED_NOTE for note in result.drained.notes)
+    return {
+        "raised": [{"title": r.title, "send": r.send} for r in result.pulled],
+        "stopped": stopped,
+        "summary": counts,
+        "pairs": [
+            {
+                "title": p.title,
+                "provider": p.provider,
+                "outcome": p.outcome,
+                "progress": p.progress,
+                "at_total": p.at_total,
+                "completed_there": p.completed_there,
+                "confirmed_last": p.confirmed_last,
+                "reading": p.status is not None,
+                "changed": p.reason == sync.LAST_CHAPTER_CHANGED,
+            }
+            for p in result.drained.pairs
+        ],
+    }
+
+
+def sync_counts(pairs: Iterable[Dict[str, Any]]) -> Dict[str, int]:
+    """sent / not sent / still queued of an apply's pairs. Already up to
+    date and nothing to send count in none."""
+    found = {"sent": 0, "not_sent": 0, "queued": 0}
+    for pair in pairs:
+        outcome = pair.get("outcome")
+        if outcome in _SENT:
+            found["sent"] += 1
+        elif outcome in _QUEUED:
+            found["queued"] += 1
+        elif outcome not in ("up_to_date", "dropped"):
+            found["not_sent"] += 1
+    return found
+
+
+def sync_closed_notice(payload: Dict[str, Any]) -> Tuple[str, str, str]:
+    """``(type, notification, toast)`` for a sync whose dialog closed while
+    it was applied: the outcome goes to Notifications instead."""
+    from . import tracker_texts as texts
+
+    if payload.get("error"):
+        # The counts are unknown: raises and sends may have happened
+        # before the failure. Class name only.
+        return (
+            "error",
+            texts.sync_closed_failed_text(payload.get("error")),
+            texts.SYNC_CLOSED_FAILED_TOAST,
+        )
+    if payload.get("skipped") == "outdated":
+        text = texts.SYNC_CLOSED_OUTDATED
+        return "system", text, texts.sync_closed_toast(stopped=False)
+    counts = sync_counts(payload.get("pairs") or [])
+    stopped = bool(payload.get("stopped"))
+    text = texts.sync_closed_text(
+        stopped=stopped,
+        raised=int(payload.get("raised") or 0),
+        sent=counts["sent"],
+        not_sent=counts["not_sent"],
+        queued=counts["queued"],
+    )
+    return ("warn" if stopped else "system"), text, texts.sync_closed_toast(stopped)
 
 
 def summary(config: Any, state: Any) -> Dict[str, Dict[str, Any]]:
@@ -1223,7 +1545,10 @@ def notices(
     notes: List[Tuple[str, str]] = []
     series: List[Tuple[str, str, bool]] = []
     sent = queued = not_sent = 0
-    for pair in payload.get("pairs") or []:
+    # A Sync now apply reports in its dialog (or, closed, in one notice of
+    # its own): no per-series notification for it.
+    pairs = [] if payload.get("reason") == KIND_SYNC else payload.get("pairs") or []
+    for pair in pairs:
         outcome = pair.get("outcome")
         if outcome in _SENT:
             sent += 1

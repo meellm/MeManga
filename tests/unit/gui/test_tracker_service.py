@@ -490,7 +490,7 @@ def job(*pairs, reason="finish", summary=None, error=None):
 @pytest.mark.parametrize("item, kind, words", [
     (pair("held_last_chapter", at_total=True), "warn", ("Completed", "volumes read")),
     (pair("sent", provider="mal", at_total=True), "system", ("last chapter", "yourself")),
-    (pair("rereading"), "warn", ("re-read", "memanga tracker sync")),
+    (pair("rereading"), "warn", ("re-read", "Settings → Trackers and press Sync now")),
     (pair("rereading", at_total=True), "warn", ("last chapter", "Finish the re-read")),
     (pair("not_on_list"), "warn", ("no longer on your list",)),
     (pair("failed"), "warn", ("refused",)),

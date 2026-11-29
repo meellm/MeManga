@@ -388,3 +388,364 @@ MAL_START_AGAIN = (
 
 def how_to_lines(steps: Any) -> str:
     return "\n".join(f"{n}. {step}" for n, step in enumerate(steps, 1))
+
+
+# ── Sync now (Settings → Trackers) ──────────────────────────────────────
+
+SYNC_NOW_LABEL = "Sync now…"
+SYNC_NOW_NAME = "Sync now"
+SYNC_NEEDS_CONNECTION = "Connect a tracker first."
+SYNC_TITLE = "Sync now"
+SYNC_BUSY = "Another tracker action is in progress."
+APPLYING_TEXT = "Syncing with the trackers…"
+STOPPING_TEXT = "Stopping after the current update…"
+EMPTY_READ = "Nothing to send or raise."
+NOTHING_READ = "No tracker could be read."
+NOTHING_SELECTED = "Nothing is selected."
+HELD_HEADING = "Held: each needs its own tick"
+NEEDS_RAISE = "Needs the raise above."
+NEEDS_SEND = "Needs the send above."
+NOTES_HEADING = "Notes"
+STOPPED_TEXT = (
+    "Stopped. What was sent or raised before stays. The rest stays queued: "
+    "ordinary updates and series to add again go out automatically later, "
+    "when automatic sending is on. A held last chapter, a re-read update and "
+    "a Reading status are sent only when you tick them again in a new sync."
+)
+SYNC_CLOSED_OUTDATED = (
+    "Tracker sync did not run: the read was out of date. Nothing was changed."
+)
+_OUTDATED = {
+    "expired": "This read is more than 15 minutes old.",
+    "connection": "A tracker connection changed since the read.",
+    "library": "The library changed since the read.",
+    "progress": "Your progress here changed since the read.",
+}
+_TAGS = {
+    "queued": "queued",
+    "ahead": "ahead",
+    "after_pull": "after the raise",
+    "new": "new on your list",
+}
+_STATUS_WORDS = {
+    "CURRENT": "Reading",
+    "reading": "Reading",
+    "PAUSED": "Paused",
+    "on_hold": "Paused",
+    "DROPPED": "Dropped",
+    "dropped": "Dropped",
+    "PLANNING": "Planning",
+    "plan_to_read": "Planning",
+    "COMPLETED": "Completed",
+    "completed": "Completed",
+    "REPEATING": "Re-reading",
+}
+
+
+def sync_reading_text(providers: Any) -> str:
+    names = [label(p) for p in providers] or ["the trackers"]
+    joined = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return f"Reading {joined}…"
+
+
+def read_at_text(fetched_at: Any) -> str:
+    return f"Read at {local_time(fetched_at)}."
+
+
+def raise_heading(count: int) -> str:
+    return f"Raise the progress here ({count} series)"
+
+
+def send_heading(count: int) -> str:
+    return f"Send to the trackers ({plural(count, 'update')})"
+
+
+def status_words(status: Any) -> str:
+    return _STATUS_WORDS.get(status, "new") if status else "new"
+
+
+def pull_line(row: Dict[str, Any]) -> str:
+    return (
+        f"{row.get('title')}: here {row.get('local')} → {row.get('send')} "
+        f"(from {label(row.get('provider'))})"
+    )
+
+
+def push_line(row: Dict[str, Any], *, applied: bool = True) -> str:
+    remote = row.get("remote")
+    text = (
+        f"{row.get('title')}: {label(row.get('provider'))} "
+        f"{'not listed' if remote is None else remote} → {row.get('send')}"
+    )
+    if row.get("status_to"):
+        text += f", {status_words(row.get('status_from'))} → {status_words(row.get('status_to'))}"
+    tag = _TAGS.get(row.get("tag"))
+    if tag:
+        text += f" ({tag})"
+    if row.get("at_total") and not row.get("last_chapter"):
+        text += " (last chapter; the status is left to you)"
+    if not applied:
+        text += " (not applied: needs the raise above)"
+    return text
+
+
+def held_statement(row: Dict[str, Any]) -> str:
+    """Everything ticking the row agrees to, always shown whole."""
+    title, n = row.get("title"), row.get("send")
+    name = label(row.get("provider"))
+    kind = row.get("kind")
+    if kind == "last_chapter":
+        if row.get("remote") is None:
+            return (
+                f"{title} is not on your AniList list, and chapter {n} is its last "
+                "chapter. If it is added, AniList may mark it Completed and set the "
+                "volumes read to the full count."
+            )
+        return (
+            f"{title}: chapter {n} is the last chapter on AniList. If it is sent, "
+            "AniList marks the series Completed and sets your volumes read there to "
+            "the full count, replacing the number you have."
+        )
+    if kind == "add_again":
+        if row.get("last_chapter"):
+            return (
+                f"{title} is no longer on your AniList list. Chapter {n} is its last "
+                "chapter: AniList may mark it Completed and set the volumes read to "
+                "the full count."
+            )
+        return f"{title} is no longer on your {name} list."
+    if kind == "resume":
+        return (
+            f"{title} is dropped on {name} and Reading here. This goes with its "
+            "update above."
+        )
+    return f"{title} is being re-read on {name} (chapter {row.get('remote')} there)."
+
+
+def held_box_text(row: Dict[str, Any]) -> str:
+    n, name = row.get("send"), label(row.get("provider"))
+    kind = row.get("kind")
+    if kind == "last_chapter":
+        if row.get("remote") is None:
+            return f"Add it to AniList at chapter {n}"
+        return f"Send chapter {n} to AniList"
+    if kind == "add_again":
+        return f"Add it again to {name} at chapter {n}"
+    if kind == "resume":
+        return f"Mark it as Reading on {name}"
+    return f"Send chapter {n} to {name}"
+
+
+def held_box_name(row: Dict[str, Any]) -> str:
+    """The checkbox's accessible name: what it acts on."""
+    title, n = row.get("title"), row.get("send")
+    name = label(row.get("provider"))
+    kind = row.get("kind")
+    if kind == "last_chapter":
+        if row.get("remote") is None:
+            return f"Add {title} to AniList at chapter {n}"
+        return f"Send chapter {n} of {title} to AniList"
+    if kind == "add_again":
+        return f"Add {title} again to {name} at chapter {n}"
+    if kind == "resume":
+        return f"Mark {title} as Reading on {name}"
+    return f"Send chapter {n} of {title} to {name}"
+
+
+def note_line(
+    note: Dict[str, Any], *, backoff_until: Any = None
+) -> str:
+    """A read note from its code: never the engine's text."""
+    code = note.get("code")
+    name = label(note.get("provider"))
+    title = note.get("title")
+    if code == "not_connected":
+        return f"{name} is not connected."
+    if code == "sign_in":
+        return f"{name} needs a new sign-in. Reconnect it in Settings → Trackers."
+    if code == "backoff":
+        if _number(backoff_until) is not None:
+            return f"{name} asked MeManga to wait until {local_time(backoff_until)}."
+        return f"{name} asked MeManga to wait. Try again later."
+    if code == "settings":
+        return f"{name} cannot be used with the saved client ID."
+    if code == "stopped":
+        return f"{name} was not read."
+    if code == "unconfirmed":
+        return f"{title} on {name}: not confirmed, the list may be incomplete."
+    if code == "needs_attention":
+        return (
+            f"{title} on {name}: an earlier update was not sent and automatic tries "
+            "have stopped."
+        )
+    if code == "not_returned":
+        return f"{title} on {name}: {name} did not return this series; it is not added."
+    if code == "out_of_range":
+        return f"{title} on {name}: its progress there is outside the supported range."
+    if code == "reread_at_total":
+        return (
+            f"{title} on {name}: being re-read there and at its last chapter; not "
+            f"sent. Finish the re-read on {name}."
+        )
+    return f"{name} could not be read. Try again later."
+
+
+def sync_summary(raise_count: int, send_count: int, held_ticked: int,
+                 held_total: int, *, has_raise: bool, has_send: bool) -> str:
+    """What Apply will do; also Apply's accessible description."""
+    if not (raise_count or send_count or held_ticked):
+        return NOTHING_SELECTED
+    parts = []
+    if has_raise:
+        parts.append(f"Raise {raise_count} here")
+    if has_send:
+        parts.append(f"send {send_count}")
+    if held_total:
+        parts.append(f"{held_ticked} of {plural(held_total, 'held update')}")
+    text = " · ".join(parts)
+    return text[:1].upper() + text[1:] + "."
+
+
+def duration_text(seconds: Any) -> Optional[str]:
+    value = _number(seconds)
+    if value is None or value <= 60:
+        return None
+    return f"About {plural(math.ceil(value / 60), 'minute')} at the trackers' limits."
+
+
+def outdated_text(code: Any) -> str:
+    first = _OUTDATED.get(code, "The read is out of date.")
+    return f"{first} Nothing was changed. Read the trackers again."
+
+
+def sync_failure_text(code: Any, data: Dict[str, Any]) -> str:
+    if code == "busy":
+        return SYNC_BUSY
+    error = data.get("error") or "error"
+    if data.get("phase") == "read":
+        return f"The read did not finish ({error}). Nothing was changed."
+    return (
+        f"The sync did not finish ({error}). Part of it may have been applied. Read "
+        "the trackers again to see what is left."
+    )
+
+
+def raised_line(item: Dict[str, Any]) -> str:
+    return f"{item.get('title')}: progress here raised to {item.get('send')}."
+
+
+def _queued_why(pair: Dict[str, Any], summary: Dict[str, Any], now: float) -> Optional[str]:
+    row = (summary or {}).get(pair.get("provider")) or {}
+    if row.get("auth_state") == _REAUTH:
+        return "it needs a new sign-in"
+    until = _number(row.get("backoff_until"))
+    if until is not None and until > now:
+        return f"the tracker asked to wait until {local_time(until)}"
+    if pair.get("outcome") == "queued":
+        return "it could not be reached"
+    return None
+
+
+def result_line(pair: Dict[str, Any], summary: Dict[str, Any], now: float) -> str:
+    """One series on one tracker after an apply (7c §5.3, no commands)."""
+    name = label(pair.get("provider"))
+    head = f"{name}: {pair.get('title')}"
+    progress = pair.get("progress")
+    outcome = pair.get("outcome")
+    if outcome in ("sent", "added"):
+        did = (
+            f"chapter {progress} sent." if outcome == "sent"
+            else f"added at chapter {progress} as Reading."
+        )
+        if pair.get("completed_there"):
+            if pair.get("confirmed_last"):
+                return (
+                    f"{head} {did} {name} marked it Completed and sets the volumes "
+                    "read with that, as shown before you confirmed."
+                )
+            return (
+                f"{head} {did} {name} marked it Completed by itself and may have "
+                "changed the volumes read there."
+            )
+        if pair.get("at_total"):
+            if pair.get("confirmed_last"):
+                return f"{head} {did} That is the last chapter there."
+            return (
+                f"{head} {did} That is the last chapter there. MeManga does not mark "
+                f"it Completed on {name}, because {name} then also changes the volumes "
+                "read; set it there yourself when you want."
+            )
+        if outcome == "sent" and pair.get("reading"):
+            return f"{head} {did} Now Reading there."
+        return f"{head} {did}"
+    if outcome == "held_last_chapter":
+        if pair.get("changed"):
+            return (
+                f"{head} not sent: the last chapter changed since the read. Read the "
+                "trackers again."
+            )
+        return (
+            f"{head} not sent: chapter {progress} is the last chapter there, and "
+            "AniList would mark the series Completed and set the volumes read. Read "
+            "the trackers again and tick it to send it."
+        )
+    if outcome == "rereading":
+        if pair.get("at_total"):
+            return (
+                f"{head}: being re-read there and at its last chapter; not sent. "
+                f"Finish the re-read on {name}."
+            )
+        return f"{head}: being re-read there; not sent."
+    if outcome == "not_on_list":
+        return f"{head}: no longer on your list there; not sent."
+    if outcome == "failed":
+        return f"{head}: {name} refused the update; it was not sent."
+    if outcome == "out_of_range":
+        return f"{head}: its progress there is outside the supported range; not sent."
+    if outcome == "up_to_date":
+        return f"{head}: already up to date."
+    if outcome == "dropped":
+        return f"{head}: nothing to send."
+    if outcome == "needs_attention":
+        return f"{head}: not sent; automatic tries have stopped."
+    why = _queued_why(pair, summary, now)
+    if why:
+        return f"{head}: not sent: {why}; it stays queued."
+    return f"{head}: not sent yet; it stays queued."
+
+
+def not_ticked_line(count: int) -> Optional[str]:
+    if not count:
+        return None
+    verb = "was" if count == 1 else "were"
+    return f"{plural(count, 'held update')} {verb} not ticked and {verb} not sent."
+
+
+def sync_result_summary(raised: int, sent: int, not_sent: int, queued: int) -> str:
+    return (
+        f"{raised} raised here, {sent} sent, {not_sent} not sent, {queued} still "
+        "queued."
+    )
+
+
+def sync_closed_text(*, stopped: bool, raised: int, sent: int, not_sent: int,
+                     queued: int) -> str:
+    head = "Tracker sync stopped" if stopped else "Tracker sync finished"
+    return f"{head}: {sync_result_summary(raised, sent, not_sent, queued)}"
+
+
+SYNC_CLOSED_FAILED_TOAST = "Tracker sync did not finish (details in Notifications)"
+
+
+def sync_closed_failed_text(error: Any) -> str:
+    """A sync whose apply failed after its dialog closed: nothing is
+    claimed about what was done."""
+    return (
+        f"Tracker sync did not finish ({error or 'error'}). Part of it may have "
+        "been applied. Read the trackers again to see what is left."
+    )
+
+
+def sync_closed_toast(stopped: bool) -> str:
+    what = "stopped" if stopped else "finished"
+    return f"Tracker sync {what} (details in Notifications)"

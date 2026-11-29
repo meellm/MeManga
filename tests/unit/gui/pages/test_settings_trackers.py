@@ -142,8 +142,15 @@ def test_the_tab_shows_each_connection_state(tracker_home, app_window, qtbot):
     assert status_text(page).startswith("Needs a new sign-in. Reconnect.")
     assert page._tracker_ui["anilist"]["connect"].text() == "Reconnect…"
     assert page._tracker_ui["mal"]["connect"].text() == "Connect…"
-    buttons = [b.text() for b in page.findChildren(QPushButton)]
-    assert not any("Sync" in b for b in buttons)
+    # Sync now: on while a tracker is connected, off with its hint when not.
+    sync_btn = page._tracker_sync_btn
+    assert isinstance(sync_btn, QPushButton) and sync_btn.text() == "Sync now…"
+    assert sync_btn.isEnabled() and page._tracker_sync_hint.isHidden()
+    app_window.app_state.trackers.disconnect("anilist")
+    page._refresh_trackers()
+    assert not sync_btn.isEnabled()
+    assert page._tracker_sync_hint.text() == "Connect a tracker first."
+    assert sync_btn.accessibleDescription() == "Connect a tracker first."
     check_threads(tracker_home)
 
 
@@ -163,6 +170,7 @@ def test_names_buddies_and_tab_order(tracker_home, app_window):
     assert ui["mal"]["connect"].accessibleName() == "Connect MyAnimeList"
     assert ui["anilist"]["disconnect"].accessibleName() == "Disconnect AniList"
     assert ui["mal"]["disconnect"].accessibleName() == "Disconnect MyAnimeList"
+    assert page._tracker_sync_btn.accessibleName() == "Sync now"
     status = ui["anilist"]["status"]
     assert status.accessibleName() == status.text() and status.text()
     content = page._trackers_scroll.widget()
@@ -184,7 +192,7 @@ def test_names_buddies_and_tab_order(tracker_home, app_window):
         if w is page._tracker_auto_sync:
             break
     assert order == [
-        page._tracker_auto_sync,
+        page._tracker_auto_sync, page._tracker_sync_btn,
         ui["anilist"]["entry"], ui["anilist"]["connect"], ui["anilist"]["disconnect"],
         ui["mal"]["entry"], ui["mal"]["copy"], ui["mal"]["connect"],
         ui["mal"]["disconnect"],
