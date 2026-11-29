@@ -86,6 +86,8 @@ class ImportTableModel(QAbstractTableModel):
         self._keys: List[str] = list(session.keys())
         self._rows = {key: n for n, key in enumerate(self._keys)}
         self._views: List[Any] = [None] * len(self._keys)
+        # Sort values per row and column, kept and dropped with the view.
+        self._sorts: List[Optional[Dict[int, Any]]] = [None] * len(self._keys)
 
     # ── Rows by number and by key ──────────────────────────────────────
 
@@ -109,13 +111,36 @@ class ImportTableModel(QAbstractTableModel):
             if row is None:
                 continue
             self._views[row] = self._session.view(key)
+            self._sorts[row] = None
             self.dataChanged.emit(self.index(row, 0), self.index(row, COLUMNS - 1), [])
+
+    def refresh_all(self) -> None:
+        """After an edit that may change other rows (a rename, a link):
+        every cached view is dropped and one ``dataChanged`` covers all
+        rows. No model reset, so the selection and the scroll position
+        stay. Views come back as they are painted or counted."""
+        self._views = [None] * len(self._keys)
+        self._sorts = [None] * len(self._keys)
+        if self._keys:
+            self.dataChanged.emit(
+                self.index(0, 0), self.index(len(self._keys) - 1, COLUMNS - 1), []
+            )
 
     def reset(self) -> None:
         """After a bulk edit: one model reset, not one signal per row."""
         self.beginResetModel()
         self._views = [None] * len(self._keys)
+        self._sorts = [None] * len(self._keys)
         self.endResetModel()
+
+    def sort_value(self, row: int, column: int) -> Any:
+        """The sort value of a cell, built once per view."""
+        values = self._sorts[row]
+        if values is None:
+            values = self._sorts[row] = {}
+        if column not in values:
+            values[column] = self._sort_value(self.view(row), column)
+        return values[column]
 
     # ── Qt model ───────────────────────────────────────────────────────
 
@@ -145,9 +170,9 @@ class ImportTableModel(QAbstractTableModel):
         if column == COL_IMPORT and view.match not in _NO_BOX:
             flags |= Qt.ItemFlag.ItemIsUserCheckable
         elif column == COL_AUTO and view.auto in _AUTO_BOX:
+            # A blocked box is enabled too: ticking it reaches the engine,
+            # which refuses it with its reason (the cell says it in words).
             flags |= Qt.ItemFlag.ItemIsUserCheckable
-            if view.auto == "blocked":
-                flags &= ~Qt.ItemFlag.ItemIsEnabled
         return flags
 
     def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole) -> Any:
@@ -167,7 +192,7 @@ class ImportTableModel(QAbstractTableModel):
         if role == KEY_ROLE:
             return view.key
         if role == SORT_ROLE:
-            return self._sort_value(view, column)
+            return self.sort_value(index.row(), column)
         return None
 
     def setData(self, index: QModelIndex, value: Any, role: int = Qt.ItemDataRole.EditRole) -> bool:

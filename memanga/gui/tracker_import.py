@@ -143,6 +143,17 @@ class ImportSession:
         self._defaults = {
             row.key: engine.follow_basis(row.remote)[::2] for row in plan.rows
         }  # key -> (default follow, basis)
+        # Library series among the rows already linked here: a series linked
+        # on both trackers gives one row per tracker entry. Linked rows
+        # cannot be edited, so this is counted once.
+        self._refresh_series = len({
+            row.candidates[0] for row in plan.rows
+            if row.match == engine.LINKED and row.candidates
+        })
+        # The choices the plan had when it was made, for changes().
+        self._made = {
+            row.key: (row.select, row.title, row.link_to, row.follow) for row in plan.rows
+        }
         self.providers: Tuple[str, ...] = tuple(plan.connections)
         self.truncated = truncated
         self.read_at: str = plan.created_at
@@ -231,6 +242,12 @@ class ImportSession:
             "refresh": t.refresh,
         }
 
+    def refreshed_series(self) -> int:
+        """How many library series Import refreshes the stored tracker
+        details of. ``totals()["refresh"]`` (the engine's) counts tracker
+        entries instead."""
+        return self._refresh_series
+
     def counts(self) -> Dict[str, int]:
         return dict(self._plan.counts())
 
@@ -242,6 +259,27 @@ class ImportSession:
             if row.creates and row.auto_download:
                 host = self._engine._source_host(row.source_url or "")
                 found.append((row.key, row.new_title or "", row.progress, host))
+        return found
+
+    def changes(self) -> Dict[str, int]:
+        """How the rows differ now from the plan as it was made: rows
+        ``selected`` and ``unselected`` by the user, ``renamed``,
+        ``linked`` and ``follow`` (each: differs from the made value);
+        ``sources`` and ``auto_download``: rows that create a series and
+        have a source, or auto-download on. Memory only."""
+        found = dict.fromkeys(
+            ("selected", "unselected", "renamed", "linked", "follow", "sources",
+             "auto_download"), 0)
+        for row in self._plan.rows:
+            select, title, link_to, follow = self._made[row.key]
+            if row.select != select:
+                found["selected" if row.select else "unselected"] += 1
+            found["renamed"] += int(row.title != title)
+            found["linked"] += int(row.link_to != link_to)
+            found["follow"] += int(row.follow != follow)
+            if row.creates:
+                found["sources"] += int(row.source_url is not None)
+                found["auto_download"] += int(bool(row.auto_download))
         return found
 
     def check(self) -> Optional[Issue]:

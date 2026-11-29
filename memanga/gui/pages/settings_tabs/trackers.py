@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from ... import theme as T
+from ... import tracker_import_texts as IT
 from ... import tracker_texts as TT
 from ...components.wrapping_label import WrappingLabel
 
@@ -62,7 +63,8 @@ class TrackersTabMixin:
     supplies ``_tracker_facts`` (the latest status result), and
     ``_tracker_summary``, ``_tracker_sending_since`` and
     ``_tracker_save_problem``, and opens the dialogs
-    (``_open_tracker_connect``, ``_open_tracker_disconnect``)."""
+    (``_open_tracker_connect``, ``_open_tracker_disconnect``,
+    ``_open_tracker_sync``, ``_open_tracker_import``)."""
 
     def _build_trackers(self):
         f = self._trackers_layout
@@ -82,10 +84,19 @@ class TrackersTabMixin:
         self._tracker_sync_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._tracker_sync_btn.clicked.connect(lambda _=False: self._open_tracker_sync())
         sync_row.addWidget(self._tracker_sync_btn)
+        self._tracker_import_btn = QPushButton(IT.IMPORT_LABEL)
+        self._tracker_import_btn.setAccessibleName(IT.IMPORT_NAME)
+        self._tracker_import_btn.setMinimumHeight(36)
+        self._tracker_import_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._tracker_import_btn.clicked.connect(
+            lambda _=False: self._open_tracker_import())
+        sync_row.addWidget(self._tracker_import_btn)
         sync_row.addStretch(1)
         f.addLayout(sync_row)
         self._tracker_sync_hint = _plain(hint=True)
         f.addWidget(self._tracker_sync_hint)
+        self._tracker_import_hint = _plain(hint=True)
+        f.addWidget(self._tracker_import_hint)
 
         self._tracker_ui = {}
         for provider in TT.PROVIDERS:
@@ -175,7 +186,7 @@ class TrackersTabMixin:
 
     def _order_tracker_tabs(self):
         """Tab follows the visual order, top to bottom."""
-        chain = [self._tracker_auto_sync, self._tracker_sync_btn]
+        chain = [self._tracker_auto_sync, self._tracker_sync_btn, self._tracker_import_btn]
         for provider in TT.PROVIDERS:
             ui = self._tracker_ui[provider]
             chain.append(ui["entry"])
@@ -255,6 +266,10 @@ class TrackersTabMixin:
         self._tracker_sync_btn.setEnabled(not sync_hint)
         self._tracker_sync_btn.setAccessibleDescription(sync_hint)
         _show(self._tracker_sync_hint, sync_hint)
+        # Import from trackers: on, off and hint by the rule of Sync now.
+        self._tracker_import_btn.setEnabled(not sync_hint)
+        self._tracker_import_btn.setAccessibleDescription(sync_hint)
+        _show(self._tracker_import_hint, sync_hint)
         for provider, ui in self._tracker_ui.items():
             name = TT.label(provider)
             block = state.trackers.get_account(provider)

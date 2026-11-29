@@ -1561,3 +1561,89 @@ class TestSearchChannels:
         worker.shutdown()
         assert all(cancel.is_set() for cancel in both)
         assert worker._search_cancel == {} and worker._search_pool == {}
+
+    def test_a_search_returns_the_number_its_events_carry(self, worker, event_bus,
+                                                         gates):
+        import types
+
+        seen = self._record(event_bus, "search", "source_choice")
+        first = worker.search_manga("piece", ["a.test"])
+        second = worker.search_manga("piece", ["b.test"], channel="source_choice")
+        assert isinstance(first, int) and isinstance(second, int) and first != second
+        assert self._until(event_bus, lambda: sum(
+            n.endswith("_complete") for n, _d in seen) == 2)
+        carried = {("source_choice" if name.startswith("source_choice_") else "search",
+                    data["seq"]) for name, data in seen}
+        assert carried == {("search", first), ("source_choice", second)}
+        worker.network = types.SimpleNamespace(is_online=False)
+        assert worker.search_manga("piece", ["a.test"], channel="source_choice") == -1
+
+
+class TestImportedLibraryCheck:
+    """The app's own check on a library made by the engine's import: an
+    opted-in row downloads only after its baseline, and a first batch that
+    looks too large is held back. The source is a fake scraper; nothing is
+    downloaded."""
+
+    TITLE = "Read Along"
+
+    def _imported(self, tmp_path, progress):
+        from memanga.trackers import importer
+        from memanga.trackers.model import ANILIST
+        from test_trackers_importer import NOW, SOURCE, Library, item, plan_for
+
+        lib = Library(tmp_path / "library", ())
+        plan = plan_for(lib, item(ANILIST, 50, "CURRENT", progress, titles=(self.TITLE,)),
+                        item(ANILIST, 60, "CURRENT", 12, titles=("No Source Yet",)))
+        plan.set_source("anilist:50", SOURCE)
+        plan.set_auto_download("anilist:50", True)
+        importer.apply_plan(plan, lib.config, lib.state, now=NOW)
+        return lib
+
+    def _check(self, worker, event_bus, monkeypatch, lib, numbers):
+        import time
+        import memanga.downloader as downloader
+        from memanga.downloader import updates
+        from memanga.scrapers.base import Chapter
+
+        class Catalogue:
+            def get_chapters(self, url):
+                return [Chapter(number=str(n), url=f"https://x.test/{n}") for n in numbers]
+        monkeypatch.setattr(updates, "get_scraper", lambda source: Catalogue())
+        downloads = []
+        monkeypatch.setattr(downloader, "download_chapter",
+                            lambda *a, **k: downloads.append(a))
+        monkeypatch.setattr(worker, "download_chapter",
+                            lambda *a, **k: downloads.append(a))
+        done = []
+        event_bus.subscribe("check_complete", done.append)
+        worker.check_updates(lib.config.get("manga"), lib.state, lib.config)
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline and not done:
+            event_bus.poll()
+            time.sleep(0.02)
+        event_bus.poll()
+        [payload] = done
+        assert downloads == []
+        return {r["manga"]["title"]: r for r in payload["results"]}
+
+    def test_an_opted_in_row_gets_only_the_chapters_after_its_baseline(
+            self, worker, event_bus, tmp_path, monkeypatch):
+        lib = self._imported(tmp_path, 40)
+        assert lib.state.get_last_chapter(self.TITLE) == "40"
+        results = self._check(worker, event_bus, monkeypatch, lib, range(38, 43))
+        assert [c.number for c in results[self.TITLE]["chapters"]] == ["41", "42"]
+        assert "No Source Yet" not in results  # source-free: passed over
+        assert lib.state.get_suspicious_batch(self.TITLE) is None
+
+    def test_a_large_first_batch_is_held_back_and_reported(
+            self, worker, event_bus, tmp_path, monkeypatch):
+        lib = self._imported(tmp_path, 5)
+        results = self._check(worker, event_bus, monkeypatch, lib, range(1, 153))
+        assert results[self.TITLE]["chapters"] == []
+        held = lib.state.get_suspicious_batch(self.TITLE)
+        assert held is not None and held["count"] == 147
+        warnings = [n for n in lib.state.get_notifications()
+                    if n.get("type") == "warn" and self.TITLE in n.get("message", "")]
+        assert len(warnings) == 1
+        assert lib.state.get_last_chapter(self.TITLE) == "5"

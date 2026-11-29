@@ -138,10 +138,23 @@ def test_2000_rows_answer_every_role_from_the_cached_views(table):
 
 def test_defaults_no_source_and_no_auto_download_on_any_row(table):
     _session, _counting, model, _proxy, _edited = table
+    sides = set()
     for row in range(ROWS):
-        assert model.data(model.index(row, tm.COL_SOURCE)) == "None"
+        v = model.view(row)
+        # A row that ends at a series the library has (linked, or linked to
+        # one) changes no source there: "Not changed". Every other row: "None".
+        keeps = v.match == "linked" or v.link_to is not None
+        sides.add(keeps)
+        assert model.data(model.index(row, tm.COL_SOURCE)) == (
+            "Not changed" if keeps else "None"), (v.key, v.match)
         assert check(model, row, tm.COL_AUTO) != CHECKED
-        assert model.view(row).auto != ti.AUTO_ON
+        assert v.auto != ti.AUTO_ON
+        if v.match == "linked":
+            auto = model.index(row, tm.COL_AUTO)
+            assert model.data(auto) == "Not changed"
+            assert model.data(auto, Qt.ItemDataRole.CheckStateRole) is None
+            assert not model.flags(auto) & Qt.ItemFlag.ItemIsUserCheckable
+    assert sides == {True, False}  # the fixture holds rows of both kinds
 
 
 def test_check_boxes_by_state(table):
@@ -159,9 +172,23 @@ def test_check_boxes_by_state(table):
             assert check(model, row, tm.COL_AUTO) is None
             assert not auto_flags & Qt.ItemFlag.ItemIsUserCheckable
         elif auto == ti.AUTO_BLOCKED:
+            # Checkable and enabled: the engine refuses it, with its reason.
             assert check(model, row, tm.COL_AUTO) == UNCHECKED
             assert auto_flags & Qt.ItemFlag.ItemIsUserCheckable
-            assert not auto_flags & Qt.ItemFlag.ItemIsEnabled
+            assert auto_flags & Qt.ItemFlag.ItemIsEnabled
+            view = model.view(row)
+            assert model.data(model.index(row, tm.COL_AUTO)) == tx.auto_cell_text(view)
+            assert tx.auto_cell_text(view) in ("Not imported", "No source yet",
+                                               "No progress yet", "Not available")
+            before = session.view(view.key)
+            edited.clear()
+            assert model.setData(model.index(row, tm.COL_AUTO), CHECKED,
+                                 Qt.ItemDataRole.CheckStateRole) is False
+            [refused] = edited
+            assert (refused.ok, refused.code) == (False, view.auto_issue)
+            assert session.view(view.key) == before
+            assert check(model, row, tm.COL_AUTO) == UNCHECKED
+            edited.clear()
     assert {auto for _fixed, auto in by_state} >= {
         ti.AUTO_MANUAL_ONLY, ti.AUTO_ABSENT, ti.AUTO_BLOCKED}
 
@@ -298,6 +325,12 @@ def test_every_cell_has_a_sentence_and_the_headers_have_text(table):
             assert isinstance(sentence, str) and len(sentence.split()) >= 2
             if v.title:
                 assert v.title in sentence, (column, sentence)
+        if v.match == "linked":
+            source = model.data(model.index(row, tm.COL_SOURCE),
+                                Qt.ItemDataRole.AccessibleTextRole)
+            auto = model.data(model.index(row, tm.COL_AUTO),
+                              Qt.ItemDataRole.AccessibleTextRole)
+            assert source.endswith("Not changed") and auto.endswith("not changed.")
         if v.auto == ti.AUTO_BLOCKED:
             sentence = model.data(model.index(row, tm.COL_AUTO),
                                   Qt.ItemDataRole.AccessibleTextRole)
@@ -342,3 +375,102 @@ def test_a_sort_stays_when_the_filter_is_narrowed_and_widened(table):
     assert proxy.shown_keys() == expected(range(ROWS))
     assert (proxy.sortColumn(), proxy.sortOrder()) == (tm.COL_TITLE,
                                                         Qt.SortOrder.DescendingOrder)
+
+
+
+def test_refresh_all_is_one_change_and_keeps_the_order(table):
+    _session, counting, model, proxy, _edited = table
+    proxy.sort(tm.COL_TITLE, Qt.SortOrder.DescendingOrder)
+    proxy.set_filter(show="selected")
+    order = proxy.shown_keys()
+    changes, resets = [], []
+    model.dataChanged.connect(lambda first, last, roles: changes.append(
+        (first.row(), first.column(), last.row(), last.column(), list(roles))))
+    model.modelReset.connect(lambda: resets.append(1))
+    before = dict(counting.asked)
+    model.refresh_all()
+    assert changes == [(0, 0, ROWS - 1, tm.COLUMNS - 1, [])] and resets == []
+    for row in range(ROWS):
+        model.data(model.index(row, tm.COL_TITLE))
+        model.data(model.index(row, tm.COL_RESULT))
+    # Every view was asked again, once, at its next use.
+    assert all(counting.asked[k] == before.get(k, 0) + 1 for k in model._keys)
+    assert proxy.shown_keys() == order
+
+
+def test_cached_sort_values_equal_fresh_ones(table):
+    session, _counting, model, _proxy, _edited = table
+
+    def all_equal():
+        for row in range(ROWS):
+            view = session.view(model.key(row))
+            for column in range(tm.COLUMNS):
+                assert model.sort_value(row, column) == model._sort_value(view, column), (
+                    row, column)
+    all_equal()
+    row = first(model, lambda v: v.auto == ti.AUTO_BLOCKED
+                and v.auto_issue == "auto_no_source" and v.progress >= 1)
+    key = model.key(row)
+    assert session.set_source(key, SOURCE).ok
+    model.refresh([key])
+    assert model.sort_value(row, tm.COL_SOURCE) == "mangadex.org"
+    all_equal()
+    assert session.set_title(key, "Zzz Renamed").ok
+    model.refresh_all()
+    assert model.sort_value(row, tm.COL_TITLE) == "zzz renamed"
+    all_equal()
+    assert session.select_many(session.keys(), False).ok
+    model.reset()
+    all_equal()
+
+
+def test_the_view_sets_its_columns_once_the_header_has_them(table):
+    """The widths and modes reach the six sections, after the source model
+    gave the header its sections, and again after a new model. The
+    table's headers outlive forced collections at each of those points:
+    their wrappers are the table's own, and stay valid."""
+    import gc
+
+    import shiboken6
+    from PySide6.QtWidgets import QHeaderView
+
+    from memanga.gui.components.tracker_import_dialog import ImportTableView
+
+    _session, counting, model, _proxy, _edited = table
+    view = ImportTableView()
+
+    def headers_intact():
+        gc.collect()  # on this (the Qt) thread, as the automatic collector runs
+        assert shiboken6.isValid(view.hheader) and shiboken6.isValid(view.vheader)
+        assert view.horizontalHeader() is view.hheader
+        assert view.verticalHeader() is view.vheader
+    headers_intact()  # right after the table was built
+    proxy = tm.ImportFilterProxy(view)
+    view.set_proxy(proxy)
+    header = view.hheader
+    assert header.count() == 0
+    view.set_columns()  # no section yet: nothing to set, nothing touched
+    assert header.count() == 0
+    headers_intact()
+
+    def columns():
+        return ([header.sectionResizeMode(c) for c in range(tm.COLUMNS)],
+                [header.sectionSize(c) for c in (0, 2, 4, 5)])
+    expected = ([QHeaderView.ResizeMode.Interactive, QHeaderView.ResizeMode.Stretch,
+                 QHeaderView.ResizeMode.Interactive, QHeaderView.ResizeMode.Stretch,
+                 QHeaderView.ResizeMode.Interactive, QHeaderView.ResizeMode.Interactive],
+                [64, 240, 150, 150])
+    for _ in range(2):  # a first read, then a new read with a new model
+        proxy.setSourceModel(None)
+        assert header.count() == 0
+        proxy.setSourceModel(tm.ImportTableModel(counting, view))
+        headers_intact()  # after the 2,000-row model was attached
+        assert header.count() == tm.COLUMNS
+        view.set_columns()
+        assert columns() == expected
+        assert view.vheader.count() == ROWS
+    assert header.sortIndicatorSection() == -1 and view.isSortingEnabled()
+    view.sortByColumn(1, Qt.SortOrder.AscendingOrder)  # the header still sorts
+    headers_intact()
+    assert header.sortIndicatorSection() == 1 and proxy.sortColumn() == 1
+    view.deleteLater()

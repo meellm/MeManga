@@ -40,6 +40,8 @@ from test_trackers_sync import (
     series,
 )
 
+from .components.test_tracker_import_model import big_library
+from memanga.gui.components.tracker_import_model import SHOWS, STATUSES
 from .test_tracker_service import _guards  # noqa: F401  (autouse fixture)
 from .test_tracker_sync_requests import home, two_ahead  # noqa: F401  (fixture)
 
@@ -64,6 +66,7 @@ def listed(h):
         if "title" in extra:
             media["title"] = {"userPreferred": extra["title"]}
         media["idMal"] = extra.get("mal_id")
+        media["synonyms"] = list(extra.get("synonyms", ()))
         media["format"] = extra.get("fmt", "MANGA")
         data["updatedAt"] = extra.get("updated", data["updatedAt"])
         return data
@@ -864,7 +867,8 @@ def test_every_text_of_the_import():
     assert tx.dropped_text(dropped) == (
         "Dropped on AniList: imported as Plan to read, manual only.")
     assert tx.auto_on_text(40, "mangadex.org") == (
-        "Chapters after 40 will download from mangadex.org at the next library check.")
+        "The next library check downloads chapters after 40 from mangadex.org. A first "
+        "batch that looks too large is held back instead.")
     assert tx.AUTO_OFF_TEXT == "Auto-download was turned off for this row."
     refusals = {
         "unresolved": "Choose a series to link to, or a title that is not in use.",
@@ -920,7 +924,8 @@ def test_every_text_of_the_import():
     assert tx.truncated_text(ANILIST, 1000) == (
         "AniList returned 1000 entries and may have left out the least recently updated "
         "ones.")
-    assert tx.totals_text({"add": 3, "link": 1, "auto_download": 1, "refresh": 2}) == (
+    assert tx.totals_text({"add": 3, "link": 1, "auto_download": 1, "refresh": 2,
+                           "refresh_series": 2}) == (
         "Add 3 · link 1 · auto-download 1 · 2 already in the library.")
     assert tx.lists_text(view(lists=TWO_LISTS)) == (
         "AniList: Reading · 40 of 120; MyAnimeList: Dropped · 40")
@@ -977,3 +982,217 @@ def test_every_engine_code_has_exactly_one_kind_of_sentence():
     every += [tx.refused_import_text(c, p) for c in importer.ISSUE_CODES + ("internal",)
               for p in (None, MAL)]
     assert not any("The tracker" in text for text in every)
+
+
+# ── What was chosen away from the defaults ──────────────────────────────
+
+NO_CHANGES = {"selected": 0, "unselected": 0, "renamed": 0, "linked": 0, "follow": 0,
+              "sources": 0, "auto_download": 0}
+
+
+def test_changes_count_each_kind_of_choice_and_undo_returns_to_zero(full):
+    _rid, _results, session = read(full)
+    assert session.changes() == NO_CHANGES
+    cases = [
+        ("selected", lambda: session.set_selected(NOVEL_A, True),
+         lambda: session.set_selected(NOVEL_A, False)),
+        ("unselected", lambda: session.set_selected(FRESH, False),
+         lambda: session.set_selected(FRESH, True)),
+        ("renamed", lambda: session.set_title(TWICE, "Twice A, New"),
+         lambda: session.set_title(TWICE, "Twice A")),
+        ("linked", lambda: session.set_link(TWICE, "twice-a"),
+         lambda: session.set_link(TWICE, None)),
+        ("follow", lambda: session.set_follow(BOTH, MAL),
+         lambda: session.set_follow(BOTH, ANILIST)),
+        ("sources", lambda: session.set_source(READ_ALONG, SOURCE),
+         lambda: session.set_source(READ_ALONG, None)),
+    ]
+    for kind, edit, undo in cases:
+        assert edit().ok, kind
+        assert session.changes() == {**NO_CHANGES, kind: 1}, kind
+        assert undo().ok, kind
+        assert session.changes() == NO_CHANGES, kind
+    assert session.set_source(READ_ALONG, SOURCE).ok
+    assert session.set_auto_download(READ_ALONG, True).ok
+    assert session.changes() == {**NO_CHANGES, "sources": 1, "auto_download": 1}
+    assert session.set_auto_download(READ_ALONG, False).ok
+    assert session.set_source(READ_ALONG, None).ok
+    # A row that creates nothing is not counted for its source.
+    assert session.set_source(NOVEL_A, SOURCE).ok  # not selected: creates nothing
+    assert session.changes() == NO_CHANGES
+    assert session.set_selected(NOVEL_A, True).ok
+    assert session.changes() == {**NO_CHANGES, "selected": 1, "sources": 1}
+
+
+def test_every_dialog_text_keeps_the_text_rules():
+    risk = tx.AUTO_RISK_TEXT
+    assert "held back" in risk and "Notifications" in risk and "command line" in risk
+    some = {"selected": 2, "auto_download": 1, "needs_choice": 3, "rows": 9}
+    every = [
+        tx.IMPORT_LABEL, tx.IMPORT_NAME, tx.IMPORT_TITLE, tx.START_TEXT, tx.READING_HINT,
+        tx.FILTER_PENDING, tx.BULK_UNDONE_TEXT, tx.MOVED_TEXT, tx.LINK_NOTE,
+        tx.DISCARD_TEXT, risk, tx.CONFIRM_NOTHING_SENT, tx.IMPORTING_TEXT,
+        tx.NOT_STARTED_TEXT, tx.EMPTY_TEXT, tx.NO_SOURCE_NOTE, tx.RESULT_NOTHING_SENT,
+        tx.CHOOSER_TITLE, tx.NO_SOURCES_TEXT, tx.OFFLINE_TEXT, tx.NO_RESULTS_TEXT,
+        tx.STOPPED_TEXT, tx.BLOCKED_OTHER,
+        *(tx.reading_text(p, s) for p in PROVIDERS for s in ("account", "list")),
+        tx.showing_text(3, 9), tx.hidden_text(some),
+        *(tx.bulk_text(4, r, on) for r in (0, 1, 3) for on in (True, False)),
+        *(tx.follow_choice(p, s, later) for p, s in ((ANILIST, "CURRENT"), (MAL, "dropped"))
+          for later in (True, False)),
+        tx.changes_text(NO_CHANGES),
+        tx.changes_text({**NO_CHANGES, "sources": 1, "auto_download": 1, "renamed": 2}),
+        tx.changes_text({**NO_CHANGES, "linked": 1, "follow": 1, "selected": 1,
+                         "unselected": 1}),
+        tx.auto_heading(2), tx.auto_line("Read Along", 40, "mangadex.org"),
+        tx.refresh_only_text(3), tx.refresh_only_text(1),
+        tx.result_summary({"added": ["A"], "linked": [], "auto_download": [],
+                           "refreshed": 2}, 1),
+        tx.changes_text({**NO_CHANGES, "renamed": 1}, creates=False),
+        tx.AUTO_HELD_NOTE, tx.AUTO_RESULT_NOTE, tx.auto_on_text(40, "mangadex.org"),
+        tx.KEPT, tx.LINKED_NOTE,
+        tx.added_line("Read Along", "reading", 40), tx.added_line("Gone", "plan", None),
+        tx.auto_result_line("Read Along", "40"), tx.ahead_text(2), tx.more_line(5),
+        tx.search_progress(3, 9, 12, 1, 4),
+        tx.result_line({"title": "Read Along", "source": "mangadex.org", "url": SOURCE}),
+        *(words for words, _c, _d in tx.SORT_CHOICES),
+        *tx.SHOW_WORDS.values(), *tx.STATUS_WORDS.values(),
+    ]
+    for text in every:
+        assert text and "memanga " not in text and "row anilist" not in text
+        assert "row mal" not in text and "--" not in text
+        assert "_" not in text, text
+    assert tx.changes_text(NO_CHANGES) == (
+        "Every new series is added without a source, as manual.")
+    assert tx.changes_text({**NO_CHANGES, "sources": 1, "auto_download": 1}) == (
+        "Your choices: source chosen for 1 · auto-download on for 1.")
+    assert tx.changes_text({**NO_CHANGES, "renamed": 2}) == (
+        "Your choices: renamed 2. Every new series is added without a source, as manual.")
+    assert tx.search_progress(3, 9, 12, 1) == "3 of 9 sources · 12 results · 1 failed"
+    assert tx.capped(range(203)) == list(range(200)) + ["and 3 more"]
+    assert set(tx.SHOW_WORDS) == set(SHOWS) and set(tx.STATUS_WORDS) == set(STATUSES)
+
+
+def test_import_of_2000_rows_is_measured(home, tmp_path, monkeypatch, capsys):
+    lib, lists_read = big_library(tmp_path / "lists")
+    h = home(*lib.config.get("manga"))
+    monkeypatch.setattr(importer, "fetch_lists", lambda *a, **k: lists_read)
+    rid, _results, session = read(h)
+    assert session.size == 2000
+    assert session.select_many(session.keys(), True).ok
+    expected = session.totals()
+    before = h.files()
+    start = time.monotonic()
+    assert h.svc.import_apply(rid) is True
+    done = finish(h, rid)
+    elapsed = time.monotonic() - start
+    with capsys.disabled():
+        print(f"\nP2 import of 2,000 rows ({expected['add']} added, "
+              f"{expected['link']} linked): {elapsed:.2f} s (ceiling 120 s)")
+    assert done.step == ts.STEP_DONE
+    assert len(done.data["added"]) == expected["add"]
+    assert len(done.data["linked"]) == expected["link"]
+    assert done.data["refreshed"] == expected["refresh"]
+    assert done.data["config_saved"] is True and done.data["state_saved"] is True
+    after = h.files()
+    assert after["config.yaml"] != before["config.yaml"]
+    assert after["state.json"] != before["state.json"]
+    assert elapsed < 120
+
+
+def test_a_flush_during_an_import_waits_and_then_ends(full, monkeypatch):
+    """The app's case at lock level: the Import holds the state lock; a
+    flush on another thread waits for it and goes on when the Import ends.
+    The thread that ends the hold (this test's) is not the waiting one."""
+    rid, _results, session = read(full)
+    _edits(session)
+    entered, release = threading.Event(), threading.Event()
+    real = State.save
+
+    def held_save(self):
+        if threading.current_thread().name == ts.THREAD_NAME and not release.is_set():
+            entered.set()
+            assert release.wait(10)
+        real(self)
+    monkeypatch.setattr(State, "save", held_save)
+    assert full.svc.import_apply(rid) is True
+    assert entered.wait(5)
+    flushed = threading.Event()
+
+    def flush():
+        full.state.flush()
+        flushed.set()
+    flusher = threading.Thread(target=flush, name="flush-during-import", daemon=True)
+    flusher.start()
+    time.sleep(0.2)
+    assert flusher.is_alive() and not flushed.is_set()  # waits for the Import
+    release.set()
+    flusher.join(5)
+    assert not flusher.is_alive() and flushed.is_set()  # ends with it
+    done = finish(full, rid)
+    assert done.step == ts.STEP_DONE
+    on_disk = State(config_dir=full.root)
+    assert on_disk.get_last_chapter("Read Along") == "40"
+    titles = [m["title"] for m in Config(config_dir=full.root).get("manga")]
+    assert "Read Along" in titles and "Twice A, New" in titles
+    assert full.state._dirty is False
+    full.idle()
+    assert not any(t.name == "flush-during-import" for t in threading.enumerate())
+
+
+
+# ── Series, not tracker entries ─────────────────────────────────────────
+
+def test_already_in_the_library_counts_series_not_entries(home):
+    """A series linked on both trackers is two linked rows (one per tracker
+    entry) and one series. The engine and the service count entries; the
+    app's words count series."""
+    h = listed(home(series("Both Lists", {ANILIST: 30060, MAL: 40060}),
+                    series("One List", {ANILIST: 30061})))
+    put(h, ANILIST, 30060, "CURRENT", 3, title="Both Lists")
+    put(h, MAL, 40060, "reading", 3, title="Both Lists")
+    put(h, ANILIST, 30061, "CURRENT", 2, title="One List")
+    rid, _results, session = read(h)
+    assert [row.match for row in session._plan.rows] == ["linked"] * 3
+    assert session.totals()["refresh"] == 3 == session._plan.totals().refresh
+    assert session.refreshed_series() == 2
+    assert h.svc.import_apply(rid) is True
+    done = finish(h, rid)
+    assert done.step == ts.STEP_DONE
+    assert done.data["refreshed"] == 3  # the engine's count is unchanged
+
+
+def test_the_counts_and_auto_download_texts_say_what_they_count():
+    assert tx.totals_text({"add": 0, "link": 0, "auto_download": 0, "refresh": 10,
+                           "refresh_series": 5}) == (
+        "Add 0 · link 0 · auto-download 0 · 5 already in the library.")
+    assert tx.refresh_only_text(5) == (
+        "Nothing is added or linked. The stored tracker details of 5 series are "
+        "refreshed.")
+    assert tx.refresh_only_text(1) == (
+        "Nothing is added or linked. The stored tracker details of 1 series is "
+        "refreshed.")
+    summary = tx.result_summary({"added": [], "linked": [], "auto_download": [],
+                                 "refreshed": 10}, 5)
+    assert summary == (
+        "Added 0 · linked 0 · auto-download on for 0 · 5 already in the library "
+        "refreshed.")
+    assert "10" not in summary
+    assert tx.showing_text(1, 10) == "Showing 1 of 10 rows."
+    assert tx.showing_text(1, 1) == "Showing 1 of 1 row."
+    assert tx.changes_text(NO_CHANGES, creates=False) == ""
+    assert tx.changes_text(NO_CHANGES, creates=True) == tx.NO_SOURCE_DEFAULT
+    assert tx.AUTO_RISK_TEXT == (
+        "Nothing is downloaded now. At the next library check MeManga downloads "
+        "every chapter after that number that the source lists. A check runs when "
+        "you start one, and by itself when MeManga starts or comes back online if "
+        "automatic checks are on. If the source numbers its chapters differently "
+        "from the tracker, more chapters than you expect count as new. A first "
+        "batch that looks too large is held back and reported in Notifications "
+        "instead; a held batch is accepted from the command line, not in the app.")
+    assert tx.AUTO_RISK_TEXT.endswith(tx.AUTO_HELD_NOTE)
+    on = tx.auto_on_text(5, "mangapill.com")
+    for text in (on, tx.auto_result_line("Frieren", "5"), tx.AUTO_RESULT_NOTE):
+        assert "will download" not in text
+    assert "held back" in on and "held back" in tx.AUTO_RESULT_NOTE
+    assert tx.auto_result_line("Frieren", "5") == "Frieren: auto-download on, chapters after 5"

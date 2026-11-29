@@ -1240,6 +1240,44 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, TrackersTabMixin,
         self._refresh_trackers()
         dialog.open()
 
+    def _open_tracker_import(self):
+        service = getattr(self.app, "trackers", None)
+        if service is None or self._tracker_dialog is not None:
+            return
+        state = self.app.app_state
+        providers = [p for p in TT.PROVIDERS if state.trackers.get_account(p)]
+        if not providers:
+            return
+        from ..components.tracker_import_dialog import TrackerImportDialog
+        app = self.app
+
+        def sources():
+            from ...search import compute_search_sources
+            return compute_search_sources(app.config)
+
+        def online():
+            network = getattr(app, "network", None)
+            return network is None or bool(network.is_online)
+
+        dialog = TrackerImportDialog(
+            self, service=service, providers=providers,
+            register=self.register_tracker_request,
+            unregister=self.unregister_tracker_request,
+            worker=app.worker, events=app.events, get_sources=sources,
+            is_online=online, get_config=lambda: app.config,
+            get_state=lambda: app.app_state,
+            on_closed=self._on_import_dialog_closed)
+        self._tracker_dialog = dialog
+        self._refresh_trackers()
+        dialog.open()
+
+    def _on_import_dialog_closed(self):
+        self._tracker_dialog = None
+        # The counts may have changed: ask for them again.
+        self._tracker_facts = None
+        self._refresh_trackers()
+        self._request_tracker_status()
+
     def _on_sync_dialog_closed(self, pending_rid):
         self._tracker_dialog = None
         if pending_rid is not None:

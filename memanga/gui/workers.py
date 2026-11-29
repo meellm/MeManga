@@ -677,8 +677,9 @@ class BackgroundWorker:
             except Exception:
                 pass
 
-    def search_manga(self, query: str, sources: List[str], *, channel: str = "search"):
-        """Search across multiple sources in parallel.
+    def search_manga(self, query: str, sources: List[str], *, channel: str = "search") -> int:
+        """Search across multiple sources in parallel. Returns the sequence
+        number its events carry, or -1 when it answered "offline" at once.
 
         ``channel`` names the events (``<channel>_started``,
         ``<channel>_result``, ``<channel>_source_done``,
@@ -715,7 +716,7 @@ class BackgroundWorker:
             self._events.publish(complete_event, {
                 "query": query, "offline": True, "seq": -1,
             })
-            return
+            return -1
         from concurrent.futures import as_completed
 
         # ── Generation tagging ──────────────────────────────────────
@@ -874,6 +875,7 @@ class BackgroundWorker:
                     })
 
         self._safe_submit(_task)
+        return seq
 
     # Retries used when a probe returns -1 (network blip / Cloudflare /
     # transient site error). Three attempts spaced 4, 8, 16 seconds —

@@ -146,11 +146,24 @@ def test_the_tab_shows_each_connection_state(tracker_home, app_window, qtbot):
     sync_btn = page._tracker_sync_btn
     assert isinstance(sync_btn, QPushButton) and sync_btn.text() == "Sync now…"
     assert sync_btn.isEnabled() and page._tracker_sync_hint.isHidden()
+    # Import from trackers: after Sync now, by the same rule.
+    import_btn = page._tracker_import_btn
+    assert isinstance(import_btn, QPushButton) and import_btn.text() == "Import from trackers…"
+    assert import_btn.isEnabled() and page._tracker_import_hint.isHidden()
+    page._tracker_dialog = object()  # another tracker dialog is open
+    page._refresh_trackers()
+    assert not import_btn.isEnabled() and not sync_btn.isEnabled()
+    assert page._tracker_import_hint.text() == tt.BUSY_TEXT
+    assert import_btn.accessibleDescription() == tt.BUSY_TEXT
+    page._tracker_dialog = None
     app_window.app_state.trackers.disconnect("anilist")
     page._refresh_trackers()
     assert not sync_btn.isEnabled()
     assert page._tracker_sync_hint.text() == "Connect a tracker first."
     assert sync_btn.accessibleDescription() == "Connect a tracker first."
+    assert not import_btn.isEnabled()
+    assert page._tracker_import_hint.text() == "Connect a tracker first."
+    assert import_btn.accessibleDescription() == "Connect a tracker first."
     check_threads(tracker_home)
 
 
@@ -171,6 +184,7 @@ def test_names_buddies_and_tab_order(tracker_home, app_window):
     assert ui["anilist"]["disconnect"].accessibleName() == "Disconnect AniList"
     assert ui["mal"]["disconnect"].accessibleName() == "Disconnect MyAnimeList"
     assert page._tracker_sync_btn.accessibleName() == "Sync now"
+    assert page._tracker_import_btn.accessibleName() == "Import from trackers"
     status = ui["anilist"]["status"]
     assert status.accessibleName() == status.text() and status.text()
     content = page._trackers_scroll.widget()
@@ -192,7 +206,7 @@ def test_names_buddies_and_tab_order(tracker_home, app_window):
         if w is page._tracker_auto_sync:
             break
     assert order == [
-        page._tracker_auto_sync, page._tracker_sync_btn,
+        page._tracker_auto_sync, page._tracker_sync_btn, page._tracker_import_btn,
         ui["anilist"]["entry"], ui["anilist"]["connect"], ui["anilist"]["disconnect"],
         ui["mal"]["entry"], ui["mal"]["copy"], ui["mal"]["connect"],
         ui["mal"]["disconnect"],
