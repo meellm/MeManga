@@ -26,6 +26,12 @@ Jobs:
   ticked, after the engine checked that the read is still current. From
   the read until the request ends no automatic job starts, so Apply finds
   what the read saw.
+- ``import_fetch`` / ``import_apply``: Import from the trackers. The read
+  stores nothing but connection upkeep and leaves the plan's session in
+  the request; Import runs the engine's ``apply_plan`` unchanged, sends
+  nothing, marks nothing to be sent and starts no check. From the read
+  until the request ends no automatic job starts, so a drain cannot store
+  tracker details that the plan's older ones would replace.
 - Account jobs for Settings → Trackers: ``status`` (the keyring facts),
   ``verify`` (the identity request and, for the same or a first account,
   the save), ``commit`` (the save after an account switch was confirmed)
@@ -66,7 +72,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
@@ -106,9 +112,11 @@ COMMIT = "commit"
 DISCONNECT = "disconnect"
 SYNC_PREVIEW = "sync_preview"
 SYNC_APPLY = "sync_apply"
+IMPORT_FETCH = "import_fetch"
+IMPORT_APPLY = "import_apply"
 _ACCOUNT_JOBS = (VERIFY, COMMIT, DISCONNECT)
 # Jobs that go to the front of the queue and end a running drain.
-_FRONT_JOBS = _ACCOUNT_JOBS + (SYNC_PREVIEW, SYNC_APPLY)
+_FRONT_JOBS = _ACCOUNT_JOBS + (SYNC_PREVIEW, SYNC_APPLY, IMPORT_FETCH, IMPORT_APPLY)
 # Automatic jobs, held back while a sync request is open.
 _AUTOMATIC_JOBS = (FINISH, DRAIN_ALL)
 REASONS = ("finish", "startup", "online", "check", "timer", "connect", "sync")
@@ -127,6 +135,9 @@ KIND_STATUS = "status"
 KIND_CONNECT = "connect"
 KIND_DISCONNECT = "disconnect"
 KIND_SYNC = "sync"
+KIND_IMPORT = "import"
+# Requests during which no automatic job starts.
+_HOLDING_KINDS = (KIND_SYNC, KIND_IMPORT)
 STEP_STATUS = "status"
 STEP_STARTED = "started"
 STEP_CHECKING = "checking"
@@ -138,6 +149,9 @@ STEP_FAILED = "failed"
 STEP_PREVIEW = "preview"
 STEP_DONE = "done"
 STEP_OUTDATED = "outdated"
+STEP_READING = "reading"  # import: {provider, step} before each request
+STEP_PLAN = "plan"  # import: the session is ready (import_session)
+STEP_REFUSED = "refused"  # import: the engine refused Import; still open
 CANCELLED = "cancelled"
 TIMED_OUT = "timed_out"
 NOT_ACCEPTED = "not_accepted"
@@ -155,6 +169,16 @@ STORE_FAILED = "store_failed"
 UNFINISHED = "unfinished"
 BUSY = "busy"
 INTERNAL = "internal"
+# Import read failures beside the ones above (FetchRefused's own codes),
+# and a failed Import whose file could not be put back.
+NOT_CONNECTED = "not_connected"
+ANOTHER_ACCOUNT = "another_account"
+SETTINGS = "settings"
+CONNECTION_CHANGED = "connection_changed"
+SIGN_IN = "sign_in"
+ROLLBACK_CONFIG = "rollback_config"
+ROLLBACK_STATE = "rollback_state"
+_PLAN_KEYS = ("providers", "truncated", "read_at", "counts", "totals")
 
 _PAIR_KEYS = ("title", "provider", "outcome", "progress", "at_total", "completed_there")
 _SUMMARY_KEYS = (
@@ -238,6 +262,7 @@ class _Request:
         self.slot: Any = None  # (verified, plan) while a switch is asked
         self.sync_stop = threading.Event()  # Stop, or the dialog closed
         self.apply_args: Any = None  # (pull, push, held rows) once asked
+        self.providers: Tuple[str, ...] = ()  # an import's trackers to read
 
     def forget(self) -> None:
         self.text = self.pasted = None
@@ -505,7 +530,8 @@ class TrackerService:
     def sync_preview(self) -> int:
         """Read every connected tracker for Sync now (``preview`` result).
         One tracker action at a time: ``busy`` while a sign-in, an account
-        job or another sync is open, or while an import waits."""
+        job, another sync or an import is open, or while the service is
+        paused."""
         with self._lock:
             req = self._new_locked(KIND_SYNC, None)
             busy = self._account_busy_locked() or self._paused
@@ -560,16 +586,80 @@ class TrackerService:
             req.sync_stop.set()
             return True
 
+    def import_fetch(self, providers: Iterable[str]) -> int:
+        """Read the whole list of each of ``providers`` for Import from the
+        trackers: ``reading`` results (``{provider, step}``) before each
+        request, then ``plan`` once the session is ready
+        (:meth:`import_session`), or ``failed`` with a code. One tracker
+        action at a time: ``busy`` while a sign-in, an account job, a sync
+        or another import is open, or while the service is paused. The
+        read stores nothing but connection upkeep."""
+        asked = set(providers)
+        wanted = tuple(p for p in _LABELS if p in asked)
+        if not wanted or len(wanted) != len(asked):
+            raise ValueError("unknown or no tracker to read")
+        with self._lock:
+            req = self._new_locked(KIND_IMPORT, None)
+            busy = self._account_busy_locked() or self._paused
+            if not busy and not self._closed:
+                req.providers = wanted
+                self._active = req
+        if busy:
+            self._end(req, STEP_FAILED, BUSY)
+        else:
+            self._enqueue(IMPORT_FETCH, None, KIND_IMPORT, rid=req.rid, front=True)
+        return req.rid
+
+    def import_session(self, rid: int) -> Any:
+        """The session of ``rid`` once its ``plan`` result was posted, for
+        the review on the Qt thread; None before, after the request ended,
+        and for any other request."""
+        with self._lock:
+            req = self._requests.get(rid)
+            if (
+                req is None
+                or req.kind != KIND_IMPORT
+                or req.cancelled
+                or req.finished
+            ):
+                return None
+            return req.slot
+
+    def import_apply(self, rid: int) -> bool:
+        """Import the session of ``rid``: ``done``, or ``refused`` with the
+        engine's code (the request stays open: an edit may cure it), or
+        ``failed``. False, and nothing runs, for a request without a
+        session or while its Import is queued or running."""
+        with self._lock:
+            req = self._requests.get(rid)
+            if (
+                req is None
+                or req.kind != KIND_IMPORT
+                or req.cancelled
+                or req.finished
+                or req.slot is None
+                or req.apply_args is not None
+            ):
+                return False
+            req.apply_args = True
+        return self._enqueue(IMPORT_APPLY, None, KIND_IMPORT, rid=rid, front=True)
+
     def cancel(self, rid: int) -> bool:
         """End request ``rid``: its sign-in stops, its queued jobs are
         dropped and nothing more is delivered for it. True when no save
         of it had started, so nothing is stored, now or later; False when
         its save started (it runs to its end; tracker_accounts_changed
-        reports the outcome)."""
+        reports the outcome). For an import: True while no Import of it
+        runs (nothing is stored but upkeep); False while it runs, and the
+        request goes on to its outcome."""
         with self._lock:
             req = self._requests.get(rid)
             if req is None:
                 return True
+            if req.kind == KIND_IMPORT and req.saving:
+                # Import is local, short and not interruptible: it runs to
+                # its end and its outcome is posted as usual.
+                return False
             started = req.saving
             req.cancelled = True
             req.stop_listen.set()
@@ -732,11 +822,11 @@ class TrackerService:
 
     def _next_locked(self) -> Optional[int]:
         """The index of the next job that may start, or None. While a sync
-        request is open, automatic jobs wait (the read must stay what
-        Apply finds); status and front jobs do not."""
+        or an import request is open, automatic jobs wait (the read must
+        stay what Apply or Import finds); status and front jobs do not."""
         if self._paused:
             return None
-        syncing = self._active is not None and self._active.kind == KIND_SYNC
+        syncing = self._active is not None and self._active.kind in _HOLDING_KINDS
         for n, job in enumerate(self._jobs):
             if syncing and job[0] in _AUTOMATIC_JOBS:
                 continue
@@ -791,7 +881,8 @@ class TrackerService:
     def _run(
         self, kind: str, title: Optional[str], reason: str, rid: Optional[int] = None
     ) -> None:
-        if kind in (STATUS, VERIFY, COMMIT, DISCONNECT, SYNC_PREVIEW, SYNC_APPLY):
+        if kind in (STATUS, VERIFY, COMMIT, DISCONNECT, SYNC_PREVIEW, SYNC_APPLY,
+                    IMPORT_FETCH, IMPORT_APPLY):
             with self._lock:
                 req = self._requests.get(rid) if rid is not None else None
                 if req is None or req.cancelled or self._closed:
@@ -803,6 +894,8 @@ class TrackerService:
                 DISCONNECT: self._disconnect_job,
                 SYNC_PREVIEW: self._sync_preview_job,
                 SYNC_APPLY: self._sync_apply_job,
+                IMPORT_FETCH: self._import_fetch_job,
+                IMPORT_APPLY: self._import_apply_job,
             }[kind](req)
             return
         config, state = self._get_config(), self._get_state()
@@ -1145,6 +1238,107 @@ class TrackerService:
             self._end(req, STEP_DONE, None, done)
         self._events.publish(EVENT_FINISHED, payload)
 
+    def _import_fetch_job(self, req: _Request) -> None:
+        """The read for Import: the lists, the plan and its session. It
+        stores nothing but connection upkeep. A cancelled read posts
+        nothing."""
+        config, state = self._get_config(), self._get_state()
+        from ..trackers import importer
+
+        current: Dict[str, Optional[str]] = {"provider": None}
+
+        def on_step(provider: str, step: str) -> None:
+            current["provider"] = provider
+            self._post(req, STEP_READING, data={"provider": provider, "step": step})
+
+        try:
+            fetched = importer.fetch_lists(
+                config,
+                state,
+                req.providers,
+                cancel=lambda: self._stop.is_set() or req.cancelled,
+                token_store=self._token_store,
+                transports=self._transports,
+                on_step=on_step,
+            )
+        except importer.Cancelled:
+            return
+        except Exception as e:
+            if self._gone(req):
+                return
+            code, data = _import_read_failure(e, current["provider"])
+            logger.info("Tracker import read did not finish (%s)", data["error"])
+            self._end(req, STEP_FAILED, code, data)
+            return
+        try:
+            from . import tracker_import
+
+            now = datetime.fromtimestamp(self._clock(), timezone.utc)
+            session = tracker_import.make_session(config, state, fetched, now)
+        except Exception as e:
+            # The lists were read: no tracker is to blame. Class name only.
+            if self._gone(req):
+                return
+            name = type(e).__name__
+            logger.warning("Tracker import plan was not made (%s)", name)
+            self._end(req, STEP_FAILED, INTERNAL, {"provider": None, "error": name})
+            return
+        with self._lock:
+            if req.cancelled or self._closed:
+                return
+            req.slot = session
+        self._post(
+            req,
+            STEP_PLAN,
+            data={
+                "providers": list(session.providers),
+                "truncated": [
+                    {"provider": p, "count": n} for p, n in session.truncated
+                ],
+                "read_at": session.read_at,
+                "counts": session.counts(),
+                "totals": session.totals(),
+            },
+        )
+
+    def _import_apply_job(self, req: _Request) -> None:
+        """Import: the engine's ``apply_plan`` with the service clock, and
+        nothing else. No drain, no check, no notification."""
+        with self._lock:
+            session = req.slot
+            if req.cancelled or self._closed or session is None:
+                return
+            req.saving = True
+        session.freeze()
+        config, state = self._get_config(), self._get_state()
+        from ..trackers import importer
+
+        now = datetime.fromtimestamp(self._clock(), timezone.utc)
+        try:
+            result = session.apply(config, state, now)
+        except importer.PlanError as e:
+            # Nothing was changed. The request stays open: an edit may
+            # cure the refusal, and Import may be asked again.
+            session.thaw()
+            with self._lock:
+                req.saving = False
+                req.apply_args = None
+            self._post(req, STEP_REFUSED, e.code or INTERNAL, {"key": e.key})
+            return
+        except importer.RollbackFailed as e:
+            code = ROLLBACK_STATE if e.file == "state" else ROLLBACK_CONFIG
+            logger.warning("Tracker import failed and was not put back (%s)", e.file)
+            self._end(req, STEP_FAILED, code, {"error": type(e).__name__})
+            return
+        except Exception as e:
+            name = type(e).__name__
+            logger.warning("Tracker import did not finish (%s)", name)
+            self._end(req, STEP_FAILED, INTERNAL, {"error": name})
+            return
+        self._end(req, STEP_DONE, None, import_done_payload(result, state))
+        if result.config_saved:
+            self._events.publish("library_updated", {"action": "tracker_import"})
+
     # ── Sign-in thread (MyAnimeList) ───────────────────────────────────
 
     def _mal_signin(self, req: _Request, listen: bool) -> None:
@@ -1278,7 +1472,50 @@ def _failure(
     return INTERNAL, {"error": name}
 
 
+def _import_read_failure(
+    error: BaseException, provider: Optional[str]
+) -> Tuple[str, Dict[str, Any]]:
+    """The code of a failed import read, and its data: the tracker and a
+    class name only."""
+    from ..trackers.importer import FetchRefused
+    from ..trackers.model import AuthRequired, RateLimited, TrackerError, Transient
+
+    name = type(error).__name__
+    provider = getattr(error, "provider", None) or provider
+    if isinstance(error, FetchRefused):
+        code = error.code
+    elif isinstance(error, AuthRequired):
+        code = SIGN_IN
+    elif isinstance(error, RateLimited):  # ProviderBlocked included
+        code = TRY_LATER
+    elif isinstance(error, Transient):  # offline, timeout, 5xx
+        code = UNREACHABLE
+    elif isinstance(error, TrackerError):
+        code = REQUEST_FAILED
+    else:
+        code = INTERNAL
+    return code, {"provider": provider, "error": name}
+
+
 # ── Payloads (no secrets: codes, counts and library titles only) ────────
+
+
+def import_done_payload(result: Any, state: Any) -> Dict[str, Any]:
+    """What Import did: library titles and numbers only. ``after`` is the
+    download baseline the series got (chapters after it download at the
+    next library check)."""
+    return {
+        "added": list(result.added),
+        "linked": list(result.linked),
+        "refreshed": result.refreshed,
+        "auto_download": [
+            {"title": title, "after": state.get_last_chapter(title)}
+            for title in result.auto_download
+        ],
+        "ahead": result.ahead,
+        "config_saved": result.config_saved,
+        "state_saved": result.state_saved,
+    }
 
 
 def pair_payload(pair: Any) -> Dict[str, Any]:

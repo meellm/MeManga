@@ -105,9 +105,12 @@ class BackgroundWorker:
         # this, results from "Oshi No Ko" would bleed into a
         # subsequent "One Piece" search because the old worker's
         # scrapers are still running.
+        # One cancel slot and pool per channel: a search replaces only
+        # its own channel's ("search" is the Search page's; the numbers
+        # are shared, so a seq never means two searches).
         self._search_seq: int = 0
-        self._search_cancel: Optional[threading.Event] = None
-        self._search_pool: Optional[ThreadPoolExecutor] = None
+        self._search_cancel: Dict[str, threading.Event] = {}
+        self._search_pool: Dict[str, ThreadPoolExecutor] = {}
         self._search_lock = threading.Lock()
         # Dedicated pool for chapter-count probes — separate from
         # the 3-slot shared pool so a busy download queue doesn't
@@ -145,20 +148,12 @@ class BackgroundWorker:
                 pool.shutdown(wait=False, cancel_futures=True)
             except Exception:
                 pass
-        # Tear down any in-flight search so its threads don't outlive
+        # Tear down every in-flight search so its threads don't outlive
         # the app and try to publish into a destroyed event bus.
         with self._search_lock:
-            cancel = self._search_cancel
-            pool = self._search_pool
-            self._search_cancel = None
-            self._search_pool = None
-        if cancel is not None:
-            cancel.set()
-        if pool is not None:
-            try:
-                pool.shutdown(wait=False, cancel_futures=True)
-            except Exception:
-                pass
+            channels = set(self._search_cancel) | set(self._search_pool)
+        for channel in channels:
+            self.cancel_search(channel)
 
     def submit_task(self, fn):
         """Run a fire-and-forget callable on the shared worker pool.
@@ -666,8 +661,31 @@ class BackgroundWorker:
     # Search
     # ------------------------------------------------------------------
 
-    def search_manga(self, query: str, sources: List[str]):
+    def cancel_search(self, channel: str = "search") -> None:
+        """End the running search of ``channel``, if any: its queued
+        sources are dropped and nothing more is published for it. A
+        request already running at a source cannot be interrupted; its
+        result is dropped."""
+        with self._search_lock:
+            cancel = self._search_cancel.pop(channel, None)
+            pool = self._search_pool.pop(channel, None)
+        if cancel is not None:
+            cancel.set()
+        if pool is not None:
+            try:
+                pool.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
+
+    def search_manga(self, query: str, sources: List[str], *, channel: str = "search"):
         """Search across multiple sources in parallel.
+
+        ``channel`` names the events (``<channel>_started``,
+        ``<channel>_result``, ``<channel>_source_done``,
+        ``<channel>_source_failed``, ``<channel>_complete``) and the slot
+        a new search replaces. The default is the Search page's, with the
+        event names it always had; another channel's search never reaches
+        its subscribers and never cancels its search.
 
         Each scraper's `search()` returns a list of `Manga` dataclasses
         — we convert each into a dict the UI can render directly and
@@ -685,11 +703,16 @@ class BackgroundWorker:
         """
         # Bail immediately if the network is down — searching 100+
         # sources with 30 s timeouts would freeze the bar for minutes.
+        started_event = f"{channel}_started"
+        result_event = f"{channel}_result"
+        done_event = f"{channel}_source_done"
+        failed_event = f"{channel}_source_failed"
+        complete_event = f"{channel}_complete"
         if self._is_offline():
-            self._events.publish("search_started", {
+            self._events.publish(started_event, {
                 "query": query, "total_sources": 0, "seq": -1,
             })
-            self._events.publish("search_complete", {
+            self._events.publish(complete_event, {
                 "query": query, "offline": True, "seq": -1,
             })
             return
@@ -706,9 +729,9 @@ class BackgroundWorker:
             self._search_seq += 1
             seq = self._search_seq
             cancel = threading.Event()
-            prev_cancel = self._search_cancel
-            prev_pool = self._search_pool
-            self._search_cancel = cancel
+            prev_cancel = self._search_cancel.get(channel)
+            prev_pool = self._search_pool.pop(channel, None)
+            self._search_cancel[channel] = cancel
         if prev_cancel is not None:
             prev_cancel.set()
         if prev_pool is not None:
@@ -732,7 +755,7 @@ class BackgroundWorker:
                 # and shows it on request.
                 logger.warning("Search on %s failed: no scraper: %s",
                                source_domain, e)
-                self._events.publish("search_source_failed", {
+                self._events.publish(failed_event, {
                     "source": source_domain, "seq": seq,
                     "error": f"no scraper: {e}",
                 })
@@ -744,7 +767,7 @@ class BackgroundWorker:
                     return 0
                 logger.warning("Search on %s failed: %s: %s",
                                source_domain, type(e).__name__, e)
-                self._events.publish("search_source_failed", {
+                self._events.publish(failed_event, {
                     "source": source_domain, "seq": seq,
                     "error": f"{type(e).__name__}: {e}",
                 })
@@ -779,10 +802,10 @@ class BackgroundWorker:
                     # unrelated query. Drop it silently — counted as
                     # source_done with 0 below.
                     continue
-                self._events.publish("search_result", payload)
+                self._events.publish(result_event, payload)
                 count += 1
             if not cancel.is_set():
-                self._events.publish("search_source_done", {
+                self._events.publish(done_event, {
                     "source": source_domain, "count": count, "seq": seq,
                 })
             return count
@@ -796,7 +819,7 @@ class BackgroundWorker:
             # popularity order regardless of which source's network
             # was fastest.
             ordered = sort_sources_by_popularity(sources)
-            self._events.publish("search_started", {
+            self._events.publish(started_event, {
                 "query": query, "total_sources": len(ordered), "seq": seq,
             })
             # Cap concurrency — 290 supported sources × 1 thread each
@@ -808,8 +831,8 @@ class BackgroundWorker:
             with self._search_lock:
                 # Register so the next search_manga can shut us down.
                 # Skip if a newer search has already replaced us.
-                if self._search_cancel is cancel:
-                    self._search_pool = pool
+                if self._search_cancel.get(channel) is cancel:
+                    self._search_pool[channel] = pool
                 else:
                     # We were cancelled before even starting; bail.
                     try:
@@ -831,7 +854,7 @@ class BackgroundWorker:
                     except Exception as e:
                         if cancel.is_set():
                             break
-                        self._events.publish("search_source_failed", {
+                        self._events.publish(failed_event, {
                             "source": src, "seq": seq,
                             "error": f"timeout/{type(e).__name__}",
                         })
@@ -840,8 +863,13 @@ class BackgroundWorker:
                     pool.shutdown(wait=False, cancel_futures=True)
                 except Exception:
                     pass
+                with self._search_lock:
+                    if self._search_pool.get(channel) is pool:
+                        del self._search_pool[channel]
+                    if self._search_cancel.get(channel) is cancel:
+                        del self._search_cancel[channel]
                 if not cancel.is_set():
-                    self._events.publish("search_complete", {
+                    self._events.publish(complete_event, {
                         "query": query, "seq": seq,
                     })
 

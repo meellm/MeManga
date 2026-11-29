@@ -12,6 +12,7 @@ from __future__ import annotations
 import io
 import json
 import os
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -857,3 +858,520 @@ def test_link_and_unlink_are_offline_and_mark_nothing(make_lib):
     assert lib.entry("Solo") == plain
     assert importer.unlink(lib.config, lib.state, "Solo", MAL) is False
     assert no_pending(lib.state.get("manga"))
+
+
+# ── Codes, one atomic change and read-only questions ────────────────────
+# The desktop app reads codes instead of the sentences, changes several
+# fields of a row at once, and asks the plan before and after an edit.
+
+def _second(tmp_path):
+    """Another library beside the fixture's, in its own folder."""
+    root = tmp_path / "second"
+    root.mkdir()
+    return Library(root)
+
+
+def _local(*manga):
+    return importer._Local.of({"manga": [dict(m) for m in manga]})
+
+
+def _refused(call, *args, **kwargs):
+    with pytest.raises(PlanError) as refused:
+        call(*args, **kwargs)
+    return refused.value
+
+
+def _dropped_plan(lib):
+    return plan_for(lib, item(ANILIST, 20, "DROPPED", 10, titles=("Gone",)),
+                    item(ANILIST, 51, "CURRENT", 0, titles=("Fresh Start",)),
+                    item(ANILIST, 52, "CURRENT", 9, titles=("Needs Source",)))
+
+
+ROW_RULES = [
+    # (code, edit, key, the message of today)
+    ("follow", lambda p: p.set_follow("anilist:4", MAL), "anilist:4",
+     "row anilist:4: follow must name a tracker of the row"),
+    ("fixed", lambda p: p.set_select("anilist:1", True), "anilist:1",
+     "row anilist:1: a linked row cannot be selected or changed"),
+    ("title_type", lambda p: p.change("anilist:4", title=5), "anilist:4",
+     "the title must be text"),
+    ("title_empty", lambda p: p.set_title("anilist:4", "  "), "anilist:4",
+     "the title is empty"),
+    ("title_long", lambda p: p.set_title("anilist:4", "x" * 201), "anilist:4",
+     "the title is longer than 200 characters"),
+    ("title_control", lambda p: p.set_title("anilist:4", "A B"), "anilist:4",
+     "the title contains control characters"),
+    ("title_not_used", lambda p: p.change("anilist:2", title="Other"), "anilist:2",
+     "row anilist:2: a title is only set on a row that creates a series"),
+    ("link_candidate", lambda p: p.set_link("anilist:4", "Bound"), "anilist:4",
+     "row anilist:4: link_to must be one of the row's candidates; use tracker link "
+     "for any other series"),
+    ("link_needed", lambda p: p.set_link("anilist:2", None), "anilist:2",
+     "row anilist:2: choose the series to link to, or do not select it"),
+    ("unresolved", lambda p: p.set_select("anilist:3", True), "anilist:3",
+     "row anilist:3: choose a series to link to, or a title that is not in use"),
+    # The shared-title site: "Same New" is free here, but row 7 has it too.
+    ("unresolved", lambda p: p.set_select("anilist:6", True), "anilist:6",
+     "row anilist:6: choose a series to link to, or a title that is not in use"),
+    ("source_not_used", lambda p: p.set_source("anilist:2", SOURCE), "anilist:2",
+     "row anilist:2: a source is only set on a row that creates a series"),
+    ("source_type", lambda p: p.change("anilist:4", source_url=5), "anilist:4",
+     "the source address must be text"),
+    ("source_address", lambda p: p.set_source("anilist:4", "javascript:alert(1)"),
+     "anilist:4", "row anilist:4: the source address is not a plain http(s) address"),
+    ("source_unsupported",
+     lambda p: p.set_source("anilist:4", "https://unsupported.invalid/x"), "anilist:4",
+     "row anilist:4: the source address is not on a supported source"),
+    ("auto_no_source", lambda p: p.set_auto_download("anilist:4", True), "anilist:4",
+     "row anilist:4: auto-download needs a source"),
+    ("auto_not_selected", lambda p: p.set_auto_download("anilist:16", True), "anilist:16",
+     "row anilist:16: auto-download needs a selected row that creates a series"),
+    ("field", lambda p: p.change("anilist:4", note="x"), None,
+     "that is not a field a row change can set"),
+    ("field", lambda p: p.set_select("anilist:4", 1), "anilist:4",
+     "select must be true or false"),
+]
+
+
+@pytest.mark.parametrize("code, edit, key, message", ROW_RULES,
+                         ids=[f"{r[0]}-{n}" for n, r in enumerate(ROW_RULES)])
+def test_every_row_rule_raises_its_code_with_its_message(matched, code, edit, key,
+                                                         message):
+    _lib, plan = matched
+    before = importer.dump_plan(plan)
+    refused = _refused(edit, plan)
+    assert (refused.code, refused.key, str(refused)) == (code, key, message)
+    assert code in importer.ISSUE_CODES
+    assert importer.dump_plan(plan) == before
+
+
+def test_the_status_and_auto_download_rules_raise_their_codes(make_lib):
+    lib = make_lib()
+    plan = _dropped_plan(lib)
+    for key in ("anilist:20", "anilist:51"):
+        plan.set_source(key, SOURCE)
+    refused = _refused(plan.set_auto_download, "anilist:20", True)
+    assert (refused.code, refused.key, str(refused)) == (
+        "auto_not_reading", "anilist:20",
+        "row anilist:20: auto-download is only for a series being read")
+    refused = _refused(plan.set_auto_download, "anilist:51", True)
+    assert (refused.code, str(refused)) == (
+        "auto_no_progress", "row anilist:51: auto-download needs progress of at "
+        "least 1 on the tracker; import it as manual and switch later")
+    # A row whose followed status is not known (only a changed plan has one).
+    row = plan.row("anilist:52")
+    known = row.remote
+    row.remote = {ANILIST: replace(known[ANILIST], status="HIATUS")}
+    refused = _refused(plan.change, "anilist:52", select=False)
+    assert (refused.code, refused.key, str(refused)) == (
+        "status_unknown", "anilist:52", "row anilist:52: the tracker status is not known")
+    row.remote = known
+    # A plan file is refused with the code of its row.
+    data = plan.to_dict()
+    _row(data, "anilist:20")["auto_download"] = True
+    refused = _refused(importer.load_plan, json.dumps(data))
+    assert (refused.code, refused.key) == ("auto_not_reading", "anilist:20")
+    assert str(refused).endswith(". Nothing was changed.")
+
+
+def test_every_plan_rule_raises_its_code(matched):
+    _lib, plan = matched
+    rows_ = rows(plan)
+    # library: a linked row whose series lost its link, and a link target
+    # that is gone. No row named.
+    without_bound = [m for m in LOCAL if m["title"] != "Bound"]
+    issue = importer._plan_issue(plan, _local(*without_bound,
+                                              {"title": "Bound", "sources": []}))
+    assert issue == importer.Issue("library", None,
+                                   "the library changed since this plan was made")
+    without_target = [m for m in LOCAL if m["title"] != "Match Me"]
+    assert importer._plan_issue(plan, _local(*without_target)).code == "library"
+    # entry_linked: the tracker entry of a selected row is linked here now.
+    issue = importer._plan_issue(plan, _local(*LOCAL, {
+        "title": "Other", "sources": [], "trackers": {"anilist": {"id": 4}}}))
+    assert issue == importer.Issue(
+        "entry_linked", "anilist:4",
+        "row anilist:4: that tracker entry is already linked to another series")
+    # series_linked: the link target is already linked on that tracker.
+    changed = [m for m in LOCAL if m["title"] != "Via Mal"]
+    changed.append({"title": "Via Mal", "sources": [],
+                    "trackers": {"mal": {"id": 900}, "anilist": {"id": 999}}})
+    issue = importer._plan_issue(plan, _local(*changed))
+    assert issue == importer.Issue(
+        "series_linked", "anilist:13",
+        "row anilist:13: the series is already linked on AniList; import never "
+        "replaces a link")
+    # entry_twice and series_twice: rows a file could hold, not build_plan.
+    twin = replace(rows_["anilist:4"], key="anilist:4b")
+    plan.rows.append(twin)
+    assert plan.problem() == importer.Issue(
+        "entry_twice", "anilist:4b", "row anilist:4b: that tracker entry is in two rows")
+    plan.rows.remove(twin)
+    second = rows_["anilist:2"]
+    other = replace(second, key="anilist:99",
+                    remote={ANILIST: replace(second.remote[ANILIST], media_id=99)})
+    plan.rows.append(other)
+    assert plan.problem() == importer.Issue(
+        "series_twice", "anilist:99",
+        "row anilist:99: two rows link the same series on one tracker")
+    plan.rows.remove(other)
+    assert plan.problem() is None
+
+
+def test_check_and_apply_refusals_carry_their_codes(matched, monkeypatch):
+    lib, plan = matched
+    cases = {
+        "future": NOW - timedelta(minutes=10),
+        "expired": NOW + timedelta(hours=24, seconds=1),
+    }
+    for code, when in cases.items():
+        refused = _refused(importer.check_plan, plan, lib.config, lib.state, now=when)
+        assert (refused.code, refused.key) == (code, None)
+    plan.set_title("anilist:4", "Match Me")  # a new row onto a library title
+    refused = _refused(importer.check_plan, plan, lib.config, lib.state, now=NOW)
+    assert (refused.code, refused.key, str(refused)) == (
+        "title_taken", "anilist:4",
+        "row anilist:4: the title is already in the library. Nothing was changed.")
+    plan.set_title("anilist:4", "Fresh")
+    manga = lib.config.get("manga")
+    lib.config.set("manga", manga + [{"title": "Added Later", "sources": []}])
+    refused = _refused(importer.check_plan, plan, lib.config, lib.state, now=NOW)
+    assert (refused.code, refused.key, str(refused)) == (
+        "library", None,
+        "The library changed since this plan was made; make a new plan. Nothing was "
+        "changed.")
+    lib.config.set("manga", manga)
+    lib.state.trackers.connect_account(MAL, 999, "other", connection_id="c" * 32)
+    refused = _refused(importer.check_plan, plan, lib.config, lib.state, now=NOW)
+    assert (refused.code, refused.key) == ("connection", None)
+    assert str(refused) == ("This plan is for another connection (MyAnimeList); make a "
+                            "new plan. Nothing was changed.")
+
+
+def test_the_commit_refusals_carry_their_codes(make_lib, monkeypatch):
+    lib = make_lib({"title": "Existing", "sources": []})
+    plan = plan_for(lib, item(ANILIST, 90, "CURRENT", 4, titles=("Coming",)))
+    before = lib.files()
+    lib.state.load_error = "broken"
+    refused = _refused(apply, plan, lib)
+    assert (refused.code, str(refused)) == (
+        "load_error", "The config or state file could not be loaded. Nothing was changed.")
+    refused = _refused(importer.link, lib.config, lib.state, "Existing", MAL, 5)
+    assert refused.code == "load_error"  # the commit's own site
+    lib.state.load_error = None
+
+    def unreadable(path):
+        raise OSError(13, "Permission denied")
+    with monkeypatch.context() as m:
+        m.setattr(importer, "_read_bytes", unreadable)
+        refused = _refused(apply, plan, lib)
+    assert (refused.code, str(refused)) == (
+        "files", "Could not read the library files (Permission denied). Nothing was "
+        "changed.")
+    with monkeypatch.context() as m:
+        m.setattr(type(lib.state.trackers), "set_snapshot", lambda *a, **k: False)
+        refused = _refused(apply, plan, lib)
+    assert (refused.code, refused.key, str(refused)) == (
+        "connection", None,
+        "AniList is not connected any more; make a new plan. Nothing was changed.")
+    assert lib.files() == before
+
+
+@pytest.mark.parametrize("failing, file", [("config.yaml", "config"),
+                                           ("state.json", "state")])
+def test_a_failed_write_back_names_its_file(ready, monkeypatch, failing, file):
+    lib, plan, _order = ready
+    real_put_back = importer._put_back
+
+    def config_save(self):
+        # The config file is replaced, then the save fails.
+        (lib.root / "config.yaml").write_text("changed: true\n", encoding="utf-8")
+        raise OSError("No space left on device")
+
+    def put_back(path, original):
+        if path.name == failing:
+            raise OSError("read-only file system")
+        real_put_back(path, original)
+    monkeypatch.setattr(Config, "save", config_save)
+    monkeypatch.setattr(importer, "_put_back", put_back)
+    with pytest.raises(RollbackFailed) as failed:
+        apply(plan, lib)
+    assert failed.value.file == file
+
+
+def _fields(row):
+    return {name: getattr(row, name) for name in importer.EDITABLE}
+
+
+def test_a_change_of_several_fields_is_all_or_nothing(make_lib):
+    lib = make_lib(*LOCAL)
+    remote = REMOTE + (item(ANILIST, 50, "CURRENT", 40, titles=("Read Along",)),
+                       *_merged("CURRENT", "dropped", 200, 100))
+    plan = plan_for(lib, *remote)
+    before = _fields(plan.row("anilist:4"))
+    refused = _refused(plan.change, "anilist:4", title="Fresh Two",
+                       source_url="javascript:x")
+    assert refused.code == "source_address"
+    assert _fields(plan.row("anilist:4")) == before
+
+    # Unselect plus auto-download off: one call; the setters only in the
+    # right order.
+    key = "anilist:50"
+    plan.change(key, source_url=f" {SOURCE} ", auto_download=True)
+    assert plan.row(key).source_url == SOURCE
+    assert _refused(plan.set_select, key, False).code == "auto_not_selected"
+    plan.change(key, select=False, auto_download=False)
+    assert (plan.row(key).select, plan.row(key).auto_download) == (False, False)
+
+    # Link plus source off.
+    plan.set_source("anilist:3", SOURCE)
+    assert _refused(plan.set_link, "anilist:3", "twice-a").code == "source_not_used"
+    plan.change("anilist:3", link_to="twice-a", source_url=None)
+    assert (plan.row("anilist:3").link_to, plan.row("anilist:3").source_url) == (
+        "twice-a", None)
+
+    # Follow plus auto-download off: the other list says dropped.
+    both = "anilist:30+mal:31"
+    assert plan.row(both).follow == ANILIST
+    plan.change(both, source_url=SOURCE, auto_download=True)
+    assert _refused(plan.set_follow, both, MAL).code == "auto_not_reading"
+    plan.change(both, follow=MAL, auto_download=False)
+    assert (plan.row(both).follow, plan.row(both).status) == (MAL, "plan")
+
+    assert _refused(plan.change, both, conflict=False).code == "field"
+    assert plan.problem() is None
+
+
+def test_problem_is_none_for_default_plans_and_names_the_row(matched, tmp_path):
+    lib, plan = matched
+    assert plan.problem() is None
+    other = _second(tmp_path)
+    defaults = [
+        _dropped_plan(other),
+        plan_for(other, *_merged("CURRENT", "dropped", 100, 100)),
+        plan_for(other, *_merged("CURRENT", "reading", 1, 2)),
+        plan_for(lib, *REMOTE, prefer=MAL),
+        plan_for(lib, *REMOTE, statuses=["reading", "plan"]),
+    ]
+    assert all(p.problem() is None for p in defaults)
+
+    plan.set_title("anilist:4", "Match Me")  # a library title
+    assert plan.problem() == importer.Issue(
+        "title_taken", "anilist:4", "row anilist:4: the title is already in the library")
+    plan.set_title("anilist:4", "Fresh")
+    plan.set_title("anilist:8", "fresh")  # the same title as another new row
+    assert plan.problem() == importer.Issue(
+        "title_twice", "anilist:8",
+        "row anilist:8: two new series would have the same title or folder")
+    with pytest.raises(ValueError):
+        importer.load_plan(importer.dump_plan(plan)).problem()
+
+
+def test_select_and_auto_download_questions_for_every_state(matched, tmp_path):
+    _lib, plan = matched
+    expected = {
+        # key: (select_issue, auto_download_issue)
+        "anilist:1": ("fixed", "fixed"),
+        "anilist:5": ("fixed", "fixed"),
+        "anilist:2": (None, "auto_not_selected"),  # suggested: it links
+        "anilist:3": ("unresolved", "auto_not_selected"),
+        "anilist:6": ("unresolved", "auto_not_selected"),
+        "anilist:15": ("unresolved", "auto_not_selected"),
+        "anilist:4": (None, "auto_no_source"),
+        "anilist:16": (None, "auto_not_selected"),
+    }
+    for key, (select, auto) in expected.items():
+        assert (plan.select_issue(key), plan.auto_download_issue(key)) == (select, auto), key
+        assert plan.can_auto_download(key) is (plan.auto_download_issue(key) is None)
+        assert plan.row(key).dropped is False
+    plan.set_source("anilist:4", SOURCE)
+    assert plan.auto_download_issue("anilist:4") is None
+    assert plan.can_auto_download("anilist:4") is True
+    plan.set_auto_download("anilist:4", True)
+    assert plan.auto_download_issue("anilist:4") is None  # already on
+
+    dropped = _dropped_plan(_second(tmp_path))
+    for key in ("anilist:20", "anilist:51", "anilist:52"):
+        dropped.set_source(key, SOURCE)
+    assert dropped.row("anilist:20").dropped is True
+    assert dropped.row("anilist:51").dropped is False
+    issues = {k: dropped.auto_download_issue(k) for k in
+              ("anilist:20", "anilist:51", "anilist:52")}
+    assert issues == {"anilist:20": "auto_not_reading", "anilist:51": "auto_no_progress",
+                      "anilist:52": None}
+    for key in issues:
+        assert dropped.can_auto_download(key) is (issues[key] is None)
+
+
+def test_skip_codes_and_follow_bases(matched, tmp_path):
+    _lib, plan = matched
+    lib = _second(tmp_path)
+    found = {key: importer.skip_code(row) for key, row in rows(plan).items()}
+    assert found["anilist:5"] == "status_unknown"
+    assert found["anilist:14"] == "progress_range"
+    assert {k for k, v in found.items() if v is not None} == {"anilist:5", "anilist:14"}
+    untitled = plan_for(lib, item(ANILIST, 17, titles=(" ",)))
+    [row] = untitled.rows
+    assert (row.match, importer.skip_code(row)) == (SKIPPED, "no_title")
+    assert row.note == "skipped: no usable title"
+    assert rows(plan)["anilist:5"].note == "skipped: AniList status not known to this version"
+    assert rows(plan)["anilist:14"].note == (
+        "skipped: AniList progress is outside the supported range")
+
+    def remote(anilist_status, mal_status, times):
+        a, m = _merged(anilist_status, mal_status, *times)
+        return {ANILIST: a.entry, MAL: m.entry}
+
+    cases = [
+        # remote, prefer, follow_basis, default_follow (as it always was)
+        ({ANILIST: item(ANILIST, 1).entry}, None,
+         (ANILIST, False, "single"), (ANILIST, False, "")),
+        (remote("CURRENT", "dropped", (200, 100)), None,
+         (ANILIST, True, "later"),
+         (ANILIST, True, "AniList: CURRENT · MyAnimeList: dropped; following AniList "
+                         "(updated later)")),
+        (remote("CURRENT", "dropped", (100, 100)), None,
+         (MAL, True, "undecided"),
+         (MAL, True, "AniList: CURRENT · MyAnimeList: dropped; following MyAnimeList "
+                     "(the dates could not decide)")),
+        (remote("CURRENT", "dropped", (None, 200)), None,
+         (MAL, True, "undecided"),
+         (MAL, True, "AniList: CURRENT · MyAnimeList: dropped; following MyAnimeList "
+                     "(the dates could not decide)")),
+        (remote("CURRENT", "dropped", (100, 200)), ANILIST,
+         (ANILIST, True, "preferred"),
+         (ANILIST, True, "AniList: CURRENT · MyAnimeList: dropped; following AniList "
+                         "(chosen with --prefer)")),
+        (remote("CURRENT", "reading", (1, 2)), None,
+         (MAL, False, "later"), (MAL, False, "")),
+    ]
+    for value, prefer, basis, follow in cases:
+        assert importer.follow_basis(value, prefer) == basis
+        assert importer.default_follow(value, prefer) == follow
+        assert basis[2] in importer.FOLLOW_BASES
+
+
+def test_fetch_steps_cancel_and_refusals(make_lib, monkeypatch):
+    lib = make_lib()
+    before = lib.files()
+    steps = []
+    sessions, wired = transports(
+        [anilist_viewer(), anilist_chunk((100, "CURRENT", 4, "Listed"))],
+        [mal_user(), mal_page((200, "reading", 2, "Also Listed"))])
+    importer.fetch_lists(lib.config, lib.state, [MAL, ANILIST], token_store=lib.store,
+                         transports=wired, on_step=lambda p, s: steps.append((p, s)))
+    assert steps == [(ANILIST, "account"), (ANILIST, "list"), (MAL, "account"),
+                     (MAL, "list")]
+
+    # A cancel asked at the account step: the identity is read, the list
+    # is not, nothing is written.
+    asked = []
+    sessions, wired = transports([anilist_viewer()], [mal_user()])
+    with pytest.raises(importer.Cancelled):
+        importer.fetch_lists(lib.config, lib.state, [ANILIST, MAL], cancel=lambda: bool(asked),
+                             token_store=lib.store, transports=wired,
+                             on_step=lambda p, s: asked.append((p, s)))
+    assert asked == [(ANILIST, "account")]
+    assert len(sessions[ANILIST].calls) == 1 and sessions[MAL].calls == []
+    assert lib.files() == before
+
+    def refusal(providers, sessions_, **kwargs):
+        _sessions, wired_ = transports(*sessions_)
+        with pytest.raises(importer.FetchRefused) as refused:
+            importer.fetch_lists(lib.config, lib.state, providers, token_store=lib.store,
+                                 transports=wired_, **kwargs)
+        assert isinstance(refused.value, TrackerError)
+        return refused.value.code, str(refused.value)
+
+    assert refusal([ANILIST], ([anilist_viewer(user_id=1)], ())) == (
+        "another_account", "The stored AniList sign-in belongs to another account; "
+        "connect again. Nothing was changed.")
+
+    def switched(provider, step):
+        if step == "list":  # another account is connected while the list is read
+            lib.state.trackers.connect_account(ANILIST, 999, "other",
+                                               connection_id="c" * 32)
+    assert refusal([ANILIST], ([anilist_viewer(),
+                                anilist_chunk((100, "CURRENT", 4, "Listed"))], ()),
+                   on_step=switched) == (
+        "connection_changed",
+        "The AniList connection changed while its list was read; nothing was changed.")
+    lib.state.trackers.connect_account(ANILIST, ACCOUNT_IDS[ANILIST], ACCOUNT_NAME,
+                                       connection_id=CIDS[ANILIST], auth_state="ok")
+
+    from memanga.trackers import anilist
+
+    def unusable(self, **kwargs):
+        raise ValueError("a setting the client refuses")
+    with monkeypatch.context() as m:
+        m.setattr(anilist.AniListClient, "viewer", unusable)
+        assert refusal([ANILIST], ((), ())) == (
+            "settings", "AniList could not be read with the current settings "
+            "(trackers.anilist.client_id). Nothing was changed.")
+    lib.state.trackers.disconnect(MAL)
+    assert refusal([MAL], ((), ())) == (
+        "not_connected", "MyAnimeList is not connected; connect it first.")
+
+
+ADDRESSES = [
+    (SOURCE, None, "mangadex.org"),
+    ("https://www.MangaDex.org/title/x", None, "mangadex.org"),
+    ("http://mangadex.org/title/x", None, "mangadex.org"),
+    ("https://sub.mangadex.org/title/x", None, "sub.mangadex.org"),
+    ("https://unsupported.invalid/x", "source_unsupported", "unsupported.invalid"),
+    ("javascript:alert(1)", "source_address", None),
+    ("https://u@mangadex.org/title/x", "source_address", None),
+    ("https://mangadex.org:8080/title/x", "source_address", None),
+    ("https://mangadex.org/a b", "source_address", None),
+    ("ftp://mangadex.org/x", "source_address", None),
+    ("https://mangadex..org/x", "source_address", None),
+    ("https://mangadex.org/" + "x" * 2048, "source_address", None),
+    (5, "source_type", None),
+]
+
+
+@pytest.mark.parametrize("value, code, host", ADDRESSES)
+def test_the_moved_address_rule_gives_the_same_answers(value, code, host):
+    from memanga.downloader import sources
+
+    issue = sources.source_url_issue(value)
+    assert (issue[0] if issue else None) == code
+    assert importer.source_url_problem(value) == (issue[1] if issue else None)
+    if isinstance(value, str):
+        assert sources.source_host(value) == importer._source_host(value) == host
+    assert sources.MAX_SOURCE_URL == 2048
+
+
+def test_the_importer_uses_the_moved_rule(monkeypatch, matched):
+    from memanga.downloader import sources
+
+    _lib, plan = matched
+    monkeypatch.setattr(sources, "source_url_issue",
+                        lambda value: ("source_unsupported", "replaced rule"))
+    monkeypatch.setattr(sources, "source_host", lambda url: "replaced.host")
+    assert importer.source_url_problem(SOURCE) == "replaced rule"
+    assert importer._source_host(SOURCE) == "replaced.host"
+    refused = _refused(plan.set_source, "anilist:4", SOURCE)
+    assert (refused.code, str(refused)) == ("source_unsupported",
+                                            "row anilist:4: replaced rule")
+    monkeypatch.setattr(sources, "_has_control", lambda text: True)
+    assert importer.title_problem("Plain") == "the title contains control characters"
+
+
+def test_the_plan_file_does_not_change_with_the_new_questions(matched):
+    lib, plan = matched
+    text = importer.dump_plan(plan)
+    data = json.loads(text)
+    assert list(data) == list(importer._TOP_KEYS)
+    assert all(list(row) == list(importer._ROW_KEYS) for row in data["rows"])
+    for row in plan.rows:
+        plan.select_issue(row.key)
+        plan.auto_download_issue(row.key)
+        assert plan.row(row.key) is row
+    assert plan.problem() is None
+    _refused(plan.change, "anilist:4", title="Other", source_url="javascript:x")
+    assert importer.dump_plan(plan) == text
+    assert importer.dump_plan(importer.load_plan(text)) == text
+    again = plan_for(lib, *REMOTE)
+    assert importer.dump_plan(again) == text
+    assert "_index" not in text and "_local" not in text

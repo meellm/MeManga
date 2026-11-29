@@ -1456,3 +1456,108 @@ class TestSharedChapterPipeline:
 
         assert self._names(events)[-1] == "download_cancelled"
         assert not state.is_chapter_downloaded("Vinland Saga", "71")
+
+
+class TestSearchChannels:
+    """A search on its own channel (the source chooser's) reaches only its
+    own subscribers and its own cancel slot; the Search page's channel is
+    the default, with the event names it always had."""
+
+    SUFFIXES = ("started", "result", "source_done", "source_failed", "complete")
+
+    @pytest.fixture
+    def gates(self, monkeypatch):
+        """Fake scrapers: each source answers one hit for the query; a
+        source with a gate waits for it."""
+        import types
+        import memanga.scrapers as scrapers
+
+        gates: dict[str, threading.Event] = {}
+
+        class Fake:
+            def __init__(self, domain):
+                self.domain = domain
+
+            def search(self, query):
+                gate = gates.get(self.domain)
+                if gate is not None:
+                    gate.wait(10)
+                return [types.SimpleNamespace(
+                    title=f"{query} on {self.domain}",
+                    url=f"https://{self.domain}/{query}",
+                    cover_url=None, description=None)]
+        monkeypatch.setattr(scrapers, "get_scraper", lambda domain: Fake(domain))
+        yield gates
+        for gate in gates.values():
+            gate.set()
+
+    def _record(self, bus, *channels):
+        seen = []
+        for channel in channels:
+            for suffix in self.SUFFIXES:
+                name = f"{channel}_{suffix}"
+                bus.subscribe(name, lambda data, n=name: seen.append((n, data)))
+        return seen
+
+    @staticmethod
+    def _until(bus, test, timeout=5.0):
+        import time
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            bus.poll()
+            if test():
+                return True
+            time.sleep(0.02)
+        bus.poll()
+        return test()
+
+    def test_each_channel_publishes_only_its_own_events(self, worker, event_bus, gates):
+        seen = self._record(event_bus, "search", "source_choice")
+        worker.search_manga("piece", ["a.test", "b.test"], channel="source_choice")
+        assert self._until(event_bus, lambda: any(
+            n == "source_choice_complete" for n, _d in seen))
+        names = [n for n, _d in seen]
+        assert not any(n.startswith("search_") for n in names)
+        assert set(names) == {"source_choice_started", "source_choice_result",
+                              "source_choice_source_done", "source_choice_complete"}
+        assert names.count("source_choice_result") == 2
+
+        seen.clear()
+        worker.search_manga("piece", ["a.test"])  # the Search page's
+        assert self._until(event_bus, lambda: any(n == "search_complete" for n, _d in seen))
+        names = [n for n, _d in seen]
+        assert set(names) == {"search_started", "search_result", "search_source_done",
+                              "search_complete"}
+        result = next(d for n, d in seen if n == "search_result")
+        assert set(result) == {"title", "url", "cover_url", "description", "source", "seq"}
+
+    def test_a_new_search_or_a_cancel_ends_only_its_own_channel(self, worker, event_bus,
+                                                                 gates):
+        seen = self._record(event_bus, "search", "source_choice")
+        gates["slow.test"] = threading.Event()
+        worker.search_manga("old", ["slow.test"])
+        first = worker._search_cancel["search"]
+        worker.search_manga("pick", ["slow.test"], channel="source_choice")
+        chooser = worker._search_cancel["source_choice"]
+
+        worker.search_manga("new", ["fast.test"])  # replaces the Search page's only
+        assert first.is_set() and not chooser.is_set()
+        assert self._until(event_bus, lambda: any(
+            n == "search_complete" and d["query"] == "new" for n, d in seen))
+
+        worker.cancel_search("source_choice")
+        assert chooser.is_set()
+        assert "source_choice" not in worker._search_cancel
+        worker.cancel_search("source_choice")  # nothing left: no error
+        gates["slow.test"].set()
+        assert not self._until(event_bus, lambda: any(
+            n.endswith("_complete") and d["query"] in ("old", "pick") for n, d in seen),
+            timeout=1.0)
+
+        gates["slower.test"] = threading.Event()
+        worker.search_manga("a", ["slower.test"])
+        worker.search_manga("b", ["slower.test"], channel="source_choice")
+        both = [worker._search_cancel["search"], worker._search_cancel["source_choice"]]
+        worker.shutdown()
+        assert all(cancel.is_set() for cancel in both)
+        assert worker._search_cancel == {} and worker._search_pool == {}

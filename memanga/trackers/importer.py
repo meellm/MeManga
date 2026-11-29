@@ -13,7 +13,10 @@ and it imports neither the CLI nor Qt.
    starts with no source and no auto-download.
 3. The front end changes rows only through the :class:`Plan` methods,
    which apply the same rules a plan file is checked with
-   (:func:`load_plan`, :func:`check_plan`).
+   (:func:`load_plan`, :func:`check_plan`). :meth:`Plan.change` sets
+   several fields of a row at once; :meth:`Plan.problem` answers the
+   rules over the whole plan. Every refusal carries a code
+   (:data:`ISSUE_CODES`) beside its sentence.
 4. :func:`apply_plan` checks the plan again with the config and state
    locked and writes both files: state first, then the config. A failure
    at any point puts both files back as they were.
@@ -90,7 +93,6 @@ MAX_CLOCK_SKEW = timedelta(minutes=5)
 MAX_ROW_TITLES = 12
 MAX_REMOTE_TITLE = 300
 MAX_TITLE = 200
-MAX_SOURCE_URL = 2048
 MAX_PAGE_URL = 2048
 _MAX_TEXT = 2000  # candidates, notes and other plain text in a plan
 _MAX_WORD = 64  # raw statuses and formats
@@ -137,7 +139,6 @@ _REMOTE_KEYS = (
 )
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _DIGITS = re.compile(r"[0-9]{1,10}")
-_HOST_LABEL = re.compile(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?")
 
 # Formats listed but not selected by default.
 NOVEL_FORMATS = frozenset({"NOVEL", "light_novel", "novel"})
@@ -149,7 +150,33 @@ _STATUS_RANK = {PLAN: 1, ON_HOLD: 2, COMPLETED: 3, READING: 4}
 
 class PlanError(TrackerError):
     """A plan, a plan file or a row change was refused. Nothing was
-    changed. The message never repeats the refused value."""
+    changed. The message never repeats the refused value.
+
+    ``code`` names the rule that refused (see :data:`ISSUE_CODES`), or is
+    None for a plan file that is not well formed; ``key`` is the row's key
+    when the refusal is about one row."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: Optional[str] = None,
+        key: Optional[str] = None,
+        provider: Optional[str] = None,
+    ):
+        super().__init__(message, provider=provider)
+        self.code = code
+        self.key = key
+
+
+class FetchRefused(TrackerError):
+    """A fetch was refused before or after a list was read: ``code`` is
+    ``not_connected``, ``another_account``, ``settings`` or
+    ``connection_changed``. Nothing was changed."""
+
+    def __init__(self, message: str, *, code: str, provider: Optional[str] = None):
+        super().__init__(message, provider=provider)
+        self.code = code
 
 
 class Cancelled(TrackerError):
@@ -175,7 +202,63 @@ class LinkConflict(TrackerError):
 
 class RollbackFailed(TrackerError):
     """A change failed and a file could not be put back as it was. The
-    message says which and what to do."""
+    message says which and what to do; ``file`` is ``"config"`` or
+    ``"state"``."""
+
+    def __init__(self, message: str, *, file: Optional[str] = None):
+        super().__init__(message)
+        self.file = file
+
+
+@dataclass(frozen=True)
+class Issue:
+    """A rule the plan breaks: its code, the row it is about (or None)
+    and the engine's sentence."""
+
+    code: str
+    key: Optional[str]
+    text: str
+
+
+# Codes of the rules (PlanError.code, Issue.code).
+ISSUE_CODES = (
+    "follow",
+    "fixed",
+    "status_unknown",
+    "title_type",
+    "title_empty",
+    "title_long",
+    "title_control",
+    "title_not_used",
+    "link_candidate",
+    "link_needed",
+    "unresolved",
+    "source_not_used",
+    "source_type",
+    "source_address",
+    "source_unsupported",
+    "auto_not_selected",
+    "auto_not_reading",
+    "auto_no_source",
+    "auto_no_progress",
+    "library",
+    "entry_linked",
+    "entry_twice",
+    "series_linked",
+    "series_twice",
+    "title_taken",
+    "title_twice",
+    "load_error",
+    "future",
+    "expired",
+    "connection",
+    "files",
+    "field",
+)
+# Why a row is skipped (skip_code).
+SKIP_CODES = ("status_unknown", "progress_range", "no_title")
+# How the followed tracker of a row was chosen (follow_basis).
+FOLLOW_BASES = ("single", "preferred", "later", "undecided")
 
 
 # ── Small helpers ───────────────────────────────────────────────────────
@@ -214,65 +297,58 @@ def _normalized(title: str) -> str:
     return "".join(c for c in text if unicodedata.category(c)[0] not in ("P", "Z", "C"))
 
 
+# The address rule lives in ``downloader.sources`` so that the desktop
+# app's Qt thread can check an address with it without importing this
+# module. It is imported where it is used, as ``_folder_key`` does: a
+# module-level import would load the whole downloader package wherever
+# this module (or ``sync``) is imported.
+
+
 def _has_control(text: str) -> bool:
-    return any(unicodedata.category(c) in ("Cc", "Zl", "Zp") for c in text)
+    from ..downloader.sources import _has_control as has_control
+
+    return has_control(text)
+
+
+def _title_issue(value: Any) -> Optional[Tuple[str, str]]:
+    if not isinstance(value, str):
+        return "title_type", "the title must be text"
+    text = value.strip()
+    if not text:
+        return "title_empty", "the title is empty"
+    if len(text) > MAX_TITLE:
+        return "title_long", f"the title is longer than {MAX_TITLE} characters"
+    if _has_control(text):
+        return "title_control", "the title contains control characters"
+    return None
 
 
 def title_problem(value: Any) -> Optional[str]:
     """Why ``value`` cannot be the title of a new series, or None."""
-    if not isinstance(value, str):
-        return "the title must be text"
-    text = value.strip()
-    if not text:
-        return "the title is empty"
-    if len(text) > MAX_TITLE:
-        return f"the title is longer than {MAX_TITLE} characters"
-    if _has_control(text):
-        return "the title contains control characters"
-    return None
+    issue = _title_issue(value)
+    return issue[1] if issue is not None else None
 
 
 def _source_host(url: str) -> Optional[str]:
     """The source key of ``url`` (host, lowercase, without ``www.``), or
-    None when it is not a plain http(s) address."""
-    if len(url) > MAX_SOURCE_URL or any(c.isspace() for c in url) or _has_control(url):
-        return None
-    try:
-        parts = urlsplit(url)
-        port = parts.port
-    except ValueError:
-        return None
-    if parts.scheme not in ("http", "https") or "@" in parts.netloc:
-        return None
-    if port is not None or ":" in parts.netloc.rsplit("]", 1)[-1]:
-        return None
-    host = (parts.hostname or "").rstrip(".")
-    try:
-        host = host.encode("idna").decode("ascii").lower()
-    except UnicodeError:
-        return None
-    if not host or len(host) > 253:
-        return None
-    if not all(_HOST_LABEL.fullmatch(label) for label in host.split(".")):
-        return None
-    return host[4:] if host.startswith("www.") else host
+    None when it is not a plain http(s) address
+    (:func:`memanga.downloader.sources.source_host`)."""
+    from ..downloader.sources import source_host
+
+    return source_host(url)
+
+
+def _source_issue(value: Any) -> Optional[Tuple[str, str]]:
+    from ..downloader.sources import source_url_issue
+
+    return source_url_issue(value)
 
 
 def source_url_problem(value: Any) -> Optional[str]:
-    """Why ``value`` cannot be a series' source address, or None: an
-    http(s) address of at most 2048 characters without user info, port,
-    spaces or control characters, on a supported source (the rule of
-    ``memanga add`` without ``--force``)."""
-    if not isinstance(value, str):
-        return "the source address must be text"
-    host = _source_host(value)
-    if host is None:
-        return "the source address is not a plain http(s) address"
-    from ..scrapers import list_supported_sources
-
-    if not any(host == s or host.endswith("." + s) for s in list_supported_sources()):
-        return "the source address is not on a supported source"
-    return None
+    """Why ``value`` cannot be a series' source address, or None
+    (:func:`memanga.downloader.sources.source_url_issue`)."""
+    issue = _source_issue(value)
+    return issue[1] if issue is not None else None
 
 
 # ── Library view ────────────────────────────────────────────────────────
@@ -370,6 +446,13 @@ class Row:
         return projection.status if projection is not None else None
 
     @property
+    def dropped(self) -> bool:
+        """The followed entry projects to "no auto-download" (dropped on
+        the tracker)."""
+        projection = self.projection
+        return projection is not None and not projection.allow_auto_download
+
+    @property
     def creates(self) -> bool:
         return self.select and self.link_to is None and self.match in _CAN_CREATE
 
@@ -445,6 +528,7 @@ class Plan:
     library: str
     rows: List[Row]
     _local: Optional[_Local] = field(default=None, repr=False, compare=False)
+    _index: Optional[Dict[str, Row]] = field(default=None, repr=False, compare=False)
 
     def facts_digest(self) -> str:
         return _sha256(
@@ -467,10 +551,19 @@ class Plan:
         }
 
     def row(self, key: str) -> Row:
-        for row in self.rows:
-            if row.key == key:
-                return row
-        raise PlanError("there is no such row in the plan")
+        # The rows of a plan are never replaced: the index is built once
+        # (again only if the number of rows changed). The first row of a
+        # key wins, as a walk would find it.
+        index = self._index
+        if index is None or len(index) != len(self.rows):
+            index = {}
+            for row in self.rows:
+                index.setdefault(row.key, row)
+            self._index = index
+        found = index.get(key)
+        if found is None:
+            raise PlanError("there is no such row in the plan")
+        return found
 
     def counts(self) -> Dict[str, int]:
         found = Counter(row.match for row in self.rows)
@@ -491,11 +584,40 @@ class Plan:
 
     def can_auto_download(self, key: str) -> bool:
         """Whether auto-download may be switched on for the row now."""
+        return self.auto_download_issue(key) is None
+
+    # Questions about a row or the plan. None of them changes anything.
+
+    def auto_download_issue(self, key: str) -> Optional[str]:
+        """The code of the row rule that refuses switching auto-download
+        on for the row now, or None (also when it is on already)."""
         row = self.row(key)
         if row.auto_download:
-            return True
-        trial = replace(row, auto_download=True)
-        return _row_problem(trial, self._local) is None
+            return None
+        issue = _row_issue(replace(row, auto_download=True), self._local)
+        return issue[0] if issue is not None else None
+
+    def select_issue(self, key: str) -> Optional[str]:
+        """The code of the row rule that refuses selecting the row now,
+        or None (also when it is selected already). Rules over several
+        rows are :meth:`problem`'s."""
+        row = self.row(key)
+        if row.select:
+            return None
+        trial = replace(row, select=True)
+        issue = _row_issue(trial, self._local)
+        if issue is None and _shares_a_title(self.rows, trial):
+            return "unresolved"
+        return issue[0] if issue is not None else None
+
+    def problem(self) -> Optional[Issue]:
+        """The first rule over the whole plan it breaks, against the
+        library as it was when the plan was made (or last checked), or
+        None. Raises ValueError for a plan without that library view (a
+        loaded plan file before :func:`check_plan`)."""
+        if self._local is None:
+            raise ValueError("the plan has no library to be checked against")
+        return _plan_issue(self, self._local)
 
     # Edits. Each applies the row rules (G3) and changes nothing when
     # they refuse; the whole plan is checked again by check_plan.
@@ -503,24 +625,37 @@ class Plan:
     def _edit(self, key: str, **changes: Any) -> Row:
         row = self.row(key)
         trial = replace(row, **changes)
-        problem = _row_problem(trial, self._local)
-        if problem is None and _shares_a_title(self.rows, trial):
-            problem = _UNRESOLVED.format(where=f"row {trial.key}")
-        if problem is not None:
-            raise PlanError(problem)
+        issue = _row_issue(trial, self._local)
+        if issue is None and _shares_a_title(self.rows, trial):
+            issue = "unresolved", _UNRESOLVED.format(where=f"row {trial.key}")
+        if issue is not None:
+            raise PlanError(issue[1], code=issue[0], key=row.key)
         for name, value in changes.items():
             setattr(row, name, value)
         return row
 
+    def change(self, key: str, **fields: Any) -> Row:
+        """Change any of the editable fields (:data:`EDITABLE`) of one row
+        at once: each value is taken as its setter takes it (title and
+        source stripped, booleans exact), then the row rules apply to the
+        result. All are changed, or none. ``title=None`` removes a title;
+        the rules refuse it where a title is needed."""
+        changes: Dict[str, Any] = {}
+        for name, value in fields.items():
+            if name not in EDITABLE:
+                raise PlanError(
+                    "that is not a field a row change can set", code="field"
+                )
+            changes[name] = _field_value(name, value, key)
+        return self._edit(key, **changes)
+
     def set_select(self, key: str, value: bool) -> Row:
-        if not isinstance(value, bool):
-            raise PlanError("select must be true or false")
-        return self._edit(key, select=value)
+        return self._edit(key, select=_field_value("select", value, key))
 
     def set_title(self, key: str, value: str) -> Row:
-        problem = title_problem(value)
-        if problem is not None:
-            raise PlanError(problem)
+        issue = _title_issue(value)
+        if issue is not None:
+            raise PlanError(issue[1], code=issue[0], key=key)
         return self._edit(key, title=value.strip())
 
     def set_link(self, key: str, value: Optional[str]) -> Row:
@@ -530,16 +665,33 @@ class Plan:
         return self._edit(key, follow=provider)
 
     def set_source(self, key: str, url: Optional[str]) -> Row:
-        if url is not None:
-            if not isinstance(url, str):
-                raise PlanError("the source address must be text")
-            url = url.strip()
-        return self._edit(key, source_url=url)
+        return self._edit(key, source_url=_field_value("source_url", url, key))
 
     def set_auto_download(self, key: str, value: bool) -> Row:
+        return self._edit(key, auto_download=_field_value("auto_download", value, key))
+
+
+def _field_value(name: str, value: Any, key: Optional[str] = None) -> Any:
+    """``value`` as the setter of ``name`` takes it; PlanError when it
+    has the wrong type, or is a title the rules refuse."""
+    if name in ("select", "auto_download"):
         if not isinstance(value, bool):
-            raise PlanError("auto_download must be true or false")
-        return self._edit(key, auto_download=value)
+            raise PlanError(f"{name} must be true or false", code="field", key=key)
+        return value
+    if name == "title":
+        if value is None:
+            return None
+        issue = _title_issue(value)
+        if issue is not None:
+            raise PlanError(issue[1], code=issue[0], key=key)
+        return value.strip()
+    if name == "source_url" and value is not None:
+        if not isinstance(value, str):
+            raise PlanError(
+                "the source address must be text", code="source_type", key=key
+            )
+        return value.strip()
+    return value
 
 
 _UNRESOLVED = "{where}: choose a series to link to, or a title that is not in use"
@@ -564,12 +716,13 @@ def _shares_a_title(rows: Iterable[Row], row: Row) -> bool:
     return False
 
 
-def _row_problem(row: Row, local: Optional[_Local]) -> Optional[str]:
-    """Why the row's editable fields break a rule (G3), or None. Rules
-    that need the library are applied when ``local`` is given."""
+def _row_issue(row: Row, local: Optional[_Local]) -> Optional[Tuple[str, str]]:
+    """``(code, text)`` of the first row rule the row's editable fields
+    break (G3), or None. Rules that need the library are applied when
+    ``local`` is given."""
     where = f"row {row.key}"
     if row.follow not in row.remote:
-        return f"{where}: follow must name a tracker of the row"
+        return "follow", f"{where}: follow must name a tracker of the row"
     if row.match in (LINKED, SKIPPED):
         if (
             row.select
@@ -578,67 +731,96 @@ def _row_problem(row: Row, local: Optional[_Local]) -> Optional[str]:
             or row.source_url is not None
             or row.auto_download
         ):
-            return f"{where}: a {row.match} row cannot be selected or changed"
+            return "fixed", f"{where}: a {row.match} row cannot be selected or changed"
         return None
     if row.projection is None:
-        return f"{where}: the tracker status is not known"
+        return "status_unknown", f"{where}: the tracker status is not known"
     if row.match in _CAN_CREATE:
-        problem = title_problem(row.title)
-        if problem is not None:
-            return f"{where}: {problem}"
+        issue = _title_issue(row.title)
+        if issue is not None:
+            return issue[0], f"{where}: {issue[1]}"
     elif row.title is not None:
-        return f"{where}: a title is only set on a row that creates a series"
+        return (
+            "title_not_used",
+            f"{where}: a title is only set on a row that creates a series",
+        )
     if row.link_to is not None:
         if row.match not in _CAN_LINK or row.link_to not in row.candidates:
             return (
+                "link_candidate",
                 f"{where}: link_to must be one of the row's candidates; use "
-                "tracker link for any other series"
+                "tracker link for any other series",
             )
     if row.select:
         if row.match == SUGGESTED and row.link_to is None:
-            return f"{where}: choose the series to link to, or do not select it"
+            return (
+                "link_needed",
+                f"{where}: choose the series to link to, or do not select it",
+            )
         if row.match in (NEEDS_CHOICE, TITLE_IN_USE) and row.link_to is None:
             title = row.new_title
             if local is not None and (title is None or not local.title_free(title)):
-                return _UNRESOLVED.format(where=where)
+                return "unresolved", _UNRESOLVED.format(where=where)
     if row.source_url is not None:
         if row.match not in _CAN_CREATE or row.link_to is not None:
-            return f"{where}: a source is only set on a row that creates a series"
-        problem = source_url_problem(row.source_url)
-        if problem is not None:
-            return f"{where}: {problem}"
+            return (
+                "source_not_used",
+                f"{where}: a source is only set on a row that creates a series",
+            )
+        issue = _source_issue(row.source_url)
+        if issue is not None:
+            return issue[0], f"{where}: {issue[1]}"
     if row.auto_download:
         if not row.creates:
-            return f"{where}: auto-download needs a selected row that creates a series"
+            return (
+                "auto_not_selected",
+                f"{where}: auto-download needs a selected row that creates a series",
+            )
         projection = row.projection
         if (
             projection is None
             or projection.status != READING
             or not projection.allow_auto_download
         ):
-            return f"{where}: auto-download is only for a series being read"
+            return (
+                "auto_not_reading",
+                f"{where}: auto-download is only for a series being read",
+            )
         if row.source_url is None:
-            return f"{where}: auto-download needs a source"
+            return "auto_no_source", f"{where}: auto-download needs a source"
         if row.progress < 1:
             return (
+                "auto_no_progress",
                 f"{where}: auto-download needs progress of at least 1 on the "
-                "tracker; import it as manual and switch later"
+                "tracker; import it as manual and switch later",
             )
     return None
 
 
-def _plan_problem(plan: Plan, local: _Local) -> Optional[str]:
-    """Rules over the selected rows together (G3), or None."""
+def _row_problem(row: Row, local: Optional[_Local]) -> Optional[str]:
+    """Why the row's editable fields break a rule (G3), or None: the text
+    of :func:`_row_issue`."""
+    issue = _row_issue(row, local)
+    return issue[1] if issue is not None else None
+
+
+_LIBRARY_CHANGED = "the library changed since this plan was made"
+
+
+def _plan_issue(plan: Plan, local: _Local) -> Optional[Issue]:
+    """The first rule over the selected rows together (G3) the plan
+    breaks, or None. ``key`` is the row's, or None for a library that
+    changed."""
     new_titles: Set[str] = set()
     new_keys: Set[str] = set()
     targets: Set[Tuple[str, str]] = set()
     taken: Set[Tuple[str, int]] = set()
     for row in plan.rows:
-        problem = _row_problem(row, local)
-        if problem is None and _shares_a_title(plan.rows, row):
-            problem = _UNRESOLVED.format(where=f"row {row.key}")
-        if problem is not None:
-            return problem
+        issue = _row_issue(row, local)
+        if issue is None and _shares_a_title(plan.rows, row):
+            issue = "unresolved", _UNRESOLVED.format(where=f"row {row.key}")
+        if issue is not None:
+            return Issue(issue[0], row.key, issue[1])
         if row.match == LINKED:
             provider = row.providers[0]
             media_id = row.remote[provider].media_id
@@ -647,7 +829,7 @@ def _plan_problem(plan: Plan, local: _Local) -> Optional[str]:
                 or len(row.candidates) != 1
                 or local.bound.get((provider, media_id)) != row.candidates[0]
             ):
-                return "the library changed since this plan was made"
+                return Issue("library", None, _LIBRARY_CHANGED)
             continue
         if not row.select:
             continue
@@ -656,35 +838,60 @@ def _plan_problem(plan: Plan, local: _Local) -> Optional[str]:
             pair = (provider, entry.media_id)
             owner = local.bound.get(pair)
             if owner is not None:
-                return (
-                    f"{where}: that tracker entry is already linked to another series"
+                return Issue(
+                    "entry_linked",
+                    row.key,
+                    f"{where}: that tracker entry is already linked to another series",
                 )
             if pair in taken:
-                return f"{where}: that tracker entry is in two rows"
+                return Issue(
+                    "entry_twice",
+                    row.key,
+                    f"{where}: that tracker entry is in two rows",
+                )
             taken.add(pair)
         if row.link_to is not None:
             ids = local.titles.get(row.link_to)
             if ids is None:
-                return "the library changed since this plan was made"
+                return Issue("library", None, _LIBRARY_CHANGED)
             for provider in row.providers:
                 if provider in ids:
-                    return (
+                    return Issue(
+                        "series_linked",
+                        row.key,
                         f"{where}: the series is already linked on "
-                        f"{PROVIDER_LABELS[provider]}; import never replaces a link"
+                        f"{PROVIDER_LABELS[provider]}; import never replaces a link",
                     )
                 if (row.link_to, provider) in targets:
-                    return f"{where}: two rows link the same series on one tracker"
+                    return Issue(
+                        "series_twice",
+                        row.key,
+                        f"{where}: two rows link the same series on one tracker",
+                    )
                 targets.add((row.link_to, provider))
             continue
         title = row.new_title or ""
         folded, key = title.casefold(), _folder_key(title)
         if not local.title_free(title):
-            return f"{where}: the title is already in the library"
+            return Issue(
+                "title_taken", row.key, f"{where}: the title is already in the library"
+            )
         if folded in new_titles or key in new_keys:
-            return f"{where}: two new series would have the same title or folder"
+            return Issue(
+                "title_twice",
+                row.key,
+                f"{where}: two new series would have the same title or folder",
+            )
         new_titles.add(folded)
         new_keys.add(key)
     return None
+
+
+def _plan_problem(plan: Plan, local: _Local) -> Optional[str]:
+    """Rules over the selected rows together (G3), or None: the text of
+    :func:`_plan_issue`."""
+    issue = _plan_issue(plan, local)
+    return issue.text if issue is not None else None
 
 
 # ── Fetching ────────────────────────────────────────────────────────────
@@ -713,8 +920,9 @@ def open_client(
     transport: Any = None,
 ) -> Opened:
     """A client for ``provider``'s stored connection. No request; reads
-    the token store. Raises TrackerError ("connect first") when there is
-    no usable connection, AuthRequired when it needs a new sign-in.
+    the token store. Raises FetchRefused (``not_connected``, "connect
+    first") when there is no connection, AuthRequired when it needs a new
+    sign-in.
 
     A MyAnimeList refresh made later by the client records the new
     expiry in the account block and saves the state (connection upkeep).
@@ -723,8 +931,10 @@ def open_client(
     label = PROVIDER_LABELS[provider]
     block = state.trackers.get_account(provider)
     if block is None:
-        raise TrackerError(
-            f"{label} is not connected; connect it first.", provider=provider
+        raise FetchRefused(
+            f"{label} is not connected; connect it first.",
+            code="not_connected",
+            provider=provider,
         )
     connection_id = block.get("connection_id")
     account_id = remote_id(block["account"].get("id"))
@@ -809,6 +1019,7 @@ def fetch_lists(
     token_store: Optional[TokenStore] = None,
     transports: Optional[Dict[str, Any]] = None,
     budget: Any = None,
+    on_step: Optional[Callable[[str, str], None]] = None,
 ) -> Fetched:
     """Read the whole list of each provider (G4).
 
@@ -819,6 +1030,11 @@ def fetch_lists(
     ``cancel()`` is asked between steps. ``budget`` (a
     :class:`~memanga.trackers.http.Budget`) bounds the requests; by
     default each one has the transport's own limits.
+
+    ``on_step(provider, step)`` is called before the account check
+    (``"account"``) and before the list read (``"list"``), outside every
+    lock. A refusal of this function's own is a FetchRefused with its
+    ``code``.
     """
     wanted = set(providers)
     for provider in wanted:
@@ -839,18 +1055,23 @@ def fetch_lists(
             token_store,
             transport=(transports or {}).get(provider),
         )
+        if on_step is not None:
+            on_step(provider, "account")
         try:
             if provider == ANILIST:
                 account = opened.client.viewer(budget=budget)
             else:
                 account = opened.client.user(budget=budget)
             if account.id != opened.account_id:
-                raise TrackerError(
+                raise FetchRefused(
                     f"The stored {label} sign-in belongs to another account; "
                     "connect again. Nothing was changed.",
+                    code="another_account",
                     provider=provider,
                 )
             _check_cancel(cancel)
+            if on_step is not None:
+                on_step(provider, "list")
             if provider == ANILIST:
                 fetched = opened.client.manga_list(account.id, budget=budget)
             else:
@@ -861,16 +1082,18 @@ def fetch_lists(
         except ValueError:
             # A setting the client refuses, such as a MyAnimeList client
             # ID that is no longer set when the sign-in has to be renewed.
-            raise TrackerError(
+            raise FetchRefused(
                 f"{label} could not be read with the current settings "
                 f"(trackers.{provider}.client_id). Nothing was changed.",
+                code="settings",
                 provider=provider,
             ) from None
         block = state.trackers.get_account(provider)
         if block is None or block.get("connection_id") != opened.connection_id:
-            raise TrackerError(
+            raise FetchRefused(
                 f"The {label} connection changed while its list was read; "
                 "nothing was changed.",
+                code="connection_changed",
                 provider=provider,
             )
         lists[provider] = fetched
@@ -918,30 +1141,47 @@ def _projection_label(provider: str, entry: RemoteEntry) -> Tuple[Any, ...]:
     return (projection.status, projection.allow_auto_download)
 
 
+def follow_basis(
+    remote: Dict[str, RemoteEntry], prefer: Optional[str] = None
+) -> Tuple[str, bool, str]:
+    """``(follow, conflict, basis)`` for a row (G5): the tracker a row
+    follows by default, whether its lists project to different local
+    states, and why it was chosen: ``single`` (one tracker),
+    ``preferred`` (``prefer``), ``later`` (updated later) or
+    ``undecided`` (the dates could not decide: the least downloading
+    status)."""
+    providers = [p for p in PROVIDERS if p in remote]
+    if len(providers) == 1:
+        return providers[0], False, "single"
+    labels = {_projection_label(p, remote[p]) for p in providers}
+    conflict = len(labels) > 1
+    if prefer in remote:
+        return prefer, conflict, "preferred"
+    times = {p: remote[p].updated_at for p in providers}
+    values = list(times.values())
+    if all(v is not None for v in values) and len(set(values)) == len(values):
+        return max(providers, key=lambda p: times[p] or 0), conflict, "later"
+    follow = min(providers, key=lambda p: (_rank(p, remote[p]), providers.index(p)))
+    return follow, conflict, "undecided"
+
+
+_BASIS_REASONS = {
+    "preferred": "chosen with --prefer",
+    "later": "updated later",
+    "undecided": "the dates could not decide",
+}
+
+
 def default_follow(
     remote: Dict[str, RemoteEntry], prefer: Optional[str] = None
 ) -> Tuple[str, bool, str]:
-    """``(follow, conflict, note)`` for a row (G5)."""
+    """``(follow, conflict, note)`` for a row (G5), from
+    :func:`follow_basis`."""
     providers = [p for p in PROVIDERS if p in remote]
-    if len(providers) == 1:
-        return providers[0], False, ""
-    labels = {_projection_label(p, remote[p]) for p in providers}
-    conflict = len(labels) > 1
-    reason = ""
-    if prefer in remote:
-        follow = prefer
-        reason = "chosen with --prefer"
-    else:
-        times = {p: remote[p].updated_at for p in providers}
-        values = list(times.values())
-        if all(v is not None for v in values) and len(set(values)) == len(values):
-            follow = max(providers, key=lambda p: times[p] or 0)
-            reason = "updated later"
-        else:
-            follow = min(
-                providers, key=lambda p: (_rank(p, remote[p]), providers.index(p))
-            )
-            reason = "the dates could not decide"
+    follow, conflict, basis = follow_basis(remote, prefer)
+    if basis == "single":
+        return follow, False, ""
+    reason = _BASIS_REASONS[basis]
     note = ""
     if conflict:
         sides = " · ".join(
@@ -969,13 +1209,35 @@ def _first_title(titles: Tuple[str, ...]) -> Optional[str]:
     return None
 
 
-def _skip_reason(provider: str, entry: RemoteEntry) -> Optional[str]:
-    label = PROVIDER_LABELS[provider]
+def _entry_skip_code(provider: str, entry: RemoteEntry) -> Optional[str]:
     if import_projection(provider, entry.status, entry.repeating) is None:
-        return f"skipped: {label} status not known to this version"
+        return "status_unknown"
     if valid_progress(entry.progress) is None:
-        return f"skipped: {label} progress is outside the supported range"
+        return "progress_range"
     return None
+
+
+def _skip_reason(provider: str, entry: RemoteEntry) -> Optional[str]:
+    code = _entry_skip_code(provider, entry)
+    if code is None:
+        return None
+    label = PROVIDER_LABELS[provider]
+    if code == "status_unknown":
+        return f"skipped: {label} status not known to this version"
+    return f"skipped: {label} progress is outside the supported range"
+
+
+def skip_code(row: Row) -> Optional[str]:
+    """Why a skipped row is skipped: ``status_unknown`` or
+    ``progress_range`` (of its tracker entry), or ``no_title`` (no title
+    could be used). None for a row that is not skipped."""
+    if row.match != SKIPPED:
+        return None
+    for provider in row.providers:
+        code = _entry_skip_code(provider, row.remote[provider])
+        if code is not None:
+            return code
+    return "no_title"
 
 
 def build_plan(
@@ -1310,13 +1572,17 @@ def load_plan(data: Any) -> Plan:
             "Nothing was changed."
         )
     for row in rows:
-        problem = _row_problem(row, None)
-        if problem is not None:
-            raise PlanError(f"{problem}. Nothing was changed.")
+        issue = _row_issue(row, None)
+        if issue is not None:
+            raise PlanError(
+                f"{issue[1]}. Nothing was changed.", code=issue[0], key=row.key
+            )
     return plan
 
 
 def _load_row(n: int, value: Any, connections: Dict[str, str]) -> Row:
+    from ..downloader.sources import MAX_SOURCE_URL
+
     where = f"row {n}"
     if not isinstance(value, dict) or set(value) != set(_ROW_KEYS):
         raise _refuse(f"{where} has an unknown or missing field")
@@ -1489,37 +1755,46 @@ def check_plan(
     plan: Plan, config: Any, state: Any, now: Optional[datetime] = None
 ) -> None:
     """Refuse a plan that is stale, for another connection, for another
-    library, or whose rows break a rule (G3). Reads only."""
+    library, or whose rows break a rule (G3). Reads only. The PlanError's
+    ``code`` says which (``load_error``, ``future``, ``expired``,
+    ``connection``, ``library`` or a rule's code)."""
     if config.load_error or state.load_error:
         raise PlanError(
-            "The config or state file could not be loaded. Nothing was changed."
+            "The config or state file could not be loaded. Nothing was changed.",
+            code="load_error",
         )
     created = _parse_time(plan.created_at)
     current = _now(now)
     if created is None or created - current > MAX_CLOCK_SKEW:
         raise PlanError(
-            "This plan is dated in the future; make a new plan. Nothing was changed."
+            "This plan is dated in the future; make a new plan. Nothing was changed.",
+            code="future",
         )
     if current - created > MAX_PLAN_AGE:
         raise PlanError(
-            "This plan is older than 24 hours; make a new plan. Nothing was changed."
+            "This plan is older than 24 hours; make a new plan. Nothing was changed.",
+            code="expired",
         )
     for provider, connection_id in plan.connections.items():
         block = state.trackers.get_account(provider)
         if block is None or block.get("connection_id") != connection_id:
             raise PlanError(
                 "This plan is for another connection "
-                f"({PROVIDER_LABELS[provider]}); make a new plan. Nothing was changed."
+                f"({PROVIDER_LABELS[provider]}); make a new plan. Nothing was changed.",
+                code="connection",
             )
     local = _Local.of(config)
     if local.digest != plan.library:
         raise PlanError(
             "The library changed since this plan was made; make a new plan. "
-            "Nothing was changed."
+            "Nothing was changed.",
+            code="library",
         )
-    problem = _plan_problem(plan, local)
-    if problem is not None:
-        raise PlanError(f"{problem}. Nothing was changed.")
+    issue = _plan_issue(plan, local)
+    if issue is not None:
+        raise PlanError(
+            f"{issue.text}. Nothing was changed.", code=issue.code, key=issue.key
+        )
     plan._local = local
 
 
@@ -1570,7 +1845,8 @@ def _commit(
     with config._lock, state._lock:
         if config.load_error or state.load_error:
             raise PlanError(
-                "The config or state file could not be loaded. Nothing was changed."
+                "The config or state file could not be loaded. Nothing was changed.",
+                code="load_error",
             )
         paths = (Path(state.state_path), Path(config.config_path))
         try:
@@ -1578,7 +1854,8 @@ def _commit(
         except OSError as e:
             raise PlanError(
                 f"Could not read the library files ({e.strerror or type(e).__name__}). "
-                "Nothing was changed."
+                "Nothing was changed.",
+                code="files",
             ) from None
         touched = sorted(set(titles))
         manga_before = copy.deepcopy(config.get("manga"))
@@ -1651,17 +1928,19 @@ def _commit(
                     failed.append(path)
             if failed:
                 if paths[1] in failed:
+                    which = "config"
                     message = (
                         "The change failed and config.yaml could not be put back as "
                         "it was; check the library before going on."
                     )
                 else:
+                    which = "state"
                     message = (
                         "The change failed and state.json could not be put back as "
                         "it was: tracker details were saved, the library was not "
                         "changed. Run the import again."
                     )
-                raise RollbackFailed(message) from error
+                raise RollbackFailed(message, file=which) from error
             raise
         return result, state_saved, config_saved
 
@@ -1691,7 +1970,8 @@ def _store_snapshot(
     ):
         raise PlanError(
             f"{PROVIDER_LABELS[provider]} is not connected any more; make a new plan. "
-            "Nothing was changed."
+            "Nothing was changed.",
+            code="connection",
         )
 
 
