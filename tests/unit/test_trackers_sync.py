@@ -2209,3 +2209,104 @@ def test_a_read_stopped_before_the_chapter_count_read_leaves_anilist_out(every):
     plan = every.preview(stop=lambda: any(c.kind == "list" for c in fake.of(ANILIST)))
     assert [c.kind for c in fake.of(ANILIST)] == ["viewer", "list"]
     assert ANILIST in plan.failed and fake.of(MAL) == []
+
+
+# ── A chapter finished while a write is on the wire ─────────────────────
+
+def _finish_during_save(lib, title, label, seen):
+    """The reader finishing ``label`` while the provider has the write: the
+    read set changes and the Qt thread's ``mark_finished`` runs, on the
+    request's own call, so the interleaving is fixed."""
+    def during(provider, kind):
+        if kind == "save" and not seen:
+            lib.state.mark_chapter_read(title, label)
+            seen.append(sync.mark_finished(lib.config, lib.state, title, [label],
+                                           now=NOW))
+    return during
+
+
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_a_chapter_finished_during_the_write_stays_marked_and_goes_next(
+        make_lib, provider):
+    lib = make_lib(one(provider))
+    lib.read("A", "5")
+    lib.snap("A", provider, CURRENT[provider], 4)
+    lib.mark("A", provider)
+    lib.fake.add(provider, MID[provider], CURRENT[provider], 4)
+    seen = []
+    lib.fake.hook = _finish_during_save(lib, "A", "6", seen)
+    [pair] = lib.drain().pairs
+    # 5 was captured before the request and is what the provider confirms.
+    assert (pair.outcome, pair.progress) == (sync.SENT, 5)
+    assert [body(w) for w in lib.fake.writes()] == [update_body(provider, MID[provider], 5)]
+    assert seen == [[provider]]  # the waiting mark was left as it was
+    assert lib.state.trackers.get_snapshot("A", provider)["remote_progress"] == 5
+    assert lib.state.library.get_progress("A") == 6
+    mark = lib.pending("A", provider)
+    assert mark is not None and mark["state"] == "pending"
+    assert sync.overview(lib.config, lib.state)[provider].pending == 1
+    # Saved with the drain: a restart finds it too.
+    assert State(config_dir=lib.root).trackers.get_pending(
+        "A", provider, MID[provider]) is not None
+    # The next drain sends the newer chapter and then clears the mark.
+    lib.fake.hook = None
+    [pair] = lib.drain().pairs
+    assert (pair.outcome, pair.progress) == (sync.SENT, 6)
+    assert body(lib.fake.writes()[-1]) == update_body(provider, MID[provider], 6)
+    assert lib.pending("A", provider) is None
+
+
+@pytest.mark.parametrize("provider, mode, consent", [
+    (MAL, "auto", None),        # the last chapter goes like any other there
+    (ANILIST, "explicit", 5),   # confirmed for exactly that chapter
+])
+def test_a_chapter_above_the_total_finished_during_the_write_clears_the_mark(
+        make_lib, provider, mode, consent):
+    lib = make_lib(one(provider))
+    lib.read("A", "5")
+    lib.snap("A", provider, CURRENT[provider], 4, total=5)
+    lib.mark("A", provider)
+    lib.fake.add(provider, MID[provider], CURRENT[provider], 4, total=5)
+    seen = []
+    lib.fake.hook = _finish_during_save(lib, "A", "6", seen)
+    complete = {("A", provider): consent} if consent else None
+    [pair] = lib.drain(mode, complete=complete).pairs
+    assert (pair.outcome, pair.progress, pair.at_total) == (sync.SENT, 5, True)
+    assert lib.state.library.get_progress("A") == 6
+    # 6 clamped to the total 5 is what the provider has: nothing is left.
+    assert lib.pending("A", provider) is None
+    lib.fake.hook = None
+    calls = len(lib.fake.calls)
+    assert lib.drain().pairs == ()
+    assert len(lib.fake.calls) == calls
+
+
+def test_a_last_chapter_finished_during_the_write_is_held_for_its_own_consent(make_lib):
+    lib = make_lib(one(ANILIST))
+    lib.read("A", "5")
+    lib.snap("A", ANILIST, "CURRENT", 4, total=12)
+    lib.mark("A", ANILIST)
+    lib.fake.add(ANILIST, MID[ANILIST], "CURRENT", 4, total=12)
+    seen = []
+    lib.fake.hook = _finish_during_save(lib, "A", "12", seen)
+    # A consent for the chapter being written does not reach a newer one.
+    [pair] = lib.drain("explicit", complete={("A", ANILIST): 5}).pairs
+    assert (pair.outcome, pair.progress, pair.confirmed_last) == (sync.SENT, 5, False)
+    assert lib.pending("A", ANILIST) is not None  # 12 is still to go
+    lib.fake.hook = None
+    # The automatic drain holds it; so does an explicit one with no consent
+    # for 12, or with one for another chapter.
+    for mode, complete in (("auto", None), ("explicit", None),
+                           ("explicit", {("A", ANILIST): 11})):
+        lib.mark("A", ANILIST)
+        [pair] = lib.drain(mode, complete=complete).pairs
+        assert (pair.outcome, pair.progress) == (sync.HELD_LAST, 12)
+        assert len(lib.fake.writes()) == 1
+        assert lib.pending("A", ANILIST) is None
+    assert sync.overview(lib.config, lib.state)[ANILIST].ahead == 1
+    # Only a consent bound to 12 sends it.
+    lib.mark("A", ANILIST)
+    [pair] = lib.drain("explicit", complete={("A", ANILIST): 12}).pairs
+    assert (pair.outcome, pair.progress, pair.confirmed_last) == (sync.SENT, 12, True)
+    assert body(lib.fake.writes()[-1]) == {"mediaId": MID[ANILIST], "progress": 12}
+    assert lib.pending("A", ANILIST) is None

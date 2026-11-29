@@ -213,9 +213,9 @@ memanga config --partial on
 
 ## Keep your library tidy
 
-Change the status of a series. Statuses are `reading`, `on-hold`, `dropped`
-and `completed`; only `reading` series are included in a check of the whole
-library:
+Change the status of a series. Statuses are `reading`, `plan`, `on-hold`,
+`dropped` and `completed`; only `reading` series are included in a check of
+the whole library:
 
 ```sh
 memanga edit "TITLE" --status on-hold
@@ -233,6 +233,10 @@ undoes it. Files are not touched:
 ```sh
 memanga read "TITLE" 12
 ```
+
+In the development version, a chapter marked read this way can be sent to
+the trackers the series is linked to. See
+[Sync with AniList or MyAnimeList](./trackers).
 
 Remove a series from your library. MeManga asks first, and downloaded files
 are kept unless you choose otherwise:
@@ -314,4 +318,6 @@ These spellings from v0.4.4 still work:
   there.
 - [Check on a schedule](./schedule) sets up a daily check or a check on an
   interval.
+- [Sync with AniList or MyAnimeList](./trackers) covers the
+  `memanga tracker` commands.
 - The [settings reference](../reference/config) lists every setting.

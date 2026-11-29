@@ -131,6 +131,49 @@ Playwright's servers.
 **Control:** you choose when to download them. See
 [Browser components](../guide/troubleshooting#browser-components).
 
+## Trackers
+
+<Badge type="warning" text="Development version" />
+
+Only when you have connected AniList or MyAnimeList. See
+[Sync with AniList or MyAnimeList](../guide/trackers).
+
+**When and what:**
+- **Connecting:** your browser opens the tracker's sign-in page
+  (`anilist.co` or `myanimelist.net`). For MyAnimeList, MeManga listens on
+  its redirect address on this computer only, `localhost:38917` by default,
+  until the sign-in ends, and then gets the sign-in from `myanimelist.net`.
+  MeManga then reads your account name from `graphql.anilist.co` or
+  `api.myanimelist.net`. It renews a MyAnimeList sign-in at
+  `myanimelist.net` by itself.
+- **Import, Sync now and `memanga tracker sync`:** your lists, or the
+  entries of linked series, are read from `graphql.anilist.co` or
+  `api.myanimelist.net`. A sync then sends the chapter numbers and statuses
+  you confirmed.
+- **Automatic updates:** a chapter you mark as read in the reader or with
+  `memanga read` makes a waiting update for the trackers the series is linked
+  to. While automatic sending is on, waiting updates are sent right then,
+  and also when the desktop app starts, on its retry timer, after a library
+  check, after connecting, when the app is back online, when you turn
+  automatic sending on in Settings, and after a `memanga check` that is not a
+  dry run. Imported progress alone starts no automatic send. An update sends
+  your highest chapter read for the series, which can include imported
+  progress. Updates may appear in your public activity there.
+- **Covers of imported series:** the desktop app loads the cover from the
+  address the tracker gave, when it has no saved copy. With EPUB output, a
+  download also fetches it for the book cover, in the app and on the command
+  line.
+- **Open page** on a series' page opens the tracker's page in your browser.
+
+Link, Unlink, `memanga tracker status` and `memanga doctor` make no tracker
+request.
+
+**Control:** **Send finished chapters to connected trackers** in
+**Settings → Trackers** (`trackers.auto_sync`), on by default. While it is
+off, updates wait until you sync. Disconnecting a tracker stops its sign-in
+and its list and update requests. Covers of imported series can still load
+from their saved addresses.
+
 ## Email to a Kindle
 
 **When and what:**

@@ -858,6 +858,7 @@ class _Drain:
                 ADDED,
                 last=last,
                 confirmed=confirmed,
+                total=total,
             )
             return
         store.set_snapshot(title, provider, snapshot_record(entry, _iso(now)))
@@ -925,6 +926,7 @@ class _Drain:
             SENT,
             last=last,
             confirmed=confirmed,
+            total=entry.total,
         )
 
     def _last_chapter_consent(self, title: str, provider: str, send: int) -> bool:
@@ -968,7 +970,12 @@ class _Drain:
         *,
         last: bool = False,
         confirmed: bool = False,
+        total: Optional[int] = None,
     ) -> None:
+        """Write ``send`` (clamped with ``total``) and store the answer.
+        A chapter finished while the write was on the wire keeps the series
+        marked, so the next drain sends it (or holds it for its own
+        consent)."""
         store = self.state.trackers
         try:
             if provider == ANILIST:
@@ -1002,12 +1009,37 @@ class _Drain:
                 "%s marked a series Completed by itself after a progress update",
                 PROVIDER_LABELS[provider],
             )
-        # The library may have changed while the write was on the wire: the
-        # write stands at the provider, but its result is not stored.
-        if not self._still_linked(title, provider, media_id, opened.connection_id):
-            return
-        store.set_snapshot(title, provider, snapshot_record(saved, _iso(self.clock())))
-        store.clear_pending(title, provider)
+        # The library and the reading may have changed while the write was
+        # on the wire. One update under the config and state locks (the
+        # engine's order; no request is made while they are held): a series
+        # no longer linked on this connection gets nothing stored (the
+        # write stands at the provider); else the answer is stored, and the
+        # mark goes only when the answer covers the progress here as it is
+        # now, clamped to the known total and raised only. A chapter
+        # finished meanwhile keeps the series marked; nothing above a known
+        # total keeps it marked.
+        with self.config._lock, self.state._lock:
+            if not self._still_linked(title, provider, media_id, opened.connection_id):
+                return
+            store.set_snapshot(
+                title, provider, snapshot_record(saved, _iso(self.clock()))
+            )
+            current = self.state.library.get_progress(title)
+            limit = saved.total if saved.total else total
+            if current is not None and needs_push(
+                clamp_progress(current, limit), saved.progress
+            ):
+                kept = store.get_pending(title, provider, media_id)
+                if kept is None or kept["state"] != MARK_PENDING:
+                    store.set_pending(
+                        title, provider, media_id, _new_mark(self.clock())
+                    )
+            else:
+                store.clear_pending(title, provider)
+        # A last-chapter consent was for this one write and value: it is
+        # never used again, also not for a newer chapter of the series.
+        if confirmed:
+            self.complete.pop((title, provider), None)
         _clear_backoff(self.state, provider, opened.connection_id)
         self._result(
             title,

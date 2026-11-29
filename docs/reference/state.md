@@ -32,6 +32,7 @@ says where the config folder is; `state.json` is next to `config.yaml`.
 | `state.json` | Downloads, reading, history and source state; see [the fields](#fields-of-state-json). |
 | `state.json.bak` | The previous `state.json`, from before the last save. |
 | `state.json.corrupt-…` | A copy of a `state.json` that could not be read. MeManga never deletes it. |
+| `tracker_tokens.json` | Tracker sign-ins, only when there is no usable system keyring. Readable by you only, never backed up or exported. Development version. |
 | `error-details/` | The full text of long error messages in the desktop app's notifications, for the newest 20 of them. |
 | `diagnostics.log` | Diagnostic messages, only when you start MeManga with `--log-file`. |
 | `memanga.lock` | Shows that a MeManga process is working with these files. |
