@@ -477,6 +477,21 @@ def _chapter_bound_arg(value):
     return num
 
 
+# Local statuses `tracker import --status` filters on.
+IMPORT_STATUSES = ["reading", "plan", "on-hold", "completed"]
+
+
+def _import_statuses_arg(value):
+    """argparse type for `tracker import --status`: comma-separated
+    statuses."""
+    statuses = [part.strip() for part in value.split(",")]
+    if not statuses or any(s not in IMPORT_STATUSES for s in statuses):
+        raise argparse.ArgumentTypeError(
+            "expected one or more of " + ", ".join(IMPORT_STATUSES)
+            + ", separated by commas")
+    return statuses
+
+
 def _get_status_display(manga: Dict[str, Any]) -> str:
     """Get formatted status display."""
     status = manga.get("status", "reading")
@@ -554,6 +569,9 @@ def _list_entries(statuses=None, sort: str = DEFAULT_LIST_SORT, reverse: bool = 
             "sources": sources,
             "last_chapter": state.get_last_chapter(title),
             "downloaded_count": len(state.get_downloaded_chapters(title)),
+            # Read progress (finished, read elsewhere, or from a tracker);
+            # not the download count and not the reading cursor.
+            "progress": state.library.get_progress(title),
             "mode": manga.get("mode") or "auto",
             "send_to_kindle": manga_sends_to_kindle(manga, scope),
             "backup_count": max(len(sources) - 1, 0),
@@ -615,13 +633,19 @@ def cmd_list(args):
 
     for entry in entries:
         last_ch = entry["last_chapter"]
+        if last_ch:
+            last_text = str(last_ch)
+        elif entry["progress"] is not None:
+            last_text = f"read to {entry['progress']}"
+        else:
+            last_text = "—"
 
         table.add_row(
             str(entry["n"]),
             _esc(entry["title"]),
             _get_status_display(entry),
             _esc(entry["source_display"]),
-            str(last_ch) if last_ch else "—",
+            last_text,
             str(entry["downloaded_count"]),
             _esc(entry["mode"]) + "\n" + ("on" if entry["send_to_kindle"] else "off"),
         )
@@ -4449,7 +4473,8 @@ def cmd_tui(args):
 
 
 def cmd_tracker(args):
-    """`memanga tracker status|connect|disconnect`; see cli_trackers."""
+    """`memanga tracker status|connect|disconnect|import|link|unlink`; see
+    cli_trackers."""
     from . import cli_trackers
     return cli_trackers.cmd_tracker(args)
 
@@ -5084,12 +5109,16 @@ Examples:
     # tracker
     p_tracker = subparsers.add_parser(
         "tracker",
-        help="Connect AniList or MyAnimeList, show or remove the connection",
+        help="Connect AniList or MyAnimeList, import your lists, link series",
         description=(
             "Connect this config folder to your AniList or MyAnimeList account.\n\n"
             "  tracker status [--json]        show the connections (reads only)\n"
             "  tracker connect PROVIDER       sign in, in the browser\n"
-            "  tracker disconnect PROVIDER    remove the sign-in from this computer\n\n"
+            "  tracker disconnect PROVIDER    remove the sign-in from this computer\n"
+            "  tracker import                 add your tracker lists to the library\n"
+            "  tracker link TARGET PROVIDER ID_OR_URL\n"
+            "                                 link a series to a tracker entry\n"
+            "  tracker unlink TARGET PROVIDER remove a series' link\n\n"
             "PROVIDER is anilist or mal. Each needs a client ID of your own:\n"
             "connect says where to register one when none is set. The sign-in is\n"
             "kept in the system keyring, or in tracker_tokens.json in the config\n"
@@ -5155,6 +5184,79 @@ Examples:
                                       help="Also unlink every series from this tracker")
     p_tracker_disconnect.add_argument("-y", "--yes", action="store_true",
                                       help="Disconnect without asking")
+    p_tracker_import = tracker_actions.add_parser(
+        "import", help="Add your tracker lists to the library",
+        description=(
+            "Read your whole list on each connected tracker and add it to the\n"
+            "library: a preview first, then what you choose. Series already in\n"
+            "the library are linked, never changed. New series get no source\n"
+            "and no auto-download unless you choose them; a series dropped on\n"
+            "the tracker becomes plan-to-read. Nothing is sent to the trackers.\n\n"
+            "  --dry-run [--json]        preview only; nothing is written\n"
+            "  --plan-out FILE           write the plan to edit; nothing is imported\n"
+            "  --apply FILE [--yes]      apply an edited plan (made in the last 24 hours)\n\n"
+            "Without a terminal nothing is applied unless --yes is given; --yes\n"
+            "without --apply applies the preview as it is (no sources, no\n"
+            "auto-download).\n\n"
+            "Exit codes: 0 success, or a question was declined; 1 a list could\n"
+            "not be read, or the plan was refused; 2 usage error; 130 interrupted."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker_import.add_argument("--provider", choices=PROVIDERS, metavar="PROVIDER",
+                                  help="Read only this tracker (anilist or mal); "
+                                       "default: every connected one")
+    p_tracker_import.add_argument("--status", type=_import_statuses_arg,
+                                  metavar="STATUS[,STATUS...]",
+                                  help="Only series that would get one of these local "
+                                       "statuses: " + ", ".join(IMPORT_STATUSES))
+    p_tracker_import.add_argument("--prefer", choices=PROVIDERS, metavar="PROVIDER",
+                                  help="Follow this tracker's status where both "
+                                       "list a series")
+    p_tracker_import.add_argument("--dry-run", action="store_true",
+                                  help="Show the preview; write nothing")
+    p_tracker_import.add_argument("--json", action="store_true",
+                                  help="With --dry-run: the plan as JSON")
+    p_tracker_import.add_argument("--plan-out", metavar="FILE",
+                                  help="Write the plan to a new FILE (readable by you "
+                                       "only) and import nothing")
+    p_tracker_import.add_argument("--apply", metavar="FILE",
+                                  help="Apply the plan in FILE")
+    p_tracker_import.add_argument("-y", "--yes", action="store_true",
+                                  help="Apply without asking")
+    p_tracker_link = tracker_actions.add_parser(
+        "link", help="Link a series to a tracker entry",
+        description=(
+            "Link the series TARGET (a title or #N from `memanga list`) to a\n"
+            "series on PROVIDER, by its id or the address of its manga page\n"
+            "(https://anilist.co/manga/ID or https://myanimelist.net/manga/ID).\n"
+            "Nothing is sent and the tracker need not be connected, so the id\n"
+            "is not checked there. Status, mode and sources are not changed.\n"
+            "Another id on the same tracker is only replaced with --replace."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker_link.add_argument("target", metavar="TARGET",
+                                help="Title or #N from `memanga list`")
+    p_tracker_link.add_argument("provider", choices=PROVIDERS, metavar="PROVIDER",
+                                help="anilist or mal")
+    p_tracker_link.add_argument("ref", metavar="ID_OR_URL",
+                                help="The tracker's id of the series, or its page address")
+    p_tracker_link.add_argument("--replace", action="store_true",
+                                help="Replace another id the series is linked to "
+                                     "on this tracker")
+    p_tracker_unlink = tracker_actions.add_parser(
+        "unlink", help="Remove a series' link to a tracker",
+        description=(
+            "Remove the link of the series TARGET to PROVIDER and its saved\n"
+            "sync details. Nothing is sent: the entry stays on your list there."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    p_tracker_unlink.add_argument("target", metavar="TARGET",
+                                  help="Title or #N from `memanga list`")
+    p_tracker_unlink.add_argument("provider", choices=PROVIDERS, metavar="PROVIDER",
+                                  help="anilist or mal")
 
     # doctor (issue #250)
     p_doctor = subparsers.add_parser(
@@ -5234,7 +5336,26 @@ def _check_tracker_args(parser, args):
     p_tracker = _subparser(parser, "tracker")
     action = getattr(args, "tracker_action", None)
     if action is None:
-        p_tracker.error("choose an action: status, connect or disconnect")
+        p_tracker.error("choose an action: status, connect, disconnect, "
+                        "import, link or unlink")
+    if action == "import":
+        p_import = _subparser(p_tracker, "import")
+        if args.apply is not None:
+            for flag, value in (("--provider", args.provider),
+                                ("--status", args.status),
+                                ("--prefer", args.prefer),
+                                ("--plan-out", args.plan_out)):
+                if value is not None:
+                    p_import.error(f"--apply cannot be combined with {flag}: "
+                                   "the plan file already says what to import")
+        if args.json and not args.dry_run:
+            p_import.error("--json needs --dry-run")
+        if args.plan_out is not None and (args.dry_run or args.yes):
+            p_import.error("--plan-out writes the plan and imports nothing; it "
+                           "cannot be combined with --dry-run or --yes")
+        if args.dry_run and args.yes:
+            p_import.error("--dry-run cannot be combined with --yes")
+        return
     if action != "connect":
         return
     p_connect = _subparser(p_tracker, "connect")

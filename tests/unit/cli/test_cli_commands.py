@@ -3944,7 +3944,7 @@ class TestListJson:
             "source": "mangadex.org", "source_display": "mangadex.org",
             "url": "https://mangadex.org/t/1",
             "sources": [{"source": "mangadex.org", "url": "https://mangadex.org/t/1"}],
-            "last_chapter": None, "downloaded_count": 0,
+            "last_chapter": None, "downloaded_count": 0, "progress": None,
             "mode": "auto", "send_to_kindle": True, "backup_count": 0,
         }
         assert multi["status"] == "on-hold"
@@ -3954,6 +3954,8 @@ class TestListJson:
         assert multi["last_chapter"] == "2"
         assert multi["downloaded_count"] == 2
         assert multi["backup_count"] == 1
+        # Read progress, not the download count.
+        assert multi["progress"] is None
 
 
 class TestListJsonKindleScope:

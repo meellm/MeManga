@@ -1,9 +1,10 @@
-"""`memanga tracker status | connect | disconnect`.
+"""`memanga tracker status | connect | disconnect | import | link | unlink`.
 
 The terminal side only: printing, prompting and reading what the user
-pastes. The sign-in steps are in :mod:`memanga.trackers.auth` and the
-connection rules in :mod:`memanga.trackers.accounts`, which the desktop
-app shares.
+pastes. The sign-in steps are in :mod:`memanga.trackers.auth`, the
+connection rules in :mod:`memanga.trackers.accounts` and the import and
+link rules in :mod:`memanga.trackers.importer`, which the desktop app
+shares.
 
 `connect` and `disconnect` run with the config folder locked (main()
 takes the lock for every command but `tracker status`). Nothing is
@@ -22,15 +23,17 @@ import time
 from datetime import datetime
 from typing import Any, Optional, TextIO
 
-from rich.prompt import Confirm
+from rich.prompt import Confirm, Prompt
 
 from . import cli
 from .output import register_secret
-from .trackers import accounts, auth
+from .search import compute_search_sources, sweep
+from .trackers import accounts, auth, importer
 from .trackers.model import (
     ANILIST,
     MAL,
     PROVIDER_LABELS,
+    PROVIDERS,
     TrackerError,
     redirect_uri_problem,
 )
@@ -55,6 +58,12 @@ def cmd_tracker(args) -> int:
         return _status(args)
     if action == "connect":
         return _connect(args)
+    if action == "import":
+        return _import(args)
+    if action == "link":
+        return _link(args)
+    if action == "unlink":
+        return _unlink(args)
     return _disconnect(args)
 
 
@@ -520,4 +529,432 @@ def _disconnect(args) -> int:
         )
     else:
         cli.console.print(f"{label} is not connected. {links_text}")
+    return cli.EXIT_OK
+
+
+# ── Import ──────────────────────────────────────────────────────────────
+
+_MATCH_LABELS = {
+    importer.NEW: "New",
+    importer.SUGGESTED: "Suggested link",
+    importer.LINKED: "Already imported",
+    importer.NEEDS_CHOICE: "Needs choice",
+    importer.TITLE_IN_USE: "Title in use",
+    importer.SKIPPED: "Skipped",
+}
+# Titles a row's source search tries, at most.
+_SEARCH_QUERIES = 3
+_SEARCH_LIMIT = 5
+
+
+def _counts_line(plan: importer.Plan) -> str:
+    counts = plan.counts()
+    return " · ".join(f"{_MATCH_LABELS[m]} {counts[m]}" for m in importer.MATCHES)
+
+
+def _totals_line(plan: importer.Plan) -> str:
+    totals = plan.totals()
+    return (
+        f"Add {totals.add} · link {totals.link} · auto-download {totals.auto_download}"
+    )
+
+
+def _row_title(row: importer.Row) -> str:
+    if row.match == importer.LINKED:
+        return row.candidates[0]
+    if row.link_to is not None:
+        return row.link_to
+    if row.new_title is not None:
+        return row.new_title
+    if row.candidates:
+        return row.candidates[0]
+    return row.titles[0] if row.titles else row.key
+
+
+def _row_progress(row: importer.Row) -> str:
+    text = str(row.progress)
+    local = row.candidates[0] if row.match == importer.LINKED else row.link_to
+    if local is not None:
+        here = cli.state.library.get_progress(local)
+        text += f" · here: {here if here is not None else 0}"
+    return text
+
+
+def _row_status(row: importer.Row) -> str:
+    if row.match in (importer.SKIPPED, importer.LINKED) or row.link_to is not None:
+        return "—"
+    return row.status or "—"
+
+
+def _preview(plan: importer.Plan) -> None:
+    esc = cli._esc
+    cli.console.print(esc(_counts_line(plan)))
+    if not plan.rows:
+        cli.console.print("[dim]The fetched lists have no series.[/dim]")
+        return
+    table = cli._table(show_lines=False)
+    table.add_column("#", style="dim", justify="right")
+    table.add_column("✓", justify="center")
+    table.add_column("Title", style="cyan")
+    table.add_column("Trackers")
+    table.add_column("Match")
+    table.add_column("Status")
+    table.add_column("Progress", justify="right")
+    table.add_column("Source")
+    table.add_column("Auto", justify="center")
+    for n, row in enumerate(plan.rows, 1):
+        chips = "\n".join(
+            f"{PROVIDER_LABELS[p]} {row.remote[p].status}" for p in row.providers
+        )
+        match = _MATCH_LABELS[row.match]
+        if row.note:
+            match += f"\n[dim]{esc(row.note)}[/dim]"
+        table.add_row(
+            str(n),
+            "✓" if row.select else "",
+            esc(_row_title(row)),
+            esc(chips),
+            match,
+            esc(_row_status(row)),
+            esc(_row_progress(row)),
+            esc(row.source_url or "none"),
+            "on" if row.auto_download else "off",
+        )
+    cli.console.print(table)
+
+
+def _plan_payload(plan: importer.Plan) -> dict:
+    totals = plan.totals()
+    return {
+        "schema_version": cli.JSON_SCHEMA_VERSION,
+        "counts": plan.counts(),
+        "totals": {
+            "add": totals.add,
+            "link": totals.link,
+            "auto_download": totals.auto_download,
+            "refresh": totals.refresh,
+        },
+        "plan": plan.to_dict(),
+    }
+
+
+def _ask(question: str, default: str = "") -> str:
+    return Prompt.ask(cli._esc(question), default=default, show_default=False)
+
+
+def _choose_source(plan: importer.Plan, row: importer.Row) -> bool:
+    """Ask for one row's source. Returns False when the user asked to stop."""
+    title = row.new_title or row.key
+    queries: list = []
+    for text in (title, *row.titles):
+        if text not in queries:
+            queries.append(text)
+    queries = queries[:_SEARCH_QUERIES]
+    tried = 0
+    while True:
+        choice = (
+            _ask(
+                f"Source for '{title}': [s]earch, paste a [u]rl, [n]one, s[t]op "
+                "asking (Enter: none)"
+            )
+            .strip()
+            .lower()
+        )
+        if choice in ("", "n", "none"):
+            return True
+        if choice in ("t", "stop"):
+            return False
+        if choice in ("u", "url"):
+            url = _ask("Source address (Enter: none)").strip()
+            if not url:
+                continue
+            try:
+                plan.set_source(row.key, url)
+            except importer.PlanError as e:
+                _warn(str(e))
+                continue
+            return True
+        if choice not in ("s", "search"):
+            continue
+        while True:
+            if tried >= len(queries):
+                _warn("No other title to search for.")
+                break
+            query = queries[tried]
+            tried += 1
+            sources = compute_search_sources(cli.config)
+            if not sources:
+                _warn("No searchable sources are enabled.")
+                return True
+            cli.console.print(
+                f'Searching {len(sources)} sources for [cyan]"{cli._esc(query)}"[/cyan]...'
+            )
+            try:
+                results, _failures = sweep(query, sources, limit=_SEARCH_LIMIT)
+            except Exception as e:
+                _warn(f"The search failed ({type(e).__name__}); the row has no source.")
+                return True
+            if not results:
+                cli.console.print("[dim]No results.[/dim]")
+                more = tried < len(queries)
+                if not more:
+                    break
+                again = _ask("Try another title? [y]es / Enter: no").strip().lower()
+                if again not in ("y", "yes"):
+                    break
+                continue
+            for n, result in enumerate(results, 1):
+                cli.console.print(
+                    f"  {n}. {cli._esc(result.title)} [dim]({cli._esc(result.source)})[/dim]"
+                )
+            pick = (
+                _ask("Number to use it, [a] another title, Enter: none").strip().lower()
+            )
+            if pick == "a":
+                continue
+            if pick.isascii() and pick.isdigit() and 1 <= int(pick) <= len(results):
+                try:
+                    plan.set_source(row.key, results[int(pick) - 1].url)
+                except importer.PlanError as e:
+                    _warn(str(e))
+                    break
+                return True
+            return True
+
+
+def _parse_numbers(text: str, limit: int) -> Optional[list]:
+    picked = []
+    for part in text.replace(" ", ",").split(","):
+        if not part:
+            continue
+        if not (part.isascii() and part.isdigit()) or not 1 <= int(part) <= limit:
+            return None
+        if int(part) not in picked:
+            picked.append(int(part))
+    return picked
+
+
+def _choose(plan: importer.Plan) -> bool:
+    """The interactive choices (G8). False when the user declined."""
+    reading = plan.reading_rows()
+    if reading and _confirm(
+        f"Choose sources now for the {_plural(len(reading), 'reading row')}?"
+    ):
+        for row in reading:
+            if not _choose_source(plan, row):
+                break
+    eligible = [r for r in plan.rows if r.creates and plan.can_auto_download(r.key)]
+    if eligible:
+        cli.console.print("These can download new chapters automatically:")
+        for n, row in enumerate(eligible, 1):
+            cli.console.print(
+                f"  {n}. {cli._esc(row.new_title or row.key)} "
+                f"[dim](chapters after {row.progress} will download)[/dim]"
+            )
+        while True:
+            answer = _ask("Auto-download which of these? (numbers, Enter: none)")
+            picked = _parse_numbers(answer.strip(), len(eligible))
+            if picked is not None:
+                break
+            _warn("Give numbers from the list, separated by commas.")
+        for n in picked:
+            plan.set_auto_download(eligible[n - 1].key, True)
+    return _confirm(f"{_totals_line(plan)}. Apply?")
+
+
+def _apply(plan: importer.Plan) -> int:
+    try:
+        result = importer.apply_plan(plan, cli.config, cli.state)
+    except TrackerError as e:
+        return _fail(str(e))
+    except OSError as e:
+        return _fail(
+            f"Could not save the library ({e.strerror or type(e).__name__}).",
+            nothing_changed=True,
+        )
+    cli.console.print(
+        f"[green]✅ Added {len(result.added)} · linked {len(result.linked)} · "
+        f"auto-download {len(result.auto_download)} · refreshed "
+        f"{result.refreshed}.[/green]"
+    )
+    cli.console.print("Nothing was sent to the trackers.")
+    if result.ahead:
+        cli.console.print(
+            f"{_plural(result.ahead, 'series')} {'is' if result.ahead == 1 else 'are'} "
+            "ahead locally of a tracker; nothing was sent for "
+            f"{'it' if result.ahead == 1 else 'them'}."
+        )
+    return cli.EXIT_OK
+
+
+def _import_file(args) -> int:
+    try:
+        plan = importer.read_plan_file(args.apply)
+        importer.check_plan(plan, cli.config, cli.state)
+    except TrackerError as e:
+        return _fail(str(e))
+    if args.dry_run:
+        if args.json:
+            cli._print_json(_plan_payload(plan))
+        else:
+            _preview(plan)
+            cli.console.print(
+                cli._esc(f"{_totals_line(plan)}. Dry run: nothing was changed.")
+            )
+        return cli.EXIT_OK
+    _preview(plan)
+    if not args.yes:
+        if not cli._stdin_is_tty():
+            return cli._non_interactive_error(
+                "applying a plan needs confirmation; nothing was changed. Run "
+                "again with --yes."
+            )
+        if not _confirm(f"{_totals_line(plan)}. Apply?"):
+            cli.console.print(_NOTHING_CHANGED)
+            return cli.EXIT_OK
+    return _apply(plan)
+
+
+def _import(args) -> int:
+    if args.apply is not None:
+        return _import_file(args)
+    if args.provider is not None:
+        providers = [args.provider]
+        if cli.state.trackers.get_account(args.provider) is None:
+            return _fail(
+                f"{PROVIDER_LABELS[args.provider]} is not connected. Run "
+                f"`memanga tracker connect {args.provider}` first.",
+                nothing_changed=True,
+            )
+    else:
+        providers = [
+            p for p in PROVIDERS if cli.state.trackers.get_account(p) is not None
+        ]
+        if not providers:
+            return _fail(
+                "No tracker is connected. Run `memanga tracker connect anilist` "
+                "or `memanga tracker connect mal` first.",
+                nothing_changed=True,
+            )
+    if not args.json:
+        names = " and ".join(PROVIDER_LABELS[p] for p in providers)
+        cli.err_console.print(f"[dim]Reading your list on {cli._esc(names)}...[/dim]")
+    try:
+        fetched = importer.fetch_lists(cli.config, cli.state, providers)
+    except TrackerError as e:
+        return _fail(str(e))
+    for warning in fetched.warnings:
+        _warn(warning)
+    plan = importer.build_plan(
+        cli.config, cli.state, fetched, prefer=args.prefer, statuses=args.status
+    )
+    if args.dry_run:
+        if args.json:
+            cli._print_json(_plan_payload(plan))
+        else:
+            _preview(plan)
+            cli.console.print(
+                cli._esc(f"{_totals_line(plan)}. Dry run: nothing was changed.")
+            )
+        return cli.EXIT_OK
+    if args.plan_out is not None:
+        try:
+            importer.write_plan_file(args.plan_out, plan)
+        except TrackerError as e:
+            return _fail(str(e))
+        cli.console.print(cli._esc(_counts_line(plan)))
+        cli.console.print(
+            f"Wrote the plan to {cli._esc(args.plan_out)}. Nothing was imported. "
+            "Edit it, then run `memanga tracker import --apply FILE`."
+        )
+        return cli.EXIT_OK
+    _preview(plan)
+    if not args.yes:
+        if not cli._stdin_is_tty():
+            return cli._non_interactive_error(
+                "importing needs confirmation; nothing was changed. Run again "
+                "with --yes, or use --plan-out FILE and --apply FILE --yes."
+            )
+        try:
+            accepted = _choose(plan)
+        except EOFError:
+            accepted = False
+        if not accepted:
+            cli.console.print(_NOTHING_CHANGED)
+            return cli.EXIT_OK
+    return _apply(plan)
+
+
+# ── Link and unlink ─────────────────────────────────────────────────────
+
+
+def _target_title(target: str) -> Optional[str]:
+    found, _index, candidates = cli._find_manga(
+        target, cli.config.get("manga", []) or []
+    )
+    if found is None:
+        cli._target_error(target, candidates)
+        return None
+    return found["title"]
+
+
+def _link(args) -> int:
+    provider = args.provider
+    label = PROVIDER_LABELS[provider]
+    title = _target_title(args.target)
+    if title is None:
+        return cli.EXIT_ERROR
+    try:
+        media_id = importer.parse_media_ref(provider, args.ref)
+    except ValueError as e:
+        return _fail(str(e), nothing_changed=True)
+    try:
+        result = importer.link(
+            cli.config, cli.state, title, provider, media_id, replace=args.replace
+        )
+    except importer.LinkConflict as e:
+        message = str(e)
+        if e.existing_id is not None:
+            message += " Run again with --replace to replace it."
+        return _fail(message, nothing_changed=True)
+    except TrackerError as e:
+        return _fail(str(e))
+    except OSError as e:
+        return _fail(
+            f"Could not save the library ({e.strerror or type(e).__name__}).",
+            nothing_changed=True,
+        )
+    esc = cli._esc
+    if not result.changed:
+        cli.console.print(f"'{esc(title)}' is already linked to {label} {media_id}.")
+        return cli.EXIT_OK
+    replaced = f" (was {result.replaced})" if result.replaced is not None else ""
+    cli.console.print(
+        f"[green]✅ Linked '{esc(title)}' to {label} {media_id}{replaced}.[/green]"
+    )
+    cli.console.print(f"Nothing was sent to {label}, and the id was not checked there.")
+    return cli.EXIT_OK
+
+
+def _unlink(args) -> int:
+    provider = args.provider
+    label = PROVIDER_LABELS[provider]
+    title = _target_title(args.target)
+    if title is None:
+        return cli.EXIT_ERROR
+    try:
+        removed = importer.unlink(cli.config, cli.state, title, provider)
+    except TrackerError as e:
+        return _fail(str(e))
+    except OSError as e:
+        return _fail(
+            f"Could not save the library ({e.strerror or type(e).__name__}).",
+            nothing_changed=True,
+        )
+    esc = cli._esc
+    if not removed:
+        cli.console.print(f"'{esc(title)}' is not linked to {label}.")
+        return cli.EXIT_OK
+    cli.console.print(f"[green]✅ Unlinked '{esc(title)}' from {label}.[/green]")
+    cli.console.print(f"Nothing was sent; the entry stays on your {label} list.")
     return cli.EXIT_OK

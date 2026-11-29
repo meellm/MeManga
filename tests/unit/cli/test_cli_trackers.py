@@ -759,3 +759,262 @@ def test_without_a_terminal_getpass_is_used(monkeypatch):
         os.close(read)
         os.close(write)
     assert calls == ["Token: "]
+
+
+# ── Import, link and unlink ─────────────────────────────────────────────
+
+IMPORT_NAME = "sentinel-account-name"
+SOURCE_URL = "https://mangadex.org/title/abc/example"
+
+
+def chunk(*entries, user_id=1):
+    return reply({"data": {"MediaListCollection": {
+        "hasNextChunk": False, "user": {"id": user_id},
+        "lists": [{"entries": [
+            {"id": media_id + 9000, "userId": user_id, "mediaId": media_id,
+             "status": status, "progress": progress, "updatedAt": 1_700_000_100,
+             "media": {"id": media_id, "type": "MANGA", "format": "MANGA",
+                       "chapters": None, "idMal": None, "isAdult": False,
+                       "synonyms": [], "title": {"userPreferred": title},
+                       "coverImage": {"large": None}}}
+            for media_id, status, progress, title in entries]}]}}})
+
+
+READING_ROW = (30002, "CURRENT", 40, "Read Along")
+PLANNED_ROW = (30003, "PLANNING", 0, "Later On")
+
+
+@pytest.fixture
+def imported(run_cli, net, tmp_path):
+    """AniList connected; each call queues one fetch of the list."""
+    set_client(run_cli)
+    assert connect_anilist(run_cli, net, tmp_path, TOKEN_A, 1, IMPORT_NAME) == 0
+
+    def queue(*entries):
+        net.replies.extend([viewer(1, IMPORT_NAME), chunk(*entries)])
+    return queue
+
+
+def series(cfg_dir, title):
+    from memanga.config import Config
+    return next(m for m in Config(config_dir=cfg_dir).get("manga") if m["title"] == title)
+
+
+def no_writes(net):
+    for call in net.calls:
+        assert call["method"] in ("POST", "GET")
+        body = call.get("json") or {}
+        assert "mutation" not in json.dumps(body)
+
+
+@pytest.mark.parametrize("argv, message", [
+    (["tracker", "import", "--apply", "p.json", "--provider", "anilist"], "--apply cannot"),
+    (["tracker", "import", "--apply", "p.json", "--status", "reading"], "--apply cannot"),
+    (["tracker", "import", "--apply", "p.json", "--prefer", "mal"], "--apply cannot"),
+    (["tracker", "import", "--apply", "p.json", "--plan-out", "q.json"], "--apply cannot"),
+    (["tracker", "import", "--json"], "--json needs --dry-run"),
+    (["tracker", "import", "--plan-out", "q.json", "--dry-run"], "--plan-out"),
+    (["tracker", "import", "--plan-out", "q.json", "--yes"], "--plan-out"),
+    (["tracker", "import", "--dry-run", "--yes"], "--dry-run cannot"),
+    (["tracker", "import", "--status", "reading,dropped"], "expected one or more"),
+    (["tracker", "link", "Solo", "anilist"], "ID_OR_URL"),
+    (["tracker", "unlink", "Solo", "kitsu"], "invalid choice"),
+])
+def test_import_wrong_combinations_exit_2(run_cli, cfg_dir, net, keyring, capsys,
+                                          argv, message):
+    before = files(cfg_dir)
+    assert run_cli(*argv) == 2
+    assert message in capsys.readouterr().err
+    assert files(cfg_dir) == before and net.calls == []
+
+
+def test_import_without_a_connection_says_connect_first(run_cli, cfg_dir, net, capsys):
+    assert run_cli("tracker", "import", "--dry-run") == 1
+    assert "No tracker is connected" in capsys.readouterr().err
+    assert net.calls == []
+
+
+def test_dry_run_plan_out_and_apply_by_file(run_cli, cfg_dir, net, imported, tmp_path,
+                                           capsys):
+    before = files(cfg_dir)
+    imported(READING_ROW, PLANNED_ROW)
+    capsys.readouterr()
+    assert run_cli("tracker", "import", "--dry-run", "--json") == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["counts"]["new"] == 2
+    assert [r["key"] for r in payload["plan"]["rows"]] == ["anilist:30002", "anilist:30003"]
+    assert files(cfg_dir) == before
+
+    plan_file = tmp_path / "plans" / "p1.json"
+    plan_file.parent.mkdir()
+    imported(READING_ROW, PLANNED_ROW)
+    assert run_cli("tracker", "import", "--plan-out", str(plan_file)) == 0
+    assert files(cfg_dir) == before
+    if os.name != "nt":
+        assert (plan_file.stat().st_mode & 0o777) == 0o600
+    text = plan_file.read_text()
+    assert IMPORT_NAME not in text and TOKEN_A not in text
+    assert all(r["source_url"] is None and not r["auto_download"]
+               for r in json.loads(text)["rows"])
+
+    capsys.readouterr()
+    assert run_cli("tracker", "import", "--apply", str(plan_file), "--dry-run") == 0
+    assert "Dry run: nothing was changed." in capsys.readouterr().out
+    assert run_cli("tracker", "import", "--apply", str(plan_file)) == 1
+    assert "needs confirmation" in capsys.readouterr().err
+    assert files(cfg_dir) == before
+
+    calls = len(net.calls)
+    assert run_cli("tracker", "import", "--apply", str(plan_file), "--yes") == 0
+    assert len(net.calls) == calls  # applying makes no request
+    entry = series(cfg_dir, "Read Along")
+    assert (entry["sources"], entry["mode"], entry["status"]) == ([], "manual", "reading")
+    assert series(cfg_dir, "Later On")["status"] == "plan"
+    data = state_data(cfg_dir)
+    assert data["manga"]["Read Along"]["read_elsewhere_upto"] == 40
+    assert '"pending"' not in json.dumps(data)
+    no_writes(net)
+
+
+def test_yes_applies_the_default_plan_and_list_shows_progress(
+        run_cli, cfg_dir, net, imported, monkeypatch, capsys):
+    from memanga import cli
+    imported(READING_ROW)
+    capsys.readouterr()
+    assert run_cli("tracker", "import", "--yes") == 0
+    out = capsys.readouterr().out
+    assert "New 1" in out and "Added 1" in out
+    assert run_cli("list", "--json") == 0
+    [entry] = json.loads(capsys.readouterr().out)["manga"]
+    assert (entry["progress"], entry["last_chapter"], entry["downloaded_count"]) == (40, None, 0)
+    assert run_cli("list") == 0
+    assert "read to 40" in capsys.readouterr().out
+
+    checked = []
+    monkeypatch.setattr(cli, "check_for_updates", lambda manga, *a, **k: checked.append(manga))
+    calls = len(net.calls)
+    assert run_cli("check", "--dry-run") == 0
+    assert checked == [] and len(net.calls) == calls
+
+    imported(READING_ROW)
+    before = files(cfg_dir)["config.yaml"]
+    assert run_cli("tracker", "import", "--yes") == 0
+    assert "Already imported 1" in capsys.readouterr().out
+    assert files(cfg_dir)["config.yaml"] == before
+
+
+def test_no_terminal_and_no_yes_applies_nothing(run_cli, cfg_dir, net, imported, capsys):
+    before = files(cfg_dir)
+    imported(READING_ROW)
+    assert run_cli("tracker", "import") == 1
+    assert "needs confirmation" in capsys.readouterr().err
+    assert files(cfg_dir) == before
+
+
+class Answers:
+    """Scripted answers for Confirm.ask and Prompt.ask, in order. An
+    exception instance is raised instead of answering."""
+
+    def __init__(self, monkeypatch, *answers):
+        self.answers = list(answers)
+        self.questions = []
+        monkeypatch.setattr(cli_trackers.Confirm, "ask", self.ask)
+        monkeypatch.setattr(cli_trackers.Prompt, "ask", self.ask)
+
+    def ask(self, question, *args, **kwargs):
+        self.questions.append(str(question))
+        answer = self.answers.pop(0)
+        if isinstance(answer, BaseException):
+            raise answer
+        return answer
+
+
+@pytest.mark.parametrize("answers, code", [
+    ([False, False], 0),                                      # no sources, decline apply
+    ([KeyboardInterrupt()], 130),                             # at "choose sources?"
+    ([True, KeyboardInterrupt()], 130),                       # at the source prompt
+    ([True, "u", SOURCE_URL, KeyboardInterrupt()], 130),      # at the auto-download prompt
+    ([True, "u", SOURCE_URL, "1", False], 0),                 # decline the final question
+    ([True, "u", SOURCE_URL, "1", KeyboardInterrupt()], 130),  # interrupt it
+    ([True, EOFError()], 0),                                  # input ends
+], ids=["decline", "sources", "source", "auto", "final", "final-interrupt", "eof"])
+def test_cancel_at_each_prompt_changes_nothing(run_cli, cfg_dir, net, imported, tty,
+                                               monkeypatch, answers, code):
+    before = files(cfg_dir)
+    imported(READING_ROW)
+    script = Answers(monkeypatch, *answers)
+    assert run_cli("tracker", "import") == code
+    assert script.answers == []
+    assert files(cfg_dir) == before
+
+
+def test_interactive_source_and_auto_download(run_cli, cfg_dir, net, imported, tty,
+                                              monkeypatch, capsys):
+    imported(READING_ROW)
+    script = Answers(monkeypatch, True, "u", SOURCE_URL, "1", True)
+    assert run_cli("tracker", "import") == 0
+    assert script.answers == []
+    assert "chapters after 40 will download" in capsys.readouterr().out
+    entry = series(cfg_dir, "Read Along")
+    assert entry["mode"] == "auto"
+    assert entry["sources"] == [{"url": SOURCE_URL, "source": "mangadex.org"}]
+    data = state_data(cfg_dir)["manga"]["Read Along"]
+    assert (data["last_chapter"], data["downloaded"]) == ("40", [])
+
+
+def test_one_search_hit_and_the_default_answer_leave_no_source(
+        run_cli, cfg_dir, net, imported, tty, monkeypatch):
+    from memanga.search import SearchResult
+    searches = []
+
+    def fake_sweep(query, sources, limit=None, **kwargs):
+        searches.append((query, sources, limit))
+        return [SearchResult(title="Read Along", url=SOURCE_URL, source="mangadex.org")], []
+    monkeypatch.setattr(cli_trackers, "sweep", fake_sweep)
+    monkeypatch.setattr(cli_trackers, "compute_search_sources", lambda config: ["mangadex.org"])
+    imported(READING_ROW)
+    # sources? yes · search · (one hit) Enter · apply? yes
+    script = Answers(monkeypatch, True, "s", "", True)
+    assert run_cli("tracker", "import") == 0
+    assert script.answers == []
+    assert searches == [("Read Along", ["mangadex.org"], 5)]
+    entry = series(cfg_dir, "Read Along")
+    assert (entry["sources"], entry["mode"]) == ([], "manual")
+
+
+@pytest.fixture
+def library(cfg_dir):
+    from memanga.config import Config
+    config = Config(config_dir=cfg_dir)
+    config.set("manga", [
+        {"title": "Solo", "status": "on-hold", "mode": "auto",
+         "sources": [{"url": SOURCE_URL, "source": "mangadex.org"}]},
+        {"title": "Other", "sources": [], "trackers": {"anilist": {"id": 7}}},
+    ])
+    config.save()
+
+
+def test_link_and_unlink_make_no_request(run_cli, cfg_dir, net, library, capsys):
+    before = series(cfg_dir, "Solo")
+    assert run_cli("tracker", "link", "Solo", "anilist",
+                   "https://anilist.co/manga/30002/Example/") == 0
+    assert "Linked 'Solo' to AniList 30002" in capsys.readouterr().out
+    assert series(cfg_dir, "Solo") == {**before, "trackers": {"anilist": {"id": 30002}}}
+    assert run_cli("tracker", "link", "#1", "anilist", "30002") == 0
+    assert "already linked" in capsys.readouterr().out
+    assert run_cli("tracker", "link", "Solo", "anilist", "31") == 1
+    assert "--replace" in capsys.readouterr().err
+    assert run_cli("tracker", "link", "Solo", "anilist", "7") == 1
+    assert "'Other'" in capsys.readouterr().err
+    assert run_cli("tracker", "link", "Solo", "anilist", "https://myanimelist.net/manga/2") == 1
+    assert "is on MyAnimeList" in capsys.readouterr().err
+    assert run_cli("tracker", "link", "Solo", "anilist", "31", "--replace") == 0
+    assert series(cfg_dir, "Solo")["trackers"] == {"anilist": {"id": 31}}
+    assert run_cli("tracker", "unlink", "Solo", "anilist") == 0
+    assert series(cfg_dir, "Solo") == before
+    assert run_cli("tracker", "unlink", "Solo", "anilist") == 0
+    assert "is not linked" in capsys.readouterr().out
+    assert run_cli("tracker", "link", "Missing", "mal", "2") == 1
+    assert net.calls == []
+    state_file = cfg_dir / "state.json"
+    assert not state_file.exists() or '"pending"' not in state_file.read_text()

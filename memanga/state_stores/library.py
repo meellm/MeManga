@@ -7,7 +7,8 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from ..backup import merge_backup_state, without_remote_state
 from ..chapters import chapter_sort_key, chapter_value
-from ..trackers.mapping import MAX_PROGRESS, read_elsewhere_marks, valid_progress
+from ..trackers.mapping import (MAX_PROGRESS, local_target, read_elsewhere_marks,
+                                valid_progress)
 from ._base import StateDomain, snapshot
 
 
@@ -169,6 +170,21 @@ class LibraryStore(StateDomain):
             data["manga"][manga_title]["read_elsewhere_upto"] = value
             self._backend._mark_dirty()
             return True
+
+    def get_progress(self, manga_title: str) -> Optional[int]:
+        """The series' read progress: the highest finished or
+        read-elsewhere chapter, or ``read_elsewhere_upto`` when higher
+        (see :func:`memanga.trackers.mapping.local_target`). None when
+        nothing counts. Not the download count, not the reading cursor."""
+        with self._backend._locked() as data:
+            entry = data.get("manga", {}).get(manga_title)
+            if not isinstance(entry, dict):
+                return None
+            read = entry.get("read_chapters")
+            external = entry.get("external_chapters")
+            return local_target(read if isinstance(read, list) else [],
+                                external if isinstance(external, list) else [],
+                                entry.get("read_elsewhere_upto"))
 
     def resolve_read_elsewhere(self, manga_title: str,
                                chapters: Optional[List[Any]] = None) -> List[str]:

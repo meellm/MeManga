@@ -180,6 +180,14 @@ class TestBashCompletion:
         assert "--json" in _complete(script, "config", "show", "--")
         assert _complete(script, "failed", "retry", "--j") == []
 
+    def test_tracker_import_link_unlink(self, script):
+        actions = _complete(script, "tracker", "")
+        assert {"import", "link", "unlink"} <= set(actions)
+        options = _complete(script, "tracker", "import", "--")
+        assert {"--dry-run", "--plan-out", "--apply", "--prefer", "--yes"} <= set(options)
+        assert _complete(script, "tracker", "import", "--prefer", "") == ["anilist", "mal"]
+        assert "--replace" in _complete(script, "tracker", "link", "--")
+
     # `--opt=value`: bash splits it into `--opt`, `=`, `value` by default
     # (COMP_WORDBREAKS has "="); without "=" there it stays one word.
     def test_option_equals_value_split(self, script):

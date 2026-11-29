@@ -42,7 +42,7 @@ Only one of `--verbose` and `--quiet` can be given.
 - [`memanga import`](#memanga-import): Import manga list and state from JSON
 - [`memanga failed`](#memanga-failed): List, retry or clear failed and partial chapter downloads
 - [`memanga send`](#memanga-send): Send downloaded chapters to Kindle
-- [`memanga tracker`](#memanga-tracker): Connect AniList or MyAnimeList, show or remove the connection
+- [`memanga tracker`](#memanga-tracker): Connect AniList or MyAnimeList, import your lists, link series
 - [`memanga doctor`](#memanga-doctor): Diagnose setup problems (runtime/install, paths, browsers, email, scheduler)
 - [`memanga setup`](#memanga-setup): Prepare a first run: config, download folder and browsers
 - [`memanga tui`](#memanga-tui): Interactive terminal UI
@@ -659,7 +659,7 @@ Only one of `--list`, `--clear` and `--dry-run` can be given.
 
 ## memanga tracker
 
-Connect AniList or MyAnimeList, show or remove the connection.
+Connect AniList or MyAnimeList, import your lists, link series.
 
 ```text
 memanga tracker [ACTION]
@@ -671,6 +671,10 @@ Connect this config folder to your AniList or MyAnimeList account.
   tracker status [--json]        show the connections (reads only)
   tracker connect PROVIDER       sign in, in the browser
   tracker disconnect PROVIDER    remove the sign-in from this computer
+  tracker import                 add your tracker lists to the library
+  tracker link TARGET PROVIDER ID_OR_URL
+                                 link a series to a tracker entry
+  tracker unlink TARGET PROVIDER remove a series' link
 
 PROVIDER is anilist or mal. Each needs a client ID of your own:
 connect says where to register one when none is set. The sign-in is
@@ -754,6 +758,89 @@ settings there. Asks first; --yes answers for you.
 
 - `--forget-links`: Also unlink every series from this tracker
 - `-y, --yes`: Disconnect without asking
+
+### memanga tracker import
+
+Add your tracker lists to the library.
+
+```text
+memanga tracker import [options]
+```
+
+```text
+Read your whole list on each connected tracker and add it to the
+library: a preview first, then what you choose. Series already in
+the library are linked, never changed. New series get no source
+and no auto-download unless you choose them; a series dropped on
+the tracker becomes plan-to-read. Nothing is sent to the trackers.
+
+  --dry-run [--json]        preview only; nothing is written
+  --plan-out FILE           write the plan to edit; nothing is imported
+  --apply FILE [--yes]      apply an edited plan (made in the last 24 hours)
+
+Without a terminal nothing is applied unless --yes is given; --yes
+without --apply applies the preview as it is (no sources, no
+auto-download).
+
+Exit codes: 0 success, or a question was declined; 1 a list could
+not be read, or the plan was refused; 2 usage error; 130 interrupted.
+```
+
+**Options**
+
+- `--provider PROVIDER`: Read only this tracker (anilist or mal); default: every connected one
+- `--status STATUS[,STATUS...]`: Only series that would get one of these local statuses: reading, plan, on-hold, completed
+- `--prefer PROVIDER`: Follow this tracker's status where both list a series
+- `--dry-run`: Show the preview; write nothing
+- `--json`: With --dry-run: the plan as JSON
+- `--plan-out FILE`: Write the plan to a new FILE (readable by you only) and import nothing
+- `--apply FILE`: Apply the plan in FILE
+- `-y, --yes`: Apply without asking
+
+### memanga tracker link
+
+Link a series to a tracker entry.
+
+```text
+memanga tracker link [options] TARGET PROVIDER ID_OR_URL
+```
+
+```text
+Link the series TARGET (a title or #N from `memanga list`) to a
+series on PROVIDER, by its id or the address of its manga page
+(https://anilist.co/manga/ID or https://myanimelist.net/manga/ID).
+Nothing is sent and the tracker need not be connected, so the id
+is not checked there. Status, mode and sources are not changed.
+Another id on the same tracker is only replaced with --replace.
+```
+
+**Arguments**
+
+- `TARGET`: Title or #N from `memanga list`
+- `PROVIDER`: anilist or mal
+- `ID_OR_URL`: The tracker's id of the series, or its page address
+
+**Options**
+
+- `--replace`: Replace another id the series is linked to on this tracker
+
+### memanga tracker unlink
+
+Remove a series' link to a tracker.
+
+```text
+memanga tracker unlink TARGET PROVIDER
+```
+
+```text
+Remove the link of the series TARGET to PROVIDER and its saved
+sync details. Nothing is sent: the entry stays on your list there.
+```
+
+**Arguments**
+
+- `TARGET`: Title or #N from `memanga list`
+- `PROVIDER`: anilist or mal
 
 ## memanga doctor
 
