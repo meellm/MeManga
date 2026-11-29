@@ -5,6 +5,7 @@ tab::
 
     GeneralTabMixin     general.py       appearance, delivery, naming
     EmailTabMixin       kindle_email.py  Kindle / SMTP account
+    TrackersTabMixin    trackers.py      AniList / MyAnimeList connections
     AdvancedTabMixin    advanced.py      reader, network, scheduling, tools
     AboutTabMixin       about.py         version and environment rows
     SettingsFormMixin   common.py        section headings, labeled entries
@@ -21,6 +22,7 @@ from .advanced import SCHEDULING_UNAVAILABLE_TEXT, AdvancedTabMixin
 from .common import SettingsFormMixin
 from .general import GeneralTabMixin
 from .kindle_email import EmailTabMixin
+from .trackers import TrackersTabMixin
 
 __all__ = [
     "SCHEDULING_UNAVAILABLE_TEXT",
@@ -29,4 +31,5 @@ __all__ = [
     "EmailTabMixin",
     "GeneralTabMixin",
     "SettingsFormMixin",
+    "TrackersTabMixin",
 ]

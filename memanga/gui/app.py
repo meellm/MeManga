@@ -123,6 +123,8 @@ class MeMangaApp(QMainWindow):
         self.events.subscribe("kindle_error", self._on_kindle_error)
         self.events.subscribe(tracker_service.EVENT_FINISHED,
                               self._on_tracker_sync_finished)
+        self.events.subscribe(tracker_service.EVENT_ACCOUNTS_CHANGED,
+                              self._on_tracker_accounts_changed)
 
         # Window setup
         self.setWindowTitle(f"MeManga v{__version__}")
@@ -671,6 +673,20 @@ class MeMangaApp(QMainWindow):
             self._tracker_timer.stop()
         else:
             self._tracker_timer.start(int(delay * 1000))
+
+    def _on_tracker_accounts_changed(self, data):
+        """A tracker was connected or disconnected in Settings. A new
+        connection gets its own sign-in notice when it later needs one,
+        and updates waiting for it go out (when auto-sync is on and
+        something is due)."""
+        if not isinstance(data, dict):
+            return
+        change = data.get("change")
+        if change not in ("connected", "disconnected"):
+            return  # a failed save changed no connection
+        self._tracker_seen.discard(f"signin:{data.get('provider')}")
+        if change == "connected":
+            self.trackers.request_drain("connect")
 
     def _on_kindle_sent(self, data):
         # Issue #338: with delete-after-send on, say what happened to the

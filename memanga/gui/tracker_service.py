@@ -19,7 +19,27 @@ Jobs:
   any request; then this series' due marks are sent within the read
   budget.
 - ``drain_all(reason)``: every due mark within the check budget, after the
-  start, when the network is back, after a library check, and on a timer.
+  start, when the network is back, after a library check, after a new
+  connection, and on a timer.
+- Account jobs for Settings → Trackers: ``status`` (the keyring facts),
+  ``verify`` (the identity request and, for the same or a first account,
+  the save), ``commit`` (the save after an account switch was confirmed)
+  and ``disconnect``. They go to the front of the queue and stop a
+  running drain between series, so a save never overlaps a drain.
+
+A MyAnimeList sign-in has its own daemon thread, ``memanga-tracker-signin``:
+the loopback listener's wait (or the wait for a pasted address) and the
+code exchange run there, so a stalled drain cannot use up a short-lived
+code. That thread never touches the keyring, the state or the config; the
+tokens it gets are handed to the tracker thread in memory.
+
+Requests from the Qt thread return a request number at once and do no
+I/O. Their results stay in the service, in a mailbox per request; the bus
+carries only the number (``tracker_request_update``), and the Qt thread
+takes the results with :meth:`TrackerService.take`. So an account name, a
+sign-in address or pasted text never travels on the bus. A cancelled
+request gets nothing more, and nothing is stored for it unless its save
+had already started.
 
 Automatic jobs never send a completing status, an AniList last chapter, a
 re-read entry or an add of a removed entry, and never use a consent: the
@@ -40,12 +60,14 @@ import math
 import threading
 import time
 from collections import deque
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Deque, Dict, Iterable, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
 THREAD_NAME = "memanga-tracker"
+SIGNIN_THREAD_NAME = "memanga-tracker-signin"
 # Seconds closing the app waits for a running tracker job.
 SHUTDOWN_GRACE = 3.0
 # When the automatic drains start, in milliseconds (Qt timers).
@@ -61,19 +83,64 @@ SUMMARY_THRESHOLD = 3
 
 EVENT_STARTED = "tracker_sync_started"
 EVENT_FINISHED = "tracker_sync_finished"
+# {"request": number}: results wait in the service (take()).
+EVENT_REQUEST = "tracker_request_update"
+# {"provider", "change": "connected" | "disconnected"} after a save, or
+# {"provider", "change": "failed", "kind": "connect" | "disconnect",
+#  "code", "error"} when a save that had started failed (code and class
+# name only), so the outcome is told even when its dialog was closed.
+EVENT_ACCOUNTS_CHANGED = "tracker_accounts_changed"
+# {}: the job that ran when the service was paused has ended.
+EVENT_IDLE = "tracker_idle"
 
 FINISH = "finish"
 DRAIN_ALL = "drain_all"
-REASONS = ("finish", "startup", "online", "check", "timer")
+STATUS = "status"
+VERIFY = "verify"
+COMMIT = "commit"
+DISCONNECT = "disconnect"
+_ACCOUNT_JOBS = (VERIFY, COMMIT, DISCONNECT)
+REASONS = ("finish", "startup", "online", "check", "timer", "connect")
 SKIP_AUTO_SYNC_OFF = "auto_sync_off"
 SKIP_OFFLINE = "offline"
 SKIP_NOT_CONNECTED = "not_connected"
 SKIP_STOPPED = "stopped"
 
 # How the user sends a held update or signs in again. One place, so the
-# Sync now and Settings pages can replace the commands later.
+# Sync now page can replace the command later. Signing in again is done
+# in the app: the CLI cannot run while the app holds the folder lock.
 SYNC_ACTION = 'run memanga tracker sync "{title}"'
-CONNECT_ACTION = "run memanga tracker connect {provider}"
+CONNECT_ACTION = "open Settings → Trackers and reconnect {label}"
+
+# Request kinds, the steps a request reports, and failure codes.
+KIND_STATUS = "status"
+KIND_CONNECT = "connect"
+KIND_DISCONNECT = "disconnect"
+STEP_STATUS = "status"
+STEP_STARTED = "started"
+STEP_CHECKING = "checking"
+STEP_CONFIRM = "confirm"
+STEP_SAVING = "saving"
+STEP_CONNECTED = "connected"
+STEP_DISCONNECTED = "disconnected"
+STEP_FAILED = "failed"
+CANCELLED = "cancelled"
+TIMED_OUT = "timed_out"
+NOT_ACCEPTED = "not_accepted"
+REFUSED = "refused"
+PORT_IN_USE = "port_in_use"
+NO_LISTENER = "no_listener"
+UNREACHABLE = "unreachable"
+TRY_LATER = "try_later"
+SIGN_IN_REFUSED = "sign_in_refused"
+REQUEST_FAILED = "request_failed"
+CONFLICT = "conflict"
+STORE_FAILED = "store_failed"
+# A save that may have stopped part way (a disconnect after its tokens
+# went, a reconnect of the same account): nothing is claimed either way.
+UNFINISHED = "unfinished"
+BUSY = "busy"
+INTERNAL = "internal"
 
 _PAIR_KEYS = ("title", "provider", "outcome", "progress", "at_total", "completed_there")
 _SUMMARY_KEYS = (
@@ -100,14 +167,80 @@ def _entry(config: Any, title: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _saved_text(config: Any, key: str) -> str:
+    value = config.get(key, "")
+    return value if isinstance(value, str) else ""
+
+
+def _secret(text: Any) -> None:
+    if isinstance(text, str) and text:
+        from ..output import register_secret
+
+        register_secret(text)
+        register_secret(text.strip())
+
+
+@dataclass(frozen=True, eq=False, repr=False)
+class Result:
+    """One step of a request. ``kind`` is ``status``, ``connect`` or
+    ``disconnect``; ``code`` is set for a failure; ``data`` holds what the
+    step reports (for a connect, the account name). The repr shows the
+    request, kind and step only."""
+
+    request: int
+    kind: str
+    step: str
+    code: Optional[str] = None
+    provider: Optional[str] = None
+    data: Dict[str, Any] = field(default_factory=dict)
+
+    def __repr__(self) -> str:
+        return f"Result(request={self.request}, kind={self.kind!r}, step={self.step!r})"
+
+
+class _Request:
+    """What the service holds for one request: never published."""
+
+    def __init__(self, rid: int, kind: str, provider: Optional[str]):
+        self.rid = rid
+        self.kind = kind
+        self.provider = provider
+        # Ends a listener wait: a cancel, the paste form, shutdown.
+        self.stop_listen = threading.Event()
+        # A pasted address arrived, or the request ended.
+        self.wake = threading.Event()
+        self.cancelled = False
+        self.saving = False
+        self.finished = False
+        self.confirmed = False
+        self.paste_mode = False
+        self.forget_links = False
+        self.client_id = ""
+        self.redirect_uri = ""
+        self.text: Optional[str] = None  # AniList paste, until verify
+        self.pasted: Optional[str] = None  # MyAnimeList paste
+        self.tokens: Any = None  # MyAnimeList tokens, until verify
+        self.expires_at: Optional[float] = None
+        self.slot: Any = None  # (verified, plan) while a switch is asked
+
+    def forget(self) -> None:
+        self.text = self.pasted = None
+        self.tokens = self.slot = None
+
+    def __repr__(self) -> str:
+        return f"_Request({self.rid}, {self.kind!r})"
+
+
 class TrackerService:
     """The app's tracker thread and its job queue.
 
     ``get_config`` / ``get_state`` return the app's current objects (they
     are replaced when the app reloads its data). ``network`` returns the
     network monitor, or None. ``token_store``, ``transports``, ``clock``,
-    ``monotonic`` and ``sleep`` are passed to the drains (tests inject
-    them).
+    ``monotonic`` and ``sleep`` are passed to the drains and the account
+    jobs; ``signin_transport`` (the MyAnimeList token endpoint),
+    ``listener`` (a factory taking the sign-in), ``listener_clock`` and
+    ``signin_timeout`` to the sign-in thread. Tests inject them.
     """
 
     def __init__(
@@ -122,6 +255,10 @@ class TrackerService:
         clock: Callable[[], float] = time.time,
         monotonic: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        signin_transport: Any = None,
+        listener: Optional[Callable[[Any], Any]] = None,
+        listener_clock: Callable[[], float] = time.monotonic,
+        signin_timeout: Optional[float] = None,
     ):
         self._events = events
         self._get_config = get_config
@@ -132,13 +269,27 @@ class TrackerService:
         self._clock = clock
         self._monotonic = monotonic
         self._sleep = sleep
+        self._signin_transport = signin_transport
+        self._listener = listener
+        self._listener_clock = listener_clock
+        self._signin_timeout = signin_timeout
         self._lock = threading.Lock()
         self._wake = threading.Condition(self._lock)
-        self._jobs: Deque[Tuple[str, Optional[str], str]] = deque()
+        self._jobs: Deque[Tuple[str, Optional[str], str, Optional[int]]] = deque()
         self._thread: Optional[threading.Thread] = None
+        self._signin_thread: Optional[threading.Thread] = None
         self._closed = False
-        self._running = False
+        self._running: Optional[str] = None  # the kind of the running job
+        self._paused = False
         self._stop = threading.Event()
+        # Stops a running drain for an account job or a pause; not the
+        # shutdown flag.
+        self._interrupt = threading.Event()
+        self._requests: Dict[int, _Request] = {}
+        self._mail: Dict[int, List[Result]] = {}
+        self._next_rid = 0
+        self._active: Optional[_Request] = None  # sign-in or disconnect
+        self._status_rid: Optional[int] = None  # a status job waiting
 
     # ── Qt thread ──────────────────────────────────────────────────────
 
@@ -179,36 +330,320 @@ class TrackerService:
         return self._enqueue(DRAIN_ALL, None, reason)
 
     def shutdown(self, grace: float = SHUTDOWN_GRACE) -> bool:
-        """Refuse new jobs, drop the queued ones, stop the running drain
-        between series and wait up to ``grace`` seconds for it. Returns
-        whether the thread ended; a job still running is abandoned with
-        the daemon thread."""
+        """Refuse new jobs and requests, drop the queued ones, end every
+        request (a listener closes its port within its poll), stop the
+        running drain between series and wait up to ``grace`` seconds in
+        all for the tracker thread, then the sign-in thread. Returns
+        whether both ended; a job still running is abandoned with its
+        daemon thread."""
         with self._lock:
             self._closed = True
             self._stop.set()
             self._jobs.clear()
+            for req in self._requests.values():
+                req.cancelled = True
+                req.stop_listen.set()
+                req.wake.set()
+                req.forget()
+            self._mail.clear()
+            self._active = None
+            self._status_rid = None
             self._wake.notify_all()
-            thread = self._thread
-        if thread is None:
-            return True
-        thread.join(grace)
+            threads = [t for t in (self._thread, self._signin_thread) if t is not None]
+        deadline = time.monotonic() + grace
+        for thread in threads:
+            thread.join(max(0.0, deadline - time.monotonic()))
         # join() returns None either way; is_alive() says which it was.
-        return not thread.is_alive()
+        return not any(thread.is_alive() for thread in threads)
 
     @property
     def busy(self) -> bool:
         with self._lock:
-            return self._running or bool(self._jobs)
+            return self._running is not None or bool(self._jobs)
+
+    @property
+    def account_active(self) -> bool:
+        """A sign-in, a save or a disconnect is under way or queued."""
+        with self._lock:
+            return (
+                self._active is not None
+                or self._running in _ACCOUNT_JOBS
+                or any(job[0] in _ACCOUNT_JOBS for job in self._jobs)
+            )
+
+    # ── Qt thread: account requests (no I/O; results via take()) ───────
+
+    def request_status(self) -> int:
+        """Ask for the keyring facts of both providers (``status``
+        result). At most one waits; asking again while it waits returns
+        its number."""
+        with self._lock:
+            if self._status_rid is not None:
+                return self._status_rid
+            req = self._new_locked(KIND_STATUS, None)
+            if not self._closed:
+                self._status_rid = req.rid
+        self._enqueue(STATUS, None, STATUS, rid=req.rid)
+        return req.rid
+
+    def connect_anilist(self, text: Any) -> int:
+        """Connect AniList with the pasted token or address ``text``. The
+        caller clears its field; the text stays only in this request
+        until the tracker thread reads it."""
+        _secret(text)
+        with self._lock:
+            req = self._new_locked(KIND_CONNECT, "anilist")
+            busy = self._account_busy_locked()
+            if not busy and not self._closed:
+                req.text = text if isinstance(text, str) else ""
+                self._active = req
+        if busy:
+            self._end(req, STEP_FAILED, BUSY)
+        else:
+            self._enqueue(VERIFY, None, KIND_CONNECT, rid=req.rid, front=True)
+        return req.rid
+
+    def begin_mal(self, listen: bool = True) -> int:
+        """Start a MyAnimeList sign-in with the saved client ID and
+        redirect address. With ``listen`` the loopback listener is bound
+        before the ``started`` result (which holds the address to open);
+        without it the user pastes the address (:meth:`paste_mal`)."""
+        from ..trackers.model import DEFAULT_MAL_REDIRECT_URI
+
+        config = self._get_config()
+        client_id = _saved_text(config, "trackers.mal.client_id")
+        redirect_uri = (
+            _saved_text(config, "trackers.mal.redirect_uri") or DEFAULT_MAL_REDIRECT_URI
+        )
+        with self._lock:
+            req = self._new_locked(KIND_CONNECT, "mal")
+            busy = self._account_busy_locked()
+            if not busy and not self._closed:
+                req.client_id, req.redirect_uri = client_id, redirect_uri
+                req.paste_mode = not listen
+                self._active = req
+                thread = threading.Thread(
+                    target=self._mal_signin,
+                    args=(req, bool(listen)),
+                    name=SIGNIN_THREAD_NAME,
+                    daemon=True,
+                )
+                self._signin_thread = thread
+                thread.start()
+        if busy:
+            self._end(req, STEP_FAILED, BUSY)
+        return req.rid
+
+    def stop_listening(self, rid: int) -> bool:
+        """The paste form was opened: close the listener's port and keep
+        the same sign-in waiting for a pasted address."""
+        with self._lock:
+            req = self._requests.get(rid)
+            if not self._signing_in(req) or req.paste_mode:
+                return False
+            req.paste_mode = True
+            req.stop_listen.set()
+            return True
+
+    def paste_mal(self, rid: int, text: Any) -> bool:
+        """Hand the pasted redirected address to the sign-in."""
+        _secret(text)
+        with self._lock:
+            req = self._requests.get(rid)
+            if not self._signing_in(req) or not req.paste_mode or req.pasted is not None:
+                return False
+            req.pasted = text if isinstance(text, str) else ""
+            req.wake.set()
+            return True
+
+    def confirm(self, rid: int) -> bool:
+        """The account switch was confirmed: save it."""
+        with self._lock:
+            req = self._requests.get(rid)
+            if (
+                req is None
+                or req.cancelled
+                or req.slot is None
+                or req.saving
+                or req.confirmed
+            ):
+                return False
+            req.confirmed = True
+        return self._enqueue(COMMIT, None, KIND_CONNECT, rid=rid, front=True)
+
+    def disconnect(self, provider: str, forget_links: bool = False) -> int:
+        """Forget the provider's connection (and, when asked, its links)."""
+        with self._lock:
+            req = self._new_locked(KIND_DISCONNECT, provider)
+            busy = self._account_busy_locked()
+            if not busy and not self._closed:
+                req.forget_links = bool(forget_links)
+                self._active = req
+        if busy:
+            self._end(req, STEP_FAILED, BUSY)
+        else:
+            self._enqueue(DISCONNECT, None, KIND_DISCONNECT, rid=req.rid, front=True)
+        return req.rid
+
+    def cancel(self, rid: int) -> bool:
+        """End request ``rid``: its sign-in stops, its queued jobs are
+        dropped and nothing more is delivered for it. True when no save
+        of it had started, so nothing is stored, now or later; False when
+        its save started (it runs to its end; tracker_accounts_changed
+        reports the outcome)."""
+        with self._lock:
+            req = self._requests.get(rid)
+            if req is None:
+                return True
+            started = req.saving
+            req.cancelled = True
+            req.stop_listen.set()
+            req.wake.set()
+            req.forget()
+            self._jobs = deque(job for job in self._jobs if job[3] != rid)
+            self._mail.pop(rid, None)
+            if self._status_rid == rid:
+                self._status_rid = None
+            if self._active is req:
+                self._active = None
+            if not self._paused and not any(job[0] in _ACCOUNT_JOBS for job in self._jobs):
+                self._interrupt.clear()
+            return not started
+
+    def take(self, rid: int) -> List[Result]:
+        """The results of ``rid`` that arrived since the last call."""
+        with self._lock:
+            return self._mail.pop(rid, [])
+
+    def pause(self) -> bool:
+        """Start no new job until :meth:`resume`; a running drain stops
+        between series. Returns whether the thread is idle now; if not,
+        ``tracker_idle`` follows when the running job ends."""
+        with self._lock:
+            self._paused = True
+            if self._running is not None:
+                self._interrupt.set()
+            return self._running is None
+
+    def resume(self) -> None:
+        with self._lock:
+            self._paused = False
+            if not any(job[0] in _ACCOUNT_JOBS for job in self._jobs):
+                self._interrupt.clear()
+            self._wake.notify_all()
+
+    # ── Requests ───────────────────────────────────────────────────────
+
+    def _new_locked(self, kind: str, provider: Optional[str]) -> _Request:
+        self._next_rid += 1
+        req = _Request(self._next_rid, kind, provider)
+        self._requests[req.rid] = req
+        return req
+
+    def _account_busy_locked(self) -> bool:
+        signin = self._signin_thread
+        return self._active is not None or (signin is not None and signin.is_alive())
+
+    def _signing_in(self, req: Optional[_Request]) -> bool:
+        return (
+            req is not None
+            and req.kind == KIND_CONNECT
+            and req.provider == "mal"
+            and not req.cancelled
+            and not req.finished
+            and req.tokens is None
+        )
+
+    def _gone(self, req: _Request) -> bool:
+        with self._lock:
+            return req.cancelled or self._closed
+
+    def _post(
+        self,
+        req: _Request,
+        step: str,
+        code: Optional[str] = None,
+        data: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """Put a result in the request's mailbox and say so on the bus;
+        dropped unread when the request was cancelled."""
+        result = Result(req.rid, req.kind, step, code, req.provider, dict(data or {}))
+        with self._lock:
+            if req.cancelled or self._closed:
+                return False
+            self._mail.setdefault(req.rid, []).append(result)
+        self._events.publish(EVENT_REQUEST, {"request": req.rid})
+        return True
+
+    def _end(
+        self,
+        req: _Request,
+        step: str,
+        code: Optional[str] = None,
+        data: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """The request's last result."""
+        self._post(req, step, code, data)
+        with self._lock:
+            req.finished = True
+            req.forget()
+            req.stop_listen.set()
+            req.wake.set()
+            if self._active is req:
+                self._active = None
+
+    def _fail(
+        self,
+        req: _Request,
+        error: BaseException,
+        *,
+        saving: bool = False,
+        partial: bool = False,
+    ) -> None:
+        name = type(error).__name__
+        logger.info("Tracker %s did not finish (%s)", req.kind, name)
+        code, data = _failure(error, saving=saving, kind=req.kind, partial=partial)
+        self._end(req, STEP_FAILED, code, data)
+        if req.saving:
+            # Its dialog may be gone (cancel returned False): the bus
+            # tells the outcome, with no name, input or engine text.
+            self._events.publish(
+                EVENT_ACCOUNTS_CHANGED,
+                {
+                    "provider": req.provider,
+                    "change": "failed",
+                    "kind": req.kind,
+                    "code": code,
+                    "error": data.get("error"),
+                },
+            )
 
     # ── Queue ──────────────────────────────────────────────────────────
 
-    def _enqueue(self, kind: str, title: Optional[str], reason: str) -> bool:
+    def _enqueue(
+        self,
+        kind: str,
+        title: Optional[str],
+        reason: str,
+        *,
+        rid: Optional[int] = None,
+        front: bool = False,
+    ) -> bool:
         with self._lock:
             if self._closed:
                 return False
-            if any(job[0] == kind and job[1] == title for job in self._jobs):
+            if rid is None and any(
+                job[0] == kind and job[1] == title for job in self._jobs
+            ):
                 return True
-            self._jobs.append((kind, title, reason))
+            job = (kind, title, reason, rid)
+            if front:
+                # An account job: before any drain, and a running drain
+                # stops between series.
+                self._jobs.appendleft(job)
+                self._interrupt.set()
+            else:
+                self._jobs.append(job)
             if self._thread is None:
                 self._thread = threading.Thread(
                     target=self._serve, name=THREAD_NAME, daemon=True
@@ -220,19 +655,26 @@ class TrackerService:
     def _serve(self) -> None:
         while True:
             with self._lock:
-                while not self._jobs and not self._closed:
+                while (not self._jobs or self._paused) and not self._closed:
                     self._wake.wait()
                 if self._closed:
                     return
                 job = self._jobs.popleft()
-                self._running = True
+                if job[0] in _ACCOUNT_JOBS:
+                    self._interrupt.clear()
+                if job[0] == STATUS and self._status_rid == job[3]:
+                    self._status_rid = None
+                self._running = job[0]
             try:
                 self._run(*job)
             except Exception as e:  # never ends the thread
                 logger.warning("Tracker job failed (%s)", type(e).__name__)
             finally:
                 with self._lock:
-                    self._running = False
+                    self._running = None
+                    idle = self._paused and not self._closed
+                if idle:
+                    self._events.publish(EVENT_IDLE, {})
 
     # ── Tracker thread ─────────────────────────────────────────────────
 
@@ -249,7 +691,24 @@ class TrackerService:
             return SKIP_OFFLINE
         return None
 
-    def _run(self, kind: str, title: Optional[str], reason: str) -> None:
+    def _stopping(self) -> bool:
+        return self._stop.is_set() or self._interrupt.is_set()
+
+    def _run(
+        self, kind: str, title: Optional[str], reason: str, rid: Optional[int] = None
+    ) -> None:
+        if kind in (STATUS, VERIFY, COMMIT, DISCONNECT):
+            with self._lock:
+                req = self._requests.get(rid) if rid is not None else None
+                if req is None or req.cancelled or self._closed:
+                    return
+            {
+                STATUS: self._status_job,
+                VERIFY: self._verify_job,
+                COMMIT: self._commit_job,
+                DISCONNECT: self._disconnect_job,
+            }[kind](req)
+            return
         config, state = self._get_config(), self._get_state()
         self._events.publish(EVENT_STARTED, {"reason": reason, "title": title})
         payload: Dict[str, Any] = {
@@ -273,7 +732,7 @@ class TrackerService:
                 from ..trackers import sync
 
                 kwargs: Dict[str, Any] = {
-                    "stop": self._stop.is_set,
+                    "stop": self._stopping,
                     "token_store": self._token_store,
                     "transports": self._transports,
                     "clock": self._clock,
@@ -299,6 +758,313 @@ class TrackerService:
         except Exception as e:
             logger.warning("Tracker counts not read (%s)", type(e).__name__)
         self._events.publish(EVENT_FINISHED, payload)
+
+    def _transport(self, provider: str) -> Any:
+        return (self._transports or {}).get(provider)
+
+    def _status_job(self, req: _Request) -> None:
+        config, state = self._get_config(), self._get_state()
+        try:
+            from ..trackers import accounts
+            from ..trackers.tokens import TokenStore
+
+            rows = accounts.status(config, state, self._token_store)
+            store = self._token_store or TokenStore(state.config_dir)
+            data: Dict[str, Any] = {
+                "rows": {
+                    row.provider: {
+                        "connected": row.connected,
+                        "account": row.account,
+                        "auth_state": row.auth_state,
+                        "reason": row.reason,
+                        "token_store": row.token_store,
+                        "expires_at": row.expires_at,
+                        "days_left": row.days_left,
+                    }
+                    for row in rows
+                },
+                "token_file": str(store.path),
+                "summary": summary(config, state),
+            }
+        except Exception as e:
+            logger.warning("Tracker status not read (%s)", type(e).__name__)
+            self._end(req, STEP_FAILED, INTERNAL, {"error": type(e).__name__})
+            return
+        self._end(req, STEP_STATUS, None, data)
+
+    def _verify_job(self, req: _Request) -> None:
+        """Identity request and plan; the save follows in this job unless
+        the account changes (then the user is asked)."""
+        with self._lock:
+            text, req.text = req.text, None
+            tokens_, expires_at = req.tokens, req.expires_at
+            req.tokens = None
+        provider = req.provider
+        assert provider is not None
+        state = self._get_state()
+        try:
+            from ..trackers import accounts, auth
+            from ..trackers.tokens import Tokens
+
+            if provider == "anilist":
+                tokens_ = Tokens(auth.extract_anilist_token(text))
+            del text
+            self._post(req, STEP_CHECKING)
+            verified = accounts.verify(
+                provider,
+                tokens_,
+                expires_at=expires_at,
+                transport=self._transport(provider),
+            )
+            plan = accounts.plan_connect(state, provider, verified.account)
+        except Exception as e:
+            self._fail(req, e)
+            return
+        with self._lock:
+            if req.cancelled or self._closed:
+                return
+            if plan.kind == accounts.SWITCH:
+                req.slot = (verified, plan)
+            else:
+                req.saving = True
+        if plan.kind == accounts.SWITCH:
+            self._post(
+                req,
+                STEP_CONFIRM,
+                data={
+                    "old_name": plan.old_name,
+                    "new_name": plan.new_name,
+                    "snapshots": plan.snapshots,
+                    "pending": plan.pending,
+                },
+            )
+            return
+        self._commit(req, verified, plan)
+
+    def _commit_job(self, req: _Request) -> None:
+        with self._lock:
+            if req.slot is None or req.saving:
+                return
+            verified, plan = req.slot
+            req.saving = True
+        self._commit(req, verified, plan)
+
+    def _commit(self, req: _Request, verified: Any, plan: Any) -> None:
+        provider = req.provider
+        assert provider is not None
+        self._post(req, STEP_SAVING)
+        state = self._get_state()
+        try:
+            from ..trackers import accounts
+            from ..trackers.tokens import FILE, plaintext_token_notice
+
+            result = accounts.commit_connect(
+                state.config_dir,
+                state,
+                provider,
+                verified,
+                plan,
+                token_store=self._token_store,
+            )
+        except Exception as e:
+            # A same-account save replaces the tokens before the state is
+            # saved, so then nothing can be said about what is kept.
+            self._fail(req, e, saving=True, partial=plan.kind == "same")
+            return
+        finally:
+            with self._lock:
+                req.slot = None
+        data = {
+            "plan": result.kind,
+            "name": verified.account.name,
+            "expires_at": verified.expires_at if provider == "anilist" else None,
+            "token_store": result.token_store,
+            "token_file": str(result.token_file),
+            "notice": (
+                plaintext_token_notice(result.token_file)
+                if result.token_store == FILE
+                else None
+            ),
+            "warnings": list(result.warnings),
+        }
+        del verified, plan
+        self._end(req, STEP_CONNECTED, None, data)
+        self._events.publish(
+            EVENT_ACCOUNTS_CHANGED, {"provider": provider, "change": "connected"}
+        )
+
+    def _disconnect_job(self, req: _Request) -> None:
+        provider = req.provider
+        assert provider is not None
+        with self._lock:
+            # A cancel that came after _run's check, before this point,
+            # returned True: nothing may be removed then.
+            if req.cancelled or self._closed:
+                return
+            req.saving = True
+        self._post(req, STEP_SAVING)
+        config, state = self._get_config(), self._get_state()
+        try:
+            from ..trackers import accounts
+
+            result = accounts.disconnect(
+                config,
+                state,
+                provider,
+                forget_links=req.forget_links,
+                token_store=self._token_store,
+            )
+        except Exception as e:
+            self._fail(req, e)
+            return
+        self._end(
+            req,
+            STEP_DISCONNECTED,
+            None,
+            {
+                "connected": result.connected,
+                "snapshots": result.snapshots,
+                "links": result.links,
+                "links_removed": result.links_removed,
+                "pending": result.pending,
+            },
+        )
+        if result.connected:
+            self._events.publish(
+                EVENT_ACCOUNTS_CHANGED, {"provider": provider, "change": "disconnected"}
+            )
+
+    # ── Sign-in thread (MyAnimeList) ───────────────────────────────────
+
+    def _mal_signin(self, req: _Request, listen: bool) -> None:
+        try:
+            self._mal_steps(req, listen)
+        except Exception as e:
+            if not self._gone(req):
+                self._fail(req, e)
+
+    def _mal_steps(self, req: _Request, listen: bool) -> None:
+        """The listener (or the paste), then the code exchange. No
+        keyring, state or config write happens on this thread."""
+        from ..trackers import auth, mal
+
+        sign_in = auth.begin_mal(req.client_id, req.redirect_uri)
+        timeout = (
+            self._signin_timeout
+            if self._signin_timeout is not None
+            else auth.LISTEN_TIMEOUT
+        )
+        started = {
+            "url": sign_in.url,
+            "port": sign_in.port,
+            "minutes": int(timeout // 60),
+        }
+        code: Optional[str] = None
+        if listen and not req.stop_listen.is_set():
+            factory = self._listener or (
+                lambda s: auth.LoopbackListener(s, clock=self._listener_clock)
+            )
+            with factory(sign_in) as listener:
+                self._post(req, STEP_STARTED, data={**started, "listening": True})
+                try:
+                    code = listener.wait(timeout, req.stop_listen)
+                except auth.SignInCancelled:
+                    if not req.stop_listen.is_set():
+                        raise  # declined at the provider
+                    if self._gone(req):
+                        return
+                    code = None  # the paste form was opened
+            # Leaving the block closed every socket.
+        else:
+            self._post(req, STEP_STARTED, data={**started, "listening": False})
+        if code is None:
+            text = self._wait_for_paste(req)
+            if text is None:
+                return
+            code = auth.parse_mal_redirect(text, sign_in)
+            del text
+        if self._gone(req):
+            return
+        grant = mal.exchange_code(
+            req.client_id,
+            code,
+            sign_in.verifier,
+            sign_in.redirect_uri,
+            transport=self._signin_transport,
+        )
+        expires_at = None if grant.expires_in is None else self._clock() + grant.expires_in
+        with self._lock:
+            if req.cancelled or self._closed:
+                return
+            req.tokens, req.expires_at = grant.tokens, expires_at
+        del grant, code
+        self._enqueue(VERIFY, None, KIND_CONNECT, rid=req.rid, front=True)
+
+    def _wait_for_paste(self, req: _Request) -> Optional[str]:
+        while True:
+            with self._lock:
+                if req.cancelled or self._closed:
+                    return None
+                text, req.pasted = req.pasted, None
+                if text is None:
+                    req.wake.clear()
+            if text is not None:
+                return text
+            req.wake.wait(0.2)
+
+
+def _failure(
+    error: BaseException,
+    *,
+    saving: bool = False,
+    kind: Optional[str] = None,
+    partial: bool = False,
+) -> Tuple[str, Dict[str, Any]]:
+    """The failure code of a request and what its sentence needs. Only
+    fixed engine sentences and class names: never input or tokens."""
+    from ..trackers import accounts, auth
+    from ..trackers.model import (
+        AuthRequired,
+        RateLimited,
+        SignInProblem,
+        TrackerError,
+        Transient,
+    )
+
+    name = type(error).__name__
+    if kind == KIND_DISCONNECT and not isinstance(error, accounts.DisconnectFailed):
+        # The tokens may already be gone when the state or config save
+        # fails: say only that it did not finish.
+        return UNFINISHED, {"error": name, "kind": KIND_DISCONNECT}
+    if saving:
+        if isinstance(error, accounts.ConnectConflict):
+            return CONFLICT, {}
+        if partial:
+            return UNFINISHED, {"error": name, "kind": KIND_CONNECT}
+        return STORE_FAILED, {"error": name}
+    if isinstance(error, auth.ListenerUnavailable):
+        return (PORT_IN_USE if error.in_use else NO_LISTENER), {"port": error.port}
+    if isinstance(error, auth.SignInTimedOut):
+        return TIMED_OUT, {"text": str(error)}
+    if isinstance(error, AuthRequired):
+        return NOT_ACCEPTED, {"text": str(error)}
+    if isinstance(error, auth.SignInError):
+        return REFUSED, {"text": str(error)}
+    if isinstance(error, accounts.ConnectConflict):
+        return CONFLICT, {}
+    if isinstance(error, accounts.DisconnectFailed):
+        return STORE_FAILED, {"text": str(error)}
+    # The provider's own words (its error code) stay in the engine
+    # message, which is dropped: a class name only.
+    if isinstance(error, RateLimited):  # ProviderBlocked included
+        return TRY_LATER, {"error": name}
+    if isinstance(error, Transient):  # offline, timeout, 5xx, OutOfTime
+        return UNREACHABLE, {"error": name}
+    if isinstance(error, SignInProblem):  # before Permanent: a subclass
+        return SIGN_IN_REFUSED, {"error": name}
+    if isinstance(error, TrackerError):
+        return REQUEST_FAILED, {"error": name}
+    return INTERNAL, {"error": name}
 
 
 # ── Payloads (no secrets: codes, counts and library titles only) ────────
@@ -493,7 +1259,7 @@ def notices(
                 (
                     "warn",
                     f"{label} needs a new sign-in; {waiting} {noun} waiting. To "
-                    f"sign in, {CONNECT_ACTION.format(provider=provider)}.",
+                    f"sign in, {CONNECT_ACTION.format(label=label)}.",
                 )
             )
     error = payload.get("error")

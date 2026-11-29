@@ -232,7 +232,7 @@ class TestSettings:
     def test_tab_names_have_no_icon_padding(self, app_window):
         tabs = app_window._pages["settings"]._tab_buttons
         assert [_name(b) for b in tabs.values()] == [
-            "General", "Kindle / Email", "Advanced", "About"]
+            "General", "Kindle / Email", "Trackers", "Advanced", "About"]
 
     def test_fields_are_named_by_their_label(self, app_window):
         page = app_window._pages["settings"]

@@ -1,26 +1,35 @@
 """
-Settings page - Tabbed: General, Email, Advanced, About.
+Settings page - Tabbed: General, Email, Trackers, Advanced, About.
 
 Each tab's widgets are built by a mixin in ``settings_tabs``; this page
 owns the shell (header, left-rail nav, sticky save bar) and the actions:
 config save/reset/reload, email tests, scheduled checks, import/export,
-cache and log actions, and the About checks.
+cache and log actions, the About checks, and the tracker dialogs.
+
+Tracker requests go to the app's tracker service and return a request
+number; the service publishes only that number, and this page takes the
+results and hands them to whoever registered the number (a dialog, or
+the Trackers tab's status rows). A number nobody registered any more gets
+its results taken and dropped.
 """
 
 import json
 import logging
 import subprocess
 import threading
+import time
 from PySide6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
-    QScrollArea, QWidget, QFileDialog,
+    QScrollArea, QWidget, QFileDialog, QDialog,
 )
 from PySide6.QtCore import Qt, QObject, Signal, Slot
 from .base import BasePage
 from .settings_tabs import (SCHEDULING_UNAVAILABLE_TEXT, AboutTabMixin,
                             AdvancedTabMixin, EmailTabMixin, GeneralTabMixin,
-                            SettingsFormMixin)
+                            SettingsFormMixin, TrackersTabMixin)
 from .. import theme as T
+from .. import tracker_service as TS
+from .. import tracker_texts as TT
 from ... import doctor
 from ..components.error_details import detail_tooltip, notify_error, summarize_error
 from ..components.toast import Toast
@@ -75,19 +84,39 @@ class _AboutSignals(QObject):
     checked = Signal(object)  # doctor.about_checks() result
 
 
-class SettingsPage(GeneralTabMixin, EmailTabMixin, AdvancedTabMixin,
-                   AboutTabMixin, SettingsFormMixin, BasePage):
-    """Tabbed settings: General, Email, Advanced, About."""
+class SettingsPage(GeneralTabMixin, EmailTabMixin, TrackersTabMixin,
+                   AdvancedTabMixin, AboutTabMixin, SettingsFormMixin, BasePage):
+    """Tabbed settings: General, Email, Trackers, Advanced, About."""
 
     def __init__(self, parent, app):
         super().__init__(parent, app)
         self._current_tab = "general"
+        self._shown = False
+        # Tracker requests: number -> receiver of its results.
+        self._tracker_receivers = {}
+        self._tracker_status_rid = None
+        self._tracker_facts = None  # the latest status result's data
+        self._tracker_summary = None  # counts per tracker, from the service
+        self._tracker_sending_since = None
+        self._tracker_save_problem = {}
+        # Trackers whose save outlived its closed dialog: one toast later.
+        self._tracker_toast_on_change = set()
+        self._tracker_dialog = None
+        self._import_wait = None
         self._email_test_signals = _EmailTestSignals(self)
         self._email_test_signals.result.connect(self._set_email_test_result)
         self._about_signals = _AboutSignals(self)
         self._about_signals.checked.connect(self._set_about_checks)
         self._about_info = None  # filled on the first visit to About
         self._build()
+        events = getattr(app, "events", None)
+        if events is not None:
+            events.subscribe(TS.EVENT_REQUEST, self._on_tracker_request)
+            events.subscribe(TS.EVENT_ACCOUNTS_CHANGED,
+                             self._on_tracker_accounts_changed)
+            events.subscribe(TS.EVENT_IDLE, self._on_tracker_idle)
+            events.subscribe(TS.EVENT_STARTED, self._on_tracker_sync_started)
+            events.subscribe(TS.EVENT_FINISHED, self._on_tracker_sync_finished)
 
     def _build(self):
         from PySide6.QtWidgets import QFrame
@@ -153,6 +182,7 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, AdvancedTabMixin,
         nav_items = [
             ("general",  "General",        "settings"),
             ("email",    "Kindle / Email", "bell"),
+            ("trackers", "Trackers",       "external"),
             ("advanced", "Advanced",       "refresh"),
             ("about",    "About",          "info"),
         ]
@@ -205,6 +235,20 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, AdvancedTabMixin,
         self._email_scroll.setWidget(email_content)
         self._build_email()
 
+        # ── Trackers tab ──
+        self._trackers_scroll = QScrollArea()
+        self._trackers_scroll.setWidgetResizable(True)
+        self._trackers_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        # Not a Tab stop (issue #396); the app also does this for every
+        # page scroll area.
+        self._trackers_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        trackers_content = QWidget()
+        self._trackers_layout = QVBoxLayout(trackers_content)
+        self._trackers_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self._trackers_layout.setSpacing(T.PAD_SM)
+        self._trackers_scroll.setWidget(trackers_content)
+        self._build_trackers()
+
         # ── Advanced tab ──
         self._advanced_scroll = QScrollArea()
         self._advanced_scroll.setWidgetResizable(True)
@@ -230,6 +274,7 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, AdvancedTabMixin,
         # Add all tab scrolls into the right pane
         right_l.addWidget(self._general_scroll, 1)
         right_l.addWidget(self._email_scroll, 1)
+        right_l.addWidget(self._trackers_scroll, 1)
         right_l.addWidget(self._advanced_scroll, 1)
         right_l.addWidget(self._about_scroll, 1)
 
@@ -319,8 +364,14 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, AdvancedTabMixin,
 
         self._general_scroll.setVisible(tab_name == "general")
         self._email_scroll.setVisible(tab_name == "email")
+        self._trackers_scroll.setVisible(tab_name == "trackers")
         self._advanced_scroll.setVisible(tab_name == "advanced")
         self._about_scroll.setVisible(tab_name == "about")
+        if tab_name == "trackers":
+            # State facts at once; the keyring facts follow from the
+            # tracker thread.
+            self._refresh_trackers()
+            self._request_tracker_status()
         if tab_name == "about":
             self._refresh_about_download_dir()
             if self._about_info is None:
@@ -431,6 +482,21 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, AdvancedTabMixin,
 
     def _save(self):
         cfg = self.app.config
+        # The client IDs first: with one that fails its check nothing at
+        # all is saved, and the typed value is shown nowhere else.
+        tracker_values, tracker_problem = self._tracker_settings()
+        if tracker_problem is not None:
+            provider, sentence = tracker_problem
+            self._tracker_save_problem[provider] = sentence
+            self._switch_tab("trackers")
+            self._tracker_ui[provider]["entry"].setFocus(
+                Qt.FocusReason.OtherFocusReason)
+            Toast(self, TT.SAVE_REFUSED, kind="error")
+            return
+        auto_sync_on = (tracker_values["trackers.auto_sync"]
+                        and cfg.get("trackers.auto_sync", True) is False)
+        for key, value in tracker_values.items():
+            cfg.set(key, value)
         mode = "email" if self._radio_email.isChecked() else "local"
         cfg.set("delivery.mode", mode)
         if mode == "email":
@@ -539,6 +605,10 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, AdvancedTabMixin,
             self._refresh_cache_size()
 
         cfg.save()
+        self._refresh_trackers()
+        if auto_sync_on and getattr(self.app, "trackers", None) is not None:
+            # Updates that waited while auto-sync was off.
+            self.app.trackers.request_drain("connect")
         kindle_notice = _kindle_format_toast_text(cfg)
         if password_in_config:
             # Issue #247: no keyring, so say where the password went.
@@ -652,6 +722,7 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, AdvancedTabMixin,
             self._cache_limit.setValue(
                 disk_limit_mb(cfg.get("gui.cover_cache_max_mb")))
         self._refresh_browser_status()
+        self._load_trackers_into_widgets()
 
         self._refresh_filename_preview()
 
@@ -945,6 +1016,19 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, AdvancedTabMixin,
             except BackupVersionError as exc:
                 Toast(self, str(exc), kind="error")
                 return
+        except json.JSONDecodeError:
+            Toast(self, "Invalid JSON", kind="error")
+            return
+        except Exception as e:
+            self._error_toast("Import failed", e)
+            return
+        # The writes never interleave with tracker work (a drain or an
+        # account save reads and writes the same series).
+        self._with_trackers_paused(
+            lambda: self._import_write(replace, manga_list, imported_state))
+
+    def _import_write(self, replace, manga_list, imported_state):
+        try:
             if replace:
                 self.app.config.set("manga", manga_list)
                 self.app.config.save()
@@ -977,7 +1061,168 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, AdvancedTabMixin,
                     title_aliases=state_title_aliases,
                 )
                 Toast(self, f"Imported {added} manga", kind="success")
-        except json.JSONDecodeError:
-            Toast(self, "Invalid JSON", kind="error")
         except Exception as e:
             self._error_toast("Import failed", e)
+
+    def _with_trackers_paused(self, write):
+        """Run ``write`` while no tracker job runs, never blocking the Qt
+        thread: at once when the tracker thread is idle, else after the
+        running job ends (a modal wait with Cancel keeps the user out of
+        the reader meanwhile)."""
+        service = getattr(self.app, "trackers", None)
+        if service is None:
+            write()
+            return
+        if service.pause():
+            try:
+                write()
+            finally:
+                service.resume()
+            return
+        from ..components.tracker_dialogs import TrackerWaitDialog
+        dialog = TrackerWaitDialog(self)
+        self._import_wait = (dialog, write)
+        dialog.finished.connect(self._on_import_wait_finished)
+        dialog.open()
+
+    def _on_tracker_idle(self, _data=None):
+        wait = self._import_wait
+        if wait is not None:
+            wait[0].accept()
+
+    def _on_import_wait_finished(self, code):
+        wait, self._import_wait = self._import_wait, None
+        service = getattr(self.app, "trackers", None)
+        try:
+            if wait is not None and code == QDialog.DialogCode.Accepted.value:
+                wait[1]()
+            elif wait is not None:
+                Toast(self, TT.IMPORT_CANCELLED, kind="info")
+        finally:
+            if service is not None:
+                service.resume()
+
+    # ── Trackers ──
+
+    def on_show(self, **kwargs):
+        self._shown = True
+        if self._current_tab == "trackers":
+            self._refresh_trackers()
+            self._request_tracker_status()
+
+    def on_hide(self):
+        self._shown = False
+
+    def register_tracker_request(self, rid, receiver):
+        self._tracker_receivers[rid] = receiver
+
+    def unregister_tracker_request(self, rid):
+        self._tracker_receivers.pop(rid, None)
+
+    def _on_tracker_request(self, data):
+        """Take the results of one request and hand them to its
+        receiver; with none registered they are dropped."""
+        service = getattr(self.app, "trackers", None)
+        rid = data.get("request") if isinstance(data, dict) else None
+        if service is None or not isinstance(rid, int):
+            return
+        for result in service.take(rid):
+            receiver = self._tracker_receivers.get(rid)
+            if receiver is None:
+                return
+            receiver(result)
+
+    def _request_tracker_status(self):
+        service = getattr(self.app, "trackers", None)
+        if service is None:
+            return
+        old = self._tracker_status_rid
+        rid = service.request_status()
+        if old is not None and old != rid:
+            # Only the latest request's answer is applied.
+            self.unregister_tracker_request(old)
+        self._tracker_status_rid = rid
+        self.register_tracker_request(rid, self._on_tracker_status)
+
+    def _on_tracker_status(self, result):
+        self.unregister_tracker_request(result.request)
+        if result.request != self._tracker_status_rid:
+            return
+        self._tracker_status_rid = None
+        if result.step == TS.STEP_STATUS:
+            self._tracker_facts = result.data
+            summary = result.data.get("summary")
+            if isinstance(summary, dict):
+                self._tracker_summary = summary
+        self._refresh_trackers()
+
+    def _tracker_tab_shown(self):
+        return self._shown and self._current_tab == "trackers"
+
+    def _on_tracker_accounts_changed(self, data):
+        provider = data.get("provider") if isinstance(data, dict) else None
+        # The keyring facts were for the old connection.
+        self._tracker_facts = None
+        if provider in self._tracker_toast_on_change:
+            # The dialog closed while its save ran: say how it ended.
+            self._tracker_toast_on_change.discard(provider)
+            if data.get("change") == "failed":
+                Toast(self, TT.failed_save_toast(data), kind="error")
+            else:
+                Toast(self, TT.changed_toast(provider, data.get("change")),
+                      kind="success")
+        self._refresh_trackers()
+        if self._current_tab == "trackers":
+            self._request_tracker_status()
+
+    def _on_tracker_sync_started(self, _data=None):
+        self._tracker_sending_since = time.time()
+        self._refresh_trackers()
+
+    def _on_tracker_sync_finished(self, data):
+        self._tracker_sending_since = None
+        summary = data.get("summary") if isinstance(data, dict) else None
+        if isinstance(summary, dict) and summary:
+            self._tracker_summary = summary
+        self._refresh_trackers()
+        if self._tracker_tab_shown():
+            self._request_tracker_status()
+
+    def _on_tracker_dialog_closed(self, provider, save_pending):
+        self._tracker_dialog = None
+        if save_pending:
+            self._tracker_toast_on_change.add(provider)
+        self._refresh_trackers()
+
+    def _open_tracker_connect(self, provider):
+        service = getattr(self.app, "trackers", None)
+        if service is None or self._tracker_dialog is not None:
+            return
+        from ..components.tracker_dialogs import TrackerConnectDialog
+        client_id = self.app.config.get(f"trackers.{provider}.client_id", "")
+        dialog = TrackerConnectDialog(
+            self, provider=provider, service=service,
+            client_id=client_id if isinstance(client_id, str) else "",
+            register=self.register_tracker_request,
+            unregister=self.unregister_tracker_request,
+            on_closed=self._on_tracker_dialog_closed)
+        self._tracker_dialog = dialog
+        dialog.open()
+
+    def _open_tracker_disconnect(self, provider):
+        service = getattr(self.app, "trackers", None)
+        block = self.app.app_state.trackers.get_account(provider)
+        if service is None or block is None or self._tracker_dialog is not None:
+            return
+        from ...trackers.model import manga_bindings
+        from ..components.tracker_dialogs import TrackerDisconnectDialog
+        links = sum(1 for m in self.app.config.get("manga", []) or []
+                    if isinstance(m, dict) and provider in manga_bindings(m))
+        dialog = TrackerDisconnectDialog(
+            self, provider=provider, service=service,
+            name=(block.get("account") or {}).get("name"), links=links,
+            register=self.register_tracker_request,
+            unregister=self.unregister_tracker_request,
+            on_closed=self._on_tracker_dialog_closed)
+        self._tracker_dialog = dialog
+        dialog.open()
