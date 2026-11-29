@@ -677,6 +677,16 @@ def _echoed(master):
     return os.read(master, 65536) if ready else b""
 
 
+def _settings(attrs):
+    """Terminal settings without PENDIN. macOS sets that state bit itself
+    when canonical mode comes back, to retype input still waiting, so it
+    is not a setting the reader changed."""
+    import termios
+    attrs = list(attrs)
+    attrs[3] &= ~getattr(termios, "PENDIN", 0)
+    return attrs
+
+
 @posix_only
 @pytest.mark.parametrize("length", [1084, 2000, 5000])
 def test_long_pastes_arrive_whole_and_unechoed(pty_pair, length):
@@ -688,7 +698,7 @@ def test_long_pastes_arrive_whole_and_unechoed(pty_pair, length):
     thread = _type_when_raw(master, slave, text.encode() + b"\r")
     assert cli_trackers.read_hidden("Token: ", fd=slave, out=out) == text
     thread.join(5)
-    assert termios.tcgetattr(slave) == before
+    assert _settings(termios.tcgetattr(slave)) == _settings(before)
     assert out.getvalue() == "Token: \n"
     assert _echoed(master) == b""
 
@@ -709,7 +719,7 @@ def test_end_of_input_on_an_empty_line_cancels(pty_pair):
     thread = _type_when_raw(master, slave, b"\x04")
     assert cli_trackers.read_hidden("", fd=slave, out=io.StringIO()) is None
     thread.join(5)
-    assert termios.tcgetattr(slave) == before
+    assert _settings(termios.tcgetattr(slave)) == _settings(before)
 
 
 @posix_only
@@ -732,7 +742,7 @@ def test_ctrl_c_restores_the_terminal(pty_pair):
     with pytest.raises(KeyboardInterrupt):
         cli_trackers.read_hidden("", fd=slave, out=io.StringIO())
     thread.join(5)
-    assert termios.tcgetattr(slave) == before
+    assert _settings(termios.tcgetattr(slave)) == _settings(before)
 
 
 @posix_only
@@ -749,7 +759,7 @@ def test_input_over_the_limit_is_cut_and_refused(pty_pair):
         auth.extract_anilist_token(text)
     assert "xxxxxx" not in str(caught.value)
     assert out.getvalue() == "Token: \n"
-    assert termios.tcgetattr(slave) == before
+    assert _settings(termios.tcgetattr(slave)) == _settings(before)
 
 
 def test_without_a_terminal_getpass_is_used(monkeypatch):
