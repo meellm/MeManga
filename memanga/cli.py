@@ -54,7 +54,7 @@ from .chapters import ChapterWithSource, chapter_order_key, chapter_sort_key, ch
 from .state import State
 from .downloader import DEFAULT_FALLBACK_DELAY_DAYS, DEFAULT_PAGE_RETRIES, check_for_updates, download_chapter, get_supported_sources, DownloaderError, restart_browsers, _find_chapter_on_backup, _get_sources_from_manga, _configure_mangadex
 from .downloader.sources import manga_has_source
-from .trackers.model import PROVIDERS
+from .trackers.model import PROVIDERS, manga_bindings
 from .scrapers import UnsupportedSourceError, get_scraper
 from .scrapers.catalog import source_catalog, source_coverage
 from .search import compute_search_sources, probe_chapter_counts, sweep
@@ -1147,6 +1147,8 @@ def cmd_read(args):
             err_console.print("[dim]Nothing was changed.[/dim]")
             return EXIT_ERROR
 
+    tracked = False
+    marked = []
     if mark_read:
         changed = [ch for ch in chapters if ch not in read_set]
         # Only chapters becoming read: an already-read chapter may have
@@ -1155,6 +1157,13 @@ def cmd_read(args):
             state.mark_chapter_read(title, ch)
             # A finished chapter reopens at its start, as in the reader.
             state.clear_reader_position(title, ch)
+        # The trackers these chapters put the series ahead of are marked
+        # here, so the read set and the marks reach disk in one save,
+        # before any request.
+        tracked = bool(changed) and bool(manga_bindings(found))
+        if tracked:
+            from . import cli_trackers
+            marked = cli_trackers.mark_after_read(title, changed)
     else:
         changed = [ch for ch in chapters if ch in read_set]
         for ch in changed:
@@ -1171,6 +1180,9 @@ def cmd_read(args):
         )
     if unchanged:
         console.print(f"[dim]Already {verb}: {_chapter_list_text(unchanged)}[/dim]")
+    if tracked:
+        from . import cli_trackers
+        cli_trackers.send_after_read(title, marked)
 
 
 # Issue #357: how long `open` waits for the opener to report an error.
@@ -2062,6 +2074,11 @@ def cmd_check(args):
             f"[yellow]⚠️  {total_errored}/{total_checked} manga could not be checked.[/yellow]",
             "%d/%d manga could not be checked.", total_errored, total_checked,
         )
+    # Queued tracker updates go after the summary. They never change the
+    # summary line or the exit code.
+    if not dry_run and any(state.trackers.get_account(p) for p in PROVIDERS):
+        from . import cli_trackers
+        cli_trackers.send_after_check()
     if total_unconfirmed:
         return _non_interactive_error(
             f"skipped {total_unconfirmed} chapter(s) that need confirmation; "
@@ -4780,11 +4797,14 @@ Examples:
     p_set.set_defaults(func=cmd_set_status)
 
     # read / unread (issue #356): the read state the desktop reader keeps.
-    for name, mark_read, help_text, all_help in (
+    for name, mark_read, help_text, all_help, tracker_text in (
         ("read", True, "Mark chapters of a manga as read",
-         "Mark every downloaded chapter read"),
+         "Mark every downloaded chapter read",
+         "Chapters newly marked read are sent to the manga's linked trackers\n"
+         "(trackers.auto_sync); a tracker failure does not change the exit code.\n\n"),
         ("unread", False, "Mark chapters of a manga as unread",
-         "Mark every read chapter unread"),
+         "Mark every read chapter unread",
+         "Nothing is sent to the trackers.\n\n"),
     ):
         p_mark = subparsers.add_parser(
             name, help=help_text,
@@ -4795,6 +4815,7 @@ Examples:
                 "or more, or --all. Every CHAPTER is checked before anything changes.\n"
                 "Marking read also resets the chapter's saved page, as finishing it\n"
                 "in the reader does. Files and download history are never touched.\n\n"
+                f"{tracker_text}"
                 "Exit codes: 0 success (also when nothing needed changing); 1 the\n"
                 "manga or a chapter was not found or is ambiguous; 2 usage error."
             ),
@@ -4847,6 +4868,8 @@ Examples:
             "--dry-run wins over --download. --all and --from choose where to start,\n"
             "--to where to stop (inclusive; alone it caps the new chapters); they\n"
             "don't download by themselves. Example: check TITLE --from 10 --to 20\n\n"
+            "After the check, queued tracker updates are sent (trackers.auto_sync;\n"
+            "not with --dry-run). They never change the exit code.\n\n"
             "Exit codes: 0 no new chapters, chapters listed or all downloaded, or a\n"
             "suspicious batch withheld (warning on stderr); 1 every checked manga\n"
             "failed, the target was not found, chapters needed confirmation, or\n"

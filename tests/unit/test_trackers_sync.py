@@ -1551,3 +1551,89 @@ def test_a_held_last_chapter_of_an_unlisted_series_counts_as_ahead(make_lib):
     assert (counts.ahead, counts.pending, counts.needs_attention) == (1, 0, 0)
     assert len(lib.fake.calls) == calls and lib.files() == before
     assert lib.state._dirty is False
+
+
+# ── Time budgets of the automatic drains ────────────────────────────────
+# The fake behaves like a socket that never answers: it moves the shared
+# clock forward by the timeout the transport passed, then times out. The
+# time spent is what the product asked for, not what the test chose.
+
+class SilentSession:
+    def __init__(self, clock, *, connect=False):
+        self.clock = clock
+        self.connect = connect
+        self.timeouts = []
+
+    def request(self, method, url, **kwargs):
+        provider = ANILIST if urlsplit(url).hostname == "graphql.anilist.co" else MAL
+        connect, read = kwargs["timeout"]
+        self.timeouts.append((provider, connect, read))
+        if self.connect:
+            self.clock.now += connect
+            raise requests.ConnectTimeout("silent")
+        self.clock.now += read
+        raise requests.ReadTimeout("silent")
+
+
+def _silent(lib, *, connect=False, limiters=None):
+    session = SilentSession(lib.clock, connect=connect)
+    lib.transports = {
+        p: Transport(p, session=session,
+                     limiter=(limiters or {}).get(p) or RateLimiter(clock=lib.clock,
+                                                                    wall=lib.clock),
+                     clock=lib.clock, sleep=lib.clock.sleep)
+        for p in PROVIDERS}
+    return session
+
+
+@pytest.mark.parametrize("connect", [False, True], ids=["silent", "connect-timeout"])
+def test_read_budget_with_a_tracker_that_never_answers(make_lib, connect):
+    lib = make_lib(series("A", {ANILIST: 30001, MAL: 40001}))
+    lib.upto("A", 9)
+    lib.mark("A", ANILIST)
+    lib.mark("A", MAL)
+    session = _silent(lib, connect=connect)
+    lib.drain(limits=sync.READ_LIMITS)
+    assert [p for p, _c, _r in session.timeouts] == [ANILIST, MAL]
+    (_, al_connect, al_read), (_, mal_connect, mal_read) = session.timeouts
+    assert max(al_connect, al_read) <= 10 and max(mal_connect, mal_read) <= 5
+    assert lib.clock.now - NOW <= 15
+    for provider in PROVIDERS:
+        mark = lib.pending("A", provider)
+        assert (mark["state"], mark["attempts"]) == ("retrying", 1)
+
+
+def test_check_budget_leaves_the_other_tracker_its_turn(make_lib):
+    lib = make_lib(series("A", {ANILIST: 30001}), series("B", {ANILIST: 30002}),
+                   series("C", {ANILIST: 30003}), series("D", {MAL: 40004}))
+    for title, provider in (("A", ANILIST), ("B", ANILIST), ("C", ANILIST), ("D", MAL)):
+        lib.upto(title, 9)
+        lib.mark(title, provider)
+    session = _silent(lib)
+    lib.drain(limits=sync.CHECK_LIMITS)
+    al = [(c, r) for p, c, r in session.timeouts if p == ANILIST]
+    assert sum(r for _c, r in al) <= 40 and len(al) == 2
+    assert [p for p, _c, _r in session.timeouts].count(MAL) == 1
+    assert lib.clock.now - NOW <= 60
+    assert lib.pending("C", ANILIST) == {"since": FETCHED, "state": "pending",
+                                         "attempts": 0}
+    assert lib.pending("D", MAL)["state"] == "retrying"
+
+
+def test_a_pacing_pause_over_the_read_limit_becomes_a_back_off(make_lib):
+    lib = make_lib(one(ANILIST))
+    lib.upto("A", 9)
+    lib.mark("A", ANILIST)
+    limiter = RateLimiter(clock=lib.clock, wall=lib.clock, min_interval=3.5)
+    assert limiter.reserve(10.0) == (True, 0.0)  # a request just went out
+    session = _silent(lib, limiters={ANILIST: limiter})
+    lib.drain(limits=sync.READ_LIMITS)
+    assert session.timeouts == [] and lib.clock.slept == []
+    block = lib.state.trackers.get_account(ANILIST)
+    assert (block["backoff_kind"], block["backoff_until"]) == ("rate", int(NOW) + 4)
+    assert lib.pending("A", ANILIST)["attempts"] == 0
+
+
+def test_check_limits():
+    assert sync.CHECK_LIMITS == sync.Limits(40.0, 60.0, 5.0, 5.0)
+    assert sync.READ_LIMITS == sync.Limits(10.0, 15.0, 3.0, 3.0)

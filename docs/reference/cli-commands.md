@@ -172,6 +172,9 @@ or more, or --all. Every CHAPTER is checked before anything changes.
 Marking read also resets the chapter's saved page, as finishing it
 in the reader does. Files and download history are never touched.
 
+Chapters newly marked read are sent to the manga's linked trackers
+(trackers.auto_sync); a tracker failure does not change the exit code.
+
 Exit codes: 0 success (also when nothing needed changing); 1 the
 manga or a chapter was not found or is ambiguous; 2 usage error.
 ```
@@ -201,6 +204,8 @@ CHAPTER is a chapter number or label from the manga's chapter list
 or more, or --all. Every CHAPTER is checked before anything changes.
 Marking read also resets the chapter's saved page, as finishing it
 in the reader does. Files and download history are never touched.
+
+Nothing is sent to the trackers.
 
 Exit codes: 0 success (also when nothing needed changing); 1 the
 manga or a chapter was not found or is ambiguous; 2 usage error.
@@ -282,6 +287,9 @@ Modes:
 --dry-run wins over --download. --all and --from choose where to start,
 --to where to stop (inclusive; alone it caps the new chapters); they
 don't download by themselves. Example: check TITLE --from 10 --to 20
+
+After the check, queued tracker updates are sent (trackers.auto_sync;
+not with --dry-run). They never change the exit code.
 
 Exit codes: 0 no new chapters, chapters listed or all downloaded, or a
 suspicious batch withheld (warning on stderr); 1 every checked manga

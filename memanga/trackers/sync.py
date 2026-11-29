@@ -10,7 +10,7 @@ local progress when it is sent, so any number of finished chapters make
 one write. There is no queue of operations.
 
 - :func:`mark_finished` marks the trackers a newly finished chapter is
-  ahead of. Nothing calls it automatically yet.
+  ahead of; ``memanga read`` calls it for the chapters it marks read.
 - :func:`drain` sends the marked series: for each one it fetches the
   tracker's entry first, then writes at most once, progress only and
   only upward, with a status in the few cases the rules allow. Failures
@@ -143,8 +143,10 @@ class Limits:
 
 # After `memanga read`: 10 s per tracker, 15 s in all, 3 s pauses.
 READ_LIMITS = Limits(10.0, 15.0, 3.0, 3.0)
-# After `memanga check`: 60 s, 5 s pauses.
-CHECK_LIMITS = Limits(60.0, 60.0, 5.0, 5.0)
+# After `memanga check`: 40 s per tracker, 60 s in all, 5 s pauses. A
+# tracker that hangs cannot use the whole minute: the other one always
+# gets its turn.
+CHECK_LIMITS = Limits(40.0, 60.0, 5.0, 5.0)
 # `memanga tracker sync`: no deadline, pauses of up to 75 s.
 SYNC_LIMITS = Limits(None, None, 75.0, 0.0)
 

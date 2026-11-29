@@ -1642,3 +1642,364 @@ def test_a_provider_completing_by_itself_is_a_warning(run_cli, remote, connected
     _out_text, err = _out(capsys)
     assert ("AniList: Open chapter 9 sent. AniList marked it Completed by itself and "
             "may have changed the volumes read there.") in err
+
+
+# ── After `memanga read` and `memanga check` ────────────────────────────
+
+def _chapters(state, title, *labels):
+    state.set_available_chapters(title, [{"number": label} for label in labels])
+
+
+@pytest.fixture
+def reading(connected_folder, remote):
+    """The series Reading, linked to both trackers, both at chapter 40
+    there; chapters 41 to 45 and "Extra" can be marked read."""
+    state = connected_folder(_series("Reading", {"anilist": 30001, "mal": 40001}))
+    _chapters(state, "Reading", "41", "42", "43", "44", "45", "Extra")
+    _snapshot(state, "Reading", "anilist", 30001, "CURRENT", 40)
+    _snapshot(state, "Reading", "mal", 40001, "reading", 40)
+    state.save()
+    remote.add("anilist", 30001, "CURRENT", 40)
+    remote.add("mal", 40001, "reading", 40)
+    return state
+
+
+def _state(cfg_dir):
+    from memanga.state import State
+    return State(config_dir=cfg_dir)
+
+
+def _mark(cfg_dir, title, provider):
+    return _state(cfg_dir).trackers.get_pending(
+        title, provider, {"anilist": 30001, "mal": 40001}[provider])
+
+
+def _assert_no_secrets(cfg_dir, *texts):
+    log = cfg_dir / "diagnostics.log"
+    every = list(texts) + ([log.read_text()] if log.exists() else [])
+    for text in every:
+        for sentinel in SYNC_SENTINELS:
+            assert sentinel not in text
+
+
+def test_read_sends_the_highest_new_chapter_once(run_cli, cfg_dir, remote, reading,
+                                                 capsys):
+    assert run_cli("--log-file", "read", "Reading", "41", "42", "43") == 0
+    assert remote.kinds == [("anilist", "entry"), ("anilist", "save"),
+                            ("mal", "entry"), ("mal", "save")]
+    assert remote.bodies == [("anilist", {"mediaId": 30001, "progress": 43}),
+                             ("mal", {"num_chapters_read": "43"})]
+    out, err = _out(capsys)
+    assert "AniList: Reading chapter 43 sent." in out
+    assert "MyAnimeList: Reading chapter 43 sent." in out
+    assert '"pending"' not in (cfg_dir / "state.json").read_text()
+    _assert_no_secrets(cfg_dir, out, err)
+
+
+@pytest.mark.parametrize("labels", [("41",), ("Extra",)], ids=["not-above", "no-number"])
+def test_read_marks_nothing_it_does_not_move(run_cli, cfg_dir, remote, reading, capsys,
+                                             labels):
+    if labels == ("41",):
+        _snapshot(reading, "Reading", "anilist", 30001, "CURRENT", 45)
+        _snapshot(reading, "Reading", "mal", 40001, "reading", 45)
+        reading.save()
+    assert run_cli("read", "Reading", *labels) == 0
+    out, err = _out(capsys)
+    assert remote.kinds == [] and "AniList" not in out + err
+    assert '"pending"' not in (cfg_dir / "state.json").read_text()
+
+
+def test_read_marks_only_connected_trackers(run_cli, cfg_dir, remote, reading, capsys):
+    reading.trackers.disconnect("mal")
+    reading.save()
+    assert run_cli("read", "Reading", "41") == 0
+    assert remote.kinds == [("anilist", "entry"), ("anilist", "save")]
+    assert "MyAnimeList" not in " ".join(_out(capsys))
+
+
+def test_read_with_a_sign_in_needed_queues_and_names_the_command(run_cli, cfg_dir, remote,
+                                                                 reading, capsys):
+    reading.trackers.update_account("anilist", auth_state="reauth_required")
+    reading.save()
+    assert run_cli("read", "Reading", "41") == 0
+    assert ("anilist", "entry") not in remote.kinds
+    out, _err = _out(capsys)
+    assert "AniList: Reading: queued (" in out and "memanga tracker connect anilist" in out
+    assert _mark(cfg_dir, "Reading", "anilist")["state"] == "pending"
+
+
+def test_the_read_set_and_the_marks_are_saved_before_any_request(
+        run_cli, cfg_dir, remote, reading, monkeypatch):
+    from memanga.state import State
+    real = State.save
+
+    def save(self):
+        real(self)
+        entry = json.loads((cfg_dir / "state.json").read_text())["manga"]["Reading"]
+        remote.kinds.append(("local", "save", "41" in entry.get("read_chapters", []),
+                             '"pending"' in json.dumps(entry)))
+    monkeypatch.setattr(State, "save", save)
+    assert run_cli("read", "Reading", "41") == 0
+    first_request = next(i for i, k in enumerate(remote.kinds) if k[0] != "local")
+    assert ("local", "save", True, True) in remote.kinds[:first_request]
+
+
+def test_unread_a_repeated_read_and_check_mark_nothing(run_cli, cfg_dir, remote, reading,
+                                                       capsys):
+    reading.mark_chapter_read("Reading", "41")
+    reading.save()
+    assert run_cli("read", "Reading", "41") == 0
+    assert run_cli("unread", "Reading", "41") == 0
+    assert run_cli("check") == 0
+    # Ahead here (45 > 40) without a mark: check sends nothing either.
+    state = _state(cfg_dir)
+    state.library.raise_read_elsewhere_upto("Reading", 45)
+    state.save()
+    assert run_cli("check") == 0
+    assert remote.kinds == [] and remote.bodies == []
+    assert '"pending"' not in (cfg_dir / "state.json").read_text()
+    out, _err = _out(capsys)
+    assert "Tracker updates" not in out
+
+
+def test_auto_sync_off_queues_and_tracker_sync_sends(run_cli, cfg_dir, remote, reading,
+                                                     capsys):
+    assert run_cli("config", "set", "trackers.auto_sync", "false") == 0
+    capsys.readouterr()
+    assert run_cli("read", "Reading", "41") == 0
+    assert run_cli("check") == 0
+    assert remote.kinds == []
+    out, _err = _out(capsys)
+    assert ("Tracker update queued; auto-sync is off. Send it with memanga tracker "
+            "sync.") in out
+    assert "Tracker updates" not in out
+    assert _mark(cfg_dir, "Reading", "anilist")["state"] == "pending"
+    assert run_cli("tracker", "sync", "--yes") == 0
+    assert remote.bodies == [("anilist", {"mediaId": 30001, "progress": 41}),
+                             ("mal", {"num_chapters_read": "41"})]
+
+
+def test_an_offline_read_exits_0_and_queues(run_cli, cfg_dir, remote, reading, capsys):
+    remote.script("anilist", "entry", requests.ConnectionError("offline"))
+    remote.script("mal", "entry", requests.ConnectionError("offline"))
+    assert run_cli("--log-file", "read", "Reading", "41") == 0
+    out, err = _out(capsys)
+    assert err.count("it will be tried again.") == 2
+    assert "41" in _state(cfg_dir).get_read_chapters("Reading")
+    for provider in ("anilist", "mal"):
+        mark = _mark(cfg_dir, "Reading", provider)
+        assert (mark["state"], mark["attempts"]) == ("retrying", 1)
+    _assert_no_secrets(cfg_dir, out, err)
+
+
+def _summary(out):
+    return [line for line in out.splitlines() if line.startswith("Summary:")]
+
+
+def test_check_sends_due_marks_only_and_keeps_its_summary_and_exit(
+        run_cli, cfg_dir, remote, connected_folder, capsys):
+    state = connected_folder(_series("A", {"anilist": 30001}), _series("B", {"anilist": 30002}),
+                             _series("C", {"mal": 40003}), _series("D", {"anilist": 30004}))
+    mark = {"since": "2026-11-28T10:00:00+00:00", "state": "pending", "attempts": 0}
+    for title, provider, media_id, value in (("A", "anilist", 30001, 41),
+                                             ("B", "anilist", 30002, 41),
+                                             ("C", "mal", 40003, 41),
+                                             ("D", "anilist", 30004, 17)):
+        state.library.raise_read_elsewhere_upto(title, value)
+        state.trackers.set_pending(title, provider, media_id, mark)
+    state.trackers.set_pending("B", "anilist", 30002, {
+        **mark, "state": "retrying", "attempts": 1,
+        "next_attempt_at": "2099-01-01T00:00:00+00:00", "last_error": "unreachable"})
+    state.save()
+    remote.add("anilist", 30001, "CURRENT", 40)
+    remote.add("anilist", 30004, "CURRENT", 16, total=17)
+    remote.add("mal", 40003, "reading", 40)
+    remote.script("mal", "entry", requests.ConnectionError("offline"))
+
+    assert run_cli("check", "--dry-run") == 0
+    assert remote.kinds == []
+    capsys.readouterr()
+
+    first = run_cli("check")
+    out1 = capsys.readouterr().out
+    assert remote.kinds == [("anilist", "entry"), ("anilist", "save"),
+                            ("anilist", "entry"), ("mal", "entry")]
+    assert ("Tracker updates: 1 sent, 1 queued, 1 not sent; run memanga tracker "
+            "status.") in out1
+    second = run_cli("check")
+    out2 = capsys.readouterr().out
+    assert len(remote.kinds) == 4 and "Tracker updates" not in out2
+    assert first == second == 0
+    assert _summary(out1) == _summary(out2) and _summary(out1)
+
+
+def test_a_new_chapter_re_arms_only_a_mark_that_could_not_reach(
+        run_cli, cfg_dir, remote, connected_folder, capsys):
+    state = connected_folder(_series("A", {"anilist": 30001}), _series("B", {"anilist": 30002}),
+                             _series("C", {"anilist": 30003}))
+    base = {"since": "2026-11-28T10:00:00+00:00", "attempts": 10}
+    for title, media_id, mark in (
+            ("A", 30001, {**base, "state": "needs_attention", "last_error": "unreachable"}),
+            ("B", 30002, {**base, "state": "failed", "last_error": "refused"}),
+            ("C", 30003, {**base, "state": "needs_attention", "last_error": "not_on_list"})):
+        _chapters(state, title, "41")
+        state.trackers.set_pending(title, "anilist", media_id, mark)
+    state.save()
+    remote.add("anilist", 30001, "CURRENT", 40)
+    assert run_cli("read", "A", "41") == 0
+    assert remote.bodies == [("anilist", {"mediaId": 30001, "progress": 41})]
+    for title in ("B", "C"):
+        assert run_cli("read", title, "41") == 0
+    assert len(remote.kinds) == 2
+    out, _err = _out(capsys)
+    assert "AniList: B: queued (needs `memanga tracker sync`)." in out
+    assert "AniList: C: queued (needs `memanga tracker sync`)." in out
+
+
+def test_the_last_chapter_after_read_and_after_check(run_cli, cfg_dir, remote,
+                                                     connected_folder, capsys):
+    state = connected_folder(_series("Last", {"anilist": 30001, "mal": 40001}),
+                             _series("Kept", {"anilist": 30002}))
+    _chapters(state, "Last", "17")
+    state.library.raise_read_elsewhere_upto("Kept", 17)
+    state.trackers.set_pending("Kept", "anilist", 30002, {"state": "pending", "attempts": 0})
+    state.save()
+    remote.add("anilist", 30001, "CURRENT", 16, total=17)
+    remote.add("mal", 40001, "reading", 16, total=17)
+    remote.add("anilist", 30002, "CURRENT", 16, total=17)
+    assert run_cli("read", "Last", "17") == 0
+    assert remote.bodies == [("mal", {"num_chapters_read": "17"})]
+    out, err = _out(capsys)
+    assert ('AniList: Last not sent: chapter 17 is the last chapter there, and AniList '
+            'would mark the series Completed and set the volumes read. Run memanga '
+            'tracker sync "Last" to confirm it.') in err
+    assert ("MyAnimeList: Last chapter 17 sent. That is the last chapter there. "
+            "MeManga does not mark it Completed on MyAnimeList") in out
+    assert run_cli("check") == 0
+    out, _err = _out(capsys)
+    assert ("Tracker updates: 0 sent, 0 queued, 1 not sent; run memanga tracker "
+            "status.") in out
+    assert [k for k in remote.kinds if k[0] == "anilist"] == [("anilist", "entry")] * 2
+    assert run_cli("tracker", "status", "--json") == 0
+    row = json.loads(capsys.readouterr().out)["trackers"][0]
+    assert (row["ahead"], row["pending"]) == (2, 0)
+
+
+def test_a_re_read_entry_is_not_sent_after_read(run_cli, cfg_dir, remote, connected_folder,
+                                                capsys):
+    state = connected_folder(_series("Again", {"anilist": 30001}),
+                             _series("Ending", {"anilist": 30002}))
+    _chapters(state, "Again", "3")
+    _chapters(state, "Ending", "17")
+    state.save()
+    remote.add("anilist", 30001, "REPEATING", 2)
+    remote.add("anilist", 30002, "REPEATING", 2, total=17)
+    assert run_cli("read", "Again", "3") == 0
+    assert run_cli("read", "Ending", "17") == 0
+    out, _err = _out(capsys)
+    assert remote.bodies == []
+    assert ('AniList: Again: being re-read there; not sent. Run memanga tracker sync '
+            '"Again" to send it.') in out
+    assert ("AniList: Ending: being re-read there and at its last chapter; not sent. "
+            "Finish the re-read on AniList.") in out
+
+
+def test_an_unlisted_anilist_series_after_read(run_cli, cfg_dir, remote, connected_folder,
+                                               capsys):
+    state = connected_folder(_series("Fresh", {"anilist": 30001}),
+                             _series("Short", {"anilist": 30002}),
+                             _series("Unknown", {"anilist": 30003}))
+    for title, label in (("Fresh", "1"), ("Short", "17"), ("Unknown", "1")):
+        _chapters(state, title, label)
+    state.save()
+    remote.series.update({30001: 40, 30002: 17})
+    for title, label in (("Fresh", "1"), ("Short", "17"), ("Unknown", "1")):
+        assert run_cli("read", title, label) == 0
+    assert remote.kinds == [("anilist", "entry"), ("anilist", "totals"), ("anilist", "save"),
+                            ("anilist", "entry"), ("anilist", "totals"),
+                            ("anilist", "entry"), ("anilist", "totals")]
+    assert remote.bodies == [("anilist", {"mediaId": 30001, "progress": 1,
+                                          "status": "CURRENT"})]
+    out, err = _out(capsys)
+    assert "AniList: Fresh added at chapter 1 as Reading." in out
+    assert "Now Reading there" not in out
+    assert "AniList: Short not sent: chapter 17 is the last chapter there" in err
+    assert "AniList: Unknown: not sent (AniList did not return the linked series)." in err
+
+
+def test_an_entry_removed_after_it_was_seen(run_cli, cfg_dir, remote, connected_folder,
+                                            capsys):
+    state = connected_folder(_series("Gone", {"anilist": 30001}))
+    _chapters(state, "Gone", "6", "7")
+    _snapshot(state, "Gone", "anilist", 30001, "CURRENT", 5)
+    state.save()
+    assert run_cli("read", "Gone", "6") == 0
+    assert run_cli("read", "Gone", "7") == 0
+    assert remote.kinds == [("anilist", "entry")] and remote.bodies == []
+    out, _err = _out(capsys)
+    assert "AniList: Gone: no longer on your list; not sent." in out
+    assert "AniList: Gone: queued (needs `memanga tracker sync`)." in out
+    mark = _mark(cfg_dir, "Gone", "anilist")
+    assert (mark["state"], mark["last_error"]) == ("needs_attention", "not_on_list")
+
+
+def test_the_hooks_drain_automatically_without_consents(run_cli, remote, reading,
+                                                        monkeypatch):
+    from memanga.trackers import sync
+    calls = []
+    real = sync.drain
+
+    def spy(config, state, mode, **kwargs):
+        calls.append((mode, kwargs))
+        return real(config, state, mode, **kwargs)
+    monkeypatch.setattr(sync, "drain", spy)
+    assert run_cli("read", "Reading", "41") == 0
+    assert run_cli("check") == 0
+    (read_mode, read_kwargs), (check_mode, check_kwargs) = calls
+    assert read_mode == check_mode == sync.AUTO
+    assert read_kwargs == {"pairs": [("Reading", "anilist"), ("Reading", "mal")],
+                           "limits": sync.READ_LIMITS}
+    assert check_kwargs == {"limits": sync.CHECK_LIMITS}
+
+
+def _raise(error):
+    def fail(*args, **kwargs):
+        raise error
+    return fail
+
+
+def test_a_fault_while_marking_keeps_the_read_set(run_cli, cfg_dir, remote, reading,
+                                                  monkeypatch, capsys):
+    from memanga.trackers import sync
+    monkeypatch.setattr(sync, "mark_finished", _raise(RuntimeError("sentinel-detail")))
+    assert run_cli("read", "Reading", "41") == 0
+    out, err = _out(capsys)
+    assert "Tracker update not queued (internal error: RuntimeError)." in err
+    assert "sentinel-detail" not in out + err
+    assert "41" in _state(cfg_dir).get_read_chapters("Reading")
+    assert remote.kinds == []
+
+
+@pytest.mark.parametrize("error, code", [
+    (RuntimeError("sentinel-detail"), 0),
+    ("save", 1),
+    (KeyboardInterrupt(), 130),
+], ids=["internal", "save-error", "ctrl-c"])
+def test_a_fault_in_the_drain_after_read(run_cli, cfg_dir, remote, reading, monkeypatch,
+                                         capsys, error, code):
+    from pathlib import Path
+
+    from memanga.persist import SaveError
+    from memanga.trackers import sync
+    if error == "save":
+        error = SaveError(Path("state.json"), OSError(28, "No space left on device"))
+    monkeypatch.setattr(sync, "drain", _raise(error))
+    assert run_cli("read", "Reading", "41") == code
+    out, err = _out(capsys)
+    assert "41" in _state(cfg_dir).get_read_chapters("Reading")
+    mark = _mark(cfg_dir, "Reading", "anilist")
+    assert (mark["state"], mark["attempts"]) == ("pending", 0)
+    assert "sentinel-detail" not in out + err
+    if code == 0:
+        assert ("Tracker update not sent (internal error: RuntimeError); it stays "
+                "queued.") in err

@@ -28,6 +28,7 @@ from rich.prompt import Confirm, Prompt
 
 from . import cli
 from .output import register_secret
+from .persist import SaveError
 from .search import compute_search_sources, sweep
 from .trackers import accounts, auth, importer, sync
 from .trackers.model import (
@@ -1221,7 +1222,8 @@ def _completion_words(pair: sync.PairResult) -> Optional[str]:
             )
         return None
     if not pair.at_total:
-        return _status_words(pair.status)
+        # An add already says "as Reading".
+        return "" if pair.outcome == sync.ADDED else _status_words(pair.status)
     if pair.confirmed_last:
         return " That is the last chapter there."
     return (
@@ -1231,6 +1233,65 @@ def _completion_words(pair: sync.PairResult) -> Optional[str]:
     )
 
 
+def _print_pair(pair: sync.PairResult, *, auto: bool = False) -> None:
+    """One series on one tracker after a drain, in one line. ``auto`` is
+    the wording after ``memanga read``: a pair that waits says so and the
+    re-read line names the command that sends it."""
+    esc = cli._esc
+    label = PROVIDER_LABELS[pair.provider]
+    head = f"{label}: {pair.title}"
+    if pair.outcome in (sync.SENT, sync.ADDED):
+        did = (
+            f"chapter {pair.progress} sent."
+            if pair.outcome == sync.SENT
+            else f"added at chapter {pair.progress} as Reading."
+        )
+        words = _completion_words(pair)
+        if words is None:
+            _warn(
+                f"{head} {did} {label} marked it Completed by itself and may "
+                "have changed the volumes read there."
+            )
+        else:
+            cli.console.print(f"[green]✅ {esc(head)} {did}{esc(words)}[/green]")
+    elif pair.outcome == sync.HELD_LAST:
+        if pair.reason == sync.LAST_CHAPTER_CHANGED:
+            _warn(
+                f"{head} not sent: the last chapter changed since the preview. "
+                "Run it again."
+            )
+        else:
+            _warn(
+                f"{head} not sent: chapter {pair.progress} is the last chapter "
+                f"there, and {label} would mark the series Completed and set the "
+                f'volumes read. Run memanga tracker sync "{pair.title}" to '
+                "confirm it."
+            )
+    elif pair.outcome == sync.REREADING:
+        if pair.at_total:
+            cli.console.print(
+                f"{esc(head)}: being re-read there and at its last chapter; not "
+                f"sent. Finish the re-read on {esc(label)}."
+            )
+        elif auto:
+            cli.console.print(
+                f"{esc(head)}: being re-read there; not sent. Run memanga tracker "
+                f'sync "{esc(pair.title)}" to send it.'
+            )
+        else:
+            cli.console.print(f"{esc(head)}: being re-read there; not sent.")
+    elif pair.outcome in _RESULT_TEXT:
+        cli.console.print(f"{esc(head)}: {esc(_RESULT_TEXT[pair.outcome])}.")
+    elif pair.outcome == sync.QUEUED:
+        _warn(f"{head}: not sent ({pair.reason}); it will be tried again.")
+    elif pair.outcome == sync.NEEDS_ATTENTION:
+        _warn(f"{head}: not sent ({pair.reason}); automatic tries have stopped.")
+    elif pair.outcome == sync.WAITING and auto:
+        cli.console.print(f"{esc(head)}: queued ({esc(pair.reason or 'waiting')}).")
+    else:
+        _warn(f"{head}: not sent ({pair.reason or pair.outcome}).")
+
+
 def _print_sync_result(result: sync.SyncResult) -> None:
     esc = cli._esc
     for row in result.pulled:
@@ -1238,53 +1299,117 @@ def _print_sync_result(result: sync.SyncResult) -> None:
             f"[green]✅ {esc(row.title)}: progress here raised to {row.send}.[/green]"
         )
     for pair in result.drained.pairs:
-        label = PROVIDER_LABELS[pair.provider]
-        head = f"{label}: {pair.title}"
-        if pair.outcome in (sync.SENT, sync.ADDED):
-            did = (
-                f"chapter {pair.progress} sent."
-                if pair.outcome == sync.SENT
-                else f"added at chapter {pair.progress} as Reading."
-            )
-            words = _completion_words(pair)
-            if words is None:
-                _warn(
-                    f"{head} {did} {label} marked it Completed by itself and may "
-                    "have changed the volumes read there."
-                )
-            else:
-                cli.console.print(f"[green]✅ {esc(head)} {did}{esc(words)}[/green]")
-        elif pair.outcome == sync.HELD_LAST:
-            if pair.reason == sync.LAST_CHAPTER_CHANGED:
-                _warn(
-                    f"{head} not sent: the last chapter changed since the preview. "
-                    "Run it again."
-                )
-            else:
-                _warn(
-                    f"{head} not sent: chapter {pair.progress} is the last chapter "
-                    f"there, and {label} would mark the series Completed and set the "
-                    f'volumes read. Run memanga tracker sync "{pair.title}" to '
-                    "confirm it."
-                )
-        elif pair.outcome == sync.REREADING:
-            if pair.at_total:
-                cli.console.print(
-                    f"{esc(head)}: being re-read there and at its last chapter; not "
-                    f"sent. Finish the re-read on {esc(label)}."
-                )
-            else:
-                cli.console.print(f"{esc(head)}: being re-read there; not sent.")
-        elif pair.outcome in _RESULT_TEXT:
-            cli.console.print(f"{esc(head)}: {esc(_RESULT_TEXT[pair.outcome])}.")
-        elif pair.outcome == sync.QUEUED:
-            _warn(f"{head}: not sent ({pair.reason}); it will be tried again.")
-        elif pair.outcome == sync.NEEDS_ATTENTION:
-            _warn(f"{head}: not sent ({pair.reason}); automatic tries have stopped.")
-        else:
-            _warn(f"{head}: not sent ({pair.reason or pair.outcome}).")
+        _print_pair(pair)
     for note in result.drained.notes:
         _warn(note.text)
+
+
+# ── After `memanga read` and `memanga check` ────────────────────────────
+# Both hooks drain in the automatic mode only: they never pass a resume,
+# re-read or last-chapter consent. A tracker failure never changes the
+# command's exit code; a failed local save still does (SaveError passes).
+
+_AUTO_SYNC_OFF = (
+    "Tracker update queued; auto-sync is off. Send it with memanga tracker sync."
+)
+# Outcomes counted as "not sent" in the check line.
+_NOT_SENT = frozenset(
+    {
+        sync.HELD_LAST,
+        sync.REREADING,
+        sync.ABSENT,
+        sync.FAILED,
+        sync.OUT_OF_RANGE_RESULT,
+        sync.NEEDS_ATTENTION,
+    }
+)
+
+
+def _internal_error(error: BaseException, what: str) -> None:
+    name = type(error).__name__
+    logger.warning("%s (internal error: %s)", what, name)
+    _warn(f"{what} (internal error: {name}); it stays queued.")
+
+
+def mark_after_read(title: str, labels: list) -> list:
+    """Mark the trackers the chapters ``labels``, just marked read in
+    ``title``, put the series ahead of. In memory; the caller's save writes
+    the read set and the marks together. Never raises: a fault here must
+    not lose the read set."""
+    try:
+        return sync.mark_finished(cli.config, cli.state, title, labels)
+    except Exception as e:
+        name = type(e).__name__
+        logger.warning("Tracker update not queued (internal error: %s)", name)
+        _warn(f"Tracker update not queued (internal error: {name}).")
+        return []
+
+
+def _drain(**kwargs: Any) -> Optional[sync.DrainResult]:
+    try:
+        return sync.drain(cli.config, cli.state, sync.AUTO, **kwargs)
+    except SaveError:
+        raise
+    except Exception as e:
+        _internal_error(e, "Tracker update not sent")
+        return None
+
+
+def send_after_read(title: str, marked: list) -> None:
+    """Send this series' due marks, today's and older ones, within the
+    read budget, and print one line per pair. With auto-sync off nothing
+    is sent."""
+    if not sync.auto_sync_enabled(cli.config):
+        if marked:
+            cli.console.print(cli._esc(_AUTO_SYNC_OFF))
+        return
+    result = _drain(
+        pairs=[(title, provider) for provider in PROVIDERS], limits=sync.READ_LIMITS
+    )
+    if result is None:
+        return
+    for pair in result.pairs:
+        _print_pair(pair, auto=True)
+
+
+def check_line(result: sync.DrainResult) -> Optional[str]:
+    """The one line after ``memanga check``, or None when there is nothing
+    to say (nothing was due). Marks that are simply not due are not
+    counted."""
+    stopped = {(note.provider, note.text) for note in result.notes}
+    sent = queued = not_sent = 0
+    for pair in result.pairs:
+        if pair.outcome in (sync.SENT, sync.ADDED):
+            sent += 1
+        elif pair.outcome == sync.QUEUED or (
+            pair.outcome == sync.WAITING and (pair.provider, pair.reason) in stopped
+        ):
+            queued += 1
+        elif pair.outcome in _NOT_SENT:
+            not_sent += 1
+    if not (sent or queued or not_sent):
+        return None
+    line = f"Tracker updates: {sent} sent, {queued} queued"
+    if not_sent:
+        return f"{line}, {not_sent} not sent; run memanga tracker status."
+    return f"{line}."
+
+
+def send_after_check() -> None:
+    """Send every due mark within the check budget; one line, then each
+    provider note once. Creates no mark. With auto-sync off nothing is
+    sent and nothing printed."""
+    if not sync.auto_sync_enabled(cli.config):
+        return
+    result = _drain(limits=sync.CHECK_LIMITS)
+    if result is None:
+        return
+    line = check_line(result)
+    if line is None:
+        return
+    cli.console.print(line, markup=False)
+    for text in dict.fromkeys(note.text for note in result.notes):
+        _warn(text)
 
 
 def _sync(args) -> int:

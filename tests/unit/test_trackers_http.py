@@ -304,3 +304,29 @@ def test_timeouts_are_capped_by_the_budget():
     t, session, _ = transport(response(200, {"data": {}}), clock=clock)
     send(t, Budget(4, clock=clock))
     assert session.calls[0]["timeout"] == (4, 4)
+
+
+# ── A real socket ───────────────────────────────────────────────────────
+
+def test_a_silent_server_is_given_up_within_the_budget():
+    """The timeouts reach a real socket: a loopback listener that accepts
+    the connection and never answers ends the request within the budget."""
+    import socket
+    import time
+
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    port = server.getsockname()[1]
+    session = requests.Session()
+    session.trust_env = False  # no proxy from the environment
+    transport = http.Transport("anilist", session=session,
+                               limiter=http.RateLimiter())
+    start = time.monotonic()
+    try:
+        with pytest.raises(Transient):
+            transport.send("GET", f"http://127.0.0.1:{port}/", budget=Budget(0.5))
+    finally:
+        session.close()
+        server.close()
+    assert time.monotonic() - start < 2.0
