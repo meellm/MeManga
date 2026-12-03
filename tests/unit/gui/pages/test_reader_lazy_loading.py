@@ -304,26 +304,38 @@ class TestIndexing:
 
 
 class TestRenderPage:
-    def test_wide_page_shrinks_to_target_width(self, qapp, tmp_path):
-        from memanga.gui.pages.reader_pages import (display_size,
-                                                    index_chapter_folder,
+    def test_page_is_scaled_to_exactly_the_requested_size(self, qapp,
+                                                          tmp_path):
+        from memanga.gui.pages import reader_layout as rl
+        from memanga.gui.pages.reader_pages import (index_chapter_folder,
                                                     render_page)
         (tmp_path / "p.png").write_bytes(_png((1000, 3000)))
         ref = index_chapter_folder(tmp_path)[0]
-        img = render_page(ref, 500, 1.0)
-        assert (img.width(), img.height()) == (500, 1500)
-        # Placeholders use the same size, so the layout never jumps.
-        assert display_size(1000, 3000, 500, 1.0) == img.size()
+        # The placeholder size comes from the layout model; the decoded
+        # page matches it pixel for pixel, so the layout never jumps.
+        size = rl.strip_page_size((ref.width, ref.height), 500, 1.0)
+        img, natural = render_page(ref, *size)
+        assert (img.width(), img.height()) == size == (500, 1500)
+        assert natural == (1000, 3000)
 
-    def test_narrow_page_follows_zoom(self, qapp, tmp_path):
-        from memanga.gui.pages.reader_pages import (display_size,
-                                                    index_chapter_folder,
+        zoomed = rl.strip_page_size((400, 600), 800, 1.5)
+        (tmp_path / "q.png").write_bytes(_png((400, 600)))
+        ref = index_chapter_folder(tmp_path)[1]
+        img, natural = render_page(ref, *zoomed)
+        assert (img.width(), img.height()) == zoomed == (600, 900)
+        assert natural == (400, 600)
+
+    def test_page_of_another_shape_is_fitted_not_stretched(self, qapp,
+                                                           tmp_path):
+        from memanga.gui.pages.reader_pages import (KIND_IMAGE, PageRef,
                                                     render_page)
-        (tmp_path / "p.png").write_bytes(_png((400, 600)))
-        ref = index_chapter_folder(tmp_path)[0]
-        img = render_page(ref, 800, 1.5)
-        assert (img.width(), img.height()) == (600, 900)
-        assert display_size(400, 600, 800, 1.5) == img.size()
+        path = tmp_path / "p.png"
+        path.write_bytes(_png((600, 400)))
+        # Laid out as a 2:3 portrait (no usable header size).
+        ref = PageRef(path, KIND_IMAGE)
+        img, natural = render_page(ref, 400, 600)
+        assert natural == (600, 400)
+        assert (img.width(), img.height()) == (400, 266)
 
     def test_missing_source_decodes_null(self, qapp, tmp_path):
         from memanga.gui.pages.reader_pages import (KIND_ZIP, PageRef,
@@ -1096,7 +1108,7 @@ class TestPageLoader:
                                   Qt.ConnectionType.QueuedConnection)
         try:
             token = loader.token
-            assert loader.request(0, self._ref(tmp_path), 800, 1.0)
+            assert loader.request(0, self._ref(tmp_path), 80, 120)
             qtbot.waitUntil(lambda: bool(receiver.got), timeout=10000)
         finally:
             loader.shutdown()
@@ -1104,20 +1116,22 @@ class TestPageLoader:
         assert decode_threads
         assert all(t is not threading.main_thread() for t in decode_threads)
         assert decode_threads[0].name.startswith("memanga-reader")
-        thread, (got_token, index, _w, _zoom, image) = delivered[0]
+        thread, (got_token, index, w, h, nat_w, nat_h, image) = delivered[0]
         assert thread is threading.main_thread()
         assert (got_token, index) == (token, 0)
-        assert not image.isNull()
+        # The requested display size, and the page's natural size.
+        assert (w, h, image.width(), image.height()) == (80, 120, 80, 120)
+        assert (nat_w, nat_h) == (40, 60)
 
     def test_reset_makes_results_stale(self, qapp, tmp_path):
         from memanga.gui.pages.reader_pages import PageLoader
         loader = PageLoader()
         try:
             old = loader.token
-            loader.request(0, self._ref(tmp_path), 800, 1.0)
+            loader.request(0, self._ref(tmp_path), 800, 1200)
             loader.reset()
             assert not loader.has_pending()
-            assert loader.finish(old, (0, 800, 1.0)) is False
+            assert loader.finish(old, (0, 800, 1200)) is False
         finally:
             loader.shutdown()
 
@@ -1125,7 +1139,7 @@ class TestPageLoader:
         from memanga.gui.pages.reader_pages import PageLoader
         loader = PageLoader()
         loader.shutdown()
-        assert loader.request(0, self._ref(tmp_path), 800, 1.0) is False
+        assert loader.request(0, self._ref(tmp_path), 800, 1200) is False
 
     def test_wait_idle_matches_a_folder_chapter_by_its_images(
             self, qapp, tmp_path, monkeypatch):
@@ -1145,7 +1159,7 @@ class TestPageLoader:
         monkeypatch.setattr(reader_pages, "decode_page", held_decode)
         loader = reader_pages.PageLoader()
         try:
-            loader.request(0, ref, 800, 1.0)
+            loader.request(0, ref, 800, 1200)
             assert started.wait(5)
             # The job reads folder/p.png: the folder is busy, others not.
             assert loader.wait_idle(0, folder) is False
@@ -1259,9 +1273,14 @@ class TestReaderLazyLoading:
         app_window.show_page("reader", manga=sample_manga, chapter="1")
         reader = app_window._pages["reader"]
         _settle(qtbot, reader)
+        # Cover alone, then spreads: (0), (1, 2), (3, 4), (5, 6), ...
+        # The open view and the next three views are decoded.
         cached = {key[0] for key in reader._page_cache.keys()}
-        assert set(range(0, 8)) <= cached
+        assert set(range(0, 7)) <= cached
+        assert 9 not in cached
         reader._go_to_page(2)
+        assert reader._current_page == 1
+        assert len(reader._page_labels) == 2
         assert all(not lbl.pixmap().isNull() for lbl in reader._page_labels)
 
     def test_continuous_resume_decodes_restored_position(
@@ -1300,9 +1319,9 @@ class TestReaderLazyLoading:
         _settle(qtbot, reader)
 
         stale = QImage(7, 7, QImage.Format.Format_RGB32)
-        key = (3, reader._page_target_w, reader._zoom_level)
+        key = (3, *reader._page_targets[3])
         reader._page_cache.clear()
-        reader._on_page_ready(old_token, *key, stale)
+        reader._on_page_ready(old_token, *key, 7, 7, stale)
         assert key not in reader._page_cache
         assert reader._page_slots[3].pixmap().isNull() or \
             reader._page_slots[3].pixmap().width() != 7
@@ -1401,7 +1420,7 @@ class TestReaderLazyLoading:
         ref = index_chapter_folder(tmp_path)[0]
         reader = app_window._pages["reader"]
         app_window.close()
-        assert reader._page_loader.request(0, ref, 800, 1.0) is False
+        assert reader._page_loader.request(0, ref, 800, 1200) is False
 
     def test_zoom_resizes_continuous_pages_in_place(self, app_window, qapp,
                                                     qtbot, sample_manga,
@@ -1412,7 +1431,7 @@ class TestReaderLazyLoading:
         _settle(qtbot, reader)
         labels = list(reader._page_labels)
         old_width = labels[0].width()
-        old_key = (0, reader._page_target_w, reader._zoom_level)
+        old_key = (0, *labels[0].size().toTuple())
         assert old_key in reader._page_cache
 
         reader._zoom_in()
@@ -1422,7 +1441,7 @@ class TestReaderLazyLoading:
         assert reader._image_layout.indexOf(reader._next_footer) >= 0
 
         _settle(qtbot, reader)
-        new_key = (0, reader._page_target_w, reader._zoom_level)
+        new_key = (0, *labels[0].size().toTuple())
         assert new_key != old_key and new_key in reader._page_cache
         assert 0 in reader._shown_pages
         assert reader._page_slots[0].pixmap().size() == labels[0].size()
@@ -1722,3 +1741,1072 @@ class TestChapterRemovedRefresh:
                                    "chapter": "1"})
         app_window.events.poll()
         assert calls == [True]
+
+
+# ── Layout model in the reader: fit, spreads, anchored position ──────────
+
+# Page sizes of a mixed chapter: narrow pages (under the strip column) of
+# very different heights, as in a webtoon.
+STRIP_SIZES = [(400, 600), (400, 2400), (400, 1200), (400, 3000),
+               (400, 900), (400, 1800), (400, 600), (400, 2000)]
+
+
+@pytest.fixture
+def sized_cbz(tmp_path):
+    """Factory: a CBZ maker for _stage_chapter with the given page sizes."""
+    def factory(sizes):
+        def make(pages, name):
+            out = tmp_path / name
+            with zipfile.ZipFile(out, "w") as zf:
+                for i, size in enumerate(sizes):
+                    zf.writestr(f"page{i:03d}.jpg", _jpg(size))
+            return out
+        return make
+    return factory
+
+
+def _laid_out(qtbot, reader):
+    """Let the window settle and the resize debounce re-fit the pages."""
+    qtbot.wait(reader.RESIZE_DEBOUNCE_MS + 80)
+    qtbot.waitUntil(
+        lambda: (not reader._relayout_timer.isActive()
+                 and reader._layout_viewport
+                 == reader._layout_viewport_size()),
+        timeout=5000)
+
+
+def _open_shown(app_window, qapp, qtbot, manga, make, *, mode, pages=8):
+    app_window.config.set("gui.reader_view_mode", mode)
+    title = _stage_chapter(app_window, manga, make, pages=pages)
+    app_window.show()
+    app_window.show_page("reader", manga=manga, chapter="1")
+    qapp.processEvents()
+    reader = app_window._pages["reader"]
+    _laid_out(qtbot, reader)
+    return reader, title
+
+
+def _top_anchor(reader):
+    """The page and offset actually at the top of the viewport."""
+    from memanga.gui.pages import reader_layout as rl
+    y = reader._scroll.verticalScrollBar().value()
+    return rl.capture_anchor(reader._page_offsets, reader._page_heights, y)
+
+
+def _same_place(reader, before, after):
+    assert after.page == before.page
+    height = reader._page_heights[after.page]
+    assert abs(after.offset - before.offset) * height <= 1
+
+
+def _padded_viewport(reader):
+    from memanga.gui.pages import reader_layout as rl
+    inner, _pad = rl.paged_viewport(reader._layout_viewport_size())
+    return inner
+
+
+class TestPagedFit:
+    def test_single_page_fits_the_window_without_scrolling(
+            self, app_window, qapp, qtbot, sample_manga, make_cbz):
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                make_cbz, mode="single", pages=3)
+        assert reader._fit == "page"
+        label = reader._page_labels[0]
+        width, height = _padded_viewport(reader)
+        assert label.width() <= width and label.height() <= height
+        # Fitted, not just small: one axis fills the padded viewport.
+        assert width - label.width() <= 1 or height - label.height() <= 1
+        assert reader._scroll.verticalScrollBar().maximum() == 0
+        assert reader._scroll.horizontalScrollBar().maximum() == 0
+
+    def test_resize_refits_once_after_the_debounce(
+            self, app_window, qapp, qtbot, sample_manga, make_cbz,
+            monkeypatch):
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                make_cbz, mode="single", pages=3)
+        assert reader._relayout_timer.isSingleShot()
+        assert reader._relayout_timer.interval() == 120
+        calls = []
+        real = reader._rebuild_images
+        monkeypatch.setattr(reader, "_rebuild_images",
+                            lambda: (calls.append(True), real()))
+        before = reader._page_labels[0].size()
+
+        app_window.resize(app_window.width() + 200,
+                          app_window.height() + 120)
+        qtbot.waitUntil(lambda: len(calls) == 1, timeout=5000)
+        qtbot.wait(reader.RESIZE_DEBOUNCE_MS * 3)
+        assert len(calls) == 1  # no feedback loop (scroll bars, ...)
+        assert reader._page_labels[0].size() != before
+        assert reader._scroll.verticalScrollBar().maximum() == 0
+
+        # The same size again: nothing to lay out.
+        reader._schedule_relayout()
+        qtbot.wait(reader.RESIZE_DEBOUNCE_MS * 3)
+        assert len(calls) == 1
+
+    def test_fit_keys_change_and_remember_the_fit(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        from PySide6.QtCore import QEvent, Qt
+        from PySide6.QtGui import QKeyEvent
+        # Pages larger than the window, so no fit hits the 2x cap.
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz([(1000, 1500)] * 3),
+                                    mode="single", pages=3)
+
+        def press(key):
+            reader.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, key,
+                                           Qt.KeyboardModifier.NoModifier))
+
+        width, _height = _padded_viewport(reader)
+        press(Qt.Key.Key_W)
+        assert reader._fit == "width"
+        label = reader._page_labels[0]
+        # Fit width: the page (taller than the window now) fills the
+        # width left beside the vertical scroll bar.
+        bar = reader._scroll.verticalScrollBar().sizeHint().width()
+        assert abs(label.width() - (width - bar)) <= 1
+        # ...and it opens at the top of the page, not in its middle.
+        vbar = reader._scroll.verticalScrollBar()
+        assert vbar.maximum() > 0 and vbar.value() == 0
+
+        # Zoom keeps the point at the centre of the window.
+        vbar.setValue(vbar.maximum() // 2)
+        span = vbar.maximum() + vbar.pageStep()
+        centre = (vbar.value() + vbar.pageStep() / 2) / span
+        reader._zoom_in()
+        span = vbar.maximum() + vbar.pageStep()
+        assert (vbar.value() + vbar.pageStep() / 2) / span == \
+            pytest.approx(centre, abs=0.01)
+        reader._reset_zoom()
+        press(Qt.Key.Key_O)
+        assert reader._page_labels[0].size().toTuple() == (1000, 1500)
+        press(Qt.Key.Key_F)  # paged: page <-> width
+        assert reader._fit == "width"
+        press(Qt.Key.Key_F)
+        assert reader._fit == "page"
+        press(Qt.Key.Key_H)
+        entry = next(m for m in app_window.config.get("manga")
+                     if m["title"] == title)
+        assert entry["reader_fit"] == "height"
+
+        app_window.show_page("detail", manga=sample_manga)
+        app_window.show_page("reader", manga=sample_manga, chapter="1")
+        assert reader._fit == "height"
+
+    def test_two_up_wide_page_is_alone_and_steps_return(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        sizes = [(400, 600)] * 3 + [(1200, 600)] + [(400, 600)] * 4
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz(sizes), mode="double")
+        assert reader._views == [(0, 0), (1, 2), (3, 3), (4, 5), (6, 7)]
+        reader._go_to_page(3)
+        assert reader._current_view() == (3, 3)
+        assert len(reader._page_labels) == 1
+        label = reader._page_labels[0]
+        width, height = _padded_viewport(reader)
+        assert width - label.width() <= 1 or height - label.height() <= 1
+
+        seen = [reader._current_view()]
+        for step in (+1, +1, -1, -1):
+            reader._page_step(step)
+            seen.append(reader._current_view())
+        assert seen == [(3, 3), (4, 5), (6, 7), (4, 5), (3, 3)]
+        # A pair shares one height and touches.
+        reader._go_to_page(4)
+        left, right = reader._page_labels
+        assert left.height() == right.height()
+        assert reader._scroll.horizontalScrollBar().maximum() == 0
+
+
+    @pytest.mark.parametrize("layout, target, first",
+                             [("single", 1, 1), ("double", 2, 1)])
+    def test_prefetched_view_shows_at_once_on_a_visible_reader(
+            self, app_window, qapp, qtbot, sample_manga, make_cbz, layout,
+            target, first):
+        from memanga.gui.pages import reader_layout as rl
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                make_cbz, mode=layout, pages=12)
+        _settle(qtbot, reader)
+        viewport = reader._layout_viewport
+        view = reader._views[rl.view_index(reader._views, target)]
+        expected = reader._view_sizes(view)
+        # The next view was prefetched at the size it is shown at...
+        for index, (w, h) in expected.items():
+            assert (index, w, h) in reader._page_cache
+
+        reader._go_to_page(target)
+        # ...so the page turn shows it at once, from the cache, laid out
+        # for the same viewport.
+        assert reader._current_page == first
+        assert reader._layout_viewport == viewport
+        assert reader._page_targets == expected
+        assert all(not lbl.pixmap().isNull() for lbl in reader._page_labels)
+        for index, (w, h) in expected.items():
+            assert not reader._page_loader.is_pending((index, w, h))
+
+
+    @pytest.mark.parametrize("fit", ["width", "page"])
+    def test_open_lays_out_once_at_the_final_size(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz, fit):
+        make = sized_cbz([(1000, 1500)] * 3)
+        for chapter in ("1", "2"):
+            title = _stage_chapter(app_window, sample_manga, make, pages=3,
+                                   chapter=chapter)
+        app_window.config.set("gui.reader_view_mode", "single")
+        app_window.config.update_manga(
+            title, lambda entry: entry.update(reader_fit=fit))
+        app_window.show()
+        qapp.processEvents()
+        reader = app_window._pages["reader"]
+
+        def check(open_chapter):
+            open_chapter()
+            # Straight after opening: the final size, at the page's top.
+            size = reader._page_labels[0].size()
+            assert reader._scroll.verticalScrollBar().value() == 0
+            _laid_out(qtbot, reader)
+            assert reader._page_labels[0].size() == size
+            bar = reader._scroll.verticalScrollBar()
+            assert bar.value() == 0
+            if fit == "width":
+                assert bar.maximum() > 0  # the page overflows downwards
+
+        check(lambda: app_window.show_page("reader", manga=sample_manga,
+                                           chapter="1"))
+        check(lambda: (app_window.show_page("detail", manga=sample_manga),
+                       app_window.show_page("reader", manga=sample_manga,
+                                            chapter="1")))
+        check(reader._go_next_chapter)
+        assert str(reader._chapter) == "2"
+
+    def test_resize_keeps_a_page_read_from_its_top(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz([(1000, 1500)] * 3),
+                                mode="single", pages=3)
+        _key(reader, "Key_W")
+        bar = reader._scroll.verticalScrollBar()
+        assert bar.maximum() > 0 and bar.value() == 0
+        width, height = app_window.width(), app_window.height()
+        for size in ((width + 200, height + 150), (width, height)):
+            before = reader._page_labels[0].size()
+            app_window.resize(*size)
+            qtbot.waitUntil(
+                lambda: reader._page_labels[0].size() != before,
+                timeout=5000)
+            _laid_out(qtbot, reader)
+            assert reader._scroll.verticalScrollBar().value() == 0
+
+
+class TestAnchoredPosition:
+    def _scroll_into(self, reader, page, fraction):
+        y = (reader._page_offsets[page]
+             + int(reader._page_heights[page] * fraction))
+        reader._scroll.verticalScrollBar().setValue(y)
+        return _top_anchor(reader)
+
+    def test_zoom_keeps_the_page_and_offset_at_the_top(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz(STRIP_SIZES),
+                                    mode="continuous")
+        before = self._scroll_into(reader, 3, 0.4)
+        for zoom in (reader._zoom_in, reader._zoom_in,
+                     reader._zoom_out, reader._zoom_out):
+            zoom()
+            assert reader._pending_anchor is None
+            _same_place(reader, before, _top_anchor(reader))
+        assert reader._zoom_level == pytest.approx(1.0)
+        assert not app_window.app_state.is_chapter_read(title, "1")
+
+    def test_late_size_correction_above_keeps_the_place(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        from PySide6.QtGui import QImage
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz(STRIP_SIZES), mode="continuous")
+        _settle(qtbot, reader)
+        before = self._scroll_into(reader, 5, 0.3)
+        _settle(qtbot, reader)
+        w, h = reader._page_targets[0]
+        image = QImage(w, h, QImage.Format.Format_RGB32)
+        # The decode says page 0 is twice as tall as its header said.
+        reader._on_page_ready(reader._page_loader.token, 0, w, h,
+                              400, 1200, image)
+        qtbot.waitUntil(lambda: reader._page_targets[0] == (400, 1200),
+                        timeout=5000)
+        assert reader._page_heights[0] == 1200
+        _same_place(reader, before, _top_anchor(reader))
+
+    def test_layout_switch_keeps_the_page(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        from memanga.gui.pages import reader_layout as rl
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz(STRIP_SIZES), mode="continuous")
+        bar = reader._scroll.verticalScrollBar()
+        bar.setValue(reader._page_offsets[4] - 20)
+        dominant = rl.dominant_page(reader._page_offsets,
+                                    reader._page_heights, bar.value(),
+                                    reader._scroll.viewport().height())
+        assert dominant == 4
+        reader._set_view_mode("single")
+        assert reader._current_page == 4
+        reader._set_view_mode("continuous")
+        assert reader._pending_anchor is None
+        bar = reader._scroll.verticalScrollBar()
+        assert abs(bar.value() - reader._page_offsets[4]) <= 1
+        reader._set_view_mode("double")
+        assert reader._current_view()[0] <= 4 <= reader._current_view()[1]
+
+    def test_position_saves_and_restores_as_an_anchor(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz(STRIP_SIZES),
+                                    mode="continuous")
+        before = self._scroll_into(reader, 3, 0.4)
+        app_window.show_page("detail", manga=sample_manga)
+        pos = app_window.app_state.get_reader_position(title, "1")
+        assert pos["page_index"] == 3
+        assert pos["page_offset"] == pytest.approx(0.4, abs=0.001)
+        assert pos["page_count"] == 8
+        assert 0 < pos["scroll_ratio"] < 1  # still read by older versions
+
+        app_window.show_page("reader", manga=sample_manga, chapter="1")
+        _laid_out(qtbot, reader)
+        assert reader._pending_anchor is None
+        _same_place(reader, before, _top_anchor(reader))
+        assert not app_window.app_state.is_chapter_read(title, "1")
+
+        reader._set_view_mode("single")
+        reader._go_to_page(5)
+        app_window.show_page("detail", manga=sample_manga)
+        pos = app_window.app_state.get_reader_position(title, "1")
+        assert (pos["page_index"], pos["page_count"]) == (5, 8)
+        assert "page_offset" not in pos
+        app_window.show_page("reader", manga=sample_manga, chapter="1")
+        assert reader._current_page == 5
+
+    def test_legacy_and_stale_records(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        make = sized_cbz(STRIP_SIZES)
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    make, mode="single")
+        state = app_window.app_state
+
+        def reopen(**position):
+            app_window.show_page("detail", manga=sample_manga)
+            state.set_reader_position(title, "1", **position)
+            app_window.show_page("reader", manga=sample_manga, chapter="1")
+            qapp.processEvents()
+
+        # Older record, ratio only, opened paged: the page at half the
+        # strip's height (heights 600, 2400, 1200, 3000, ...).
+        reopen(mode="continuous", scroll_ratio=0.5)
+        assert reader._current_page == 3
+
+        reader._set_view_mode("continuous")
+        reopen(mode="continuous", scroll_ratio=0.5)
+        bar = reader._scroll.verticalScrollBar()
+        assert bar.value() == pytest.approx(bar.maximum() * 0.5,
+                                            abs=bar.maximum() * 0.05)
+
+        # Saved against another page count: page kept, offset dropped.
+        reopen(mode="continuous", page_index=3, page_offset=0.5,
+               page_count=12)
+        assert reader._pending_anchor is None
+        bar = reader._scroll.verticalScrollBar()
+        assert abs(bar.value() - reader._page_offsets[3]) <= 1
+
+        # An index past the end is ignored.
+        reopen(mode="continuous", page_index=8, page_offset=0.5,
+               page_count=8)
+        assert reader._scroll.verticalScrollBar().value() == 0
+        assert not state.is_chapter_read(title, "1")
+
+
+def _no_tracker_calls(app_window, monkeypatch):
+    """Record the tracker updates a read mark would send."""
+    asked = []
+    monkeypatch.setattr(app_window.trackers, "chapter_finished",
+                        lambda *a, **k: asked.append(a) or True)
+    return asked
+
+
+def _key(reader, name):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    reader.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress,
+                                   getattr(Qt.Key, name),
+                                   Qt.KeyboardModifier.NoModifier))
+
+
+def _wheel(reader, delta_y):
+    """One plain wheel notch on the page (negative: towards the end)."""
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    reader.eventFilter(reader._scroll.viewport(), QWheelEvent(
+        QPointF(50, 50), QPointF(50, 50), QPoint(0, 0), QPoint(0, delta_y),
+        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase, False))
+
+
+def _drag(reader, delta_y):
+    """Press, drag by *delta_y* and release on the page."""
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    viewport = reader._scroll.viewport()
+    for kind, y, button in (
+            (QEvent.Type.MouseButtonPress, 200, Qt.MouseButton.LeftButton),
+            (QEvent.Type.MouseMove, 200 + delta_y, Qt.MouseButton.NoButton),
+            (QEvent.Type.MouseButtonRelease, 200 + delta_y,
+             Qt.MouseButton.LeftButton)):
+        reader.eventFilter(viewport, QMouseEvent(
+            kind, QPointF(100, y), QPointF(100, y), button,
+            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+
+
+# Explicit forward actions in continuous: keys and a wheel notch down.
+FORWARD_ACTIONS = ["Key_Down", "Key_PageDown", "Key_Space", "Key_End",
+                   "wheel"]
+
+
+def _forward(reader, action):
+    if action == "wheel":
+        _wheel(reader, -120)
+    else:
+        _key(reader, action)
+
+
+def _end_on_screen(reader):
+    from memanga.gui.pages import reader_layout as rl
+    return rl.strip_read(reader._page_offsets, reader._page_heights,
+                         reader._scroll.verticalScrollBar().value(),
+                         reader._viewport_height())
+
+
+def _no_removal(reader):
+    return reader._pending_removal is None and not reader._removal_queue
+
+
+def _reopen(app_window, manga, how, request):
+    """Leave the reader (Back) or restart the app (close, start again on
+    the same config and state). Returns the window to read in."""
+    if how == "reopen":
+        app_window.show_page("detail", manga=manga)
+        return app_window
+    from memanga.gui.app import MeMangaApp
+    app_window.config.save()
+    app_window.close()
+    window = MeMangaApp()
+
+    def close():
+        window.worker.shutdown()
+        window.close()
+    request.addfinalizer(close)
+    window.show()
+    return window
+
+
+class TestGeometryNeverReads:
+    """Changing how the chapter is shown (layout, window size, zoom) is
+    not reading it: no read mark, no tracker update, no removal."""
+
+    @pytest.mark.parametrize("layout", ["single", "double"])
+    def test_switching_onto_an_unread_tall_last_page_marks_nothing(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch, layout):
+        from memanga.gui.pages import reader_layout as rl
+        app_window.config.set("reader.remove_after_read", True)
+        sizes = STRIP_SIZES[:-1] + [(400, 6000)]
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz(sizes), mode="continuous")
+        asked = _no_tracker_calls(app_window, monkeypatch)
+        state = app_window.app_state
+        bar = reader._scroll.verticalScrollBar()
+        bar.setValue(reader._page_offsets[7] + 100)
+        # The last page fills the window, its end is far below.
+        offsets, heights = reader._page_offsets, reader._page_heights
+        viewport_h = reader._viewport_height()
+        assert rl.dominant_page(offsets, heights, bar.value(),
+                                viewport_h) == 7
+        assert not rl.strip_read(offsets, heights, bar.value(), viewport_h)
+
+        reader._set_view_mode(layout)
+        assert reader._current_view() == reader._views[-1] == (7, 7)
+        assert not state.is_chapter_read(title, "1")
+        assert asked == [] and reader._pending_removal is None
+
+        # Turning forward from the last view is reading it.
+        reader._page_step(+1)
+        assert state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+        assert reader._pending_removal is not None
+        reader._page_step(+1)
+        assert asked == [(title, ["1"])]
+
+    @pytest.mark.parametrize("action", FORWARD_ACTIONS)
+    def test_growing_the_window_at_the_end_marks_nothing(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch, action):
+        from memanga.gui.pages import reader_layout as rl
+        app_window.config.set("reader.remove_after_read", True)
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz(STRIP_SIZES),
+                                    mode="continuous")
+        asked = _no_tracker_calls(app_window, monkeypatch)
+        state = app_window.app_state
+        bar = reader._scroll.verticalScrollBar()
+        last_bottom = reader._page_offsets[-1] + reader._page_heights[-1]
+
+        # The last page's bottom 60 px below the window.
+        bar.setValue(last_bottom - reader._viewport_height() - 60)
+        before = bar.value()
+        assert last_bottom > (before + reader._viewport_height()
+                              + rl.READ_TOLERANCE)
+
+        app_window.resize(app_window.width(), app_window.height() + 300)
+        # Qt clamps the scroll value to the smaller range...
+        qtbot.waitUntil(lambda: bar.value() < before, timeout=5000)
+        _laid_out(qtbot, reader)
+        # ...and the end is on screen now, but nobody scrolled to it.
+        assert last_bottom <= (bar.value() + reader._viewport_height()
+                               + rl.READ_TOLERANCE)
+        assert not state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+        assert reader._pending_anchor is None
+        assert bar.value() == bar.maximum()
+
+        # One explicit forward action with the end on screen finishes it,
+        # although the scroll bar can't move any further; once.
+        _forward(reader, action)
+        assert state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+        assert reader._pending_removal is not None
+        _forward(reader, action)
+        assert asked == [(title, ["1"])]
+
+    def test_zooming_out_at_the_end_marks_nothing_until_forward(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch):
+        app_window.config.set("reader.remove_after_read", True)
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz(STRIP_SIZES),
+                                    mode="continuous")
+        asked = _no_tracker_calls(app_window, monkeypatch)
+        state = app_window.app_state
+        bar = reader._scroll.verticalScrollBar()
+        last_bottom = reader._page_offsets[-1] + reader._page_heights[-1]
+        bar.setValue(last_bottom - reader._viewport_height() - 60)
+        assert not _end_on_screen(reader)
+
+        reader._zoom_out()
+        # The held place could not be reached: the view settled at the
+        # bottom, nothing is left held, and the end is on screen.
+        assert reader._pending_anchor is None
+        assert _end_on_screen(reader)
+        assert not state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+
+        _key(reader, "Key_Down")
+        assert state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+        assert reader._pending_removal is not None
+
+    def test_chapter_that_fits_after_zoom_out_needs_a_forward_action(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch):
+        app_window.config.set("reader.remove_after_read", True)
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz([(400, 300)] * 3),
+                                    mode="continuous", pages=3)
+        asked = _no_tracker_calls(app_window, monkeypatch)
+        state = app_window.app_state
+        bar = reader._scroll.verticalScrollBar()
+        assert bar.maximum() > 0 and not _end_on_screen(reader)
+
+        reader._zoom_out()
+        reader._zoom_out()
+        assert bar.maximum() == 0 and _end_on_screen(reader)
+        assert not state.is_chapter_read(title, "1")
+
+        # Backward actions and a drag past the bottom are not finishing.
+        for name in ("Key_Up", "Key_PageUp", "Key_Home"):
+            _key(reader, name)
+        _wheel(reader, 120)
+        _drag(reader, -150)
+        assert not state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+
+        _key(reader, "Key_Space")
+        assert state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+        assert reader._pending_removal is not None
+
+    def test_forward_key_waits_for_a_pending_restore(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch):
+        app_window.config.set("reader.remove_after_read", True)
+        title = _stage_chapter(app_window, sample_manga,
+                               sized_cbz(STRIP_SIZES), pages=8)
+        state = app_window.app_state
+        state.set_reader_position(
+            title, "1", mode="continuous", page_index=7, page_offset=1.0,
+            page_count=8)
+        asked = _no_tracker_calls(app_window, monkeypatch)
+        # The window is not on screen: the range is not real yet, so the
+        # restore waits.
+        app_window.show_page("reader", manga=sample_manga, chapter="1")
+        reader = app_window._pages["reader"]
+        assert reader._pending_is_restore
+
+        _wheel(reader, -120)  # a forward action that moves nothing
+        assert reader._pending_is_restore
+        assert not state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+
+        # The restore applies once shown; the wheel step made while it was
+        # waiting never counts, also after it has applied.
+        app_window.show()
+        _laid_out(qtbot, reader)
+        qtbot.waitUntil(lambda: reader._pending_anchor is None,
+                        timeout=5000)
+        qapp.processEvents()
+        assert _end_on_screen(reader)
+        assert not state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+        assert state.get_reader_position(title, "1")
+
+        # A fresh forward action finishes it, once.
+        _key(reader, "Key_Down")
+        assert state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+        assert reader._pending_removal is not None
+        artifact = (Path(app_window.config.download_dir) / title
+                    / f"{title} - Chapter 1.cbz")
+        app_window.show_page("detail", manga=sample_manga)
+        assert asked == [(title, ["1"])]
+        assert not artifact.exists()
+
+    def test_relayout_at_the_start_keeps_the_top(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz(STRIP_SIZES),
+                                    mode="continuous")
+        bar = reader._scroll.verticalScrollBar()
+        assert bar.value() == 0
+        reader._zoom_in()
+        assert bar.value() == 0
+        reader._zoom_out()
+        assert bar.value() == 0
+        reader._set_view_mode("single")
+        reader._set_view_mode("continuous")
+        assert reader._scroll.verticalScrollBar().value() == 0
+        assert not app_window.app_state.is_chapter_read(title, "1")
+
+
+class TestReadRule:
+    @pytest.mark.parametrize("layout", ["continuous", "single"])
+    def test_restore_never_marks_read(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch, layout):
+        """A position saved at the end of an unread chapter is shown as
+        saved, and marks nothing; the next forward action does, once.
+        (Supersedes the earlier rule that such a restore is dropped.)"""
+        app_window.config.set("reader.remove_after_read", True)
+        app_window.config.set("gui.reader_view_mode", layout)
+        title = _stage_chapter(app_window, sample_manga,
+                               sized_cbz(STRIP_SIZES), pages=8)
+        state = app_window.app_state
+        state.set_reader_position(
+            title, "1", mode=layout, page_index=7,
+            page_offset=0.9 if layout == "continuous" else None,
+            page_count=8)
+        asked = _no_tracker_calls(app_window, monkeypatch)
+        app_window.show()
+        app_window.show_page("reader", manga=sample_manga, chapter="1")
+        reader = app_window._pages["reader"]
+        _laid_out(qtbot, reader)
+        _settle(qtbot, reader)
+
+        if layout == "continuous":
+            assert reader._pending_anchor is None
+            assert _top_anchor(reader).page == 7
+            assert _end_on_screen(reader)
+        else:
+            assert reader._current_view() == reader._views[-1] == (7, 7)
+        assert not state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+        assert state.get_reader_position(title, "1")["page_index"] == 7
+
+        if layout == "continuous":
+            _key(reader, "Key_End")
+        else:
+            reader._page_step(+1)
+        assert state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+        assert reader._pending_removal is not None
+
+    @pytest.mark.parametrize("how", ["reopen", "restart"])
+    def test_unread_end_keeps_its_place(
+            self, request, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch, how):
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz(STRIP_SIZES),
+                                    mode="continuous")
+        bar = reader._scroll.verticalScrollBar()
+        last_bottom = reader._page_offsets[-1] + reader._page_heights[-1]
+        bar.setValue(last_bottom - reader._viewport_height() - 60)
+        app_window.resize(app_window.width(), app_window.height() + 300)
+        _laid_out(qtbot, reader)
+        assert _end_on_screen(reader)
+        before = _top_anchor(reader)
+
+        window = _reopen(app_window, sample_manga, how, request)
+        state = window.app_state
+        assert not state.is_chapter_read(title, "1")
+        pos = state.get_reader_position(title, "1")
+        assert pos["page_index"] == before.page
+        assert pos["page_offset"] == pytest.approx(before.offset, abs=0.001)
+        assert pos["page_count"] == 8
+
+        asked = _no_tracker_calls(window, monkeypatch)
+        window.show_page("reader", manga=sample_manga, chapter="1")
+        reader = window._pages["reader"]
+        _laid_out(qtbot, reader)
+        assert reader._pending_anchor is None
+        _same_place(reader, before, _top_anchor(reader))
+        assert not state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+
+        _key(reader, "Key_End")
+        assert state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+
+    @pytest.mark.parametrize("how", ["reopen", "restart"])
+    def test_unread_last_view_keeps_its_place(
+            self, request, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch, how):
+        app_window.config.set("reader.remove_after_read", True)
+        sizes = STRIP_SIZES[:-1] + [(400, 6000)]
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz(sizes), mode="continuous")
+        reader._scroll.verticalScrollBar().setValue(
+            reader._page_offsets[7] + 100)
+        reader._set_view_mode("single")
+        assert reader._current_view() == (7, 7)
+
+        window = _reopen(app_window, sample_manga, how, request)
+        state = window.app_state
+        assert not state.is_chapter_read(title, "1")
+        pos = state.get_reader_position(title, "1")
+        assert (pos["mode"], pos["page_index"], pos["page_count"]) == (
+            "single", 7, 8)
+
+        asked = _no_tracker_calls(window, monkeypatch)
+        window.show_page("reader", manga=sample_manga, chapter="1")
+        reader = window._pages["reader"]
+        _laid_out(qtbot, reader)
+        assert reader._view_mode == "single"
+        assert reader._current_view() == reader._views[-1] == (7, 7)
+        assert not state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+        assert state.get_reader_position(title, "1")["page_index"] == 7
+
+        reader._page_step(+1)
+        assert state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+        assert reader._pending_removal is not None
+
+    def test_one_view_paged_chapter_is_read_on_opening(
+            self, app_window, qapp, qtbot, sample_manga, make_cbz,
+            monkeypatch):
+        app_window.config.set("reader.remove_after_read", True)
+        app_window.config.set("gui.reader_view_mode", "single")
+        title = _stage_chapter(app_window, sample_manga, make_cbz, pages=1)
+        asked = _no_tracker_calls(app_window, monkeypatch)
+        app_window.show()
+        app_window.show_page("reader", manga=sample_manga, chapter="1")
+        reader = app_window._pages["reader"]
+        assert app_window.app_state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+        assert reader._pending_removal is not None
+
+    def test_reading_to_the_end_leaves_no_position(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch):
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz(STRIP_SIZES),
+                                    mode="continuous")
+        asked = _no_tracker_calls(app_window, monkeypatch)
+        reader._scroll.verticalScrollBar().setValue(3000)
+        _key(reader, "Key_End")
+        assert app_window.app_state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+        app_window.show_page("detail", manga=sample_manga)
+        assert app_window.app_state.get_reader_position(title, "1") is None
+
+    def test_leaving_from_the_last_view_clears_the_position(
+            self, app_window, qapp, qtbot, sample_manga, make_cbz):
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    make_cbz, mode="double", pages=6)
+        reader._go_to_page(5)
+        assert reader._current_view() == (5, 5)
+        assert app_window.app_state.is_chapter_read(title, "1")
+        app_window.show_page("detail", manga=sample_manga)
+        assert app_window.app_state.get_reader_position(title, "1") is None
+
+    def test_continuous_marks_read_once_at_the_last_page_bottom(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch):
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz(STRIP_SIZES),
+                                    mode="continuous")
+        state = app_window.app_state
+        calls = []
+        real = state.mark_chapter_read
+        monkeypatch.setattr(state, "mark_chapter_read",
+                            lambda *a: (calls.append(a), real(*a))[1])
+        bar = reader._scroll.verticalScrollBar()
+        viewport_h = reader._scroll.viewport().height()
+        last_bottom = reader._page_offsets[-1] + reader._page_heights[-1]
+
+        # The old 0.98 scroll ratio, with the last page still below.
+        bar.setValue(int(bar.maximum() * 0.98))
+        assert last_bottom > bar.value() + viewport_h + 16
+        assert calls == []
+
+        bar.setValue(last_bottom - viewport_h - 17)
+        assert calls == []
+        bar.setValue(last_bottom - viewport_h - 16)
+        assert calls == [(title, "1")]
+        bar.setValue(bar.maximum())
+        bar.setValue(bar.maximum() - 50)
+        bar.setValue(bar.maximum())
+        assert calls == [(title, "1")]
+        assert reader._progress_track.value() == 1000
+
+
+# ── What marks a continuous chapter read: explicit forward input, or the
+# user carrying the view past the furthest point it has reached ──────────
+
+
+def _wheel_scroll(reader, delta_y):
+    """A real wheel notch on the page: it goes through the reader's filter
+    and Qt's wheel handling, and scrolls the view."""
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from PySide6.QtWidgets import QApplication
+    QApplication.sendEvent(reader._scroll.viewport(), QWheelEvent(
+        QPointF(50, 50), QPointF(50, 50), QPoint(0, 0), QPoint(0, delta_y),
+        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase, False))
+
+
+def _drag_path(reader, offsets):
+    """Press on the page, move through *offsets* (px from the press, down
+    is positive), release."""
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    viewport = reader._scroll.viewport()
+
+    def send(kind, y, button):
+        reader.eventFilter(viewport, QMouseEvent(
+            kind, QPointF(100, y), QPointF(100, y), button,
+            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+    bar = reader._scroll.verticalScrollBar()
+    values = []
+    send(QEvent.Type.MouseButtonPress, 300, Qt.MouseButton.LeftButton)
+    for offset in offsets:
+        send(QEvent.Type.MouseMove, 300 + offset, Qt.MouseButton.NoButton)
+        values.append(bar.value())
+    send(QEvent.Type.MouseButtonRelease, 300 + offsets[-1],
+         Qt.MouseButton.LeftButton)
+    return values
+
+
+class TestReadIntent:
+    """The end came on screen by geometry or a restore; only an explicit
+    forward input, or the user moving the view past the furthest point it
+    has been at, finishes the chapter. Checked before and after leaving,
+    when remove-after-read acts."""
+
+    @pytest.fixture
+    def opened(self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+               monkeypatch):
+        app_window.config.set("reader.remove_after_read", True)
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz(STRIP_SIZES),
+                                    mode="continuous")
+        asked = _no_tracker_calls(app_window, monkeypatch)
+        artifact = (Path(app_window.config.download_dir) / title
+                    / f"{title} - Chapter 1.cbz")
+        return reader, title, asked, artifact
+
+    @staticmethod
+    def _grow_to_the_end(app_window, qtbot, reader, short_by=0):
+        """Grow the window so the end of the chapter comes on screen
+        without the user moving the view. With *short_by*, the view stays
+        that many px above the bottom of the range."""
+        bar = reader._scroll.verticalScrollBar()
+        last_bottom = reader._page_offsets[-1] + reader._page_heights[-1]
+        trailing = bar.maximum() + reader._viewport_height() - last_bottom
+        bar.setValue(last_bottom - reader._viewport_height() - 50)
+        assert not _end_on_screen(reader)
+        grow = 300 if not short_by else trailing + 50 - short_by
+        app_window.resize(app_window.width(), app_window.height() + grow)
+        qtbot.waitUntil(lambda: _end_on_screen(reader), timeout=5000)
+        _laid_out(qtbot, reader)
+        assert _end_on_screen(reader)
+        return bar
+
+    @staticmethod
+    def _unread_and_kept(app_window, reader, title, asked, artifact,
+                         manga):
+        state = app_window.app_state
+        assert not state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+        app_window.show_page("detail", manga=manga)
+        assert not state.is_chapter_read(title, "1")
+        assert asked == []
+        assert artifact.exists() and state.is_chapter_downloaded(title, "1")
+        assert state.get_reader_position(title, "1") is not None
+
+    @staticmethod
+    def _read_once(app_window, reader, title, asked, artifact, manga):
+        state = app_window.app_state
+        assert state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+        assert reader._pending_removal is not None
+        app_window.show_page("detail", manga=manga)
+        assert asked == [(title, ["1"])]
+        assert not artifact.exists()
+        assert not state.is_chapter_downloaded(title, "1")
+        assert state.get_reader_position(title, "1") is None
+
+    def test_wiggle_back_to_the_same_value_marks_nothing(
+            self, app_window, qtbot, sample_manga, opened):
+        reader, title, asked, artifact = opened
+        bar = self._grow_to_the_end(app_window, qtbot, reader)
+        start = bar.value()
+        moved = _drag_path(reader, [30, 0])  # up 30 px, then back
+        assert moved == [start - 30, start]
+        assert bar.value() == start
+        self._unread_and_kept(app_window, reader, title, asked, artifact,
+                              sample_manga)
+
+    def test_wheel_up_marks_nothing(self, app_window, qapp, qtbot,
+                                    sample_manga, opened):
+        reader, title, asked, artifact = opened
+        bar = self._grow_to_the_end(app_window, qtbot, reader)
+        start = bar.value()
+        _wheel_scroll(reader, 120)
+        qapp.processEvents()
+        assert bar.value() < start
+        self._unread_and_kept(app_window, reader, title, asked, artifact,
+                              sample_manga)
+
+    def test_short_forward_drag_past_the_furthest_point_reads(
+            self, app_window, qtbot, sample_manga, opened):
+        reader, title, asked, artifact = opened
+        bar = self._grow_to_the_end(app_window, qtbot, reader, short_by=2)
+        remaining = bar.maximum() - bar.value()
+        assert 0 < remaining <= 8
+        assert not app_window.app_state.is_chapter_read(title, "1")
+        _drag_path(reader, [-remaining])  # carries the view forward
+        assert bar.value() == bar.maximum()
+        self._read_once(app_window, reader, title, asked, artifact,
+                        sample_manga)
+
+    def test_drag_at_the_bound_marks_nothing_down_key_does(
+            self, app_window, qtbot, sample_manga, opened):
+        reader, title, asked, artifact = opened
+        bar = self._grow_to_the_end(app_window, qtbot, reader)
+        assert bar.value() == bar.maximum()
+        _drag_path(reader, [-150])  # past the bottom: nothing moves
+        assert not app_window.app_state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+        _key(reader, "Key_Down")
+        self._read_once(app_window, reader, title, asked, artifact,
+                        sample_manga)
+
+    def test_restored_end_wheel_up_and_back_then_wheel_down(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch):
+        app_window.config.set("reader.remove_after_read", True)
+        title = _stage_chapter(app_window, sample_manga,
+                               sized_cbz(STRIP_SIZES), pages=8)
+        state = app_window.app_state
+        state.set_reader_position(title, "1", mode="continuous",
+                                  page_index=7, page_offset=0.9,
+                                  page_count=8)
+        asked = _no_tracker_calls(app_window, monkeypatch)
+        artifact = (Path(app_window.config.download_dir) / title
+                    / f"{title} - Chapter 1.cbz")
+        app_window.show()
+        app_window.show_page("reader", manga=sample_manga, chapter="1")
+        reader = app_window._pages["reader"]
+        _laid_out(qtbot, reader)
+        bar = reader._scroll.verticalScrollBar()
+        assert reader._pending_anchor is None and _end_on_screen(reader)
+        restored = bar.value()
+
+        _wheel_scroll(reader, 120)
+        qapp.processEvents()
+        backed = bar.value()
+        assert backed < restored
+        _drag_path(reader, [-20])  # forward, still short of the restore
+        assert backed < bar.value() < restored
+        assert not state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+
+        _wheel_scroll(reader, -120)
+        qtbot.waitUntil(lambda: state.is_chapter_read(title, "1"),
+                        timeout=5000)
+        self._read_once(app_window, reader, title, asked, artifact,
+                        sample_manga)
+
+    @pytest.mark.parametrize("device", ["wheel", "key", "drag"])
+    def test_reading_forward_reads_once(
+            self, app_window, qapp, qtbot, sample_manga, opened, device):
+        reader, title, asked, artifact = opened
+        state = app_window.app_state
+        bar = reader._scroll.verticalScrollBar()
+        last_bottom = reader._page_offsets[-1] + reader._page_heights[-1]
+        bar.setValue(last_bottom - reader._viewport_height() - 200)
+        for _step in range(40):
+            if state.is_chapter_read(title, "1"):
+                break
+            if device == "wheel":
+                _wheel_scroll(reader, -120)
+                qapp.processEvents()
+            elif device == "key":
+                _key(reader, "Key_Down")
+            else:
+                _drag_path(reader, [-40])
+        self._read_once(app_window, reader, title, asked, artifact,
+                        sample_manga)
+
+    def test_relayout_restarts_the_furthest_point(
+            self, app_window, qapp, qtbot, sample_manga, opened):
+        reader, title, asked, artifact = opened
+        bar = reader._scroll.verticalScrollBar()
+        last_bottom = reader._page_offsets[-1] + reader._page_heights[-1]
+        bar.setValue(last_bottom - reader._viewport_height() - 60)
+        # Zooming in moves every value up: the furthest point restarts at
+        # the new place instead of staying at the old, lower number.
+        reader._zoom_in()
+        assert bar.value() > last_bottom - reader._viewport_height() - 60
+        assert reader._furthest == bar.value()
+        reader._zoom_out()  # back to 100 %
+        assert reader._furthest == bar.value()
+        reader._zoom_out()  # 75 %: the end comes on screen
+        assert reader._furthest == bar.value()
+        assert _end_on_screen(reader)
+        after_zoom = bar.value()
+        _wheel_scroll(reader, 120)  # back
+        qapp.processEvents()
+        assert bar.value() < after_zoom
+        _drag_path(reader, [bar.value() - after_zoom])  # forward, same spot
+        assert bar.value() == after_zoom
+        self._unread_and_kept(app_window, reader, title, asked, artifact,
+                              sample_manga)

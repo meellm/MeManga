@@ -703,17 +703,19 @@ def test_issue_32_double_mode_steps_by_spread(app_window, qapp,
     reader = _open_reader(app_window, qapp, sample_manga, make_cbz, pages=5)
     reader._set_view_mode("double")
     qapp.processEvents()
+    # The first page (the cover) is shown alone, then spreads.
     assert reader._current_page == 0
-    assert len(reader._page_labels) == 2  # one spread = two pages
+    assert len(reader._page_labels) == 1
 
     _press(reader, Qt.Key.Key_Right)
-    assert reader._current_page == 2
+    assert reader._current_page == 1
+    assert len(reader._page_labels) == 2  # one spread = two pages
     _press(reader, Qt.Key.Key_End)
-    # Last spread of a 5-page chapter holds only the odd final page.
-    assert reader._current_page == 4
-    assert len(reader._page_labels) == 1
+    # Views of a 5-page chapter: (0), (1, 2), (3, 4).
+    assert reader._current_page == 3
+    assert len(reader._page_labels) == 2
     _press(reader, Qt.Key.Key_Left)
-    assert reader._current_page == 2
+    assert reader._current_page == 1
 
 
 def test_issue_32_right_at_last_page_stays_in_chapter(app_window, qapp,

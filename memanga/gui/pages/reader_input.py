@@ -3,8 +3,17 @@ Reader input: keyboard shortcuts, zoom, click-and-drag pan and touchpad
 pinch for ReaderPage.
 """
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QKeyEvent
+
+# Paged fit keys: B "best" fits the whole page, W the width, H the
+# height, O shows the original size.
+FIT_KEYS = {
+    Qt.Key.Key_B: "page",
+    Qt.Key.Key_W: "width",
+    Qt.Key.Key_H: "height",
+    Qt.Key.Key_O: "original",
+}
 
 
 class ReaderInputMixin:
@@ -31,6 +40,10 @@ class ReaderInputMixin:
             self._zoom_out()
         elif key == Qt.Key.Key_F:
             self._toggle_fit_width()
+        elif key in FIT_KEYS:
+            # Fit applies to the paged layouts only; ignored elsewhere.
+            if self._view_mode in self.PAGED_MODES:
+                self._set_fit(FIT_KEYS[key])
         elif key == Qt.Key.Key_N:
             self._go_next_chapter()
         elif key == Qt.Key.Key_P:
@@ -76,6 +89,8 @@ class ReaderInputMixin:
             return
         bar = self._scroll.verticalScrollBar()
         bar.setValue(bar.value() + direction * max(40, bar.pageStep() // 2))
+        if direction > 0:
+            self._forward_at_end()
 
     def _scroll_screen(self, direction: int):
         """Page Up/Down and Space in continuous mode: one viewport."""
@@ -83,6 +98,8 @@ class ReaderInputMixin:
             return
         bar = self._scroll.verticalScrollBar()
         bar.setValue(bar.value() + direction * bar.pageStep())
+        if direction > 0:
+            self._forward_at_end()
 
     def _scroll_to_edge(self, end: bool):
         """Home/End in continuous mode: top or bottom of the chapter."""
@@ -90,6 +107,8 @@ class ReaderInputMixin:
             return
         bar = self._scroll.verticalScrollBar()
         bar.setValue(bar.maximum() if end else bar.minimum())
+        if end:
+            self._forward_at_end()
 
     def _arrow_horizontal(self, direction: int):
         """Left/Right in continuous mode: pan when zoomed content
@@ -130,6 +149,13 @@ class ReaderInputMixin:
 
     def eventFilter(self, obj, event):
         et = event.type()
+        if obj is not None and obj is self._scroll:
+            # The scroll area itself: only its size matters here.
+            # Mouse events it gets are ones its viewport passed up, and
+            # were already seen on the viewport.
+            if et == QEvent.Type.Resize:
+                self._schedule_relayout()
+            return super().eventFilter(obj, event)
         if et == QEvent.Type.Wheel:
             mods = event.modifiers()
             is_ctrl = bool(mods & Qt.KeyboardModifier.ControlModifier)
@@ -150,6 +176,28 @@ class ReaderInputMixin:
                     self._zoom_out()
                 event.accept()
                 return True  # consumed — don't let viewport scroll too
+            # A plain wheel step towards the end is a forward action: with
+            # the end of the chapter on screen it finishes the chapter
+            # (continuous). The event is not consumed. Checked now, for a
+            # wheel at the end that moves nothing (scrolling down can't
+            # take the end off screen), and once more after the viewport
+            # has scrolled, for a step that brings the end into view.
+            # A step that can't count now (a resume position still
+            # waiting, chapter already read) never counts later; and the
+            # second check is void if the reader moved the view itself in
+            # between (restore applied, relayout, clamp) or the chapter
+            # changed.
+            delta = event.angleDelta().y()
+            if delta == 0:
+                delta = event.pixelDelta().y()
+            if delta < 0 and not self._forward_blocked():
+                self._forward_at_end()
+                token = self._page_loader.token
+                moves = self._view_moves
+                QTimer.singleShot(
+                    0, lambda: (token == self._page_loader.token
+                                and moves == self._view_moves
+                                and self._forward_at_end()))
 
         # ── Click-and-drag pan (issue #21) ──────────────────────────────
         # When zoomed in, let users drag the page around to navigate
@@ -263,5 +311,11 @@ class ReaderInputMixin:
             self._pinch_accum += self.ZOOM_STEP / 4
 
     def _toggle_fit_width(self):
+        """F: in the paged layouts, fit page <-> fit width; in
+        continuous, the column follows the window or keeps the default
+        width."""
+        if self._view_mode in self.PAGED_MODES:
+            self._set_fit("page" if self._fit == "width" else "width")
+            return
         self._fit_width = not self._fit_width
         self._rebuild_images()

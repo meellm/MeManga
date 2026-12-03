@@ -3263,17 +3263,20 @@ class TestReaderPage:
         app_window.show_page("reader", manga=sample_manga, chapter="1")
         qapp.processEvents()
         reader = app_window._pages["reader"]
-        reader._go_to_page(3)  # double aligns spreads to even indices
-        assert reader._current_page == 2
+        # Cover alone, then spreads (1, 2), (3, 4), (5, 6), (7): page 4
+        # is shown in the spread that starts at page 3.
+        reader._go_to_page(4)
+        assert reader._current_page == 3
 
         app_window.show_page("detail", manga=sample_manga)
         qapp.processEvents()
         pos = app_window.app_state.get_reader_position(title, "1")
-        assert pos["page_index"] == 2
+        assert pos["page_index"] == 3
+        assert pos["page_count"] == 8
 
         app_window.show_page("reader", manga=sample_manga, chapter="1")
         qapp.processEvents()
-        assert reader._current_page == 2
+        assert reader._current_page == 3
 
     def test_finished_chapter_clears_position_and_reopens_at_start(
             self, app_window, qapp, sample_manga, make_cbz):

@@ -4,7 +4,6 @@ Three layouts: continuous vertical scroll, single page, two-up spreads.
 """
 
 import time
-from bisect import bisect_left, bisect_right
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -13,7 +12,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QWidget,
 )
 from PySide6.QtGui import QPixmap, QShortcut
-from PySide6.QtCore import (Qt, QByteArray, QBuffer, QObject, QRect, QSize,
+from PySide6.QtCore import (Qt, QByteArray, QBuffer, QObject, QRect,
                             QTimer)
 
 from ...image_limits import exceeds_pixel_limit
@@ -21,8 +20,9 @@ from .base import BasePage
 from .reader_input import ReaderInputMixin
 from .reader_navigation import ReaderNavigationMixin
 from .reader_view_modes import ReaderViewModeMixin
-from .reader_pages import (PageLoader, PageRef, PixmapCache, display_size,
+from .reader_pages import (PageLoader, PageRef, PixmapCache,
                            index_chapter_file, index_chapter_folder)
+from . import reader_layout as rl
 from .. import theme as T
 from .. import trash
 
@@ -54,12 +54,10 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
     ZOOM_MIN = 0.5
     ZOOM_MAX = 2.5
     ZOOM_STEP = 0.25
-    DEFAULT_MAX_WIDTH = 800
-    # Issue #45: scroll ratio at which a chapter counts as read. The
-    # slack below 1.0 covers the spacing + "Next chapter" button row
-    # appended after the last page, so finishing the final page is
-    # enough without having to pixel-perfectly hit the bottom.
-    READ_THRESHOLD = 0.98
+    # Page geometry (fit, spreads, strip, position anchor, read rule)
+    # comes from reader_layout. A viewport size change re-fits the pages
+    # once it has stopped changing for this long.
+    RESIZE_DEBOUNCE_MS = 120
     # Issue #389: pages (or spreads, in two-up) decoded ahead of and
     # behind the visible ones, and the memory budget for scaled pages
     # kept around for quick revisits. Everything else stays undecoded.
@@ -93,9 +91,48 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             self._on_page_ready, Qt.ConnectionType.QueuedConnection)
         self._page_cache = PixmapCache(self.PAGE_CACHE_BYTES)
         self._page_slots: Dict[int, QLabel] = {}
-        self._page_target_w = self.DEFAULT_MAX_WIDTH
+        # Display size each laid-out page widget was built for; a decoded
+        # page is shown only in a slot of exactly its size.
+        self._page_targets: Dict[int, Tuple[int, int]] = {}
+        # Widest a page or spread may be (failure messages wrap to it).
+        self._page_target_w = rl.STRIP_DEFAULT_WIDTH
         self._page_offsets: List[int] = []
+        self._page_heights: List[int] = []
         self._page_keep: Tuple[int, int] = (0, -1)
+        self._strip_margins = None
+        # The layout model's inputs: each page's natural size (None when
+        # unknown or over the pixel limit, until a decode says otherwise),
+        # the views (one page, or a spread in two-up) and the viewport
+        # size the current layout was computed for.
+        self._page_sizes: List[Optional[Tuple[int, int]]] = []
+        self._views: List[Tuple[int, int]] = []
+        self._layout_viewport: Tuple[int, int] = (0, 0)
+        # Reading position held across a relayout (continuous), applied
+        # once the scroll range can hold it; a user scroll drops it.
+        self._pending_anchor: Optional[rl.Anchor] = None
+        self._pending_is_restore = False
+        self._applying_anchor = False
+        # Last continuous scroll value seen, and whether the latest range
+        # change made Qt clamp it (geometry, not a user scroll).
+        self._last_scroll_value = 0
+        self._range_clamped = False
+        # Furthest scroll value the view has reached in the current
+        # continuous layout. Only a user change that passes it can mark
+        # the chapter read (besides an explicit forward input). Every
+        # movement the reader makes itself, and Qt's clamp, reset it to
+        # the current value. _view_moves counts those resets, so a check
+        # queued before one can tell that the view was moved under it.
+        self._furthest = 0
+        self._view_moves = 0
+        # A resume position saved as a scroll ratio by older versions,
+        # converted once the continuous layout is built.
+        self._restore_anchor: Optional[rl.Anchor] = None
+        self._restore_ratio: Optional[float] = None
+        self._size_fix_token: Optional[int] = None
+        self._relayout_timer = QTimer(self)
+        self._relayout_timer.setSingleShot(True)
+        self._relayout_timer.setInterval(self.RESIZE_DEBOUNCE_MS)
+        self._relayout_timer.timeout.connect(self._on_viewport_resized)
         self._shown_pages: Set[int] = set()
         self._failed_pages: Set[int] = set()
         # Issue #389: remove-after-read for a finished chapter, deferred
@@ -108,14 +145,17 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._removal_timer.setInterval(self.REMOVAL_RETRY_MS)
         self._removal_timer.timeout.connect(self._retry_pending_removals)
         self._zoom_level = 1.0
+        # Continuous: the column follows the window (True) or stays at
+        # the default width. Paged layouts use the fit mode instead,
+        # resolved per manga from its ``reader_fit``.
         self._fit_width = True
+        self._fit = rl.DEFAULT_FIT
         # Issue #32: reader layout — "continuous" (vertical scroll, all
         # pages stacked), "single" (one page at a time) or "double"
         # (two-up spreads, one spread at a time). Resolved per manga in
         # _load_chapter; this is just the cold default.
         self._view_mode = "continuous"
-        # First visible page index in the paged modes (always even in
-        # "double" so spreads stay aligned to the same page pairs).
+        # First page of the view on screen in the paged modes.
         self._current_page = 0
         self._content: Optional[QWidget] = None
         self._scroll = None
@@ -192,22 +232,298 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._images.clear()
         self._page_labels.clear()
 
-    def _rebuild_images(self):
+    def _rebuild_images(self, to_page_start: bool = False):
+        """Lay the open chapter out again for the current viewport, fit
+        and zoom, keeping the reading position: continuous holds the page
+        and offset at the top of the viewport, the paged layouts keep the
+        view and its centre (zoom, resize). With *to_page_start* (a fit
+        change) a paged view starts again at its top-left corner, so the
+        reader never lands in the middle of the page. Never marks the
+        chapter read by itself."""
         if not self._scroll or not self._images:
             return
 
-        # Issue #389: zoom / fit-width in continuous mode only changes
-        # page sizes, so the placeholders are resized in place. Recreating
-        # every page widget of a long chapter stalled the UI.
-        if not (self._view_mode == "continuous"
-                and self._resize_continuous_pages()):
+        if self._view_mode == "continuous":
+            anchor = self._capture_anchor()
+            # Issue #389: zoom / fit-width only changes page sizes, so
+            # the placeholders are resized in place. Recreating every
+            # page widget of a long chapter stalled the UI.
+            if not self._resize_continuous_pages():
+                self._rebuild_page_widgets()
+            self._hold_anchor(anchor)
+            # Request pages for where the position now is.
+            self._update_page_window()
+        else:
+            centre = (None, None) if to_page_start else self._capture_centre()
             self._rebuild_page_widgets()
+            self._settle_scroll()
+            if to_page_start:
+                self._scroll.verticalScrollBar().setValue(0)
+                self._scroll.horizontalScrollBar().setValue(0)
+            else:
+                self._restore_centre(centre)
 
         if hasattr(self, "_zoom_label") and self._zoom_label:
             self._zoom_label.setText(f"{int(self._zoom_level * 100)}%")
-        self._update_progress_display()
+        self._update_progress_display(mark=False)
 
-    def _rebuild_page_widgets(self):
+    # ── Layout model inputs and the held reading position ─────────────
+
+    def _layout_viewport_size(self) -> Tuple[int, int]:
+        """Viewport size the pages are laid out for: the scroll area's
+        viewport as if no scroll bar were shown, so a bar appearing
+        after a zoom never feeds back into the layout."""
+        if self._scroll is None:
+            return (0, 0)
+        try:
+            size = self._scroll.maximumViewportSize()
+        except RuntimeError:
+            return (0, 0)
+        return (size.width(), size.height())
+
+    def _viewport_height(self) -> int:
+        """Height of the viewport as the scroll range sees it. Qt sets the
+        vertical range and page step together from one viewport size, so
+        ``maximum + pageStep`` is always the content's height; the
+        viewport widget itself can be resized later (a scroll bar shown or
+        hidden) before the range follows. Read rule, visible pages and
+        the restore check use this one value, so they agree with what the
+        scroll bar can reach."""
+        try:
+            bar = self._scroll.verticalScrollBar()
+            step = bar.pageStep()
+            return step if step > 0 else self._scroll.viewport().height()
+        except (AttributeError, RuntimeError):
+            return 0
+
+    def _anchor_y(self, anchor: rl.Anchor) -> int:
+        """Scroll position for *anchor*. The top of the first page is the
+        top of the chapter: scroll position 0, margin included, so a
+        relayout at the start never moves the view down by the margin."""
+        if anchor.page <= 0 and anchor.offset <= 0.0:
+            return 0
+        return rl.resolve_anchor(self._page_offsets, self._page_heights,
+                                 anchor)
+
+    def _scrollbar_extents(self) -> Tuple[int, int]:
+        """(vertical bar width, horizontal bar height)."""
+        try:
+            return (self._scroll.verticalScrollBar().sizeHint().width(),
+                    self._scroll.horizontalScrollBar().sizeHint().height())
+        except (AttributeError, RuntimeError):
+            return (0, 0)
+
+    def _page_shape_sizes(self) -> List[Optional[Tuple[int, int]]]:
+        """Natural size of each page as far as the layout may use it:
+        None when the header gave none or declares more than the pixel
+        limit (such a page is never shown, so its size mustn't stretch
+        the layout either)."""
+        sizes = []
+        for ref in self._images:
+            usable = (ref.width > 0 and ref.height > 0
+                      and not exceeds_pixel_limit(ref.width, ref.height))
+            sizes.append((ref.width, ref.height) if usable else None)
+        return sizes
+
+    def _build_views(self, keep_start: Optional[int] = None):
+        return rl.build_views(self._page_sizes, self._view_mode,
+                              cover_alone=True, keep_start=keep_start)
+
+    def _current_view(self) -> Tuple[int, int]:
+        if not self._views:
+            return (self._current_page, self._current_page)
+        return self._views[rl.view_index(self._views, self._current_page)]
+
+    def _view_sizes(self, view: Tuple[int, int]) -> Dict[int, Tuple[int, int]]:
+        """Display size of each page of a paged view, for the viewport
+        the current layout was computed for."""
+        inner, _pad = rl.paged_viewport(self._layout_viewport)
+        first, last = view
+        sizes = rl.view_sizes(
+            [self._page_sizes[i] for i in range(first, last + 1)],
+            inner, self._fit, self._zoom_level, self._scrollbar_extents())
+        return dict(zip(range(first, last + 1), sizes))
+
+    def _strip_column(self) -> int:
+        return rl.strip_column_width(self._layout_viewport[0],
+                                     self._fit_width)
+
+    def _strip_page_sizes(self) -> List[Tuple[int, int]]:
+        column = self._strip_column()
+        return [rl.strip_page_size(size, column, self._zoom_level)
+                for size in self._page_sizes]
+
+    def _settle_scroll(self):
+        """Bring the scroll ranges up to date with the page widgets now.
+        QScrollArea.setWidgetResizable recomputes the content size and
+        both ranges synchronously; without it the ranges follow only
+        when a posted layout request is processed."""
+        if self._scroll is None:
+            return
+        try:
+            self._scroll.setWidgetResizable(True)
+        except RuntimeError:
+            pass
+
+    def _capture_anchor(self) -> Optional[rl.Anchor]:
+        """The continuous reading position: a position still waiting to
+        be applied wins over the scroll bar, which may be mid-relayout."""
+        if self._pending_anchor is not None:
+            return self._pending_anchor
+        if self._scroll is None or not self._page_offsets:
+            return None
+        try:
+            y = self._scroll.verticalScrollBar().value()
+        except RuntimeError:
+            return None
+        return rl.capture_anchor(self._page_offsets, self._page_heights, y)
+
+    def _hold_anchor(self, anchor: Optional[rl.Anchor],
+                     restore: bool = False):
+        """Put *anchor* back at the top of the viewport after a relayout,
+        now if the scroll range already holds it, else as soon as it
+        does (scroll bar rangeChanged). *restore* marks a resume
+        position: it is dropped instead if it would show the end of the
+        chapter, and it never scrolls part way."""
+        self._pending_anchor = anchor
+        self._pending_is_restore = restore and anchor is not None
+        self._settle_scroll()
+        self._apply_pending_anchor()
+        # A relayout is the reader's own movement: the furthest mark
+        # starts again from wherever the view now is.
+        self._reset_furthest()
+
+    def _reset_furthest(self):
+        self._view_moves += 1
+        try:
+            self._furthest = self._scroll.verticalScrollBar().value()
+        except (AttributeError, RuntimeError):
+            self._furthest = 0
+
+    def _clear_pending_anchor(self):
+        self._pending_anchor = None
+        self._pending_is_restore = False
+
+    def _apply_pending_anchor(self, *_args):
+        anchor = self._pending_anchor
+        if anchor is None or self._scroll is None or not self._page_offsets:
+            return
+        if self._view_mode != "continuous":
+            self._clear_pending_anchor()
+            return
+        try:
+            bar = self._scroll.verticalScrollBar()
+            viewport_h = self._viewport_height()
+            maximum = bar.maximum()
+        except RuntimeError:
+            self._clear_pending_anchor()
+            return
+        y = self._anchor_y(anchor)
+        if (self._pending_is_restore
+                and not self._range_is_real(maximum, viewport_h)):
+            # A restore waits while the range is still provisional; it
+            # never marks the chapter read (issue #45/#106), even when it
+            # shows the end: applying runs with _applying_anchor set.
+            return
+        # The range is real: the anchor, or the closest bound when the
+        # range cannot hold it (zoomed out near the end, a taller window),
+        # becomes the position, and nothing stays held.
+        self._applying_anchor = True
+        try:
+            bar.setValue(min(y, maximum))
+        except RuntimeError:
+            pass
+        finally:
+            self._applying_anchor = False
+        self._clear_pending_anchor()
+        self._reset_furthest()
+
+    def _range_is_real(self, maximum: int, viewport_h: int) -> bool:
+        """Whether the scroll range describes the laid-out strip: the
+        reader is on screen, and a strip taller than the viewport has a
+        range to scroll."""
+        if not self.isVisible() or not self._page_offsets:
+            return False
+        strip_bottom = self._page_offsets[-1] + self._page_heights[-1]
+        return not (maximum <= 0 and strip_bottom > viewport_h)
+
+    def _forward_at_end(self):
+        """An explicit forward action in continuous (Down, Page Down,
+        Space, End, wheel down) after it has done its scrolling: with the
+        end of the last page on screen, the reader is done with the
+        chapter. This is how a chapter whose end came into view by a
+        layout change alone (a taller window, zooming out) is finished;
+        that change itself never marks it. A drag never counts, and
+        neither does anything while a resume position is still waiting
+        to be applied."""
+        if self._forward_blocked():
+            return
+        # A held relayout position gives way to the user's input.
+        self._clear_pending_anchor()
+        try:
+            top = self._scroll.verticalScrollBar().value()
+        except RuntimeError:
+            return
+        if rl.strip_read(self._page_offsets, self._page_heights, top,
+                         self._viewport_height()):
+            self._mark_current_read()
+
+    def _forward_blocked(self) -> bool:
+        """A forward action can't finish the chapter now: not continuous,
+        already read, nothing laid out, or a resume position still
+        waiting to be applied."""
+        return (self._view_mode != "continuous" or self._read_marked
+                or not self._images or not self._page_offsets
+                or self._scroll is None or self._pending_is_restore)
+
+    def _capture_centre(self) -> Tuple[Optional[float], Optional[float]]:
+        """Point at the viewport centre, as fractions of the content, per
+        axis. An axis at its start (value 0: the top or left edge) is
+        None and stays at the start after the relayout, so a page that
+        was read from its top is not moved off it."""
+        def fraction(bar):
+            if bar.value() <= 0:
+                return None
+            span = bar.maximum() + bar.pageStep()
+            if span <= 0:
+                return None
+            return (bar.value() + bar.pageStep() / 2) / span
+        try:
+            return (fraction(self._scroll.horizontalScrollBar()),
+                    fraction(self._scroll.verticalScrollBar()))
+        except (AttributeError, RuntimeError):
+            return (None, None)
+
+    def _restore_centre(self, centre: Tuple[Optional[float],
+                                            Optional[float]]):
+        def place(bar, frac):
+            if frac is None:
+                bar.setValue(0)
+                return
+            span = bar.maximum() + bar.pageStep()
+            bar.setValue(int(round(frac * span - bar.pageStep() / 2)))
+        try:
+            place(self._scroll.horizontalScrollBar(), centre[0])
+            place(self._scroll.verticalScrollBar(), centre[1])
+        except (AttributeError, RuntimeError):
+            pass
+
+    def _schedule_relayout(self):
+        """A viewport size change: re-fit once it settles."""
+        if self._scroll is not None and self._images:
+            self._relayout_timer.start()
+
+    def _on_viewport_resized(self):
+        if self._scroll is None or not self._images:
+            return
+        if self._layout_viewport_size() == self._layout_viewport:
+            # Same size as the current layout: nothing to lay out, but a
+            # resume position waiting for a real range may apply now.
+            self._apply_pending_anchor()
+            return
+        self._rebuild_images()
+
+    def _rebuild_page_widgets(self, measure: bool = True):
         # Drain the layout completely — labels AND the dual-page HBox
         # spread layouts. Previously we only deleted labels, which left
         # orphaned QHBoxLayout items behind on every dual<->single flip.
@@ -232,7 +548,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                     self._image_layout.removeItem(item)
                 i -= 1
 
-        self._render_images()
+        self._render_images(measure)
 
     def _clear_sub_layout(self, layout):
         """Recursively drain a layout's children + delete widgets."""
@@ -245,54 +561,90 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                 self._clear_sub_layout(it.layout())
 
     def _on_scroll(self, _value):
-        """Update the sticky bottom progress bar from scroll position."""
+        """Continuous scroll: refresh the page window and the progress,
+        and mark the chapter read when the user reaches its end."""
+        # A value Qt clamped because the range shrank (the window grew,
+        # pages got smaller) is geometry, not the user scrolling.
+        clamped, self._range_clamped = self._range_clamped, False
+        self._last_scroll_value = _value
         # Issue #32: in the paged layouts scrolling only moves within
-        # the current page — progress is tracked per page in
+        # the current page — progress is tracked per view in
         # _update_progress_display instead.
         if self._view_mode in self.PAGED_MODES:
             return
+        by_user = not self._applying_anchor and not clamped
+        if self._pending_anchor is not None and by_user:
+            # The user scrolled before a held position could be applied:
+            # their position wins.
+            self._clear_pending_anchor()
         self._update_page_window()
-        try:
-            sb = self._scroll.verticalScrollBar()
-            mx = max(1, sb.maximum())
-            ratio = sb.value() / mx
-            page_n = max(1, min(len(self._images), int(ratio * len(self._images)) + 1))
-            self._progress_left.setText(f"Page {page_n} of {len(self._images)}")
-            self._progress_track.setValue(int(ratio * 1000))
-            self._progress_pct.setText(f"{int(ratio * 100)}%")
-            if self._page_indicator:
-                self._page_indicator.setText(f"{page_n} / {len(self._images)}")
-            # Issue #45: only flip the chapter to read once the user has
-            # actually scrolled (or jumped) to the end of it.
-            if sb.maximum() > 0 and ratio >= self.READ_THRESHOLD:
-                self._mark_current_read()
-        except Exception:
-            pass
+        # Issue #45: a scroll marks the chapter read only when it carries
+        # the view further forward than it has been in this layout. A
+        # relayout, restore or clamp moves it as the reader's own doing
+        # and restarts the furthest mark; moving back, or forward again
+        # without passing the mark (a wiggle, a drag back to the end the
+        # window had already shown), marks nothing. Explicit forward
+        # inputs mark through _forward_at_end.
+        advanced = by_user and _value > self._furthest
+        if not by_user:
+            self._view_moves += 1
+        if not by_user or advanced:
+            self._furthest = _value
+        self._update_progress_display(
+            mark=advanced and self._pending_anchor is None)
 
-    def _update_progress_display(self):
+    def _on_vertical_range(self, _minimum: int, maximum: int):
+        """Before Qt re-bounds the scroll value to a new range: note
+        whether that will clamp it, so _on_scroll can tell the clamp
+        from a scroll the user made."""
+        self._range_clamped = self._last_scroll_value > maximum
+
+    def _update_progress_display(self, mark: bool = True):
         """Sync the page indicator + bottom progress bar to the reading
-        position. Continuous mode derives it from the scroll offset; the
-        paged modes (issue #32) from the visible page index — which also
-        marks the chapter read once the final page is on screen."""
-        if self._view_mode not in self.PAGED_MODES:
-            self._on_scroll(0)  # ratio is re-read from the scrollbar
-            return
+        position: the dominant page in continuous, the view in the paged
+        modes (issue #32). With *mark*, reaching the end marks the
+        chapter read: the view holding the last page (paged), or the last
+        page's bottom edge inside the viewport (continuous)."""
         total = len(self._images)
         if not total:
             return
-        first = self._current_page
-        last = min(total - 1, first + 1) if self._view_mode == "double" else first
+        if self._view_mode in self.PAGED_MODES:
+            first, last = self._current_view()
+            pages = (f"{first + 1}" if first == last
+                     else f"{first + 1}–{last + 1}")
+            label = (f"Page {pages} of {total}" if first == last
+                     else f"Pages {pages} of {total}")
+            self._show_progress(f"{pages} / {total}", label,
+                                (last + 1) / total)
+            if mark and last >= total - 1:
+                self._mark_current_read()
+            return
+        if self._scroll is None or not self._page_offsets:
+            return
+        try:
+            top = self._scroll.verticalScrollBar().value()
+            viewport_h = self._viewport_height()
+        except RuntimeError:
+            return  # scroll area torn down
+        dominant = rl.dominant_page(self._page_offsets, self._page_heights,
+                                    top, viewport_h)
+        read = rl.strip_read(self._page_offsets, self._page_heights, top,
+                             viewport_h)
+        ratio = 1.0 if read else (dominant + 1) / total
+        self._show_progress(f"{dominant + 1} / {total}",
+                            f"Page {dominant + 1} of {total}", ratio)
+        if mark and read:
+            self._mark_current_read()
+
+    def _show_progress(self, indicator: str, label: str, ratio: float):
         try:
             if self._page_indicator:
-                self._page_indicator.setText(f"{first + 1} / {total}")
-            ratio = (last + 1) / total
-            self._progress_left.setText(f"Page {first + 1} of {total}")
+                self._page_indicator.setText(indicator)
+            self._progress_left.setText(label)
             self._progress_track.setValue(int(ratio * 1000))
             self._progress_pct.setText(f"{int(ratio * 100)}%")
         except (AttributeError, RuntimeError):
             pass
-        if last >= total - 1:
-            self._mark_current_read()
 
     def _mark_current_read(self):
         """Mark the current chapter read (issue #45: only called when the
@@ -387,13 +739,18 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # means the user is on ONE page, not done with the chapter.
         if self._view_mode in self.PAGED_MODES:
             return
-        if self._read_marked or self._scroll is None or not self._images:
+        if (self._read_marked or self._scroll is None or not self._images
+                or not self._page_offsets
+                or self._pending_anchor is not None):
             return
-        viewport_h = self._scroll.viewport().height()
-        content = self._scroll.widget()
-        if viewport_h <= 0 or content is None:
+        try:
+            top = self._scroll.verticalScrollBar().value()
+            viewport_h = self._viewport_height()
+        except RuntimeError:
             return
-        if content.sizeHint().height() <= viewport_h:
+        if (top == 0 and viewport_h > 0
+                and rl.strip_read(self._page_offsets, self._page_heights,
+                                  0, viewport_h)):
             self._mark_current_read()
 
     # ── In-chapter resume position (issue #106) ───────────────────────
@@ -406,122 +763,143 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
     # reopen from the start instead of forever near the end.
 
     def save_reading_position(self):
-        """Persist (or clear) the resume position for the open chapter.
-        Positions at the very start or at/over the completion threshold
-        aren't worth resuming — the start is the default and the end
-        means the chapter was finished — so those clear instead."""
+        """Persist (or clear) the resume position for the open chapter
+        as a page anchor: the view's first page in the paged modes;
+        the page at the top of the viewport and the fraction of it
+        scrolled past in continuous, plus the scroll ratio older versions
+        read. The start is the default, so a position there clears. An
+        unread chapter keeps its place even at its end (the end of a tall
+        last page shown by a taller window, the last view reached by a
+        layout switch); a chapter read in this visit was cleared when it
+        was marked and is not saved again."""
         if not self._manga or not self._chapter or not self._images:
             return
         title = self._manga.get("title", "")
         if not title:
             return
+        if self._read_marked:
+            return
         state = self.app.app_state
         chapter = str(self._chapter)
+        total = len(self._images)
 
         if self._view_mode in self.PAGED_MODES:
-            last = self._current_page + (1 if self._view_mode == "double"
-                                         else 0)
-            if self._current_page <= 0 or last >= len(self._images) - 1:
+            index = rl.view_index(self._views, self._current_page)
+            if not self._views or index == 0:
                 state.clear_reader_position(title, chapter)
                 return
             state.set_reader_position(title, chapter, mode=self._view_mode,
-                                      page_index=self._current_page)
+                                      page_index=self._views[index][0],
+                                      page_count=total)
             return
 
         if self._scroll is None:
             return
+        if self._pending_is_restore:
+            return  # the saved position was never left: keep it as is
+        anchor = self._capture_anchor()
         try:
-            sb = self._scroll.verticalScrollBar()
-            maximum, value = sb.maximum(), sb.value()
+            maximum = self._scroll.verticalScrollBar().maximum()
         except RuntimeError:
             return  # scroll area already torn down
-        if maximum <= 0:
-            # Chapter fits the viewport whole — nothing to resume.
+        if anchor is None:
+            return
+        if anchor.page == 0 and anchor.offset < 0.02:
             state.clear_reader_position(title, chapter)
             return
-        ratio = value / maximum
-        if ratio <= 0.0 or ratio >= self.READ_THRESHOLD:
-            state.clear_reader_position(title, chapter)
-            return
+        y = self._anchor_y(anchor)
+        # Older versions read only the ratio; it exists only with a range.
+        ratio = min(1.0, y / maximum) if maximum > 0 else None
         state.set_reader_position(title, chapter, mode="continuous",
-                                  scroll_ratio=ratio)
+                                  page_index=anchor.page,
+                                  scroll_ratio=ratio,
+                                  page_offset=anchor.offset,
+                                  page_count=total)
 
     def _restore_reader_position(self):
-        """Re-apply a previously saved in-chapter position. Paged modes
-        jump straight to the saved page/spread before the first render;
-        continuous mode defers the scroll one event-loop turn so the
-        freshly-built layout has a scrollbar range to scroll within.
-        Everything is clamped, cross-converted between page index and
-        scroll ratio when the layout changed since the save, and ignored
-        at/over the completion threshold — a restore must never flip the
-        chapter to read by itself, and stale data (page count changed,
-        chapter re-downloaded) must stay harmless."""
+        """Read the saved in-chapter position (issue #106) for the chapter
+        being opened. The paged modes jump to the saved view before the
+        first render; continuous keeps it for _begin_restore, which
+        applies it once the layout can hold it.
+
+        ``page_index`` wins (with ``page_offset`` in continuous); a
+        record from older versions with only ``scroll_ratio`` is
+        converted through the real layout. Stale data stays harmless: a
+        page count that changed drops the offset, and an index past the
+        end is ignored. A position at the end of an unread chapter (its
+        last view, the end of its last page) is restored as saved; a
+        restore never marks the chapter read."""
+        self._restore_anchor = None
+        self._restore_ratio = None
         title = (self._manga or {}).get("title", "")
         if not title or not self._images:
             return
         pos = self.app.app_state.get_reader_position(title, str(self._chapter))
-        if not pos:
+        if not isinstance(pos, dict):
             return
         total = len(self._images)
-        page_index = pos.get("page_index")
-        scroll_ratio = pos.get("scroll_ratio")
+
+        def number(key, kind):
+            try:
+                value = kind(pos.get(key))
+            except (TypeError, ValueError, OverflowError):
+                return None
+            return None if value != value else value  # drops NaN
+
+        page_index = number("page_index", int)
+        ratio = number("scroll_ratio", float)
+        anchor = None
+        if page_index is not None:
+            if page_index >= total:
+                return  # saved against a longer chapter
+            offset = number("page_offset", float) or 0.0
+            page_count = number("page_count", int)
+            if page_count is not None and page_count != total:
+                offset = 0.0  # the pages changed: the offset means nothing
+            anchor = rl.Anchor(max(0, page_index),
+                               min(1.0, max(0.0, offset)))
+        elif ratio is None or ratio <= 0.0:
+            return
 
         if self._view_mode in self.PAGED_MODES:
-            if page_index is None:
-                # Saved from continuous mode: estimate the page from the
-                # scroll ratio, same mapping _set_view_mode uses.
-                if scroll_ratio is None:
-                    return
-                page_index = int(float(scroll_ratio) * total)
-            index = max(0, min(total - 1, int(page_index)))
-            if self._view_mode == "double":
-                index -= index % 2  # spreads stay aligned to fixed pairs
-            last = index + (1 if self._view_mode == "double" else 0)
-            if index <= 0 or last >= total - 1:
+            if anchor is not None:
+                page = anchor.page
+            else:
+                # Saved from continuous by an older version: the page at
+                # that fraction of the strip.
+                heights = [h for _w, h in self._strip_page_sizes()]
+                page = rl.page_at_fraction(heights, ratio)
+            index = rl.view_index(self._views, page)
+            if index == 0:
                 return
-            self._current_page = index
+            self._current_page = self._views[index][0]
             return
-
-        if scroll_ratio is None:
-            # Saved from a paged mode: page N of M lands at ratio N/M.
-            if page_index is None:
-                return
-            scroll_ratio = int(page_index) / total
-        ratio = min(1.0, max(0.0, float(scroll_ratio)))
-        if ratio <= 0.0 or ratio >= self.READ_THRESHOLD:
-            return
-        # The scrollbar range is still 0 while _load_chapter builds the
-        # layout — defer one turn, same trick as _mark_read_if_unscrollable.
-        chapter = str(self._chapter)
-        QTimer.singleShot(
-            0, lambda: self._apply_saved_scroll_ratio(chapter, ratio))
-
-    def _apply_saved_scroll_ratio(self, chapter: str, ratio: float):
-        """Deferred half of the continuous-mode restore."""
-        # The user may have navigated on before the timer fired; only
-        # apply to the chapter the ratio was saved against.
-        if str(self._chapter) != chapter or self._scroll is None:
-            return
-        try:
-            sb = self._scroll.verticalScrollBar()
-            if sb.maximum() > 0:
-                sb.setValue(int(ratio * sb.maximum()))
-        except RuntimeError:
-            pass  # scroll area torn down before the timer fired
-
-    def _page_width_budget(self) -> int:
-        """Total width the page or spread may occupy, zoom included."""
-        if self._fit_width:
-            try:
-                max_w = min(self._scroll.width() - 40, 1200)
-            except Exception:
-                max_w = self.DEFAULT_MAX_WIDTH
-            if max_w < 300:
-                max_w = self.DEFAULT_MAX_WIDTH
+        if anchor is not None:
+            self._restore_anchor = anchor
         else:
-            max_w = self.DEFAULT_MAX_WIDTH
+            self._restore_ratio = min(1.0, ratio)
 
-        return int(max_w * self._zoom_level)
+    def _begin_restore(self):
+        """Continuous half of the restore, once the strip is built."""
+        anchor = self._restore_anchor
+        ratio = self._restore_ratio
+        self._restore_anchor = None
+        self._restore_ratio = None
+        if self._view_mode != "continuous" or self._scroll is None:
+            return
+        if anchor is None and ratio is not None:
+            # Older record: a ratio of the scroll range, as it was saved.
+            self._settle_scroll()
+            try:
+                maximum = self._scroll.verticalScrollBar().maximum()
+            except RuntimeError:
+                return
+            if maximum <= 0:
+                return
+            anchor = rl.capture_anchor(self._page_offsets,
+                                       self._page_heights, ratio * maximum)
+        if anchor is not None and (anchor.page, anchor.offset) != (0, 0.0):
+            self._hold_anchor(anchor, restore=True)
 
     # ── Lazy page loading (issue #389) ────────────────────────────────
     # Opening a chapter only indexes it (page order + header sizes).
@@ -533,118 +911,135 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
     # new loader token, so late results from the previous chapter are
     # ignored.
 
-    def _page_label(self, index: int, target_w: int) -> QLabel:
-        """Placeholder label for one page, sized like the final pixmap
-        and filled at once when the page is already cached."""
+    def _page_label(self, index: int, size: Tuple[int, int]) -> QLabel:
+        """Placeholder label for one page at its display *size* (from
+        the layout model), filled at once when the page is already
+        cached at that size."""
         lbl = QLabel()
-        lbl.setFixedSize(self._placeholder_size(self._images[index],
-                                                target_w))
+        lbl.setFixedSize(size[0], size[1])
         self._page_slots[index] = lbl
-        cached = self._page_cache.get((index, target_w, self._zoom_level))
+        self._page_targets[index] = size
+        cached = self._page_cache.get((index, size[0], size[1]))
         if cached is not None:
             self._set_page_pixmap(index, lbl, cached)
         elif index in self._failed_pages:
             self._show_page_failed(lbl, index)
         return lbl
 
-    def _placeholder_size(self, ref: PageRef, target_w: int) -> QSize:
-        # A page over the pixel limit is never shown, so its declared size
-        # mustn't stretch the layout either.
-        if (ref.width > 0 and ref.height > 0
-                and not exceeds_pixel_limit(ref.width, ref.height)):
-            return display_size(ref.width, ref.height, target_w,
-                                self._zoom_level)
-        # No usable header size: reserve a typical page shape until
-        # the decoded page sets the real one.
-        return QSize(target_w, int(target_w * 1.5))
-
     def _resize_continuous_pages(self) -> bool:
-        """Resize the continuous-mode placeholders for a new zoom or
-        fit-width without recreating them; the scroll offset is kept,
-        as with a rebuild. False when the continuous layout isn't built
-        (e.g. coming from a paged layout), so the caller rebuilds it."""
+        """Resize the continuous-mode placeholders for a new zoom, width
+        or page size without recreating them. A page whose size is
+        unchanged keeps its pixmap. False when the continuous layout
+        isn't built (e.g. coming from a paged layout), so the caller
+        rebuilds it."""
         if (not self._page_offsets
                 or len(self._page_labels) != len(self._images)):
             return False
-        max_w = self._page_width_budget()
-        self._page_target_w = max_w
-        self._shown_pages.clear()
-        spacing = max(0, self._image_layout.spacing())
-        top = self._page_offsets[0]
+        self._layout_viewport = self._layout_viewport_size()
+        sizes = self._strip_page_sizes()
+        self._page_target_w = int(self._strip_column() * self._zoom_level)
         try:
             for index, lbl in enumerate(self._page_labels):
+                size = sizes[index]
+                if self._page_targets.get(index) == size:
+                    continue
+                self._page_targets[index] = size
+                self._shown_pages.discard(index)
                 lbl.clear()
-                lbl.setFixedSize(self._placeholder_size(self._images[index],
-                                                        max_w))
-                self._page_offsets[index] = top
-                cached = self._page_cache.get(
-                    (index, max_w, self._zoom_level))
+                lbl.setFixedSize(size[0], size[1])
+                cached = self._page_cache.get((index, size[0], size[1]))
                 if cached is not None:
                     self._set_page_pixmap(index, lbl, cached)
                 elif index in self._failed_pages:
                     self._show_page_failed(lbl, index)
-                top += lbl.height() + spacing
         except RuntimeError:
             return False  # a label is already gone: rebuild instead
-        self._update_page_window()
+        self._recompute_page_offsets()
         return True
 
     def _visible_page_range(self) -> Optional[Tuple[int, int, int]]:
-        """(first, last, step) of the pages on screen; step is the page
-        count of one paging move, so prefetch walks whole spreads."""
-        total = len(self._images)
+        """(first, last, step) of the pages on screen; step is the most
+        pages one paging move covers, so prefetch walks whole views."""
         if self._view_mode in self.PAGED_MODES:
-            first = self._current_page
-            last = first + (1 if self._view_mode == "double" else 0)
-            return first, min(total - 1, last), last - first + 1
+            first, last = self._current_view()
+            step = 2 if self._view_mode == "double" else 1
+            return first, last, step
         if not self._page_offsets or self._scroll is None:
             return None
         try:
             top = self._scroll.verticalScrollBar().value()
-            bottom = top + max(1, self._scroll.viewport().height())
+            viewport_h = self._viewport_height()
         except RuntimeError:
             return None  # scroll area torn down
-        first = max(0, bisect_right(self._page_offsets, top) - 1)
-        last = max(first, bisect_left(self._page_offsets, bottom) - 1)
-        return first, min(total - 1, last), 1
+        found = rl.visible_range(self._page_offsets, self._page_heights,
+                                 top, viewport_h)
+        if found is None:
+            return None
+        return found[0], found[1], 1
+
+    def _window_plan(self):
+        """Pages to have decoded, in request order with their display
+        sizes, and the (low, high) page range whose pixmaps are kept:
+        the visible pages, PAGE_PREFETCH_AHEAD views ahead and
+        PAGE_PREFETCH_BEHIND behind, plus one view of slack each side
+        so a page on the window edge doesn't flip in and out."""
+        total = len(self._images)
+        if self._view_mode in self.PAGED_MODES:
+            if not self._views:
+                return [], (0, -1)
+            current = rl.view_index(self._views, self._current_page)
+            order = ([current]
+                     + list(range(current + 1, min(
+                         len(self._views),
+                         current + 1 + self.PAGE_PREFETCH_AHEAD)))
+                     + list(range(current - 1, max(
+                         -1, current - 1 - self.PAGE_PREFETCH_BEHIND), -1)))
+            plan = []
+            for view_at in order:
+                plan.extend(self._view_sizes(self._views[view_at]).items())
+            lo_view = max(0, current - self.PAGE_PREFETCH_BEHIND - 1)
+            hi_view = min(len(self._views) - 1,
+                          current + self.PAGE_PREFETCH_AHEAD + 1)
+            return plan, (self._views[lo_view][0], self._views[hi_view][1])
+        visible = self._visible_page_range()
+        if visible is None:
+            return [], (0, -1)
+        first, last, _step = visible
+        ahead_end = min(total, last + 1 + self.PAGE_PREFETCH_AHEAD)
+        behind_start = max(0, first - self.PAGE_PREFETCH_BEHIND)
+        order = (list(range(first, last + 1))
+                 + list(range(last + 1, ahead_end))
+                 + list(range(first - 1, behind_start - 1, -1)))
+        plan = [(i, self._page_targets[i]) for i in order
+                if i in self._page_targets]
+        return plan, (max(0, behind_start - 1), ahead_end)
 
     def _update_page_window(self):
         """Request the pages around the reading position (visible ones
         first) and release the pixmaps of pages far from it."""
         if not self._images or not self._page_slots:
             return
-        visible = self._visible_page_range()
-        if visible is None:
+        plan, (keep_lo, keep_hi) = self._window_plan()
+        if not plan:
             return
-        first, last, step = visible
-        total = len(self._images)
-        ahead_end = min(total, last + 1 + self.PAGE_PREFETCH_AHEAD * step)
-        behind_start = max(0, first - self.PAGE_PREFETCH_BEHIND * step)
-        order = (list(range(first, last + 1))
-                 + list(range(last + 1, ahead_end))
-                 + list(range(first - 1, behind_start - 1, -1)))
-
-        target_w, zoom = self._page_target_w, self._zoom_level
         wanted = []
-        for index in order:
-            if index in self._failed_pages or index in self._shown_pages:
+        for index, size in plan:
+            if index in self._failed_pages or (
+                    index in self._shown_pages
+                    and self._page_targets.get(index) == size):
                 continue
-            key = (index, target_w, zoom)
+            key = (index, size[0], size[1])
             wanted.append(key)
             cached = self._page_cache.get(key)
             if cached is not None:
                 label = self._page_slots.get(index)
-                if label is not None:
+                if label is not None and self._page_targets.get(index) == size:
                     self._set_page_pixmap(index, label, cached)
                 continue
             self._page_loader.request(index, self._images[index],
-                                      target_w, zoom)
+                                      size[0], size[1])
         self._page_loader.cancel_outside(wanted)
 
-        # One extra step of slack on each side, so a page sitting on the
-        # window edge doesn't flip between loaded and released.
-        keep_lo = max(0, behind_start - step)
-        keep_hi = ahead_end - 1 + step
         self._page_keep = (keep_lo, keep_hi)
         for index in [i for i in self._shown_pages
                       if not keep_lo <= i <= keep_hi]:
@@ -657,47 +1052,97 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                     pass  # deleted by a rebuild
 
     def _on_page_ready(self, token: int, index: int, target_w: int,
-                       zoom: float, image):
+                       target_h: int, natural_w: int, natural_h: int,
+                       image):
         """A worker finished a page (GUI thread, via queued signal)."""
-        key = (index, target_w, zoom)
+        key = (index, target_w, target_h)
         if not self._page_loader.finish(token, key):
             return  # from a previous chapter
-        current = (target_w == self._page_target_w
-                   and zoom == self._zoom_level)
-        label = self._page_slots.get(index) if current else None
+        size = (target_w, target_h)
+        label = (self._page_slots.get(index)
+                 if self._page_targets.get(index) == size else None)
         if image.isNull():
             self._failed_pages.add(index)
             if label is not None:
-                self._show_page_failed(label, index)
+                anchor = self._capture_anchor()
+                if self._show_page_failed(label, index):
+                    self._after_page_resized(anchor)
             return
+        if self._correct_page_size(index, natural_w, natural_h):
+            return  # laid out again at the real size; requested anew
         pixmap = QPixmap.fromImage(image)
         self._page_cache.put(key, pixmap)
         keep_lo, keep_hi = self._page_keep
         if label is not None and keep_lo <= index <= keep_hi:
             self._set_page_pixmap(index, label, pixmap)
 
+    def _correct_page_size(self, index: int, natural_w: int,
+                           natural_h: int) -> bool:
+        """The decode shows a page's real size differs from what the
+        layout used (no usable header, a turned image): update the model
+        and lay the chapter out again, holding the reading position. In
+        two-up the view on screen keeps its first page. True when a
+        correction was made; the delivered image is then not used."""
+        if natural_w <= 0 or natural_h <= 0:
+            return False
+        if not 0 <= index < len(self._page_sizes):
+            return False
+        if self._page_sizes[index] == (natural_w, natural_h):
+            return False
+        self._page_sizes[index] = (natural_w, natural_h)
+        if self._size_fix_token is None:
+            # Several pages can correct at once: lay out once for all.
+            self._size_fix_token = self._page_loader.token
+            QTimer.singleShot(0, self._apply_size_corrections)
+        return True
+
+    def _apply_size_corrections(self):
+        token, self._size_fix_token = self._size_fix_token, None
+        if (token != self._page_loader.token or self._scroll is None
+                or not self._images):
+            return  # the chapter changed meanwhile
+        if self._view_mode == "double":
+            self._views = self._build_views(keep_start=self._current_page)
+            self._current_page = self._current_view()[0]
+        self._rebuild_images()
+
+    def _after_page_resized(self, anchor: Optional[rl.Anchor]):
+        """A continuous page widget changed height outside a relayout
+        (a failure message that needs more room): restack the pages and
+        keep the reading position."""
+        if self._view_mode != "continuous":
+            return
+        self._recompute_page_offsets()
+        self._hold_anchor(anchor)
+
     def _set_page_pixmap(self, index: int, label: QLabel, pixmap: QPixmap):
         try:
             if label.size() != pixmap.size():
-                # Header size was missing or off: take the real one.
-                label.setFixedSize(pixmap.size())
-                self._recompute_page_offsets()
+                return  # built for another size: never stretch a page
             label.setPixmap(pixmap)
         except RuntimeError:
             return  # deleted by a rebuild
         self._shown_pages.add(index)
 
     def _recompute_page_offsets(self):
+        """Restack the continuous pages from their widgets' heights."""
         if self._view_mode != "continuous" or not self._page_offsets:
             return
         spacing = max(0, self._image_layout.spacing())
-        top = self._page_offsets[0]
+        heights = []
         for index in range(len(self._page_offsets)):
-            self._page_offsets[index] = top
             label = self._page_slots.get(index)
-            top += (label.height() if label is not None else 0) + spacing
+            try:
+                heights.append(label.height() if label is not None else 0)
+            except RuntimeError:
+                heights.append(0)
+        self._page_heights = heights
+        self._page_offsets = rl.strip_offsets(heights, spacing,
+                                              self._page_offsets[0])
 
-    def _show_page_failed(self, label: QLabel, index: int):
+    def _show_page_failed(self, label: QLabel, index: int) -> bool:
+        """Show why a page is missing. True when its slot had to grow to
+        fit the message (the caller restacks continuous pages)."""
         try:
             label.setStyleSheet(
                 f"color: {T.FG_MUTED}; font-size: {T.FONT_SIZE_SM}pt;")
@@ -723,9 +1168,10 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             height = max(label.height(), text.height() + pad)
             if (width, height) != (label.width(), label.height()):
                 label.setFixedSize(width, height)
-                self._recompute_page_offsets()
+                return True
         except RuntimeError:
             pass  # deleted by a rebuild
+        return False
 
     def _reset_page_loading(self):
         """Drop the open chapter's decode jobs, cache and pixmaps."""
@@ -737,10 +1183,15 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             except RuntimeError:
                 pass
         self._page_slots.clear()
+        self._page_targets.clear()
         self._shown_pages.clear()
         self._failed_pages.clear()
         self._page_offsets = []
+        self._page_heights = []
         self._page_keep = (0, -1)
+        self._relayout_timer.stop()
+        self._clear_pending_anchor()
+        self._size_fix_token = None
 
     def _finish_pending_removal(
             self, reopening: Optional[Tuple[str, str]] = None):
@@ -813,10 +1264,22 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._reset_page_loading()
         self._finish_pending_removal(reopening=(
             (self._manga or {}).get("title", ""), str(self._chapter)))
-        # Tear down previous content
+        # Tear down previous content. It is taken out of the reader's
+        # layout and hidden now, so the new content is measured against
+        # the whole reader rather than sharing it with a widget that only
+        # goes away when the deferred deletion runs. The deletion itself
+        # stays deferred (signals of the old widgets may still be queued).
         if self._content:
-            self._content.deleteLater()
+            old = self._content
             self._content = None
+            page_layout = self.layout()
+            if page_layout is not None:
+                page_layout.removeWidget(old)
+            old.hide()
+            old.deleteLater()
+        # The scroll area goes with it: nothing may scroll or measure it.
+        self._scroll = None
+        self._image_layout = None
 
         # Issue #45: each chapter load starts with an unread gate, even
         # when navigating Prev/Next within the reader.
@@ -835,6 +1298,14 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # _restore_reader_position re-applies once the images are in.
         self._current_page = 0
         self._view_mode = self._resolve_view_mode()
+        self._fit = self._resolve_fit()
+        self._page_sizes = []
+        self._views = []
+        self._restore_anchor = None
+        self._restore_ratio = None
+        self._last_scroll_value = 0
+        self._range_clamped = False
+        self._furthest = 0
 
         self._content = QWidget()
         content_layout = QVBoxLayout(self._content)
@@ -1014,6 +1485,11 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             content_layout.addWidget(empty, 1)
             return
 
+        # The layout model's view of the chapter: each page's usable
+        # natural size and, for two-up, the spreads built from them.
+        self._page_sizes = self._page_shape_sizes()
+        self._views = self._build_views()
+
         # Issue #106: land back where the user left this chapter. Sits
         # after the empty-images bail-out above, so a chapter whose file
         # was cleaned up never touches (or trips over) its stale position.
@@ -1024,16 +1500,17 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         )
 
         # ── Scrollable image area (reader_body) ──
-        self._scroll = QScrollArea()
-        self._scroll.setWidgetResizable(True)
+        scroll = QScrollArea()
+        self._scroll = scroll
+        scroll.setWidgetResizable(True)
         # Issue #396: the page keeps keyboard focus and does all the
         # scrolling and page turning itself. A focused scroll area
         # (after a click on the page) would take the arrow keys and
         # scroll instead of turning pages.
-        self._scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         # Issue #21: allow horizontal scrollbar when zoomed images
         # overflow the viewport. AsNeeded keeps it hidden at fit-width.
-        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         # Issue #49: no setStyleSheet here. A selector-less widget
         # stylesheet cascades into every descendant and overrode the
         # accent background of the "Next chapter" button, leaving its
@@ -1042,60 +1519,46 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # Issue #16 + #21: intercept Ctrl/Cmd+wheel for zoom AND track
         # mouse press/move for click-and-drag pan. Plain wheel events
         # fall through to default scrolling.
-        self._scroll.viewport().installEventFilter(self)
+        scroll.viewport().installEventFilter(self)
+        # The scroll area's own resize events re-fit the pages.
+        scroll.installEventFilter(self)
         # Track movement even when no button is held — needed for the
         # OpenHand-on-hover affordance to update as content overflows.
-        self._scroll.viewport().setMouseTracking(True)
-        self._scroll.viewport().setCursor(self._idle_cursor())
+        scroll.viewport().setMouseTracking(True)
+        scroll.viewport().setCursor(self._idle_cursor())
         # Refresh cursor whenever the scrollable area changes size
-        # (e.g. after zoom rebuilds the images).
-        self._scroll.horizontalScrollBar().rangeChanged.connect(
-            lambda *_: self._scroll.viewport().setCursor(self._idle_cursor())
-        )
-        self._scroll.verticalScrollBar().rangeChanged.connect(
-            lambda *_: self._scroll.viewport().setCursor(self._idle_cursor())
-        )
+        # (e.g. after zoom rebuilds the images). Bound to this scroll
+        # area, which can still emit while the next chapter replaces it.
+        def refresh_cursor(*_args):
+            if scroll is self._scroll:
+                scroll.viewport().setCursor(self._idle_cursor())
+        # First of the range handlers: it must see the value before any
+        # of them, or Qt's re-bounding, moves it.
+        scroll.verticalScrollBar().rangeChanged.connect(
+            lambda low, high: (scroll is self._scroll
+                               and self._on_vertical_range(low, high)))
+        scroll.horizontalScrollBar().rangeChanged.connect(refresh_cursor)
+        scroll.verticalScrollBar().rangeChanged.connect(refresh_cursor)
+        # A held reading position is applied as soon as the range can
+        # hold it.
+        scroll.verticalScrollBar().rangeChanged.connect(
+            lambda *_: (scroll is self._scroll
+                        and self._apply_pending_anchor()))
         # Issue #389: the layout settling or the window resizing changes
         # which pages are on screen.
-        self._scroll.verticalScrollBar().rangeChanged.connect(
-            lambda *_: self._update_page_window())
+        scroll.verticalScrollBar().rangeChanged.connect(
+            lambda *_: (scroll is self._scroll
+                        and self._update_page_window()))
 
         scroll_content = QWidget()
         self._image_layout = QVBoxLayout(scroll_content)
         self._image_layout.setSpacing(1)
         self._image_layout.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
-        self._scroll.setWidget(scroll_content)
-
-        self._render_images()
-
-        # "Next Chapter" button at bottom — continuous mode only: the
-        # paged layouts re-render per page, so an in-flow footer would
-        # show under every single page rather than after the last one.
-        # Issue #107: built even without a successor (hidden) so a
-        # prefetch completion can flip it visible without a reload.
-        if self._view_mode == "continuous":
-            next_frame = QWidget()
-            next_frame_layout = QHBoxLayout(next_frame)
-            next_frame_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-            next_chapter_btn = QPushButton(
-                self._next_footer_label(next_ch))
-            next_chapter_btn.setProperty("class", "accent")
-            next_chapter_btn.setFixedHeight(40)
-            next_chapter_btn.setFixedWidth(250)
-            next_chapter_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            next_chapter_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            next_chapter_btn.clicked.connect(
-                lambda checked=False: self._go_next_chapter()
-            )
-            next_frame_layout.addWidget(next_chapter_btn)
-            self._image_layout.addSpacing(T.PAD_XL)
-            self._image_layout.addWidget(next_frame)
-            next_frame.setVisible(next_ch is not None)
-            self._next_footer = next_frame
-            self._next_footer_btn = next_chapter_btn
-
-        content_layout.addWidget(self._scroll, 1)
+        # The style's margins frame the continuous strip; the paged
+        # layouts use their own padding (reader_layout.PAGED_PADDING).
+        self._strip_margins = self._image_layout.contentsMargins()
+        scroll.setWidget(scroll_content)
+        content_layout.addWidget(scroll, 1)
 
         # ── Sticky bottom progress (reader_progress) ──
         # Tracks scroll position vs. document height.
@@ -1130,11 +1593,51 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
 
         content_layout.addWidget(progress_bar)
 
+        # Lay the reader out now, so the first page layout is computed
+        # for the real viewport rather than a new widget's default size;
+        # a later size change re-fits through the resize debounce.
+        self._activate_layouts()
+        self._render_images()
+
+        # "Next Chapter" button at bottom — continuous mode only: the
+        # paged layouts re-render per page, so an in-flow footer would
+        # show under every single page rather than after the last one.
+        # Issue #107: built even without a successor (hidden) so a
+        # prefetch completion can flip it visible without a reload.
+        if self._view_mode == "continuous":
+            next_frame = QWidget()
+            next_frame_layout = QHBoxLayout(next_frame)
+            next_frame_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            next_chapter_btn = QPushButton(
+                self._next_footer_label(next_ch))
+            next_chapter_btn.setProperty("class", "accent")
+            next_chapter_btn.setFixedHeight(40)
+            next_chapter_btn.setFixedWidth(250)
+            next_chapter_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            next_chapter_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            next_chapter_btn.clicked.connect(
+                lambda checked=False: self._go_next_chapter()
+            )
+            next_frame_layout.addWidget(next_chapter_btn)
+            self._image_layout.addSpacing(T.PAD_XL)
+            self._image_layout.addWidget(next_frame)
+            next_frame.setVisible(next_ch is not None)
+            self._next_footer = next_frame
+            self._next_footer_btn = next_chapter_btn
+
         # Wire scroll to the progress bar so it updates as the user scrolls.
-        sb = self._scroll.verticalScrollBar()
+        sb = scroll.verticalScrollBar()
         sb.valueChanged.connect(self._on_scroll)
-        # Initial paint.
-        self._update_progress_display()
+        self._settle_scroll()
+        self._begin_restore()
+        # Initial paint. Opening marks a paged chapter read only when it
+        # has a single view (it is all on screen); a restored last view of
+        # a longer chapter is not read by being opened. Continuous marks
+        # at open only through _mark_read_if_unscrollable.
+        self._update_progress_display(
+            mark=(self._view_mode in self.PAGED_MODES
+                  and len(self._views) == 1))
         # Issue #45: after the layout settles, a chapter short enough to
         # fit the viewport whole is immediately fully visible — the
         # scroll threshold can never fire for it.
@@ -1142,6 +1645,48 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # Issue #107: with the chapter on screen, quietly prepare the
         # next one for manual-mode manga (setting-gated, cache-first).
         self._maybe_prefetch_next()
+
+    def _activate_layouts(self):
+        """Apply the pending layouts of the page stack, the reader page
+        and its content now (Qt otherwise does it from a posted event),
+        so the reader has its real size before it is first laid out.
+
+        Only while the reader is on screen: a reader that was never shown
+        has no real size yet, and laying it out would give the scroll
+        area a provisional one that its viewport and its scroll range
+        then pick up at different times."""
+        if not self.isVisible():
+            return
+        self._show_new_content()
+        for widget in (self.parentWidget(), self, self._content):
+            layout = widget.layout() if widget is not None else None
+            if layout is None:
+                continue
+            try:
+                layout.activate()
+            except RuntimeError:
+                pass
+
+    def _show_new_content(self):
+        """Show the reader's freshly built content now, as Qt would one
+        event-loop turn later: until then the layouts count it as empty
+        and the first page layout would use a provisional size, then jump.
+        Widgets hidden on purpose (Next without a successor) stay hidden."""
+        content = self._content
+        if content is None:
+            return
+        layout = content.layout()
+        widgets = [content] + [
+            layout.itemAt(i).widget() for i in range(layout.count())
+            if layout.itemAt(i) is not None
+            and layout.itemAt(i).widget() is not None]
+        for widget in widgets:
+            try:
+                if (widget.isHidden() and not widget.testAttribute(
+                        Qt.WidgetAttribute.WA_WState_ExplicitShowHide)):
+                    widget.show()
+            except RuntimeError:
+                pass
 
     def _find_and_load_chapter(self) -> List[PageRef]:
         # Issue #111: the downloader saves under the *sanitized* title

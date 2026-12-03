@@ -712,29 +712,36 @@ def decode_page(ref: PageRef) -> QImage:
     return img
 
 
-def display_size(width: int, height: int, target_w: int,
-                 zoom: float) -> QSize:
-    """On-screen size of a page: shrink to *target_w* when wider, else
-    scale by *zoom* — the rule the reader has always used. Computed with
-    QSize.scaled so it equals what QImage.scaled(KeepAspectRatio) yields."""
-    if width > target_w:
-        ratio = target_w / width
-        new_w, new_h = int(width * ratio), int(height * ratio)
-    else:
-        new_w, new_h = int(width * zoom), int(height * zoom)
-    new_w, new_h = max(1, new_w), max(1, new_h)
-    return QSize(width, height).scaled(
-        new_w, new_h, Qt.AspectRatioMode.KeepAspectRatio)
+def scale_page(img: QImage, ref: PageRef, target_w: int,
+               target_h: int) -> QImage:
+    """Smooth-scale a decoded page to the size the reader laid it out at.
+
+    The reader computes that size from the page's header size, so when
+    the decoded image has exactly that size it is scaled to the target
+    exactly, and the pixmap matches its placeholder pixel for pixel. An
+    image of another size (no usable header, or one the decoder turned)
+    is fitted inside the target instead of stretched; the reader then
+    lays the page out again at its real shape."""
+    target_w, target_h = max(1, target_w), max(1, target_h)
+    if (img.width(), img.height()) == (target_w, target_h):
+        return img
+    exact = (img.width(), img.height()) == (ref.width, ref.height)
+    mode = (Qt.AspectRatioMode.IgnoreAspectRatio if exact
+            else Qt.AspectRatioMode.KeepAspectRatio)
+    return img.scaled(target_w, target_h, mode,
+                      Qt.TransformationMode.SmoothTransformation)
 
 
-def render_page(ref: PageRef, target_w: int, zoom: float) -> QImage:
-    """Decode and smooth-scale one page for display. Thread-safe."""
+def render_page(ref: PageRef, target_w: int,
+                target_h: int) -> Tuple[QImage, Tuple[int, int]]:
+    """Decode one page and scale it to *target_w* x *target_h* for
+    display. Returns the scaled image (null on failure) and the decoded
+    natural size ((0, 0) on failure). Thread-safe."""
     img = decode_page(ref)
     if img.isNull():
-        return img
-    size = display_size(img.width(), img.height(), target_w, zoom)
-    return img.scaled(size, Qt.AspectRatioMode.KeepAspectRatio,
-                      Qt.TransformationMode.SmoothTransformation)
+        return img, (0, 0)
+    natural = (img.width(), img.height())
+    return scale_page(img, ref, target_w, target_h), natural
 
 
 # ── Bounded cache (GUI thread) ───────────────────────────────────────────
@@ -800,8 +807,9 @@ class PageLoader(QObject):
     dropped by finish(). The pending map is GUI-thread state; workers only
     read the token."""
 
-    # token, page index, target width, zoom, scaled image (null = failed)
-    page_ready = Signal(int, int, int, float, QImage)
+    # token, page index, target width, target height, decoded natural
+    # width and height ((0, 0) = failed), scaled image (null = failed)
+    page_ready = Signal(int, int, int, int, int, int, QImage)
 
     def __init__(self, parent=None, max_workers: int = 2):
         super().__init__(parent)
@@ -835,9 +843,10 @@ class PageLoader(QObject):
         return self._token
 
     def request(self, index: int, ref: PageRef, target_w: int,
-                zoom: float) -> bool:
-        """Queue a page unless it is already pending. GUI thread only."""
-        key = (index, target_w, zoom)
+                target_h: int) -> bool:
+        """Queue a page at a display size unless it is already pending.
+        GUI thread only."""
+        key = (index, target_w, target_h)
         if self._closed or key in self._pending:
             return False
         with self._lock:
@@ -848,7 +857,7 @@ class PageLoader(QObject):
             executor = self._executor
         try:
             future = executor.submit(self._run, self._token, index, ref,
-                                     target_w, zoom)
+                                     target_w, target_h)
         except RuntimeError:
             return False  # pool shut down (app closing)
         self._pending[key] = future
@@ -896,14 +905,14 @@ class PageLoader(QObject):
             executor.shutdown(wait=False, cancel_futures=True)
 
     def _run(self, token: int, index: int, ref: PageRef, target_w: int,
-             zoom: float):
+             target_h: int):
         # Counted before the token check, so a job that passes the check
         # is visible to wait_idle() for as long as it may touch the file.
         source = ref.source
         with self._idle:
             self._running[source] = self._running.get(source, 0) + 1
         try:
-            self._render_and_emit(token, index, ref, target_w, zoom)
+            self._render_and_emit(token, index, ref, target_w, target_h)
         finally:
             with self._idle:
                 left = self._running[source] - 1
@@ -914,19 +923,20 @@ class PageLoader(QObject):
                 self._idle.notify_all()
 
     def _render_and_emit(self, token: int, index: int, ref: PageRef,
-                         target_w: int, zoom: float):
+                         target_w: int, target_h: int):
         if self._closed or token != self._token:
             return
         try:
-            image = render_page(ref, target_w, zoom)
+            image, natural = render_page(ref, target_w, target_h)
         except Exception as e:
             logger.warning("Couldn't render reader page %s (%s): %s",
                            ref.source, ref.member or ref.page, e)
             logger.debug("Reader page render traceback", exc_info=True)
-            image = QImage()
+            image, natural = QImage(), (0, 0)
         if self._closed or token != self._token:
             return
         try:
-            self.page_ready.emit(token, index, target_w, zoom, image)
+            self.page_ready.emit(token, index, target_w, target_h,
+                                 natural[0], natural[1], image)
         except RuntimeError:
             pass  # loader deleted while the app was closing

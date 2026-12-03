@@ -568,10 +568,13 @@ class State:
 
     def set_reader_position(self, manga_title: str, chapter, mode: str,
                             page_index: Optional[int] = None,
-                            scroll_ratio: Optional[float] = None) -> None:
+                            scroll_ratio: Optional[float] = None,
+                            page_offset: Optional[float] = None,
+                            page_count: Optional[int] = None) -> None:
         """See :meth:`ReadingStore.set_position`."""
         self.reading.set_position(manga_title, chapter, mode,
-                                  page_index=page_index, scroll_ratio=scroll_ratio)
+                                  page_index=page_index, scroll_ratio=scroll_ratio,
+                                  page_offset=page_offset, page_count=page_count)
 
     def get_reader_position(self, manga_title: str, chapter) -> Optional[Dict[str, Any]]:
         """See :meth:`ReadingStore.get_position`."""
