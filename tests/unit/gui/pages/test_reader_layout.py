@@ -235,6 +235,87 @@ class TestAnchor:
         assert rl.page_at_fraction([], 0.5) == 0
 
 
+# ── Raster size, zoom ladder, pins ───────────────────────────────────────
+
+
+class TestRaster:
+    def test_hidpi_page_gets_one_pixel_per_device_pixel(self):
+        assert rl.raster_size((600, 900), (2000, 3000), 2.0) == (1200, 1800)
+
+    def test_enlarged_page_is_capped_at_its_natural_size(self):
+        assert rl.raster_size((2000, 3000), (1000, 1500), 2.0) == \
+            (1000, 1500)
+
+    @pytest.mark.parametrize("layout, ratio", [
+        ((2048, 65535), 1.0), ((2048, 65535), 2.0), ((4096, 131070), 1.0),
+        ((1024, 32767), 2.0), ((8192, 262140), 3.0)])
+    def test_giant_page_is_capped_at_the_pixel_budget(self, layout, ratio):
+        natural = (2048, 65535)
+        w, h = rl.raster_size(layout, natural, ratio)
+        assert w * h <= rl.RASTER_MAX_PIXELS
+        assert w <= natural[0] and h <= natural[1]
+        assert abs(w / h - natural[0] / natural[1]) * h <= 1
+
+    def test_unknown_natural_size_only_meets_the_budget(self):
+        assert rl.raster_size((600, 900), None, 2.0) == (1200, 1800)
+        w, h = rl.raster_size((20000, 30000), None, 1.0)
+        assert w * h <= rl.RASTER_MAX_PIXELS and w >= 1 and h >= 1
+        assert rl.raster_size((0, 0), None, 1.0) == (1, 1)
+
+    def test_ratio_one_and_no_enlargement_is_the_layout_size(self):
+        assert rl.raster_size((600, 900), (2000, 3000), 1.0) == (600, 900)
+        assert rl.raster_size((400, 600), (400, 600), 1.0) == (400, 600)
+
+
+class TestZoomLadder:
+    def test_steps_and_clamps(self):
+        assert rl.zoom_step(1.0, +1) == pytest.approx(1.10)
+        assert rl.zoom_step(1.0, -1) == pytest.approx(0.90)
+        assert rl.zoom_step(4.0, +1) == pytest.approx(4.0)
+        assert rl.zoom_step(0.5, -1) == pytest.approx(0.5)
+        # Between rungs: strictly the next one each way.
+        assert rl.zoom_step(1.05, +1) == pytest.approx(1.10)
+        assert rl.zoom_step(1.05, -1) == pytest.approx(1.00)
+        assert rl.nearest_zoom(1.3) == pytest.approx(1.25)
+        assert rl.nearest_zoom(9.0) == pytest.approx(4.0)
+
+    def test_long_strip_gets_a_lower_top_rung(self):
+        sizes = [(800, 12000)] * 400   # 4.8M px at 100 %
+        top = rl.max_strip_zoom(sizes, 800)
+        assert top < 4.0
+        heights = [rl.strip_page_size(size, 800, top)[1] for size in sizes]
+        assert rl.strip_height(heights) <= rl.STRIP_MAX_HEIGHT
+        above = rl.zoom_step(top, +1)
+        heights = [rl.strip_page_size(size, 800, above)[1] for size in sizes]
+        assert rl.strip_height(heights) > rl.STRIP_MAX_HEIGHT
+        assert rl.zoom_step(top, +1, top) == pytest.approx(top)
+        assert rl.max_strip_zoom([(400, 600)] * 10, 800) == pytest.approx(4.0)
+
+
+class TestPins:
+    def test_strip_point_stays_under_the_cursor_at_twice_the_zoom(self):
+        heights = [1200, 4800, 2400, 12000, 1800]
+        point = rl.Anchor(3, 0.4)
+        offsets2, heights2 = _strip([h * 2 for h in heights])
+        y = rl.strip_pin_scroll(offsets2, heights2, point, 300)
+        point_y = offsets2[3] + 0.4 * heights2[3]
+        assert abs((point_y - y) - 300) <= 2
+        # A pin that would need a negative scroll resolves to 0.
+        offsets, heights1 = _strip(heights)
+        assert rl.strip_pin_scroll(offsets, heights1, rl.Anchor(0, 0.1),
+                                   900) == 0
+
+    def test_centred_content_point_stays_put(self):
+        # A point 100 px right of the centre of 1000 px of content, seen at
+        # viewport x 400; at 2x the content is 2000 px and the point 200 px
+        # from its centre.
+        before = rl.centred_pin(1000, 100, 400)
+        assert before == 1000 / 2 + 100 - 400
+        after = rl.centred_pin(2000, 200, 400)
+        assert (2000 / 2 + 200) - after == 400
+        assert rl.centred_pin(500, -400, 300) == 0
+
+
 def test_model_has_no_qt_import():
     path = Path(rl.__file__)
     tree = ast.parse(path.read_text(encoding="utf-8"))

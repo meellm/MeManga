@@ -1116,9 +1116,10 @@ class TestPageLoader:
         assert decode_threads
         assert all(t is not threading.main_thread() for t in decode_threads)
         assert decode_threads[0].name.startswith("memanga-reader")
-        thread, (got_token, index, w, h, nat_w, nat_h, image) = delivered[0]
+        thread, (got_token, index, w, h, nat_w, nat_h, image,
+                 reason) = delivered[0]
         assert thread is threading.main_thread()
-        assert (got_token, index) == (token, 0)
+        assert (got_token, index, reason) == (token, 0, "ok")
         # The requested display size, and the page's natural size.
         assert (w, h, image.width(), image.height()) == (80, 120, 80, 120)
         assert (nat_w, nat_h) == (40, 60)
@@ -1431,20 +1432,28 @@ class TestReaderLazyLoading:
         _settle(qtbot, reader)
         labels = list(reader._page_labels)
         old_width = labels[0].width()
-        old_key = (0, *labels[0].size().toTuple())
+        old_key = (0, *reader._page_rasters[0])
         assert old_key in reader._page_cache
+        assert labels[0].pixmap().size().toTuple() == reader._page_rasters[0]
 
         reader._zoom_in()
-        # Same widgets, new sizes: no per-page widget rebuild on zoom.
+        # Same widgets, new sizes: no per-page widget rebuild on zoom,
+        # and the page keeps its pixels while it is enlarged.
         assert reader._page_labels == labels
         assert labels[0].width() > old_width
+        assert not labels[0].pixmap().isNull()
         assert reader._image_layout.indexOf(reader._next_footer) >= 0
 
+        qtbot.waitUntil(lambda: not reader._zoom_settle_timer.isActive(),
+                        timeout=5000)
         _settle(qtbot, reader)
-        new_key = (0, *labels[0].size().toTuple())
-        assert new_key != old_key and new_key in reader._page_cache
+        new_key = (0, *reader._page_rasters[0])
+        assert new_key in reader._page_cache
         assert 0 in reader._shown_pages
-        assert reader._page_slots[0].pixmap().size() == labels[0].size()
+        # Sharp: the pixmap is the wanted raster (here the page's natural
+        # size, since 110 % enlarges past it), painted at the new size.
+        assert reader._page_slots[0].pixmap().size().toTuple() == \
+            reader._page_rasters[0]
 
 
 class TestRemoveAfterReadWithLazyPages:
@@ -1474,7 +1483,8 @@ class TestRemoveAfterReadWithLazyPages:
         return reader, title, artifact
 
     def test_revisit_after_zoom_renders_until_the_chapter_is_left(
-            self, app_window, qapp, qtbot, sample_manga, make_cbz):
+            self, app_window, qapp, qtbot, sample_manga, make_cbz,
+            decode_spy):
         reader, title, artifact = self._finish_chapter(
             app_window, qapp, qtbot, sample_manga, make_cbz)
         # Marked read at once; the file stays while the chapter is open.
@@ -1483,12 +1493,19 @@ class TestRemoveAfterReadWithLazyPages:
         assert app_window.app_state.is_chapter_downloaded(title, "1")
         assert 0 not in reader._shown_pages  # first page was released
 
-        reader._zoom_in()  # new size: no cached pixmap fits any more
+        # Zooming out asks for smaller rasters than any decoded so far
+        # (400x600 pages are already at their natural size, so zooming in
+        # would need no decode at all).
+        reader._zoom_out()
         reader._scroll.verticalScrollBar().setValue(0)
-        qapp.processEvents()
-        _settle(qtbot, reader)
+        decode_spy.clear()
+        _settled_zoom(qtbot, reader)
+        assert reader._page_rasters[0] != (400, 600)
+        # Page 0 was decoded again, from the kept chapter file.
+        assert "page000.jpg" in [member for member, _t in decode_spy]
         assert 0 in reader._shown_pages
-        assert not reader._page_slots[0].pixmap().isNull()
+        assert reader._page_slots[0].pixmap().size().toTuple() == \
+            reader._page_rasters[0]
         assert not reader._failed_pages
 
         app_window.show_page("detail", manga=sample_manga)
@@ -1544,10 +1561,12 @@ class TestRemoveAfterReadWithLazyPages:
         reader, title, artifact = self._finish_chapter(
             app_window, qapp, qtbot, sample_manga, make_cbz)
         events = []
+        sources = []
         gate = threading.Event()
         real_decode = reader_pages.decode_page
 
         def slow_decode(ref):
+            sources.append(ref.source)
             events.append("decode-start")
             gate.wait(5)
             image = real_decode(ref)
@@ -1559,8 +1578,11 @@ class TestRemoveAfterReadWithLazyPages:
                             lambda *args: (events.append("remove"),
                                            real_remove(*args)))
 
-        reader._zoom_in()  # new size: workers start decoding again
+        # Smaller rasters than any decoded so far: once the zoom settles,
+        # the workers read the chapter file again.
+        reader._zoom_out()
         qtbot.waitUntil(lambda: "decode-start" in events, timeout=5000)
+        assert sources[0] == artifact  # a decode is reading this file
         release = threading.Timer(0.3, gate.set)
         release.start()
         try:
@@ -1575,21 +1597,27 @@ class TestRemoveAfterReadWithLazyPages:
         assert "decode-start" not in events[removed_at:]
         assert not artifact.exists()
 
-    def _hold_decodes(self, reader, monkeypatch, qtbot):
+    def _hold_decodes(self, reader, monkeypatch, qtbot, artifact):
         """Make the next page decodes block until the returned gate is
-        set, and start them."""
+        set, and start them: a decode of *artifact* is then running."""
         from memanga.gui.pages import reader_pages
         gate = threading.Event()
         started = threading.Event()
+        sources = []
         real_decode = reader_pages.decode_page
 
         def stuck_decode(ref):
+            sources.append(ref.source)
             started.set()
             gate.wait(30)
             return real_decode(ref)
         monkeypatch.setattr(reader_pages, "decode_page", stuck_decode)
-        reader._zoom_in()  # new size: workers start decoding again
+        # Smaller rasters than any decoded so far (the 400x600 pages are
+        # at their natural size already, so zooming in decodes nothing):
+        # once the zoom settles, the workers read the chapter file again.
+        reader._zoom_out()
         qtbot.waitUntil(started.is_set, timeout=5000)
+        assert sources and sources[0] == artifact
         return gate
 
     @pytest.mark.slow
@@ -1610,7 +1638,7 @@ class TestRemoveAfterReadWithLazyPages:
             library, "_on_check_done",
             lambda: refreshed.append(("library", app_window.app_state
                                       .is_chapter_downloaded(title, "1"))))
-        gate = self._hold_decodes(reader, monkeypatch, qtbot)
+        gate = self._hold_decodes(reader, monkeypatch, qtbot, artifact)
         try:
             began = time.monotonic()
             app_window.show_page("detail", manga=sample_manga)
@@ -1641,7 +1669,7 @@ class TestRemoveAfterReadWithLazyPages:
             monkeypatch):
         reader, title, artifact = self._finish_chapter(
             app_window, qapp, qtbot, sample_manga, make_cbz)
-        gate = self._hold_decodes(reader, monkeypatch, qtbot)
+        gate = self._hold_decodes(reader, monkeypatch, qtbot, artifact)
         try:
             app_window.show_page("detail", manga=sample_manga)
             assert reader._removal_queue == [(title, "1", artifact)]
@@ -1658,10 +1686,9 @@ class TestRemoveAfterReadWithLazyPages:
         assert reader._pending_removal == (title, "1", artifact)
         assert len(reader._images) == 20
         _settle(qtbot, reader)
-        # The zoom that started the held decodes moved the end of the
-        # chapter below the read threshold, so Back saved a resume
-        # position (#106) and the reopen restores it. Whatever position
-        # that is, the pages on screen come from the kept file.
+        # The chapter was read, so Back saved no resume position and the
+        # reopen starts at the top. The pages on screen come from the
+        # kept file.
         first, last, _ = reader._visible_page_range()
         assert set(range(first, last + 1)) <= reader._shown_pages
         assert not reader._page_slots[first].pixmap().isNull()
@@ -1683,7 +1710,7 @@ class TestRemoveAfterReadWithLazyPages:
             monkeypatch):
         reader, title, artifact = self._finish_chapter(
             app_window, qapp, qtbot, sample_manga, make_cbz)
-        gate = self._hold_decodes(reader, monkeypatch, qtbot)
+        gate = self._hold_decodes(reader, monkeypatch, qtbot, artifact)
         try:
             app_window.close()
         finally:
@@ -1931,8 +1958,10 @@ class TestPagedFit:
         viewport = reader._layout_viewport
         view = reader._views[rl.view_index(reader._views, target)]
         expected = reader._view_sizes(view)
-        # The next view was prefetched at the size it is shown at...
-        for index, (w, h) in expected.items():
+        rasters = {index: reader._raster_for(index, size)
+                   for index, size in expected.items()}
+        # The next view was prefetched at the raster it is shown at...
+        for index, (w, h) in rasters.items():
             assert (index, w, h) in reader._page_cache
 
         reader._go_to_page(target)
@@ -1942,7 +1971,8 @@ class TestPagedFit:
         assert reader._layout_viewport == viewport
         assert reader._page_targets == expected
         assert all(not lbl.pixmap().isNull() for lbl in reader._page_labels)
-        for index, (w, h) in expected.items():
+        assert all(lbl.state() == "sharp" for lbl in reader._page_labels)
+        for index, (w, h) in rasters.items():
             assert not reader._page_loader.is_pending((index, w, h))
 
 
@@ -2324,8 +2354,11 @@ class TestGeometryNeverReads:
         bar = reader._scroll.verticalScrollBar()
         assert bar.maximum() > 0 and not _end_on_screen(reader)
 
-        reader._zoom_out()
-        reader._zoom_out()
+        # Zoom out rung by rung until the whole chapter fits.
+        for _rung in range(6):
+            if bar.maximum() == 0:
+                break
+            reader._zoom_out()
         assert bar.maximum() == 0 and _end_on_screen(reader)
         assert not state.is_chapter_read(title, "1")
 
@@ -2799,7 +2832,7 @@ class TestReadIntent:
         assert reader._furthest == bar.value()
         reader._zoom_out()  # back to 100 %
         assert reader._furthest == bar.value()
-        reader._zoom_out()  # 75 %: the end comes on screen
+        reader._zoom_out()  # 90 %: the end comes on screen
         assert reader._furthest == bar.value()
         assert _end_on_screen(reader)
         after_zoom = bar.value()
@@ -2810,3 +2843,602 @@ class TestReadIntent:
         assert bar.value() == after_zoom
         self._unread_and_kept(app_window, reader, title, asked, artifact,
                               sample_manga)
+
+
+# ── Rendering: rasters, previews, zoom input and Retry ───────────────────
+
+
+def _request_spy(reader, monkeypatch):
+    """Record every decode request (page, raster w, raster h, source)."""
+    calls = []
+    real = reader._page_loader.request
+
+    def spy(index, ref, target_w, target_h):
+        calls.append((index, target_w, target_h, ref.source))
+        return real(index, ref, target_w, target_h)
+    monkeypatch.setattr(reader._page_loader, "request", spy)
+    return calls
+
+
+def _zoom_wheel_at(reader, x, y, delta=120):
+    """A Ctrl+wheel event at viewport point (x, y)."""
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    reader.eventFilter(reader._scroll.viewport(), QWheelEvent(
+        QPointF(x, y), QPointF(x, y), QPoint(0, 0), QPoint(0, delta),
+        Qt.MouseButton.NoButton, Qt.KeyboardModifier.ControlModifier,
+        Qt.ScrollPhase.NoScrollPhase, False))
+
+
+def _settled_zoom(qtbot, reader):
+    qtbot.waitUntil(lambda: not reader._zoom_settle_timer.isActive(),
+                    timeout=5000)
+    _settle(qtbot, reader)
+
+
+def _all_show_pixels(reader):
+    return all(not w.pixmap().isNull() for w in reader._page_labels)
+
+
+def _point_in_viewport(reader, widget, fx, fy):
+    from PySide6.QtCore import QPoint
+    corner = widget.mapTo(reader._scroll.viewport(), QPoint(0, 0))
+    return (corner.x() + fx * widget.width(),
+            corner.y() + fy * widget.height())
+
+
+class TestRasterAndPreview:
+    def test_hidpi_raster_is_one_pixel_per_device_pixel(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch):
+        from memanga.gui.pages import reader_layout as rl
+        from memanga.gui.pages.reader_page_widget import PageWidget
+        reader = app_window._pages["reader"]
+        monkeypatch.setattr(reader, "_device_ratio", lambda: 2.0)
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz([(2000, 3000)] * 3),
+                                mode="single", pages=3)
+        _settle(qtbot, reader)
+        widget = reader._page_labels[0]
+        assert isinstance(widget, PageWidget)
+        expected = rl.raster_size(widget.size().toTuple(), (2000, 3000), 2.0)
+        assert reader._page_rasters[0] == expected
+        assert widget.pixmap().size().toTuple() == expected
+        assert widget.pixmap().devicePixelRatio() == 1.0
+        assert widget.state() == "sharp"
+        # The widget shows the cache's own pixmap, not a copy.
+        cached = reader._page_cache.get((0, *expected))
+        assert cached.cacheKey() == widget.pixmap().cacheKey()
+
+    def test_reader_never_scales_pixmaps_on_the_gui_thread(self):
+        from memanga.gui.pages import (reader, reader_page_widget,
+                                        reader_view_modes)
+        for module in (reader, reader_page_widget, reader_view_modes):
+            source = Path(module.__file__).read_text(encoding="utf-8")
+            assert "setScaledContents" not in source
+            assert ".scaled(" not in source
+
+    def test_zooming_a_page_capped_at_natural_size_decodes_nothing(
+            self, app_window, qapp, qtbot, sample_manga, make_cbz,
+            monkeypatch):
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                make_cbz, mode="continuous", pages=6)
+        _settle(qtbot, reader)
+        assert reader._page_rasters[0] == (400, 600)  # natural size
+        calls = _request_spy(reader, monkeypatch)
+        reader._zoom_in()
+        _settled_zoom(qtbot, reader)
+        first, last, _step = reader._visible_page_range()
+        assert not [c for c in calls if first <= c[0] <= last]
+        assert all(reader._page_slots[i].state() == "sharp"
+                   for i in range(first, last + 1))
+
+    def test_zoom_burst_keeps_pixels_and_asks_once_after(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch):
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz([(1600, 2400)] * 6),
+                                mode="continuous", pages=6)
+        _settle(qtbot, reader)
+        showing = sorted(reader._shown_pages)
+        assert showing
+        calls = _request_spy(reader, monkeypatch)
+        for _step in range(5):
+            reader._zoom_in()
+            # Never blank while the zoom settles.
+            assert all(not reader._page_slots[i].pixmap().isNull()
+                       for i in showing)
+        assert calls == []  # nothing decoded during the burst
+        _settled_zoom(qtbot, reader)
+        first, last, _step = reader._visible_page_range()
+        for index in range(first, last + 1):
+            assert len([c for c in calls if c[0] == index]) <= 1
+            assert reader._page_slots[index].state() == "sharp"
+
+    @pytest.mark.parametrize("layout", ["single", "double"])
+    def test_paged_zoom_resize_and_fit_never_blank_the_view(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            layout):
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz([(1000, 1500)] * 6),
+                                mode=layout, pages=6)
+        reader._go_to_page(1)
+        _settle(qtbot, reader)
+        assert _all_show_pixels(reader)
+        reader._zoom_in()
+        assert _all_show_pixels(reader)
+        app_window.resize(app_window.width() + 150,
+                          app_window.height() + 100)
+        _laid_out(qtbot, reader)
+        assert _all_show_pixels(reader)
+        _key(reader, "Key_W")
+        assert _all_show_pixels(reader)
+
+    def test_resize_then_page_turn_shows_the_page_at_once(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz([(1000, 1500)] * 6),
+                                mode="single", pages=6)
+        _settle(qtbot, reader)
+        app_window.resize(app_window.width() + 150,
+                          app_window.height() + 100)
+        reader._page_step(+1)  # inside the resize debounce
+        assert reader._current_page == 1
+        assert _all_show_pixels(reader)
+        _laid_out(qtbot, reader)
+        assert _all_show_pixels(reader)
+        _settle(qtbot, reader)
+        assert reader._page_labels[0].state() == "sharp"
+
+    def test_no_request_while_zoom_settles_or_after_leaving(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch):
+        make = sized_cbz([(1600, 2400)] * 4)
+        _stage_chapter(app_window, sample_manga, make, pages=4, chapter="2")
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    make, mode="continuous", pages=4)
+        _settle(qtbot, reader)
+        old_source = reader._images[0].source
+        calls = _request_spy(reader, monkeypatch)
+        reader._zoom_in()
+        assert reader._zoom_settle_timer.isActive()
+        qtbot.wait(30)
+        assert calls == []
+        reader._go_next_chapter()  # leaves while the zoom settles
+        assert not reader._zoom_settle_timer.isActive()
+        qtbot.wait(reader.ZOOM_SETTLE_MS * 2)
+        assert not [c for c in calls if c[3] == old_source]
+
+    def test_previews_are_released_outside_the_reading_window(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz([(1600, 2400)] * 12),
+                                mode="continuous", pages=12)
+        _settle(qtbot, reader)
+        reader._zoom_in()  # new rasters: the pages on screen are previews
+        assert reader._preview_pages
+        assert 0 in reader._preview_pages
+        bar = reader._scroll.verticalScrollBar()
+        bar.setValue(reader._page_offsets[10])
+        assert 0 not in reader._preview_pages
+        assert reader._page_slots[0].pixmap().isNull()
+        assert reader._page_slots[0].state() == "empty"
+
+    def test_ratio_change_rerasters_and_keeps_pixels(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch):
+        from PySide6.QtCore import QEvent
+        from PySide6.QtWidgets import QApplication
+        from memanga.gui.pages import reader_layout as rl
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz([(1600, 2400)] * 4),
+                                mode="continuous", pages=4)
+        _settle(qtbot, reader)
+        before = reader._page_rasters[0]
+        size = reader._page_targets[0]
+        monkeypatch.setattr(reader, "_device_ratio", lambda: 2.0)
+        event_type = getattr(QEvent.Type, "DevicePixelRatioChange", None)
+        if event_type is not None:
+            QApplication.sendEvent(reader, QEvent(event_type))
+        else:
+            reader._on_ratio_changed()
+        assert reader._layout_ratio == 2.0
+        assert reader._page_targets[0] == size  # same layout, new raster
+        assert reader._page_rasters[0] == rl.raster_size(size, (1600, 2400),
+                                                          2.0)
+        assert reader._page_rasters[0] != before
+        assert not reader._page_slots[0].pixmap().isNull()
+        _settle(qtbot, reader)
+        assert reader._page_slots[0].state() == "sharp"
+        assert reader._page_slots[0].pixmap().size().toTuple() == \
+            reader._page_rasters[0]
+
+    def test_older_raster_previews_an_empty_page_only(
+            self, app_window, qapp, qtbot, sample_manga, make_cbz):
+        from PySide6.QtGui import QImage
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                make_cbz, mode="continuous", pages=4)
+        _settle(qtbot, reader)
+        widget = reader._page_slots[0]
+        raster = reader._page_rasters[0]
+        token = reader._page_loader.token
+        older = QImage(raster[0] // 2, raster[1] // 2,
+                       QImage.Format.Format_RGB32)
+        older.fill(0)
+        reader._on_page_ready(token, 0, older.width(), older.height(),
+                              400, 600, older, "ok")
+        # Sharp page: the older raster is cached, not shown.
+        assert widget.state() == "sharp"
+        assert widget.pixmap().size().toTuple() == raster
+        assert (0, older.width(), older.height()) in reader._page_cache
+        # Empty page: it beats the placeholder, as a preview.
+        widget.release()
+        reader._shown_pages.discard(0)
+        reader._on_page_ready(token, 0, older.width() - 1,
+                              older.height() - 1, 400, 600,
+                              older.copy(0, 0, older.width() - 1,
+                                         older.height() - 1), "ok")
+        assert widget.state() == "preview"
+        assert (0, older.width() - 1, older.height() - 1) in \
+            reader._page_cache
+
+
+class TestZoomInput:
+    def test_ctrl_wheel_counts_whole_notches(
+            self, app_window, qapp, qtbot, sample_manga, make_cbz,
+            monkeypatch):
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                make_cbz, mode="continuous", pages=4)
+        now = [100.0]
+        monkeypatch.setattr(reader, "_clock", lambda: now[0])
+        _zoom_wheel_at(reader, 100, 100, 60)
+        assert reader._zoom_level == pytest.approx(1.0)
+        _zoom_wheel_at(reader, 100, 100, 60)
+        assert reader._zoom_level == pytest.approx(1.10)
+        _zoom_wheel_at(reader, 100, 100, 60)
+        now[0] += 0.5  # a pause restarts the count
+        _zoom_wheel_at(reader, 100, 100, 60)
+        assert reader._zoom_level == pytest.approx(1.10)
+        now[0] += 1
+        _zoom_wheel_at(reader, 100, 100, 120)
+        _zoom_wheel_at(reader, 100, 100, -120)
+        assert reader._zoom_level == pytest.approx(1.10)
+        now[0] += 1
+        _zoom_wheel_at(reader, 100, 100, 240)
+        assert reader._zoom_level == pytest.approx(1.50)
+
+    def test_wheel_zoom_keeps_the_strip_point_under_the_cursor(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch):
+        from memanga.gui.pages import reader_layout as rl
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz(STRIP_SIZES), mode="continuous")
+        monkeypatch.setattr(reader, "_clock", lambda: 100.0)
+        bar = reader._scroll.verticalScrollBar()
+        bar.setValue(reader._page_offsets[3] + 500)
+        vx, vy = 150, 300
+        point = rl.capture_anchor(reader._page_offsets, reader._page_heights,
+                                  bar.value() + vy)
+
+        def under_cursor():
+            return (rl.resolve_anchor(reader._page_offsets,
+                                      reader._page_heights, point)
+                    - bar.value())
+        _settle(qtbot, reader)
+        showing = sorted(reader._shown_pages)
+        assert showing
+        _zoom_wheel_at(reader, vx, vy)
+        assert abs(under_cursor() - vy) <= 2
+        # The cursor zoom keeps the pixels on screen while it settles.
+        assert all(not reader._page_slots[i].pixmap().isNull()
+                   for i in showing)
+        for _step in range(6):  # one gesture: the first step's pin
+            _zoom_wheel_at(reader, vx, vy)
+        assert reader._zoom_level > 2.0
+        assert abs(under_cursor() - vy) <= 2
+        assert reader._pending_anchor is None
+
+    @staticmethod
+    def _page_point(reader, vx, vy):
+        """(page, fx, fy) of the page point at viewport (vx, vy)."""
+        viewport = reader._scroll.viewport()
+        widget = next(w for w in reader._page_labels
+                      if w.geometry().contains(
+                          w.parentWidget().mapFrom(viewport,
+                                                   _qpoint(vx, vy))))
+        x, y = _point_in_viewport(reader, widget, 0, 0)
+        return (widget.index(), (vx - x) / widget.width(),
+                (vy - y) / widget.height())
+
+    @pytest.mark.parametrize("layout", ["single", "double"])
+    def test_wheel_zoom_keeps_the_page_point_under_the_cursor(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch, layout):
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz([(1000, 1500)] * 6),
+                                mode=layout, pages=6)
+        monkeypatch.setattr(reader, "_clock", lambda: 100.0)
+        reader._go_to_page(1)
+        hbar = reader._scroll.horizontalScrollBar()
+        vbar = reader._scroll.verticalScrollBar()
+        # Zoom until both axes scroll well, then put the view mid-range,
+        # so the pin is not held back by a scroll bound on either axis.
+        for _rung in range(9):
+            if hbar.maximum() >= 200 and vbar.maximum() >= 200:
+                break
+            reader._zoom_in()
+        assert hbar.maximum() >= 200 and vbar.maximum() >= 200
+        assert reader._zoom_level < 4.0
+        hbar.setValue(hbar.maximum() // 2)
+        vbar.setValue(vbar.maximum() // 2)
+        _settled_zoom(qtbot, reader)
+        qapp.processEvents()
+        viewport = reader._scroll.viewport()
+        vx, vy = int(viewport.width() * 0.6), int(viewport.height() * 0.6)
+        page, fx, fy = self._page_point(reader, vx, vy)
+        for _step in range(2):  # one gesture, while rungs remain
+            _zoom_wheel_at(reader, vx, vy)
+            assert _all_show_pixels(reader)  # never blank
+            qapp.processEvents()
+            assert 0 < hbar.value() < hbar.maximum()
+            assert 0 < vbar.value() < vbar.maximum()
+            px, py = _point_in_viewport(reader, reader._page_slots[page],
+                                        fx, fy)
+            assert abs(px - vx) <= 2
+            assert abs(py - vy) <= 2
+
+    def test_wheel_zoom_on_a_page_narrower_than_the_window_clamps(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz([(1000, 1500)] * 6),
+                                mode="single", pages=6)
+        reader._go_to_page(1)
+        _settle(qtbot, reader)
+        qapp.processEvents()
+        viewport = reader._scroll.viewport()
+        vx, vy = int(viewport.width() * 0.6), int(viewport.height() * 0.6)
+        page, fx, fy = self._page_point(reader, vx, vy)
+        _zoom_wheel_at(reader, vx, vy)
+        assert _all_show_pixels(reader)
+        qapp.processEvents()
+        hbar = reader._scroll.horizontalScrollBar()
+        vbar = reader._scroll.verticalScrollBar()
+        # Horizontally the page still fits: the pin can't hold there, and
+        # the view stays at the bound (the page stays centred).
+        assert hbar.maximum() == 0 and hbar.value() == 0
+        # Vertically the page now scrolls and the pin holds.
+        assert 0 < vbar.value() <= vbar.maximum()
+        _px, py = _point_in_viewport(reader, reader._page_slots[page],
+                                     fx, fy)
+        assert abs(py - vy) <= 2
+
+    @staticmethod
+    def _h_centre(reader):
+        bar = reader._scroll.horizontalScrollBar()
+        return ((bar.value() + bar.pageStep() / 2)
+                / (bar.maximum() + bar.pageStep()))
+
+    def test_keyboard_zoom_centres_a_strip_that_becomes_wider(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz([(800, 1200)] * 8),
+                                    mode="continuous")
+        hbar = reader._scroll.horizontalScrollBar()
+        assert hbar.maximum() == 0  # fits the width at 100 %
+        reader._scroll.verticalScrollBar().setValue(
+            reader._page_offsets[3] + 300)
+        before = _top_anchor(reader)
+        for _step in range(2):
+            _key(reader, "Key_Plus")
+            # The top line holds, and the strip's middle stays in the
+            # middle of the window instead of the view sticking left.
+            _same_place(reader, before, _top_anchor(reader))
+            assert abs(self._h_centre(reader) - 0.5) <= 0.01
+        assert hbar.maximum() > 0
+        assert not app_window.app_state.is_chapter_read(title, "1")
+
+    def test_keyboard_zoom_keeps_the_horizontal_centre_of_a_wide_strip(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz([(800, 1200)] * 8),
+                                    mode="continuous")
+        hbar = reader._scroll.horizontalScrollBar()
+        for _rung in range(3):
+            _key(reader, "Key_Plus")
+        assert hbar.maximum() > 100  # scrolls sideways before and after
+        reader._scroll.verticalScrollBar().setValue(
+            reader._page_offsets[3] + 300)
+        hbar.setValue(int(hbar.maximum() * 0.3))  # off centre
+        centre = self._h_centre(reader)
+        before = _top_anchor(reader)
+        for key in ("Key_Plus", "Key_Plus", "Key_Minus"):
+            _key(reader, key)
+            assert 0 < hbar.value() < hbar.maximum()
+            assert abs(self._h_centre(reader) - centre) <= 0.01
+            _same_place(reader, before, _top_anchor(reader))
+        assert not app_window.app_state.is_chapter_read(title, "1")
+
+    def test_wheel_zoom_waits_for_a_pending_restore(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        from memanga.gui.pages import reader_layout as rl
+        title = _stage_chapter(app_window, sample_manga,
+                               sized_cbz(STRIP_SIZES), pages=8)
+        state = app_window.app_state
+        state.set_reader_position(title, "1", mode="continuous",
+                                  page_index=5, page_offset=0.5,
+                                  page_count=8)
+        app_window.show_page("reader", manga=sample_manga, chapter="1")
+        reader = app_window._pages["reader"]
+        assert reader._pending_is_restore
+        _zoom_wheel_at(reader, 100, 100)
+        assert reader._zoom_level == pytest.approx(1.10)
+        assert reader._pending_is_restore
+        assert reader._pending_anchor == rl.Anchor(5, 0.5)
+        app_window.show()
+        _laid_out(qtbot, reader)
+        qtbot.waitUntil(lambda: reader._pending_anchor is None,
+                        timeout=5000)
+        anchor = _top_anchor(reader)
+        assert anchor.page == 5
+        assert abs(anchor.offset - 0.5) * reader._page_heights[5] <= 1
+        assert not state.is_chapter_read(title, "1")
+
+    def test_wheel_zoom_out_at_the_end_never_reads(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch):
+        app_window.config.set("reader.remove_after_read", True)
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz(STRIP_SIZES),
+                                    mode="continuous")
+        asked = _no_tracker_calls(app_window, monkeypatch)
+        bar = reader._scroll.verticalScrollBar()
+        last_bottom = reader._page_offsets[-1] + reader._page_heights[-1]
+        bar.setValue(last_bottom - reader._viewport_height() - 60)
+        _zoom_wheel_at(reader, 150, 300, -120)
+        _zoom_wheel_at(reader, 150, 300, -120)
+        assert reader._zoom_level < 1.0
+        assert not app_window.app_state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+        _key(reader, "Key_End")
+        assert app_window.app_state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+
+    def test_position_saved_after_wheel_zoom_reopens_the_same(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz):
+        reader, title = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                    sized_cbz(STRIP_SIZES),
+                                    mode="continuous")
+        bar = reader._scroll.verticalScrollBar()
+        bar.setValue(reader._page_offsets[3] + 800)
+        _zoom_wheel_at(reader, 150, 250)
+        saved = _top_anchor(reader)
+        app_window.show_page("detail", manga=sample_manga)
+        pos = app_window.app_state.get_reader_position(title, "1")
+        assert pos["page_index"] == saved.page
+        assert pos["page_offset"] == pytest.approx(saved.offset, abs=0.001)
+        app_window.show_page("reader", manga=sample_manga, chapter="1")
+        _laid_out(qtbot, reader)
+        assert reader._zoom_level == pytest.approx(1.0)
+        reopened = _top_anchor(reader)
+        assert reopened.page == saved.page
+        assert abs(reopened.offset - saved.offset) * \
+            reader._page_heights[saved.page] <= 1
+
+
+def _qpoint(x, y):
+    from PySide6.QtCore import QPoint
+    return QPoint(x, y)
+
+
+class TestRetry:
+    @staticmethod
+    def _broken(monkeypatch, members):
+        from PySide6.QtGui import QImage
+        from memanga.gui.pages import reader_pages
+        real = reader_pages.decode_page
+
+        def decode(ref):
+            if ref.member in members:
+                return QImage()
+            return real(ref)
+        monkeypatch.setattr(reader_pages, "decode_page", decode)
+
+    def test_page_over_the_limit_is_known_at_layout_and_never_decoded(
+            self, app_window, qapp, qtbot, sample_manga, tmp_path,
+            declared_png, monkeypatch):
+        def cbz(pages, name):
+            out = tmp_path / name
+            with zipfile.ZipFile(out, "w") as zf:
+                zf.writestr("page000.jpg", _jpg((400, 600)))
+                zf.writestr("page001.png", declared_png(2048, 65536))
+            return out
+        _stage_chapter(app_window, sample_manga, cbz, pages=2)
+        reader = app_window._pages["reader"]
+        calls = _request_spy(reader, monkeypatch)
+        app_window.show_page("reader", manga=sample_manga, chapter="1")
+        widget = reader._page_slots[1]
+        assert widget.state() == "too_large"
+        assert widget.retry_button().isHidden()
+        _settle(qtbot, reader)
+        reader._retry_page(1)
+        _key(reader, "Key_R")
+        _settle(qtbot, reader)
+        assert not [c for c in calls if c[0] == 1]
+        assert widget.state() == "too_large"
+
+    def test_failed_page_retries_once_per_request(
+            self, app_window, qapp, qtbot, sample_manga, make_cbz,
+            monkeypatch):
+        broken = {"page001.jpg", "page004.jpg"}
+        self._broken(monkeypatch, broken)
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                make_cbz, mode="continuous", pages=5)
+        bar = reader._scroll.verticalScrollBar()
+        bar.setValue(reader._page_offsets[1])
+        _settle(qtbot, reader)
+        widget = reader._page_slots[1]
+        assert widget.state() == "failed"
+        assert not widget.retry_button().isHidden()
+        assert widget.retry_button().focusPolicy() == Qt_TabFocus()
+
+        calls = _request_spy(reader, monkeypatch)
+        widget.retry_button().click()
+        _settle(qtbot, reader)
+        assert [c[0] for c in calls] == [1]
+        assert widget.state() == "failed"  # no automatic retry
+
+        broken.discard("page001.jpg")
+        broken.discard("page004.jpg")
+        _key(reader, "Key_R")  # retries the failed pages on screen only
+        _settle(qtbot, reader)
+        assert [c[0] for c in calls] == [1, 1]
+        assert widget.state() == "sharp"
+        assert reader._page_slots[4].state() == "failed"
+
+    def test_retry_keeps_the_reading_position(
+            self, app_window, qapp, qtbot, sample_manga, sized_cbz,
+            monkeypatch):
+        sizes = [(400, 600)] * 2 + [(12, 12)] + [(400, 600)] * 5
+        self._broken(monkeypatch, {"page002.jpg"})
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                sized_cbz(sizes), mode="continuous")
+        _settle(qtbot, reader)
+        widget = reader._page_slots[2]
+        assert widget.state() == "failed"
+        assert widget.height() > 12  # grown for the message and Retry
+        bar = reader._scroll.verticalScrollBar()
+        bar.setValue(reader._page_offsets[5] + 100)
+        before = _top_anchor(reader)
+        reader._retry_page(2)
+        assert widget.height() == 12
+        _same_place(reader, before, _top_anchor(reader))
+        # It fails again: the slot grows back, the place still holds.
+        _settle(qtbot, reader)
+        assert widget.state() == "failed"
+        assert widget.height() > 12
+        _same_place(reader, before, _top_anchor(reader))
+
+    def test_stale_raster_failure_keeps_the_page(
+            self, app_window, qapp, qtbot, sample_manga, make_cbz):
+        from PySide6.QtGui import QImage
+        reader, _ = _open_shown(app_window, qapp, qtbot, sample_manga,
+                                make_cbz, mode="continuous", pages=4)
+        _settle(qtbot, reader)
+        widget = reader._page_slots[0]
+        raster = reader._page_rasters[0]
+        token = reader._page_loader.token
+        # A failure for a raster no longer wanted (an older zoom).
+        reader._on_page_ready(token, 0, raster[0] // 2, raster[1] // 2,
+                              0, 0, QImage(), "failed")
+        assert widget.state() == "sharp"
+        assert 0 not in reader._failed_pages
+        # A failure for the raster wanted now is a failure.
+        reader._on_page_ready(token, 0, raster[0], raster[1], 0, 0,
+                              QImage(), "failed")
+        assert widget.state() == "failed"
+        assert 0 in reader._failed_pages
+
+
+def Qt_TabFocus():
+    from PySide6.QtCore import Qt
+    return Qt.FocusPolicy.TabFocus

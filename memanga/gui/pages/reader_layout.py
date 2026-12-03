@@ -365,3 +365,90 @@ def page_at_fraction(heights: Sequence[int], fraction: float) -> int:
     offsets = strip_offsets(heights)
     return capture_anchor(offsets, heights,
                           fraction * strip_height(heights)).page
+
+
+# ── Raster (decoded pixels) ──────────────────────────────────────────────
+
+# Most pixels a page is decoded and kept at. The layout may show a page
+# larger (fit enlarges up to MAX_UPSCALE, zoom further); the raster is
+# then stretched when painted, never decoded larger.
+RASTER_MAX_PIXELS = 40_000_000
+
+
+def raster_size(layout: Size, natural=None, ratio: float = 1.0,
+                max_pixels: int = RASTER_MAX_PIXELS) -> Size:
+    """Pixel size to decode a page at for a layout size (logical px) on a
+    screen with device pixel ratio *ratio*: one raster pixel per device
+    pixel, but never more pixels than the page has (*natural*, when
+    known) and never over *max_pixels*. One factor for both axes, so the
+    aspect ratio is kept."""
+    ratio = ratio if ratio and ratio > 0 else 1.0
+    ideal_w = max(1, round(max(1, int(layout[0])) * ratio))
+    ideal_h = max(1, round(max(1, int(layout[1])) * ratio))
+    scale = 1.0
+    known = valid_size(natural)
+    if known is not None:
+        scale = min(scale, known[0] / ideal_w, known[1] / ideal_h)
+    scale = min(scale, math.sqrt(max_pixels / (ideal_w * ideal_h)))
+    return (_floor(ideal_w * scale), _floor(ideal_h * scale))
+
+
+# ── Zoom ladder ──────────────────────────────────────────────────────────
+
+ZOOM_LADDER = (0.50, 0.67, 0.75, 0.90, 1.00, 1.10, 1.25, 1.50, 1.75,
+               2.00, 2.50, 3.00, 4.00)
+# Tallest the continuous strip may get (logical px); Qt's widget size
+# limit is 16,777,215 (QWIDGETSIZE_MAX).
+STRIP_MAX_HEIGHT = 16_000_000
+
+
+def zoom_step(current: float, direction: int,
+              top: float = ZOOM_LADDER[-1]) -> float:
+    """The next rung strictly above (*direction* > 0) or below the current
+    zoom, at most *top*; the current zoom (capped at *top*) when there is
+    none."""
+    rungs = [z for z in ZOOM_LADDER if z <= top + 1e-9] or [ZOOM_LADDER[0]]
+    if direction > 0:
+        above = [z for z in rungs if z > current + 1e-9]
+        return above[0] if above else min(current, rungs[-1])
+    below = [z for z in rungs if z < current - 1e-9]
+    return below[-1] if below else rungs[0]
+
+
+def nearest_zoom(value: float, top: float = ZOOM_LADDER[-1]) -> float:
+    """The rung closest to *value* by ratio, at most *top*."""
+    rungs = [z for z in ZOOM_LADDER if z <= top + 1e-9] or [ZOOM_LADDER[0]]
+    value = max(value, 1e-9)
+    return min(rungs, key=lambda z: abs(math.log(z / value)))
+
+
+def max_strip_zoom(sizes: Sequence, column: int, gap: int = 0,
+                   limit: int = STRIP_MAX_HEIGHT) -> float:
+    """Highest rung at which the continuous strip stays within *limit*
+    logical px in height (the lowest rung when none does)."""
+    best = ZOOM_LADDER[0]
+    for zoom in ZOOM_LADDER:
+        heights = [strip_page_size(size, column, zoom)[1] for size in sizes]
+        if strip_height(heights, gap) > limit:
+            break
+        best = zoom
+    return best
+
+
+# ── Zoom pins ────────────────────────────────────────────────────────────
+
+
+def strip_pin_scroll(offsets: Sequence[int], heights: Sequence[int],
+                     point: Anchor, viewport_y: float) -> int:
+    """Scroll value that puts the strip point *point* (a page and the
+    fraction of its height) at *viewport_y* in the viewport; at least 0
+    (the caller's range clamps the top)."""
+    return max(0, resolve_anchor(offsets, heights, point)
+               - int(round(viewport_y)))
+
+
+def centred_pin(extent: float, offset: float, viewport_pos: float) -> int:
+    """Scroll value for content laid out centred in its scroll *extent*
+    (content plus margins): the point *offset* px from the content's
+    centre lands at *viewport_pos* in the viewport; at least 0."""
+    return max(0, int(round(extent / 2 + offset - viewport_pos)))

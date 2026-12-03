@@ -112,7 +112,7 @@ class TestReaderInputDispatch:
         QApplication.sendEvent(page, QKeyEvent(
             QKeyEvent.Type.KeyPress, Qt.Key.Key_Plus,
             Qt.KeyboardModifier.NoModifier))
-        assert page._zoom_level == pytest.approx(1.0 + page.ZOOM_STEP)
+        assert page._zoom_level == pytest.approx(1.10)  # next rung
         QApplication.sendEvent(page, QKeyEvent(
             QKeyEvent.Type.KeyPress, Qt.Key.Key_Minus,
             Qt.KeyboardModifier.NoModifier))
@@ -131,7 +131,7 @@ class TestReaderInputDispatch:
             Qt.MouseButton.NoButton, Qt.KeyboardModifier.ControlModifier,
             Qt.ScrollPhase.NoScrollPhase, False)
         QApplication.sendEvent(target, wheel)
-        assert page._zoom_level == pytest.approx(1.0 + page.ZOOM_STEP)
+        assert page._zoom_level == pytest.approx(1.10)  # next rung
         target.removeEventFilter(page)
 
 

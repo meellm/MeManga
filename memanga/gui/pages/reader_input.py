@@ -6,6 +6,12 @@ pinch for ReaderPage.
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QKeyEvent
 
+from . import reader_layout as rl
+
+# Sent when the window's screen changes its pixel ratio (Qt 6.6 and
+# later); None on older Qt, where a resize or relayout notices instead.
+_RATIO_CHANGE_EVENT = getattr(QEvent.Type, "DevicePixelRatioChange", None)
+
 # Paged fit keys: B "best" fits the whole page, W the width, H the
 # height, O shows the original size.
 FIT_KEYS = {
@@ -44,6 +50,9 @@ class ReaderInputMixin:
             # Fit applies to the paged layouts only; ignored elsewhere.
             if self._view_mode in self.PAGED_MODES:
                 self._set_fit(FIT_KEYS[key])
+        elif key == Qt.Key.Key_R:
+            # Retry the pages on screen that couldn't be loaded.
+            self._retry_visible_failed()
         elif key == Qt.Key.Key_N:
             self._go_next_chapter()
         elif key == Qt.Key.Key_P:
@@ -125,20 +134,37 @@ class ReaderInputMixin:
         else:
             self._go_prev_chapter()
 
-    def _zoom_in(self):
-        if self._zoom_level < self.ZOOM_MAX:
-            self._zoom_level += self.ZOOM_STEP
-            self._rebuild_images()
+    def _zoom_in(self, cursor=None, gesture: bool = False):
+        """Next rung up (keys, toolbar; or a wheel/pinch with *cursor*)."""
+        self._apply_zoom(rl.zoom_step(self._zoom_level, +1, self._zoom_top()),
+                         cursor, gesture)
 
-    def _zoom_out(self):
-        if self._zoom_level > self.ZOOM_MIN:
-            self._zoom_level -= self.ZOOM_STEP
-            self._rebuild_images()
+    def _zoom_out(self, cursor=None, gesture: bool = False):
+        self._apply_zoom(rl.zoom_step(self._zoom_level, -1, self._zoom_top()),
+                         cursor, gesture)
 
     def _reset_zoom(self):
-        if self._zoom_level != 1.0:
-            self._zoom_level = 1.0
-            self._rebuild_images()
+        self._apply_zoom(1.0)
+
+    def _zoom_wheel(self, delta: int, cursor):
+        """Ctrl+wheel: each 120 units in one direction is one rung, pinned
+        at the cursor. The count restarts after a pause or when the
+        direction changes, so fine-resolution wheels and touchpads step
+        rungs as a normal wheel does."""
+        now = self._clock()
+        if (now - self._wheel_zoom_at > self.WHEEL_ZOOM_RESET_S
+                or (self._wheel_zoom_accum
+                    and (delta > 0) != (self._wheel_zoom_accum > 0))):
+            self._wheel_zoom_accum = 0
+        self._wheel_zoom_at = now
+        self._wheel_zoom_accum += delta
+        steps = int(self._wheel_zoom_accum / self.WHEEL_ZOOM_UNITS)
+        self._wheel_zoom_accum -= steps * self.WHEEL_ZOOM_UNITS
+        for _step in range(abs(steps)):
+            if steps > 0:
+                self._zoom_in(cursor, gesture=True)
+            else:
+                self._zoom_out(cursor, gesture=True)
 
     # ── Ctrl+wheel zoom (issue #16) ──────────────────────────────────────
     # The scroll area's viewport eats wheel events for native scrolling.
@@ -170,10 +196,14 @@ class ReaderInputMixin:
                 delta = event.angleDelta().y()
                 if delta == 0:
                     delta = event.pixelDelta().y()
-                if delta > 0:
-                    self._zoom_in()
-                elif delta < 0:
-                    self._zoom_out()
+                # The point under the cursor stays put, when the wheel is
+                # over the page area.
+                cursor = None
+                if (self._scroll is not None
+                        and obj is self._scroll.viewport()):
+                    cursor = event.position()
+                if delta:
+                    self._zoom_wheel(delta, cursor)
                 event.accept()
                 return True  # consumed — don't let viewport scroll too
             # A plain wheel step towards the end is a forward action: with
@@ -251,9 +281,12 @@ class ReaderInputMixin:
     #      is multiplicative: 1.10 = 10% bigger than gesture start.
     #   2. QNativeGestureEvent (macOS trackpad) — fires per OS gesture
     #      tick. event.value() is a small additive delta (~0.04 per tick).
-    # We accumulate deltas until they cross ZOOM_STEP, then snap.
+    # Both step along the zoom ladder, pinned at the gesture's position.
 
     def event(self, ev):
+        if (_RATIO_CHANGE_EVENT is not None
+                and ev.type() == _RATIO_CHANGE_EVENT):
+            self._on_ratio_changed()
         if ev.type() == QEvent.Type.Gesture:
             from PySide6.QtWidgets import QGesture
             pinch = ev.gesture(Qt.GestureType.PinchGesture)
@@ -270,17 +303,15 @@ class ReaderInputMixin:
             # Qt.NativeGestureType.ZoomNativeGesture is the pinch on Mac.
             if gt == Qt.NativeGestureType.ZoomNativeGesture:
                 self._pinch_accum += float(ev.value())
-                self._flush_pinch_accum()
+                self._flush_pinch_accum(self._viewport_point(ev))
                 ev.accept()
                 return True
         return super().event(ev)
 
     def _handle_pinch(self, pinch):
-        """Snap a PinchGesture's `totalScaleFactor` onto our discrete
-        ZOOM_STEP ladder. Starts fresh on each gesture, so users always
-        feel deterministic step behavior even after multiple pinches.
-        """
-        from PySide6.QtWidgets import QGesture
+        """Snap a PinchGesture's `totalScaleFactor` to the nearest rung of
+        the zoom ladder, pinned at the gesture's centre. Starts fresh on
+        each gesture, so steps stay deterministic across pinches."""
         state = pinch.state()
         if state == Qt.GestureState.GestureStarted:
             self._pinch_baseline = self._zoom_level
@@ -292,23 +323,37 @@ class ReaderInputMixin:
             except Exception:
                 factor = 1.0
             baseline = getattr(self, "_pinch_baseline", self._zoom_level)
-            target = max(self.ZOOM_MIN, min(self.ZOOM_MAX, baseline * factor))
-            # Snap to the nearest ZOOM_STEP so we don't constantly
-            # re-render at fractional sizes.
-            stepped = round(target / self.ZOOM_STEP) * self.ZOOM_STEP
-            if abs(stepped - self._zoom_level) >= self.ZOOM_STEP / 2:
-                self._zoom_level = stepped
-                self._rebuild_images()
+            rung = rl.nearest_zoom(baseline * factor, self._zoom_top())
+            if abs(rung - self._zoom_level) > 1e-6:
+                cursor = None
+                try:
+                    if self._scroll is not None:
+                        cursor = self._scroll.viewport().mapFromGlobal(
+                            pinch.centerPoint().toPoint())
+                except (AttributeError, RuntimeError, TypeError):
+                    cursor = None
+                self._apply_zoom(rung, cursor, gesture=True)
 
-    def _flush_pinch_accum(self):
-        """Drain the macOS native-gesture accumulator one ZOOM_STEP at a time."""
+    def _viewport_point(self, ev):
+        """A gesture event's position in the scroll viewport, if any."""
+        try:
+            if self._scroll is None:
+                return None
+            return self._scroll.viewport().mapFrom(
+                self, ev.position().toPoint())
+        except (AttributeError, RuntimeError, TypeError):
+            return None
+
+    def _flush_pinch_accum(self, cursor=None):
+        """Drain the macOS native-gesture accumulator one rung at a time."""
         # value() is additive per tick on macOS; positive = zoom in.
-        while self._pinch_accum >= self.ZOOM_STEP / 4:
-            self._zoom_in()
-            self._pinch_accum -= self.ZOOM_STEP / 4
-        while self._pinch_accum <= -self.ZOOM_STEP / 4:
-            self._zoom_out()
-            self._pinch_accum += self.ZOOM_STEP / 4
+        step = self.NATIVE_ZOOM_STEP
+        while self._pinch_accum >= step:
+            self._zoom_in(cursor, gesture=True)
+            self._pinch_accum -= step
+        while self._pinch_accum <= -step:
+            self._zoom_out(cursor, gesture=True)
+            self._pinch_accum += step
 
     def _toggle_fit_width(self):
         """F: in the paged layouts, fit page <-> fit width; in

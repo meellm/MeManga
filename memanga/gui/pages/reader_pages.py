@@ -33,7 +33,8 @@ from PySide6.QtCore import (QBuffer, QByteArray, QIODevice, QObject, QSize,
                             Qt, Signal)
 from PySide6.QtGui import QImage, QImageReader, QPainter, QPixmap
 
-from ...image_limits import MAX_PAGE_PIXELS, check_image_size
+from ...image_limits import (MAX_PAGE_PIXELS, ImageTooLargeError,
+                             check_image_size)
 
 logger = logging.getLogger(__name__)
 
@@ -692,6 +693,21 @@ def _decode(ref: PageRef) -> QImage:
     return QImage()
 
 
+# Why the last decode on this thread failed: "too_large" when the image
+# declared more than the pixel limit, else "failed". Per thread, since
+# decodes run on the loader's workers.
+_decode_failure = threading.local()
+
+DECODE_OK = "ok"
+DECODE_FAILED = "failed"
+DECODE_TOO_LARGE = "too_large"
+
+
+def decode_failure_reason() -> str:
+    """Reason of the last failed decode on the calling thread."""
+    return getattr(_decode_failure, "reason", DECODE_FAILED)
+
+
 def decode_page(ref: PageRef) -> QImage:
     """Decode one page at full resolution. Null image on failure, which
     is logged as a warning with its cause.
@@ -699,9 +715,12 @@ def decode_page(ref: PageRef) -> QImage:
     Each call opens and closes its own handle, so concurrent decodes never
     share a file object and no handle outlives the call."""
     where = ref.member or ref.page
+    _decode_failure.reason = DECODE_FAILED
     try:
         img = _decode(ref)
     except Exception as e:
+        if isinstance(e, ImageTooLargeError):
+            _decode_failure.reason = DECODE_TOO_LARGE
         logger.warning("Couldn't decode reader page %s (%s): %s",
                        ref.source, where, e)
         logger.debug("Reader page decode traceback", exc_info=True)
@@ -772,6 +791,14 @@ class PixmapCache:
     def total_bytes(self) -> int:
         return self._bytes
 
+    def latest_for(self, page: int) -> Optional[QPixmap]:
+        """The most recently used pixmap of *page* at any size (for a
+        preview), without changing the recency order."""
+        for key in reversed(self._items):
+            if key[0] == page:
+                return self._items[key]
+        return None
+
     def keys(self) -> List[tuple]:
         return list(self._items)
 
@@ -808,8 +835,9 @@ class PageLoader(QObject):
     read the token."""
 
     # token, page index, target width, target height, decoded natural
-    # width and height ((0, 0) = failed), scaled image (null = failed)
-    page_ready = Signal(int, int, int, int, int, int, QImage)
+    # width and height ((0, 0) = failed), scaled image (null = failed),
+    # and the outcome: DECODE_OK, DECODE_FAILED or DECODE_TOO_LARGE.
+    page_ready = Signal(int, int, int, int, int, int, QImage, str)
 
     def __init__(self, parent=None, max_workers: int = 2):
         super().__init__(parent)
@@ -926,6 +954,7 @@ class PageLoader(QObject):
                          target_w: int, target_h: int):
         if self._closed or token != self._token:
             return
+        _decode_failure.reason = DECODE_FAILED
         try:
             image, natural = render_page(ref, target_w, target_h)
         except Exception as e:
@@ -936,7 +965,9 @@ class PageLoader(QObject):
         if self._closed or token != self._token:
             return
         try:
+            reason = (DECODE_OK if not image.isNull()
+                      else decode_failure_reason())
             self.page_ready.emit(token, index, target_w, target_h,
-                                 natural[0], natural[1], image)
+                                 natural[0], natural[1], image, reason)
         except RuntimeError:
             pass  # loader deleted while the app was closing

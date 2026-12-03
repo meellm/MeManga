@@ -20,8 +20,10 @@ from .base import BasePage
 from .reader_input import ReaderInputMixin
 from .reader_navigation import ReaderNavigationMixin
 from .reader_view_modes import ReaderViewModeMixin
-from .reader_pages import (PageLoader, PageRef, PixmapCache,
-                           index_chapter_file, index_chapter_folder)
+from .reader_pages import (DECODE_TOO_LARGE, PageLoader, PageRef,
+                           PixmapCache, index_chapter_file,
+                           index_chapter_folder)
+from .reader_page_widget import PageWidget
 from . import reader_layout as rl
 from .. import theme as T
 from .. import trash
@@ -51,9 +53,21 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
     page turning in reader_view_modes, page indexing and decoding in
     reader_pages."""
 
-    ZOOM_MIN = 0.5
-    ZOOM_MAX = 2.5
-    ZOOM_STEP = 0.25
+    # Zoom moves along reader_layout.ZOOM_LADDER (50-400 %).
+    ZOOM_MIN = rl.ZOOM_LADDER[0]
+    ZOOM_MAX = rl.ZOOM_LADDER[-1]
+    # Zoom asks for sharp pages only once its steps have stopped for this
+    # long; meanwhile the pages on screen are shown stretched.
+    ZOOM_SETTLE_MS = 150
+    # Wheel and pinch zoom steps keep the first step's pin while they
+    # come this close together, in time (s) and cursor travel (px).
+    ZOOM_GESTURE_S = 0.4
+    ZOOM_GESTURE_PX = 4
+    # Ctrl+wheel: wheel units per rung, and the pause that resets the
+    # count. macOS pinch: accumulated value per rung.
+    WHEEL_ZOOM_UNITS = 120
+    WHEEL_ZOOM_RESET_S = 0.4
+    NATIVE_ZOOM_STEP = 0.0625
     # Page geometry (fit, spreads, strip, position anchor, read rule)
     # comes from reader_layout. A viewport size change re-fits the pages
     # once it has stopped changing for this long.
@@ -90,10 +104,17 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._page_loader.page_ready.connect(
             self._on_page_ready, Qt.ConnectionType.QueuedConnection)
         self._page_cache = PixmapCache(self.PAGE_CACHE_BYTES)
-        self._page_slots: Dict[int, QLabel] = {}
-        # Display size each laid-out page widget was built for; a decoded
-        # page is shown only in a slot of exactly its size.
+        self._page_slots: Dict[int, PageWidget] = {}
+        # Layout size each page widget was built for, and the raster size
+        # its pixels are wanted at (the cache and request key).
         self._page_targets: Dict[int, Tuple[int, int]] = {}
+        self._page_rasters: Dict[int, Tuple[int, int]] = {}
+        # Device pixel ratio the current layout's rasters are for.
+        self._layout_ratio = 1.0
+        # Pages showing pixels of another size than wanted, and the
+        # pixmaps a paged rebuild carries into its new widgets.
+        self._preview_pages: Set[int] = set()
+        self._carry: Dict[int, QPixmap] = {}
         # Widest a page or spread may be (failure messages wrap to it).
         self._page_target_w = rl.STRIP_DEFAULT_WIDTH
         self._page_offsets: List[int] = []
@@ -135,6 +156,19 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._relayout_timer.timeout.connect(self._on_viewport_resized)
         self._shown_pages: Set[int] = set()
         self._failed_pages: Set[int] = set()
+        # Failed pages that are over the pixel limit: never decoded, no
+        # Retry. Also in _failed_pages.
+        self._too_large_pages: Set[int] = set()
+        # Zoom: decode requests wait for this after the last step; the
+        # pin of the current wheel/pinch gesture; Ctrl+wheel accumulator.
+        self._zoom_settle_timer = QTimer(self)
+        self._zoom_settle_timer.setSingleShot(True)
+        self._zoom_settle_timer.setInterval(self.ZOOM_SETTLE_MS)
+        self._zoom_settle_timer.timeout.connect(self._on_zoom_settled)
+        self._gesture_pin = None
+        self._wheel_zoom_accum = 0
+        self._wheel_zoom_at = -1e9
+        self._clock = time.monotonic
         # Issue #389: remove-after-read for a finished chapter, deferred
         # until the reader leaves it: (title, chapter, artifact path).
         self._pending_removal: Optional[Tuple[str, str, Path]] = None
@@ -189,10 +223,10 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # ── Touchpad pinch zoom (issue #16) ──────────────────────────────
         # Grab the high-level PinchGesture on Windows/Linux. On macOS the
         # OS sends NativeGesture events instead — those are caught in
-        # event() below. Both paths converge on _apply_zoom_factor().
+        # event() below. Both paths converge on _apply_zoom().
         self.grabGesture(Qt.GestureType.PinchGesture)
         # Pinch accumulator: native-gesture deltas are tiny per-tick so we
-        # batch them up before snapping to the next ZOOM_STEP.
+        # batch them up, NATIVE_ZOOM_STEP per rung of the zoom ladder.
         self._pinch_accum = 0.0
 
         # ── Click-and-drag pan state (issue #21) ─────────────────────────
@@ -245,12 +279,16 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
 
         if self._view_mode == "continuous":
             anchor = self._capture_anchor()
+            # A resume position still waiting stays a restore: it wins
+            # over the relayout and keeps its guards.
+            restore = (self._pending_is_restore
+                       and anchor is self._pending_anchor)
             # Issue #389: zoom / fit-width only changes page sizes, so
             # the placeholders are resized in place. Recreating every
             # page widget of a long chapter stalled the UI.
             if not self._resize_continuous_pages():
                 self._rebuild_page_widgets()
-            self._hold_anchor(anchor)
+            self._hold_anchor(anchor, restore=restore)
             # Request pages for where the position now is.
             self._update_page_window()
         else:
@@ -263,9 +301,268 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             else:
                 self._restore_centre(centre)
 
-        if hasattr(self, "_zoom_label") and self._zoom_label:
-            self._zoom_label.setText(f"{int(self._zoom_level * 100)}%")
+        self._show_zoom_label()
         self._update_progress_display(mark=False)
+
+    def _show_zoom_label(self):
+        label = getattr(self, "_zoom_label", None)
+        if label:
+            try:
+                label.setText(f"{round(self._zoom_level * 100)}%")
+            except RuntimeError:
+                pass
+
+    # ── Zoom (ladder, settle, pins) ───────────────────────────────────
+
+    def _zoom_top(self) -> float:
+        """Highest zoom allowed now: the top rung, or lower in continuous
+        when a long strip would exceed Qt's widget size limit."""
+        if self._view_mode == "continuous" and self._page_sizes:
+            spacing = 1
+            if self._image_layout is not None:
+                try:
+                    spacing = max(0, self._image_layout.spacing())
+                except RuntimeError:
+                    pass
+            return rl.max_strip_zoom(self._page_sizes, self._strip_column(),
+                                     spacing)
+        return rl.ZOOM_LADDER[-1]
+
+    def _apply_zoom(self, level: float, cursor=None, gesture: bool = False):
+        """Zoom to *level* (clamped to the ladder and the strip limit).
+        The layout changes at once, held by one pin: a resume position
+        still waiting wins; else the page point under *cursor* (wheel,
+        pinch; viewport coordinates); else the keyboard rule (top edge in
+        continuous, centre in paged). Decode requests wait for the settle
+        timer, so the pages on screen stay, stretched, until then."""
+        level = max(rl.ZOOM_LADDER[0], min(level, self._zoom_top()))
+        if abs(level - self._zoom_level) < 1e-6:
+            return
+        if not self._scroll or not self._images:
+            self._zoom_level = level
+            return
+        if not gesture:
+            self._gesture_pin = None
+        pin = self._capture_zoom_pin(cursor, gesture)
+        self._zoom_level = level
+        self._zoom_settle_timer.start()
+        self._relayout_for_zoom(pin)
+
+    def _on_zoom_settled(self):
+        """Zoom steps stopped: ask for the sharp pages now."""
+        self._update_page_window()
+
+    def _capture_zoom_pin(self, cursor, gesture: bool):
+        """The content point under *cursor*, as a pin that survives the
+        zoom: (``"strip"``, page point, vy, dx at 100 %, vx) in continuous,
+        (``"paged"``, dx, dy at 100 %, vx, vy) in paged. dx/dy are offsets
+        from the content's centre. None when the keyboard rule applies."""
+        if cursor is None or self._scroll is None or not self._images:
+            return None
+        if self._pending_anchor is not None:
+            return None  # a held or resume position wins
+        try:
+            viewport = self._scroll.viewport()
+            vx, vy = float(cursor.x()), float(cursor.y())
+            if not (0 <= vx < viewport.width()
+                    and 0 <= vy < viewport.height()):
+                return None
+            hbar = self._scroll.horizontalScrollBar()
+            vbar = self._scroll.verticalScrollBar()
+        except (AttributeError, RuntimeError):
+            return None
+        now = self._clock()
+        if gesture and self._gesture_pin is not None:
+            at, (gx, gy), pin = self._gesture_pin
+            if (now - at < self.ZOOM_GESTURE_S
+                    and abs(gx - vx) < self.ZOOM_GESTURE_PX
+                    and abs(gy - vy) < self.ZOOM_GESTURE_PX):
+                self._gesture_pin = (now, (gx, gy), pin)
+                return pin
+        zoom = max(self._zoom_level, 1e-9)
+        h_extent = hbar.maximum() + hbar.pageStep()
+        dx = hbar.value() + vx - h_extent / 2
+        if self._view_mode == "continuous":
+            if not self._page_offsets:
+                return None
+            point = rl.capture_anchor(self._page_offsets, self._page_heights,
+                                      vbar.value() + vy)
+            half = self._page_targets.get(point.page, (0, 0))[0] / 2
+            dx = max(-half, min(half, dx))
+            pin = ("strip", point, vy, dx / zoom, vx)
+        else:
+            v_extent = vbar.maximum() + vbar.pageStep()
+            dy = vbar.value() + vy - v_extent / 2
+            first, last = self._current_view()
+            sizes = [self._page_targets.get(i, (0, 0))
+                     for i in range(first, last + 1)]
+            half_w = sum(w for w, _h in sizes) / 2
+            half_h = max((h for _w, h in sizes), default=0) / 2
+            dx = max(-half_w, min(half_w, dx))
+            dy = max(-half_h, min(half_h, dy))
+            pin = ("paged", dx / zoom, dy / zoom, vx, vy)
+        self._gesture_pin = (now, (vx, vy), pin) if gesture else None
+        return pin
+
+    def _relayout_for_zoom(self, pin):
+        """Lay out at the new zoom, holding *pin* (or the keyboard rule
+        when None). Every scroll the reader sets here goes through the
+        held-position guards: it never marks the chapter read, and it
+        restarts the furthest point."""
+        if pin is None:
+            # Keyboard and toolbar zoom (or a held position): continuous
+            # holds the top anchor vertically and the content fraction at
+            # the viewport's horizontal centre; paged keeps its centre.
+            h_centre = (self._strip_h_centre()
+                        if self._view_mode == "continuous" else None)
+            self._rebuild_images()
+            if h_centre is not None:
+                self._place_strip_h_centre(h_centre)
+            return
+        hbar = self._scroll.horizontalScrollBar()
+        vbar = self._scroll.verticalScrollBar()
+        if pin[0] == "strip":
+            _kind, point, vy, dx, vx = pin
+            if not self._resize_continuous_pages():
+                self._rebuild_page_widgets()
+            self._settle_scroll()
+            y = rl.strip_pin_scroll(self._page_offsets, self._page_heights,
+                                    point, vy)
+            self._hold_anchor(rl.capture_anchor(
+                self._page_offsets, self._page_heights, y))
+            self._place_centred(hbar, dx * self._zoom_level, vx)
+            self._update_page_window()
+        else:
+            _kind, dx, dy, vx, vy = pin
+            self._rebuild_page_widgets()
+            self._settle_scroll()
+            self._place_centred(hbar, dx * self._zoom_level, vx)
+            self._place_centred(vbar, dy * self._zoom_level, vy)
+        self._show_zoom_label()
+        self._update_progress_display(mark=False)
+
+    def _strip_h_centre(self) -> Optional[float]:
+        """Continuous: the content fraction at the viewport's horizontal
+        centre (0.5 while the strip fits the width)."""
+        try:
+            bar = self._scroll.horizontalScrollBar()
+            span = bar.maximum() + bar.pageStep()
+        except (AttributeError, RuntimeError):
+            return None
+        if span <= 0:
+            return None
+        return (bar.value() + bar.pageStep() / 2) / span
+
+    def _place_strip_h_centre(self, fraction: float):
+        """Put content fraction *fraction* back at the viewport's
+        horizontal centre (clamped by the range). Horizontal only, so the
+        vertical guards (furthest point, deferred wheel checks) are not
+        involved."""
+        try:
+            bar = self._scroll.horizontalScrollBar()
+            span = bar.maximum() + bar.pageStep()
+            bar.setValue(int(round(fraction * span - bar.pageStep() / 2)))
+        except (AttributeError, RuntimeError):
+            pass
+
+    @staticmethod
+    def _place_centred(bar, offset: float, viewport_pos: float):
+        """Scroll *bar* so the point *offset* px from the centred
+        content's middle is at *viewport_pos* (clamped by the range)."""
+        try:
+            extent = bar.maximum() + bar.pageStep()
+            bar.setValue(rl.centred_pin(extent, offset, viewport_pos))
+        except RuntimeError:
+            pass
+
+    # ── Rasters and device pixel ratio ────────────────────────────────
+
+    def _device_ratio(self) -> float:
+        """Device pixel ratio of the screen the reader is on."""
+        try:
+            widget = (self._scroll.viewport() if self._scroll is not None
+                      else self)
+            ratio = float(widget.devicePixelRatioF())
+        except (AttributeError, RuntimeError):
+            return 1.0
+        return ratio if ratio > 0 else 1.0
+
+    def _raster_for(self, index: int, size: Tuple[int, int]) -> Tuple[int, int]:
+        """Raster size of page *index* laid out at *size*: one pixel per
+        device pixel, capped at its natural size and the pixel budget."""
+        natural = (self._page_sizes[index]
+                   if 0 <= index < len(self._page_sizes) else None)
+        return rl.raster_size(size, natural, self._layout_ratio)
+
+    def _on_ratio_changed(self):
+        """The window moved to a screen with another pixel ratio: same
+        layout, new rasters; the pages show stretched until then."""
+        if getattr(self, "_scroll", None) is None or not self._images:
+            return
+        if abs(self._device_ratio() - self._layout_ratio) < 1e-6:
+            return
+        self._refresh_rasters()
+
+    def _refresh_rasters(self):
+        self._layout_ratio = self._device_ratio()
+        for index, widget in list(self._page_slots.items()):
+            size = self._page_targets.get(index)
+            if size is None:
+                continue
+            raster = self._raster_for(index, size)
+            if raster == self._page_rasters.get(index):
+                continue
+            self._page_rasters[index] = raster
+            try:
+                widget.set_raster(raster)
+            except RuntimeError:
+                continue
+            if index in self._failed_pages:
+                continue
+            self._shown_pages.discard(index)
+            cached = self._page_cache.get((index, raster[0], raster[1]))
+            if cached is not None:
+                self._set_page_pixmap(index, widget, cached)
+        self._update_page_window()
+
+    # ── Failed pages: Retry ───────────────────────────────────────────
+
+    def _retry_page(self, index: int):
+        """Retry one failed page (button or R): back to the placeholder at
+        its layout size, the reading position held, one decode request.
+        Pages over the pixel limit are never retried."""
+        if (index not in self._failed_pages or index in self._too_large_pages
+                or not 0 <= index < len(self._images)):
+            return
+        widget = self._page_slots.get(index)
+        self._failed_pages.discard(index)
+        size = self._page_targets.get(index)
+        raster = self._page_rasters.get(index)
+        if widget is not None and size is not None:
+            anchor = self._capture_anchor()
+            try:
+                resized = (widget.width(), widget.height()) != size
+                widget.set_empty()
+                widget.setFixedSize(size[0], size[1])
+            except RuntimeError:
+                resized = False
+            if resized:
+                self._after_page_resized(anchor)
+        if raster is None:
+            return
+        self._page_loader.request(index, self._images[index],
+                                  raster[0], raster[1])
+
+    def _retry_visible_failed(self):
+        """R: retry every failed page that is on screen."""
+        visible = self._visible_page_range()
+        if visible is None:
+            return
+        first, last, _step = visible
+        for index in range(first, last + 1):
+            if (index in self._failed_pages
+                    and index not in self._too_large_pages):
+                self._retry_page(index)
 
     # ── Layout model inputs and the held reading position ─────────────
 
@@ -518,12 +815,23 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             return
         if self._layout_viewport_size() == self._layout_viewport:
             # Same size as the current layout: nothing to lay out, but a
-            # resume position waiting for a real range may apply now.
+            # resume position waiting for a real range may apply now, and
+            # a new screen may want other rasters.
             self._apply_pending_anchor()
+            self._on_ratio_changed()
             return
         self._rebuild_images()
 
     def _rebuild_page_widgets(self, measure: bool = True):
+        # Pixels on screen are carried into the new widgets as previews,
+        # so a relayout of the same pages never blanks them.
+        self._carry = {}
+        for index, widget in self._page_slots.items():
+            try:
+                if not widget.pixmap().isNull():
+                    self._carry[index] = widget.pixmap()
+            except RuntimeError:
+                pass
         # Drain the layout completely — labels AND the dual-page HBox
         # spread layouts. Previously we only deleted labels, which left
         # orphaned QHBoxLayout items behind on every dual<->single flip.
@@ -548,7 +856,10 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                     self._image_layout.removeItem(item)
                 i -= 1
 
-        self._render_images(measure)
+        try:
+            self._render_images(measure)
+        finally:
+            self._carry = {}
 
     def _clear_sub_layout(self, layout):
         """Recursively drain a layout's children + delete widgets."""
@@ -911,20 +1222,30 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
     # new loader token, so late results from the previous chapter are
     # ignored.
 
-    def _page_label(self, index: int, size: Tuple[int, int]) -> QLabel:
-        """Placeholder label for one page at its display *size* (from
-        the layout model), filled at once when the page is already
-        cached at that size."""
-        lbl = QLabel()
-        lbl.setFixedSize(size[0], size[1])
-        self._page_slots[index] = lbl
+    def _page_label(self, index: int, size: Tuple[int, int]) -> PageWidget:
+        """Page widget for one page at its layout *size* (from the layout
+        model). Sharp at once when its raster is cached; else it shows any
+        pixels of that page still around (carried from the widget it
+        replaces, or another raster in the cache) as a preview."""
+        widget = PageWidget(index)
+        widget.retry_requested.connect(self._retry_page)
+        widget.setFixedSize(size[0], size[1])
+        raster = self._raster_for(index, size)
+        widget.set_raster(raster)
+        self._page_slots[index] = widget
         self._page_targets[index] = size
-        cached = self._page_cache.get((index, size[0], size[1]))
+        self._page_rasters[index] = raster
+        if index in self._failed_pages:
+            self._show_page_failed(widget, index)
+            return widget
+        cached = self._page_cache.get((index, raster[0], raster[1]))
+        if cached is None:
+            cached = self._carry.get(index)
+        if cached is None:
+            cached = self._page_cache.latest_for(index)
         if cached is not None:
-            self._set_page_pixmap(index, lbl, cached)
-        elif index in self._failed_pages:
-            self._show_page_failed(lbl, index)
-        return lbl
+            self._set_page_pixmap(index, widget, cached)
+        return widget
 
     def _resize_continuous_pages(self) -> bool:
         """Resize the continuous-mode placeholders for a new zoom, width
@@ -936,22 +1257,32 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                 or len(self._page_labels) != len(self._images)):
             return False
         self._layout_viewport = self._layout_viewport_size()
+        self._layout_ratio = self._device_ratio()
         sizes = self._strip_page_sizes()
         self._page_target_w = int(self._strip_column() * self._zoom_level)
         try:
-            for index, lbl in enumerate(self._page_labels):
+            for index, widget in enumerate(self._page_labels):
                 size = sizes[index]
-                if self._page_targets.get(index) == size:
+                raster = self._raster_for(index, size)
+                if (self._page_targets.get(index) == size
+                        and self._page_rasters.get(index) == raster):
                     continue
                 self._page_targets[index] = size
-                self._shown_pages.discard(index)
-                lbl.clear()
-                lbl.setFixedSize(size[0], size[1])
-                cached = self._page_cache.get((index, size[0], size[1]))
+                self._page_rasters[index] = raster
+                # Geometry now, pixels later: the pixels on screen stay,
+                # stretched, until the sharp raster arrives.
+                widget.setFixedSize(size[0], size[1])
+                widget.set_raster(raster)
+                if index in self._failed_pages:
+                    self._show_page_failed(widget, index)
+                    continue
+                cached = self._page_cache.get((index, raster[0], raster[1]))
                 if cached is not None:
-                    self._set_page_pixmap(index, lbl, cached)
-                elif index in self._failed_pages:
-                    self._show_page_failed(lbl, index)
+                    self._set_page_pixmap(index, widget, cached)
+                elif widget.state() != "sharp":
+                    self._shown_pages.discard(index)
+                    if not widget.pixmap().isNull():
+                        self._preview_pages.add(index)
         except RuntimeError:
             return False  # a label is already gone: rebuild instead
         self._recompute_page_offsets()
@@ -1022,59 +1353,94 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         plan, (keep_lo, keep_hi) = self._window_plan()
         if not plan:
             return
+        # While zoom steps are still coming, nothing is decoded: the
+        # pages show stretched, and the settle timer asks once.
+        hold = self._zoom_settle_timer.isActive()
         wanted = []
         for index, size in plan:
-            if index in self._failed_pages or (
-                    index in self._shown_pages
-                    and self._page_targets.get(index) == size):
+            if index in self._failed_pages:
+                continue  # over the limit, or failed: Retry asks again
+            if self._page_targets.get(index) == size:
+                raster = self._page_rasters.get(index)
+            else:
+                raster = self._raster_for(index, size)
+            if raster is None:
+                raster = self._raster_for(index, size)
+            if (index in self._shown_pages
+                    and self._page_rasters.get(index) == raster):
                 continue
-            key = (index, size[0], size[1])
+            key = (index, raster[0], raster[1])
             wanted.append(key)
             cached = self._page_cache.get(key)
             if cached is not None:
-                label = self._page_slots.get(index)
-                if label is not None and self._page_targets.get(index) == size:
-                    self._set_page_pixmap(index, label, cached)
+                widget = self._page_slots.get(index)
+                if (widget is not None
+                        and self._page_rasters.get(index) == raster):
+                    self._set_page_pixmap(index, widget, cached)
                 continue
-            self._page_loader.request(index, self._images[index],
-                                      size[0], size[1])
+            if not hold:
+                self._page_loader.request(index, self._images[index],
+                                          raster[0], raster[1])
         self._page_loader.cancel_outside(wanted)
 
         self._page_keep = (keep_lo, keep_hi)
-        for index in [i for i in self._shown_pages
+        for index in [i for i in self._shown_pages | self._preview_pages
                       if not keep_lo <= i <= keep_hi]:
             self._shown_pages.discard(index)
-            label = self._page_slots.get(index)
-            if label is not None:
+            self._preview_pages.discard(index)
+            widget = self._page_slots.get(index)
+            if widget is not None:
                 try:
-                    label.clear()
+                    widget.release()
                 except RuntimeError:
                     pass  # deleted by a rebuild
 
     def _on_page_ready(self, token: int, index: int, target_w: int,
                        target_h: int, natural_w: int, natural_h: int,
-                       image):
-        """A worker finished a page (GUI thread, via queued signal)."""
+                       image, reason: str = ""):
+        """A worker finished a page (GUI thread, via queued signal). The
+        key is the raster size it was asked at."""
         key = (index, target_w, target_h)
         if not self._page_loader.finish(token, key):
             return  # from a previous chapter
-        size = (target_w, target_h)
-        label = (self._page_slots.get(index)
-                 if self._page_targets.get(index) == size else None)
+        widget = self._page_slots.get(index)
         if image.isNull():
+            current = self._page_rasters.get(index)
+            if (reason != DECODE_TOO_LARGE and widget is not None
+                    and current is not None
+                    and current != (target_w, target_h)):
+                # A failure at a raster no longer wanted (an older zoom)
+                # says nothing about the page now: the request at the
+                # current raster decides. The pixels on screen stay.
+                return
             self._failed_pages.add(index)
-            if label is not None:
+            if reason == DECODE_TOO_LARGE:
+                self._too_large_pages.add(index)
+            self._shown_pages.discard(index)
+            self._preview_pages.discard(index)
+            if widget is not None:
                 anchor = self._capture_anchor()
-                if self._show_page_failed(label, index):
+                if self._show_page_failed(widget, index):
                     self._after_page_resized(anchor)
             return
         if self._correct_page_size(index, natural_w, natural_h):
             return  # laid out again at the real size; requested anew
         pixmap = QPixmap.fromImage(image)
+        del image  # the decoded image isn't needed once converted
         self._page_cache.put(key, pixmap)
         keep_lo, keep_hi = self._page_keep
-        if label is not None and keep_lo <= index <= keep_hi:
-            self._set_page_pixmap(index, label, pixmap)
+        if (widget is None or index in self._failed_pages
+                or not keep_lo <= index <= keep_hi):
+            return
+        try:
+            if self._page_rasters.get(index) == (target_w, target_h):
+                self._set_page_pixmap(index, widget, pixmap)
+            elif widget.pixmap().isNull():
+                # An older raster still beats the placeholder; a sharper
+                # one already on screen is never replaced by it.
+                self._set_page_pixmap(index, widget, pixmap)
+        except RuntimeError:
+            pass  # deleted by a rebuild
 
     def _correct_page_size(self, index: int, natural_w: int,
                            natural_h: int) -> bool:
@@ -1115,14 +1481,21 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._recompute_page_offsets()
         self._hold_anchor(anchor)
 
-    def _set_page_pixmap(self, index: int, label: QLabel, pixmap: QPixmap):
+    def _set_page_pixmap(self, index: int, widget: PageWidget,
+                         pixmap: QPixmap):
+        """Show *pixmap* on the page's widget: sharp when it has the
+        wanted raster size, else as a preview."""
         try:
-            if label.size() != pixmap.size():
-                return  # built for another size: never stretch a page
-            label.setPixmap(pixmap)
+            widget.set_pixmap(pixmap)
+            sharp = widget.state() == "sharp"
         except RuntimeError:
             return  # deleted by a rebuild
-        self._shown_pages.add(index)
+        if sharp:
+            self._shown_pages.add(index)
+            self._preview_pages.discard(index)
+        else:
+            self._shown_pages.discard(index)
+            self._preview_pages.add(index)
 
     def _recompute_page_offsets(self):
         """Restack the continuous pages from their widgets' heights."""
@@ -1140,34 +1513,42 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._page_offsets = rl.strip_offsets(heights, spacing,
                                               self._page_offsets[0])
 
-    def _show_page_failed(self, label: QLabel, index: int) -> bool:
-        """Show why a page is missing. True when its slot had to grow to
+    def _show_page_failed(self, widget: PageWidget, index: int) -> bool:
+        """Show why a page is missing: over the pixel limit (no Retry), or
+        it couldn't be loaded (Retry). True when its slot had to grow to
         fit the message (the caller restacks continuous pages)."""
         try:
-            label.setStyleSheet(
-                f"color: {T.FG_MUTED}; font-size: {T.FONT_SIZE_SM}pt;")
-            label.setWordWrap(True)
             ref = (self._images[index] if 0 <= index < len(self._images)
                    else None)
-            if ref is not None and exceeds_pixel_limit(ref.width, ref.height):
-                label.setText(f"Page {index + 1} is too large to show "
-                              f"({ref.width} x {ref.height} pixels).")
+            too_large = index in self._too_large_pages
+            if (too_large and ref is not None
+                    and exceeds_pixel_limit(ref.width, ref.height)):
+                text = (f"Page {index + 1} is too large to show "
+                        f"({ref.width} x {ref.height} pixels).")
+            elif too_large:
+                text = f"Page {index + 1} is too large to show."
             else:
-                label.setText(f"Page {index + 1} couldn't be loaded.")
-            # A small page's slot can be too small for the message: grow
-            # it until the message fits, wrapped to the page width.
-            label.ensurePolished()
-            metrics = label.fontMetrics()
+                text = f"Page {index + 1} couldn't be loaded."
+            widget.show_failure(text, retryable=not too_large)
+            # A small page's slot can be too small for the message (and
+            # the Retry button): grow it until they fit, the message
+            # wrapped to the page width.
+            widget.ensurePolished()
+            metrics = widget.fontMetrics()
             pad = 16
-            width = max(label.width(), min(
-                metrics.horizontalAdvance(label.text()) + pad,
-                max(label.width(), self._page_target_w)))
-            text = metrics.boundingRect(
+            width = max(widget.width(), min(
+                metrics.horizontalAdvance(text) + pad,
+                max(widget.width(), self._page_target_w)))
+            extra = 0
+            if not too_large:
+                width = max(width, widget.retry_width() + pad)
+                extra = widget.retry_height()
+            box = metrics.boundingRect(
                 QRect(0, 0, max(1, width - pad), 10000),
-                Qt.TextFlag.TextWordWrap, label.text())
-            height = max(label.height(), text.height() + pad)
-            if (width, height) != (label.width(), label.height()):
-                label.setFixedSize(width, height)
+                Qt.TextFlag.TextWordWrap, text)
+            height = max(widget.height(), box.height() + pad + extra)
+            if (width, height) != (widget.width(), widget.height()):
+                widget.setFixedSize(width, height)
                 return True
         except RuntimeError:
             pass  # deleted by a rebuild
@@ -1177,15 +1558,21 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         """Drop the open chapter's decode jobs, cache and pixmaps."""
         self._page_loader.reset()
         self._page_cache.clear()
-        for label in self._page_slots.values():
+        for widget in self._page_slots.values():
             try:
-                label.clear()
+                widget.set_empty()
             except RuntimeError:
                 pass
         self._page_slots.clear()
         self._page_targets.clear()
+        self._page_rasters.clear()
         self._shown_pages.clear()
+        self._preview_pages.clear()
         self._failed_pages.clear()
+        self._too_large_pages.clear()
+        self._zoom_settle_timer.stop()
+        self._gesture_pin = None
+        self._wheel_zoom_accum = 0
         self._page_offsets = []
         self._page_heights = []
         self._page_keep = (0, -1)
@@ -1489,6 +1876,12 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # natural size and, for two-up, the spreads built from them.
         self._page_sizes = self._page_shape_sizes()
         self._views = self._build_views()
+        # A page whose header declares more than the pixel limit is never
+        # decoded: it shows its message from the start, with no Retry.
+        self._too_large_pages = {
+            i for i, ref in enumerate(self._images)
+            if exceeds_pixel_limit(ref.width, ref.height)}
+        self._failed_pages |= self._too_large_pages
 
         # Issue #106: land back where the user left this chapter. Sits
         # after the empty-images bail-out above, so a chapter whose file

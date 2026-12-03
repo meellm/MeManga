@@ -204,20 +204,25 @@ class ReaderViewModeMixin:
                 f"{tip}, current layout" if mode == self._view_mode else tip)
 
     def _render_images(self, measure: bool = True):
-        # Issue #389: labels start as fixed-size placeholders; decoded
+        # Issue #389: page widgets start as fixed-size placeholders; decoded
         # pages arrive from the loader in _on_page_ready. Sizes come from
         # the layout model, for the viewport recorded here. With
         # *measure* off (a page turn) the recorded viewport is kept, so
         # the new view gets exactly the sizes its pages were prefetched
         # and cached at; a real size change re-fits through the resize
         # debounce instead.
+        # Pixels a rebuild carried over (_carry) and other cached rasters
+        # of a page are shown as previews until the sharp raster comes.
         self._page_slots.clear()
         self._page_targets.clear()
+        self._page_rasters.clear()
         self._shown_pages.clear()
+        self._preview_pages.clear()
         self._page_offsets = []
         self._page_heights = []
         if measure or self._layout_viewport == (0, 0):
             self._layout_viewport = self._layout_viewport_size()
+            self._layout_ratio = self._device_ratio()
 
         # Paged layouts center the content in the padded viewport;
         # continuous keeps everything pinned to the top of the scroll.
@@ -243,7 +248,6 @@ class ReaderViewModeMixin:
             top = self._image_layout.contentsMargins().top()
             for index, size in enumerate(self._strip_page_sizes()):
                 lbl = self._page_label(index, size)
-                lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 self._image_layout.addWidget(lbl)
                 self._show_now(lbl)
                 self._page_labels.append(lbl)
@@ -264,7 +268,6 @@ class ReaderViewModeMixin:
 
         if first == last:
             lbl = self._page_label(first, sizes[first])
-            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._image_layout.addWidget(lbl)
             self._show_now(lbl)
             self._page_labels.append(lbl)
@@ -280,9 +283,6 @@ class ReaderViewModeMixin:
         spread.setAlignment(Qt.AlignmentFlag.AlignCenter)
         for index in (first, last):
             lbl = self._page_label(index, sizes[index])
-            lbl.setAlignment(Qt.AlignmentFlag.AlignVCenter | (
-                Qt.AlignmentFlag.AlignRight if index == first
-                else Qt.AlignmentFlag.AlignLeft))
             spread.addWidget(lbl)
             self._page_labels.append(lbl)
 
