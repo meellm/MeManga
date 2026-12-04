@@ -1886,6 +1886,492 @@ class TestReaderLazyLoading:
             reader._page_rasters[0]
 
 
+# ── An image PDF chapter's kept document (S-4) ───────────────────────────
+
+
+class _PdfDocs:
+    """Forwarding spies on pikepdf.open and Pdf.close: every document
+    opened (with its thread's name) and every close, by identity. Install
+    after the fixture files are written (pikepdf.new closes too)."""
+
+    def __init__(self, monkeypatch):
+        import pikepdf
+        self.opened = []
+        self.closed = []
+        real_open = pikepdf.open
+        real_close = pikepdf.Pdf.close
+
+        def open_spy(*args, **kwargs):
+            pdf = real_open(*args, **kwargs)
+            self.opened.append((threading.current_thread().name, pdf))
+            return pdf
+
+        def close_spy(pdf):
+            self.closed.append(pdf)
+            return real_close(pdf)
+        monkeypatch.setattr(pikepdf, "open", open_spy)
+        monkeypatch.setattr(pikepdf.Pdf, "close", close_spy)
+
+    def threads(self):
+        return [name for name, _pdf in self.opened]
+
+    def closes_of(self, pdf):
+        return sum(1 for closed in self.closed if closed is pdf)
+
+    def all_closed_once(self):
+        return all(self.closes_of(pdf) == 1 for _name, pdf in self.opened)
+
+
+def _no_job_counts(files, path, timeout=5.0) -> bool:
+    """Wait until no index or decode job counts *path* in *files*. A job
+    sets job.done, or emits its page, before it leaves using(), so those
+    alone do not mean it is gone. A kept document is not such a count:
+    this never waits for it (wait_idle would, by design)."""
+    with files._idle:
+        return files._idle.wait_for(lambda: path not in files._running,
+                                    timeout)
+
+
+def _hold_copy(monkeypatch):
+    """The next page decode on a loader worker waits inside the kept
+    document's lock (in _is_plain_jpeg, just before its bytes are copied)
+    until the returned gate is set. Returns (entered, gate)."""
+    from memanga.gui.pages import reader_pages
+    real = reader_pages._is_plain_jpeg
+    entered, gate = threading.Event(), threading.Event()
+    lock = threading.Lock()
+    armed = [True]
+
+    def held(pdf_image):
+        if threading.current_thread().name.startswith("memanga-reader"):
+            with lock:
+                hold, armed[0] = armed[0], False
+            if hold:
+                entered.set()
+                gate.wait(30)
+        return real(pdf_image)
+    monkeypatch.setattr(reader_pages, "_is_plain_jpeg", held)
+    return entered, gate
+
+
+class TestPdfDocumentHold:
+    """The reader's chapter index hands its open image-PDF document to the
+    page loader through their shared FilesInUse; pages copy their stored
+    JPEG bytes out of it, so none opens the file again, and the document
+    is closed before the chapter file can be removed. Real pikepdf, real
+    indexer and loader; only forwarding spies and event holds."""
+
+    COLORS = ("red", "green", "blue", "white")
+
+    @pytest.fixture(autouse=True)
+    def _pikepdf(self):
+        pytest.importorskip("pikepdf")
+
+    @classmethod
+    def _small_pdf(cls, path, colors=None):
+        return _image_pdf(path, [
+            (_jpg((40, 60), color), "/DCTDecode", "/DeviceRGB", (40, 60))
+            for color in (colors or cls.COLORS)])
+
+    @staticmethod
+    def _expected(data, size):
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QImage
+        img = QImage.fromData(data)
+        if (img.width(), img.height()) != tuple(size):
+            img = img.scaled(size[0], size[1],
+                             Qt.AspectRatioMode.IgnoreAspectRatio,
+                             Qt.TransformationMode.SmoothTransformation)
+        return img.convertToFormat(QImage.Format.Format_RGB32)
+
+    @staticmethod
+    def _same(image, expected):
+        from PySide6.QtGui import QImage
+        return image.convertToFormat(QImage.Format.Format_RGB32) == expected
+
+    @staticmethod
+    def _index(files, path):
+        from memanga.gui.pages.reader_pages import ChapterIndexer
+        indexer = ChapterIndexer(files)
+        job = indexer.request(path, False)
+        assert job.done.wait(10)
+        return indexer, job
+
+    @staticmethod
+    def _loader(files):
+        """A loader on *files* and its deliveries: index -> (token,
+        image, reason, natural), received on the GUI thread."""
+        from PySide6.QtCore import QObject, Qt
+        from memanga.gui.pages.reader_pages import PageLoader
+
+        class Receiver(QObject):
+            def __init__(self):
+                super().__init__()
+                self.got = {}
+
+            def on_ready(self, token, index, w, h, nat_w, nat_h, image,
+                         reason):
+                self.got[index] = (token, image, reason, (nat_w, nat_h))
+
+        loader = PageLoader(files=files)
+        receiver = Receiver()
+        loader.page_ready.connect(receiver.on_ready,
+                                  Qt.ConnectionType.QueuedConnection)
+        loader._test_receiver = receiver  # kept alive with the loader
+        return loader, receiver.got
+
+    def test_one_open_serves_the_index_and_every_page(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        # Four pages on two workers at once, at the strip widths of the
+        # P2 quality check: the same pixels as a full read and a smooth
+        # scale of the stored JPEG, and no page opens the file.
+        from memanga.gui.pages import reader_layout as rl
+        from memanga.gui.pages.reader_pages import FilesInUse
+        data = _tone_and_line_jpeg()
+        pdf = _image_pdf(tmp_path / "c.pdf", [
+            (data, "/DCTDecode", "/DeviceRGB", (1000, 1500))] * 4)
+        docs = _PdfDocs(monkeypatch)
+        files = FilesInUse()
+        indexer, job = self._index(files, pdf)
+        loader, got = self._loader(files)
+        try:
+            assert len(job.pages) == 4
+            assert len(docs.opened) == 1
+            assert docs.threads()[0].startswith("memanga-index")
+            assert docs.closed == []
+            # With no job counting the file any more, the kept document
+            # alone still makes it busy (the removal backstop).
+            assert _no_job_counts(files, pdf)
+            assert files.wait_idle(0, pdf) is False
+            sizes = [rl.strip_page_size((1000, 1500), width, 1.0)
+                     for width in (828, 745, 828, 745)]
+            for index, ref in enumerate(job.pages):
+                assert loader.request(index, ref, *sizes[index])
+            qtbot.waitUntil(lambda: len(got) == 4, timeout=20000)
+            assert len(docs.opened) == 1
+            for index in range(4):
+                _token, image, reason, natural = got[index]
+                assert reason == "ok" and natural == (1000, 1500)
+                assert self._same(image, self._expected(data, sizes[index]))
+            assert docs.closed == []
+            assert _no_job_counts(files, pdf)
+            assert files.wait_idle(0, pdf) is False  # still kept
+            loader.reset()  # the reader leaves the chapter
+            assert docs.all_closed_once()
+            assert files.wait_idle(0, pdf) is True
+        finally:
+            loader.shutdown()
+            indexer.shutdown()
+
+    def test_reset_with_nothing_running_closes_it_at_once(
+            self, qapp, tmp_path, monkeypatch):
+        from memanga.gui.pages.reader_pages import FilesInUse, PageLoader
+        pdf = self._small_pdf(tmp_path / "c.pdf")
+        docs = _PdfDocs(monkeypatch)
+        files = FilesInUse()
+        indexer, job = self._index(files, pdf)
+        loader = PageLoader(files=files)
+        try:
+            assert len(docs.opened) == 1 and docs.closed == []
+            assert _no_job_counts(files, pdf)  # the index job has left
+            assert files.wait_idle(0, pdf) is False  # kept
+            loader.reset()
+            assert docs.all_closed_once()
+            assert files.wait_idle(0, pdf) is True
+            loader.reset()  # nothing left to close twice
+            assert docs.all_closed_once()
+        finally:
+            loader.shutdown()
+            indexer.shutdown()
+
+    def test_reset_during_a_copy_closes_at_its_release(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        from memanga.gui.pages.reader_pages import FilesInUse
+        pdf = self._small_pdf(tmp_path / "c.pdf")
+        docs = _PdfDocs(monkeypatch)
+        entered, gate = _hold_copy(monkeypatch)
+        files = FilesInUse()
+        indexer, job = self._index(files, pdf)
+        loader, got = self._loader(files)
+        try:
+            assert loader.request(0, job.pages[0], 40, 60)
+            assert entered.wait(5)
+            loader.reset()  # left while the page copies from it
+            assert docs.closed == []  # its lease keeps it open
+            assert files.wait_idle(0, pdf) is False
+        finally:
+            gate.set()
+        try:
+            qtbot.waitUntil(lambda: files.wait_idle(0, pdf), timeout=5000)
+            assert docs.all_closed_once()
+            qapp.processEvents()
+            assert got == {}  # the stale page is never delivered
+        finally:
+            loader.shutdown()
+            indexer.shutdown()
+
+    def test_the_document_may_close_while_a_page_reads_its_bytes(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        # A page's lease ends once its bytes are copied: leaving the
+        # chapter while the JPEG is being read closes the document at
+        # once, and the read finishes on the copied bytes alone, with no
+        # fallback open.
+        from memanga.gui.pages import reader_pages
+        from memanga.gui.pages.reader_pages import FilesInUse
+        pdf = self._small_pdf(tmp_path / "c.pdf")
+        docs = _PdfDocs(monkeypatch)
+        real = reader_pages._read_image
+        entered, gate, done = (threading.Event(), threading.Event(),
+                               threading.Event())
+        reads = []
+
+        def held(device):
+            if not threading.current_thread().name.startswith(
+                    "memanga-reader"):
+                return real(device)
+            entered.set()
+            gate.wait(30)
+            img = real(device)
+            reads.append((img.width(), img.height()))
+            done.set()
+            return img
+        monkeypatch.setattr(reader_pages, "_read_image", held)
+        files = FilesInUse()
+        indexer, job = self._index(files, pdf)
+        loader, got = self._loader(files)
+        try:
+            assert loader.request(0, job.pages[0], 40, 60)
+            assert entered.wait(5)
+            assert docs.closed == []
+            loader.reset()
+            assert docs.all_closed_once()  # closed while the read waits
+            assert files.wait_idle(0, pdf) is False  # its job still counts
+        finally:
+            gate.set()
+        try:
+            assert done.wait(5)
+            assert reads == [(40, 60)]
+            qtbot.waitUntil(lambda: files.wait_idle(0, pdf), timeout=5000)
+            assert len(docs.opened) == 1  # the copied bytes sufficed
+            assert docs.all_closed_once()
+            qapp.processEvents()
+            assert got == {}  # left: the page is never delivered
+        finally:
+            loader.shutdown()
+            indexer.shutdown()
+
+    @staticmethod
+    def _held_index(monkeypatch):
+        """The next index job waits until the returned gate is set.
+        Returns (started, gate)."""
+        from memanga.gui.pages import reader_pages
+        real = reader_pages.index_chapter_file
+        started, gate = threading.Event(), threading.Event()
+
+        def held(path, cancelled=None):
+            started.set()
+            gate.wait(10)
+            return real(path, cancelled=cancelled)
+        monkeypatch.setattr(reader_pages, "index_chapter_file", held)
+        return started, gate
+
+    def test_an_index_ending_after_the_chapter_was_left_keeps_nothing(
+            self, qapp, tmp_path, monkeypatch):
+        from memanga.gui.pages.reader_pages import (ChapterIndexer,
+                                                    FilesInUse, PageLoader)
+        pdf = self._small_pdf(tmp_path / "c.pdf")
+        docs = _PdfDocs(monkeypatch)
+        started, gate = self._held_index(monkeypatch)
+        files = FilesInUse()
+        indexer = ChapterIndexer(files)
+        loader = PageLoader(files=files)
+        try:
+            job = indexer.request(pdf, False)
+            assert started.wait(5)
+            loader.reset()  # the job itself is not cancelled here
+            gate.set()
+            assert job.done.wait(10)
+            assert len(job.pages) == 4  # indexed, but not kept
+            assert _no_job_counts(files, pdf)  # the index job has left
+            assert len(docs.opened) == 1 and docs.all_closed_once()
+            assert files.wait_idle(0, pdf) is True
+        finally:
+            gate.set()
+            loader.shutdown()
+            indexer.shutdown()
+
+    def test_a_cancelled_index_job_keeps_nothing(
+            self, qapp, tmp_path, monkeypatch):
+        from memanga.gui.pages.reader_pages import ChapterIndexer, FilesInUse
+        pdf = self._small_pdf(tmp_path / "c.pdf")
+        docs = _PdfDocs(monkeypatch)
+        started, gate = self._held_index(monkeypatch)
+        files = FilesInUse()
+        indexer = ChapterIndexer(files)
+        try:
+            job = indexer.request(pdf, False)
+            assert started.wait(5)
+            indexer.cancel()  # its path is still the allowed one
+            gate.set()
+            assert job.done.wait(10)
+            assert job.pages is None
+            assert _no_job_counts(files, pdf)  # the index job has left
+            assert docs.all_closed_once()
+            assert files.wait_idle(0, pdf) is True
+        finally:
+            gate.set()
+            indexer.shutdown()
+
+    def test_a_reopen_while_an_old_lease_runs_gets_its_own_document(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        from memanga.gui.pages.reader_pages import FilesInUse
+        pdf = self._small_pdf(tmp_path / "c.pdf")
+        docs = _PdfDocs(monkeypatch)
+        entered, gate = _hold_copy(monkeypatch)
+        files = FilesInUse()
+        indexer, job = self._index(files, pdf)
+        loader, got = self._loader(files)
+        try:
+            assert loader.request(0, job.pages[0], 40, 60)
+            assert entered.wait(5)
+            loader.reset()  # left, then the same chapter opened again
+            job2 = indexer.request(pdf, False)
+            assert job2.done.wait(10)
+            assert len(docs.opened) == 2
+            first, second = docs.opened[0][1], docs.opened[1][1]
+            assert docs.closed == []  # one leased, one kept
+        finally:
+            gate.set()
+        try:
+            # The old lease's end closes the old document only.
+            qtbot.waitUntil(lambda: docs.closes_of(first) == 1,
+                            timeout=5000)
+            assert docs.closes_of(second) == 0
+            assert loader.request(1, job2.pages[1], 40, 60)
+            qtbot.waitUntil(lambda: 1 in got, timeout=5000)
+            _token, image, reason, _natural = got[1]
+            assert reason == "ok"
+            assert self._same(image, self._expected(
+                _jpg((40, 60), "green"), (40, 60)))
+            assert len(docs.opened) == 2  # served by the new document
+            assert 0 not in got  # the stale page is never delivered
+            loader.reset()
+            assert docs.all_closed_once()
+        finally:
+            loader.shutdown()
+            indexer.shutdown()
+
+    def test_a_file_rewritten_in_place_goes_to_the_per_page_path(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        from memanga.gui.pages.reader_pages import FilesInUse
+        pdf = self._small_pdf(tmp_path / "c.pdf")
+        new_bytes = self._small_pdf(
+            tmp_path / "new.pdf",
+            ("yellow", "black", "cyan", "magenta")).read_bytes()
+        docs = _PdfDocs(monkeypatch)
+        files = FilesInUse()
+        indexer, job = self._index(files, pdf)
+        loader, got = self._loader(files)
+        try:
+            kept = docs.opened[0][1]
+            pdf.write_bytes(new_bytes)  # same inode, new content
+            assert loader.request(0, job.pages[0], 40, 60)
+            qtbot.waitUntil(lambda: 0 in got, timeout=5000)
+            _token, image, reason, _natural = got[0]
+            assert reason == "ok"
+            # The page of the file as it is now, read by the per-page path.
+            assert self._same(image, self._expected(
+                _jpg((40, 60), "yellow"), (40, 60)))
+            assert len(docs.opened) == 2
+            assert docs.closes_of(kept) == 1  # let go, not used again
+            qtbot.waitUntil(lambda: files.wait_idle(0, pdf), timeout=5000)
+        finally:
+            loader.shutdown()
+            indexer.shutdown()
+
+    def test_a_rewrite_after_the_copy_discards_its_bytes(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        # The file changes between the byte copy and the check after it:
+        # the copied bytes are not used, the page is read again from the
+        # file as it is now.
+        from memanga.gui.pages import reader_pages
+        from memanga.gui.pages.reader_pages import FilesInUse
+        pdf = self._small_pdf(tmp_path / "c.pdf")
+        new_bytes = self._small_pdf(
+            tmp_path / "new.pdf",
+            ("yellow", "black", "cyan", "magenta")).read_bytes()
+        docs = _PdfDocs(monkeypatch)
+        real = reader_pages._file_signature
+        checks = []
+
+        def signature(path):
+            if threading.current_thread().name.startswith("memanga-reader"):
+                checks.append(path)
+                if len(checks) == 2:  # after the copy, before its check
+                    path.write_bytes(new_bytes)
+            return real(path)
+        monkeypatch.setattr(reader_pages, "_file_signature", signature)
+        files = FilesInUse()
+        indexer, job = self._index(files, pdf)
+        loader, got = self._loader(files)
+        try:
+            kept = docs.opened[0][1]
+            assert loader.request(0, job.pages[0], 40, 60)
+            qtbot.waitUntil(lambda: 0 in got, timeout=5000)
+            _token, image, reason, _natural = got[0]
+            assert reason == "ok"
+            assert len(checks) == 2
+            assert self._same(image, self._expected(
+                _jpg((40, 60), "yellow"), (40, 60)))
+            assert len(docs.opened) == 2
+            assert docs.closes_of(kept) == 1
+        finally:
+            loader.shutdown()
+            indexer.shutdown()
+
+    def test_rendered_and_non_jpeg_pages_keep_the_per_page_path(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        from contextlib import contextmanager
+        from memanga.gui.pages.reader_pages import (KIND_PDF_PIKEPDF,
+                                                    KIND_PDF_RENDER,
+                                                    FilesInUse)
+        pdf = _image_pdf(tmp_path / "c.pdf", [
+            (_jpg((40, 60), "red"), "/DCTDecode", "/DeviceRGB", (40, 60)),
+            (b"\x80" * (20 * 30 * 3), None, "/DeviceRGB", (20, 30))])
+        _edit_pdf(pdf, lambda doc: doc.add_blank_page(page_size=(72, 144)))
+        docs = _PdfDocs(monkeypatch)
+        files = FilesInUse()
+        leases = []
+        real_lease = files.lease_pdf
+
+        @contextmanager
+        def lease(path):
+            with real_lease(path) as record:
+                leases.append(record is not None)
+                yield record
+        monkeypatch.setattr(files, "lease_pdf", lease)
+        indexer, job = self._index(files, pdf)
+        loader, got = self._loader(files)
+        try:
+            assert [p.kind for p in job.pages] == [
+                KIND_PDF_PIKEPDF, KIND_PDF_PIKEPDF, KIND_PDF_RENDER]
+            for index, ref in enumerate(job.pages):
+                assert loader.request(index, ref, ref.width, ref.height)
+            qtbot.waitUntil(lambda: len(got) == 3, timeout=10000)
+            assert [got[i][2] for i in range(3)] == ["ok", "ok", "ok"]
+            # The JPEG page and the non-JPEG image page look the kept
+            # document up; the rendered page never does.
+            assert leases == [True, True]
+            # Only the non-JPEG page opened the file again (the Pillow
+            # path, unchanged); the rendered page uses Qt PDF.
+            assert len(docs.opened) == 2
+            loader.reset()
+            assert docs.all_closed_once()
+        finally:
+            loader.shutdown()
+            indexer.shutdown()
+
+
 class TestRemoveAfterReadWithLazyPages:
     """Pages are decoded from the chapter file on demand, so
     remove-after-read (#104) deletes it only once the reader leaves the
@@ -1911,6 +2397,106 @@ class TestRemoveAfterReadWithLazyPages:
         artifact = (Path(app_window.config.download_dir) / title
                     / f"{title} - Chapter {chapters[0]}.cbz")
         return reader, title, artifact
+
+    def _finish_pdf_chapter(self, app_window, qapp, qtbot, sample_manga,
+                            chapters=("1",)):
+        """As _finish_chapter, for image-PDF chapters as MeManga writes
+        them (img2pdf): 20 JPEG pages of 400 x 600."""
+        pytest.importorskip("pikepdf")
+        import img2pdf
+        app_window.config.set("reader.remove_after_read", True)
+        app_window.config.set("manga", [sample_manga])
+        title = sample_manga["title"]
+        dl = Path(app_window.config.download_dir) / title
+        dl.mkdir(parents=True, exist_ok=True)
+        pages = [_jpg((400, 600), color) for color in ("white", "gray") * 10]
+        for chapter in chapters:
+            (dl / f"{title} - Chapter {chapter}.pdf").write_bytes(
+                img2pdf.convert(pages))
+            app_window.app_state.add_downloaded_chapter(title, chapter)
+        app_window.show()
+        app_window.show_page("reader", manga=sample_manga,
+                             chapter=chapters[0])
+        qapp.processEvents()
+        reader = app_window._pages["reader"]
+        _settle(qtbot, reader)
+        sb = reader._scroll.verticalScrollBar()
+        assert sb.maximum() > 0
+        sb.setValue(sb.maximum())
+        qapp.processEvents()
+        _settle(qtbot, reader)
+        return reader, title, dl / f"{title} - Chapter {chapters[0]}.pdf"
+
+    @pytest.mark.parametrize("how", ["next", "back", "close"])
+    def test_a_finished_pdf_is_removed_after_its_document_closes(
+            self, app_window, qapp, qtbot, sample_manga, monkeypatch, how):
+        docs = _PdfDocs(monkeypatch)
+        reader, title, artifact = self._finish_pdf_chapter(
+            app_window, qapp, qtbot, sample_manga,
+            chapters=("1", "2") if how == "next" else ("1",))
+        assert app_window.app_state.is_chapter_read(title, "1")
+        # Only the chapter's index opened it; every page came from the
+        # document it handed over.
+        assert len(docs.opened) == 1
+        assert docs.threads()[0].startswith("memanga-index")
+        kept = docs.opened[0][1]
+        files = reader._files_in_use
+        seen = []
+        real_remove = reader._remove_after_read
+
+        def remove(*args):
+            seen.append((args, docs.closes_of(kept), files._held))
+            return real_remove(*args)
+        monkeypatch.setattr(reader, "_remove_after_read", remove)
+        if how == "next":
+            reader._go_next_chapter()
+            assert reader._chapter == "2"
+        elif how == "back":
+            app_window.show_page("detail", manga=sample_manga)
+        else:
+            app_window.close()
+        assert len(seen) == 1
+        args, closes_at_removal, held_at_removal = seen[0]
+        assert args == (title, "1", artifact)
+        # Closed (once) before the file was moved, and no longer kept.
+        assert closes_at_removal == 1
+        assert held_at_removal is None or held_at_removal.pdf is not kept
+        assert not artifact.exists()
+        assert app_window.app_state.is_chapter_read(title, "1")
+        assert not app_window.app_state.is_chapter_downloaded(title, "1")
+        if how == "close":
+            from memanga.state import State
+            saved = State(app_window.config.config_dir)
+            assert not saved.is_chapter_downloaded(title, "1")
+            assert saved.is_chapter_read(title, "1")
+
+    @pytest.mark.slow
+    def test_close_while_a_pdf_page_copies_keeps_the_chapter(
+            self, app_window, qapp, qtbot, sample_manga, monkeypatch):
+        reader, title, artifact = self._finish_pdf_chapter(
+            app_window, qapp, qtbot, sample_manga)
+        files = reader._files_in_use
+        entered, gate = _hold_copy(monkeypatch)
+        # Smaller rasters than any decoded so far: once the zoom settles,
+        # a worker copies a page out of the kept document again.
+        reader._zoom_out()
+        qtbot.waitUntil(entered.is_set, timeout=5000)
+        try:
+            began = time.monotonic()
+            app_window.close()
+            # The close waited out the deadline, but no longer.
+            assert time.monotonic() - began < reader.REMOVAL_WAIT_S + 1.5
+            # The document is still leased: nothing deleted, nothing lost,
+            # and the user is told.
+            assert artifact.exists()
+            assert app_window.app_state.is_chapter_downloaded(title, "1")
+            assert any("Couldn't move" in note["message"] for note in
+                       app_window.app_state.get_notifications())
+        finally:
+            gate.set()
+        # The lease ends: the document closes and the file is free.
+        qtbot.waitUntil(lambda: files.wait_idle(0, artifact), timeout=5000)
+        assert files._held is None
 
     def test_revisit_after_zoom_renders_until_the_chapter_is_left(
             self, app_window, qapp, qtbot, sample_manga, make_cbz,

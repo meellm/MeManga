@@ -19,6 +19,7 @@ on its worker thread.
 from __future__ import annotations
 
 import logging
+import os
 import posixpath
 import threading
 import zipfile
@@ -37,7 +38,7 @@ from PySide6.QtCore import (QBuffer, QByteArray, QIODevice, QObject, QSize,
 from PySide6.QtGui import QImage, QImageReader, QPainter, QPixmap
 
 from ...image_limits import (MAX_PAGE_PIXELS, ImageTooLargeError,
-                             check_image_size)
+                             check_image_size, exceeds_pixel_limit)
 
 logger = logging.getLogger(__name__)
 
@@ -106,6 +107,63 @@ def _check(cancelled: Optional[Callable[[], bool]]):
     result."""
     if cancelled is not None and cancelled():
         raise IndexCancelled
+
+
+# ── The open PDF chapter's document (S-4) ────────────────────────────────
+# The index opens an image PDF with pikepdf anyway. When it runs for the
+# reader (ChapterIndexer), that document is handed to the chapter's
+# FilesInUse instead of being closed, and page decodes copy each page's
+# stored JPEG bytes out of it under a lock of ours (pikepdf's own
+# Pdf.lock() is a no-op on GIL builds in this version), so no page pays a
+# pikepdf.open of its own. Anything unusual goes to the per-page path.
+
+# The FilesInUse of the index or decode job running on this thread, set
+# around index_chapter / render_page by ChapterIndexer and PageLoader.
+_pdf_context = threading.local()
+
+
+@contextmanager
+def _pdf_files(files: Optional["FilesInUse"]):
+    """Name *files* as this thread's FilesInUse for the block; the value
+    before it is restored afterwards."""
+    before = getattr(_pdf_context, "files", None)
+    _pdf_context.files = files
+    try:
+        yield
+    finally:
+        _pdf_context.files = before
+
+
+def _file_signature(path: Path) -> Tuple[int, int, int]:
+    """(inode, size, modification time in ns) of *path*: a change of the
+    file on disk shows in one of them (detection, not a guarantee)."""
+    st = os.stat(path)
+    return (st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+class _HeldPdf:
+    """A PDF chapter's open pikepdf document, kept by FilesInUse. Its
+    fields other than *access* change only under FilesInUse's lock."""
+
+    def __init__(self, path: Path, pdf, signature: Tuple[int, int, int]):
+        self.path = path
+        self.pdf = pdf
+        self.signature = signature
+        # Held around every use of *pdf* by a decode, never with
+        # FilesInUse's lock and never across a close, a decode or a wait.
+        self.access = threading.Lock()
+        self.leases = 0
+        self.retired = False
+        self.closed = False
+
+
+def _close_held(record: _HeldPdf):
+    """Close a held document. Called once, with no lease left and no lock
+    held."""
+    try:
+        record.pdf.close()
+    except Exception as e:
+        logger.debug("Closing %s failed: %s", record.path, e)
 
 
 def _probe_size(device) -> Optional[Tuple[int, int]]:
@@ -362,10 +420,23 @@ def _render_size(doc, page: int) -> Tuple[int, int]:
 def _index_pdf(filepath: Path, cancelled=None) -> List[PageRef]:
     """One reader page per PDF page. Image pages report their image's
     size; whole-page renders their size at _PDF_DPI, read by Qt PDF only
-    when the file has such pages."""
+    when the file has such pages.
+
+    Run by the reader's ChapterIndexer, the open document is handed to
+    its FilesInUse as the last step (_park_index_pdf) when that is
+    allowed; on every other way out it is closed here, as before."""
     import pikepdf
+    files = getattr(_pdf_context, "files", None)
+    signature = None
+    if files is not None:
+        try:
+            signature = _file_signature(filepath)  # before the open
+        except OSError:
+            signature = None
     pages = []
-    with pikepdf.open(str(filepath)) as pdf:
+    pdf = pikepdf.open(str(filepath))
+    parked = False
+    try:
         for i, page in enumerate(pdf.pages):
             _check(cancelled)
             name = _single_image_page(page)
@@ -382,28 +453,49 @@ def _index_pdf(filepath: Path, cancelled=None) -> List[PageRef]:
                 width = height = 0
             pages.append(PageRef(filepath, KIND_PDF_PIKEPDF, member=name,
                                  page=i, width=width, height=height))
-    if any(p.kind in _RENDERED_PDF_KINDS for p in pages):
-        _check(cancelled)
-        try:
-            doc = _open_qt_pdf(filepath)
-        except Exception as e:
-            _check(cancelled)  # abandoned meanwhile: not worth a warning
-            # Pages keep no size; their decode fails and shows as such.
-            logger.warning("Couldn't read page sizes of %s: %s", filepath, e)
-        else:
-            # Opened, used and closed on this thread.
+        if any(p.kind in _RENDERED_PDF_KINDS for p in pages):
+            _check(cancelled)
             try:
-                sized = []
-                for p in pages:
-                    _check(cancelled)
-                    if p.kind in _RENDERED_PDF_KINDS:
-                        width, height = _render_size(doc, p.page)
-                        p = replace(p, width=width, height=height)
-                    sized.append(p)
-                pages = sized
-            finally:
-                doc.close()
-    return pages
+                doc = _open_qt_pdf(filepath)
+            except Exception as e:
+                _check(cancelled)  # abandoned meanwhile: not worth a warning
+                # Pages keep no size; their decode fails and shows as such.
+                logger.warning("Couldn't read page sizes of %s: %s",
+                               filepath, e)
+            else:
+                # Opened, used and closed on this thread.
+                try:
+                    sized = []
+                    for p in pages:
+                        _check(cancelled)
+                        if p.kind in _RENDERED_PDF_KINDS:
+                            width, height = _render_size(doc, p.page)
+                            p = replace(p, width=width, height=height)
+                        sized.append(p)
+                    pages = sized
+                finally:
+                    doc.close()
+        parked = _park_index_pdf(files, filepath, pdf, signature, pages,
+                                 cancelled)
+        return pages
+    finally:
+        if not parked:
+            pdf.close()
+
+
+def _park_index_pdf(files: Optional[FilesInUse], filepath: Path, pdf,
+                    signature, pages: List[PageRef], cancelled) -> bool:
+    """Hand the index's open document to *files* (the reader's chapter
+    index only): when its signature was taken, the job is still wanted,
+    a page will read from it and *files* accepts it. False: the caller
+    closes it."""
+    if files is None or signature is None:
+        return False
+    if cancelled is not None and cancelled():
+        return False
+    if not any(p.kind == KIND_PDF_PIKEPDF for p in pages):
+        return False
+    return files.park_pdf(Path(filepath), pdf, signature)
 
 
 def index_chapter_file(filepath: Path, cancelled=None) -> List[PageRef]:
@@ -719,6 +811,82 @@ def _read_image(device) -> QImage:
     return reader.read()
 
 
+def _same_file(record: _HeldPdf) -> bool:
+    """True while *record*'s file still has the signature it was indexed
+    with (False too when it can't be read any more)."""
+    try:
+        return _file_signature(record.path) == record.signature
+    except OSError:
+        return False
+
+
+def _copy_held_jpeg(record: _HeldPdf, ref: PageRef) -> Optional[bytes]:
+    """The page's stored JPEG bytes from *record*'s document, copied
+    under its access lock; None when the stream is not a plain JPEG, is
+    over the pixel limit, or anything fails. Only bytes leave: every
+    pikepdf object (and any exception, with its frames) is dropped before
+    the lock is released, so none can outlive the document's close."""
+    import pikepdf
+    with record.access:
+        raw = image = None
+        try:
+            raw = record.pdf.pages[ref.page].images[ref.member]
+            width = int(raw.get("/Width", 0))
+            height = int(raw.get("/Height", 0))
+            if exceeds_pixel_limit(width, height):
+                return None
+            image = pikepdf.PdfImage(raw)
+            if not _is_plain_jpeg(image):
+                return None
+            return bytes(raw.read_raw_bytes())
+        except Exception as e:
+            # The message only: a kept log record must not hold the
+            # exception, whose frames reference pikepdf objects.
+            logger.debug("Reader page %s (%s) from the kept document: %s",
+                         ref.source, ref.member or ref.page, str(e))
+            return None
+        finally:
+            raw = image = None
+
+
+def _decode_held_pdf(ref: PageRef) -> Optional[QImage]:
+    """The page from the chapter's kept document (S-4), or None for the
+    per-page path: no document kept for this file, the file changed since
+    the index (checked before and after copying the bytes), not a plain
+    JPEG stream, over the pixel limit, or any error. Only the stored
+    bytes are copied, under the document's lock (_copy_held_jpeg); the
+    JPEG is read outside it and after the lease, exactly as
+    _decode_pdf_image reads it."""
+    files = getattr(_pdf_context, "files", None)
+    if files is None:
+        return None
+    with files.lease_pdf(ref.source) as record:
+        if record is None:
+            return None
+        if not _same_file(record):
+            files.drop_pdf(record)
+            return None
+        data = _copy_held_jpeg(record, ref)
+        if data is None:
+            return None
+        if not _same_file(record):
+            files.drop_pdf(record)
+            return None
+    # From here on only immutable bytes: the document may close meanwhile.
+    buf = QBuffer()
+    buf.setData(QByteArray(data))
+    buf.open(QIODevice.OpenModeFlag.ReadOnly)
+    try:
+        img = _read_image(buf)
+    except Exception as e:
+        logger.debug("Reader page %s (%s) from the kept document: %s",
+                     ref.source, ref.member or ref.page, e)
+        return None
+    finally:
+        buf.close()
+    return None if img.isNull() else img
+
+
 def _decode(ref: PageRef) -> QImage:
     if ref.kind == KIND_ZIP:
         with zipfile.ZipFile(ref.source, "r") as zf:
@@ -733,6 +901,9 @@ def _decode(ref: PageRef) -> QImage:
     if ref.kind == KIND_IMAGE:
         return _read_image(str(ref.source))
     if ref.kind == KIND_PDF_PIKEPDF:
+        img = _decode_held_pdf(ref)
+        if img is not None:
+            return img
         import pikepdf
         with pikepdf.open(str(ref.source)) as pdf:
             return _decode_pdf_image(pdf.pages[ref.page].images[ref.member])
@@ -878,11 +1049,89 @@ class FilesInUse:
     """Chapter files (and image folders) a worker may have open, counted
     per path, so the reader can wait until none still reads a chapter it
     is about to remove (remove-after-read). Shared by the page loader and
-    the chapter indexer; thread-safe."""
+    the chapter indexer; thread-safe.
+
+    It also keeps the open chapter's pikepdf document when its index
+    hands it over (S-4): at most one, only for the path the indexer was
+    last asked for (allow_pdf), until the page loader's reset retires it.
+    A kept document counts as a use of its file, so a removal waits for
+    it like for a decode."""
 
     def __init__(self):
         self._idle = threading.Condition()
         self._running: Dict[Path, int] = {}
+        # The chapter a document may be kept for, and the kept one.
+        self._pdf_path: Optional[Path] = None
+        self._held: Optional[_HeldPdf] = None
+
+    def allow_pdf(self, path: Path):
+        """The chapter being opened: its index may hand its document
+        over. GUI thread (ChapterIndexer.request)."""
+        with self._idle:
+            self._pdf_path = Path(path)
+
+    def park_pdf(self, path: Path, pdf, signature) -> bool:
+        """Keep *pdf*, the index's open document of *path*. False when
+        *path* is not the allowed chapter or a document is already kept;
+        the caller then closes its own."""
+        with self._idle:
+            if self._pdf_path != path or self._held is not None:
+                return False
+            self._held = _HeldPdf(path, pdf, signature)
+            return True
+
+    @contextmanager
+    def lease_pdf(self, path: Path):
+        """The kept document of *path*, held open for the block, or None
+        (none kept for it, or retired). Decode workers, inside using()."""
+        with self._idle:
+            record = self._held
+            if record is None or record.path != path or record.retired:
+                record = None
+            else:
+                record.leases += 1
+        try:
+            yield record
+        finally:
+            if record is not None:
+                with self._idle:
+                    record.leases -= 1
+                    close = (record.retired and record.leases == 0
+                             and not record.closed)
+                    if close:
+                        record.closed = True
+                if close:
+                    _close_held(record)
+
+    def retire_pdf(self):
+        """The reader lets go of its chapter (PageLoader.reset): no
+        document is kept or accepted any more. The kept one closes now, or
+        when its last lease ends. GUI thread."""
+        with self._idle:
+            self._pdf_path = None
+            record, self._held = self._held, None
+            close = False
+            if record is not None:
+                record.retired = True
+                close = record.leases == 0 and not record.closed
+                if close:
+                    record.closed = True
+        if close:
+            _close_held(record)
+
+    def drop_pdf(self, record: _HeldPdf):
+        """Stop using *record* (its file changed): it leaves the slot if
+        it is still there and closes at its last lease. Only *record* is
+        touched, never a newer one."""
+        with self._idle:
+            if self._held is record:
+                self._held = None
+            record.retired = True
+            close = record.leases == 0 and not record.closed
+            if close:
+                record.closed = True
+        if close:
+            _close_held(record)
 
     @contextmanager
     def using(self, path: Path):
@@ -909,11 +1158,16 @@ class FilesInUse:
                                        timeout)
 
     def _busy_with(self, path: Optional[Path]) -> bool:
-        # Caller holds self._idle.
+        # Caller holds self._idle. A kept document counts as a use of its
+        # file, so a missed retire can only delay a removal (fail closed).
+        held = self._held.path if self._held is not None else None
         if path is None:
-            return bool(self._running)
+            return bool(self._running) or held is not None
+        sources = list(self._running)
+        if held is not None:
+            sources.append(held)
         return any(source == path or path in source.parents
-                   for source in self._running)
+                   for source in sources)
 
 
 class PageLoader(QObject):
@@ -954,11 +1208,14 @@ class PageLoader(QObject):
         return key in self._pending
 
     def reset(self) -> int:
-        """Forget the current chapter's work and start a new token."""
+        """Forget the current chapter's work and start a new token. The
+        chapter's kept PDF document is let go (closed now, or when the
+        last decode using it ends), before any removal wait."""
         self._token += 1
         for future in self._pending.values():
             future.cancel()
         self._pending.clear()
+        self._files.retire_pdf()
         return self._token
 
     def request(self, index: int, ref: PageRef, target_w: int,
@@ -1028,7 +1285,8 @@ class PageLoader(QObject):
             return
         _decode_failure.reason = DECODE_FAILED
         try:
-            image, natural = render_page(ref, target_w, target_h)
+            with _pdf_files(self._files):
+                image, natural = render_page(ref, target_w, target_h)
         except Exception as e:
             logger.warning("Couldn't render reader page %s (%s): %s",
                            ref.source, ref.member or ref.page, e)
@@ -1101,6 +1359,8 @@ class ChapterIndexer(QObject):
             return None
         self.cancel()
         job = IndexJob(self._token, Path(path), bool(is_folder))
+        # Its index may hand an open PDF document to the page loader.
+        self._files.allow_pdf(job.path)
         with self._lock:
             if self._executor is None:
                 self._executor = ThreadPoolExecutor(
@@ -1138,9 +1398,10 @@ class ChapterIndexer(QObject):
                 if self._stale(job):
                     return  # the file is never opened
                 try:
-                    pages = index_chapter(
-                        job.path, job.is_folder,
-                        cancelled=lambda: self._stale(job))
+                    with _pdf_files(self._files):
+                        pages = index_chapter(
+                            job.path, job.is_folder,
+                            cancelled=lambda: self._stale(job))
                 except IndexCancelled:
                     return
                 except Exception as e:
