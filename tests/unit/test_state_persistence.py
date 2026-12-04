@@ -10,7 +10,9 @@ These exercise behaviors the GUI + CLI both depend on:
 
 from __future__ import annotations
 
+import errno
 import json
+import logging
 import threading
 import time
 import pytest
@@ -1173,3 +1175,635 @@ class TestAtomicWriteBytes:
         with pytest.raises(TypeError):
             atomic_write_bytes(tmp_path / "x", "text")
         assert list(tmp_path.iterdir()) == []
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# Background save — the GUI's periodic save runs on its own thread
+# ─────────────────────────────────────────────────────────────────────────
+
+WRITER = "memanga-state-save"
+
+
+class _WriteSpy:
+    """Stands in for ``memanga.state.atomic_write_text`` and forwards to
+    the real one. Records, per call, the thread, the payload and whether
+    the state lock was free (seen from another thread). A call number can
+    be held on events or made to fail."""
+
+    def __init__(self, real):
+        self.real = real
+        self.state = None
+        self.calls = []
+        self.holds = {}
+        self.fail = set()
+        self.fail_all = False
+
+    def watch(self, state):
+        self.state = state
+
+    def hold_call(self, number):
+        entered, release = threading.Event(), threading.Event()
+        self.holds[number] = (entered, release)
+        return entered, release
+
+    def release_all(self):
+        for _, release in self.holds.values():
+            release.set()
+
+    def _lock_free(self):
+        seen = []
+
+        def probe():
+            acquired = self.state._lock.acquire(blocking=False)
+            seen.append(acquired)
+            if acquired:
+                self.state._lock.release()
+
+        thread = threading.Thread(target=probe, name="lock-probe")
+        thread.start()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+        return seen[0]
+
+    def __call__(self, path, text, backup_path=None):
+        from pathlib import Path
+        from memanga.persist import SaveError
+        self.calls.append({"thread": threading.current_thread().name,
+                           "payload": text,
+                           "lock_free": self._lock_free()})
+        number = len(self.calls)
+        if number in self.holds:
+            entered, release = self.holds[number]
+            entered.set()
+            assert release.wait(timeout=5), "the held write was never released"
+        if self.fail_all or number in self.fail:
+            raise SaveError(Path(path), OSError(errno.ENOSPC,
+                                                "No space left on device"))
+        return self.real(path, text, backup_path=backup_path)
+
+
+class _AttemptLock:
+    """Wraps a lock; sets ``attempted`` when the named thread tries to
+    enter or acquire it (before it waits)."""
+
+    def __init__(self, inner, thread_name):
+        self._inner = inner
+        self._thread_name = thread_name
+        self.attempted = threading.Event()
+
+    def _attempt(self):
+        if threading.current_thread().name == self._thread_name:
+            self.attempted.set()
+
+    def __enter__(self):
+        self._attempt()
+        return self._inner.__enter__()
+
+    def __exit__(self, *exc):
+        return self._inner.__exit__(*exc)
+
+    def acquire(self, *args, **kwargs):
+        self._attempt()
+        return self._inner.acquire(*args, **kwargs)
+
+    def release(self):
+        return self._inner.release()
+
+
+@pytest.fixture
+def writes(state, monkeypatch):
+    import memanga.state as state_module
+    spy = _WriteSpy(state_module.atomic_write_text)
+    spy.watch(state)
+    monkeypatch.setattr(state_module, "atomic_write_text", spy)
+    yield spy
+    # Never leave a held or failing writer behind.
+    spy.release_all()
+    spy.fail_all = False
+    spy.fail.clear()
+    flusher = spy.state._flusher
+    if flusher is not None:
+        flusher.join(timeout=5)
+
+
+def _memory(state):
+    with state._lock:
+        return json.loads(json.dumps(state._data, default=str))
+
+
+def _on_disk(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _assert_clean_start(state, writes):
+    assert not state.state_path.exists()
+    assert not state.backup_path.exists()
+    assert state.load_error is None
+    assert state._dirty is False
+    assert state._gen == state._written_gen
+    assert state._flusher is None
+    assert state._flush_failures == 0
+    assert writes.calls == []
+
+
+def _run_on(name, fn, *args):
+    """Start ``fn(*args)`` on a thread called *name*; exceptions are kept
+    in the returned list."""
+    errors = []
+
+    def run():
+        try:
+            fn(*args)
+        except BaseException as exc:  # surfaced by the test
+            errors.append(exc)
+
+    thread = threading.Thread(target=run, name=name)
+    thread.start()
+    return thread, errors
+
+
+class TestBackgroundFlush:
+    """flush_later() writes on one background thread, outside the state
+    lock; an older snapshot never replaces a newer file or its backup."""
+
+    def test_writes_on_its_own_thread_outside_the_state_lock(self, state, writes):
+        _assert_clean_start(state, writes)
+        state.searches.add("first")
+        assert state._dirty is True
+
+        assert state.flush_later() is True
+        assert state.flush_pending() is True
+
+        assert [c["thread"] for c in writes.calls] == [WRITER]
+        assert writes.calls[0]["lock_free"] is True
+        assert _on_disk(state.state_path) == _memory(state)
+        assert not state.backup_path.exists()
+        assert state._dirty is False
+        assert state._flusher is None
+
+    def test_a_change_during_the_write_stays_dirty(self, state, writes):
+        _assert_clean_start(state, writes)
+        state.searches.add("first")
+        first = _memory(state)
+        entered, release = writes.hold_call(1)
+
+        assert state.flush_later() is True
+        assert entered.wait(timeout=5)
+        flusher = state._flusher
+        assert flusher is not None and flusher.is_alive()
+        state.searches.add("second")
+        assert state._dirty is True
+        release.set()
+        flusher.join(timeout=5)
+
+        assert not flusher.is_alive()
+        assert state._flusher is None
+        assert _on_disk(state.state_path) == first
+        assert not state.backup_path.exists()
+        assert state._dirty is True
+
+        assert state.flush_later() is True
+        assert state.flush_pending() is True
+        assert [c["thread"] for c in writes.calls] == [WRITER, WRITER]
+        assert _on_disk(state.state_path) == _memory(state)
+        assert _on_disk(state.backup_path) == first
+        assert state._dirty is False
+
+    def test_an_older_snapshot_is_never_published(self, state, writes):
+        _assert_clean_start(state, writes)
+        state.set("order", "base")
+        base = state.state_path.read_bytes()
+        assert not state.backup_path.exists()
+        assert len(writes.calls) == 1
+        state.searches.add("stale")
+        assert state._dirty is True
+        write_lock = _AttemptLock(state._write_lock, WRITER)
+        state._write_lock = write_lock
+
+        with state._write_lock:
+            assert state.flush_later() is True
+            # The writer has its snapshot and waits for the write lock.
+            assert write_lock.attempted.wait(timeout=5)
+            flusher = state._flusher
+            assert flusher is not None and flusher.is_alive()
+            state.set("order", "newer")
+        flusher.join(timeout=5)
+
+        assert not flusher.is_alive()
+        assert len(writes.calls) == 2
+        assert writes.calls[1]["thread"] == threading.current_thread().name
+        assert writes.calls[1]["lock_free"] is False
+        on_disk = _on_disk(state.state_path)
+        assert on_disk == _memory(state)
+        assert on_disk["order"] == "newer"
+        assert on_disk["search_history"] == ["stale"]
+        assert state.backup_path.read_bytes() == base
+        assert state._dirty is False
+        assert state._flush_failures == 0
+
+    def test_a_failed_write_keeps_the_files_and_the_changes(
+            self, state, writes, caplog):
+        _assert_clean_start(state, writes)
+        state.set("order", "one")
+        state.set("order", "two")
+        saved = state.state_path.read_bytes()
+        backup = state.backup_path.read_bytes()
+        assert len(writes.calls) == 2
+        state.searches.add("private query text")
+        writes.fail.add(3)
+        caplog.set_level(logging.ERROR, logger="memanga.state")
+
+        assert state.flush_pending() is False
+
+        assert [c["thread"] for c in writes.calls][2:] == [WRITER]
+        assert state.state_path.read_bytes() == saved
+        assert state.backup_path.read_bytes() == backup
+        assert state._dirty is True
+        assert state._flusher is None
+        assert state._flush_failures == 1
+        records = [r for r in caplog.records
+                   if r.name == "memanga.state" and r.levelno >= logging.ERROR]
+        assert len(records) == 1
+        message = records[0].getMessage()
+        assert "state.json" in message and "SaveError" in message
+        assert "private query text" not in message
+
+        assert state.flush_pending() is True
+        assert [c["thread"] for c in writes.calls][2:] == [WRITER, WRITER]
+        assert _on_disk(state.state_path) == _memory(state)
+        assert state.backup_path.read_bytes() == saved
+        assert state._dirty is False
+
+    def test_flush_waits_for_the_background_write(self, state, writes):
+        _assert_clean_start(state, writes)
+        state.searches.add("first")
+        write_lock = _AttemptLock(state._write_lock, "flusher-b")
+        state._write_lock = write_lock
+        entered, release = writes.hold_call(1)
+        assert state.flush_later() is True
+        assert entered.wait(timeout=5)
+        flusher = state._flusher
+
+        b, errors = _run_on("flusher-b", state.flush)
+        assert write_lock.attempted.wait(timeout=5)
+        assert b.is_alive()
+        release.set()
+        flusher.join(timeout=5)
+        b.join(timeout=5)
+
+        assert not flusher.is_alive() and not b.is_alive()
+        assert errors == []
+        assert [c["thread"] for c in writes.calls] == [WRITER]
+        assert _on_disk(state.state_path) == _memory(state)
+        assert not state.backup_path.exists()
+        assert state._dirty is False
+
+    def test_flush_after_the_write_saves_a_later_change(self, state, writes):
+        _assert_clean_start(state, writes)
+        state.searches.add("first")
+        first = _memory(state)
+        write_lock = _AttemptLock(state._write_lock, "flusher-b")
+        state._write_lock = write_lock
+        entered, release = writes.hold_call(1)
+        assert state.flush_later() is True
+        assert entered.wait(timeout=5)
+        flusher = state._flusher
+        state.searches.add("second")
+
+        b, errors = _run_on("flusher-b", state.flush)
+        assert write_lock.attempted.wait(timeout=5)
+        assert b.is_alive()
+        release.set()
+        flusher.join(timeout=5)
+        b.join(timeout=5)
+
+        assert not flusher.is_alive() and not b.is_alive()
+        assert errors == []
+        assert [c["thread"] for c in writes.calls] == [WRITER, "flusher-b"]
+        assert writes.calls[1]["lock_free"] is False
+        assert _on_disk(state.state_path) == _memory(state)
+        assert _on_disk(state.backup_path) == first
+        assert state._dirty is False
+
+    def test_a_state_that_could_not_be_loaded_is_never_written(
+            self, state, writes):
+        from memanga.schema import SCHEMA_VERSION_KEY
+        from memanga.state import State, StateError
+        _assert_clean_start(state, writes)
+        state.state_path.parent.mkdir(parents=True, exist_ok=True)
+        newer = json.dumps({SCHEMA_VERSION_KEY: 99, "manga": {}})
+        state.state_path.write_text(newer, encoding="utf-8")
+        refused = State(config_dir=state.config_dir)
+        writes.watch(refused)
+        assert refused.load_error
+        assert refused._flusher is None
+        refused.searches.add("x")
+        assert refused._dirty is True
+
+        assert refused.flush_later() is False
+        assert refused.flush_pending() is False
+        assert refused._flusher is None
+        with pytest.raises(StateError):
+            refused.flush()
+
+        assert writes.calls == []
+        assert refused.state_path.read_text(encoding="utf-8") == newer
+        assert not refused.backup_path.exists()
+
+    def test_flush_later_never_waits_for_the_state_lock(self, state, writes):
+        _assert_clean_start(state, writes)
+        state.searches.add("first")
+        holding, release_hold = threading.Event(), threading.Event()
+
+        def hold():
+            with state._lock:
+                holding.set()
+                assert release_hold.wait(timeout=5)
+
+        holder, holder_errors = _run_on("holder", hold)
+        assert holding.wait(timeout=5)
+        results = []
+        caller, errors = _run_on(
+            "caller", lambda: results.append(state.flush_later()))
+        caller.join(timeout=5)
+        assert not caller.is_alive()
+        again, again_errors = _run_on(
+            "caller-again", lambda: results.append(state.flush_later()))
+        again.join(timeout=5)
+        assert not again.is_alive()
+
+        assert errors == [] and again_errors == []
+        assert results == [True, False]
+        flusher = state._flusher
+        assert flusher is not None and flusher.is_alive()
+        assert writes.calls == []
+        release_hold.set()
+        holder.join(timeout=5)
+        assert holder_errors == []
+
+        assert state.flush_pending() is True
+        assert [c["thread"] for c in writes.calls] == [WRITER]
+        assert _on_disk(state.state_path) == _memory(state)
+        assert state._dirty is False
+
+    def test_flush_pending_waits_within_its_bound(self, state, writes):
+        _assert_clean_start(state, writes)
+        assert state.flush_pending() is True
+        assert state._flusher is None
+        assert writes.calls == []
+
+        state.searches.add("first")
+        assert state.flush_pending() is True
+        first = _memory(state)
+        assert [c["thread"] for c in writes.calls] == [WRITER]
+        assert _on_disk(state.state_path) == first
+        assert state._dirty is False
+
+        state.searches.add("second")
+        entered, release = writes.hold_call(2)
+        assert state.flush_pending(timeout=0.2) is False
+        assert entered.wait(timeout=5)
+        flusher = state._flusher
+        assert flusher is not None and flusher.is_alive()
+        assert _on_disk(state.state_path) == first
+        release.set()
+
+        assert state.flush_pending() is True
+        assert [c["thread"] for c in writes.calls] == [WRITER, WRITER]
+        assert _on_disk(state.state_path) == _memory(state)
+        assert _on_disk(state.backup_path) == first
+        assert state._dirty is False
+        assert state._flusher is None
+
+    def test_dirty_stays_assignable(self, state, writes):
+        _assert_clean_start(state, writes)
+        seen = [(state._gen, state._written_gen)]
+
+        state._dirty = True
+        assert state._dirty is True
+        seen.append((state._gen, state._written_gen))
+        state._dirty = True
+        assert state._dirty is True
+        seen.append((state._gen, state._written_gen))
+        state._dirty = False
+        assert state._dirty is False
+        seen.append((state._gen, state._written_gen))
+        state._dirty = False
+        assert state._dirty is False
+        seen.append((state._gen, state._written_gen))
+
+        for before, after in zip(seen, seen[1:]):
+            assert after[0] >= before[0] and after[1] >= before[1]
+        assert state._gen == state._written_gen
+        state.flush()
+        assert writes.calls == []
+        assert not state.state_path.exists()
+
+    def test_a_save_during_a_background_write_publishes_after_it(
+            self, state, writes):
+        _assert_clean_start(state, writes)
+        state.searches.add("first")
+        background = _memory(state)
+        write_lock = _AttemptLock(state._write_lock, "saver")
+        state._write_lock = write_lock
+        entered, release = writes.hold_call(1)
+        assert state.flush_later() is True
+        assert entered.wait(timeout=5)
+        flusher = state._flusher
+
+        saver, errors = _run_on("saver", state.set, "order", "newest")
+        assert write_lock.attempted.wait(timeout=5)
+        assert saver.is_alive()
+        assert len(writes.calls) == 1
+        release.set()
+        flusher.join(timeout=5)
+        saver.join(timeout=5)
+
+        assert not flusher.is_alive() and not saver.is_alive()
+        assert errors == []
+        assert [c["thread"] for c in writes.calls] == [WRITER, "saver"]
+        assert writes.calls[0]["lock_free"] is True
+        assert writes.calls[1]["lock_free"] is False
+        on_disk = _on_disk(state.state_path)
+        assert on_disk == _memory(state)
+        assert on_disk["order"] == "newest"
+        assert _on_disk(state.backup_path) == background
+        assert state._dirty is False
+
+    def test_a_writer_that_cannot_start_keeps_the_changes(
+            self, state, writes, monkeypatch, caplog):
+        _assert_clean_start(state, writes)
+        state.searches.add("private query text")
+        real_start = threading.Thread.start
+
+        def start(thread):
+            if thread.name == WRITER:
+                raise RuntimeError("can't start new thread")
+            return real_start(thread)
+        monkeypatch.setattr(threading.Thread, "start", start)
+        caplog.set_level(logging.ERROR, logger="memanga.state")
+
+        assert state.flush_later() is False
+        assert state._flusher is None
+        assert state._flush_failures == 1
+        assert state.flush_pending() is False
+        assert state._flusher is None
+        assert state._flush_failures == 2
+
+        assert writes.calls == []
+        assert not state.state_path.exists()
+        assert state._dirty is True
+        records = [r for r in caplog.records
+                   if r.name == "memanga.state" and r.levelno >= logging.ERROR]
+        assert len(records) == 2
+        for record in records:
+            message = record.getMessage()
+            assert "state.json" in message and "RuntimeError" in message
+            assert "private query text" not in message
+
+        monkeypatch.setattr(threading.Thread, "start", real_start)
+        assert state.flush_pending() is True
+        assert [c["thread"] for c in writes.calls] == [WRITER]
+        assert _on_disk(state.state_path) == _memory(state)
+        assert state._dirty is False
+
+    def test_a_snapshot_that_cannot_be_serialized_keeps_the_file(
+            self, state, writes, monkeypatch, caplog):
+        import memanga.state as state_module
+        _assert_clean_start(state, writes)
+        state.set("order", "base")
+        base = state.state_path.read_bytes()
+        assert len(writes.calls) == 1
+        state.searches.add("private query text")
+        real_json = state_module.json
+
+        class _Json:
+            load = staticmethod(real_json.load)
+            loads = staticmethod(real_json.loads)
+
+            @staticmethod
+            def dumps(*args, **kwargs):
+                if threading.current_thread().name == WRITER:
+                    raise ValueError("cannot serialize")
+                return real_json.dumps(*args, **kwargs)
+        monkeypatch.setattr(state_module, "json", _Json)
+        caplog.set_level(logging.ERROR, logger="memanga.state")
+
+        assert state.flush_pending() is False
+
+        assert state._flusher is None
+        assert state._flush_failures == 1
+        assert len(writes.calls) == 1
+        assert state.state_path.read_bytes() == base
+        assert not state.backup_path.exists()
+        assert state._dirty is True
+        records = [r for r in caplog.records
+                   if r.name == "memanga.state" and r.levelno >= logging.ERROR]
+        assert len(records) == 1
+        message = records[0].getMessage()
+        assert "state.json" in message and "ValueError" in message
+        assert "private query text" not in message
+
+        monkeypatch.setattr(state_module, "json", real_json)
+        assert state.flush_pending() is True
+        assert [c["thread"] for c in writes.calls][1:] == [WRITER]
+        assert _on_disk(state.state_path) == _memory(state)
+        assert state.backup_path.read_bytes() == base
+        assert state._dirty is False
+
+
+class TestDrainWaitsForTheStateLock:
+    """flush_pending() first waits for the state lock, as flush() always
+    did: a save or a transaction on another thread ends before it
+    returns, even when nothing looks unsaved; past its bound it gives up
+    and starts nothing."""
+
+    def test_the_drain_waits_for_a_save_in_progress(self, state, writes):
+        _assert_clean_start(state, writes)
+        lock = _AttemptLock(state._lock, "drain")
+        state._lock = lock
+        entered, release = writes.hold_call(1)
+        saver, saver_errors = _run_on("saver", state.set, "order", "saved")
+        assert entered.wait(timeout=5)
+        # set() saves inside its own lock hold: nothing looks unsaved.
+        assert state._dirty is False
+        assert state._gen == state._written_gen
+        results = []
+
+        drain, drain_errors = _run_on(
+            "drain", lambda: results.append(state.flush_pending()))
+        assert lock.attempted.wait(timeout=5)
+        assert drain.is_alive()
+        assert results == []
+        release.set()
+        saver.join(timeout=5)
+        drain.join(timeout=5)
+
+        assert not saver.is_alive() and not drain.is_alive()
+        assert saver_errors == [] and drain_errors == []
+        assert results == [True]
+        assert [c["thread"] for c in writes.calls] == ["saver"]
+        assert _on_disk(state.state_path)["order"] == "saved"
+        assert state._flusher is None
+        assert state._dirty is False
+
+    def test_the_drain_gives_up_on_a_held_transaction_and_starts_nothing(
+            self, state, writes):
+        _assert_clean_start(state, writes)
+        state.searches.add("before")
+        inside, leave = threading.Event(), threading.Event()
+
+        def transaction():
+            with state.writes_held():
+                inside.set()
+                assert leave.wait(timeout=5)
+
+        holder, errors = _run_on("transaction", transaction)
+        try:
+            assert inside.wait(timeout=5)
+            assert state.flush_pending(timeout=0.2) is False
+            assert state._flusher is None
+            assert writes.calls == []
+            assert state._dirty is True
+            assert not state.state_path.exists()
+        finally:
+            leave.set()
+            holder.join(timeout=5)
+        assert not holder.is_alive()
+        assert errors == []
+
+        assert state.flush_pending() is True
+        assert [c["thread"] for c in writes.calls] == [WRITER]
+        assert _on_disk(state.state_path) == _memory(state)
+        assert state._dirty is False
+
+    def test_a_transaction_ending_inside_the_wait_is_on_disk_after_it(
+            self, state, writes):
+        _assert_clean_start(state, writes)
+        lock = _AttemptLock(state._lock, threading.current_thread().name)
+        state._lock = lock
+        inside = threading.Event()
+
+        def transaction():
+            with state.writes_held():
+                inside.set()
+                # Changes and saves only once the drain waits for it.
+                assert lock.attempted.wait(timeout=5)
+                state.searches.add("in the transaction")
+                state.save()
+
+        holder, errors = _run_on("transaction", transaction)
+        assert inside.wait(timeout=5)
+        assert state._dirty is False
+
+        assert state.flush_pending() is True
+
+        holder.join(timeout=5)
+        assert not holder.is_alive()
+        assert errors == []
+        assert [c["thread"] for c in writes.calls] == ["transaction"]
+        assert writes.calls[0]["lock_free"] is False
+        assert _on_disk(state.state_path)["search_history"] == [
+            "in the transaction"]
+        assert state._flusher is None
+        assert state._dirty is False

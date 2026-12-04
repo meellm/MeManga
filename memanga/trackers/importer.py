@@ -1846,8 +1846,12 @@ def _commit(
     rollback is done (``Config.writes_held``): a config save of another
     thread (the reader's delayed save) finishes before the bytes are read
     and cannot replace the file before the commit or its rollback ends.
+    State writes are held the same way (``State.writes_held``): a
+    background state save finishes before state.json is read, and none
+    can publish an older snapshot during the commit or its rollback.
     """
-    with config._lock, state._lock, config.writes_held() as config_restored:
+    with config._lock, state._lock, config.writes_held() as config_restored, \
+            state.writes_held():
         if config.load_error or state.load_error:
             raise PlanError(
                 "The config or state file could not be loaded. Nothing was changed.",

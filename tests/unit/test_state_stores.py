@@ -105,8 +105,10 @@ WRAPPERS = {
     "get_all_source_health": ("source_health", "get_all"),
 }
 
-# Public State methods that belong to the persistence layer itself.
-CORE_METHODS = {"get", "set", "save", "flush", "clear_all"}
+# Public State methods that belong to the persistence layer itself
+# (flush_later, flush_pending and writes_held: the background save).
+CORE_METHODS = {"get", "set", "save", "flush", "clear_all", "flush_later",
+                "flush_pending", "writes_held"}
 
 STORE_ATTRS = ("library", "catalogue", "backups", "failures", "reading",
                "notifications", "searches", "activity", "source_health",

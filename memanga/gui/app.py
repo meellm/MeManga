@@ -202,9 +202,10 @@ class MeMangaApp(QMainWindow):
         self._timer.timeout.connect(self.events.poll)
         self._timer.start(100)
 
-        # Periodic state flush
+        # Periodic state flush, written on a background thread; each tick
+        # looks up the current State (reload_data replaces it).
         self._flush_timer = QTimer(self)
-        self._flush_timer.timeout.connect(self.app_state.flush)
+        self._flush_timer.timeout.connect(self._flush_state_later)
         self._flush_timer.start(5000)
 
         # Auto-check on open
@@ -391,16 +392,28 @@ class MeMangaApp(QMainWindow):
     def reload_data(self) -> bool:
         """Load config and state again from the same directory. Returns
         False and keeps both objects when the config's waiting save
-        (Config.save_later) could not be written: its writer could
-        otherwise still write after the new config was loaded."""
+        (Config.save_later) or the state's changes could not be written:
+        their writers could otherwise still write after the new files
+        were loaded, or the changes would be lost. A state that could not
+        be loaded is never written; reloading is the way out of it."""
         if not self.config.flush_pending():
             logger.warning("Settings not reloaded: a waiting save failed")
+            return False
+        state = self.app_state
+        if not state.load_error and not state.flush_pending():
+            logger.warning("Settings not reloaded: the state could not be "
+                           "saved")
             return False
         # Same directory, never the default again (issue #249).
         root = self.config.config_dir
         self.config = Config(root)
         self.app_state = State(root)
         return True
+
+    def _flush_state_later(self):
+        """The periodic state save: on a background thread, for the State
+        in use now. Never waits on the GUI thread."""
+        self.app_state.flush_later()
 
     # ---- Event Handlers ----
 
@@ -1033,6 +1046,21 @@ class MeMangaApp(QMainWindow):
         page = self._pages.get(self._current_page)
         if page is not None and hasattr(page, "save_reading_position"):
             page.save_reading_position()
+        # The state is written here too, before anything is stopped: when
+        # that fails or does not finish in time, the window stays open and
+        # working, the user is told, and closing again retries.
+        state = self.app_state
+        if not state.load_error and not state.flush_pending():
+            event.ignore()
+            QMessageBox.warning(
+                self, "MeManga",
+                "MeManga could not finish saving your latest library and "
+                f"reading changes to {state.state_path}: another task was "
+                "still using them, or the save failed.\n\nMeManga stays open "
+                "so they are not lost. Wait a moment, then close MeManga "
+                "again to retry. If this keeps happening, check that the "
+                "disk has space and the folder can be written to.")
+            return
         # Issue #389: stop the reader's page workers and finish a deferred
         # remove-after-read before the final flush records it.
         reader = self._pages.get("reader")
@@ -1048,7 +1076,20 @@ class MeMangaApp(QMainWindow):
         # here on are saved by the flush below.
         self._tracker_timer.stop()
         self.trackers.shutdown()
-        self.app_state.flush()
+        # The final save, for what the close itself changed. No periodic
+        # writer starts after it. Past this point the close always goes
+        # on: a failure here is reported, and those last changes may be
+        # lost (the state was saved moments earlier, above).
+        self._flush_timer.stop()
+        state = self.app_state
+        if not state.load_error and not state.flush_pending():
+            logger.error("The last changes could not be saved to %s",
+                         state.state_path.name)
+            QMessageBox.warning(
+                self, "MeManga",
+                "The last changes could not be saved to "
+                f"{state.state_path}. MeManga closes now; the changes made "
+                "before closing were saved.")
         self.worker.shutdown()
         if hasattr(self, "network"):
             self.network.stop()
