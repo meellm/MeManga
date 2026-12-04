@@ -3,7 +3,9 @@ Reader page - Built-in manga reader with keyboard shortcuts and zoom.
 Three layouts: continuous vertical scroll, single page, two-up spreads.
 """
 
+import logging
 import time
+from collections import deque
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
@@ -24,13 +26,14 @@ from .reader_input import ReaderInputMixin
 from .reader_navigation import ReaderNavigationMixin
 from .reader_seek import ReaderSeekMixin
 from .reader_view_modes import ReaderViewModeMixin
-from .reader_pages import (DECODE_TOO_LARGE, PageLoader, PageRef,
-                           PixmapCache, index_chapter_file,
-                           index_chapter_folder)
+from .reader_pages import (DECODE_TOO_LARGE, ChapterIndexer, FilesInUse,
+                           PageLoader, PageRef, PixmapCache, index_chapter)
 from .reader_page_widget import PageWidget
 from . import reader_layout as rl
 from .. import theme as T
 from .. import trash
+
+logger = logging.getLogger(__name__)
 
 
 def _is_inside_download_dir(candidate: Path, download_dir: Path) -> bool:
@@ -63,6 +66,78 @@ class _PageArea(QScrollArea):
     def focusNextPrevChild(self, next):
         with self._reader._own_scroll():
             return super().focusNextPrevChild(next)
+
+
+class _BodyDisposer(QObject):
+    """Deletes the bodies of chapters the reader has moved on from, a few
+    page widgets per event-loop turn, so a long chapter's teardown never
+    blocks the window in one piece (the next chapter is opening then).
+
+    A body is handed over detached from the body slot, hidden, its page
+    area's scroll bars silenced and its pages emptied. Bodies go in the
+    order they were handed over; each turn deletes up to one batch of
+    page widgets of the first one (deleteLater, as before), then the body
+    itself in a turn of its own. A body with no more page widgets than
+    one batch is deleted at once, as before. The batch is
+    ReaderPage.TEARDOWN_BATCH."""
+
+    def __init__(self, reader):
+        super().__init__(reader)
+        self._reader = reader
+        self._jobs = deque()  # [body, page widgets still to delete]
+        self._timer = QTimer(self)
+        self._timer.setInterval(0)
+        self._timer.timeout.connect(self._tick)
+
+    def take(self, body: QWidget):
+        try:
+            pages = body.findChildren(PageWidget)
+        except RuntimeError:
+            return  # already gone
+        if len(pages) <= self._reader.TEARDOWN_BATCH:
+            try:
+                body.deleteLater()
+            except RuntimeError:
+                pass
+            return
+        self._jobs.append((body, list(pages)))
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def pending(self) -> int:
+        """Page widgets still waiting, over every queued body."""
+        return sum(len(pages) for _body, pages in self._jobs)
+
+    def bodies(self) -> List[QWidget]:
+        return [body for body, _pages in self._jobs]
+
+    def stop(self):
+        """App close: no further turn; what is queued dies with the
+        window (the bodies are still children of the body slot)."""
+        self._timer.stop()
+        self._jobs.clear()
+
+    def _tick(self):
+        if self._jobs:
+            body, pages = self._jobs[0]
+            if pages:
+                batch = max(1, self._reader.TEARDOWN_BATCH)
+                for _ in range(min(batch, len(pages))):
+                    widget = pages.pop()
+                    try:
+                        widget.deleteLater()
+                    except RuntimeError:
+                        pass  # already gone
+            else:
+                # The rest of the body (page area, panels, layouts): the
+                # last small slice.
+                self._jobs.popleft()
+                try:
+                    body.deleteLater()
+                except RuntimeError:
+                    pass
+        if not self._jobs:
+            self._timer.stop()
 
 
 class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
@@ -106,6 +181,15 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
     # is kept and retried every REMOVAL_RETRY_MS until the file is free.
     REMOVAL_WAIT_S = 2.0
     REMOVAL_RETRY_MS = 250
+    # Opening a chapter: its pages are indexed on a worker. One that is
+    # done within OPEN_GRACE_MS opens in the same call, as if indexed in
+    # place; a slower one opens when the worker reports back, and says
+    # "Opening chapter…" once OPENING_NOTICE_MS have passed.
+    OPEN_GRACE_MS = 50
+    OPENING_NOTICE_MS = 150
+    # Page widgets of a left chapter's body deleted per event-loop turn
+    # (_BodyDisposer).
+    TEARDOWN_BATCH = 8
 
     def __init__(self, parent, app):
         super().__init__(parent, app)
@@ -123,9 +207,27 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # queued connection, so _on_page_ready always runs on the GUI
         # thread. The slot map ties a page index to its on-screen label;
         # the offsets are each continuous-mode label's top edge.
-        self._page_loader = PageLoader(self)
+        # Chapter files in use by a decode or an index job: one registry,
+        # so remove-after-read waits for both.
+        self._files_in_use = FilesInUse()
+        self._page_loader = PageLoader(self, files=self._files_in_use)
         self._page_loader.page_ready.connect(
             self._on_page_ready, Qt.ConnectionType.QueuedConnection)
+        # The chapter being opened is indexed on its own workers; the
+        # result comes back through a queued connection too. Open state:
+        # None, "opening", "open" or "failed" (memory only).
+        self._indexer = ChapterIndexer(self._files_in_use, self)
+        self._indexer.indexed.connect(
+            self._on_chapter_indexed, Qt.ConnectionType.QueuedConnection)
+        self._open_state: Optional[str] = None
+        self._open_job = None
+        self._open_unavailable = False
+        self._opening_label: Optional[QLabel] = None
+        self._opening_timer = QTimer(self)
+        self._opening_timer.setSingleShot(True)
+        self._opening_timer.timeout.connect(self._show_opening_notice)
+        # Bodies of chapters left behind, deleted a few pages per turn.
+        self._body_disposer = _BodyDisposer(self)
         self._page_cache = PixmapCache(self.PAGE_CACHE_BYTES)
         self._page_slots: Dict[int, PageWidget] = {}
         # Layout size each page widget was built for, and the raster size
@@ -256,11 +358,12 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._next_footer = None
         self._next_footer_btn = None
         # The chapter panels of the open body (reader_boundary): the end
-        # panel holds the Next row above; the start panel the Previous
-        # button.
+        # panel holds the Next row above and "Back to series"; the start
+        # panel the Previous button.
         self._end_panel = None
         self._start_panel = None
         self._no_next_label = None
+        self._back_panel_btn = None
         self._prev_panel_btn = None
         # Issue #104/#107: navigation needs a stable anchor while the
         # current chapter remains visible after remove-after-read drops it
@@ -394,7 +497,10 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         if abs(level - self._zoom_level) < 1e-6:
             return
         if not self._scroll or not self._images:
+            # No pages yet (a chapter still opening) or none at all: the
+            # level waits for the pages, and the label says so already.
             self._zoom_level = level
+            self._show_zoom_label()
             return
         if not gesture:
             self._gesture_pin = None
@@ -1361,9 +1467,8 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         replaces, or another raster in the cache) as a preview."""
         widget = PageWidget(index)
         widget.retry_requested.connect(self._retry_page)
-        # Its Retry button is a Tab stop in the page area: shown when it
-        # gets focus from Tab (key handling unchanged).
-        widget.retry_button().installEventFilter(self._focus_reveal)
+        # Its Retry button is made on the page's first failure
+        # (_show_page_failed).
         widget.setFixedSize(size[0], size[1])
         raster = self._raster_for(index, size)
         widget.set_raster(raster)
@@ -1662,6 +1767,17 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             else:
                 text = f"Page {index + 1} couldn't be loaded."
             widget.show_failure(text, retryable=not too_large)
+            if not too_large:
+                # The Retry button (made by the first failure) is a Tab
+                # stop in the page area: shown when it gets focus from Tab
+                # (installing the filter again is harmless). A page
+                # already in the body takes its place in the Tab order now;
+                # one still being built gets it from the pass after the
+                # build.
+                widget.retry_button().installEventFilter(self._focus_reveal)
+                content = self._content
+                if content is not None and content.isAncestorOf(widget):
+                    self._order_bottom_tab()
             # A small page's slot can be too small for the message (and
             # the Retry button): grow it until they fit, the message
             # wrapped to the page width.
@@ -1688,8 +1804,14 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
 
     def _reset_page_loading(self):
         """Drop the open chapter's decode jobs, cache and pixmaps (and a
-        pending position autosave: the reader is leaving the chapter)."""
+        pending position autosave: the reader is leaving the chapter), and
+        an index job of a chapter still opening: it delivers nothing."""
         self._stop_autosave()
+        self._indexer.cancel()
+        self._open_job = None
+        self._open_state = None
+        self._opening_timer.stop()
+        self._remove_opening_notice()
         self._page_loader.reset()
         self._page_cache.clear()
         for widget in self._page_slots.values():
@@ -1742,10 +1864,12 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
 
     def _process_removal_queue(self, wait: float, leaving: bool):
         deadline = time.monotonic() + wait
+        in_reader = bool(self._images) or self._open_state == "opening"
         for item in list(self._removal_queue):
             title, chapter, path = item
-            if not leaving and self._images and path == self._artifact_path:
-                # Opened again since: it goes when the reader leaves it.
+            if not leaving and in_reader and path == self._artifact_path:
+                # Open (or opening) again since: it goes when the reader
+                # leaves it.
                 self._removal_queue.remove(item)
                 if self._pending_removal is None:
                     self._pending_removal = item
@@ -1761,11 +1885,19 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             self._removal_timer.start()
 
     def shutdown_page_loader(self):
-        """Stop the page decode workers and finish a deferred
+        """Stop the index and page decode workers and finish a deferred
         remove-after-read (app close)."""
         # The exit saves have run; no autosave may write after them.
         self._stop_autosave()
         self._autosave_closed = True
+        # A chapter still opening never opens now; its job is not waited
+        # for (only a removal waits, and only for its own file).
+        self._indexer.shutdown()
+        self._open_job = None
+        self._open_state = None
+        self._opening_timer.stop()
+        # Bodies still being deleted die with the window; no further turn.
+        self._body_disposer.stop()
         self._page_loader.shutdown()
         self._finish_pending_removal()
         self._removal_timer.stop()
@@ -1795,13 +1927,25 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # and hidden now, so the new body is measured against the whole
         # slot rather than sharing it with a widget that only goes away
         # when the deferred deletion runs. The deletion itself stays
-        # deferred (signals of the old widgets may still be queued).
+        # deferred (signals of the old widgets may still be queued), and a
+        # long chapter's body goes a few pages per event-loop turn, so the
+        # window keeps answering while the next chapter opens. Its scroll
+        # bars are silenced first: nothing in it may reach the reader.
         if self._content:
             old = self._content
+            old_scroll = self._scroll
             self._content = None
             self._body_layout.removeWidget(old)
             old.hide()
-            old.deleteLater()
+            if old_scroll is not None:
+                try:
+                    old_scroll.verticalScrollBar().blockSignals(True)
+                    old_scroll.horizontalScrollBar().blockSignals(True)
+                except RuntimeError:
+                    pass
+            self._body_disposer.take(old)
+        # An "Opening chapter…" notice belonged to that body.
+        self._opening_label = None
         # The scroll area goes with it: nothing may scroll or measure it.
         self._scroll = None
         self._image_layout = None
@@ -1817,6 +1961,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._end_panel = None
         self._start_panel = None
         self._no_next_label = None
+        self._back_panel_btn = None
         self._prev_panel_btn = None
         # No panel, arming, wheel gesture or press carries over; nor a
         # seek in progress, an open page field or a pending autosave.
@@ -1875,11 +2020,103 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._set_credit(credit)
 
         # ── Load images ──
-        self._images = [] if unavailable else self._find_and_load_chapter()
+        # The file is found here, at once (so _artifact_path is known);
+        # its pages are indexed on a worker. A quick index finishes the
+        # open in this call; a slow one leaves the window responsive and
+        # finishes from _on_chapter_indexed.
+        self._open_unavailable = unavailable
+        self._images = []
+        self._page_labels.clear()
+        resolved = None if unavailable else self._resolve_chapter_artifact()
+        if resolved is None:
+            self._finish_open([])
+            return
+        path, is_folder = resolved
+        try:
+            job = self._indexer.request(path, is_folder)
+        except RuntimeError as e:
+            # The pool refused the job: index here, as before.
+            logger.warning("Couldn't index chapter %s off the UI thread "
+                           "(%s); indexing it in place", path, e)
+            self._finish_open(index_chapter(path, is_folder))
+            return
+        if job is None:
+            return  # the reader is closing: nothing opens
+        self._open_job = job
+        # The notice is due OPENING_NOTICE_MS after the open began, so
+        # its timer runs through the grace wait.
+        self._opening_timer.start(self.OPENING_NOTICE_MS)
+        # Only an Event wait: the worker needs nothing from this thread
+        # to finish, so this cannot deadlock.
+        if (job.done.wait(max(0, self.OPEN_GRACE_MS) / 1000)
+                and job.pages is not None):
+            self._finish_open(job.pages)
+            return
+        # Still indexing: the chapter's title, Prev, Next and Back are
+        # up and work; layout, View options, zoom, the slider and the
+        # page field wait for the pages (as for a chapter that cannot be
+        # opened).
+        self._open_state = "opening"
+        self._set_view_controls_enabled(False)
+        self._activate_layouts()
+        self._order_bottom_tab()
+
+    def _on_chapter_indexed(self, token: int):
+        """The index job of the chapter being opened is done (queued from
+        its worker). Any other job's result, or one arriving after the
+        open finished or was left, changes nothing."""
+        job = self._open_job
+        if (job is None or job.token != token
+                or token != self._indexer.token
+                or self._open_state != "opening" or job.pages is None):
+            return
+        self._finish_open(job.pages)
+
+    def _show_opening_notice(self):
+        """Still opening after OPENING_NOTICE_MS: say so in the body, in
+        the muted style of the "Could not load" text."""
+        if (self._open_state != "opening" or self._content is None
+                or self._opening_label is not None):
+            return
+        label = QLabel("Opening chapter…")
+        label.setStyleSheet(
+            f"color: {T.FG_MUTED}; font-size: {T.FONT_SIZE_SM}pt;")
+        label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        try:
+            self._content.layout().addWidget(label, 1)
+        except RuntimeError:
+            label.deleteLater()
+            return
+        self._opening_label = label
+        self._show_pending(self._content, 1)
+
+    def _remove_opening_notice(self):
+        label, self._opening_label = self._opening_label, None
+        if label is None:
+            return
+        try:
+            if self._content is not None:
+                self._content.layout().removeWidget(label)
+            label.hide()
+            label.deleteLater()
+        except RuntimeError:
+            pass
+
+    def _finish_open(self, pages: List[PageRef]):
+        """Second half of a chapter open, once its pages are known: the
+        "Could not load" text, or the page area, the panels, the restore
+        and the first progress, in that order."""
+        self._opening_timer.stop()
+        self._open_job = None
+        self._remove_opening_notice()
+        self._images = pages
         self._page_labels.clear()
         self._fit_page_slot(len(self._images))
+        content_layout = self._content.layout()
+        title = self._manga.get("title", "Unknown")
 
         if not self._images:
+            self._open_state = "failed"
             from ...downloader import _sanitize_filename
             download_dir = self.app.config.download_dir
             # Issue #111: report the sanitized folder — the one the
@@ -1893,7 +2130,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             )
             empty.setStyleSheet(f"color: {T.FG_MUTED}; font-size: {T.FONT_SIZE_SM}pt;")
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            if unavailable:
+            if self._open_unavailable:
                 empty.setText("This chapter is unavailable at the scanlation group's request. Recheck the series for current chapters.")
             empty.setWordWrap(True)
             content_layout.addWidget(empty, 1)
@@ -1904,6 +2141,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             self._order_bottom_tab()
             return
 
+        self._open_state = "open"
         # The layout model's view of the chapter: each page's usable
         # natural size and, for two-up, the spreads built from them.
         self._page_sizes = self._page_shape_sizes()
@@ -2075,7 +2313,10 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             if child is not None:
                 self._show_pending(child, depth - 1)
 
-    def _find_and_load_chapter(self) -> List[PageRef]:
+    def _resolve_chapter_artifact(self) -> Optional[Tuple[Path, bool]]:
+        """Find the current chapter's file or image folder, set
+        _artifact_path to it and return it with whether it is a folder;
+        None when there is none. Only looks: nothing is read."""
         # Issue #111: the downloader saves under the *sanitized* title
         # folder and formats chapter labels for sorting ("2" -> "0002.000",
         # "2 Part 1" -> "0002_Part 01"), so the lookup must mirror those
@@ -2123,7 +2364,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                         filepath = manga_dir / f"{base}{ext}"
                         if filepath.exists():
                             self._artifact_path = filepath
-                            return index_chapter_file(filepath)
+                            return filepath, False
 
                 # The downloader only writes a single-component
                 # "Chapter <label>" folder, so require that exact shape
@@ -2135,7 +2376,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                     and folder.is_dir()
                 ):
                     self._artifact_path = folder
-                    return index_chapter_folder(folder)
+                    return folder, True
 
         # Fallback: scan directories for anything chapter-shaped
         for manga_dir in manga_dirs:
@@ -2144,9 +2385,18 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                     f"chapter {label.lower()}" in f.stem.lower() for label in labels
                 ):
                     self._artifact_path = f
-                    return index_chapter_file(f)
+                    return f, False
                 if f.is_dir() and any(label in f.name for label in labels):
                     self._artifact_path = f
-                    return index_chapter_folder(f)
+                    return f, True
 
-        return []
+        return None
+
+    def _find_and_load_chapter(self) -> List[PageRef]:
+        """Find the current chapter and index it here, on this thread:
+        its pages in reading order, or [] when there is no chapter file
+        or folder."""
+        resolved = self._resolve_chapter_artifact()
+        if resolved is None:
+            return []
+        return index_chapter(*resolved)

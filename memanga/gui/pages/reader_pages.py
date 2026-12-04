@@ -2,9 +2,11 @@
 Lazy page loading for the reader (issue #389).
 
 Opening a chapter only *indexes* it: page order plus each page's natural
-size, read from the image headers. Pixels are decoded per page on demand,
-on a small worker pool, and only for the pages around the reading
-position. The reader keeps a bounded cache of the scaled results.
+size, read from the image headers, on a worker pool of its own
+(ChapterIndexer) so a long chapter leaves the window responsive. Pixels
+are decoded per page on demand, on a small worker pool, and only for the
+pages around the reading position. The reader keeps a bounded cache of
+the scaled results.
 
 Thread rules (Qt): QImage may be created and scaled on any thread; QPixmap
 only on the GUI thread. Workers therefore hand QImages back through a
@@ -22,10 +24,11 @@ import threading
 import zipfile
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import dataclass, replace
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import unquote
 from xml.etree import ElementTree
 
@@ -93,6 +96,18 @@ class PageRef:
 # ── Indexing (header reads only) ─────────────────────────────────────────
 
 
+class IndexCancelled(Exception):
+    """An index was abandoned (the reader moved on). Not a failure: it is
+    never logged and yields no pages."""
+
+
+def _check(cancelled: Optional[Callable[[], bool]]):
+    """Stop between two pages when the caller no longer wants the
+    result."""
+    if cancelled is not None and cancelled():
+        raise IndexCancelled
+
+
 def _probe_size(device) -> Optional[Tuple[int, int]]:
     """Natural size of the image on *device*, read from its header.
 
@@ -126,13 +141,15 @@ def archive_member_extensions() -> frozenset:
     return frozenset(IMAGE_EXTENSIONS) | archive_page_extensions()
 
 
-def _index_zip(filepath: Path, names: Iterable[str]) -> List[PageRef]:
+def _index_zip(filepath: Path, names: Iterable[str],
+               cancelled=None) -> List[PageRef]:
     pages = []
     accepted = archive_member_extensions()
     with zipfile.ZipFile(filepath, "r") as zf:
         for name in names:
             if Path(name).suffix.lower() not in accepted:
                 continue
+            _check(cancelled)
             with zf.open(name) as fh:
                 head = fh.read(_HEADER_BYTES)
             size = _probe_bytes(head)
@@ -225,14 +242,15 @@ def _same_member(zf: zipfile.ZipFile, a: str, b: str) -> bool:
         return False
 
 
-def _index_epub(filepath: Path) -> List[PageRef]:
+def _index_epub(filepath: Path, cancelled=None) -> List[PageRef]:
     """Image pages of an EPUB. A cover image identical to the first page,
     which is what an EPUB without a separate cover holds (MeManga writes
     the first page again as its cover), is shown once; a distinct cover
     stays a page of its own."""
     with zipfile.ZipFile(filepath, "r") as zf:
         names = sorted(zf.namelist())
-        pages = _index_zip(filepath, names)
+        pages = _index_zip(filepath, names, cancelled)
+        _check(cancelled)
         covers = _epub_cover_members(zf, names)
         first = next((p for p in pages if p.member not in covers), None)
         if first is None:
@@ -341,7 +359,7 @@ def _render_size(doc, page: int) -> Tuple[int, int]:
     return (max(1, round(width * shrink)), max(1, round(height * shrink)))
 
 
-def _index_pdf(filepath: Path) -> List[PageRef]:
+def _index_pdf(filepath: Path, cancelled=None) -> List[PageRef]:
     """One reader page per PDF page. Image pages report their image's
     size; whole-page renders their size at _PDF_DPI, read by Qt PDF only
     when the file has such pages."""
@@ -349,6 +367,7 @@ def _index_pdf(filepath: Path) -> List[PageRef]:
     pages = []
     with pikepdf.open(str(filepath)) as pdf:
         for i, page in enumerate(pdf.pages):
+            _check(cancelled)
             name = _single_image_page(page)
             if name is None:
                 kind = (KIND_PDF_FORM if _has_form_fields(page)
@@ -364,15 +383,19 @@ def _index_pdf(filepath: Path) -> List[PageRef]:
             pages.append(PageRef(filepath, KIND_PDF_PIKEPDF, member=name,
                                  page=i, width=width, height=height))
     if any(p.kind in _RENDERED_PDF_KINDS for p in pages):
+        _check(cancelled)
         try:
             doc = _open_qt_pdf(filepath)
         except Exception as e:
+            _check(cancelled)  # abandoned meanwhile: not worth a warning
             # Pages keep no size; their decode fails and shows as such.
             logger.warning("Couldn't read page sizes of %s: %s", filepath, e)
         else:
+            # Opened, used and closed on this thread.
             try:
                 sized = []
                 for p in pages:
+                    _check(cancelled)
                     if p.kind in _RENDERED_PDF_KINDS:
                         width, height = _render_size(doc, p.page)
                         p = replace(p, width=width, height=height)
@@ -383,31 +406,40 @@ def _index_pdf(filepath: Path) -> List[PageRef]:
     return pages
 
 
-def index_chapter_file(filepath: Path) -> List[PageRef]:
-    """Pages of a downloaded chapter file, in reading order."""
+def index_chapter_file(filepath: Path, cancelled=None) -> List[PageRef]:
+    """Pages of a downloaded chapter file, in reading order.
+
+    *cancelled*, when given, is asked between pages; once it answers
+    True the index stops with IndexCancelled, and a failure seen after
+    that is not logged either."""
     suffix = filepath.suffix.lower()
     try:
         if suffix in (".cbz", ".zip"):
             with zipfile.ZipFile(filepath, "r") as zf:
                 names = sorted(n for n in zf.namelist()
                                if not n.startswith("__"))
-            return _index_zip(filepath, names)
+            return _index_zip(filepath, names, cancelled)
         if suffix == ".pdf":
-            return _index_pdf(filepath)
+            return _index_pdf(filepath, cancelled)
         if suffix == ".epub":
-            return _index_epub(filepath)
+            return _index_epub(filepath, cancelled)
+    except IndexCancelled:
+        raise
     except Exception as e:
+        _check(cancelled)
         logger.warning("Couldn't index chapter %s: %s", filepath, e)
         logger.debug("Chapter index traceback", exc_info=True)
     return []
 
 
-def index_chapter_folder(folder: Path) -> List[PageRef]:
-    """Pages of an image-folder chapter, in reading order."""
+def index_chapter_folder(folder: Path, cancelled=None) -> List[PageRef]:
+    """Pages of an image-folder chapter, in reading order. *cancelled* as
+    for index_chapter_file."""
     pages = []
     files = sorted(f for f in folder.iterdir()
                    if f.suffix.lower() in IMAGE_EXTENSIONS)
     for f in files:
+        _check(cancelled)
         try:
             size = _probe_size(str(f))
         except Exception:
@@ -416,6 +448,14 @@ def index_chapter_folder(folder: Path) -> List[PageRef]:
             continue
         pages.append(PageRef(f, KIND_IMAGE, width=size[0], height=size[1]))
     return pages
+
+
+def index_chapter(path: Path, is_folder: bool,
+                  cancelled=None) -> List[PageRef]:
+    """Pages of a chapter file or image folder, in reading order."""
+    if is_folder:
+        return index_chapter_folder(path, cancelled=cancelled)
+    return index_chapter_file(path, cancelled=cancelled)
 
 
 # ── Decoding (worker threads) ────────────────────────────────────────────
@@ -823,7 +863,49 @@ class PixmapCache:
         self._bytes = 0
 
 
-# ── Worker pool ──────────────────────────────────────────────────────────
+# ── Worker pools ─────────────────────────────────────────────────────────
+
+
+class FilesInUse:
+    """Chapter files (and image folders) a worker may have open, counted
+    per path, so the reader can wait until none still reads a chapter it
+    is about to remove (remove-after-read). Shared by the page loader and
+    the chapter indexer; thread-safe."""
+
+    def __init__(self):
+        self._idle = threading.Condition()
+        self._running: Dict[Path, int] = {}
+
+    @contextmanager
+    def using(self, path: Path):
+        with self._idle:
+            self._running[path] = self._running.get(path, 0) + 1
+        try:
+            yield
+        finally:
+            with self._idle:
+                left = self._running[path] - 1
+                if left:
+                    self._running[path] = left
+                else:
+                    del self._running[path]
+                self._idle.notify_all()
+
+    def wait_idle(self, timeout: float,
+                  path: Optional[Path] = None) -> bool:
+        """Block until no worker uses *path* (any path when None), or
+        *timeout* seconds pass. A file inside a folder counts for the
+        folder. True when idle."""
+        with self._idle:
+            return self._idle.wait_for(lambda: not self._busy_with(path),
+                                       timeout)
+
+    def _busy_with(self, path: Optional[Path]) -> bool:
+        # Caller holds self._idle.
+        if path is None:
+            return bool(self._running)
+        return any(source == path or path in source.parents
+                   for source in self._running)
 
 
 class PageLoader(QObject):
@@ -839,7 +921,8 @@ class PageLoader(QObject):
     # and the outcome: DECODE_OK, DECODE_FAILED or DECODE_TOO_LARGE.
     page_ready = Signal(int, int, int, int, int, int, QImage, str)
 
-    def __init__(self, parent=None, max_workers: int = 2):
+    def __init__(self, parent=None, max_workers: int = 2,
+                 files: Optional[FilesInUse] = None):
         super().__init__(parent)
         self._max_workers = max_workers
         self._executor: Optional[ThreadPoolExecutor] = None
@@ -848,9 +931,9 @@ class PageLoader(QObject):
         self._pending: Dict[tuple, Future] = {}
         self._lock = threading.Lock()
         # Jobs inside _run per source file, so a caller can wait until no
-        # worker still has a chapter file open (remove-after-read).
-        self._idle = threading.Condition()
-        self._running: Dict[Path, int] = {}
+        # worker still has a chapter file open (remove-after-read). The
+        # reader shares this with its chapter indexer.
+        self._files = files if files is not None else FilesInUse()
 
     @property
     def token(self) -> int:
@@ -912,17 +995,9 @@ class PageLoader(QObject):
         *path*, only jobs reading that file (or an image inside that
         folder) count. A timeout of 0 just checks. Call after reset():
         jobs starting later see the stale token and never open their
-        file. True when idle."""
-        with self._idle:
-            return self._idle.wait_for(lambda: not self._busy_with(path),
-                                       timeout)
-
-    def _busy_with(self, path: Optional[Path]) -> bool:
-        # Caller holds self._idle.
-        if path is None:
-            return bool(self._running)
-        return any(source == path or path in source.parents
-                   for source in self._running)
+        file. True when idle. With a shared FilesInUse, jobs of the
+        chapter indexer count as well (call after its cancel())."""
+        return self._files.wait_idle(timeout, path)
 
     def shutdown(self):
         self._closed = True
@@ -936,19 +1011,8 @@ class PageLoader(QObject):
              target_h: int):
         # Counted before the token check, so a job that passes the check
         # is visible to wait_idle() for as long as it may touch the file.
-        source = ref.source
-        with self._idle:
-            self._running[source] = self._running.get(source, 0) + 1
-        try:
+        with self._files.using(ref.source):
             self._render_and_emit(token, index, ref, target_w, target_h)
-        finally:
-            with self._idle:
-                left = self._running[source] - 1
-                if left:
-                    self._running[source] = left
-                else:
-                    del self._running[source]
-                self._idle.notify_all()
 
     def _render_and_emit(self, token: int, index: int, ref: PageRef,
                          target_w: int, target_h: int):
@@ -971,3 +1035,120 @@ class PageLoader(QObject):
                                  natural[0], natural[1], image, reason)
         except RuntimeError:
             pass  # loader deleted while the app was closing
+
+
+@dataclass(eq=False)
+class IndexJob:
+    """One chapter index request. A worker fills in *pages* (None when
+    the job was abandoned) and then sets *done*; the GUI thread reads
+    *pages* only after that."""
+
+    token: int
+    path: Path
+    is_folder: bool
+    done: threading.Event = field(default_factory=threading.Event)
+    pages: Optional[List[PageRef]] = None
+
+
+class ChapterIndexer(QObject):
+    """Indexes the chapter being opened on worker threads of its own, so
+    a long chapter does not freeze the window, and a queue of page
+    decodes never delays an open (nor an open a decode).
+
+    One job is current at a time: every request() or cancel() starts a
+    new token. A stale job stops between two pages, delivers nothing and
+    logs nothing. Workers only read and build PageRefs (Qt image and PDF
+    objects are created and dropped on the worker); the GUI thread hears
+    of a finished job through indexed(token), a queued signal, and takes
+    the pages from the job it holds. Every job counts in the shared
+    FilesInUse while it may touch the chapter file, from before its
+    token check, so remove-after-read waits for it like for a decode."""
+
+    indexed = Signal(int)
+
+    def __init__(self, files: FilesInUse, parent=None,
+                 max_workers: int = 2):
+        super().__init__(parent)
+        self._files = files
+        self._max_workers = max_workers
+        self._executor: Optional[ThreadPoolExecutor] = None
+        self._lock = threading.Lock()
+        self._token = 0
+        self._closed = False
+        self._queued: List[Future] = []
+
+    @property
+    def token(self) -> int:
+        return self._token
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    def request(self, path: Path, is_folder: bool) -> Optional[IndexJob]:
+        """Start indexing *path*; every earlier job becomes stale. None
+        once shut down. Raises RuntimeError when the pool refuses the
+        job. GUI thread only."""
+        if self._closed:
+            return None
+        self.cancel()
+        job = IndexJob(self._token, Path(path), bool(is_folder))
+        with self._lock:
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor(
+                    max_workers=self._max_workers,
+                    thread_name_prefix="memanga-index")
+            executor = self._executor
+        future = executor.submit(self._run, job)
+        self._queued.append(future)
+        return job
+
+    def cancel(self):
+        """Make every job stale: a queued one never starts, a running one
+        stops at its next page. GUI thread only."""
+        self._token += 1
+        for future in self._queued:
+            future.cancel()
+        self._queued.clear()
+
+    def shutdown(self):
+        """App close: no job delivers anything after this, and the pool
+        is not waited for."""
+        self._closed = True
+        self.cancel()
+        with self._lock:
+            executor, self._executor = self._executor, None
+        if executor is not None:
+            executor.shutdown(wait=False, cancel_futures=True)
+
+    def _stale(self, job: IndexJob) -> bool:
+        return self._closed or job.token != self._token
+
+    def _run(self, job: IndexJob):
+        try:
+            with self._files.using(job.path):
+                if self._stale(job):
+                    return  # the file is never opened
+                try:
+                    pages = index_chapter(
+                        job.path, job.is_folder,
+                        cancelled=lambda: self._stale(job))
+                except IndexCancelled:
+                    return
+                except Exception as e:
+                    if self._stale(job):
+                        return
+                    logger.warning("Couldn't index chapter %s: %s",
+                                   job.path, e)
+                    logger.debug("Chapter index traceback", exc_info=True)
+                    pages = []
+                job.pages = pages
+                job.done.set()
+                if self._stale(job):
+                    return
+                try:
+                    self.indexed.emit(job.token)
+                except RuntimeError:
+                    pass  # indexer deleted while the app was closing
+        finally:
+            job.done.set()

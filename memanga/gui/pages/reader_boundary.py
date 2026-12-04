@@ -280,6 +280,7 @@ class ReaderBoundaryMixin:
         self._next_footer = row
         self._next_footer_btn = next_btn
         self._no_next_label = no_next
+        self._back_panel_btn = back
         self._start_panel = start
         self._prev_panel_btn = prev_btn
 

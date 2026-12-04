@@ -48,17 +48,26 @@ class PageWidget(QWidget):
         self._raster: Tuple[int, int] = (0, 0)
         self._state = EMPTY
         self._text = ""
-        self._retry = QPushButton("Retry", self)
-        # Issue #396: controls take focus from Tab only, so a click
-        # leaves the keys with the reader.
-        self._retry.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self._retry.setAccessibleName(f"Retry page {index + 1}")
-        self._retry.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._retry.clicked.connect(
-            lambda checked=False: self.retry_requested.emit(self._index))
-        self._retry.hide()
+        # The Retry button is made on the page's first failure: almost no
+        # page ever shows one, and a long chapter has a widget per page.
+        self._retry = None
         self.setAccessibleName(f"Page {index + 1}")
         self._describe()
+
+    def _retry_now(self) -> QPushButton:
+        """The Retry button, made (hidden) the first time it is needed."""
+        if self._retry is None:
+            retry = QPushButton("Retry", self)
+            # Issue #396: controls take focus from Tab only, so a click
+            # leaves the keys with the reader.
+            retry.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            retry.setAccessibleName(f"Retry page {self._index + 1}")
+            retry.setCursor(Qt.CursorShape.PointingHandCursor)
+            retry.clicked.connect(
+                lambda checked=False: self.retry_requested.emit(self._index))
+            retry.hide()
+            self._retry = retry
+        return self._retry
 
     # ── State ─────────────────────────────────────────────────────────
 
@@ -79,7 +88,13 @@ class PageWidget(QWidget):
         return self._text
 
     def retry_button(self) -> QPushButton:
-        return self._retry
+        """The page's Retry button (made on first use; hidden until the
+        page fails)."""
+        return self._retry_now()
+
+    def has_retry_button(self) -> bool:
+        """Whether the Retry button exists, without making it."""
+        return self._retry is not None
 
     def set_raster(self, size: Tuple[int, int]):
         """The raster size wanted from now on. Pixels of another size
@@ -94,7 +109,8 @@ class PageWidget(QWidget):
         it has the wanted raster size, else a preview."""
         self._pixmap = pixmap
         self._text = ""
-        self._retry.hide()
+        if self._retry is not None:
+            self._retry.hide()
         self._state = SHARP if self._is_sharp(pixmap) else PREVIEW
         self._describe()
         self.update()
@@ -111,7 +127,8 @@ class PageWidget(QWidget):
         """Back to the placeholder: no pixels, no message."""
         self._pixmap = QPixmap()
         self._text = ""
-        self._retry.hide()
+        if self._retry is not None:
+            self._retry.hide()
         self._state = EMPTY
         self._describe()
         self.update()
@@ -121,17 +138,20 @@ class PageWidget(QWidget):
         self._pixmap = QPixmap()
         self._text = text
         self._state = FAILED if retryable else TOO_LARGE
-        self._retry.setVisible(retryable)
+        if retryable:
+            self._retry_now().setVisible(True)
+        elif self._retry is not None:
+            self._retry.hide()
         self._place_retry()
         self._describe()
         self.update()
 
     def retry_height(self) -> int:
         """Room the Retry button needs below a message."""
-        return self._retry.sizeHint().height() + BUTTON_GAP
+        return self._retry_now().sizeHint().height() + BUTTON_GAP
 
     def retry_width(self) -> int:
-        return self._retry.sizeHint().width()
+        return self._retry_now().sizeHint().width()
 
     def _is_sharp(self, pixmap: QPixmap) -> bool:
         return (not pixmap.isNull()
@@ -154,6 +174,8 @@ class PageWidget(QWidget):
         self._place_retry()
 
     def _place_retry(self):
+        if self._retry is None:
+            return
         hint = self._retry.sizeHint()
         self._retry.setGeometry(
             max(0, (self.width() - hint.width()) // 2),

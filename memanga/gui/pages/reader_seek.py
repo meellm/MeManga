@@ -173,28 +173,29 @@ class ReaderSeekMixin:
             pass
 
     def _order_bottom_tab(self):
-        """Tab order: the top bar, the page area (Retry, panel buttons),
-        then the slider and the page field. The page area is built after
-        the bars, so the two bottom controls are moved after its last
-        control each time it is laid out."""
+        """Tab order, set explicitly: the last top-bar control, then the
+        page area (the Retry buttons that exist, in page order; the end
+        panel's Next and Back to series; the start panel's Previous),
+        then the slider and the page field. Run after every page-area
+        build and when a Retry button is made. Controls that don't exist
+        or aren't in the reader's window are left out; hidden ones stay
+        in the chain (Tab skips them)."""
         if self._chrome is None:
             return
-        start = self._zoom_in_btn
-        last = start
-        content = self._content
         try:
-            if content is not None:
-                widget = start.nextInFocusChain()
-                for _ in range(10000):
-                    if widget is None or widget is start:
-                        break
-                    if (content.isAncestorOf(widget)
-                            and widget.focusPolicy()
-                            & Qt.FocusPolicy.TabFocus):
-                        last = widget
-                    widget = widget.nextInFocusChain()
-            QWidget.setTabOrder(last, self._progress_track)
-            QWidget.setTabOrder(self._progress_track, self._page_indicator)
+            window = self.window()
+            chain = [self._zoom_in_btn]
+            for index in sorted(self._page_slots):
+                page = self._page_slots[index]
+                if page.has_retry_button():
+                    chain.append(page.retry_button())
+            chain += [self._next_footer_btn, self._back_panel_btn,
+                      self._prev_panel_btn, self._progress_track,
+                      self._page_indicator]
+            chain = [widget for widget in chain
+                     if widget is not None and widget.window() is window]
+            for first, second in zip(chain, chain[1:]):
+                QWidget.setTabOrder(first, second)
         except RuntimeError:
             pass
 

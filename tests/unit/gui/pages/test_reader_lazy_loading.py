@@ -215,6 +215,77 @@ class TestIndexing:
         assert index_chapter_file(bad) == []
 
     @staticmethod
+    def _cancel_after(answers):
+        """A cancelled() callback that answers False *answers* times,
+        then True; the list counts the questions."""
+        asked = []
+
+        def cancelled():
+            asked.append(1)
+            return len(asked) > answers
+        return cancelled, asked
+
+    def test_cancelled_archive_stops_at_the_next_member_unlogged(
+            self, qapp, tmp_path, caplog, monkeypatch):
+        from memanga.gui.pages import reader_pages
+        cbz = tmp_path / "c.cbz"
+        with zipfile.ZipFile(cbz, "w") as zf:
+            for i in range(50):
+                zf.writestr(f"page{i:03d}.jpg", _jpg((20, 30)))
+        probed = []
+        real_probe = reader_pages._probe_bytes
+        monkeypatch.setattr(reader_pages, "_probe_bytes",
+                            lambda data: (probed.append(1),
+                                          real_probe(data))[1])
+        cancelled, asked = self._cancel_after(3)
+        with pytest.raises(reader_pages.IndexCancelled):
+            reader_pages.index_chapter_file(cbz, cancelled=cancelled)
+        # Three members read; asked before the fourth, it stopped there.
+        assert len(probed) == 3 and len(asked) == 4
+        assert _reader_warnings(caplog) == []
+        # Without the callback, the same call indexes every page.
+        probed.clear()
+        assert len(reader_pages.index_chapter_file(cbz)) == 50
+        assert len(probed) == 50
+
+    @pytest.mark.parametrize("kind", ["pdf", "folder", "epub"])
+    def test_cancelled_index_stops_between_pages(self, qapp, tmp_path,
+                                                 caplog, kind):
+        from memanga.gui.pages import reader_pages
+        pages = [_jpg((20, 30)) for _ in range(6)]
+        if kind == "pdf":
+            import img2pdf
+            path = tmp_path / "c.pdf"
+            path.write_bytes(img2pdf.convert(pages))
+        elif kind == "folder":
+            path = tmp_path / "Chapter 1"
+            path.mkdir()
+            for i, data in enumerate(pages):
+                (path / f"p{i:03d}.jpg").write_bytes(data)
+        else:
+            path = self._epub(tmp_path, [(f"images/p{i:03d}.jpg", data)
+                                         for i, data in enumerate(pages)])
+        cancelled, asked = self._cancel_after(2)
+        with pytest.raises(reader_pages.IndexCancelled):
+            reader_pages.index_chapter(path, kind == "folder",
+                                       cancelled=cancelled)
+        assert len(asked) == 3
+        assert _reader_warnings(caplog) == []
+        assert len(reader_pages.index_chapter(path, kind == "folder")) == 6
+
+    def test_a_failure_after_cancelling_is_not_logged(self, qapp, tmp_path,
+                                                      caplog):
+        from memanga.gui.pages.reader_pages import (IndexCancelled,
+                                                    index_chapter_file)
+        bad = tmp_path / "c.cbz"
+        bad.write_bytes(b"not a zip")
+        with pytest.raises(IndexCancelled):
+            index_chapter_file(bad, cancelled=lambda: True)
+        assert _reader_warnings(caplog) == []
+        assert index_chapter_file(bad, cancelled=lambda: False) == []
+        assert len(_reader_warnings(caplog)) == 1
+
+    @staticmethod
     def _encoded(fmt, size) -> bytes:
         from PIL import Image
         buf = io.BytesIO()
@@ -1171,6 +1242,173 @@ class TestPageLoader:
         finally:
             gate.set()
             loader.shutdown()
+
+    @staticmethod
+    def _one_page_cbz(path):
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("page000.jpg", _jpg((20, 30)))
+        return path
+
+    @staticmethod
+    def _held_index(monkeypatch):
+        """Index jobs wait at a gate per file name; returns (gates,
+        started, threads)."""
+        from memanga.gui.pages import reader_pages
+        real = reader_pages.index_chapter_file
+        gates, started, threads = {}, {}, []
+        lock = threading.Lock()
+
+        def event(table, name):
+            with lock:
+                return table.setdefault(name, threading.Event())
+
+        def held(path, cancelled=None):
+            threads.append(threading.current_thread())
+            event(started, path.name).set()
+            event(gates, path.name).wait(10)
+            return real(path, cancelled=cancelled)
+        monkeypatch.setattr(reader_pages, "index_chapter_file", held)
+        return (lambda name: event(gates, name),
+                lambda name: event(started, name), threads)
+
+    def test_wait_idle_also_sees_an_index_job_of_the_file(
+            self, qapp, tmp_path, monkeypatch):
+        from memanga.gui.pages import reader_pages
+        cbz = self._one_page_cbz(tmp_path / "c.cbz")
+        other = tmp_path / "d.cbz"
+        gate, started, _threads = self._held_index(monkeypatch)
+        files = reader_pages.FilesInUse()
+        loader = reader_pages.PageLoader(files=files)
+        indexer = reader_pages.ChapterIndexer(files)
+        try:
+            job = indexer.request(cbz, False)
+            assert started("c.cbz").wait(5)
+            # The index job reads c.cbz: busy for the loader's wait too.
+            assert loader.wait_idle(0, cbz) is False
+            assert loader.wait_idle(0, other) is True
+            gate("c.cbz").set()
+            assert loader.wait_idle(5, cbz) is True
+            assert job.done.wait(5) and len(job.pages) == 1
+        finally:
+            gate("c.cbz").set()
+            indexer.shutdown()
+            loader.shutdown()
+
+    def test_an_index_job_made_stale_before_its_check_never_reads(
+            self, qapp, tmp_path, monkeypatch):
+        from contextlib import contextmanager
+        from memanga.gui.pages import reader_pages
+        read = []
+        monkeypatch.setattr(reader_pages, "index_chapter",
+                            lambda *args, **kwargs: read.append(args) or [])
+
+        class HeldFiles(reader_pages.FilesInUse):
+            """Holds a job right after it is counted, before its
+            token check."""
+            def __init__(self):
+                super().__init__()
+                self.entered = threading.Event()
+                self.gate = threading.Event()
+
+            @contextmanager
+            def using(self, path):
+                with super().using(path):
+                    self.entered.set()
+                    self.gate.wait(10)
+                    yield
+
+        files = HeldFiles()
+        indexer = reader_pages.ChapterIndexer(files)
+        cbz = self._one_page_cbz(tmp_path / "c.cbz")
+        try:
+            job = indexer.request(cbz, False)
+            assert files.entered.wait(5)
+            # Counted from before its token check.
+            assert files.wait_idle(0, cbz) is False
+            indexer.cancel()
+            files.gate.set()
+            assert files.wait_idle(5, cbz) is True
+            assert job.done.wait(5)
+            assert read == [] and job.pages is None
+        finally:
+            files.gate.set()
+            indexer.shutdown()
+
+    def test_only_the_current_index_job_reports_back_on_the_gui_thread(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        from PySide6.QtCore import QObject, Qt
+        from memanga.gui.pages import reader_pages
+        older = self._one_page_cbz(tmp_path / "a.cbz")
+        newer = self._one_page_cbz(tmp_path / "b.cbz")
+        gate, started, threads = self._held_index(monkeypatch)
+
+        class Receiver(QObject):
+            def __init__(self):
+                super().__init__()
+                self.got = []
+
+            def on_indexed(self, token):
+                self.got.append((token, threading.current_thread()))
+
+        receiver = Receiver()
+        indexer = reader_pages.ChapterIndexer(reader_pages.FilesInUse())
+        indexer.indexed.connect(receiver.on_indexed,
+                                Qt.ConnectionType.QueuedConnection)
+        try:
+            first = indexer.request(older, False)
+            assert started("a.cbz").wait(5)
+            second = indexer.request(newer, False)
+            assert second.token == indexer.token != first.token
+            gate("b.cbz").set()
+            qtbot.waitUntil(lambda: bool(receiver.got), timeout=5000)
+            assert receiver.got == [(second.token, threading.main_thread())]
+            assert len(second.pages) == 1
+            gate("a.cbz").set()
+            assert first.done.wait(5)
+            qtbot.wait(100)
+            # The stale job stopped at its first page: no pages, no
+            # report.
+            assert first.pages is None
+            assert receiver.got == [(second.token, threading.main_thread())]
+            assert all(t.name.startswith("memanga-index") for t in threads)
+        finally:
+            gate("a.cbz").set()
+            gate("b.cbz").set()
+            indexer.shutdown()
+
+    def test_shutdown_drops_a_running_index_job(self, qapp, qtbot,
+                                                tmp_path, monkeypatch):
+        from PySide6.QtCore import QObject, Qt
+        from memanga.gui.pages import reader_pages
+        cbz = self._one_page_cbz(tmp_path / "c.cbz")
+        gate, started, _threads = self._held_index(monkeypatch)
+
+        class Receiver(QObject):
+            def __init__(self):
+                super().__init__()
+                self.got = []
+
+            def on_indexed(self, token):
+                self.got.append(token)
+
+        receiver = Receiver()
+        indexer = reader_pages.ChapterIndexer(reader_pages.FilesInUse())
+        indexer.indexed.connect(receiver.on_indexed,
+                                Qt.ConnectionType.QueuedConnection)
+        try:
+            job = indexer.request(cbz, False)
+            assert started("c.cbz").wait(5)
+            future = indexer._queued[-1]
+            indexer.shutdown()
+            assert indexer.closed
+            assert indexer.request(cbz, False) is None
+            gate("c.cbz").set()
+            assert future.result(timeout=5) is None  # raised nothing
+            qtbot.wait(100)
+            assert receiver.got == [] and job.pages is None
+        finally:
+            gate("c.cbz").set()
+            indexer.shutdown()
 
 
 # ── Reader page window ───────────────────────────────────────────────────

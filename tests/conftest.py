@@ -417,10 +417,18 @@ def patch_get_scraper(monkeypatch, mock_scraper):
 
 
 @pytest.fixture
-def app_window(qapp, theme, isolated_home):
+def app_window(qapp, theme, isolated_home, monkeypatch):
     """Fully-constructed MeMangaApp window. Use sparingly — each
-    construction registers every page and starts a few QTimers."""
+    construction registers every page and starts a few QTimers.
+
+    The reader indexes a chapter on a worker and finishes opening in the
+    same call when the index is done within OPEN_GRACE_MS. Here that
+    grace is long, so a test sees the chapter open when show_page()
+    returns, through the same quick path as in use. Tests of a slow open
+    set it to 0 themselves. Restored after the test."""
     from memanga.gui.app import MeMangaApp
+    from memanga.gui.pages.reader import ReaderPage
+    monkeypatch.setattr(ReaderPage, "OPEN_GRACE_MS", 30_000)
     w = MeMangaApp()
     yield w
     try:

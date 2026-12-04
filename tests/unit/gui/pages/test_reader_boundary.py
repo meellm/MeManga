@@ -1473,3 +1473,210 @@ class TestClickZonesSetting:
         assert config.reader_click_zones is False
         config.set("reader.click_zones", "no")
         assert config.reader_click_zones is True  # invalid: the default
+
+
+# ── Retry buttons: made on a page's first failure, in page order ─────────
+
+
+def _fail(reader, *indexes):
+    """The decode of each page fails, in the order given (the reader's
+    real failure path, at the raster each page is wanted at)."""
+    from PySide6.QtGui import QImage
+    for index in indexes:
+        raster = reader._page_rasters[index]
+        reader._on_page_ready(reader._page_loader.token, index, raster[0],
+                              raster[1], 0, 0, QImage(), "failed")
+
+
+def _tab_walk(qtbot, start, last, backwards=False):
+    """Focus *start*, then Tab (or Shift+Tab) until *last* has focus:
+    every control reached, in order."""
+    from PySide6.QtCore import Qt
+    _focus(qtbot, start)
+    seen = []
+    for _ in range(30):
+        if backwards:
+            _press(_focused(), "Key_Backtab",
+                   Qt.KeyboardModifier.ShiftModifier)
+        else:
+            _press(_focused(), "Key_Tab")
+        seen.append(_focused())
+        if seen[-1] is last:
+            break
+    return seen
+
+
+def _tab_warnings(qtlog):
+    return [record.message for record in qtlog.records
+            if "setTabOrder" in record.message
+            or "same window" in record.message]
+
+
+class TestRetryButtonsAndTabOrder:
+    def _open(self, app_window, qapp, qtbot, tmp_path, manga, monkeypatch,
+              mode="continuous", pages=10, chapters=("1", "2")):
+        from .test_reader_lazy_loading import _settle
+        reader, title = _open_reader(app_window, qapp, qtbot, tmp_path,
+                                     manga, mode=mode, pages=pages,
+                                     chapters=chapters)
+        _activate(app_window, qtbot)
+        _settle(qtbot, reader)
+        asked = _tracker_spy(app_window, monkeypatch)
+        return reader, title, asked
+
+    @staticmethod
+    def _retries(reader, *indexes):
+        return [reader._page_slots[i].retry_button() for i in indexes]
+
+    @staticmethod
+    def _unread(app_window, reader, title, asked):
+        assert not app_window.app_state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+
+    def test_a_chapter_opens_without_retry_buttons(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        from PySide6.QtWidgets import QPushButton
+        reader, _title, _asked = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        assert not any(widget.has_retry_button()
+                       for widget in reader._page_slots.values())
+        buttons = set(reader._scroll.widget().findChildren(QPushButton))
+        assert buttons == {reader._next_footer_btn, reader._back_panel_btn,
+                           reader._prev_panel_btn}
+
+    def test_the_first_failure_makes_one_button(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QPushButton
+        from .test_reader_lazy_loading import _request_spy, _settle
+        broken = {"page001.jpg"}
+        _broken_pages(monkeypatch, broken)
+        reader, _title, _asked = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        widget = reader._page_slots[1]
+        assert widget.state() == "failed" and widget.has_retry_button()
+        button = widget.retry_button()
+        assert not button.isHidden()
+        assert button.focusPolicy() == Qt.FocusPolicy.TabFocus
+        assert button.accessibleName() == "Retry page 2"
+        calls = _request_spy(reader, monkeypatch)
+        button.click()
+        assert [c[0] for c in calls] == [1]
+        _settle(qtbot, reader)
+        # Failed again: the same button, no second one.
+        assert widget.state() == "failed"
+        assert widget.retry_button() is button
+        assert widget.findChildren(QPushButton) == [button]
+        # A good retry hides it.
+        broken.clear()
+        reader._retry_page(1)
+        _settle(qtbot, reader)
+        assert widget.state() == "sharp" and button.isHidden()
+
+    def test_a_page_over_the_limit_gets_no_button(
+            self, app_window, qapp, qtbot, sample_manga, tmp_path,
+            declared_png):
+        import zipfile
+        from .test_reader_lazy_loading import (_jpg, _settle,
+                                               _stage_chapter)
+
+        def cbz(pages, name):
+            out = tmp_path / name
+            with zipfile.ZipFile(out, "w") as zf:
+                zf.writestr("page000.jpg", _jpg((400, 600)))
+                zf.writestr("page001.png", declared_png(2048, 65536))
+            return out
+        _stage_chapter(app_window, sample_manga, cbz, pages=2)
+        app_window.show_page("reader", manga=sample_manga, chapter="1")
+        reader = app_window._pages["reader"]
+        widget = reader._page_slots[1]
+        assert widget.state() == "too_large"
+        assert not widget.has_retry_button()
+        _settle(qtbot, reader)
+        reader._retry_page(1)
+        _key(reader, "Key_R")
+        assert not widget.has_retry_button()
+
+    def test_tab_reaches_retry_in_page_order_before_the_panel(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch, qtlog):
+        # Without the explicit order, buttons made after the page area
+        # was built sit after the page field, in the order they were
+        # made (8, 3, 2).
+        reader, title, asked = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        _fail(reader, 8, 3, 2)
+        r2, r3, r8 = self._retries(reader, 2, 3, 8)
+        forward = [r2, r3, r8, reader._next_footer_btn,
+                   reader._back_panel_btn, reader._progress_track,
+                   reader._page_indicator]
+        assert _tab_walk(qtbot, reader._zoom_in_btn,
+                         reader._page_indicator) == forward
+        assert _tab_walk(qtbot, reader._page_indicator, reader._zoom_in_btn,
+                         backwards=True) == (forward[-2::-1]
+                                             + [reader._zoom_in_btn])
+        self._unread(app_window, reader, title, asked)
+        assert _tab_warnings(qtlog) == []
+
+    def test_the_order_holds_through_relayouts_and_late_failures(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch, qtlog):
+        from .test_reader_lazy_loading import _settle
+        reader, title, asked = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        _fail(reader, 8, 3, 2)
+
+        def expected(*indexes):
+            return (self._retries(reader, *indexes)
+                    + [reader._next_footer_btn, reader._back_panel_btn,
+                       reader._progress_track, reader._page_indicator])
+
+        reader._set_option("strip_width", "narrow")
+        _laid_out(qtbot, reader)
+        assert _tab_walk(qtbot, reader._zoom_in_btn,
+                         reader._page_indicator) == expected(2, 3, 8)
+        reader._set_view_mode("single")
+        reader._set_view_mode("continuous")
+        _laid_out(qtbot, reader)
+        _settle(qtbot, reader)
+        assert all(reader._page_slots[i].has_retry_button()
+                   for i in (2, 3, 8))
+        assert _tab_walk(qtbot, reader._zoom_in_btn,
+                         reader._page_indicator) == expected(2, 3, 8)
+        _fail(reader, 5)
+        assert _tab_walk(qtbot, reader._zoom_in_btn,
+                         reader._page_indicator) == expected(2, 3, 5, 8)
+        self._unread(app_window, reader, title, asked)
+        assert _tab_warnings(qtlog) == []
+
+    def test_paged_retry_and_end_panel_order(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch, qtlog):
+        from .test_reader_lazy_loading import _settle
+        _broken_pages(monkeypatch, {"page000.jpg"})
+        reader, _title, _asked = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            mode="single", pages=2)
+        (retry,) = self._retries(reader, 0)
+        assert _tab_walk(qtbot, reader._zoom_in_btn,
+                         reader._page_indicator) == [
+            retry, reader._progress_track, reader._page_indicator]
+        # A zoom relayout rebuilds the failed page: same order, and its
+        # new button is ordered once it is in the page area.
+        reader._zoom_in()
+        _settle(qtbot, reader)
+        (retry,) = self._retries(reader, 0)
+        assert _tab_walk(qtbot, reader._zoom_in_btn,
+                         reader._page_indicator) == [
+            retry, reader._progress_track, reader._page_indicator]
+        reader._reset_zoom()
+        _key(reader, "Key_Right")
+        _key(reader, "Key_Right")
+        assert reader._boundary == "end"
+        assert _tab_walk(qtbot, reader._zoom_in_btn,
+                         reader._page_indicator) == [
+            reader._next_footer_btn, reader._back_panel_btn,
+            reader._progress_track, reader._page_indicator]
+        assert _tab_warnings(qtlog) == []
