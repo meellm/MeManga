@@ -1681,3 +1681,646 @@ class TestRetryButtonsAndTabOrder:
             reader._next_footer_btn, reader._back_panel_btn,
             reader._progress_track, reader._page_indicator]
         assert _tab_warnings(qtlog) == []
+
+
+# ── Focus on a control that is hidden or deleted ─────────────────────────
+#
+# A Retry button is hidden when its page is retried or emptied, and page
+# widgets and panels are hidden or deleted by a relayout and a chapter
+# change. Qt moves focus off a hidden control as if by Tab, and the reader
+# reveals where it lands: the view jumps (Space on a Retry used to land at
+# the end panel). Focus goes to the reader page first instead.
+
+
+def _open_parking(app_window, qapp, qtbot, tmp_path, manga, monkeypatch,
+                  broken=(), failed=(), mode="continuous", pages=10,
+                  chapters=("1", "2"), sizes=None):
+    """Remove-after-read on, window active, every page delivered. Pages
+    whose member is in the returned *broken* set fail to decode (the set
+    may be changed later); *failed* pages show their failure now."""
+    from .test_reader_lazy_loading import _settle
+    app_window.config.set("reader.remove_after_read", True)
+    broken = set(broken)
+    _broken_pages(monkeypatch, broken)
+    reader, title = _open_reader(app_window, qapp, qtbot, tmp_path, manga,
+                                 mode=mode, pages=pages, chapters=chapters,
+                                 sizes=sizes)
+    _activate(app_window, qtbot)
+    _settle(qtbot, reader)
+    _fail(reader, *failed)
+    asked = _tracker_spy(app_window, monkeypatch)
+    return reader, title, asked, broken
+
+
+def _reveal_spy(reader, monkeypatch):
+    """Every control the reader brings into view for a Tab focus."""
+    revealed = []
+    real = reader._reveal_focused
+    monkeypatch.setattr(reader, "_reveal_focused",
+                        lambda widget: (revealed.append(widget),
+                                        real(widget))[1])
+    return revealed
+
+
+def _outgoing_values(reader, monkeypatch):
+    """The outgoing page area's scroll value each time a chapter's body
+    is handed over for deletion (the chapter is being replaced)."""
+    values = []
+    disposer = reader._body_disposer
+    real = disposer.take
+
+    def take(body):
+        values.append(reader._scroll.verticalScrollBar().value())
+        return real(body)
+    monkeypatch.setattr(disposer, "take", take)
+    return values
+
+
+def _unread_kept(app_window, reader, title, asked):
+    TestFocusIsNotReading._unread(app_window, reader, title, asked,
+                                  _artifact(app_window, title, "1"))
+
+
+class TestFocusParking:
+    def _retry_with_key(self, app_window, qapp, qtbot, tmp_path, manga,
+                        monkeypatch, key, fails):
+        """Continuous, pages 3 and 9 failed, focus on Retry 3 by Tab
+        (brought into view), *key*; the decode fails again or not."""
+        from .test_reader_lazy_loading import _request_spy, _settle
+        reader, title, asked, broken = _open_parking(
+            app_window, qapp, qtbot, tmp_path, manga, monkeypatch,
+            broken={"page002.jpg", "page008.jpg"}, failed=(2, 8))
+        widget = reader._page_slots[2]
+        retry = widget.retry_button()
+        assert not reader._page_slots[8].retry_button().isHidden()
+        _focus(qtbot, retry)
+        bar = reader._scroll.verticalScrollBar()
+        start = bar.value()
+        revealed = _reveal_spy(reader, monkeypatch)
+        calls = _request_spy(reader, monkeypatch)
+        if not fails:
+            broken.discard("page002.jpg")
+        _press(retry, key)
+        assert _focused() is reader
+        assert bar.value() == start
+        assert [c[0] for c in calls] == [2]
+        _settle(qtbot, reader)
+        assert bar.value() == start
+        assert _focused() is reader
+        assert [c[0] for c in calls] == [2]
+        assert revealed == []
+        _unread_kept(app_window, reader, title, asked)
+        if fails:
+            # Shown again, not focused again.
+            assert widget.state() == "failed"
+            assert widget.retry_button() is retry
+            assert not retry.isHidden() and not retry.hasFocus()
+        else:
+            assert widget.state() == "sharp" and retry.isHidden()
+
+    def test_space_on_a_retry_that_fails_again(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        self._retry_with_key(app_window, qapp, qtbot, tmp_path,
+                             sample_manga, monkeypatch, "Key_Space",
+                             fails=True)
+
+    def test_space_on_a_retry_that_succeeds(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        self._retry_with_key(app_window, qapp, qtbot, tmp_path,
+                             sample_manga, monkeypatch, "Key_Space",
+                             fails=False)
+
+    @pytest.mark.parametrize("fails", [True, False],
+                             ids=["fails-again", "succeeds"])
+    def test_r_with_a_retry_focused(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch, fails):
+        self._retry_with_key(app_window, qapp, qtbot, tmp_path,
+                             sample_manga, monkeypatch, "Key_R",
+                             fails=fails)
+
+    def test_r_leaves_a_focused_panel_button(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # Only the retried page's own Retry is parked: R with focus on
+        # the end panel's Next hides nothing focused.
+        from .test_reader_lazy_loading import _request_spy, _settle
+        reader, _title, _asked, _broken = _open_parking(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        _to_bottom(reader)
+        _settle(qtbot, reader)  # the pages the jump asked for are back
+        _fail(reader, 9)
+        nxt = reader._next_footer_btn
+        _focus_quietly(qtbot, nxt)
+        calls = _request_spy(reader, monkeypatch)
+        _press(nxt, "Key_R")
+        assert _focused() is nxt
+        assert [c[0] for c in calls] == [9]
+        _settle(qtbot, reader)
+        assert _focused() is nxt
+        assert reader._page_slots[9].state() == "sharp"
+
+    def test_zoom_with_a_paged_retry_focused(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # The relayout deletes the page widget holding the focused Retry:
+        # focus is on the page, so the next key still reads.
+        from .test_reader_lazy_loading import _settled_zoom
+        reader, _title, _asked, _broken = _open_parking(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            broken={"page000.jpg"}, mode="single", pages=3)
+        retry = reader._page_slots[0].retry_button()
+        assert not retry.isHidden()
+        _focus(qtbot, retry)
+        _press(retry, "Key_Plus")
+        assert reader._zoom_level > 1.0
+        assert app_window.focusWidget() is reader
+        assert _focused() is reader
+        _settled_zoom(qtbot, reader)
+        assert _focused() is reader
+        new_retry = reader._page_slots[0].retry_button()
+        assert new_retry is not retry and not new_retry.hasFocus()
+        _press(_focused(), "Key_Right")
+        assert reader._current_page == 1
+
+    def test_strip_relayout_returns_focus_to_the_panel(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        from .test_reader_lazy_loading import (_same_place, _settle,
+                                               _top_anchor)
+        reader, title, asked, _broken = _open_parking(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            pages=8)
+        bar = reader._scroll.verticalScrollBar()
+        bar.setValue(reader._viewport_height())
+        _settle(qtbot, reader)
+        nxt = reader._next_footer_btn
+        _focus_quietly(qtbot, nxt)
+        assert not _in_view(reader, nxt)
+        revealed = _reveal_spy(reader, monkeypatch)
+
+        # (a) From the menu: the pages are resized in place.
+        before = _top_anchor(reader)
+        reader._set_option("strip_width", "narrow")
+        _laid_out(qtbot, reader)
+        _settle(qtbot, reader)
+        assert _focused() is nxt
+        _same_place(reader, before, _top_anchor(reader))
+
+        # (b) A full rebuild: the panel is taken out, hidden and shown
+        # again with the new pages; focus goes back to Next.
+        before = _top_anchor(reader)
+        with monkeypatch.context() as patch:
+            patch.setattr(reader, "_resize_continuous_pages",
+                          lambda: False)
+            reader._rebuild_images()
+        assert _focused() is nxt
+        _laid_out(qtbot, reader)
+        _settle(qtbot, reader)
+        assert _focused() is nxt
+        _same_place(reader, before, _top_anchor(reader))
+        assert revealed == []
+        _unread_kept(app_window, reader, title, asked)
+
+    def test_leaving_a_paged_panel_parks_on_the_page(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # The panel is hidden by the turn back: focus goes to the page,
+        # not on to the seek slider.
+        reader, _title, _asked, _broken = _open_parking(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            mode="single", pages=3)
+        for _ in range(3):
+            _key(reader, "Key_Right")
+        assert reader._boundary == "end"
+        back = reader._back_panel_btn
+        _focus_quietly(qtbot, back)
+        _key(reader, "Key_Left")
+        assert reader._boundary is None
+        assert reader._current_page == 2
+        assert _focused() is reader
+        assert app_window.focusWidget() is reader
+
+    def test_chapter_change_with_a_retry_focused(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        from .test_reader_lazy_loading import _settle
+        reader, title, asked, _broken = _open_parking(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            broken={"page002.jpg", "page008.jpg"}, failed=(2, 8),
+            chapters=("1", "2", "3"))
+        retry = reader._page_slots[2].retry_button()
+        _focus(qtbot, retry)
+        start = reader._scroll.verticalScrollBar().value()
+        revealed = _reveal_spy(reader, monkeypatch)
+        outgoing = _outgoing_values(reader, monkeypatch)
+        # N from the focused Retry: the old body never scrolls before it
+        # is replaced.
+        _press(retry, "Key_N")
+        assert str(reader._chapter) == "2"
+        assert outgoing == [start]
+        assert revealed == []
+        assert _focused() is reader
+        _unread_kept(app_window, reader, title, asked)
+
+        # Return on the end panel's Next, focused.
+        _laid_out(qtbot, reader)
+        _settle(qtbot, reader)
+        nxt = reader._next_footer_btn
+        _focus_quietly(qtbot, nxt)
+        start = reader._scroll.verticalScrollBar().value()
+        outgoing.clear()
+        _press(nxt, "Key_Return")
+        assert str(reader._chapter) == "3"
+        assert outgoing == [start]
+        assert revealed == []
+        assert _focused() is reader
+
+    def test_parking_moves_no_guard(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # Parking itself changes none of the reading guards; a parked
+        # relayout leaves them as a relayout does.
+        from .test_reader_lazy_loading import _settle
+        reader, title, asked, _broken = _open_parking(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            broken={"page002.jpg"}, failed=(2,))
+        retry = reader._page_slots[2].retry_button()
+        _focus(qtbot, retry)
+        bar = reader._scroll.verticalScrollBar()
+
+        def guards():
+            return (bar.value(), reader._view_moves, reader._furthest,
+                    reader._applying_anchor,
+                    reader._autosave_timer.isActive(),
+                    reader._pending_anchor, reader._pending_is_restore,
+                    reader._armed_at)
+
+        before = guards()
+        assert reader._park_focus_from_page_area() is retry
+        assert _focused() is reader
+        assert guards() == before
+        assert reader._park_focus_from_page_area() is None
+        assert guards() == before
+
+        _focus_quietly(qtbot, retry)
+        revealed = _reveal_spy(reader, monkeypatch)
+        with monkeypatch.context() as patch:
+            patch.setattr(reader, "_resize_continuous_pages",
+                          lambda: False)
+            reader._rebuild_images()
+        assert _focused() is reader
+        assert reader._applying_anchor is False
+        assert not reader._autosave_timer.isActive()
+        _laid_out(qtbot, reader)
+        _settle(qtbot, reader)
+        assert _focused() is reader
+        assert reader._applying_anchor is False
+        assert not reader._autosave_timer.isActive()
+        assert revealed == []
+        _unread_kept(app_window, reader, title, asked)
+
+    def test_inactive_window_is_parked_too(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # With another window active the application has no focus
+        # widget, but the reader window still has one: it is parked too,
+        # and activating the window again moves nothing.
+        from PySide6.QtWidgets import QApplication, QWidget
+        from .test_reader_lazy_loading import _request_spy, _settle
+        reader, title, asked, _broken = _open_parking(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            broken={"page002.jpg"}, failed=(2,))
+        retry = reader._page_slots[2].retry_button()
+        _focus(qtbot, retry)
+        bar = reader._scroll.verticalScrollBar()
+        start = bar.value()
+        other = QWidget()
+        qtbot.addWidget(other)
+        other.resize(200, 100)
+        other.show()
+        other.activateWindow()
+        qtbot.waitUntil(lambda: QApplication.activeWindow() is other,
+                        timeout=5000)
+        assert app_window.focusWidget() is retry
+        assert QApplication.focusWidget() is not retry
+        revealed = _reveal_spy(reader, monkeypatch)
+        calls = _request_spy(reader, monkeypatch)
+        _press(retry, "Key_Space")
+        assert [c[0] for c in calls] == [2]
+        assert app_window.focusWidget() is reader
+        _settle(qtbot, reader)
+        assert not retry.isHidden()  # failed again
+        other.hide()
+        _activate(app_window, qtbot)
+        assert _focused() is reader
+        assert bar.value() == start
+        assert revealed == []
+        _unread_kept(app_window, reader, title, asked)
+
+
+class TestRetryKeys:
+    @pytest.mark.parametrize("mode", ["single", "continuous"])
+    def test_arrows_read(self, app_window, qapp, qtbot, tmp_path,
+                         sample_manga, monkeypatch, mode):
+        # A focused button would move focus with the arrows; on a Retry
+        # they read, as on every other reader control.
+        if mode == "single":
+            reader, _title, _asked, _broken = _open_parking(
+                app_window, qapp, qtbot, tmp_path, sample_manga,
+                monkeypatch, broken={"page000.jpg"}, mode="single",
+                pages=3)
+            retry = reader._page_slots[0].retry_button()
+            _focus(qtbot, retry)
+            _press(retry, "Key_Right")
+            assert reader._current_page == 1
+            # The turn deleted the page with the Retry: parked.
+            assert _focused() is reader
+        else:
+            reader, _title, _asked, _broken = _open_parking(
+                app_window, qapp, qtbot, tmp_path, sample_manga,
+                monkeypatch, broken={"page002.jpg"}, failed=(2,))
+            retry = reader._page_slots[2].retry_button()
+            _focus(qtbot, retry)
+            bar = reader._scroll.verticalScrollBar()
+            value = bar.value()
+            _press(retry, "Key_Down")
+            assert bar.value() > value
+            assert _focused() is retry
+            _press(retry, "Key_Up")
+            assert bar.value() == value
+            assert _focused() is retry
+
+    def test_return_activates_once(self, app_window, qapp, qtbot, tmp_path,
+                                   sample_manga, monkeypatch):
+        from .test_reader_lazy_loading import _request_spy, _settle
+        reader, _title, _asked, _broken = _open_parking(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            broken={"page000.jpg"}, mode="single", pages=3)
+        widget = reader._page_slots[0]
+        retry = widget.retry_button()
+        calls = _request_spy(reader, monkeypatch)
+        _focus(qtbot, retry)
+        _press(retry, "Key_Return")
+        assert [c[0] for c in calls] == [0]
+        assert _focused() is reader
+        _settle(qtbot, reader)
+        assert widget.state() == "failed" and not retry.isHidden()
+        _focus(qtbot, retry)
+        _press(retry, "Key_Enter")
+        assert [c[0] for c in calls] == [0, 0]
+        _settle(qtbot, reader)
+
+    def test_auto_repeat_return_does_nothing(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        from PySide6.QtCore import QEvent, Qt
+        from PySide6.QtGui import QKeyEvent
+        from PySide6.QtWidgets import QApplication
+        from .test_reader_lazy_loading import _request_spy
+        reader, _title, _asked, _broken = _open_parking(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            broken={"page000.jpg"}, mode="single", pages=3)
+        retry = reader._page_slots[0].retry_button()
+        calls = _request_spy(reader, monkeypatch)
+        _focus(qtbot, retry)
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            QApplication.sendEvent(retry, QKeyEvent(
+                QEvent.Type.KeyPress, key, Qt.KeyboardModifier.NoModifier,
+                "", True))
+        assert calls == []
+        assert _focused() is retry and not retry.isHidden()
+
+    def test_no_button_is_made_for_a_healthy_page(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # Parking, the restore, R, the notice and a chapter change never
+        # make a Retry button for a page that has not failed.
+        from .test_reader_lazy_loading import _settle
+
+        def made(reader):
+            return [i for i, w in reader._page_slots.items()
+                    if w.has_retry_button()]
+
+        reader, _title, _asked, _broken = _open_parking(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            chapters=("1", "2", "3"))
+        assert made(reader) == []
+        _focus_quietly(qtbot, reader._next_footer_btn)
+        with monkeypatch.context() as patch:
+            patch.setattr(reader, "_resize_continuous_pages",
+                          lambda: False)
+            reader._rebuild_images()
+        assert _focused() is reader._next_footer_btn
+        _key(reader, "Key_R")
+        reader._retry_page(0)
+        assert reader._park_focus_from_page_area() is (
+            reader._next_footer_btn)
+        reader._show_hud("Notice")
+        assert made(reader) == []
+        _key(reader, "Key_N")
+        _laid_out(qtbot, reader)
+        _settle(qtbot, reader)
+        assert str(reader._chapter) == "2"
+        assert made(reader) == []
+
+
+class TestHudPlacement:
+    def test_arming_notice_sits_above_the_end_panel(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        from PySide6.QtCore import QPoint, QRect
+        reader, _title = _open_reader(app_window, qapp, qtbot, tmp_path,
+                                      sample_manga, mode="continuous",
+                                      pages=8)
+        _clocked(reader, monkeypatch)
+        _to_bottom(reader)
+        _key(reader, "Key_Space")
+        hud = reader._hud
+        assert reader._armed_at is not None and hud.isVisible()
+        slot = reader._body_slot
+        panel = reader._end_panel
+        shown = QRect(panel.mapTo(slot, QPoint(0, 0)),
+                      panel.size()).intersected(slot.rect())
+        notice = hud.geometry()
+        assert not shown.isEmpty()
+        message = (f"notice {notice.getRect()}, panel on screen "
+                   f"{shown.getRect()}, slot height {slot.height()}")
+        assert not notice.intersects(shown), message
+        assert notice.bottom() < shown.top(), message
+        assert notice.top() >= 12, message
+
+    def test_plain_inset_elsewhere(self, app_window, qapp, qtbot, tmp_path,
+                                   sample_manga):
+        # Continuous with the end panel off screen, and a paged panel
+        # (paged notices keep the plain inset): 24 px from the bottom.
+        reader, _title = _open_reader(app_window, qapp, qtbot, tmp_path,
+                                      sample_manga, mode="continuous",
+                                      pages=8)
+        hud, slot = reader._hud, reader._body_slot
+        reader._show_hud("Notice")
+        assert slot.height() - (hud.y() + hud.height()) == 24
+        reader._set_view_mode("single")
+        _laid_out(qtbot, reader)
+        for _ in range(8):
+            _key(reader, "Key_Right")
+        assert reader._boundary == "end"
+        assert reader._end_panel.isVisible()
+        reader._show_hud("Left to right")
+        assert slot.height() - (hud.y() + hud.height()) == 24
+
+    def test_never_above_the_top_margin(self, app_window, qapp, qtbot,
+                                        tmp_path, sample_manga,
+                                        monkeypatch):
+        reader, _title = _open_reader(app_window, qapp, qtbot, tmp_path,
+                                      sample_manga, mode="continuous",
+                                      pages=8)
+        monkeypatch.setattr(reader, "_hud_inset", lambda: 100_000)
+        reader._show_hud("Notice")
+        assert reader._hud.y() == 12
+
+
+class TestArmingNotice:
+    @pytest.mark.parametrize("between", ["wheel", "mouse", "scroll", "up"])
+    def test_disarm_hides_the_notice(self, app_window, qapp, qtbot,
+                                     tmp_path, sample_manga, monkeypatch,
+                                     between):
+        reader, _title = _open_reader(app_window, qapp, qtbot, tmp_path,
+                                      sample_manga, mode="continuous",
+                                      pages=8)
+        clock = _clocked(reader, monkeypatch)
+        bar = _to_bottom(reader)
+        _key(reader, "Key_Space")
+        hud = reader._hud
+        assert reader._armed_at is not None and hud.isVisible()
+        assert hud.text() == "Press again for Chapter 2"
+        clock.advance(0.5)
+        if between == "wheel":
+            _wheel(reader, -120)
+        elif between == "mouse":
+            _mouse(reader, "MouseButtonPress", 100, 100)
+            _mouse(reader, "MouseButtonRelease", 100, 100)
+        elif between == "scroll":
+            bar.setValue(bar.maximum() - 50)
+        else:
+            _key(reader, "Key_Up")
+        assert reader._armed_at is None
+        assert not hud.isVisible()
+        if between in ("scroll", "up"):
+            _to_bottom(reader)
+        _key(reader, "Key_Space")
+        assert reader._armed_at is not None and hud.isVisible()
+        assert hud.text() == "Press again for Chapter 2"
+        assert str(reader._chapter) == "1"
+
+    def test_another_notice_is_not_hidden_by_disarm(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        reader, _title = _open_reader(app_window, qapp, qtbot, tmp_path,
+                                      sample_manga, mode="continuous",
+                                      pages=8)
+        _clocked(reader, monkeypatch)
+        _to_bottom(reader)
+        _key(reader, "Key_Space")
+        assert reader._armed_at is not None
+        reader._show_hud("Saved as default")
+        reader._disarm()
+        assert reader._armed_at is None
+        assert reader._hud.isVisible()
+        assert reader._hud.text() == "Saved as default"
+
+
+# ── Right to left: a new chapter opens at the right edge ─────────────────
+
+SQUARE = (1000, 1000)
+
+
+def _entered(qapp, qtbot, reader, chapter):
+    """The chapter is open, laid out, and its page area shows the
+    vertical scroll bar (Qt shows it from a queued call)."""
+    _laid_out(qtbot, reader)
+    qtbot.waitUntil(lambda: (str(reader._chapter) == chapter
+                             and reader._scroll is not None
+                             and reader._scroll.verticalScrollBar()
+                             .isVisible()),
+                    timeout=5000)
+    qapp.processEvents()
+    return (reader._scroll.horizontalScrollBar(),
+            reader._scroll.verticalScrollBar())
+
+
+class TestRightEdgeOnEntry:
+    def test_entry_reaches_the_right_edge(self, app_window, qapp, qtbot,
+                                          tmp_path, sample_manga,
+                                          monkeypatch):
+        reader, _title = _open_reader(app_window, qapp, qtbot, tmp_path,
+                                      sample_manga, mode="single",
+                                      direction="rtl", sizes=[SQUARE] * 2,
+                                      chapters=("1", "2", "3"))
+        _activate(app_window, qtbot)
+        reader._apply_zoom(2.0)
+        _laid_out(qtbot, reader)
+        # The handler off (only it: the fixture's own patches stay): the
+        # entry shows the gap this fix is for.
+        with monkeypatch.context() as patch:
+            patch.setattr(type(reader), "_on_horizontal_range",
+                          lambda *args: None)
+            reader._go_next_chapter()
+            hbar, vbar = _entered(qapp, qtbot, reader, "2")
+            assert reader._zoom_level == pytest.approx(2.0)
+            off = (hbar.value(), hbar.maximum(), vbar.width())
+            assert hbar.maximum() > 0 and hbar.value() < hbar.maximum(), (
+                f"handler off: value {off[0]} of maximum {off[1]}, "
+                f"vertical bar {off[2]} px wide: no gap shown")
+        # The handler on: the next entry is at the right edge.
+        reader._go_next_chapter()
+        hbar, vbar = _entered(qapp, qtbot, reader, "3")
+        assert hbar.maximum() > 0
+        assert hbar.value() == hbar.maximum(), (
+            f"handler on: value {hbar.value()} of maximum "
+            f"{hbar.maximum()} (handler off was {off[0]} of {off[1]}, "
+            f"vertical bar {vbar.width()} px)")
+
+    def test_other_cases_are_left_alone(self, app_window, qapp, qtbot,
+                                        tmp_path, sample_manga):
+        from PySide6.QtWidgets import QScrollArea
+        reader, _title = _open_reader(app_window, qapp, qtbot, tmp_path,
+                                      sample_manga, mode="single",
+                                      direction="rtl", sizes=[SQUARE] * 2)
+        reader._apply_zoom(2.0)
+        _laid_out(qtbot, reader)
+        scroll = reader._scroll
+        hbar = scroll.horizontalScrollBar()
+
+        def after(value, previous, maximum, area=None):
+            hbar.setValue(value)
+            reader._on_horizontal_range(
+                area if area is not None else scroll, previous, maximum)
+            return hbar.value()
+
+        top = hbar.maximum()
+        assert top > 2
+        # What it is for: at the old right edge, the range grew.
+        assert after(top - 1, top - 1, top) == top
+        # In the middle of the page: stays.
+        assert after(top // 2, top - 1, top) == top // 2
+        # No room before (a page that fitted, then zoomed): stays.
+        assert after(0, 0, top) == 0
+        # Another page area (a body being replaced): stays.
+        assert after(top - 1, top - 1, top, QScrollArea()) == top - 1
+        # Left to right: stays.
+        reader._set_option("direction", "ltr")
+        _laid_out(qtbot, reader)
+        top = hbar.maximum()
+        assert top > 2
+        assert after(top - 1, top - 1, top) == top - 1
+        # Continuous: stays.
+        reader._set_option("direction", "rtl")
+        reader._set_view_mode("continuous")
+        _laid_out(qtbot, reader)
+        scroll = reader._scroll
+        hbar = scroll.horizontalScrollBar()
+        hbar.setRange(0, 100)
+        assert after(99, 99, 100) == 99

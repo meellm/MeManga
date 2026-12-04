@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 from PySide6.QtWidgets import (
-    QApplication, QVBoxLayout, QLabel,
+    QVBoxLayout, QLabel,
     QScrollArea, QSizePolicy, QSpacerItem, QWidget,
 )
 from PySide6.QtGui import QPixmap, QShortcut
@@ -459,6 +459,9 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # Brings a page-area control (panel or Retry button) into view
         # when Tab or Shift+Tab gives it focus, as our own movement.
         self._focus_reveal = _StripFocusReveal(self)
+        # The on-screen notice is the continuous "press again" arming's
+        # own, so dropping the arming removes it (and no other notice).
+        self._hud_arming = False
 
     def on_show(self, **kwargs):
         manga = kwargs.get("manga")
@@ -767,6 +770,12 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         size = self._page_targets.get(index)
         raster = self._page_rasters.get(index)
         if widget is not None and size is not None:
+            # Emptying hides its Retry. With focus on it, Qt would move
+            # focus as if by Tab and reveal where it lands (another page
+            # or the end panel): focus goes to the page instead. Focus
+            # anywhere else stays where it is; a Retry that fails again
+            # is shown without focus.
+            self._park_focus_from_page_area(within=widget)
             anchor = self._capture_anchor()
             try:
                 resized = (widget.width(), widget.height()) != size
@@ -1084,6 +1093,12 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._rebuild_images()
 
     def _rebuild_page_widgets(self, measure: bool = True):
+        # Page widgets are hidden or deleted and panels hidden below.
+        # Hiding a focused control would make Qt move focus as if by Tab
+        # (and reveal what it lands on), deleting one would leave no
+        # focus at all: focus goes to the page first when it is in the
+        # page area, and back to a chapter panel button shown again.
+        parked = self._park_focus_from_page_area()
         # Pixels on screen are carried into the new widgets as previews,
         # so a relayout of the same pages never blanks them.
         self._carry = {}
@@ -1100,10 +1115,6 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             # A long strip: its page widgets leave the layout, hidden and
             # without pixels (any carried above), and are deleted a batch
             # per event-loop turn, so the switch is not one long block.
-            # Hiding a focused control would make Qt move focus as if by
-            # Tab (and reveal what it lands on): focus goes to the page
-            # first when it is in the page area.
-            self._park_focus_from_page_area()
             leaving = []
             for lbl in self._page_labels:
                 try:
@@ -1149,18 +1160,44 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # New page widgets (Retry buttons) and panel buttons come before
         # the seek slider in the Tab order.
         self._order_bottom_tab()
+        self._restore_parked_focus(parked)
 
-    def _park_focus_from_page_area(self):
+    def _park_focus_from_page_area(self, within=None) -> Optional[QWidget]:
         """Give focus to the reader page when it is on a control in the
-        page area (a Retry or panel button), before that control is
-        hidden. Not by Tab, so nothing is revealed or scrolled."""
-        area = self._scroll
+        page area (or in *within*: one page widget), before that control
+        is hidden or deleted. Returns the control it was on, else None.
+        Not by Tab, so nothing is revealed or scrolled. The window's own
+        focus widget is used: the application has none while the window
+        is inactive, but Qt still moves the window's when it is hidden."""
+        area = within if within is not None else self._scroll
         if area is None:
+            return None
+        try:
+            focus = self.window().focusWidget()
+            if focus is None or not area.isAncestorOf(focus):
+                return None
+            self.setFocus(Qt.FocusReason.OtherFocusReason)
+            return focus
+        except RuntimeError:
+            return None
+
+    def _restore_parked_focus(self, widget):
+        """Give focus back to a chapter panel button parked by a relayout
+        when it is shown again in the page area. Only the panel buttons
+        outlive a relayout: a page's Retry may still be visible here and
+        deleted later, so it never gets focus back. Not by Tab, so
+        nothing is revealed or scrolled."""
+        if widget is None:
+            return
+        panels = (self._next_footer_btn, self._back_panel_btn,
+                  self._prev_panel_btn)
+        if not any(widget is button for button in panels):
             return
         try:
-            focus = QApplication.focusWidget()
-            if focus is not None and area.isAncestorOf(focus):
-                self.setFocus(Qt.FocusReason.OtherFocusReason)
+            area = self._scroll
+            if (area is not None and widget.isVisible()
+                    and area.isAncestorOf(widget)):
+                widget.setFocus(Qt.FocusReason.OtherFocusReason)
         except RuntimeError:
             pass
 
@@ -1226,6 +1263,24 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         from a scroll the user made."""
         self._range_clamped = self._last_scroll_value > maximum
 
+    def _on_horizontal_range(self, scroll, previous: int, maximum: int):
+        """Paged, right to left: a view at the right edge of a range that
+        grows (a new page area shows its vertical scroll bar after the
+        reading corner was placed, so its viewport narrows) is kept at
+        the right edge. A view anywhere else, a range that had no room
+        before, left to right and continuous are left alone; an explicit
+        placement after the ranges settle still decides."""
+        if (scroll is not self._scroll
+                or self._view_mode not in self.PAGED_MODES
+                or self._direction != "rtl"):
+            return
+        try:
+            bar = scroll.horizontalScrollBar()
+            if 0 < previous < maximum and bar.value() == previous:
+                bar.setValue(maximum)
+        except RuntimeError:
+            pass
+
     def _update_progress_display(self, mark: bool = True):
         """Sync the page indicator + bottom progress bar to the reading
         position: the dominant page in continuous, the view in the paged
@@ -1275,7 +1330,16 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         (with the long form as its description), the slider (range and
         value per unit: view or page) and the percentage. While the user
         holds the slider, its value and the page field's text are left
-        alone (the field shows the target)."""
+        alone (the field shows the target). The reader page's own name
+        says the chapter and the position."""
+        if description:
+            name = (f"Chapter {self._chapter}, "
+                    f"{description[0].lower()}{description[1:]}")
+            if self._boundary == "end":
+                name += ", end of chapter"
+            elif self._boundary == "start":
+                name += ", start of chapter"
+            self._set_page_name(name)
         try:
             held = self._progress_track.isSliderDown()
         except (AttributeError, RuntimeError):
@@ -1292,6 +1356,12 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
     def _show_progress_empty(self):
         """No pages (a chapter opening, or one that cannot be opened)."""
         self._show_progress("— / —", "", 0, 0, 0, enabled=False)
+
+    def _set_page_name(self, text: str):
+        """The reader page's accessible name, set only when it changes
+        (progress updates come with every scroll step)."""
+        if text != self.accessibleName():
+            self.setAccessibleName(text)
 
     def _mark_current_read(self):
         """Mark the current chapter read (issue #45: only called when the
@@ -2130,6 +2200,12 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                 # one still being built gets it from the pass after the
                 # build.
                 widget.retry_button().installEventFilter(self._focus_reveal)
+                # The toolbar's key rule: arrows read (a focused button
+                # would move focus with them), Return and Enter retry
+                # once, Space stays the button's own.
+                keys = getattr(self, "_toolbar_keys", None)
+                if keys is not None:
+                    widget.retry_button().installEventFilter(keys)
                 content = self._content
                 if content is not None and content.isAncestorOf(widget):
                     self._order_bottom_tab()
@@ -2170,6 +2246,10 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._stop_fill()
         self._page_loader.reset()
         self._page_cache.clear()
+        # Emptying hides the Retry buttons and the body is hidden next:
+        # focus on one of its controls goes to the page first, so Qt never
+        # moves it as if by Tab and reveals a control of the old body.
+        self._park_focus_from_page_area()
         for widget in self._page_slots.values():
             try:
                 widget.set_empty()
@@ -2420,6 +2500,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # page field wait for the pages (as for a chapter that cannot be
         # opened).
         self._open_state = "opening"
+        self._set_page_name(f"Chapter {self._chapter}, opening")
         self._set_view_controls_enabled(False)
         self._activate_layouts()
         self._order_bottom_tab()
@@ -2481,6 +2562,8 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
 
         if not self._images:
             self._open_state = "failed"
+            self._set_page_name(
+                f"Chapter {self._chapter}, could not be opened")
             from ...downloader import _sanitize_filename
             download_dir = self.app.config.download_dir
             # Issue #111: report the sanitized folder — the one the
@@ -2562,6 +2645,15 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                                and self._on_vertical_range(low, high)))
         scroll.horizontalScrollBar().rangeChanged.connect(refresh_cursor)
         scroll.verticalScrollBar().rangeChanged.connect(refresh_cursor)
+        # A view placed at the right edge stays there when the range
+        # grows under it (right to left, paged). The previous maximum is
+        # this area's own.
+        h_max = [0]
+
+        def horizontal_range(_low, high):
+            previous, h_max[0] = h_max[0], high
+            self._on_horizontal_range(scroll, previous, high)
+        scroll.horizontalScrollBar().rangeChanged.connect(horizontal_range)
         # A held reading position is applied as soon as the range can
         # hold it.
         scroll.verticalScrollBar().rangeChanged.connect(

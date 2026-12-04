@@ -224,6 +224,123 @@ class TestReader:
         assert "−" not in names and "+" not in names
         assert _name(reader._progress_track) == "Reading progress"
 
+    def test_reader_page_name_follows_the_position(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # The reader page itself says the chapter and the place in it:
+        # after opening, a turn, each panel, a spread, while a chapter is
+        # opening and when it cannot be opened.
+        from memanga.gui.pages.reader import ReaderPage
+        from .pages.test_reader_open import _HeldIndex
+        from .pages.test_reader_view_options import (PORTRAIT, _key,
+                                                     _laid_out, _open,
+                                                     _stage)
+        app_window.config.set("gui.reader_view_mode", "single")
+        app_window.config.set("reader.direction", "ltr")
+        title = _stage(app_window, tmp_path, sample_manga, [PORTRAIT] * 7,
+                       chapters=("1", "2"))
+        reader = _open(app_window, qapp, qtbot, sample_manga, chapter="2")
+        assert reader.accessibleName() == "Chapter 2, page 1 of 7"
+        _key(reader, "Key_Right")
+        assert reader.accessibleName() == "Chapter 2, page 2 of 7"
+        _key(reader, "Key_Left")
+        _key(reader, "Key_Left")
+        assert reader._boundary == "start"
+        assert reader.accessibleName() == (
+            "Chapter 2, page 1 of 7, start of chapter")
+        assert _name(reader._prev_panel_btn) == "Previous chapter: Chapter 1"
+        _key(reader, "Key_Right")
+        assert reader._boundary is None
+        assert reader.accessibleName() == "Chapter 2, page 1 of 7"
+        for _ in range(7):
+            _key(reader, "Key_Right")
+        assert reader._boundary == "end"
+        assert reader.accessibleName() == (
+            "Chapter 2, page 7 of 7, end of chapter")
+        reader._set_view_mode("double")
+        _laid_out(qtbot, reader)
+        _key(reader, "Key_Home")
+        _key(reader, "Key_Right")
+        first, last = reader._current_view()
+        assert last == first + 1
+        assert reader.accessibleName() == (
+            f"Chapter 2, pages {first + 1}–{last + 1} of 7")
+
+        # Opening (its index held), then a file that cannot be opened.
+        held = _HeldIndex(monkeypatch)
+        monkeypatch.setattr(ReaderPage, "OPEN_GRACE_MS", 0)
+        try:
+            path = (Path(app_window.config.download_dir) / title
+                    / f"{title} - Chapter 1.cbz")
+            path.write_bytes(b"not a zip")
+            _key(reader, "Key_P")
+            assert held.started(path)
+            assert reader._open_state == "opening"
+            assert reader.accessibleName() == "Chapter 1, opening"
+            held.release(path)
+            qtbot.waitUntil(lambda: reader._open_state == "failed",
+                            timeout=10000)
+            assert reader.accessibleName() == (
+                "Chapter 1, could not be opened")
+        finally:
+            held.release_all()
+
+    def test_page_name_is_set_once_per_change(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # Scrolling inside one page changes nothing a screen reader
+        # would announce: the name is not set again.
+        from .pages.test_reader_view_options import PORTRAIT, _open, _stage
+        app_window.config.set("gui.reader_view_mode", "continuous")
+        _stage(app_window, tmp_path, sample_manga, [PORTRAIT] * 3)
+        reader = _open(app_window, qapp, qtbot, sample_manga)
+        bar = reader._scroll.verticalScrollBar()
+        assert reader.accessibleName() == "Chapter 1, page 1 of 3"
+        names = []
+        real = reader.setAccessibleName
+        monkeypatch.setattr(reader, "setAccessibleName",
+                            lambda text: (names.append(text),
+                                          real(text))[1])
+        for _ in range(10):
+            bar.setValue(bar.value() + 5)
+        assert bar.value() == 50
+        assert names == []
+        assert reader.accessibleName() == "Chapter 1, page 1 of 3"
+        bar.setValue(reader._page_offsets[1])
+        assert names == ["Chapter 1, page 2 of 3"]
+
+    def test_navigation_buttons_are_named(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga):
+        # Named for what they do, with their key in the tooltip; the
+        # visible text stays as it is.
+        from .pages.test_reader_view_options import PORTRAIT, _open, _stage
+        app_window.config.set("gui.reader_view_mode", "continuous")
+        _stage(app_window, tmp_path, sample_manga, [PORTRAIT] * 3,
+               chapters=("1", "2"))
+        reader = _open(app_window, qapp, qtbot, sample_manga, chapter="2")
+        top = ((reader._back_btn, "Back to series", "Back to series (Esc)",
+                "‹ Back"),
+               (reader._prev_btn, "Previous chapter",
+                "Previous chapter (P)", "‹ Prev"),
+               (reader._next_btn, "Next chapter", "Next chapter (N)",
+                "Next ›"))
+        for button, name, tip, text in top:
+            assert _name(button) == name
+            assert button.toolTip() == tip
+            assert button.text() == text
+        nxt = reader._next_footer_btn
+        assert _name(nxt) == "Next chapter"
+        assert nxt.text() == "Next Chapter >>"
+        assert _name(reader._back_panel_btn) == "Back to series"
+        assert _name(reader._prev_panel_btn) == "Previous chapter"
+        # A chapter downloaded while reading (a prefetch): the panel's
+        # Next names it once the controls are refreshed.
+        _stage(app_window, tmp_path, sample_manga, [PORTRAIT] * 3,
+               chapters=("3",))
+        reader._refresh_next_controls()
+        assert _name(nxt) == "Next chapter: Chapter 3"
+        assert nxt.text() == "Next: Chapter 3 >>"
+
 
 # ── Settings ─────────────────────────────────────────────────────────────
 

@@ -236,9 +236,14 @@ class ReaderBoundaryMixin:
         self._armed_at = now
         self._show_hud(f"Press again for Chapter {next_ch}",
                        int(self.ARM_WINDOW_S * 1000))
+        self._hud_arming = True
 
     def _disarm(self):
+        """Drop the arming, and its notice with it (any other notice on
+        screen stays)."""
         self._armed_at = None
+        if getattr(self, "_hud_arming", False):
+            self._hide_hud()
 
     # ── Chapter panels ────────────────────────────────────────────────
 
@@ -258,6 +263,7 @@ class ReaderBoundaryMixin:
         next_btn = self._panel_button(
             row, self._next_footer_label(next_ch), self._go_next_chapter,
             accent=True)
+        next_btn.setAccessibleName(self._next_panel_name(next_ch))
         row_layout.addWidget(next_btn)
         layout.addWidget(row, 0, Qt.AlignmentFlag.AlignHCenter)
         row.setVisible(next_ch is not None)
@@ -274,6 +280,9 @@ class ReaderBoundaryMixin:
                                   f"Start of Chapter {self._chapter}")
         prev_btn = self._panel_button(start, "<< Previous chapter",
                                       self._go_prev_chapter, accent=True)
+        # Named like its text; both name the chapter once the panel is
+        # shown (_refresh_prev_panel).
+        prev_btn.setAccessibleName(self._prev_panel_name(None))
         start.layout().addWidget(prev_btn, 0, Qt.AlignmentFlag.AlignHCenter)
 
         self._end_panel = end
@@ -347,8 +356,17 @@ class ReaderBoundaryMixin:
         try:
             button.setText(f"<< Previous: Chapter {prev_ch}"
                            if prev_ch is not None else "<< Previous chapter")
+            button.setAccessibleName(self._prev_panel_name(prev_ch))
         except RuntimeError:
             pass
+
+    @staticmethod
+    def _prev_panel_name(prev_chapter) -> str:
+        """The start panel button's name (its text's arrows are
+        decoration)."""
+        if prev_chapter is not None:
+            return f"Previous chapter: Chapter {prev_chapter}"
+        return "Previous chapter"
 
     def _boundary_panel(self):
         """The panel shown instead of the view (paged), or None."""

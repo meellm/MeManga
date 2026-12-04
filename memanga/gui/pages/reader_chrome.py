@@ -6,7 +6,7 @@ chapter, plus the View options menu and the short on-screen notice (HUD).
 
 import html
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
@@ -171,6 +171,9 @@ class ReaderChromeMixin:
         back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         back_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         back_btn.clicked.connect(self._go_back_to_series)
+        # Named for what it does (the arrow is decoration), with its key.
+        back_btn.setAccessibleName("Back to series")
+        back_btn.setToolTip("Back to series (Esc)")
         self._back_btn = back_btn
         top_layout.addWidget(back_btn)
         top_layout.addSpacing(GAP_AFTER_BACK)
@@ -190,12 +193,16 @@ class ReaderChromeMixin:
         # appearing (a prefetched chapter finishing) never shifts the bar.
         top_layout.addSpacing(GAP_BEFORE_PREV)
         self._prev_btn = self._text_button("‹ Prev", self._go_prev_chapter)
+        self._prev_btn.setAccessibleName("Previous chapter")
+        self._prev_btn.setToolTip("Previous chapter (P)")
         top_layout.addWidget(self._prev_btn)
         # Issue #107: Next always exists (hidden without a successor) so
         # a prefetched chapter finishing mid-read can reveal it via
         # _refresh_next_controls. It resolves its target on click.
         top_layout.addSpacing(GAP_BEFORE_NEXT)
         self._next_btn = self._text_button("Next ›", self._go_next_chapter)
+        self._next_btn.setAccessibleName("Next chapter")
+        self._next_btn.setToolTip("Next chapter (N)")
         top_layout.addWidget(self._next_btn)
 
         # ── Layout toggle (issues #24, #32) ──
@@ -601,8 +608,11 @@ class ReaderChromeMixin:
 
     def _show_hud(self, text: str, ms: int = 0):
         """Show *text* over the bottom centre of the body for a moment
-        (HUD_MS, or *ms*). It never takes focus and lets the mouse
-        through."""
+        (HUD_MS, or *ms*), above the end panel's visible part and never
+        above the top margin. It never takes focus and lets the mouse
+        through. A new notice is not the arming's (the arming marks its
+        own after this)."""
+        self._hud_arming = False
         if self._chrome is None:
             return
         hud = self._hud
@@ -611,7 +621,8 @@ class ReaderChromeMixin:
             hud.adjustSize()
             slot = self._body_slot
             hud.move(max(0, (slot.width() - hud.width()) // 2),
-                     max(0, slot.height() - hud.height() - 24))
+                     max(12, slot.height() - hud.height()
+                         - self._hud_inset()))
             hud.raise_()
             hud.show()
         except RuntimeError:
@@ -619,7 +630,25 @@ class ReaderChromeMixin:
         self._hud_timer.setInterval(ms or self.HUD_MS)
         self._hud_timer.start()
 
+    def _hud_inset(self) -> int:
+        """Room below the notice: 24 px from the body's bottom, plus the
+        part of the end panel on screen (continuous), measured when the
+        notice is shown."""
+        inset = 24
+        try:
+            panel = self._end_panel
+            slot = self._body_slot
+            if (self._view_mode == "continuous" and panel is not None
+                    and self._scroll is not None and panel.isVisible()):
+                top = panel.mapTo(slot, QPoint(0, 0)).y()
+                if top < slot.height():
+                    inset += slot.height() - max(0, top)
+        except RuntimeError:
+            return 24
+        return inset
+
     def _hide_hud(self):
+        self._hud_arming = False
         if self._chrome is None:
             return
         self._hud_timer.stop()
