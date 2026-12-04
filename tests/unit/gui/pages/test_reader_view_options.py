@@ -232,13 +232,15 @@ class TestDirection:
                chapters=("1", "2"))
         reader = _open(app_window, qapp, qtbot, sample_manga)
         assert reader._scroll.horizontalScrollBar().maximum() == 0
-        # As before: Right goes to the next chapter, Left back.
-        _key(reader, "Key_Right")
-        qapp.processEvents()
-        assert str(reader._chapter) == "2"
-        _key(reader, "Key_Left")
-        qapp.processEvents()
-        assert str(reader._chapter) == "1"
+        bar = reader._scroll.verticalScrollBar()
+        value = bar.value()
+        # Left and Right only pan the strip, in either direction; with
+        # nothing to pan they do nothing (they never change the chapter).
+        for key in ("Key_Right", "Key_Left"):
+            _key(reader, key)
+            qapp.processEvents()
+            assert str(reader._chapter) == "1"
+            assert bar.value() == value
         assert not reader._hud.isVisible()  # no direction notice
 
     def test_paged_open_and_direction_change_show_the_notice(

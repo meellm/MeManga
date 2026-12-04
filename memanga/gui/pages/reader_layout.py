@@ -361,6 +361,18 @@ def strip_read(offsets: Sequence[int], heights: Sequence[int], top: int,
     return last_bottom <= top + max(0, viewport_height) + tolerance
 
 
+def page_end(offsets: Sequence[int], heights: Sequence[int],
+             viewport_height: int) -> int:
+    """Scroll value at which the last page's bottom edge meets the bottom
+    of the viewport (0 when the pages fit). Anything below it (the end
+    panel, spacing) is not part of the chapter: scrolling there shows no
+    more of it."""
+    if not offsets:
+        return 0
+    last_bottom = offsets[-1] + heights[-1]
+    return max(0, last_bottom - max(0, viewport_height))
+
+
 def page_at_fraction(heights: Sequence[int], fraction: float) -> int:
     """The page at *fraction* (0-1) of the strip's height: how a position
     saved as a scroll ratio by older versions maps onto a page."""

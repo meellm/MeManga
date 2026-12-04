@@ -313,11 +313,13 @@ class ReaderNavigationMixin:
                     self._next_footer_label(next_ch))
             except RuntimeError:
                 pass
-        for widget in (self._next_btn, self._next_footer):
+        shown = ((self._next_btn, has_next), (self._next_footer, has_next),
+                 (self._no_next_label, not has_next))
+        for widget, visible in shown:
             if widget is None:
                 continue
             try:
-                widget.setVisible(has_next)
+                widget.setVisible(visible)
             except RuntimeError:
                 # Widget was deleted by a chapter reload; the fresh build
                 # will re-evaluate visibility itself.

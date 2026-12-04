@@ -54,12 +54,8 @@ class ReaderViewModeMixin:
     # views: one page, or one spread in two-up (cover, wide pages and an
     # odd last page shown alone).
 
-    def _page_step(self, direction: int):
-        """Advance one view: a page (single) or a spread (double)."""
-        if not self._views:
-            return
-        index = rl.view_index(self._views, self._current_page)
-        self._go_to_view(rl.step_view(self._views, index, direction))
+    # Turning by one view (_page_step) and the chapter boundary live in
+    # reader_boundary.
 
     def _go_to_page(self, index: int):
         """Show the view holding page *index* (clamped to the chapter)."""
@@ -68,12 +64,18 @@ class ReaderViewModeMixin:
         index = max(0, min(len(self._images) - 1, index))
         self._go_to_view(rl.view_index(self._views, index))
 
-    def _go_to_view(self, view_at: int):
+    def _go_to_view(self, view_at: int, land_bottom: bool = False):
+        """Show view *view_at* (a turn, Home or End). It leaves a chapter
+        panel. Arriving on the last view marks the chapter read, and so
+        does End on it; a backward turn with *land_bottom* shows the view
+        from its bottom."""
         first = self._views[view_at][0]
-        if first == self._current_page:
+        leaving_panel = self._boundary is not None
+        self._boundary = None
+        if first == self._current_page and not leaving_panel:
             if view_at == len(self._views) - 1:
-                # Forward (or End) on the last view: the reader is done
-                # with it, even when a layout switch brought it here.
+                # End on the last view: the reader is done with it, even
+                # when a layout switch brought it here.
                 self._update_progress_display()
             return
         self._current_page = first
@@ -83,12 +85,10 @@ class ReaderViewModeMixin:
         # A page turn is laid out for the same viewport as the views it
         # prefetched; only a relayout measures the viewport again.
         self._rebuild_page_widgets(measure=False)
-        self._settle_scroll()
-        # Each new page starts at its top-left corner, like turning a
+        # Each new page starts at its reading corner, like turning a
         # physical page — leftover scroll from a zoomed previous page
         # would otherwise open the new one mid-panel.
-        self._scroll.verticalScrollBar().setValue(0)
-        self._scroll.horizontalScrollBar().setValue(0)
+        self._place_reading_corner(bottom=land_bottom)
         self._update_progress_display()
 
     # ── Reader layout (issues #24, #32) ───────────────────────────────
@@ -150,6 +150,8 @@ class ReaderViewModeMixin:
 
         self._refresh_mode_btns()
         self._clear_pending_anchor()
+        # A layout switch leaves a chapter panel for the adjacent view.
+        self._boundary = None
         if not self._images:
             return
         self._views = self._build_views()
@@ -160,9 +162,7 @@ class ReaderViewModeMixin:
             return
         self._rebuild_page_widgets()
         if mode in self.PAGED_MODES:
-            self._settle_scroll()
-            self._scroll.verticalScrollBar().setValue(0)
-            self._scroll.horizontalScrollBar().setValue(0)
+            self._place_reading_corner()
             # A layout switch is not reading: landing on the last view
             # (a tall last page whose end was never seen) marks nothing.
             # Turning forward from it does (_go_to_view).
@@ -405,6 +405,14 @@ class ReaderViewModeMixin:
                 self._page_offsets.append(top)
                 self._page_heights.append(lbl.height())
                 top += lbl.height() + spacing
+            # The end panel goes below the last page, in every relayout.
+            # Offsets and the read rule are the pages' only.
+            panel = self._end_panel
+            if panel is not None:
+                self._image_layout.addSpacing(T.PAD_XL)
+                self._image_layout.addWidget(
+                    panel, 0, Qt.AlignmentFlag.AlignHCenter)
+                self._show_now(panel)
             self._update_page_window()
             return
 
@@ -413,6 +421,13 @@ class ReaderViewModeMixin:
             self._views = self._build_views()
         first, last = self._current_view()
         self._current_page = first
+        panel = self._boundary_panel()
+        if panel is not None:
+            # At a chapter's edge the panel is shown instead of the view;
+            # the view stays the current one underneath.
+            self._image_layout.addWidget(panel)
+            self._show_now(panel)
+            return
         inner, _pad = rl.paged_viewport(self._layout_viewport)
         self._page_target_w = inner[0]
         sizes = self._view_sizes((first, last))

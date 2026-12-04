@@ -369,8 +369,11 @@ def test_issue_43_down_up_arrows_scroll(app_window, qapp, sample_manga,
     assert bar.value() == 0
 
 
-def test_issue_43_left_right_arrows_change_chapter(app_window, qapp,
-                                                     sample_manga, make_cbz):
+def test_issue_43_left_right_arrows_keep_the_chapter(app_window, qapp,
+                                                       sample_manga, make_cbz):
+    # Continuous Left/Right only pan; with nothing to pan they do
+    # nothing, so a reading key never changes the chapter by accident.
+    # N and P still do.
     from PySide6.QtCore import Qt
     reader = _open_reader(app_window, qapp, sample_manga, make_cbz,
                           chapters=("1", "2"))
@@ -378,8 +381,14 @@ def test_issue_43_left_right_arrows_change_chapter(app_window, qapp,
 
     _press(reader, Qt.Key.Key_Right)
     qapp.processEvents()
-    assert str(reader._chapter) == "2"
+    assert str(reader._chapter) == "1"
     _press(reader, Qt.Key.Key_Left)
+    qapp.processEvents()
+    assert str(reader._chapter) == "1"
+    _press(reader, Qt.Key.Key_N)
+    qapp.processEvents()
+    assert str(reader._chapter) == "2"
+    _press(reader, Qt.Key.Key_P)
     qapp.processEvents()
     assert str(reader._chapter) == "1"
 

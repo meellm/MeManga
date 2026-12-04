@@ -151,6 +151,12 @@ class TestStrip:
         assert rl.strip_column_width(3000) == 1200
         assert rl.strip_column_width(200) == 800
 
+    def test_page_end_is_where_the_last_page_meets_the_window_bottom(self):
+        offsets, heights = [0, 600, 1300], [600, 700, 500]
+        assert rl.page_end(offsets, heights, 800) == 1000
+        assert rl.page_end(offsets, heights, 2000) == 0  # the pages fit
+        assert rl.page_end([], [], 800) == 0
+
     def test_width_presets_cap_the_column(self):
         widths = rl.STRIP_WIDTHS
         assert widths == {"narrow": 720, "medium": 900, "wide": 1200,

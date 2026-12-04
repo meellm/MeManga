@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 from PySide6.QtWidgets import (
-    QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+    QVBoxLayout, QLabel,
     QScrollArea, QWidget,
 )
 from PySide6.QtGui import QPixmap, QShortcut
@@ -17,6 +17,7 @@ from PySide6.QtCore import (Qt, QByteArray, QBuffer, QObject, QRect,
 
 from ...image_limits import exceeds_pixel_limit
 from .base import BasePage
+from .reader_boundary import ReaderBoundaryMixin
 from .reader_chrome import DIRECTION_NAMES, ReaderChromeMixin
 from .reader_input import ReaderInputMixin
 from .reader_navigation import ReaderNavigationMixin
@@ -47,13 +48,14 @@ def _is_inside_download_dir(candidate: Path, download_dir: Path) -> bool:
 
 
 class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
-                 ReaderViewModeMixin, ReaderChromeMixin, BasePage):
+                 ReaderViewModeMixin, ReaderBoundaryMixin, ReaderChromeMixin,
+                 BasePage):
     """Manga reader with continuous / single-page / two-up layouts,
     keyboard shortcuts and zoom. Input handling lives in reader_input,
-    chapter Prev/Next and prefetch in reader_navigation, the layouts,
-    reading options and page turning in reader_view_modes, the toolbar,
-    View options menu and HUD in reader_chrome, page indexing and
-    decoding in reader_pages."""
+    chapter Prev/Next and prefetch in reader_navigation, the layouts and
+    reading options in reader_view_modes, page turning and the chapter
+    panels in reader_boundary, the toolbar, View options menu and HUD in
+    reader_chrome, page indexing and decoding in reader_pages."""
 
     # Zoom moves along reader_layout.ZOOM_LADDER (50-400 %).
     ZOOM_MIN = rl.ZOOM_LADDER[0]
@@ -220,6 +222,13 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._next_btn = None
         self._next_footer = None
         self._next_footer_btn = None
+        # The chapter panels of the open body (reader_boundary): the end
+        # panel holds the Next row above; the start panel the Previous
+        # button.
+        self._end_panel = None
+        self._start_panel = None
+        self._no_next_label = None
+        self._prev_panel_btn = None
         # Issue #104/#107: navigation needs a stable anchor while the
         # current chapter remains visible after remove-after-read drops it
         # from downloaded-state. New downloads are merged into this list so
@@ -248,6 +257,9 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._pan_start_y = 0
         self._pan_start_h = 0
         self._pan_start_v = 0
+        # Chapter boundary, arming, wheel gesture and press state
+        # (reader_boundary); memory only, reset per chapter.
+        self._reset_turn_state()
 
     def on_show(self, **kwargs):
         manga = kwargs.get("manga")
@@ -308,8 +320,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             self._rebuild_page_widgets()
             self._settle_scroll()
             if to_page_start:
-                self._scroll.verticalScrollBar().setValue(0)
-                self._scroll.horizontalScrollBar().setValue(0)
+                self._place_reading_corner()
             else:
                 self._restore_centre(centre)
 
@@ -561,7 +572,10 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                                   raster[0], raster[1])
 
     def _retry_visible_failed(self):
-        """R: retry every failed page that is on screen."""
+        """R: retry every failed page that is on screen (none while a
+        chapter panel is shown)."""
+        if self._boundary is not None:
+            return
         visible = self._visible_page_range()
         if visible is None:
             return
@@ -707,6 +721,9 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._reset_furthest()
 
     def _reset_furthest(self):
+        # The reader moved the view itself (a relayout, a held or resume
+        # position): a continuous "press again" arming is dropped too.
+        self._disarm()
         self._view_moves += 1
         try:
             self._furthest = self._scroll.verticalScrollBar().value()
@@ -789,29 +806,36 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                 or not self._images or not self._page_offsets
                 or self._scroll is None or self._pending_is_restore)
 
-    def _capture_centre(self) -> Tuple[Optional[float], Optional[float]]:
+    def _capture_centre(self) -> Tuple[object, Optional[float]]:
         """Point at the viewport centre, as fractions of the content, per
         axis. An axis at its start (value 0: the top or left edge) is
         None and stays at the start after the relayout, so a page that
-        was read from its top is not moved off it."""
-        def fraction(bar):
+        was read from its top is not moved off it. The horizontal axis
+        at its end (the right edge, where a right-to-left page starts) is
+        ``"end"`` and stays at the end."""
+        def fraction(bar, end_stays=False):
             if bar.value() <= 0:
                 return None
+            if end_stays and bar.value() >= bar.maximum():
+                return "end"
             span = bar.maximum() + bar.pageStep()
             if span <= 0:
                 return None
             return (bar.value() + bar.pageStep() / 2) / span
         try:
-            return (fraction(self._scroll.horizontalScrollBar()),
+            return (fraction(self._scroll.horizontalScrollBar(),
+                             end_stays=True),
                     fraction(self._scroll.verticalScrollBar()))
         except (AttributeError, RuntimeError):
             return (None, None)
 
-    def _restore_centre(self, centre: Tuple[Optional[float],
-                                            Optional[float]]):
+    def _restore_centre(self, centre):
         def place(bar, frac):
             if frac is None:
                 bar.setValue(0)
+                return
+            if frac == "end":
+                bar.setValue(bar.maximum())
                 return
             span = bar.maximum() + bar.pageStep()
             bar.setValue(int(round(frac * span - bar.pageStep() / 2)))
@@ -862,7 +886,12 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             while i >= 0:
                 item = self._image_layout.itemAt(i)
                 w = item.widget() if item else None
-                if w:
+                if w and self._is_chapter_panel(w):
+                    # The chapter panels outlive every relayout and
+                    # layout switch: taken out, not deleted.
+                    self._image_layout.removeWidget(w)
+                    w.hide()
+                elif w:
                     w.deleteLater()
                     self._image_layout.removeWidget(w)
                 elif item and item.layout():
@@ -894,6 +923,9 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # pages got smaller) is geometry, not the user scrolling.
         clamped, self._range_clamped = self._range_clamped, False
         self._last_scroll_value = _value
+        # Any change of the scroll value drops a continuous "press again"
+        # arming: only a press at the same bottom crosses.
+        self._disarm()
         # Issue #32: in the paged layouts scrolling only moves within
         # the current page — progress is tracked per view in
         # _update_progress_display instead.
@@ -911,8 +943,14 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # and restarts the furthest mark; moving back, or forward again
         # without passing the mark (a wiggle, a drag back to the end the
         # window had already shown), marks nothing. Explicit forward
-        # inputs mark through _forward_at_end.
-        advanced = by_user and _value > self._furthest
+        # inputs mark through _forward_at_end. Progress is counted up to
+        # the end of the last page only: scrolling the end panel below it
+        # into view shows no more of the chapter. The furthest mark itself
+        # stays in raw scroll pixels.
+        page_end = rl.page_end(self._page_offsets, self._page_heights,
+                               self._viewport_height())
+        advanced = by_user and (min(_value, page_end)
+                                > min(self._furthest, page_end))
         if not by_user:
             self._view_moves += 1
         if not by_user or advanced:
@@ -1690,11 +1728,17 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # Issue #45: each chapter load starts with an unread gate, even
         # when navigating Prev/Next within the reader.
         self._read_marked = False
-        # Issue #107: the previous chapter's footer dies with its body
+        # Issue #107: the previous chapter's panels die with its body
         # above — drop the handles so a stray refresh can't poke deleted
         # widgets. The toolbar's Next button stays.
         self._next_footer = None
         self._next_footer_btn = None
+        self._end_panel = None
+        self._start_panel = None
+        self._no_next_label = None
+        self._prev_panel_btn = None
+        # No panel, arming, wheel gesture or press carries over.
+        self._reset_turn_state()
         self._prefetch_fallback_key = None
         self._prefetch_fallback_attempted_key = None
         # Issue #32: every chapter opens on its first page, in whatever
@@ -1852,6 +1896,12 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._strip_margins = self._image_layout.contentsMargins()
         scroll.setWidget(scroll_content)
         content_layout.addWidget(scroll, 1)
+        # The end panel (with the Next row, issue #107: built even
+        # without a successor, so a prefetch completion can reveal it
+        # without a reload) and the start panel. They belong to the body,
+        # not to the page widgets, so every relayout and layout switch
+        # keeps them; _render_images places them.
+        self._build_chapter_panels(scroll_content, title)
 
         # Lay the reader out now, so the first page layout is computed
         # for the real viewport rather than a new widget's default size;
@@ -1859,40 +1909,15 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._activate_layouts()
         self._render_images()
         self._set_view_controls_enabled(True)
-        next_ch = self._navigation_neighbor(+1, title)
-
-        # "Next Chapter" button at bottom — continuous mode only: the
-        # paged layouts re-render per page, so an in-flow footer would
-        # show under every single page rather than after the last one.
-        # Issue #107: built even without a successor (hidden) so a
-        # prefetch completion can flip it visible without a reload.
-        if self._view_mode == "continuous":
-            next_frame = QWidget()
-            next_frame_layout = QHBoxLayout(next_frame)
-            next_frame_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-            next_chapter_btn = QPushButton(
-                self._next_footer_label(next_ch))
-            next_chapter_btn.setProperty("class", "accent")
-            next_chapter_btn.setFixedHeight(40)
-            next_chapter_btn.setFixedWidth(250)
-            next_chapter_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            next_chapter_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            next_chapter_btn.clicked.connect(
-                lambda checked=False: self._go_next_chapter()
-            )
-            next_frame_layout.addWidget(next_chapter_btn)
-            self._image_layout.addSpacing(T.PAD_XL)
-            self._image_layout.addWidget(next_frame)
-            next_frame.setVisible(next_ch is not None)
-            self._next_footer = next_frame
-            self._next_footer_btn = next_chapter_btn
 
         # Wire scroll to the progress bar so it updates as the user scrolls.
         sb = scroll.verticalScrollBar()
         sb.valueChanged.connect(self._on_scroll)
         self._settle_scroll()
         self._begin_restore()
+        if self._view_mode in self.PAGED_MODES:
+            # A chapter opens at its reading corner like any new page.
+            self._place_reading_corner()
         # Initial paint. Opening marks a paged chapter read only when it
         # has a single view (it is all on screen); a restored last view of
         # a longer chapter is not read by being opened. Continuous marks

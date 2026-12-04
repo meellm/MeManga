@@ -1442,7 +1442,7 @@ class TestReaderLazyLoading:
         assert reader._page_labels == labels
         assert labels[0].width() > old_width
         assert not labels[0].pixmap().isNull()
-        assert reader._image_layout.indexOf(reader._next_footer) >= 0
+        assert reader._image_layout.indexOf(reader._end_panel) >= 0
 
         qtbot.waitUntil(lambda: not reader._zoom_settle_timer.isActive(),
                         timeout=5000)
@@ -2295,8 +2295,12 @@ class TestGeometryNeverReads:
                               + rl.READ_TOLERANCE)
 
         app_window.resize(app_window.width(), app_window.height() + 300)
-        # Qt clamps the scroll value to the smaller range...
-        qtbot.waitUntil(lambda: bar.value() < before, timeout=5000)
+        # The window grows (Qt may clamp the value to the smaller range;
+        # the end panel below the pages can leave room)...
+        qtbot.waitUntil(
+            lambda: last_bottom <= (bar.value() + reader._viewport_height()
+                                    + rl.READ_TOLERANCE),
+            timeout=5000)
         _laid_out(qtbot, reader)
         # ...and the end is on screen now, but nobody scrolled to it.
         assert last_bottom <= (bar.value() + reader._viewport_height()
@@ -2304,10 +2308,11 @@ class TestGeometryNeverReads:
         assert not state.is_chapter_read(title, "1")
         assert asked == [] and _no_removal(reader)
         assert reader._pending_anchor is None
-        assert bar.value() == bar.maximum()
+        # At or past the end of the last page.
+        assert bar.value() >= last_bottom - reader._viewport_height()
 
         # One explicit forward action with the end on screen finishes it,
-        # although the scroll bar can't move any further; once.
+        # whether or not the scroll bar can move further; once.
         _forward(reader, action)
         assert state.is_chapter_read(title, "1")
         assert asked == [(title, ["1"])]
@@ -2354,15 +2359,21 @@ class TestGeometryNeverReads:
         bar = reader._scroll.verticalScrollBar()
         assert bar.maximum() > 0 and not _end_on_screen(reader)
 
-        # Zoom out rung by rung until the whole chapter fits.
+        # Zoom out rung by rung until the pages fit. The end panel below
+        # them is not part of the chapter and may still leave a range.
+        def last_bottom():
+            return reader._page_offsets[-1] + reader._page_heights[-1]
+
         for _rung in range(6):
-            if bar.maximum() == 0:
+            if last_bottom() <= reader._viewport_height():
                 break
             reader._zoom_out()
-        assert bar.maximum() == 0 and _end_on_screen(reader)
+        assert last_bottom() <= reader._viewport_height()
+        assert bar.value() == 0 and _end_on_screen(reader)
         assert not state.is_chapter_read(title, "1")
 
-        # Backward actions and a drag past the bottom are not finishing.
+        # Backward actions and a drag down (onto the panel, when there is
+        # a range) are not finishing.
         for name in ("Key_Up", "Key_PageUp", "Key_Home"):
             _key(reader, name)
         _wheel(reader, 120)
@@ -2679,13 +2690,14 @@ class TestReadIntent:
     def _grow_to_the_end(app_window, qtbot, reader, short_by=0):
         """Grow the window so the end of the chapter comes on screen
         without the user moving the view. With *short_by*, the view stays
-        that many px above the bottom of the range."""
+        that many px above the end of the last page (the scroll value
+        where its bottom edge meets the bottom of the window); the end
+        panel below the pages is not part of the chapter."""
         bar = reader._scroll.verticalScrollBar()
         last_bottom = reader._page_offsets[-1] + reader._page_heights[-1]
-        trailing = bar.maximum() + reader._viewport_height() - last_bottom
         bar.setValue(last_bottom - reader._viewport_height() - 50)
         assert not _end_on_screen(reader)
-        grow = 300 if not short_by else trailing + 50 - short_by
+        grow = 300 if not short_by else 50 - short_by
         app_window.resize(app_window.width(), app_window.height() + grow)
         qtbot.waitUntil(lambda: _end_on_screen(reader), timeout=5000)
         _laid_out(qtbot, reader)
@@ -2742,11 +2754,16 @@ class TestReadIntent:
             self, app_window, qtbot, sample_manga, opened):
         reader, title, asked, artifact = opened
         bar = self._grow_to_the_end(app_window, qtbot, reader, short_by=2)
-        remaining = bar.maximum() - bar.value()
+        page_end = (reader._page_offsets[-1] + reader._page_heights[-1]
+                    - reader._viewport_height())
+        remaining = page_end - bar.value()
         assert 0 < remaining <= 8
         assert not app_window.app_state.is_chapter_read(title, "1")
-        _drag_path(reader, [-remaining])  # carries the view forward
-        assert bar.value() == bar.maximum()
+        # A drag (past the 6 px drag threshold: up 10 px first) that ends
+        # carrying the view forward over the last page's own pixels.
+        moved = _drag_path(reader, [10, -remaining])
+        assert moved == [bar.value() - remaining - 10, page_end]
+        assert bar.value() == page_end
         self._read_once(app_window, reader, title, asked, artifact,
                         sample_manga)
 
@@ -2754,8 +2771,12 @@ class TestReadIntent:
             self, app_window, qtbot, sample_manga, opened):
         reader, title, asked, artifact = opened
         bar = self._grow_to_the_end(app_window, qtbot, reader)
-        assert bar.value() == bar.maximum()
-        _drag_path(reader, [-150])  # past the bottom: nothing moves
+        # At or past the end of the last page (below it is the end
+        # panel, which is not part of the chapter).
+        page_end = (reader._page_offsets[-1] + reader._page_heights[-1]
+                    - reader._viewport_height())
+        assert bar.value() >= page_end
+        _drag_path(reader, [-150])  # down onto the panel, or nothing moves
         assert not app_window.app_state.is_chapter_read(title, "1")
         assert asked == [] and _no_removal(reader)
         _key(reader, "Key_Down")

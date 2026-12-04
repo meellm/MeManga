@@ -572,9 +572,10 @@ class ReaderChromeMixin:
 
     # ── HUD ───────────────────────────────────────────────────────────
 
-    def _show_hud(self, text: str):
-        """Show *text* over the bottom centre of the body for a moment.
-        It never takes focus and lets the mouse through."""
+    def _show_hud(self, text: str, ms: int = 0):
+        """Show *text* over the bottom centre of the body for a moment
+        (HUD_MS, or *ms*). It never takes focus and lets the mouse
+        through."""
         if self._chrome is None:
             return
         hud = self._hud
@@ -588,6 +589,7 @@ class ReaderChromeMixin:
             hud.show()
         except RuntimeError:
             return
+        self._hud_timer.setInterval(ms or self.HUD_MS)
         self._hud_timer.start()
 
     def _hide_hud(self):

@@ -619,6 +619,13 @@ class Config:
         return self._known("reader.remove_after_read")
 
     @property
+    def reader_click_zones(self) -> bool:
+        """Whether a click on the left or right third of a page turns it
+        in the built-in reader. Only a real boolean counts; an invalid
+        value reads as the default."""
+        return self._known("reader.click_zones")
+
+    @property
     def cron_enabled(self) -> bool:
         """``cron.enabled`` as a real boolean, for a checkbox (#293)."""
         return self._known("cron.enabled")

@@ -800,7 +800,9 @@ class TestReaderKeys:
         bar = reader._scroll.verticalScrollBar()
         assert bar.maximum() > 0, "test needs content taller than the viewport"
         reader.keyPressEvent(_key(Qt.Key.Key_PageDown))
-        assert bar.value() == min(bar.maximum(), bar.pageStep())
+        # Most of a screen (85 %), so the last lines stay in view.
+        assert bar.value() == min(bar.maximum(),
+                                  max(40, int(bar.pageStep() * 0.85)))
         reader.keyPressEvent(_key(Qt.Key.Key_PageUp))
         assert bar.value() == 0
         reader.keyPressEvent(_key(Qt.Key.Key_Space))
