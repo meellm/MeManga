@@ -517,16 +517,24 @@ def _qimage_from_pil(pil_img) -> QImage:
 def _decode_pdf_image(raw) -> QImage:
     """One embedded PDF image, decoded with pikepdf.
 
-    A plain JPEG stream goes to QImage as stored. Anything else is
-    unpacked by pikepdf (filters, palettes, colour spaces) and its pixels
-    copied straight into a QImage — never re-encoded to another format.
-    An image over the pixel limit is refused before either."""
+    A plain JPEG stream is read as stored, at full size, by _read_image
+    (QImageReader.read releases the interpreter lock while it decodes;
+    QImage.loadFromData does not). Anything else is unpacked by pikepdf
+    (filters, palettes, colour spaces) and its pixels copied straight into
+    a QImage — never re-encoded to another format. An image over the pixel
+    limit is refused before either."""
     import pikepdf
     check_image_size(int(raw.get("/Width", 0)), int(raw.get("/Height", 0)))
     pdf_image = pikepdf.PdfImage(raw)
     if _is_plain_jpeg(pdf_image):
-        img = QImage()
-        if img.loadFromData(raw.read_raw_bytes()):
+        buf = QBuffer()
+        buf.setData(QByteArray(raw.read_raw_bytes()))
+        buf.open(QIODevice.OpenModeFlag.ReadOnly)
+        try:
+            img = _read_image(buf)
+        finally:
+            buf.close()
+        if not img.isNull():
             return img
     img = _qimage_from_pil(pdf_image.as_pil_image())
     if img.isNull():

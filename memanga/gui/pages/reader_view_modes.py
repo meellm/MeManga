@@ -111,12 +111,17 @@ class ReaderViewModeMixin:
         return False, None
 
     def _store_manga_value(self, key: str, value) -> bool:
-        """Persist *key* in the current manga's config entry. False when
-        the manga isn't in the config (e.g. removed mid-read)."""
+        """Set *key* in the current manga's config entry now and write it
+        a moment later, off the GUI thread (Config.save_later). False
+        when the manga isn't in the config (e.g. removed mid-read)."""
         def _store(entry):
             entry[key] = value
+            return False  # update_manga's "skip save": saved below
         title = (self._manga or {}).get("title", "")
-        return bool(title and self.app.config.update_manga(title, _store))
+        if not (title and self.app.config.update_manga(title, _store)):
+            return False
+        self.app.config.save_later()
+        return True
 
     def _resolve_view_mode(self) -> str:
         """Layout for the current manga: its config entry's
@@ -152,7 +157,7 @@ class ReaderViewModeMixin:
             # Manga not in config (e.g. removed mid-read): fall back to
             # the global default so the choice still sticks.
             self.app.config.set("gui.reader_view_mode", mode)
-            self.app.config.save()
+            self.app.config.save_later()
 
         self._refresh_mode_btns()
         self._clear_pending_anchor()
@@ -166,6 +171,9 @@ class ReaderViewModeMixin:
                 rl.view_index(self._views, page)][0]
         if self._scroll is None:
             return
+        if mode == "continuous" and page is not None:
+            # The strip is built first where the view will be.
+            self._build_hint = rl.Anchor(self._current_page, 0.0)
         self._rebuild_page_widgets()
         if mode in self.PAGED_MODES:
             self._place_reading_corner()
@@ -371,6 +379,9 @@ class ReaderViewModeMixin:
         # debounce instead.
         # Pixels a rebuild carried over (_carry) and other cached rasters
         # of a page are shown as previews until the sharp raster comes.
+        # Any fill of an earlier strip stops here: this build replaces it.
+        self._stop_fill()
+        hint, self._build_hint = self._build_hint, None
         self._page_slots.clear()
         self._page_targets.clear()
         self._page_rasters.clear()
@@ -398,21 +409,36 @@ class ReaderViewModeMixin:
 
         if self._view_mode == "continuous":
             # ── Continuous (default): all pages stacked vertically ──
-            # Every page gets its full-size placeholder so the scroll
-            # range, resume position and read rule behave as if the
-            # whole chapter were loaded.
+            # Every page has its exact place from this first pass, so the
+            # scroll range, resume position and read rule behave as if
+            # the whole chapter were loaded. The page model (sizes,
+            # rasters, heights, offsets) is complete now; page widgets
+            # are made for the pages around the reading position, and
+            # every other page is held by a stand-in of its size that the
+            # fill (or a scroll coming near it) replaces by its widget.
             self._page_target_w = int(self._strip_column() * self._zoom_level)
             self._image_layout.setSpacing(self._strip_gap())
             spacing = max(0, self._image_layout.spacing())
             top = self._image_layout.contentsMargins().top()
-            for index, size in enumerate(self._strip_page_sizes()):
-                lbl = self._page_label(index, size)
-                self._image_layout.addWidget(lbl)
-                self._show_now(lbl)
-                self._page_labels.append(lbl)
-                self._page_offsets.append(top)
-                self._page_heights.append(lbl.height())
-                top += lbl.height() + spacing
+            sizes = self._strip_page_sizes()
+            for index, size in enumerate(sizes):
+                self._page_targets[index] = size
+                self._page_rasters[index] = self._raster_for(index, size)
+            self._page_heights = [height for _width, height in sizes]
+            self._page_offsets = rl.strip_offsets(self._page_heights,
+                                                  spacing, top)
+            first, last = self._strip_build_window(hint)
+            for index, size in enumerate(sizes):
+                if first <= index <= last:
+                    lbl = self._page_label(index, size)
+                    self._image_layout.addWidget(lbl)
+                    self._show_now(lbl)
+                    self._page_labels.append(lbl)
+                else:
+                    self._image_layout.addItem(self._stand_in(size, spacing))
+                    self._strip_unbuilt.add(index)
+            # A failed page in the window may have grown for its message.
+            self._recompute_page_offsets()
             # The end panel goes below the last page, in every relayout.
             # Offsets and the read rule are the pages' only.
             panel = self._end_panel
@@ -421,7 +447,11 @@ class ReaderViewModeMixin:
                 self._image_layout.addWidget(
                     panel, 0, Qt.AlignmentFlag.AlignHCenter)
                 self._show_now(panel)
-            self._update_page_window()
+            # The window was built above, around where the view is going;
+            # the scroll bar may still be at the old layout's place.
+            self._update_page_window(build=False)
+            if self._strip_unbuilt:
+                self._start_fill()
             return
 
         # ── Paged layouts (issue #32): only the current view ──

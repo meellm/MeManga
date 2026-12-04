@@ -31,6 +31,28 @@ def _jpg(size=(40, 60), color="white") -> bytes:
     return buf.getvalue()
 
 
+def _tone_and_line_jpeg() -> bytes:
+    """A 1000 x 1500 manga-like page as JPEG (quality 90): dot screentone
+    at pitches 3 to 8 px, 1 to 3 px lines and a gradient. Deterministic."""
+    from PIL import Image, ImageDraw
+    img = Image.new("L", (1000, 1500), 255)
+    draw = ImageDraw.Draw(img)
+    for row, pitch in enumerate((3, 4, 5, 6, 8)):
+        top = 40 + row * 250
+        dot = max(1, pitch // 2)
+        for y in range(top, top + 220, pitch):
+            for x in range(40, 480, pitch):
+                draw.rectangle([x, y, x + dot - 1, y + dot - 1], fill=0)
+    for i in range(28):
+        y = 40 + i * 45
+        draw.line([(520, y), (960, y + 40)], fill=0, width=1 + i % 3)
+    for x in range(1000):
+        draw.line([(x, 1320), (x, 1480)], fill=x * 255 // 999)
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, "JPEG", quality=90)
+    return buf.getvalue()
+
+
 def _stage_chapter(app_window, manga, make_cbz, *, pages, chapter="1"):
     """Drop a downloaded CBZ where the reader looks for it."""
     app_window.config.set("manga", [manga])
@@ -414,6 +436,176 @@ class TestRenderPage:
         ref = PageRef(tmp_path / "gone.cbz", KIND_ZIP, member="p.jpg",
                       width=10, height=10)
         assert decode_page(ref).isNull()
+
+    # Every page is decoded whole and then smooth-scaled, so what the
+    # reader shows is exactly that; a PDF's JPEG stream is read like an
+    # archive page (QImageReader, which releases the interpreter lock).
+
+    @staticmethod
+    def _cbz_jpeg(tmp_path, size):
+        from memanga.gui.pages.reader_pages import index_chapter_file
+        cbz = tmp_path / "c.cbz"
+        with zipfile.ZipFile(cbz, "w") as zf:
+            zf.writestr("page000.jpg", _jpg(size))
+        return index_chapter_file(cbz)[0]
+
+    @staticmethod
+    def _pdf_jpeg(tmp_path, jpeg_size, declared):
+        pytest.importorskip("pikepdf")
+        from memanga.gui.pages.reader_pages import (KIND_PDF_PIKEPDF,
+                                                    index_chapter_file)
+        pdf = _image_pdf(tmp_path / "c.pdf", [
+            (_jpg(jpeg_size), "/DCTDecode", "/DeviceRGB", declared)])
+        ref = index_chapter_file(pdf)[0]
+        assert ref.kind == KIND_PDF_PIKEPDF
+        assert (ref.width, ref.height) == declared
+        return ref
+
+    @staticmethod
+    def _scale_calls(monkeypatch):
+        """Each scale_page call as (size handed in, target)."""
+        from memanga.gui.pages import reader_pages
+        calls = []
+        real = reader_pages.scale_page
+
+        def spy(img, ref, target_w, target_h, *args, **kwargs):
+            calls.append(((img.width(), img.height()), (target_w, target_h)))
+            return real(img, ref, target_w, target_h, *args, **kwargs)
+        monkeypatch.setattr(reader_pages, "scale_page", spy)
+        return calls
+
+    @pytest.mark.parametrize("width", [828, 745])
+    @pytest.mark.parametrize("kind", ["cbz", "file", "pdf"])
+    def test_a_page_shows_the_pixels_of_a_full_read_and_smooth_scale(
+            self, qapp, tmp_path, kind, width):
+        # Screentone, line art and a gradient: the content that shows
+        # moire or heavier lines when a decoder resamples instead. The
+        # expected raster is computed here with Qt alone (full decode,
+        # then a smooth scale), nothing from the reader's own code.
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QImage
+        from memanga.gui.pages import reader_layout as rl
+        from memanga.gui.pages.reader_pages import (KIND_PDF_PIKEPDF,
+                                                    index_chapter_file,
+                                                    index_chapter_folder,
+                                                    render_page)
+        data = _tone_and_line_jpeg()
+        if kind == "cbz":
+            cbz = tmp_path / "c.cbz"
+            with zipfile.ZipFile(cbz, "w") as zf:
+                zf.writestr("page000.jpg", data)
+            ref = index_chapter_file(cbz)[0]
+        elif kind == "file":
+            folder = tmp_path / "ch"
+            folder.mkdir()
+            (folder / "001.jpg").write_bytes(data)
+            ref = index_chapter_folder(folder)[0]
+        else:
+            pytest.importorskip("pikepdf")
+            pdf = _image_pdf(tmp_path / "c.pdf", [
+                (data, "/DCTDecode", "/DeviceRGB", (1000, 1500))])
+            ref = index_chapter_file(pdf)[0]
+            assert ref.kind == KIND_PDF_PIKEPDF
+        assert (ref.width, ref.height) == (1000, 1500)
+        size = rl.strip_page_size((1000, 1500), width, 1.0)
+
+        expected = QImage.fromData(data)
+        assert (expected.width(), expected.height()) == (1000, 1500)
+        expected = expected.scaled(
+            size[0], size[1], Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.SmoothTransformation)
+        img, natural = render_page(ref, *size)
+        assert natural == (1000, 1500)
+        assert (img.width(), img.height()) == size
+        fmt = QImage.Format.Format_RGB32
+        assert img.convertToFormat(fmt) == expected.convertToFormat(fmt)
+
+    def test_other_formats_are_read_whole_and_scaled_after(
+            self, qapp, tmp_path, monkeypatch):
+        from memanga.gui.pages.reader_pages import (index_chapter_folder,
+                                                    render_page)
+        (tmp_path / "p.png").write_bytes(_png((1000, 1500)))
+        ref = index_chapter_folder(tmp_path)[0]
+        calls = self._scale_calls(monkeypatch)
+        img, natural = render_page(ref, 400, 600)
+        assert (img.width(), img.height()) == (400, 600)
+        assert natural == (1000, 1500)
+        assert calls == [((1000, 1500), (400, 600))]
+
+    def test_a_pdf_jpeg_page_goes_through_the_same_read(
+            self, qapp, tmp_path, monkeypatch):
+        from memanga.gui.pages import reader_pages
+        ref = self._pdf_jpeg(tmp_path, (1000, 1500), (1000, 1500))
+        reads = []
+        real = reader_pages._read_image
+
+        def spy(device):
+            img = real(device)
+            reads.append((img.width(), img.height()))
+            return img
+        monkeypatch.setattr(reader_pages, "_read_image", spy)
+        calls = self._scale_calls(monkeypatch)
+        img, natural = reader_pages.render_page(ref, 400, 600)
+        # One read of the JPEG as stored, at full size, then the scale.
+        assert reads == [(1000, 1500)]
+        assert calls == [((1000, 1500), (400, 600))]
+        assert (img.width(), img.height()) == (400, 600)
+        assert natural == (1000, 1500)
+        reads.clear()
+        img = reader_pages.decode_page(ref)
+        assert reads == [(1000, 1500)]
+        assert (img.width(), img.height()) == (1000, 1500)
+
+    def test_a_pdf_image_unlike_its_declared_size_settles_at_once(
+            self, qapp, tmp_path):
+        # /Width and /Height say 30 x 30; the JPEG is 40 x 60. The first
+        # decode reports the decoded size, the reader lays the page out
+        # from it, and every later decode reports the same size: one
+        # correction (_correct_page_size), never a loop.
+        from memanga.gui.pages.reader_pages import render_page
+        ref = self._pdf_jpeg(tmp_path, (40, 60), (30, 30))
+        img, natural = render_page(ref, 300, 300)
+        assert natural == (40, 60)
+        assert (img.width(), img.height()) == (200, 300)
+        img, again = render_page(ref, 300, 450)  # laid out from (40, 60)
+        assert again == natural
+        assert (img.width(), img.height()) == (300, 450)
+
+    @pytest.mark.parametrize("kind", ["cbz", "file", "pdf"])
+    def test_an_over_limit_jpeg_header_is_refused_before_reading(
+            self, qapp, tmp_path, monkeypatch, kind):
+        from memanga import image_limits
+        from memanga.gui.pages.reader_pages import (DECODE_TOO_LARGE,
+                                                    KIND_IMAGE, PageRef,
+                                                    decode_failure_reason,
+                                                    render_page)
+        if kind == "cbz":
+            ref = self._cbz_jpeg(tmp_path, (40, 60))
+        elif kind == "file":
+            path = tmp_path / "p.jpg"
+            path.write_bytes(_jpg((40, 60)))
+            ref = PageRef(path, KIND_IMAGE, width=40, height=60)
+        else:
+            # The declared size is within the limit; only the JPEG's own
+            # header is over it.
+            ref = self._pdf_jpeg(tmp_path, (40, 60), (20, 30))
+        monkeypatch.setattr(image_limits, "MAX_PAGE_PIXELS", 40 * 60 - 1)
+        img, natural = render_page(ref, 20, 30)
+        assert img.isNull() and natural == (0, 0)
+        assert decode_failure_reason() == DECODE_TOO_LARGE
+
+    def test_a_jpeg_without_a_readable_header_fails_as_before(
+            self, qapp, tmp_path):
+        from memanga.gui.pages.reader_pages import (DECODE_FAILED,
+                                                    KIND_IMAGE, PageRef,
+                                                    decode_failure_reason,
+                                                    render_page)
+        path = tmp_path / "p.jpg"
+        path.write_bytes(_jpg((40, 60))[:20])  # cut before its size
+        ref = PageRef(path, KIND_IMAGE, width=40, height=60)
+        img, natural = render_page(ref, 40, 60)
+        assert img.isNull() and natural == (0, 0)
+        assert decode_failure_reason() == DECODE_FAILED
 
 
 # ── Page pixel limit (issue #386) ───────────────────────────────────────
@@ -1159,9 +1351,9 @@ class TestPageLoader:
         decode_threads = []
         real_decode = reader_pages.decode_page
 
-        def spy(ref):
+        def spy(ref, *args, **kwargs):
             decode_threads.append(threading.current_thread())
-            return real_decode(ref)
+            return real_decode(ref, *args, **kwargs)
         monkeypatch.setattr(reader_pages, "decode_page", spy)
 
         class Receiver(QObject):
@@ -1224,7 +1416,7 @@ class TestPageLoader:
         gate = threading.Event()
         started = threading.Event()
 
-        def held_decode(ref):
+        def held_decode(ref, *args, **kwargs):
             started.set()
             gate.wait(10)
             return reader_pages.QImage()
@@ -1421,9 +1613,9 @@ def decode_spy(monkeypatch):
     calls = []
     real_decode = reader_pages.decode_page
 
-    def spy(ref):
+    def spy(ref, *args, **kwargs):
         calls.append((ref.member, threading.current_thread()))
-        return real_decode(ref)
+        return real_decode(ref, *args, **kwargs)
     monkeypatch.setattr(reader_pages, "decode_page", spy)
     return calls
 
@@ -1578,7 +1770,7 @@ class TestReaderLazyLoading:
                     zf.writestr(f"page{i:03d}.jpg", _jpg((12, 12)))
             return out
         monkeypatch.setattr(reader_pages, "decode_page",
-                            lambda ref: QImage())
+                            lambda ref, *args, **kwargs: QImage())
         _stage_chapter(app_window, sample_manga, tiny_cbz, pages=2)
         app_window.show_page("reader", manga=sample_manga, chapter="1")
         reader = app_window._pages["reader"]
@@ -1624,7 +1816,7 @@ class TestReaderLazyLoading:
         from memanga.gui.pages import reader_pages
         calls = []
 
-        def broken(ref):
+        def broken(ref, *args, **kwargs):
             calls.append(ref.member)
             return QImage()
         monkeypatch.setattr(reader_pages, "decode_page", broken)
@@ -1803,11 +1995,11 @@ class TestRemoveAfterReadWithLazyPages:
         gate = threading.Event()
         real_decode = reader_pages.decode_page
 
-        def slow_decode(ref):
+        def slow_decode(ref, *args, **kwargs):
             sources.append(ref.source)
             events.append("decode-start")
             gate.wait(5)
-            image = real_decode(ref)
+            image = real_decode(ref, *args, **kwargs)
             events.append("decode-end")  # the file read has finished
             return image
         monkeypatch.setattr(reader_pages, "decode_page", slow_decode)
@@ -1844,11 +2036,11 @@ class TestRemoveAfterReadWithLazyPages:
         sources = []
         real_decode = reader_pages.decode_page
 
-        def stuck_decode(ref):
+        def stuck_decode(ref, *args, **kwargs):
             sources.append(ref.source)
             started.set()
             gate.wait(30)
-            return real_decode(ref)
+            return real_decode(ref, *args, **kwargs)
         monkeypatch.setattr(reader_pages, "decode_page", stuck_decode)
         # Smaller rasters than any decoded so far (the 400x600 pages are
         # at their natural size already, so zooming in decodes nothing):
@@ -3597,10 +3789,10 @@ class TestRetry:
         from memanga.gui.pages import reader_pages
         real = reader_pages.decode_page
 
-        def decode(ref):
+        def decode(ref, *args, **kwargs):
             if ref.member in members:
                 return QImage()
-            return real(ref)
+            return real(ref, *args, **kwargs)
         monkeypatch.setattr(reader_pages, "decode_page", decode)
 
     def test_page_over_the_limit_is_known_at_layout_and_never_decoded(

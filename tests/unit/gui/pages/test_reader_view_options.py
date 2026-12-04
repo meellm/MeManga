@@ -75,11 +75,52 @@ def _entry(app_window, title):
 
 
 def _count_saves(app_window, monkeypatch):
+    """Every config save from now on, as the name of the thread it ran
+    on (the reader's choices are saved by the "memanga-config-save"
+    worker, Config.save_later)."""
+    import threading
     saves = []
     real = app_window.config.save
-    monkeypatch.setattr(app_window.config, "save",
-                        lambda: saves.append(1) or real())
+    monkeypatch.setattr(
+        app_window.config, "save",
+        lambda: saves.append(threading.current_thread().name) or real())
     return saves
+
+
+def _count_save_requests(app_window, monkeypatch):
+    """Every Config.save_later request from now on (one entry each)."""
+    requests = []
+    real = app_window.config.save_later
+    monkeypatch.setattr(app_window.config, "save_later",
+                        lambda: requests.append(1) or real())
+    return requests
+
+
+def _quiet_saves(app_window, monkeypatch):
+    """Pin the save delay, write what the setup left waiting, then count
+    from here: (synchronous or worker saves, save_later requests)."""
+    _save_later_waits(monkeypatch)
+    assert app_window.config.flush_pending()
+    assert not app_window.config.save_pending
+    return (_count_saves(app_window, monkeypatch),
+            _count_save_requests(app_window, monkeypatch))
+
+
+WRITER = "memanga-config-save"
+
+
+def _save_later_waits(monkeypatch):
+    """A save_later request waits (60 s) until flush_pending writes it, so
+    a test sees the moment between the choice and its write."""
+    from memanga import config as config_mod
+    monkeypatch.setattr(config_mod, "SAVE_LATER_DELAY", 60)
+
+
+def _stored_entry(config_dir, title):
+    """The series' entry as a fresh Config reads it from disk."""
+    from memanga.config import Config
+    return next((m for m in Config(config_dir).get("manga", []) or []
+                 if m.get("title") == title), {})
 
 
 def _top_anchor(reader):
@@ -274,6 +315,7 @@ class TestStorage:
     def test_a_choice_writes_only_that_series_key(
             self, app_window, qapp, qtbot, tmp_path, sample_manga,
             monkeypatch):
+        _save_later_waits(monkeypatch)
         app_window.config.set("gui.reader_view_mode", "single")
         title = _stage(app_window, tmp_path, sample_manga, [PORTRAIT] * 3)
         reader = _open(app_window, qapp, qtbot, sample_manga)
@@ -284,7 +326,10 @@ class TestStorage:
         assert after.pop("reader_direction") == "ltr"
         assert after == before
         assert app_window.config.get("reader.direction") == "rtl"
-        assert len(saves) == 1
+        # Not saved in the call; one save on the worker when written.
+        assert saves == []
+        assert app_window.config.flush_pending()
+        assert saves == [WRITER]
 
     def test_use_as_default_writes_the_six_globals_in_one_save(
             self, app_window, qapp, qtbot, tmp_path, sample_manga,
@@ -300,6 +345,9 @@ class TestStorage:
         reader._set_option("cover_alone", False)
         reader._set_option("strip_width", "wide")
         reader._set_option("page_gap", "small")
+        # The five choices' own save is written first, so only the
+        # default's save is counted.
+        assert app_window.config.flush_pending()
         saves = _count_saves(app_window, monkeypatch)
         reader._use_as_default()
         cfg = app_window.config
@@ -369,6 +417,252 @@ class TestStorage:
         app_window.show_page("reader", manga=sample_manga, chapter="1")
         qapp.processEvents()
         assert reader._fit == "page"
+
+    @pytest.mark.parametrize("choice", ["layout", "option"])
+    def test_a_choice_is_set_at_once_and_written_off_the_gui_thread(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch, choice):
+        _save_later_waits(monkeypatch)
+        app_window.config.set("gui.reader_view_mode", "continuous")
+        title = _stage(app_window, tmp_path, sample_manga, [PORTRAIT] * 3)
+        reader = _open(app_window, qapp, qtbot, sample_manga)
+        saves = _count_saves(app_window, monkeypatch)
+        if choice == "layout":
+            reader._choose_layout("single")
+            key, value = "reader_mode", "single"
+            assert reader._view_mode == "single"
+        else:
+            reader._set_option("page_gap", "small")
+            key, value = "reader_page_gap", "small"
+            assert reader._page_gap == "small"
+        assert _entry(app_window, title)[key] == value
+        assert saves == []
+        assert app_window.config.save_pending
+        assert _stored_entry(app_window.config.config_dir, title).get(
+            key) is None
+        assert app_window.config.flush_pending()
+        assert saves == [WRITER]
+        assert _stored_entry(app_window.config.config_dir,
+                             title)[key] == value
+
+    def test_a_series_not_in_the_config_writes_the_global_layout_later(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        from memanga.config import Config
+        _save_later_waits(monkeypatch)
+        app_window.config.set("gui.reader_view_mode", "continuous")
+        _stage(app_window, tmp_path, sample_manga, [PORTRAIT] * 3)
+        reader = _open(app_window, qapp, qtbot, sample_manga)
+        cfg = app_window.config
+        cfg.set("manga", [])  # removed mid-read
+        saves = _count_saves(app_window, monkeypatch)
+        reader._choose_layout("single")
+        assert reader._view_mode == "single"
+        assert cfg.get("gui.reader_view_mode") == "single"
+        assert saves == []
+        assert cfg.flush_pending()
+        assert saves == [WRITER]
+        assert Config(cfg.config_dir).get("gui.reader_view_mode") == "single"
+
+
+class TestPendingSaveOnClose:
+    """A reader choice still waiting to be written is written when the
+    window closes or the data is reloaded. When that write fails the
+    window stays open and working and says so, and closing again
+    retries; a reload keeps the config it could not write."""
+
+    @staticmethod
+    def _waiting_choice(app_window, qapp, qtbot, tmp_path, sample_manga,
+                        monkeypatch):
+        _save_later_waits(monkeypatch)
+        app_window.config.set("gui.reader_view_mode", "continuous")
+        title = _stage(app_window, tmp_path, sample_manga, [PORTRAIT] * 3)
+        reader = _open(app_window, qapp, qtbot, sample_manga)
+        reader._choose_layout("single")
+        assert app_window.config.save_pending
+        return title, reader
+
+    @staticmethod
+    def _failing_writes(monkeypatch):
+        """Every config write fails from now on; returns the real one."""
+        from memanga import config as config_mod
+        real = config_mod.atomic_write_text
+
+        def fail(*args, **kwargs):
+            raise OSError(28, "No space left on device")
+        monkeypatch.setattr(config_mod, "atomic_write_text", fail)
+        return real
+
+    @staticmethod
+    def _restore_writes(monkeypatch, real):
+        from memanga import config as config_mod
+        monkeypatch.setattr(config_mod, "atomic_write_text", real)
+
+    @staticmethod
+    def _hung_writes(monkeypatch):
+        """Every config write waits inside the call until ``release`` is
+        set; returns (entered, release). The caller releases it."""
+        import threading
+        from memanga import config as config_mod
+        real = config_mod.atomic_write_text
+        entered, release = threading.Event(), threading.Event()
+
+        def hang(*args, **kwargs):
+            entered.set()
+            assert release.wait(60), "the hung write was never released"
+            return real(*args, **kwargs)
+        monkeypatch.setattr(config_mod, "atomic_write_text", hang)
+        return entered, release
+
+    @staticmethod
+    def _still_running(app_window, reader):
+        """Nothing of the close was done: the window works on."""
+        assert app_window.isVisible()
+        assert not reader._autosave_closed
+        assert app_window._flush_timer.isActive()
+        assert not app_window.trackers._closed
+        assert not getattr(app_window.worker, "_shutdown", False)
+
+    @staticmethod
+    def _warnings(monkeypatch):
+        """The window's warnings, recorded instead of shown."""
+        from memanga.gui import app as app_mod
+        shown = []
+
+        class _Box:
+            @staticmethod
+            def warning(*args):
+                shown.append(args)
+        monkeypatch.setattr(app_mod, "QMessageBox", _Box)
+        return shown
+
+    def test_close_writes_the_waiting_choice(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        shown = self._warnings(monkeypatch)
+        title, reader = self._waiting_choice(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        assert app_window.close()
+        assert not app_window.isVisible()
+        assert shown == []
+        assert not app_window.config.save_pending
+        assert app_window.config._writer is None
+        assert reader._autosave_closed  # the close went on as before
+        assert _stored_entry(app_window.config.config_dir,
+                             title)["reader_mode"] == "single"
+
+    def test_a_failed_write_keeps_the_window_open_and_close_retries(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        shown = self._warnings(monkeypatch)
+        title, reader = self._waiting_choice(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        real = self._failing_writes(monkeypatch)
+        assert not app_window.close()
+        assert app_window.isVisible()
+        assert len(shown) == 1
+        parent, heading, text = shown[0]
+        assert parent is app_window and heading == "MeManga"
+        assert str(app_window.config.config_path) in text
+        assert "close MeManga again" in text
+        assert "single" not in text and "No space" not in text
+        # Nothing was stopped: the window works on, the choice waits.
+        assert app_window.config.save_pending
+        assert app_window.config._writer is None
+        assert not reader._autosave_closed
+        assert app_window._flush_timer.isActive()
+        assert reader._view_mode == "single"
+
+        self._restore_writes(monkeypatch, real)
+        assert app_window.close()
+        assert not app_window.isVisible()
+        assert len(shown) == 1
+        assert reader._autosave_closed
+        assert _stored_entry(app_window.config.config_dir,
+                             title)["reader_mode"] == "single"
+
+    def test_a_hung_write_keeps_the_window_open_and_close_retries(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        import time
+        shown = self._warnings(monkeypatch)
+        title, reader = self._waiting_choice(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        config = app_window.config
+        entered, release = self._hung_writes(monkeypatch)
+        try:
+            start = time.monotonic()
+            assert not app_window.close()
+            waited = time.monotonic() - start
+            # The flush waited its whole bound for the write, no longer.
+            assert entered.is_set()
+            assert 4.5 <= waited < 30
+            assert len(shown) == 1
+            assert str(config.config_path) in shown[0][2]
+            self._still_running(app_window, reader)
+            assert app_window.config is config
+            assert config.save_pending
+            assert config._writer is not None  # still in its write
+            assert reader._view_mode == "single"
+        finally:
+            release.set()
+        assert app_window.close()
+        assert not app_window.isVisible()
+        assert len(shown) == 1
+        assert not config.save_pending and config._writer is None
+        assert _stored_entry(config.config_dir,
+                             title)["reader_mode"] == "single"
+
+    def test_reload_keeps_the_objects_while_a_write_hangs(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        import time
+        title, reader = self._waiting_choice(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        old, state = app_window.config, app_window.app_state
+        entered, release = self._hung_writes(monkeypatch)
+        try:
+            start = time.monotonic()
+            assert app_window.reload_data() is False
+            waited = time.monotonic() - start
+            assert entered.is_set()
+            assert 4.5 <= waited < 30
+            assert app_window.config is old and app_window.app_state is state
+            assert old.save_pending
+            assert old._writer is not None  # still in its write
+            self._still_running(app_window, reader)
+        finally:
+            release.set()
+        assert app_window.reload_data() is True
+        assert app_window.config is not old
+        assert not old.save_pending and old._writer is None
+        assert _entry(app_window, title)["reader_mode"] == "single"
+
+    def test_reload_writes_the_waiting_choice_first(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        title, _reader = self._waiting_choice(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        old = app_window.config
+        assert app_window.reload_data() is True
+        assert app_window.config is not old
+        assert not old.save_pending and old._writer is None
+        assert _entry(app_window, title)["reader_mode"] == "single"
+
+    def test_reload_keeps_the_config_when_the_write_fails(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        title, _reader = self._waiting_choice(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        old, state = app_window.config, app_window.app_state
+        real = self._failing_writes(monkeypatch)
+        assert app_window.reload_data() is False
+        assert app_window.config is old and app_window.app_state is state
+        assert old.save_pending and old._writer is None
+        self._restore_writes(monkeypatch, real)
+        assert app_window.reload_data() is True
+        assert app_window.config is not old
+        assert _entry(app_window, title)["reader_mode"] == "single"
 
 
 # ── Strip width, page gap, first page alone ──────────────────────────────
@@ -843,7 +1137,7 @@ class TestToolbarKeyboard:
         reader = _open_middle(app_window, qapp, qtbot, tmp_path,
                               sample_manga, "double")
         title = sample_manga["title"]
-        saves = _count_saves(app_window, monkeypatch)
+        saves, requests = _quiet_saves(app_window, monkeypatch)
         for mode, (btn, _icon) in reader._mode_btns.items():
             _key(reader, "Key_Home")
             _focus(qtbot, btn)
@@ -857,7 +1151,9 @@ class TestToolbarKeyboard:
             assert reader._view_mode == "double"
             assert _checked_modes(reader) == ["double"]
         assert "reader_mode" not in _entry(app_window, title)
-        assert saves == []
+        # Nothing saved now and nothing asked to be saved later.
+        assert saves == [] and requests == []
+        assert not app_window.config.save_pending
 
     def test_up_down_on_a_layout_button_scroll_the_strip(
             self, app_window, qapp, qtbot, tmp_path, sample_manga,
@@ -866,7 +1162,7 @@ class TestToolbarKeyboard:
                               sample_manga, "continuous", pages=8)
         bar = reader._scroll.verticalScrollBar()
         assert bar.maximum() > 0, "test needs a scrollable strip"
-        saves = _count_saves(app_window, monkeypatch)
+        saves, requests = _quiet_saves(app_window, monkeypatch)
         for mode, (btn, _icon) in reader._mode_btns.items():
             bar.setValue(0)
             _focus(qtbot, btn)
@@ -878,7 +1174,9 @@ class TestToolbarKeyboard:
             assert reader._view_mode == "continuous"
             assert _checked_modes(reader) == ["continuous"]
         assert str(reader._chapter) == "2"
-        assert saves == []
+        # Nothing saved now and nothing asked to be saved later.
+        assert saves == [] and requests == []
+        assert not app_window.config.save_pending
 
     @pytest.mark.parametrize("key, modifier", [
         ("Key_Return", None), ("Key_Enter", "KeypadModifier"),
@@ -983,26 +1281,32 @@ class TestToolbarKeyboard:
                               sample_manga, "continuous")
         title = sample_manga["title"]
         buttons = {m: b for m, (b, _i) in reader._mode_btns.items()}
-        saves = _count_saves(app_window, monkeypatch)
+        saves, requests = _quiet_saves(app_window, monkeypatch)
         _focus(qtbot, buttons["single"])
         _press(buttons["single"], "Key_Space")
         assert reader._view_mode == "single"
         assert _entry(app_window, title)["reader_mode"] == "single"
-        assert len(saves) == 1
+        # One request to save, nothing written in the key press.
+        assert len(requests) == 1 and saves == []
         assert _checked_modes(reader) == ["single"]
         _focus(qtbot, buttons["double"])
         _press(buttons["double"], "Key_Return")
         assert reader._view_mode == "double"
         assert _entry(app_window, title)["reader_mode"] == "double"
-        assert len(saves) == 2
+        assert len(requests) == 2 and saves == []
         assert _checked_modes(reader) == ["double"]
         # The current layout again: nothing changes, it stays checked.
         _press(buttons["double"], "Key_Return")
         _press(buttons["double"], "Key_Space")
         QTest.mouseClick(buttons["double"], Qt.MouseButton.LeftButton)
         assert reader._view_mode == "double"
-        assert len(saves) == 2
+        assert len(requests) == 2 and saves == []
         assert _checked_modes(reader) == ["double"]
+        # Written once, on the worker, with the last choice.
+        assert app_window.config.flush_pending()
+        assert saves == [WRITER]
+        assert _stored_entry(app_window.config.config_dir,
+                             title)["reader_mode"] == "double"
 
     def test_return_activates_each_control_like_a_click(
             self, app_window, qapp, qtbot, tmp_path, sample_manga):

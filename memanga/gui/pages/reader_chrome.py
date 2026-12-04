@@ -113,9 +113,31 @@ class ReaderChromeMixin:
 
     # ── Building ──────────────────────────────────────────────────────
 
+    def _arm_chrome_prebuild(self):
+        """Start the one-shot timer of _prebuild_chrome, unless the
+        chrome exists or the prebuild is off (CHROME_PREBUILD_MS None)."""
+        if self.CHROME_PREBUILD_MS is None or self._chrome is not None:
+            return
+        self._chrome_prebuild_timer.start(self.CHROME_PREBUILD_MS)
+
+    def _prebuild_chrome(self):
+        """Build the chrome ahead of the first chapter, through
+        _ensure_chrome and nothing else: no chapter, body, index or
+        decode request, state write or focus change. Waits again while
+        the window is not on screen yet. A chapter open builds the chrome
+        before it indexes, so one opening or opened leaves nothing to do."""
+        if self._chrome is not None:
+            return
+        handle = self.window().windowHandle()
+        if handle is None or not handle.isExposed():
+            self._arm_chrome_prebuild()
+            return
+        self._ensure_chrome()
+
     def _ensure_chrome(self):
-        """Build the chrome the first time a chapter opens. Later
-        chapters only replace the body inside ``_body_layout``."""
+        """Build the chrome ahead (_prebuild_chrome) or the first time a
+        chapter opens. Later chapters only replace the body inside
+        ``_body_layout``."""
         if self._chrome is not None:
             return
         if not self.layout():

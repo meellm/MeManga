@@ -6,7 +6,8 @@ import logging
 from datetime import datetime
 
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QHBoxLayout, QStackedWidget,
+    QApplication, QMainWindow, QMessageBox, QWidget, QHBoxLayout,
+    QStackedWidget,
 )
 from PySide6.QtCore import QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QShortcut, QKeySequence
@@ -332,11 +333,19 @@ class MeMangaApp(QMainWindow):
         self._focus_handoff = None
         focus_into(page)
 
-    def reload_data(self):
+    def reload_data(self) -> bool:
+        """Load config and state again from the same directory. Returns
+        False and keeps both objects when the config's waiting save
+        (Config.save_later) could not be written: its writer could
+        otherwise still write after the new config was loaded."""
+        if not self.config.flush_pending():
+            logger.warning("Settings not reloaded: a waiting save failed")
+            return False
         # Same directory, never the default again (issue #249).
         root = self.config.config_dir
         self.config = Config(root)
         self.app_state = State(root)
+        return True
 
     # ---- Event Handlers ----
 
@@ -950,6 +959,19 @@ class MeMangaApp(QMainWindow):
                 self.worker.check_updates(manga_list, self.app_state, self.config)
 
     def closeEvent(self, event):
+        # Reader layout and option choices are written a moment after
+        # the click (Config.save_later). Written here before anything is
+        # stopped: when that fails the window stays open and working, the
+        # user is told, and closing again retries.
+        if not self.config.flush_pending():
+            event.ignore()
+            QMessageBox.warning(
+                self, "MeManga",
+                "Your latest reader settings could not be saved to "
+                f"{self.config.config_path}.\n\nMeManga stays open so they "
+                "are not lost. Check that the disk has space and the folder "
+                "can be written to, then close MeManga again to retry.")
+            return
         # Issue #106: closing the app doesn't route through show_page, so
         # the reader never gets its on_hide save point — ask the current
         # page to persist its reading position before the final flush.

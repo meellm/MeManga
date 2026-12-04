@@ -959,8 +959,9 @@ def _broken_pages(monkeypatch, members):
     from memanga.gui.pages import reader_pages
     real = reader_pages.decode_page
 
-    def decode(ref):
-        return QImage() if ref.member in members else real(ref)
+    def decode(ref, *args, **kwargs):
+        return (QImage() if ref.member in members
+                else real(ref, *args, **kwargs))
 
     monkeypatch.setattr(reader_pages, "decode_page", decode)
 

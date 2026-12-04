@@ -3,6 +3,7 @@ Reader page - Built-in manga reader with keyboard shortcuts and zoom.
 Three layouts: continuous vertical scroll, single page, two-up spreads.
 """
 
+import bisect
 import logging
 import time
 from collections import deque
@@ -11,8 +12,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 from PySide6.QtWidgets import (
-    QVBoxLayout, QLabel,
-    QScrollArea, QWidget,
+    QApplication, QVBoxLayout, QLabel,
+    QScrollArea, QSizePolicy, QSpacerItem, QWidget,
 )
 from PySide6.QtGui import QPixmap, QShortcut
 from PySide6.QtCore import (Qt, QByteArray, QBuffer, QObject, QRect,
@@ -79,7 +80,11 @@ class _BodyDisposer(QObject):
     page widgets of the first one (deleteLater, as before), then the body
     itself in a turn of its own. A body with no more page widgets than
     one batch is deleted at once, as before. The batch is
-    ReaderPage.TEARDOWN_BATCH."""
+    ReaderPage.TEARDOWN_BATCH.
+
+    A relayout of a long strip hands over its old page widgets the same
+    way, without a body (take_widgets): taken out of the layout, hidden
+    and emptied, they wait their turn in the same queue."""
 
     def __init__(self, reader):
         super().__init__(reader)
@@ -104,12 +109,26 @@ class _BodyDisposer(QObject):
         if not self._timer.isActive():
             self._timer.start()
 
+    def take_widgets(self, widgets):
+        """Page widgets of a relayout (no body): deleted a batch per
+        turn, first in, first out with the bodies."""
+        widgets = list(widgets)
+        if not widgets:
+            return
+        self._jobs.append((None, widgets))
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def busy(self) -> bool:
+        """Anything still queued (a body's own last turn included)."""
+        return bool(self._jobs)
+
     def pending(self) -> int:
-        """Page widgets still waiting, over every queued body."""
+        """Page widgets still waiting, over every queued job."""
         return sum(len(pages) for _body, pages in self._jobs)
 
     def bodies(self) -> List[QWidget]:
-        return [body for body, _pages in self._jobs]
+        return [body for body, _pages in self._jobs if body is not None]
 
     def stop(self):
         """App close: no further turn; what is queued dies with the
@@ -128,14 +147,17 @@ class _BodyDisposer(QObject):
                         widget.deleteLater()
                     except RuntimeError:
                         pass  # already gone
+                if body is None and not pages:
+                    self._jobs.popleft()  # a relayout's widgets: done
             else:
                 # The rest of the body (page area, panels, layouts): the
                 # last small slice.
                 self._jobs.popleft()
-                try:
-                    body.deleteLater()
-                except RuntimeError:
-                    pass
+                if body is not None:
+                    try:
+                        body.deleteLater()
+                    except RuntimeError:
+                        pass
         if not self._jobs:
             self._timer.stop()
 
@@ -187,9 +209,31 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
     # "Opening chapter…" once OPENING_NOTICE_MS have passed.
     OPEN_GRACE_MS = 50
     OPENING_NOTICE_MS = 150
+    # A chapter entered from another page does not wait at all: the page
+    # switch already fills that event-loop turn, and the pages follow as
+    # soon as the index reports.
+    ENTER_GRACE_MS = 0
     # Page widgets of a left chapter's body deleted per event-loop turn
     # (_BodyDisposer).
     TEARDOWN_BATCH = 8
+    # The continuous strip: pages each side of those on screen that get
+    # their widget when the strip is laid out or the view moves (the rest
+    # are stand-ins of their size); the fill then makes FILL_BATCH more
+    # per tick, every FILL_INTERVAL_MS, nearest first, and asks for the
+    # decodes of those in the decode window. It waits up to
+    # FILL_FIRST_WAIT_MS for the first page to be shown before it starts.
+    # Each page widget costs GUI time in the turn that makes it, so the
+    # turn makes only what its paint can show.
+    STRIP_BUILD_REACH = 1
+    FILL_BATCH = 4
+    FILL_INTERVAL_MS = 10
+    FILL_FIRST_WAIT_MS = 250
+    # The toolbar and bars are built once, in an idle turn this long
+    # after the reader is made and the window is on screen, so the first
+    # chapter opens without building them. Clear of the start-up timers
+    # (update check 3 s, cover backfill 5 s, trackers 10 s). None: built
+    # by the first chapter open only.
+    CHROME_PREBUILD_MS: Optional[int] = 1500
 
     def __init__(self, parent, app):
         super().__init__(parent, app)
@@ -228,6 +272,17 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._opening_timer.timeout.connect(self._show_opening_notice)
         # Bodies of chapters left behind, deleted a few pages per turn.
         self._body_disposer = _BodyDisposer(self)
+        # Set while on_show opens a chapter (it waits ENTER_GRACE_MS).
+        self._entering = False
+        # The continuous strip's pages still held by a stand-in, the fill
+        # that gives them their widgets, a re-entry guard for building and
+        # a one-shot hint of where the next strip layout should start.
+        self._strip_unbuilt: Set[int] = set()
+        self._fill_timer = QTimer(self)
+        self._fill_timer.timeout.connect(self._fill_tick)
+        self._fill_started = 0.0
+        self._building = False
+        self._build_hint: Optional[rl.Anchor] = None
         self._page_cache = PixmapCache(self.PAGE_CACHE_BYTES)
         self._page_slots: Dict[int, PageWidget] = {}
         # Layout size each page widget was built for, and the raster size
@@ -332,8 +387,13 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._session_options = {}
         self._session_title = None
         # The toolbar, credit line, body slot and bottom bar
-        # (reader_chrome), built when the first chapter opens.
+        # (reader_chrome), built ahead by _prebuild_chrome or else when
+        # the first chapter opens.
         self._chrome = None
+        self._chrome_prebuild_timer = QTimer(self)
+        self._chrome_prebuild_timer.setSingleShot(True)
+        self._chrome_prebuild_timer.timeout.connect(self._prebuild_chrome)
+        self._arm_chrome_prebuild()
         # Issue #32: reader layout — "continuous" (vertical scroll, all
         # pages stacked), "single" (one page at a time) or "double"
         # (two-up spreads, one spread at a time). Resolved per manga in
@@ -409,7 +469,12 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             self._chapter = chapter
         self._zoom_level = 1.0
         if self._manga and self._chapter:
-            self._load_chapter()
+            # Entered from another page: no grace wait (ENTER_GRACE_MS).
+            self._entering = True
+            try:
+                self._load_chapter()
+            finally:
+                self._entering = False
             title = self._manga.get("title", "")
             if title:
                 # Cursor (most-recent) tracking (issue #18). The
@@ -451,6 +516,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             # the placeholders are resized in place. Recreating every
             # page widget of a long chapter stalled the UI.
             if not self._resize_continuous_pages():
+                self._build_hint = anchor
                 self._rebuild_page_widgets()
             self._hold_anchor(anchor, restore=restore)
             # Request pages for where the position now is.
@@ -585,6 +651,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         if pin[0] == "strip":
             _kind, point, vy, dx, vx = pin
             if not self._resize_continuous_pages():
+                self._build_hint = point
                 self._rebuild_page_widgets()
             self._settle_scroll()
             y = rl.strip_pin_scroll(self._page_offsets, self._page_heights,
@@ -1029,11 +1096,31 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # Drain the layout completely — labels AND the dual-page HBox
         # spread layouts. Previously we only deleted labels, which left
         # orphaned QHBoxLayout items behind on every dual<->single flip.
-        for lbl in self._page_labels:
-            try:
-                lbl.deleteLater()
-            except Exception:
-                pass
+        if len(self._page_labels) > self.TEARDOWN_BATCH:
+            # A long strip: its page widgets leave the layout, hidden and
+            # without pixels (any carried above), and are deleted a batch
+            # per event-loop turn, so the switch is not one long block.
+            # Hiding a focused control would make Qt move focus as if by
+            # Tab (and reveal what it lands on): focus goes to the page
+            # first when it is in the page area.
+            self._park_focus_from_page_area()
+            leaving = []
+            for lbl in self._page_labels:
+                try:
+                    if self._image_layout is not None:
+                        self._image_layout.removeWidget(lbl)
+                    lbl.hide()
+                    lbl.set_empty()
+                except RuntimeError:
+                    continue  # already gone
+                leaving.append(lbl)
+            self._body_disposer.take_widgets(leaving)
+        else:
+            for lbl in self._page_labels:
+                try:
+                    lbl.deleteLater()
+                except Exception:
+                    pass
         self._page_labels.clear()
         if self._image_layout is not None:
             i = self._image_layout.count() - 1
@@ -1062,6 +1149,20 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # New page widgets (Retry buttons) and panel buttons come before
         # the seek slider in the Tab order.
         self._order_bottom_tab()
+
+    def _park_focus_from_page_area(self):
+        """Give focus to the reader page when it is on a control in the
+        page area (a Retry or panel button), before that control is
+        hidden. Not by Tab, so nothing is revealed or scrolled."""
+        area = self._scroll
+        if area is None:
+            return
+        try:
+            focus = QApplication.focusWidget()
+            if focus is not None and area.isAncestorOf(focus):
+                self.setFocus(Qt.FocusReason.OtherFocusReason)
+        except RuntimeError:
+            pass
 
     def _clear_sub_layout(self, layout):
         """Recursively drain a layout's children + delete widgets."""
@@ -1492,18 +1593,35 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         or page size without recreating them. A page whose size is
         unchanged keeps its pixmap. False when the continuous layout
         isn't built (e.g. coming from a paged layout), so the caller
-        rebuilds it."""
-        if (not self._page_offsets
-                or len(self._page_labels) != len(self._images)):
+        rebuilds it. A page still held by a stand-in gets its new size
+        on the stand-in (its widget is made at that size later)."""
+        if (not self._page_offsets or len(self._page_slots)
+                + len(self._strip_unbuilt) != len(self._images)):
             return False
         self._layout_viewport = self._layout_viewport_size()
         self._layout_ratio = self._device_ratio()
         sizes = self._strip_page_sizes()
         self._page_target_w = int(self._strip_column() * self._zoom_level)
+        # A page gap change takes effect with the new offsets (and is
+        # part of every stand-in's height).
+        self._image_layout.setSpacing(self._strip_gap())
+        spacing = max(0, self._image_layout.spacing())
+        stand_ins = False
         try:
-            for index, widget in enumerate(self._page_labels):
+            for index in range(len(self._images)):
                 size = sizes[index]
                 raster = self._raster_for(index, size)
+                widget = self._page_slots.get(index)
+                if widget is None:
+                    item = self._image_layout.itemAt(index)
+                    spacer = item.spacerItem() if item is not None else None
+                    if spacer is None:
+                        return False  # out of step: rebuild instead
+                    self._page_targets[index] = size
+                    self._page_rasters[index] = raster
+                    self._resize_stand_in(spacer, size, spacing)
+                    stand_ins = True
+                    continue
                 if (self._page_targets.get(index) == size
                         and self._page_rasters.get(index) == raster):
                     continue
@@ -1525,8 +1643,9 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                         self._preview_pages.add(index)
         except RuntimeError:
             return False  # a label is already gone: rebuild instead
-        # A page gap change takes effect with the new offsets.
-        self._image_layout.setSpacing(self._strip_gap())
+        if stand_ins:
+            # Qt: a spacer item's new size needs the layout invalidated.
+            self._image_layout.invalidate()
         self._recompute_page_offsets()
         return True
 
@@ -1582,10 +1701,18 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                 if i in self._page_targets]
         return plan, keep
 
-    def _update_page_window(self):
+    def _update_page_window(self, build: bool = True):
         """Request the pages around the reading position (visible ones
-        first) and release the pixmaps of pages far from it."""
-        if not self._images or not self._page_slots:
+        first) and release the pixmaps of pages far from it. Pages of
+        the strip still held by a stand-in near the position get their
+        widget first (unless *build* is off: the strip was just laid out
+        around where the view is going), and a stand-in page is never
+        asked for: every page asked for has a widget."""
+        if not self._images:
+            return
+        if build and self._strip_unbuilt:
+            self._build_near()
+        if not self._page_slots:
             return
         plan, (keep_lo, keep_hi) = self._window_plan()
         if not plan:
@@ -1597,6 +1724,8 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         for index, size in plan:
             if index in self._failed_pages:
                 continue  # over the limit, or failed: Retry asks again
+            if index in self._strip_unbuilt:
+                continue  # no widget yet: asked for once it is built
             if self._page_targets.get(index) == size:
                 raster = self._page_rasters.get(index)
             else:
@@ -1735,20 +1864,246 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             self._preview_pages.add(index)
 
     def _recompute_page_offsets(self):
-        """Restack the continuous pages from their widgets' heights."""
+        """Restack the continuous pages from their widgets' heights; a
+        page still held by a stand-in has its layout size's height."""
         if self._view_mode != "continuous" or not self._page_offsets:
             return
         spacing = max(0, self._image_layout.spacing())
         heights = []
         for index in range(len(self._page_offsets)):
             label = self._page_slots.get(index)
+            target = self._page_targets.get(index, (0, 0))[1]
             try:
-                heights.append(label.height() if label is not None else 0)
+                heights.append(label.height() if label is not None
+                               else target)
             except RuntimeError:
-                heights.append(0)
+                heights.append(target)
         self._page_heights = heights
         self._page_offsets = rl.strip_offsets(heights, spacing,
                                               self._page_offsets[0])
+
+    # ── The continuous strip: stand-ins, building, the fill ───────────
+
+    _WIDGET_SIZE_MAX = 16_777_215  # QWIDGETSIZE_MAX
+
+    def _stand_in(self, size: Tuple[int, int], spacing: int) -> QSpacerItem:
+        """The layout item holding a page's place until its widget is
+        made: the page's size, plus one page gap below it (a box layout
+        adds its spacing only after non-empty items, and a spacer item is
+        always empty), so every widget and the strip's height are where
+        they would be with every page built."""
+        width, height = self._stand_in_size(size, spacing)
+        return QSpacerItem(width, height, QSizePolicy.Policy.Fixed,
+                           QSizePolicy.Policy.Fixed)
+
+    def _stand_in_size(self, size: Tuple[int, int],
+                       spacing: int) -> Tuple[int, int]:
+        top = self._WIDGET_SIZE_MAX
+        return (max(0, min(top, int(size[0]))),
+                max(0, min(top, int(size[1]) + max(0, spacing))))
+
+    def _resize_stand_in(self, spacer: QSpacerItem, size: Tuple[int, int],
+                         spacing: int):
+        width, height = self._stand_in_size(size, spacing)
+        spacer.changeSize(width, height, QSizePolicy.Policy.Fixed,
+                          QSizePolicy.Policy.Fixed)
+
+    def _strip_window(self, y: float, viewport_h: int) -> Tuple[int, int]:
+        """Pages on screen at scroll value *y*, widened by
+        STRIP_BUILD_REACH each side and clamped to the chapter."""
+        total = len(self._page_offsets)
+        if not total:
+            return 0, -1
+        found = rl.visible_range(self._page_offsets, self._page_heights,
+                                 int(y), viewport_h)
+        if found is None:
+            return 0, -1
+        reach = max(0, int(self.STRIP_BUILD_REACH))
+        return (max(0, found[0] - reach),
+                min(total - 1, found[1] + reach))
+
+    def _strip_build_window(self, hint: Optional[rl.Anchor]
+                            ) -> Tuple[int, int]:
+        """The pages a new strip layout makes widgets for: around *hint*
+        (where the view will be) or else the scroll bar's value, for the
+        recorded layout viewport."""
+        if not self._page_offsets:
+            return 0, -1
+        if hint is not None:
+            y = rl.resolve_anchor(self._page_offsets, self._page_heights,
+                                  hint)
+        else:
+            y = 0
+            try:
+                if self._scroll is not None:
+                    y = self._scroll.verticalScrollBar().value()
+            except RuntimeError:
+                y = 0
+            bottom = self._page_offsets[-1] + self._page_heights[-1]
+            y = max(0, min(y, bottom))
+        return self._strip_window(y, self._layout_viewport[1])
+
+    def _build_near(self) -> int:
+        """Make the widgets of the stand-in pages around the reading
+        position: the held position when one waits (so a restore or a
+        jump builds its destination, not the place it is leaving), else
+        the pages on screen."""
+        if (not self._strip_unbuilt or self._scroll is None
+                or not self._page_offsets):
+            return 0
+        try:
+            viewport_h = self._viewport_height()
+            if self._pending_anchor is not None:
+                y = rl.resolve_anchor(self._page_offsets, self._page_heights,
+                                      self._pending_anchor)
+            else:
+                y = self._scroll.verticalScrollBar().value()
+        except RuntimeError:
+            return 0
+        first, last = self._strip_window(y, viewport_h)
+        return self._build_pages(range(first, last + 1))
+
+    def _build_pages(self, indices) -> int:
+        """Replace the stand-ins of *indices* by their page widgets (in
+        page order, each at its layout size; cached pixels and failure
+        messages as for any new page widget). The strip keeps its
+        geometry; a page that came out taller (a failure message) is
+        restacked with the reading position held, a waiting resume
+        position staying one. Returns how many pages were built."""
+        if self._building or self._image_layout is None:
+            return 0
+        todo = sorted(i for i in set(indices) if i in self._strip_unbuilt)
+        if not todo:
+            return 0
+        anchor = self._capture_anchor()
+        restore = (self._pending_is_restore
+                   and anchor is self._pending_anchor)
+        layout = self._image_layout
+        built, grew, retry, broken = 0, False, False, False
+        self._building = True
+        try:
+            for index in todo:
+                item = layout.itemAt(index)
+                if item is None or item.spacerItem() is None:
+                    broken = True
+                    break
+                widget = self._page_label(index, self._page_targets[index])
+                layout.takeAt(index)
+                layout.insertWidget(index, widget)
+                self._show_now(widget)
+                bisect.insort(self._page_labels, widget,
+                              key=lambda w: w.index())
+                self._strip_unbuilt.discard(index)
+                built += 1
+                if widget.height() != self._page_heights[index]:
+                    grew = True
+                if widget.has_retry_button():
+                    retry = True
+        finally:
+            self._building = False
+        if built:
+            # The new widgets take their place now, before any paint
+            # (one layout pass; the strip's size does not change).
+            try:
+                layout.activate()
+            except RuntimeError:
+                pass
+        if broken:
+            # The layout no longer matches the strip: lay it out again
+            # through the full path, at the same place.
+            logger.warning("Reader page strip out of step; laying it out "
+                           "again")
+            self._stop_fill()
+            self._build_hint = anchor
+            self._rebuild_page_widgets()
+            self._hold_anchor(anchor, restore=restore)
+            return built
+        if grew:
+            self._recompute_page_offsets()
+            self._hold_anchor(anchor, restore=restore)
+        if retry:
+            self._order_bottom_tab()
+        return built
+
+    def _start_fill(self):
+        self._fill_started = self._clock()
+        self._fill_timer.start(max(0, int(self.FILL_INTERVAL_MS)))
+
+    def _stop_fill(self):
+        """No more fill for the current strip: its stand-ins are gone or
+        about to be (a new layout, a chapter change, leaving, closing)."""
+        self._fill_timer.stop()
+        self._strip_unbuilt.clear()
+
+    def _fill_tick(self):
+        """Give a few more stand-in pages their widgets: those of the
+        decode window first (and ask for their decodes), then failed pages
+        (their Retry buttons join the Tab order), then the pages nearest
+        the reading position. Waits while zoom or resize steps are still
+        coming and (for a while) until the first page is shown. While the
+        previous chapter's body is being deleted it builds only stand-in
+        pages of the decode window, so decoding ahead does not wait for
+        that deletion; the rest waits for it."""
+        try:
+            if (not self._strip_unbuilt or not self._images
+                    or self._open_state != "open"
+                    or self._view_mode != "continuous"
+                    or self._image_layout is None or self._scroll is None):
+                self._stop_fill()
+                return
+            if (self._zoom_settle_timer.isActive()
+                    or self._relayout_timer.isActive()):
+                return
+            if (not self._shown_pages and not self._preview_pages
+                    and self._clock() - self._fill_started
+                    < self.FILL_FIRST_WAIT_MS / 1000):
+                return
+            batch = max(1, int(self.FILL_BATCH))
+            window = self._unbuilt_decode_window()
+            picked = window[:batch]
+            if self._body_disposer.busy():
+                if not picked:
+                    return
+            elif len(picked) < batch:
+                picked += [i for i in self._fill_pick()
+                           if i not in picked][:batch - len(picked)]
+            self._build_pages(picked)
+            if any(index not in self._strip_unbuilt for index in window):
+                # Pages of the decode window got their widgets: ask for
+                # them now, as a scroll there would (nothing is built).
+                self._update_page_window(build=False)
+            if not self._strip_unbuilt:
+                self._fill_timer.stop()
+        except RuntimeError:
+            self._stop_fill()  # a widget or the layout is already gone
+
+    def _unbuilt_decode_window(self) -> List[int]:
+        """Stand-in pages of the current decode window, in request order
+        (visible first, then ahead and behind)."""
+        plan, _keep = self._window_plan()
+        return [index for index, _size in plan
+                if index in self._strip_unbuilt]
+
+    def _fill_pick(self) -> List[int]:
+        """Up to FILL_BATCH stand-in pages: failed ones first (lowest
+        first), then nearest the position (the held position's page,
+        else the page filling most of the window); on a tie the one in
+        the direction of travel."""
+        batch = max(1, int(self.FILL_BATCH))
+        failed = sorted(i for i in self._strip_unbuilt
+                        if i in self._failed_pages)
+        picked = failed[:batch]
+        if len(picked) < batch:
+            centre = (self._pending_anchor.page
+                      if self._pending_anchor is not None
+                      else self._dominant_page())
+            travel = 1 if self._travel >= 0 else -1
+            rest = sorted(
+                (i for i in self._strip_unbuilt if i not in picked),
+                key=lambda i: (abs(i - centre),
+                               0 if (i - centre) * travel >= 0 else 1))
+            picked += rest[:batch - len(picked)]
+        return picked
 
     def _show_page_failed(self, widget: PageWidget, index: int) -> bool:
         """Show why a page is missing: over the pixel limit (no Retry), or
@@ -1812,6 +2167,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._open_state = None
         self._opening_timer.stop()
         self._remove_opening_notice()
+        self._stop_fill()
         self._page_loader.reset()
         self._page_cache.clear()
         for widget in self._page_slots.values():
@@ -1890,6 +2246,8 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # The exit saves have run; no autosave may write after them.
         self._stop_autosave()
         self._autosave_closed = True
+        # Nor is the chrome built ahead any more.
+        self._chrome_prebuild_timer.stop()
         # A chapter still opening never opens now; its job is not waited
         # for (only a removal waits, and only for its own file).
         self._indexer.shutdown()
@@ -1897,6 +2255,8 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._open_state = None
         self._opening_timer.stop()
         # Bodies still being deleted die with the window; no further turn.
+        # Nor does the strip fill build anything more.
+        self._stop_fill()
         self._body_disposer.stop()
         self._page_loader.shutdown()
         self._finish_pending_removal()
@@ -2047,8 +2407,11 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # its timer runs through the grace wait.
         self._opening_timer.start(self.OPENING_NOTICE_MS)
         # Only an Event wait: the worker needs nothing from this thread
-        # to finish, so this cannot deadlock.
-        if (job.done.wait(max(0, self.OPEN_GRACE_MS) / 1000)
+        # to finish, so this cannot deadlock. A chapter entered from
+        # another page waits ENTER_GRACE_MS (none by default); a chapter
+        # change inside the reader OPEN_GRACE_MS.
+        grace = self.ENTER_GRACE_MS if self._entering else self.OPEN_GRACE_MS
+        if (job.done.wait(max(0, grace) / 1000)
                 and job.pages is not None):
             self._finish_open(job.pages)
             return
@@ -2109,6 +2472,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._opening_timer.stop()
         self._open_job = None
         self._remove_opening_notice()
+        self._stop_fill()
         self._images = pages
         self._page_labels.clear()
         self._fit_page_slot(len(self._images))
@@ -2229,6 +2593,14 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # for the real viewport rather than a new widget's default size;
         # a later size change re-fits through the resize debounce.
         self._activate_layouts()
+        if self._view_mode == "continuous":
+            # The strip is built first where the resume position will put
+            # the view (the start otherwise).
+            self._build_hint = self._restore_anchor
+            if self._build_hint is None and self._restore_ratio is not None:
+                heights = [h for _w, h in self._strip_page_sizes()]
+                self._build_hint = rl.Anchor(
+                    rl.page_at_fraction(heights, self._restore_ratio), 0.0)
         self._render_images()
         self._set_view_controls_enabled(True)
         self._order_bottom_tab()

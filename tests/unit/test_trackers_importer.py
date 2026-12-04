@@ -675,6 +675,309 @@ def test_failed_write_back_is_reported_plainly(ready, monkeypatch):
     assert lib.files()["config.yaml"] == config_before
 
 
+# ── A commit next to the reader's delayed config save ───────────────────
+# The reader writes a layout choice a moment later on a worker thread
+# (Config.save_later). A commit holds config writes from before it reads
+# the files until its rollback is done, so it neither puts back bytes from
+# before that write nor lets an older snapshot replace its own.
+
+COMMIT = "commit"
+
+
+class _ConfigWrites:
+    """Stands in for memanga.config.atomic_write_text. Records every
+    config.yaml write as (thread name, text); with ``hold_first`` the
+    first write waits inside the call until ``release`` is set; writes
+    on a thread named in ``fail_on`` raise."""
+
+    def __init__(self, monkeypatch, hold_first=False, fail_on=()):
+        import threading
+        from memanga import config as config_mod
+        self._real = config_mod.atomic_write_text
+        self.calls = []
+        self.hold_first = hold_first
+        self.fail_on = set(fail_on)
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        monkeypatch.setattr(config_mod, "atomic_write_text", self)
+
+    def threads(self):
+        return [name for name, _text in self.calls]
+
+    def __call__(self, path, text, *args, **kwargs):
+        import threading
+        name = threading.current_thread().name
+        first = not self.calls
+        self.calls.append((name, text))
+        if first and self.hold_first:
+            self.entered.set()
+            assert self.release.wait(10), "the held write was never released"
+        if name in self.fail_on:
+            raise OSError(28, "No space left on device")
+        return self._real(path, text, *args, **kwargs)
+
+
+@pytest.fixture
+def reader_library(tmp_path, monkeypatch):
+    """One series, saved; the reader's save delay set per test."""
+    from memanga import config as config_mod
+
+    def make(delay):
+        monkeypatch.setattr(config_mod, "SAVE_LATER_DELAY", delay)
+        config = Config(config_dir=tmp_path)
+        config.set("manga", [{"title": "Existing", "sources": []}])
+        config.save()
+        return config, State(config_dir=tmp_path)
+    yield make
+
+
+def _choose_layout(config, mode):
+    """What the reader does for a layout choice: the entry at once, the
+    file a moment later."""
+    def store(entry):
+        entry["reader_mode"] = mode
+        return False
+    assert config.update_manga("Existing", store)
+    config.save_later()
+
+
+def _add_imported(new_manga):
+    new_manga.append({"title": "Imported", "sources": []})
+
+
+def _commit_on_thread(config, state, change):
+    """Run _commit on a thread named COMMIT; returns (thread, outcome)."""
+    import threading
+    outcome = []
+
+    def run():
+        try:
+            outcome.append(importer._commit(config, state, ["Imported"], change))
+        except BaseException as error:
+            outcome.append(error)
+    thread = threading.Thread(target=run, name=COMMIT, daemon=True)
+    thread.start()
+    return thread, outcome
+
+
+def _on_disk(config):
+    import yaml
+    return yaml.safe_load(config.config_path.read_text(encoding="utf-8"))
+
+
+def _titles(manga):
+    return [entry["title"] for entry in manga]
+
+
+def test_a_commit_waits_for_a_background_write_and_its_rollback_keeps_it(
+        reader_library, monkeypatch):
+    import threading
+    config, state = reader_library(0.01)
+    writes = _ConfigWrites(monkeypatch, hold_first=True, fail_on=(COMMIT,))
+    _choose_layout(config, "single")
+    assert writes.entered.wait(5)  # the worker is writing the choice
+    began = threading.Event()
+
+    def change(new_manga):
+        began.set()
+        _add_imported(new_manga)
+    thread, outcome = _commit_on_thread(config, state, change)
+    # The commit reads the files only after that write is done.
+    assert not began.wait(0.3)
+    assert thread.is_alive()
+    writes.release.set()
+    thread.join(10)
+    assert not thread.is_alive()
+    assert began.is_set()
+    assert len(outcome) == 1 and isinstance(outcome[0], OSError)
+    # Its own config write failed; the file is the worker's write, which
+    # holds the choice, and nothing was put back over it.
+    assert writes.threads() == ["memanga-config-save", COMMIT]
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing"]
+    assert disk["manga"][0]["reader_mode"] == "single"
+    assert _titles(config.get("manga")) == ["Existing"]
+    assert config.get("manga")[0]["reader_mode"] == "single"
+    assert not config.save_pending
+    assert config.flush_pending()
+    assert len(writes.calls) == 2
+
+
+def test_a_commit_after_an_older_snapshot_is_never_undone_by_it(
+        reader_library, monkeypatch):
+    import threading
+    import time
+    config, state = reader_library(0.01)
+    writes = _ConfigWrites(monkeypatch, hold_first=True)
+    _choose_layout(config, "single")
+    assert writes.entered.wait(5)
+    # A synchronous save on another thread takes its snapshot now and
+    # waits for the held write.
+    seq = config._snapshot_seq
+    config.set("test.marker", "older snapshot")
+    saver = threading.Thread(target=config.save, name="saver", daemon=True)
+    saver.start()
+    deadline = time.monotonic() + 5
+    while config._snapshot_seq != seq + 1:
+        assert time.monotonic() < deadline, "the saver took no snapshot"
+        time.sleep(0.005)
+    thread, outcome = _commit_on_thread(config, state, _add_imported)
+    thread.join(0.3)
+    assert thread.is_alive()  # waits for the held write too
+    writes.release.set()
+    for waiting in (saver, thread):
+        waiting.join(10)
+        assert not waiting.is_alive()
+    assert outcome == [(None, False, True)]
+    # Either may write first; the commit's newer snapshot is the last
+    # write and the file, and the older one never comes after it.
+    assert writes.threads()[-1] == COMMIT
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing", "Imported"]
+    assert disk["manga"][0]["reader_mode"] == "single"
+    assert disk["test"]["marker"] == "older snapshot"
+    assert config.flush_pending()
+    assert writes.threads()[-1] == COMMIT
+
+
+def test_a_commit_skips_an_older_snapshot_waiting_to_publish(
+        reader_library, monkeypatch):
+    """Forced order: a save's older snapshot waits for the write lock
+    while the commit publishes. The test thread holds the write lock
+    first (only it, while no thread holds or waits for the config lock)
+    and runs the commit inside it; the lock is reentrant."""
+    import threading
+    import time
+    config, state = reader_library(60)
+    writes = _ConfigWrites(monkeypatch)
+    seq = config._snapshot_seq
+    config._save_lock.acquire()
+    try:
+        config.set("test.marker", "older snapshot")
+        saver = threading.Thread(target=config.save, name="saver", daemon=True)
+        saver.start()
+        deadline = time.monotonic() + 5
+        while config._snapshot_seq != seq + 1:
+            assert time.monotonic() < deadline, "the saver took no snapshot"
+            time.sleep(0.005)
+        saver.join(0.2)
+        assert saver.is_alive()  # its snapshot waits for the write lock
+        result = importer._commit(config, state, ["Imported"], _add_imported)
+        assert result == (None, False, True)
+        assert config._published_seq == seq + 2
+    finally:
+        config._save_lock.release()
+    saver.join(10)
+    assert not saver.is_alive()
+    # The older snapshot was skipped: the commit's is the only write.
+    assert writes.threads() == [threading.current_thread().name]
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing", "Imported"]
+    assert disk["test"]["marker"] == "older snapshot"
+
+
+def test_a_rolled_back_commit_starts_a_writer_for_the_reopened_choice(
+        reader_library, monkeypatch):
+    """The commit's own write covered the waiting choice and the worker
+    left; after the rollback a writer is started for the choice, and it
+    writes without any flush or new request."""
+    import threading
+    import time
+    from memanga import config as config_mod
+    config, state = reader_library(60)
+    _choose_layout(config, "single")
+    writes = _ConfigWrites(monkeypatch)
+    real = config.save
+
+    def save():
+        real()
+        if threading.current_thread().name == COMMIT:
+            # The waiting worker saw the choice covered and ended.
+            deadline = time.monotonic() + 5
+            while config._writer is not None:
+                assert time.monotonic() < deadline, "the worker did not end"
+                time.sleep(0.005)
+            monkeypatch.setattr(config_mod, "SAVE_LATER_DELAY", 0.01)
+            raise RuntimeError("late failure")
+    monkeypatch.setattr(config, "save", save)
+    thread, outcome = _commit_on_thread(config, state, _add_imported)
+    thread.join(10)
+    assert not thread.is_alive()
+    assert len(outcome) == 1 and isinstance(outcome[0], RuntimeError)
+    deadline = time.monotonic() + 5
+    while config.save_pending or config._writer is not None:
+        assert time.monotonic() < deadline, "the reopened choice was not written"
+        time.sleep(0.005)
+    assert writes.threads() == [COMMIT, "memanga-config-save"]
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing"]
+    assert disk["manga"][0]["reader_mode"] == "single"
+
+
+def test_a_rolled_back_commit_leaves_a_waiting_choice_to_be_written(
+        reader_library, monkeypatch):
+    import threading
+    config, state = reader_library(60)
+    before = config.config_path.read_bytes()
+    _choose_layout(config, "single")
+    assert config.save_pending
+    real = config.save
+
+    def save():
+        real()  # the commit's config.yaml is really written first
+        if threading.current_thread().name == COMMIT:
+            raise RuntimeError("late failure")
+    monkeypatch.setattr(config, "save", save)
+    thread, outcome = _commit_on_thread(config, state, _add_imported)
+    thread.join(10)
+    assert not thread.is_alive()
+    assert len(outcome) == 1 and isinstance(outcome[0], RuntimeError)
+    # Put back as it was; the choice its write held is unsaved again, not
+    # counted as saved by the write that was taken back.
+    assert config.config_path.read_bytes() == before
+    assert _titles(config.get("manga")) == ["Existing"]
+    assert config.save_pending
+    assert config.flush_pending()
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing"]
+    assert disk["manga"][0]["reader_mode"] == "single"
+
+
+def test_a_failed_config_write_back_keeps_the_bookkeeping_of_the_file(
+        reader_library, monkeypatch):
+    import threading
+    config, state = reader_library(60)
+    _choose_layout(config, "single")
+    real = config.save
+
+    def save():
+        real()
+        if threading.current_thread().name == COMMIT:
+            raise RuntimeError("late failure")
+
+    def put_back(path, original):
+        raise OSError("read-only file system")
+    monkeypatch.setattr(config, "save", save)
+    monkeypatch.setattr(importer, "_put_back", put_back)
+    thread, outcome = _commit_on_thread(config, state, _add_imported)
+    thread.join(10)
+    assert not thread.is_alive()
+    assert len(outcome) == 1 and isinstance(outcome[0], RollbackFailed)
+    assert "config.yaml could not be put back" in str(outcome[0])
+    # The file kept the commit's write, which holds the choice: it counts
+    # as saved, and a later save writes the memory, which was put back.
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing", "Imported"]
+    assert disk["manga"][0]["reader_mode"] == "single"
+    assert _titles(config.get("manga")) == ["Existing"]
+    assert not config.save_pending
+    assert config.flush_pending()
+    config.save()
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing"]
+    assert disk["manga"][0]["reader_mode"] == "single"
+
+
 # ── Fetch and identity (G10.15, G10.16) ─────────────────────────────────
 
 def reply(payload, status=200):

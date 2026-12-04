@@ -1841,8 +1841,13 @@ def _commit(
 
     Returns ``(change result, state saved, config saved)``. The caller
     holds the config folder lock.
+
+    Config writes are held from before the files are read until the
+    rollback is done (``Config.writes_held``): a config save of another
+    thread (the reader's delayed save) finishes before the bytes are read
+    and cannot replace the file before the commit or its rollback ends.
     """
-    with config._lock, state._lock:
+    with config._lock, state._lock, config.writes_held() as config_restored:
         if config.load_error or state.load_error:
             raise PlanError(
                 "The config or state file could not be loaded. Nothing was changed.",
@@ -1926,6 +1931,9 @@ def _commit(
                         "Could not put %s back (%s)", path.name, type(e).__name__
                     )
                     failed.append(path)
+            if paths[1] not in failed:
+                # config.yaml holds its bytes from before the commit again.
+                config_restored()
             if failed:
                 if paths[1] in failed:
                     which = "config"

@@ -93,6 +93,129 @@ class TestSidebar:
         # _refresh_badges uses live state — should still be hidden.
         assert btn._badge.isHidden() or btn._badge.text() == ""
 
+    @staticmethod
+    def _spy(sidebar, monkeypatch):
+        """Per button: icon refreshes, and style polishes issued by
+        set_active itself (set_count polishes its own button and badge,
+        so buttons without a badge show set_active's work alone); and
+        each badge refresh."""
+        seen = {"icon": [], "polish": [], "badges": 0}
+        for name, btn in sidebar._buttons.items():
+            real_icon = btn._refresh_icon
+            monkeypatch.setattr(
+                btn, "_refresh_icon",
+                lambda n=name, real=real_icon: (seen["icon"].append(n),
+                                                real())[1])
+            style = btn.style()
+
+            class Style:
+                def __init__(self, n, real):
+                    self._n, self._real = n, real
+
+                def polish(self, widget):
+                    seen["polish"].append(self._n)
+                    return self._real.polish(widget)
+
+                def unpolish(self, widget):
+                    return self._real.unpolish(widget)
+            monkeypatch.setattr(btn, "style",
+                                lambda s=Style(name, style): s)
+        real_badges = sidebar._refresh_badges
+
+        def badges():
+            seen["badges"] += 1
+            return real_badges()
+        monkeypatch.setattr(sidebar, "_refresh_badges", badges)
+        return seen
+
+    @pytest.mark.parametrize("again", ["library", "detail", "reader"])
+    def test_selecting_the_same_highlight_again_restyles_nothing(
+            self, app_window, monkeypatch, again):
+        sidebar = app_window._sidebar
+        sidebar.set_active("library")
+        before = {n: b.property("active") for n, b in sidebar._buttons.items()}
+        seen = self._spy(sidebar, monkeypatch)
+        sidebar.set_active(again)  # Library stays the highlight
+        assert seen["icon"] == []
+        # No badge on Search or Settings: any polish there would be
+        # set_active's own.
+        assert "search" not in seen["polish"]
+        assert "settings" not in seen["polish"]
+        assert {n: b.property("active")
+                for n, b in sidebar._buttons.items()} == before
+        # The badges are re-derived from live state every time.
+        assert seen["badges"] == 1
+        assert sidebar._active == again
+
+    def test_changing_the_highlight_restyles_the_two_buttons(
+            self, app_window, monkeypatch, theme):
+        from memanga.gui.components import sidebar as sidebar_module
+        sidebar = app_window._sidebar
+        app_window.config.set("manga", [{"title": "A"}, {"title": "B"}])
+        sidebar.set_active("library")
+        seen = self._spy(sidebar, monkeypatch)
+        colours = []
+        real_icon = sidebar_module.icon
+        monkeypatch.setattr(
+            sidebar_module, "icon",
+            lambda name, color, size=18: (colours.append((name, color)),
+                                          real_icon(name, color,
+                                                    size=size))[1])
+        sidebar.set_active("settings")
+        assert sorted(seen["icon"]) == ["library", "settings"]
+        assert seen["polish"].count("settings") == 1
+        assert "search" not in seen["polish"]
+        assert sidebar._buttons["settings"].property("active") == "true"
+        assert sidebar._buttons["library"].property("active") == "false"
+        tokens = theme.tokens()
+        accent, idle = tokens["accent.primary"], tokens["text.t_2"]
+        by_icon = dict(colours)
+        assert by_icon[sidebar._buttons["settings"]._icon_name] == accent
+        assert by_icon[sidebar._buttons["library"]._icon_name] == idle
+        assert seen["badges"] == 1
+        # The library badge follows its button out of the active style.
+        library = sidebar._buttons["library"]
+        assert library._badge.text() == "2"
+        assert library._badge.property("role") == "badge_count"
+
+    def test_badge_style_follows_the_highlight_on_a_repeat(
+            self, app_window):
+        sidebar = app_window._sidebar
+        library = sidebar._buttons["library"]
+        sidebar.set_active("library")
+        app_window.config.set("manga", [{"title": "A"}, {"title": "B"},
+                                        {"title": "C"}])
+        sidebar.set_active("reader")  # same highlight, badges refreshed
+        assert library._badge.text() == "3"
+        assert library._badge.property("role") == "badge_count_active"
+
+    def test_a_theme_switch_after_a_repeat_recolours_by_the_highlight(
+            self, app_window, qapp, theme, monkeypatch):
+        from memanga.gui.components import sidebar as sidebar_module
+        sidebar = app_window._sidebar
+        sidebar.set_active("library")
+        sidebar.set_active("detail")  # skipped: nothing changes
+
+        def shows(btn, colour):
+            """The button's icon has the pixels of its icon in colour."""
+            want = sidebar_module.icon(btn._icon_name, colour, size=18)
+            return (btn.icon().pixmap(18, 18).toImage()
+                    == want.pixmap(18, 18).toImage())
+
+        theme.set_theme("light", qapp)
+        try:
+            tokens = theme.tokens()
+            assert tokens["accent.primary"] != tokens["text.t_2"]
+            for name, btn in sidebar._buttons.items():
+                if not btn._icon_name:
+                    continue
+                want = (tokens["accent.primary"] if name == "library"
+                        else tokens["text.t_2"])
+                assert shows(btn, want), name
+            assert sidebar._buttons["library"].property("active") == "true"
+        finally:
+            theme.set_theme("dark", qapp)
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # MangaCard + ContinueCard

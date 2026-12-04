@@ -23,9 +23,9 @@ from .test_reader_boundary import (_focus_quietly, _no_removal,
                                    _tracker_spy)
 from .test_reader_lazy_loading import (STRIP_SIZES, _end_on_screen, _jpg,
                                        _same_place, _settle, _top_anchor)
-from .test_reader_view_options import (PORTRAIT, _activate, _focus,
-                                       _focused, _key, _laid_out, _press,
-                                       _stage)
+from .test_reader_view_options import (PORTRAIT, _activate, _chrome_parts,
+                                       _focus, _focused, _key, _laid_out,
+                                       _press, _stage)
 
 NOTICE = "Opening chapter…"
 
@@ -98,9 +98,11 @@ def held(monkeypatch):
 @pytest.fixture
 def slow_open(app_window, monkeypatch):
     """No grace: an open whose index is not done at once goes through the
-    opening state. (After app_window, which sets a long grace.)"""
+    opening state, entered from another page or changed to inside the
+    reader. (After app_window, which sets long graces.)"""
     from memanga.gui.pages.reader import ReaderPage
     monkeypatch.setattr(ReaderPage, "OPEN_GRACE_MS", 0)
+    monkeypatch.setattr(ReaderPage, "ENTER_GRACE_MS", 0)
 
 
 def _file(app_window, title, chapter) -> Path:
@@ -586,11 +588,11 @@ class TestFilesInUse:
                                    threading.Event())
         real_decode = reader_pages.decode_page
 
-        def stuck_decode(ref):
+        def stuck_decode(ref, *args, **kwargs):
             decoding.set()
             gate.wait(30)
             try:
-                return real_decode(ref)
+                return real_decode(ref, *args, **kwargs)
             finally:
                 decoded.set()
         monkeypatch.setattr(reader_pages, "decode_page", stuck_decode)
@@ -604,6 +606,7 @@ class TestFilesInUse:
             # Reopened with its index held: the removal is handed back
             # to the chapter and waits until it is left again.
             monkeypatch.setattr(ReaderPage, "OPEN_GRACE_MS", 0)
+            monkeypatch.setattr(ReaderPage, "ENTER_GRACE_MS", 0)
             held.hold(a)
             app_window.show_page("reader", manga=sample_manga, chapter="1")
             assert held.started(a)
@@ -734,6 +737,60 @@ class TestZoomWhileOpening:
         assert reader._zoom_label.text() == "110%"
         assert not reader._zoom_in_btn.isEnabled()
         assert not reader._zoom_out_btn.isEnabled()
+
+
+# ── Entering from another page does not wait ─────────────────────────────
+
+
+class TestEnterGrace:
+    def test_entering_waits_for_nothing_a_chapter_change_still_does(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga, held,
+            monkeypatch):
+        from memanga.gui.pages.reader import ReaderPage
+        monkeypatch.setattr(ReaderPage, "ENTER_GRACE_MS", 0)
+        assert ReaderPage.OPEN_GRACE_MS == 30_000  # the fixture's
+        title = _stage(app_window, tmp_path, sample_manga, [PORTRAIT] * 3,
+                       chapters=("1", "2"))
+        a, b = _file(app_window, title, "1"), _file(app_window, title, "2")
+        held.release(b)
+        reader = _go(app_window, sample_manga, "1")
+        assert held.started(a)
+        # Entered from another page: show_page returned without waiting.
+        assert reader._open_state == "opening" and reader._images == []
+        held.release(a)
+        _opened(qtbot, reader, "1")
+        # A chapter change inside the reader keeps its grace: in the call.
+        _key(reader, "Key_N")
+        assert reader._open_state == "open"
+        assert str(reader._chapter) == "2" and len(reader._images) == 3
+
+    def test_a_short_chapter_entered_opens_from_the_result(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga, held,
+            monkeypatch):
+        from memanga.gui.pages.reader import ReaderPage
+        monkeypatch.setattr(ReaderPage, "ENTER_GRACE_MS", 0)
+        app_window.config.set("gui.reader_view_mode", "single")
+        title = _stage(app_window, tmp_path, sample_manga, [PORTRAIT] * 4)
+        state = app_window.app_state
+        state.set_reader_position(title, "1", mode="single", page_index=2,
+                                  page_count=4)
+        record = _record(app_window, title, "1")
+        asked = _tracker_spy(app_window, monkeypatch)
+        path = _file(app_window, title, "1")
+        app_window.show()
+        _activate(app_window, qtbot)
+        reader = _go(app_window, sample_manga)
+        assert held.started(path)
+        assert reader._open_state == "opening"
+        assert _focused() is reader
+        held.release(path)
+        _opened(qtbot, reader, "1")
+        assert reader._current_page == 2  # its saved place
+        assert _focused() is reader
+        assert not state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+        assert _record(app_window, title, "1") == record
+        assert path.exists()
 
 
 # ── Tab order without pages ──────────────────────────────────────────────
@@ -942,9 +999,9 @@ class TestBodyDisposal:
         def spy(name):
             real = getattr(reader, name)
 
-            def record(*args):
+            def record(*args, **kwargs):
                 calls.append((name, reader.sender()))
-                return real(*args)
+                return real(*args, **kwargs)
             monkeypatch.setattr(reader, name, record)
         for name in ("_on_scroll", "_on_vertical_range",
                      "_update_page_window", "_retry_page"):
@@ -1304,3 +1361,181 @@ class TestAfterASlowOpen:
         qtbot.waitUntil(reader._hud.isVisible, timeout=3000)
         assert reader._hud.text() == DIRECTION_NAMES["rtl"]
         assert reader._current_page == 0
+
+
+# ── The chrome built ahead of the first chapter ──────────────────────────
+
+
+def _prebuild_after(monkeypatch, reader, ms):
+    """Switch the prebuild on (the window fixture has it off) and arm it
+    as the reader's constructor does."""
+    from memanga.gui.pages.reader import ReaderPage
+    monkeypatch.setattr(ReaderPage, "CHROME_PREBUILD_MS", ms)
+    reader._arm_chrome_prebuild()
+
+
+def _show_exposed(qtbot, app_window):
+    with qtbot.waitExposed(app_window):
+        app_window.show()
+
+
+def _state_text(app_window):
+    with app_window.app_state._locked() as data:
+        return json.dumps(data, sort_keys=True, default=str)
+
+
+def _top_bars(reader):
+    from PySide6.QtWidgets import QFrame
+    return reader.findChildren(QFrame, "readerTopBar")
+
+
+class TestChromePrebuild:
+    def test_a_new_window_arms_it_and_closing_stops_it(
+            self, qapp, qtbot, theme, isolated_home):
+        # Without the window fixture, which switches the prebuild off
+        # before the window is built: the product default, armed by the
+        # reader's constructor, stopped by closing the window.
+        from memanga.gui.app import MeMangaApp
+        from memanga.gui.pages.reader import ReaderPage
+        assert ReaderPage.CHROME_PREBUILD_MS == 1500
+        window = MeMangaApp()
+        try:
+            reader = window._pages["reader"]
+            timer = reader._chrome_prebuild_timer
+            assert timer.isActive() and timer.isSingleShot()
+            assert timer.interval() == 1500
+            assert reader._chrome is None
+            _show_exposed(qtbot, window)
+            assert window.close()
+            assert not timer.isActive()
+        finally:
+            window.worker.shutdown()
+            window.close()
+
+    def test_the_window_fixture_leaves_it_off(self, app_window):
+        reader = app_window._pages["reader"]
+        assert reader.CHROME_PREBUILD_MS is None
+        assert not reader._chrome_prebuild_timer.isActive()
+        assert reader._chrome is None
+
+    def test_it_builds_the_chrome_and_nothing_else(
+            self, app_window, qapp, qtbot, monkeypatch):
+        reader = app_window._pages["reader"]
+        _show_exposed(qtbot, app_window)
+        page = app_window._current_page
+        focus = qapp.focusWidget()
+        state = _state_text(app_window)
+        calls = []
+        for owner, name in ((reader._indexer, "request"),
+                            (reader._page_loader, "request"),
+                            (app_window.config, "save_later")):
+            real = getattr(owner, name)
+            monkeypatch.setattr(
+                owner, name,
+                lambda *args, _name=name, _real=real, **kwargs: (
+                    calls.append(_name) or _real(*args, **kwargs)))
+        assert reader._chrome is None
+        _prebuild_after(monkeypatch, reader, 1)
+        qtbot.waitUntil(lambda: reader._chrome is not None, timeout=5000)
+        assert not reader._chrome_prebuild_timer.isActive()
+        assert calls == []
+        assert reader._open_state is None and reader._open_job is None
+        assert reader._manga is None and reader._chapter is None
+        assert reader._images == [] and reader._content is None
+        assert reader._scroll is None
+        assert app_window._current_page == page
+        assert qapp.focusWidget() is focus
+        assert _state_text(app_window) == state
+        assert len(_top_bars(reader)) == 1
+
+    def test_a_first_open_after_it_uses_that_chrome(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        title = _stage(app_window, tmp_path, sample_manga, [PORTRAIT] * 4)
+        reader = app_window._pages["reader"]
+        _show_exposed(qtbot, app_window)
+        _prebuild_after(monkeypatch, reader, 1)
+        qtbot.waitUntil(lambda: reader._chrome is not None, timeout=5000)
+        parts = _chrome_parts(reader)
+        controls = list(reader._toolbar_controls)
+        reader = _go(app_window, sample_manga)
+        assert reader._open_state == "open" and len(reader._images) == 4
+        now = _chrome_parts(reader)
+        assert len(now) == len(parts)
+        assert all(a is b for a, b in zip(now, parts))
+        assert reader._toolbar_controls == controls
+        assert reader._title_parts == (title, "1")
+        assert reader._view_btn.isEnabled()
+        assert reader._page_indicator.isEnabled()
+        assert reader._progress_track.isEnabled()
+        assert reader._page_indicator.text() == "1 / 4"
+        _settle(qtbot, reader)
+        qtbot.waitUntil(lambda: 0 in reader._shown_pages, timeout=10000)
+        assert len(_top_bars(reader)) == 1
+
+    def test_an_open_before_it_leaves_it_nothing_to_do(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        _stage(app_window, tmp_path, sample_manga, [PORTRAIT] * 4)
+        reader = app_window._pages["reader"]
+        _prebuild_after(monkeypatch, reader, 300)
+        assert reader._chrome_prebuild_timer.isActive()
+        reader = _go(app_window, sample_manga)
+        assert reader._open_state == "open"
+        parts = _chrome_parts(reader)
+        built = []
+        monkeypatch.setattr(reader, "_ensure_chrome",
+                            lambda: built.append(1))
+        qtbot.waitUntil(
+            lambda: not reader._chrome_prebuild_timer.isActive(),
+            timeout=5000)
+        qapp.processEvents()
+        assert built == []
+        assert all(a is b for a, b in zip(_chrome_parts(reader), parts))
+        assert len(_top_bars(reader)) == 1
+
+    def test_it_waits_for_the_window_on_screen(
+            self, app_window, qapp, qtbot, monkeypatch):
+        reader = app_window._pages["reader"]
+        assert not app_window.isVisible()
+        _prebuild_after(monkeypatch, reader, 20)
+        qtbot.wait(200)
+        assert reader._chrome is None
+        assert reader._chrome_prebuild_timer.isActive()
+        _show_exposed(qtbot, app_window)
+        qtbot.waitUntil(lambda: reader._chrome is not None, timeout=5000)
+        assert len(_top_bars(reader)) == 1
+
+    def test_a_theme_change_before_the_first_open_retints_it(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch, theme):
+        _stage(app_window, tmp_path, sample_manga, [PORTRAIT] * 3)
+        reader = app_window._pages["reader"]
+        _show_exposed(qtbot, app_window)
+        _prebuild_after(monkeypatch, reader, 1)
+        qtbot.waitUntil(lambda: reader._chrome is not None, timeout=5000)
+        parts = _chrome_parts(reader)
+        buttons = (reader._zoom_in_btn, reader._zoom_out_btn,
+                   reader._view_btn)
+        icons = [b.icon().cacheKey() for b in buttons]
+        target = "light" if theme.current_theme() != "light" else "dark"
+        theme.set_theme(target)
+        assert theme.tokens()["surfaces.bg_1"] in reader._top_bar.styleSheet()
+        assert not any(old == b.icon().cacheKey()
+                       for old, b in zip(icons, buttons))
+        reader = _go(app_window, sample_manga)
+        assert reader._open_state == "open"
+        assert all(a is b for a, b in zip(_chrome_parts(reader), parts))
+        assert theme.tokens()["surfaces.bg_1"] in reader._top_bar.styleSheet()
+
+    def test_shutdown_before_it_builds_nothing(
+            self, app_window, qapp, qtbot, monkeypatch):
+        reader = app_window._pages["reader"]
+        _show_exposed(qtbot, app_window)
+        _prebuild_after(monkeypatch, reader, 100)
+        assert reader._chrome_prebuild_timer.isActive()
+        reader.shutdown_page_loader()
+        assert not reader._chrome_prebuild_timer.isActive()
+        qtbot.wait(300)
+        assert reader._chrome is None
+        assert _top_bars(reader) == []
