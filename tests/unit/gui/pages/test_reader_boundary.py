@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 
 from .test_reader_view_options import (
-    PORTRAIT, _activate, _entry, _focus, _focused, _key, _laid_out, _open,
-    _press, _stage,
+    PORTRAIT, _activate, _entry, _focus, _focused, _key, _laid_out,
+    _last_top, _open, _press, _stage,
 )
 
 TALL = (1000, 1500)
@@ -1120,7 +1120,7 @@ class TestFocusIsNotReading:
             app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
             chapters=("1",))
         back = _back_button(reader)
-        _focus(qtbot, reader._zoom_in_btn)
+        _focus(qtbot, _last_top(reader))
         seen = []
         for _ in range(3):
             _press(_focused(), "Key_Tab")
@@ -1162,15 +1162,15 @@ class TestFocusIsNotReading:
             self, app_window, qapp, qtbot, tmp_path, sample_manga,
             monkeypatch):
         # The entry reveal. Qt reveals a control only when Tab starts
-        # inside the page area; without the entry reveal the Tab from Zoom
-        # in leaves focus on an off-screen Next and the first assertion
-        # fails.
+        # inside the page area; without the entry reveal the Tab from the
+        # top bar's last control leaves focus on an off-screen Next and
+        # the first assertion fails.
         from PySide6.QtCore import Qt
         reader, title, asked, artifact = self._open(
             app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
         bar = reader._scroll.verticalScrollBar()
-        _focus(qtbot, reader._zoom_in_btn)
-        _press(reader._zoom_in_btn, "Key_Tab")
+        _focus(qtbot, _last_top(reader))
+        _press(_last_top(reader), "Key_Tab")
         assert _focused() is reader._next_footer_btn
         assert _in_view(reader, reader._next_footer_btn)
         self._unread(app_window, reader, title, asked, artifact)
@@ -1367,8 +1367,8 @@ class TestFocusIsNotReading:
         _settle(qtbot, reader)
         retry = reader._page_slots[0].retry_button()
         assert not retry.isHidden()
-        _focus(qtbot, reader._zoom_in_btn)
-        _press(reader._zoom_in_btn, "Key_Tab")
+        _focus(qtbot, _last_top(reader))
+        _press(_last_top(reader), "Key_Tab")
         assert _focused() is retry
         assert reader._current_page == 0 and reader._boundary is None
         self._unread(app_window, reader, title, asked, artifact)
@@ -1613,11 +1613,11 @@ class TestRetryButtonsAndTabOrder:
         forward = [r2, r3, r8, reader._next_footer_btn,
                    reader._back_panel_btn, reader._progress_track,
                    reader._page_indicator]
-        assert _tab_walk(qtbot, reader._zoom_in_btn,
+        assert _tab_walk(qtbot, _last_top(reader),
                          reader._page_indicator) == forward
-        assert _tab_walk(qtbot, reader._page_indicator, reader._zoom_in_btn,
+        assert _tab_walk(qtbot, reader._page_indicator, _last_top(reader),
                          backwards=True) == (forward[-2::-1]
-                                             + [reader._zoom_in_btn])
+                                             + [_last_top(reader)])
         self._unread(app_window, reader, title, asked)
         assert _tab_warnings(qtlog) == []
 
@@ -1636,7 +1636,7 @@ class TestRetryButtonsAndTabOrder:
 
         reader._set_option("strip_width", "narrow")
         _laid_out(qtbot, reader)
-        assert _tab_walk(qtbot, reader._zoom_in_btn,
+        assert _tab_walk(qtbot, _last_top(reader),
                          reader._page_indicator) == expected(2, 3, 8)
         reader._set_view_mode("single")
         reader._set_view_mode("continuous")
@@ -1644,10 +1644,10 @@ class TestRetryButtonsAndTabOrder:
         _settle(qtbot, reader)
         assert all(reader._page_slots[i].has_retry_button()
                    for i in (2, 3, 8))
-        assert _tab_walk(qtbot, reader._zoom_in_btn,
+        assert _tab_walk(qtbot, _last_top(reader),
                          reader._page_indicator) == expected(2, 3, 8)
         _fail(reader, 5)
-        assert _tab_walk(qtbot, reader._zoom_in_btn,
+        assert _tab_walk(qtbot, _last_top(reader),
                          reader._page_indicator) == expected(2, 3, 5, 8)
         self._unread(app_window, reader, title, asked)
         assert _tab_warnings(qtlog) == []
@@ -1661,7 +1661,7 @@ class TestRetryButtonsAndTabOrder:
             app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
             mode="single", pages=2)
         (retry,) = self._retries(reader, 0)
-        assert _tab_walk(qtbot, reader._zoom_in_btn,
+        assert _tab_walk(qtbot, _last_top(reader),
                          reader._page_indicator) == [
             retry, reader._progress_track, reader._page_indicator]
         # A zoom relayout rebuilds the failed page: same order, and its
@@ -1669,14 +1669,14 @@ class TestRetryButtonsAndTabOrder:
         reader._zoom_in()
         _settle(qtbot, reader)
         (retry,) = self._retries(reader, 0)
-        assert _tab_walk(qtbot, reader._zoom_in_btn,
+        assert _tab_walk(qtbot, _last_top(reader),
                          reader._page_indicator) == [
             retry, reader._progress_track, reader._page_indicator]
         reader._reset_zoom()
         _key(reader, "Key_Right")
         _key(reader, "Key_Right")
         assert reader._boundary == "end"
-        assert _tab_walk(qtbot, reader._zoom_in_btn,
+        assert _tab_walk(qtbot, _last_top(reader),
                          reader._page_indicator) == [
             reader._next_footer_btn, reader._back_panel_btn,
             reader._progress_track, reader._page_indicator]

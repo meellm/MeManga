@@ -25,7 +25,7 @@ from .test_reader_lazy_loading import (STRIP_SIZES, _end_on_screen, _jpg,
                                        _same_place, _settle, _top_anchor)
 from .test_reader_view_options import (PORTRAIT, _activate, _chrome_parts,
                                        _focus, _focused, _key, _laid_out,
-                                       _press, _stage)
+                                       _last_top, _press, _stage)
 
 NOTICE = "Opening chapter…"
 
@@ -837,10 +837,11 @@ class TestTabOrderWithoutPages:
 
     @staticmethod
     def _assert_order(reader, state):
-        stops, raw = _tab_stops_after(reader._zoom_in_btn,
+        stops, raw = _tab_stops_after(_last_top(reader),
                                       reader._page_indicator)
         assert stops == [reader._progress_track, reader._page_indicator], (
-            f"{state}: Tab-capable widgets after Zoom in: "
+            f"{state}: Tab-capable widgets after the top bar's last "
+            "control: "
             + ", ".join(_describe_widget(w) for w in stops)
             + " | raw chain: "
             + ", ".join(_describe_widget(w) for w in raw[:40]))
@@ -1124,8 +1125,9 @@ class TestBodyDisposal:
         assert _focused() is reader
         assert reader._body_disposer.bodies() == [body]
 
-        # Tab from Zoom in reaches chapter 2's controls only.
-        _focus(qtbot, reader._zoom_in_btn)
+        # Tab from the top bar's last control reaches chapter 2's
+        # controls only.
+        _focus(qtbot, _last_top(reader))
         seen = []
         for _ in range(10):
             _press(_focused(), "Key_Tab")

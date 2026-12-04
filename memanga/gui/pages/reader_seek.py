@@ -184,7 +184,7 @@ class ReaderSeekMixin:
             return
         try:
             window = self.window()
-            chain = [self._zoom_in_btn]
+            chain = [self._toolbar_controls[-1]]
             for index in sorted(self._page_slots):
                 page = self._page_slots[index]
                 if page.has_retry_button():
@@ -292,6 +292,12 @@ class ReaderSeekMixin:
             return
         self._entry_return_focus = QApplication.focusWidget()
         self._page_entry_open = True
+        if self._fullscreen:
+            # The field is in the bottom bar: shown before it takes focus
+            # and kept (the open field pins both bars, also over a page
+            # control that had focus) until the field closes.
+            self._fs_wanted_at = self._clock()
+            self._set_bars_shown(True)
         entry = self._page_entry
         entry.setText(str(self._current_page_number()))
         # Focus moves before the button is hidden: hiding a focused

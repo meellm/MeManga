@@ -43,6 +43,11 @@ class ReaderInputMixin:
     def keyPressEvent(self, event: QKeyEvent):
         key = event.key()
         if key == Qt.Key.Key_Escape:
+            # One level per press: the page field and the View options
+            # menu take Esc themselves, then fullscreen, then the reader.
+            if self._fullscreen:
+                self._leave_fullscreen()
+                return
             if self._manga:
                 self.app.show_page("detail", manga=self._manga)
             return
@@ -54,8 +59,16 @@ class ReaderInputMixin:
             self._zoom_in()
         elif key == Qt.Key.Key_Minus:
             self._zoom_out()
-        elif key == Qt.Key.Key_F:
-            self._toggle_fit_width()
+        elif key in (Qt.Key.Key_F, Qt.Key.Key_F11):
+            # Fullscreen, in every layout; a held key does nothing, and
+            # F with Ctrl, Alt or Meta is not this key.
+            held = event.isAutoRepeat()
+            chorded = event.modifiers() & (
+                Qt.KeyboardModifier.ControlModifier
+                | Qt.KeyboardModifier.AltModifier
+                | Qt.KeyboardModifier.MetaModifier)
+            if not held and (key == Qt.Key.Key_F11 or not chorded):
+                self._toggle_fullscreen()
         elif key in FIT_KEYS:
             # Fit applies to the paged layouts only; ignored elsewhere.
             if self._view_mode in self.PAGED_MODES:
@@ -418,7 +431,10 @@ class ReaderInputMixin:
     def _idle_cursor(self):
         """OpenHand when content overflows (panning available), else
         ArrowCursor (no point hinting at drag if there's nothing to pan).
+        Blank while fullscreen hides the cursor (reader_fullscreen).
         """
+        if getattr(self, "_fs_cursor_hidden", False):
+            return Qt.CursorShape.BlankCursor
         if self._scroll is None:
             return Qt.CursorShape.ArrowCursor
         h = self._scroll.horizontalScrollBar()
@@ -507,9 +523,3 @@ class ReaderInputMixin:
         while self._pinch_accum <= -step:
             self._zoom_out(cursor, gesture=True)
             self._pinch_accum += step
-
-    def _toggle_fit_width(self):
-        """F: in the paged layouts, fit page <-> fit width. Nothing in
-        continuous, whose column width is the strip width option."""
-        if self._view_mode in self.PAGED_MODES:
-            self._set_fit("page" if self._fit == "width" else "width")

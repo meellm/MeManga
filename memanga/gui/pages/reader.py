@@ -15,14 +15,15 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QLabel,
     QScrollArea, QSizePolicy, QSpacerItem, QWidget,
 )
-from PySide6.QtGui import QPixmap, QShortcut
-from PySide6.QtCore import (Qt, QByteArray, QBuffer, QObject, QRect,
+from PySide6.QtGui import QCursor, QPixmap, QShortcut
+from PySide6.QtCore import (Qt, QByteArray, QBuffer, QObject, QPoint, QRect,
                             QTimer)
 
 from ...image_limits import exceeds_pixel_limit
 from .base import BasePage
 from .reader_boundary import ReaderBoundaryMixin, _StripFocusReveal
 from .reader_chrome import DIRECTION_NAMES, ReaderChromeMixin
+from .reader_fullscreen import ReaderFullscreenMixin, _BarPlacer
 from .reader_input import ReaderInputMixin
 from .reader_navigation import ReaderNavigationMixin
 from .reader_seek import ReaderSeekMixin
@@ -164,14 +165,15 @@ class _BodyDisposer(QObject):
 
 class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                  ReaderViewModeMixin, ReaderBoundaryMixin, ReaderSeekMixin,
-                 ReaderChromeMixin, BasePage):
+                 ReaderChromeMixin, ReaderFullscreenMixin, BasePage):
     """Manga reader with continuous / single-page / two-up layouts,
     keyboard shortcuts and zoom. Input handling lives in reader_input,
     chapter Prev/Next and prefetch in reader_navigation, the layouts and
     reading options in reader_view_modes, page turning and the chapter
     panels in reader_boundary, the seek slider, go to page and autosave
     in reader_seek, the toolbar, View options menu and HUD in
-    reader_chrome, page indexing and decoding in reader_pages."""
+    reader_chrome, fullscreen in reader_fullscreen, page indexing and
+    decoding in reader_pages."""
 
     # Zoom moves along reader_layout.ZOOM_LADDER (50-400 %).
     ZOOM_MIN = rl.ZOOM_LADDER[0]
@@ -462,6 +464,24 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # The on-screen notice is the continuous "press again" arming's
         # own, so dropping the arming removes it (and no other notice).
         self._hud_arming = False
+        # Fullscreen (reader_fullscreen), memory only: the state, the
+        # floating bars, the pointer (read through _pointer_pos), the
+        # cursor and the poll, which runs only while it is on.
+        self._fullscreen = False
+        # The notice on screen is fullscreen's entry notice: leaving
+        # fullscreen removes it (and no other notice).
+        self._hud_fullscreen = False
+        self._fs_bars_shown = False
+        self._fs_wanted_at = 0.0
+        self._fs_pointer_at = 0.0
+        self._fs_last_pos = None
+        self._fs_cursor_hidden = False
+        self._fs_cursor_on = None
+        self._pointer_pos = QCursor.pos
+        self._fs_timer = QTimer(self)
+        self._fs_timer.setInterval(self.FS_POLL_MS)
+        self._fs_timer.timeout.connect(self._fs_tick)
+        self._fs_placer = _BarPlacer(self)
 
     def on_show(self, **kwargs):
         manga = kwargs.get("manga")
@@ -497,6 +517,8 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._finish_pending_removal()
         self._images.clear()
         self._page_labels.clear()
+        # Last: no chapter state is left when the window changes size.
+        self._leave_fullscreen()
 
     def _rebuild_images(self, to_page_start: bool = False):
         """Lay the open chapter out again for the current viewport, fit
@@ -1090,7 +1112,55 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             self._apply_pending_anchor()
             self._on_ratio_changed()
             return
+        # A page control with keyboard focus that is on screen now is
+        # shown again after the new layout (its held position applied
+        # first); any other reading position is held exactly as before.
+        seen = self._focused_control_on_screen()
         self._rebuild_images()
+        self._keep_on_screen(seen)
+
+    def _focused_control_on_screen(self) -> Optional[QWidget]:
+        """Before the pages are laid out for a new page-area size: the
+        page-area control with keyboard focus, when it is wholly on
+        screen top to bottom in the layout as it still is. The taller of
+        the laid-out viewport and the present one counts, so a page area
+        that grew is not held against it. None otherwise, while the
+        reader is hidden and after the app closed."""
+        scroll = self._scroll
+        if scroll is None or self._autosave_closed or not self.isVisible():
+            return None
+        try:
+            focus = self.window().focusWidget()
+            content = scroll.widget()
+            if (focus is None or content is None
+                    or not content.isAncestorOf(focus)
+                    or not focus.isVisible()):
+                return None
+            viewport = scroll.viewport()
+            top = focus.mapTo(viewport, QPoint(0, 0)).y()
+            height = max(self._layout_viewport[1], viewport.height())
+            bottom = top + focus.height()
+        except RuntimeError:
+            return None
+        if top >= 0 and bottom <= height:
+            return focus
+        return None
+
+    def _keep_on_screen(self, widget):
+        """After that layout, its held position applied: show *widget*
+        again if it still has keyboard focus. Qt's own reveal, as for Tab
+        (_reveal_focused): our movement, never reading; it does nothing
+        when the control is in view. A resume position still waiting
+        wins."""
+        if widget is None or self._pending_anchor is not None:
+            return
+        try:
+            if (self.window().focusWidget() is not widget
+                    or not widget.isVisible()):
+                return
+        except RuntimeError:
+            return
+        self._reveal_focused(widget)
 
     def _rebuild_page_widgets(self, measure: bool = True):
         # Page widgets are hidden or deleted and panels hidden below.

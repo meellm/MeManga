@@ -22,7 +22,7 @@ from .test_reader_lazy_loading import (_request_spy, _same_place, _settle,
                                        _top_anchor)
 from .test_reader_open import _file, _go, _record, _untouched
 from .test_reader_view_options import (PORTRAIT, _activate, _key, _laid_out,
-                                       _stage)
+                                       _last_top, _stage)
 
 PAGES = 40
 
@@ -827,7 +827,7 @@ class TestStripSwitch:
         _drain_fill(reader, qtbot)
         retry2 = reader._page_slots[2].retry_button()
         retry31 = reader._page_slots[31].retry_button()
-        walk = _tab_walk(qtbot, reader._zoom_in_btn, reader._page_indicator)
+        walk = _tab_walk(qtbot, _last_top(reader), reader._page_indicator)
         assert walk.index(retry2) < walk.index(retry31)
         assert walk[:2] == [retry2, retry31]
         assert _tab_warnings(qtlog) == []

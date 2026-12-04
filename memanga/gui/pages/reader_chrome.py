@@ -5,8 +5,10 @@ chapter, plus the View options menu and the short on-screen notice (HUD).
 """
 
 import html
+from typing import Optional
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer
+from PySide6.QtCore import (QEvent, QObject, QPoint, QRect, QSize, Qt,
+                            QTimer)
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
@@ -35,6 +37,7 @@ GAP_BEFORE_LAYOUTS = 8
 GAP_BETWEEN_LAYOUTS = 4
 GAP_BEFORE_VIEW = 8
 GAP_BEFORE_ZOOM = 8
+GAP_BEFORE_FULLSCREEN = 8
 
 # Keys a focused toolbar control passes on to the reader: the reading
 # keys. Tab, Shift+Tab and Space stay the control's own; Return and
@@ -76,6 +79,23 @@ class _ToolbarKeys(QObject):
             return True
         return False
 
+
+class _HudPlacer(QObject):
+    """Resize filter on the body slot, the notice's parent: a notice on
+    screen keeps its place at the bottom centre when the body changes
+    size (fullscreen entered or left, which the window manager may apply
+    after the notice was shown; the window resized). Moves the notice
+    only; its text and duration stay. Never consumes the event."""
+
+    def __init__(self, reader):
+        super().__init__(reader)
+        self._reader = reader
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Resize:
+            self._reader._follow_hud()
+        return False
+
 # View options menu: (option, section title, [(value, item text)]).
 # The Fit items carry their reader key as hint text after a tab; they
 # are not menu shortcuts, so the reader's key handling stays the only
@@ -93,7 +113,7 @@ DIRECTION_NAMES = dict(DIRECTION_ITEMS)
 class ReaderChromeMixin:
     """Persistent reader chrome, View options menu and HUD.
 
-    Keyboard on the toolbar: Tab and Shift+Tab move between the nine
+    Keyboard on the toolbar: Tab and Shift+Tab move between the ten
     controls, Space, Return and Enter activate the focused one (View
     options opens its menu), and every other key, the arrows included,
     is a reader key. Focus is never moved when the menu closes: it is
@@ -108,6 +128,8 @@ class ReaderChromeMixin:
     ``_go_next_chapter``, ``_navigation_neighbor``)."""
 
     HUD_MS = 2000
+    # How often a notice that is on is placed again (focus, scroll).
+    HUD_FOLLOW_MS = 100
     ICON_BUTTON_SIZE = (32, 28)
     ICON_SIZE = 16
 
@@ -266,6 +288,18 @@ class ReaderChromeMixin:
         self._zoom_in_btn.clicked.connect(
             lambda checked=False: self._zoom_in())
         top_layout.addWidget(self._zoom_in_btn)
+
+        # ── Fullscreen (reader_fullscreen) ──
+        # Checked by the state, never by the click alone; enabled
+        # whenever the chrome exists, also for a chapter that cannot be
+        # opened.
+        top_layout.addSpacing(GAP_BEFORE_FULLSCREEN)
+        self._fullscreen_btn = self._icon_button("Fullscreen",
+                                                 "Fullscreen (F)")
+        self._fullscreen_btn.setCheckable(True)
+        self._fullscreen_btn.clicked.connect(
+            lambda checked=False: self._toggle_fullscreen())
+        top_layout.addWidget(self._fullscreen_btn)
         # The page count ('{cur} / {total}') is the page field in the
         # bottom bar (reader_seek).
         self._page_slot_digits = 0
@@ -308,13 +342,22 @@ class ReaderChromeMixin:
         self._hud_timer.setSingleShot(True)
         self._hud_timer.setInterval(self.HUD_MS)
         self._hud_timer.timeout.connect(self._hide_hud)
+        # Runs only while a notice is on (_show_hud to _hide_hud).
+        self._hud_follow_timer = QTimer(self)
+        self._hud_follow_timer.setInterval(self.HUD_FOLLOW_MS)
+        self._hud_follow_timer.timeout.connect(self._follow_hud)
+        self._hud_placer = _HudPlacer(self)
+        slot.installEventFilter(self._hud_placer)
 
         # Tab order: Back, Prev, Next, the layouts, View options, zoom,
-        # then the page area (built later, so it follows).
+        # Fullscreen, then the page area (built later, so it follows).
         chain = [back_btn, self._prev_btn, self._next_btn,
                  *(btn for btn, _icon in self._mode_btns.values()),
-                 view_btn, self._zoom_out_btn, self._zoom_in_btn]
+                 view_btn, self._zoom_out_btn, self._zoom_in_btn,
+                 self._fullscreen_btn]
         self.layout().addWidget(chrome)
+        # In fullscreen the floating bars follow the chrome's size.
+        chrome.installEventFilter(self._fs_placer)
         for first, second in zip(chain, chain[1:]):
             QWidget.setTabOrder(first, second)
         # Arrows read and Return/Enter activate, whichever control has
@@ -471,6 +514,7 @@ class ReaderChromeMixin:
         except RuntimeError:
             return  # the reader is being torn down
         self._refresh_mode_btns()
+        self._refresh_fullscreen_button()
 
     def _render_title(self):
         title, chapter = self._title_parts
@@ -610,31 +654,97 @@ class ReaderChromeMixin:
         """Show *text* over the bottom centre of the body for a moment
         (HUD_MS, or *ms*), above the end panel's visible part and never
         above the top margin. It never takes focus and lets the mouse
-        through. A new notice is not the arming's (the arming marks its
-        own after this)."""
+        through. A new notice is neither the arming's nor fullscreen's
+        entry notice (each marks its own after this)."""
         self._hud_arming = False
+        self._hud_fullscreen = False
         if self._chrome is None:
             return
         hud = self._hud
         try:
             hud.setText(text)
             hud.adjustSize()
-            slot = self._body_slot
-            hud.move(max(0, (slot.width() - hud.width()) // 2),
-                     max(12, slot.height() - hud.height()
-                         - self._hud_inset()))
             hud.raise_()
-            hud.show()
         except RuntimeError:
             return
         self._hud_timer.setInterval(ms or self.HUD_MS)
         self._hud_timer.start()
+        # While the notice is on, it keeps clear of the focused page
+        # control as that control or the page moves (_follow_hud).
+        self._hud_follow_timer.start()
+        self._place_hud()
+
+    def _place_hud(self):
+        """The notice's place for the body as it is now. Usually centred,
+        its bottom _hud_inset() above the body's bottom, never above 12 px.
+        If that would lie over the page control with keyboard focus (its
+        ring included), directly above that control; if there is no room
+        above it, the notice is not shown for now and comes back at the
+        next placement with room. Its text, time and flags stay."""
+        if self._chrome is None:
+            return
+        try:
+            hud, slot = self._hud, self._body_slot
+            x = max(0, (slot.width() - hud.width()) // 2)
+            y = max(12, slot.height() - hud.height() - self._hud_inset())
+            cover = self._page_focus_rect(slot)
+            room = True
+            if cover is not None and cover.intersects(
+                    QRect(x, y, hud.width(), hud.height())):
+                y = cover.top() - hud.height()
+                room = y >= 12
+            if room:
+                hud.move(x, y)
+            if hud.isHidden() == room:
+                hud.setVisible(room)
+        except RuntimeError:
+            pass
+
+    def _follow_hud(self):
+        """While a notice is on: move it to its place for the body, the
+        bars and the focused page control as they are now (the follow
+        timer, a Tab, _HudPlacer, a bar change). A reader no longer on
+        screen stops the following; the notice's own timer ends it."""
+        if self._chrome is None:
+            return
+        try:
+            if not self._hud_follow_timer.isActive():
+                return
+            if not self.isVisible():
+                self._hud_follow_timer.stop()
+                return
+        except RuntimeError:
+            return
+        self._place_hud()
+
+    def _page_focus_rect(self, within) -> Optional[QRect]:
+        """Rectangle of the page-area control with keyboard focus, in
+        *within*'s coordinates, grown by the room kept for its focus
+        ring. None when focus is not on such a control."""
+        scroll = self._scroll
+        if scroll is None or self._chrome is None:
+            return None
+        try:
+            focus = self.window().focusWidget()
+            content = scroll.widget()
+            if (focus is None or content is None
+                    or not content.isAncestorOf(focus)
+                    or not within.isAncestorOf(focus)
+                    or not focus.isVisible()):
+                return None
+            clear = self.FS_FOCUS_CLEAR_PX
+            return QRect(focus.mapTo(within, QPoint(0, 0)),
+                         focus.size()).adjusted(-clear, -clear, clear,
+                                                clear)
+        except RuntimeError:
+            return None
 
     def _hud_inset(self) -> int:
         """Room below the notice: 24 px from the body's bottom, plus the
-        part of the end panel on screen (continuous), measured when the
-        notice is shown."""
-        inset = 24
+        higher of the part of the end panel on screen (continuous) and
+        the floating bottom bar while it is shown (fullscreen), measured
+        whenever the notice is placed."""
+        panel_term = bar_term = 0
         try:
             panel = self._end_panel
             slot = self._body_slot
@@ -642,16 +752,23 @@ class ReaderChromeMixin:
                     and self._scroll is not None and panel.isVisible()):
                 top = panel.mapTo(slot, QPoint(0, 0)).y()
                 if top < slot.height():
-                    inset += slot.height() - max(0, top)
+                    panel_term = slot.height() - max(0, top)
+            if (self._fullscreen and self._fs_bars_shown
+                    and not self._bottom_bar.isHidden()):
+                # A bottom bar withheld over a focused page control is
+                # not on screen: nothing to clear.
+                bar_term = self._bottom_bar.height()
         except RuntimeError:
             return 24
-        return inset
+        return 24 + max(panel_term, bar_term)
 
     def _hide_hud(self):
         self._hud_arming = False
+        self._hud_fullscreen = False
         if self._chrome is None:
             return
         self._hud_timer.stop()
+        self._hud_follow_timer.stop()
         try:
             self._hud.hide()
         except RuntimeError:

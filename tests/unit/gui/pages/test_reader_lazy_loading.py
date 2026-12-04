@@ -2924,9 +2924,10 @@ class TestPagedFit:
         reader._reset_zoom()
         press(Qt.Key.Key_O)
         assert reader._page_labels[0].size().toTuple() == (1000, 1500)
-        press(Qt.Key.Key_F)  # paged: page <-> width
+        # W and B give width and page (F is fullscreen now).
+        press(Qt.Key.Key_W)
         assert reader._fit == "width"
-        press(Qt.Key.Key_F)
+        press(Qt.Key.Key_B)
         assert reader._fit == "page"
         press(Qt.Key.Key_H)
         entry = next(m for m in app_window.config.get("manga")

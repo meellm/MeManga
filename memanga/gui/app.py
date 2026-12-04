@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (
     QApplication, QMainWindow, QMessageBox, QWidget, QHBoxLayout,
     QStackedWidget,
 )
-from PySide6.QtCore import QTimer, Qt, Signal, Slot
+from PySide6.QtCore import QEvent, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QShortcut, QKeySequence
 
 from .. import __version__
@@ -126,6 +126,12 @@ class MeMangaApp(QMainWindow):
                               self._on_tracker_sync_finished)
         self.events.subscribe(tracker_service.EVENT_ACCOUNTS_CHANGED,
                               self._on_tracker_accounts_changed)
+
+        # The reader's fullscreen (set_reader_fullscreen): on or off, and
+        # what to give back when it ends. Memory only.
+        self._reader_fullscreen = False
+        self._fs_was_maximized = False
+        self._fs_sidebar_was_hidden = False
 
         # Window setup
         self.setWindowTitle(f"MeManga v{__version__}")
@@ -282,6 +288,55 @@ class MeMangaApp(QMainWindow):
 
     def unregister_tracker_request(self, rid):
         self._pages["settings"].unregister_tracker_request(rid)
+
+    # ── Reader fullscreen ─────────────────────────────────────────────
+
+    def set_reader_fullscreen(self, on: bool):
+        """The window part of the reader's fullscreen: the fullscreen
+        bit, the sidebar and the offline banner. Leaving gives back the
+        maximized state and the sidebar as they were. The flag is set
+        after the state change on entering and cleared before it on
+        leaving, so the window's own change never reaches changeEvent's
+        leave path. The same value twice does nothing."""
+        on = bool(on)
+        if on == self._reader_fullscreen:
+            return
+        full = Qt.WindowState.WindowFullScreen
+        if on:
+            self._fs_was_maximized = bool(
+                self.windowState() & Qt.WindowState.WindowMaximized)
+            self._fs_sidebar_was_hidden = self._sidebar.isHidden()
+            self._sidebar.hide()
+            self._offline_banner.set_suppressed(True)
+            self.setWindowState(self.windowState() | full)
+            self._reader_fullscreen = True
+            return
+        self._reader_fullscreen = False
+        state = self.windowState()
+        if state & full:
+            # Only this call clears the bit; then maximized comes back.
+            # Left from outside, the window manager's state stands.
+            state &= ~full
+            if self._fs_was_maximized:
+                state |= Qt.WindowState.WindowMaximized
+            self.setWindowState(state)
+        if not self._fs_sidebar_was_hidden:
+            self._sidebar.show()
+        self._offline_banner.set_suppressed(False)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        # Fullscreen ended from outside (the window manager or its key)
+        # while the reader had it: the reader leaves through its own one
+        # path. Minimizing keeps the bit and changes nothing.
+        if (event.type() == QEvent.Type.WindowStateChange
+                and getattr(self, "_reader_fullscreen", False)):
+            state = self.windowState()
+            if not (state & Qt.WindowState.WindowFullScreen
+                    or state & Qt.WindowState.WindowMinimized):
+                reader = self._pages.get("reader")
+                if reader is not None:
+                    reader._leave_fullscreen()
 
     def show_page(self, name: str, **kwargs):
         if name == self._current_page and not kwargs:
@@ -983,6 +1038,10 @@ class MeMangaApp(QMainWindow):
         reader = self._pages.get("reader")
         if reader is not None:
             reader.shutdown_page_loader()
+            # Fullscreen ends after the saves and the shutdown (a refused
+            # close above leaves it on and working). The relayout this
+            # resize may start finds the loader closed: harmless.
+            reader._leave_fullscreen()
         # Tracker work stops between series; a request still running after
         # the grace is abandoned with its daemon thread (its mark stays,
         # so the next start sends at most once). Completions marked from

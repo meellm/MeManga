@@ -718,8 +718,12 @@ class TestStripOptions:
             _same_place(reader, before, _top_anchor(reader))
         assert not app_window.app_state.is_chapter_read(title, "1")
 
-    def test_f_does_nothing_in_continuous(
+    def test_f_does_not_change_the_strip(
             self, app_window, qapp, qtbot, tmp_path, sample_manga):
+        # F is fullscreen in every layout: the key itself changes no
+        # column or page target (the window's resize is laid out later,
+        # through the usual relayout). F again leaves.
+        from PySide6.QtCore import Qt
         reader, _title = self._wide_strip(app_window, qapp, qtbot, tmp_path,
                                           sample_manga)
         column = reader._strip_column()
@@ -727,6 +731,12 @@ class TestStripOptions:
         _key(reader, "Key_F")
         assert reader._strip_column() == column
         assert reader._page_targets == targets
+        assert reader._fullscreen
+        assert app_window.windowState() & Qt.WindowState.WindowFullScreen
+        _key(reader, "Key_F")
+        assert not reader._fullscreen
+        assert not (app_window.windowState()
+                    & Qt.WindowState.WindowFullScreen)
 
     def test_first_page_alone_keeps_the_view_start(
             self, app_window, qapp, qtbot, tmp_path, sample_manga):
@@ -752,7 +762,8 @@ def _chrome_parts(reader):
     return [reader._chrome, reader._top_bar, reader._bottom_bar,
             reader._body_slot, reader._back_btn, reader._prev_btn,
             reader._next_btn, reader._view_btn, reader._zoom_out_btn,
-            reader._zoom_in_btn, reader._zoom_label, reader._page_indicator,
+            reader._zoom_in_btn, reader._fullscreen_btn,
+            reader._zoom_label, reader._page_indicator,
             reader._progress_track, reader._credit_label,
             *(btn for btn, _icon in reader._mode_btns.values())]
 
@@ -898,7 +909,8 @@ class TestToolbarControls:
         reader = _open(app_window, qapp, qtbot, sample_manga)
         order = [reader._back_btn, reader._prev_btn, reader._next_btn,
                  *(btn for btn, _icon in reader._mode_btns.values()),
-                 reader._view_btn, reader._zoom_out_btn, reader._zoom_in_btn]
+                 reader._view_btn, reader._zoom_out_btn, reader._zoom_in_btn,
+                 reader._fullscreen_btn]
         for control in order:
             assert control.focusPolicy() == Qt.FocusPolicy.TabFocus
             assert control.accessibleName() or control.text()
@@ -1083,10 +1095,17 @@ class TestChromeTheme:
 
 
 def _toolbar(reader):
-    """The nine controls in their Tab order."""
+    """The ten controls in their Tab order."""
     return [reader._back_btn, reader._prev_btn, reader._next_btn,
             *(btn for btn, _icon in reader._mode_btns.values()),
-            reader._view_btn, reader._zoom_out_btn, reader._zoom_in_btn]
+            reader._view_btn, reader._zoom_out_btn, reader._zoom_in_btn,
+            reader._fullscreen_btn]
+
+
+def _last_top(reader):
+    """The top bar's last control: the page area follows it in the Tab
+    order."""
+    return reader._toolbar_controls[-1]
 
 
 def _checked_modes(reader):
@@ -1425,7 +1444,8 @@ def _xs(reader):
     controls = [reader._prev_btn, reader._next_btn,
                 *(btn for btn, _icon in reader._mode_btns.values()),
                 reader._view_btn, reader._zoom_out_btn, reader._zoom_in_btn,
-                reader._zoom_label, reader._page_indicator,
+                reader._fullscreen_btn, reader._zoom_label,
+                reader._page_indicator,
                 reader._progress_track, reader._progress_pct]
     return [_x(reader, w) for w in controls]
 
@@ -1517,7 +1537,8 @@ class TestCompactToolbar:
             assert geometry.right() <= inner.right()
         ordered = [reader._back_btn, reader._title_label, *controls[1:3],
                    *controls[3:6], reader._view_btn, reader._zoom_out_btn,
-                   reader._zoom_label, reader._zoom_in_btn]
+                   reader._zoom_label, reader._zoom_in_btn,
+                   reader._fullscreen_btn]
         for left, right in zip(ordered, ordered[1:]):
             assert left.geometry().right() < right.geometry().left()
         assert reader._zoom_label.text() == "100%"
