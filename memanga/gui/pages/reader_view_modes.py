@@ -78,7 +78,13 @@ class ReaderViewModeMixin:
                 # when a layout switch brought it here.
                 self._update_progress_display()
             return
+        moved = first != self._current_page
+        # The prefetch follows the direction of the turn.
+        self._note_travel(view_at - rl.view_index(self._views,
+                                                  self._current_page))
         self._current_page = first
+        if moved:
+            self._note_position_change()
         self._clear_pending_anchor()
         if not self._scroll or not self._images:
             return
@@ -256,6 +262,8 @@ class ReaderViewModeMixin:
             if self._view_mode == "double":
                 self._rebuild_images()  # the pair changes sides
             if self._view_mode in self.PAGED_MODES:
+                # The seek slider mirrors with the reading direction.
+                self._update_progress_display(mark=False)
                 self._show_hud(DIRECTION_NAMES[value])
         elif option == "cover_alone":
             if self._view_mode == "double":

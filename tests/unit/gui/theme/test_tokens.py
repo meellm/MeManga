@@ -144,6 +144,20 @@ class TestContrast:
             assert ratio >= AA, (
                 f"{name}: {colour} on {tint} over {surface} is {ratio:.2f}:1")
 
+    @pytest.mark.parametrize("part", [
+        "text.t_3",        # slider groove, unread side
+        "text.t_1",        # slider handle
+        "accent.primary",  # slider groove, read side, and the focus rim
+    ])
+    @pytest.mark.parametrize("surface", ["surfaces.bg_1", "surfaces.bg_0"])
+    def test_slider_parts_stand_out_from_their_bar(self, flat_theme, part,
+                                                   surface):
+        # Non-text contrast: the parts that show a slider and its state
+        # reach 3:1 against the bar they sit on.
+        name, t = flat_theme
+        ratio = _contrast(_rgb(t[part]), _rgb(t[surface]))
+        assert ratio >= 3.0, f"{name}: {part} on {surface} is {ratio:.2f}:1"
+
 
 class TestMinimumTextSize:
     def test_no_typography_size_below_the_minimum(self):

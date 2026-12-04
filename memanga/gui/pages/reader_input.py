@@ -67,6 +67,9 @@ class ReaderInputMixin:
             self._go_next_chapter()
         elif key == Qt.Key.Key_P:
             self._go_prev_chapter()
+        elif key == Qt.Key.Key_G:
+            # Go to page: the page field becomes a number entry.
+            self._open_page_entry()
         elif not self._reading_key(event):
             super().keyPressEvent(event)
 

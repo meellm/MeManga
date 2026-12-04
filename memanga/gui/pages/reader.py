@@ -4,6 +4,7 @@ Three layouts: continuous vertical scroll, single page, two-up spreads.
 """
 
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
@@ -17,10 +18,11 @@ from PySide6.QtCore import (Qt, QByteArray, QBuffer, QObject, QRect,
 
 from ...image_limits import exceeds_pixel_limit
 from .base import BasePage
-from .reader_boundary import ReaderBoundaryMixin
+from .reader_boundary import ReaderBoundaryMixin, _StripFocusReveal
 from .reader_chrome import DIRECTION_NAMES, ReaderChromeMixin
 from .reader_input import ReaderInputMixin
 from .reader_navigation import ReaderNavigationMixin
+from .reader_seek import ReaderSeekMixin
 from .reader_view_modes import ReaderViewModeMixin
 from .reader_pages import (DECODE_TOO_LARGE, PageLoader, PageRef,
                            PixmapCache, index_chapter_file,
@@ -47,14 +49,31 @@ def _is_inside_download_dir(candidate: Path, download_dir: Path) -> bool:
     return resolved != root and resolved.is_relative_to(root)
 
 
+class _PageArea(QScrollArea):
+    """The reader's page area. Moving keyboard focus to a control inside
+    it (Tab, Shift+Tab, or an arrow key a button turns into a focus move)
+    makes Qt scroll the area to show that control. That scroll is the
+    reader's own movement, like a relayout: it runs inside the reader's
+    "ours" guard, so it never marks the chapter read."""
+
+    def __init__(self, reader):
+        super().__init__()
+        self._reader = reader
+
+    def focusNextPrevChild(self, next):
+        with self._reader._own_scroll():
+            return super().focusNextPrevChild(next)
+
+
 class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
-                 ReaderViewModeMixin, ReaderBoundaryMixin, ReaderChromeMixin,
-                 BasePage):
+                 ReaderViewModeMixin, ReaderBoundaryMixin, ReaderSeekMixin,
+                 ReaderChromeMixin, BasePage):
     """Manga reader with continuous / single-page / two-up layouts,
     keyboard shortcuts and zoom. Input handling lives in reader_input,
     chapter Prev/Next and prefetch in reader_navigation, the layouts and
     reading options in reader_view_modes, page turning and the chapter
-    panels in reader_boundary, the toolbar, View options menu and HUD in
+    panels in reader_boundary, the seek slider, go to page and autosave
+    in reader_seek, the toolbar, View options menu and HUD in
     reader_chrome, page indexing and decoding in reader_pages."""
 
     # Zoom moves along reader_layout.ZOOM_LADDER (50-400 %).
@@ -182,6 +201,20 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._removal_timer = QTimer(self)
         self._removal_timer.setInterval(self.REMOVAL_RETRY_MS)
         self._removal_timer.timeout.connect(self._retry_pending_removals)
+        # Seeking (reader_seek): the loader token at a slider press, the
+        # go-to-page field, the 2 s position autosave (a throttle) and
+        # the direction of travel the page prefetch follows.
+        self._seek_token = None
+        self._page_entry_open = False
+        self._entry_return_focus = None
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setSingleShot(True)
+        self._autosave_timer.setInterval(self.AUTOSAVE_MS)
+        self._autosave_timer.timeout.connect(self._autosave)
+        self._autosave_closed = False
+        self._autosave_base = None
+        self._travel = 1
+        self._travel_page = 0
         self._zoom_level = 1.0
         # Reading options, resolved per chapter in _load_chapter (series
         # value, else global key, else built-in): paged direction, fit,
@@ -260,6 +293,9 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # Chapter boundary, arming, wheel gesture and press state
         # (reader_boundary); memory only, reset per chapter.
         self._reset_turn_state()
+        # Brings a page-area control (panel or Retry button) into view
+        # when Tab or Shift+Tab gives it focus, as our own movement.
+        self._focus_reveal = _StripFocusReveal(self)
 
     def on_show(self, **kwargs):
         manga = kwargs.get("manga")
@@ -284,6 +320,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # Issue #106: any navigation away from the reader (Back button,
         # Escape, sidebar — everything routed through show_page) is a
         # save point for the in-chapter resume position.
+        self._close_page_entry(commit=False, restore_focus=False)
         self.save_reading_position()
         self._reset_page_loading()
         self._finish_pending_removal()
@@ -758,15 +795,26 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # The range is real: the anchor, or the closest bound when the
         # range cannot hold it (zoomed out near the end, a taller window),
         # becomes the position, and nothing stays held.
-        self._applying_anchor = True
-        try:
-            bar.setValue(min(y, maximum))
-        except RuntimeError:
-            pass
-        finally:
-            self._applying_anchor = False
+        with self._own_scroll():
+            try:
+                bar.setValue(min(y, maximum))
+            except RuntimeError:
+                pass
         self._clear_pending_anchor()
         self._reset_furthest()
+
+    @contextmanager
+    def _own_scroll(self):
+        """The reader's "ours" guard (_applying_anchor) around a scroll
+        the reader or its page area makes itself: _on_scroll then treats
+        it as our movement (never reading). The guard is restored to its
+        previous value, so nested uses keep it set."""
+        previous = self._applying_anchor
+        self._applying_anchor = True
+        try:
+            yield
+        finally:
+            self._applying_anchor = previous
 
     def _range_is_real(self, maximum: int, viewport_h: int) -> bool:
         """Whether the scroll range describes the laid-out strip: the
@@ -905,6 +953,9 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             self._render_images(measure)
         finally:
             self._carry = {}
+        # New page widgets (Retry buttons) and panel buttons come before
+        # the seek slider in the Tab order.
+        self._order_bottom_tab()
 
     def _clear_sub_layout(self, layout):
         """Recursively drain a layout's children + delete widgets."""
@@ -955,6 +1006,10 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             self._view_moves += 1
         if not by_user or advanced:
             self._furthest = _value
+        # The prefetch follows the direction the view moves, and a move
+        # of the user's starts the position autosave.
+        self._note_strip_travel()
+        self._note_strip_move(_value, by_user)
         self._update_progress_display(
             mark=advanced and self._pending_anchor is None)
 
@@ -979,8 +1034,10 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                      else f"{first + 1}–{last + 1}")
             label = (f"Page {pages} of {total}" if first == last
                      else f"Pages {pages} of {total}")
+            # A chapter panel shows the adjacent view's values.
             self._show_progress(f"{pages} / {total}", label,
-                                (last + 1) / total)
+                                (last + 1) * 100 // total, len(self._views),
+                                rl.view_index(self._views, first))
             if mark and last >= total - 1:
                 self._mark_current_read()
             return
@@ -995,21 +1052,39 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                                     top, viewport_h)
         read = rl.strip_read(self._page_offsets, self._page_heights, top,
                              viewport_h)
-        ratio = 1.0 if read else (dominant + 1) / total
+        # The read rule holding puts the slider at its end and 100 %; the
+        # page field keeps the dominant page.
+        percent = 100 if read else (dominant + 1) * 100 // total
         self._show_progress(f"{dominant + 1} / {total}",
-                            f"Page {dominant + 1} of {total}", ratio)
+                            f"Page {dominant + 1} of {total}", percent,
+                            total, total - 1 if read else dominant)
         if mark and read:
             self._mark_current_read()
 
-    def _show_progress(self, indicator: str, label: str, ratio: float):
+    def _show_progress(self, indicator: str, description: str,
+                       percent: int, units: int = 0, unit: int = 0,
+                       enabled: bool = True):
+        """The bottom bar for the reading position: the page field's text
+        (with the long form as its description), the slider (range and
+        value per unit: view or page) and the percentage. While the user
+        holds the slider, its value and the page field's text are left
+        alone (the field shows the target)."""
         try:
-            if self._page_indicator:
+            held = self._progress_track.isSliderDown()
+        except (AttributeError, RuntimeError):
+            return
+        try:
+            if not held:
                 self._page_indicator.setText(indicator)
-            self._progress_left.setText(label)
-            self._progress_track.setValue(int(ratio * 1000))
-            self._progress_pct.setText(f"{int(ratio * 100)}%")
+            self._page_indicator.setAccessibleDescription(description)
+            self._progress_pct.setText(f"{max(0, min(100, percent))}%")
         except (AttributeError, RuntimeError):
             pass
+        self._sync_seek(units, unit, enabled)
+
+    def _show_progress_empty(self):
+        """No pages (a chapter opening, or one that cannot be opened)."""
+        self._show_progress("— / —", "", 0, 0, 0, enabled=False)
 
     def _mark_current_read(self):
         """Mark the current chapter read (issue #45: only called when the
@@ -1022,6 +1097,9 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         if not title:
             return
         self._read_marked = True
+        # A pending position autosave must not bring back the record
+        # cleared below.
+        self._stop_autosave()
         newly_read = self.app.app_state.mark_chapter_read(title, str(self._chapter))
         # Tracker updates: only a chapter read for the first time counts;
         # reopening a finished chapter sends nothing. The service marks
@@ -1283,6 +1361,9 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         replaces, or another raster in the cache) as a preview."""
         widget = PageWidget(index)
         widget.retry_requested.connect(self._retry_page)
+        # Its Retry button is a Tab stop in the page area: shown when it
+        # gets focus from Tab (key handling unchanged).
+        widget.retry_button().installEventFilter(self._focus_reveal)
         widget.setFixedSize(size[0], size[1])
         raster = self._raster_for(index, size)
         widget.set_raster(raster)
@@ -1371,35 +1452,30 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         PAGE_PREFETCH_BEHIND behind, plus one view of slack each side
         so a page on the window edge doesn't flip in and out."""
         total = len(self._images)
+        # The window leans the way the reader last moved (_travel):
+        # PAGE_PREFETCH_AHEAD units that way, PAGE_PREFETCH_BEHIND the
+        # other.
         if self._view_mode in self.PAGED_MODES:
             if not self._views:
                 return [], (0, -1)
             current = rl.view_index(self._views, self._current_page)
-            order = ([current]
-                     + list(range(current + 1, min(
-                         len(self._views),
-                         current + 1 + self.PAGE_PREFETCH_AHEAD)))
-                     + list(range(current - 1, max(
-                         -1, current - 1 - self.PAGE_PREFETCH_BEHIND), -1)))
+            order, (lo_view, hi_view) = rl.prefetch_window(
+                current, current, len(self._views), self.PAGE_PREFETCH_AHEAD,
+                self.PAGE_PREFETCH_BEHIND, self._travel)
             plan = []
             for view_at in order:
                 plan.extend(self._view_sizes(self._views[view_at]).items())
-            lo_view = max(0, current - self.PAGE_PREFETCH_BEHIND - 1)
-            hi_view = min(len(self._views) - 1,
-                          current + self.PAGE_PREFETCH_AHEAD + 1)
             return plan, (self._views[lo_view][0], self._views[hi_view][1])
         visible = self._visible_page_range()
         if visible is None:
             return [], (0, -1)
         first, last, _step = visible
-        ahead_end = min(total, last + 1 + self.PAGE_PREFETCH_AHEAD)
-        behind_start = max(0, first - self.PAGE_PREFETCH_BEHIND)
-        order = (list(range(first, last + 1))
-                 + list(range(last + 1, ahead_end))
-                 + list(range(first - 1, behind_start - 1, -1)))
+        order, keep = rl.prefetch_window(
+            first, last, total, self.PAGE_PREFETCH_AHEAD,
+            self.PAGE_PREFETCH_BEHIND, self._travel)
         plan = [(i, self._page_targets[i]) for i in order
                 if i in self._page_targets]
-        return plan, (max(0, behind_start - 1), ahead_end)
+        return plan, keep
 
     def _update_page_window(self):
         """Request the pages around the reading position (visible ones
@@ -1611,7 +1687,9 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         return False
 
     def _reset_page_loading(self):
-        """Drop the open chapter's decode jobs, cache and pixmaps."""
+        """Drop the open chapter's decode jobs, cache and pixmaps (and a
+        pending position autosave: the reader is leaving the chapter)."""
+        self._stop_autosave()
         self._page_loader.reset()
         self._page_cache.clear()
         for widget in self._page_slots.values():
@@ -1685,6 +1763,9 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
     def shutdown_page_loader(self):
         """Stop the page decode workers and finish a deferred
         remove-after-read (app close)."""
+        # The exit saves have run; no autosave may write after them.
+        self._stop_autosave()
+        self._autosave_closed = True
         self._page_loader.shutdown()
         self._finish_pending_removal()
         self._removal_timer.stop()
@@ -1737,8 +1818,10 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._start_panel = None
         self._no_next_label = None
         self._prev_panel_btn = None
-        # No panel, arming, wheel gesture or press carries over.
+        # No panel, arming, wheel gesture or press carries over; nor a
+        # seek in progress, an open page field or a pending autosave.
         self._reset_turn_state()
+        self._reset_seek_state()
         self._prefetch_fallback_key = None
         self._prefetch_fallback_attempted_key = None
         # Issue #32: every chapter opens on its first page, in whatever
@@ -1818,6 +1901,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
             # zoom have nothing to act on.
             self._set_view_controls_enabled(False)
             self._activate_layouts()
+            self._order_bottom_tab()
             return
 
         # The layout model's view of the chapter: each page's usable
@@ -1837,7 +1921,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._restore_reader_position()
 
         # ── Scrollable image area (reader_body) ──
-        scroll = QScrollArea()
+        scroll = _PageArea(self)
         self._scroll = scroll
         scroll.setWidgetResizable(True)
         # Issue #396: the page keeps keyboard focus and does all the
@@ -1909,6 +1993,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._activate_layouts()
         self._render_images()
         self._set_view_controls_enabled(True)
+        self._order_bottom_tab()
 
         # Wire scroll to the progress bar so it updates as the user scrolls.
         sb = scroll.verticalScrollBar()
@@ -1918,6 +2003,9 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         if self._view_mode in self.PAGED_MODES:
             # A chapter opens at its reading corner like any new page.
             self._place_reading_corner()
+        # Where the autosave distance is measured from (continuous); a
+        # restore applied later moves it there.
+        self._autosave_base = self._strip_place()
         # Initial paint. Opening marks a paged chapter read only when it
         # has a single view (it is all on screen); a restored last view of
         # a longer chapter is not read by being opened. Continuous marks

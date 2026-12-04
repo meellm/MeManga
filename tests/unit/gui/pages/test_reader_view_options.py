@@ -1116,10 +1116,13 @@ class TestMenuHeadings:
 
 
 def _xs(reader):
+    # The top bar's controls, then the bottom bar's page field, slider
+    # and percentage (the page count lives in the bottom bar).
     controls = [reader._prev_btn, reader._next_btn,
                 *(btn for btn, _icon in reader._mode_btns.values()),
                 reader._view_btn, reader._zoom_out_btn, reader._zoom_in_btn,
-                reader._zoom_label, reader._page_indicator]
+                reader._zoom_label, reader._page_indicator,
+                reader._progress_track, reader._progress_pct]
     return [_x(reader, w) for w in controls]
 
 
@@ -1200,8 +1203,7 @@ class TestCompactToolbar:
             f"margins={margins.left()}+{margins.right()} "
             + ", ".join(items))
         inner = top.layout().contentsRect()  # inside the bar's margins
-        controls = _toolbar(reader) + [reader._zoom_label,
-                                       reader._page_indicator]
+        controls = _toolbar(reader) + [reader._zoom_label]
         for control in controls:
             assert control.isVisible()
             assert control.width() >= control.sizeHint().width(), \
@@ -1211,9 +1213,26 @@ class TestCompactToolbar:
             assert geometry.right() <= inner.right()
         ordered = [reader._back_btn, reader._title_label, *controls[1:3],
                    *controls[3:6], reader._view_btn, reader._zoom_out_btn,
-                   reader._zoom_label, reader._zoom_in_btn,
-                   reader._page_indicator]
+                   reader._zoom_label, reader._zoom_in_btn]
         for left, right in zip(ordered, ordered[1:]):
             assert left.geometry().right() < right.geometry().left()
         assert reader._zoom_label.text() == "100%"
+        # The bottom bar: slider, page field (full slot), percentage,
+        # whole and in order inside its margins.
+        bottom = reader._bottom_bar
+        inner = bottom.layout().contentsRect()
+        field = reader._page_field
+        for control in (reader._progress_track, field,
+                        reader._progress_pct):
+            assert control.isVisible()
+            geometry = control.geometry()
+            assert geometry.left() >= inner.left()
+            assert geometry.right() <= inner.right()
+        assert reader._progress_track.width() > 0
+        assert reader._page_indicator.width() >= \
+            reader._page_indicator.sizeHint().width()
+        assert reader._progress_track.geometry().right() < \
+            field.geometry().left()
+        assert field.geometry().right() < \
+            reader._progress_pct.geometry().left()
         assert reader._page_indicator.text() == "2–3 / 7"

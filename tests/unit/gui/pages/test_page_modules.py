@@ -12,7 +12,7 @@ import pytest
 
 from memanga.gui.pages import (reader, reader_boundary, reader_chrome,
                                 reader_input, reader_navigation,
-                                reader_view_modes, settings)
+                                reader_seek, reader_view_modes, settings)
 from memanga.gui.pages import settings_tabs
 from memanga.gui.pages.base import BasePage
 
@@ -30,6 +30,7 @@ READER_MIXINS = (
     reader_navigation.ReaderNavigationMixin,
     reader_view_modes.ReaderViewModeMixin,
     reader_boundary.ReaderBoundaryMixin,
+    reader_seek.ReaderSeekMixin,
     reader_chrome.ReaderChromeMixin,
 )
 PAGES = (
@@ -78,6 +79,7 @@ def _relative_imports(path: Path):
     PAGES_DIR / "reader_navigation.py",
     PAGES_DIR / "reader_view_modes.py",
     PAGES_DIR / "reader_boundary.py",
+    PAGES_DIR / "reader_seek.py",
     PAGES_DIR / "reader_chrome.py",
 ])
 def test_mixin_modules_never_import_their_page(path):

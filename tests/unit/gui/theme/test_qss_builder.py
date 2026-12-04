@@ -31,6 +31,34 @@ class TestBuildStylesheet:
         # Inverse — light bg_0 should not appear in dark QSS.
         assert THEMES["light"]["surfaces"]["bg_0"] not in dark_qss
 
+    @pytest.mark.parametrize("name", ["dark", "light"])
+    def test_slider_rules_use_the_theme_tokens(self, name):
+        import re
+        from memanga.gui.theme.tokens import THEMES, flat
+        from memanga.gui.theme.qss_builder import build_stylesheet
+        qss = build_stylesheet(THEMES[name])
+        t = flat(THEMES[name])
+
+        def block(selector):
+            found = re.search(re.escape(selector) + r"\s*\{([^}]*)\}", qss)
+            assert found, f"missing rule: {selector}"
+            return found.group(1)
+
+        assert t["text.t_3"] in block("QSlider::groove:horizontal")
+        assert t["accent.primary"] in block("QSlider::sub-page:horizontal")
+        assert t["text.t_3"] in block("QSlider::add-page:horizontal")
+        # Mirrored for right-to-left: the accent stays on the read side.
+        assert t["text.t_3"] in block(
+            'QSlider[mirrored="true"]::sub-page:horizontal')
+        assert t["accent.primary"] in block(
+            'QSlider[mirrored="true"]::add-page:horizontal')
+        handle = block("QSlider::handle:horizontal")
+        assert t["text.t_1"] in handle
+        assert "transparent" in handle  # the rim keeps its room
+        assert t["accent.primary"] in block(
+            "QSlider::handle:horizontal:focus")
+        assert t["text.t_4"] in block("QSlider::handle:horizontal:disabled")
+
     def test_accent_primary_used_for_active_nav(self):
         from memanga.gui.theme.tokens import THEMES
         from memanga.gui.theme.qss_builder import build_stylesheet

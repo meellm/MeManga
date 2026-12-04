@@ -534,6 +534,193 @@ class TestJumpSlider:
         assert s.value() == 8
 
 
+def _slider_geometry(slider):
+    """(groove start, centre offset of the handle, span, upside down,
+    handle rect) along the slider's axis, as QSlider maps positions."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QStyle, QStyleOptionSlider
+    opt = QStyleOptionSlider()
+    slider.initStyleOption(opt)
+    style = slider.style()
+    groove = style.subControlRect(QStyle.ComplexControl.CC_Slider, opt,
+                                  QStyle.SubControl.SC_SliderGroove, slider)
+    handle = style.subControlRect(QStyle.ComplexControl.CC_Slider, opt,
+                                  QStyle.SubControl.SC_SliderHandle, slider)
+    if slider.orientation() == Qt.Orientation.Horizontal:
+        return (groove.x(), handle.center().x() - handle.x(),
+                groove.width() - handle.width(), opt.upsideDown, handle)
+    return (groove.y(), handle.center().y() - handle.y(),
+            groove.height() - handle.height(), opt.upsideDown, handle)
+
+
+def _step_pos(slider, value):
+    """Where the handle's centre sits for *value*, along the axis."""
+    from PySide6.QtWidgets import QStyle
+    start, centre, span, upside_down, _h = _slider_geometry(slider)
+    return start + centre + QStyle.sliderPositionFromValue(
+        slider.minimum(), slider.maximum(), value, span, upside_down)
+
+
+def _value_at(slider, point):
+    """The value QSlider gives a handle centred on *point* (its own
+    forward mapping, as for a drag)."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QStyle
+    start, centre, span, upside_down, _h = _slider_geometry(slider)
+    along = (point.x() if slider.orientation() == Qt.Orientation.Horizontal
+             else point.y())
+    return QStyle.sliderValueFromPosition(
+        slider.minimum(), slider.maximum(), along - centre - start,
+        max(1, span), upside_down)
+
+
+def _point_between(slider, value, toward, fraction=0.4):
+    """A point *fraction* of the way from *value*'s step towards
+    *toward*'s: nearest to *value*, and off the handle wherever it is."""
+    from PySide6.QtCore import QPoint, Qt
+    a, b = _step_pos(slider, value), _step_pos(slider, toward)
+    along = a + int((b - a) * fraction)  # truncated: stays nearer *value*
+    if slider.orientation() == Qt.Orientation.Horizontal:
+        return QPoint(along, slider.height() // 2)
+    return QPoint(slider.width() // 2, along)
+
+
+class TestJumpSliderPointer:
+    """Real pointer presses between two steps: the handle snaps to the
+    nearest step, which need not be under the pointer. The press must
+    still be a handle press (sliderPressed, then sliderReleased), so a
+    listener that acts on release sees every click."""
+
+    def _make(self, theme, qtbot, maximum, orientation=None, inverted=False,
+              size=(420, 24)):
+        from PySide6.QtCore import Qt
+        from memanga.gui.components.slider import JumpSlider
+        s = JumpSlider(orientation or Qt.Orientation.Horizontal)
+        s.setRange(0, maximum)
+        s.setInvertedAppearance(inverted)
+        s.resize(*size)
+        qtbot.addWidget(s)
+        s.show()
+        qtbot.waitExposed(s)
+        events = []
+        s.sliderPressed.connect(lambda: events.append(
+            ("pressed", s.sliderPosition())))
+        s.sliderMoved.connect(lambda v: events.append(("moved", v)))
+        s.sliderReleased.connect(lambda: events.append(
+            ("released", s.sliderPosition())))
+        return s, events
+
+    @pytest.mark.parametrize("maximum, width, dense", [
+        (3, 420, False),     # steps far apart
+        (12, 480, False),    # wide enough for coarse steps with the
+                             # styled 18 px handle
+        (23, 900, False),    # wide enough that a between-step point is
+                             # off the snapped handle
+        (199, 420, True),    # steps ~2 px apart: finer than the handle
+    ])
+    def test_clicks_between_steps_press_and_release_the_handle(
+            self, theme, qtbot, maximum, width, dense):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        s, events = self._make(theme, qtbot, maximum, size=(width, 24))
+        for target in sorted({1, maximum // 3, maximum // 2, maximum - 1}):
+            # The handle rests far from the point first, so the press is
+            # on the groove, never a grab of the resting handle.
+            s.setValue(maximum if target <= maximum // 2 else 0)
+            point = _point_between(s, target, target + 1)
+            resting = _slider_geometry(s)[4]
+            assert not resting.contains(point)
+            handle_len = resting.width()
+            spacing = abs(_step_pos(s, target + 1) - _step_pos(s, target))
+            expected = _value_at(s, point)
+            if dense:
+                # Several steps per handle width: the value is QSlider's
+                # own mapping of the point, the intended step or its
+                # neighbour.
+                assert abs(expected - target) <= 1
+            else:
+                assert spacing > 2 * handle_len, "test needs coarse steps"
+                assert expected == target
+                # Off the handle even once it has snapped to the step:
+                # the case that only moved the handle before.
+                assert abs(point.x() - _step_pos(s, target)) > \
+                    handle_len / 2
+            events.clear()
+            QTest.mouseClick(s, Qt.MouseButton.LeftButton,
+                             Qt.KeyboardModifier.NoModifier, point)
+            assert s.value() == expected
+            assert events == [("pressed", expected), ("released", expected)]
+            assert not s.isSliderDown()
+
+    def test_the_same_spot_twice_is_two_presses(self, theme, qtbot):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        s, events = self._make(theme, qtbot, 12)
+        point = _point_between(s, 4, 5)
+        for _ in range(2):
+            # Off the handle both times: resting at 0 first, then
+            # snapped to step 4 (the repeated click that did nothing).
+            assert not _slider_geometry(s)[4].contains(point)
+            QTest.mouseClick(s, Qt.MouseButton.LeftButton,
+                             Qt.KeyboardModifier.NoModifier, point)
+        assert events == [("pressed", 4), ("released", 4),
+                          ("pressed", 4), ("released", 4)]
+
+    @pytest.mark.parametrize("inverted", [False, True])
+    @pytest.mark.parametrize("vertical", [False, True])
+    def test_inverted_and_vertical_map_like_a_drag(
+            self, theme, qtbot, inverted, vertical):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        orientation = (Qt.Orientation.Vertical if vertical
+                       else Qt.Orientation.Horizontal)
+        size = (24, 420) if vertical else (420, 24)
+        s, events = self._make(theme, qtbot, 12, orientation, inverted,
+                               size)
+        point = _point_between(s, 9, 10)
+        assert not _slider_geometry(s)[4].contains(point)  # a groove press
+        QTest.mouseClick(s, Qt.MouseButton.LeftButton,
+                         Qt.KeyboardModifier.NoModifier, point)
+        assert s.value() == 9
+        assert events == [("pressed", 9), ("released", 9)]
+
+    def test_held_press_waits_and_a_drag_continues_from_it(
+            self, theme, qtbot):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        s, events = self._make(theme, qtbot, 12)
+        start = _point_between(s, 3, 4)
+        assert not _slider_geometry(s)[4].contains(start)  # a groove press
+        QTest.mousePress(s, Qt.MouseButton.LeftButton,
+                         Qt.KeyboardModifier.NoModifier, start)
+        assert s.isSliderDown() and s.value() == 3
+        qtbot.wait(700)  # past the slider's auto-repeat delay
+        assert s.isSliderDown() and s.value() == 3
+        assert events == [("pressed", 3)]
+        QTest.mouseMove(s, _point_between(s, 8, 9))
+        assert s.sliderPosition() == 8
+        QTest.mouseRelease(s, Qt.MouseButton.LeftButton,
+                           Qt.KeyboardModifier.NoModifier,
+                           _point_between(s, 8, 9))
+        assert events[0] == ("pressed", 3)
+        assert ("moved", 8) in events
+        assert events[-1] == ("released", 8)
+        assert [e for e in events if e[0] != "moved"] == [
+            ("pressed", 3), ("released", 8)]
+        assert s.value() == 8
+
+    def test_a_click_on_the_handle_is_unchanged(self, theme, qtbot):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        s, events = self._make(theme, qtbot, 12)
+        s.setValue(6)
+        handle = _slider_geometry(s)[4]
+        QTest.mouseClick(s, Qt.MouseButton.LeftButton,
+                         Qt.KeyboardModifier.NoModifier, handle.center())
+        assert s.value() == 6
+        assert events == [("pressed", 6), ("released", 6)]
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # WrappingLabel
 # ─────────────────────────────────────────────────────────────────────────

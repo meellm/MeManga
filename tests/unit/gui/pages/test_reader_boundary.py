@@ -923,6 +923,489 @@ class TestPanelIsNotReading:
                                           asked, artifact)
 
 
+# ── Moving keyboard focus is not reading ─────────────────────────────────
+#
+# Qt scrolls the page area to show a control that gets focus by Tab or
+# Shift+Tab (QScrollArea.focusNextPrevChild → ensureWidgetVisible), and
+# the reader also reveals a control that Tab brings in from the bars.
+# Both scrolls are the reader's own movement. Without the guard around
+# them, _on_scroll takes the jump for the user moving past the furthest
+# point and marks the chapter read (tracker call, removal on leaving).
+
+
+def _in_view(reader, widget):
+    from PySide6.QtCore import QPoint, QRect
+    viewport = reader._scroll.viewport()
+    top_left = widget.mapTo(viewport, QPoint(0, 0))
+    return viewport.rect().contains(QRect(top_left, widget.size()))
+
+
+def _back_button(reader):
+    from PySide6.QtWidgets import QPushButton
+    return next(b for b in reader._end_panel.findChildren(QPushButton)
+                if b.text() == "Back to series")
+
+
+def _focus_quietly(qtbot, widget):
+    """Focus *widget* without a Tab reason: nothing is revealed."""
+    from PySide6.QtCore import Qt
+    widget.setFocus(Qt.FocusReason.OtherFocusReason)
+    qtbot.waitUntil(widget.hasFocus, timeout=2000)
+
+
+def _broken_pages(monkeypatch, members):
+    """Decoding *members* fails, so their pages show a Retry button."""
+    from PySide6.QtGui import QImage
+    from memanga.gui.pages import reader_pages
+    real = reader_pages.decode_page
+
+    def decode(ref):
+        return QImage() if ref.member in members else real(ref)
+
+    monkeypatch.setattr(reader_pages, "decode_page", decode)
+
+
+class TestFocusIsNotReading:
+    """Fixture: continuous, never-read chapter taller than the window,
+    remove-after-read on, window active."""
+
+    def _open(self, app_window, qapp, qtbot, tmp_path, manga, monkeypatch,
+              chapters=("1", "2"), sizes=None, mode="continuous"):
+        app_window.config.set("reader.remove_after_read", True)
+        reader, title = _open_reader(app_window, qapp, qtbot, tmp_path,
+                                     manga, mode=mode, chapters=chapters,
+                                     sizes=sizes or [PORTRAIT] * 8)
+        _activate(app_window, qtbot)
+        asked = _tracker_spy(app_window, monkeypatch)
+        return reader, title, asked, _artifact(app_window, title, "1")
+
+    @staticmethod
+    def _unread(app_window, reader, title, asked, artifact):
+        state = app_window.app_state
+        assert not state.is_chapter_read(title, "1")
+        assert asked == [] and _no_removal(reader)
+        assert artifact.exists() and state.is_chapter_downloaded(title, "1")
+
+    def _leave_unread(self, app_window, qapp, reader, title, asked,
+                      artifact, manga):
+        """Leave to the series page: still unread, file kept, and the
+        position stored by the normal exit rules."""
+        anchor = reader._capture_anchor()
+        app_window.show_page("detail", manga=manga)
+        qapp.processEvents()
+        self._unread(app_window, reader, title, asked, artifact)
+        record = app_window.app_state.get_reader_position(title, "1")
+        if anchor.page == 0 and anchor.offset < 0.02:
+            assert record is None
+        else:
+            assert record["mode"] == "continuous"
+            assert record["page_index"] == anchor.page
+
+    def _reopen_read_once(self, app_window, qapp, qtbot, reader, title,
+                          asked, artifact, manga):
+        """One explicit forward input reads it, once; leaving
+        removes it once."""
+        state = app_window.app_state
+        app_window.show_page("reader", manga=manga, chapter="1")
+        _laid_out(qtbot, reader)
+        qtbot.waitUntil(lambda: reader._pending_anchor is None, timeout=5000)
+        assert not state.is_chapter_read(title, "1") and asked == []
+        _key(reader, "Key_End")
+        assert state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+        assert reader._pending_removal is not None
+        app_window.show_page("detail", manga=manga)
+        qtbot.waitUntil(lambda: not artifact.exists(), timeout=5000)
+        assert asked == [(title, ["1"])]
+        assert not state.is_chapter_downloaded(title, "1")
+        assert state.get_reader_position(title, "1") is None
+
+    def test_tab_between_the_end_panel_buttons(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # The real Tab path. Without any guard, Qt's own
+        # reveal of "Back to series" jumps the view from 0 to the end as
+        # a user scroll past the furthest mark, and marks the chapter.
+        # (With only the traversal guard or only the entry reveal it still
+        # passes; the next test and test_tab_into_the_strip_reveals_the_control
+        # isolate each.)
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        bar = reader._scroll.verticalScrollBar()
+        nxt, back = reader._next_footer_btn, _back_button(reader)
+        _focus_quietly(qtbot, nxt)
+        assert bar.value() == 0 and not _in_view(reader, nxt)
+        moves = reader._view_moves
+        _press(nxt, "Key_Tab")
+        assert _focused() is back and _in_view(reader, back)
+        assert bar.value() > 0
+        self._unread(app_window, reader, title, asked, artifact)
+        assert reader._furthest == bar.value()
+        assert reader._view_moves > moves
+        assert not reader._autosave_timer.isActive()
+        self._leave_unread(app_window, qapp, reader, title, asked, artifact,
+                           sample_manga)
+        self._reopen_read_once(app_window, qapp, qtbot, reader, title, asked,
+                               artifact, sample_manga)
+
+    def test_qt_focus_scroll_alone_is_guarded(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # The traversal guard alone: the entry reveal is taken off "Back
+        # to series", so Qt's focusNextPrevChild → ensureWidgetVisible is
+        # the only scroll. Without the guard it is a user scroll from 0
+        # past the pages' end and marks the chapter.
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        bar = reader._scroll.verticalScrollBar()
+        nxt, back = reader._next_footer_btn, _back_button(reader)
+        back.removeEventFilter(reader._focus_reveal)
+        _focus_quietly(qtbot, nxt)
+        _press(nxt, "Key_Tab")
+        assert _focused() is back and _in_view(reader, back)
+        assert bar.value() > 0
+        self._unread(app_window, reader, title, asked, artifact)
+        self._leave_unread(app_window, qapp, reader, title, asked, artifact,
+                           sample_manga)
+
+    def test_tab_out_of_the_strip_is_guarded(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # Tab from an off-screen "Back to series" to the slider. Focus
+        # leaves the page area, so no entry reveal runs; the scroll area
+        # then shows its last focused child (still "Back to series") and
+        # scrolls from 0 to the end. Only the traversal guard keeps that
+        # from being a user scroll that marks the chapter.
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        bar = reader._scroll.verticalScrollBar()
+        back = _back_button(reader)
+        _focus_quietly(qtbot, back)
+        assert bar.value() == 0 and not _in_view(reader, back)
+        _press(back, "Key_Tab")
+        assert _focused() is reader._progress_track
+        assert bar.value() > 0, "the area shows its last focused child"
+        self._unread(app_window, reader, title, asked, artifact)
+        self._leave_unread(app_window, qapp, reader, title, asked, artifact,
+                           sample_manga)
+
+    def test_shift_tab_back_to_next(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # The same through Shift+Tab, view away from the panel.
+        # Without a guard the reveal of Next is a user scroll that marks.
+        from PySide6.QtCore import Qt
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        bar = reader._scroll.verticalScrollBar()
+        nxt, back = reader._next_footer_btn, _back_button(reader)
+        _focus_quietly(qtbot, back)
+        assert bar.value() == 0
+        _press(back, "Key_Backtab", Qt.KeyboardModifier.ShiftModifier)
+        assert _focused() is nxt and _in_view(reader, nxt)
+        assert bar.value() > 0
+        self._unread(app_window, reader, title, asked, artifact)
+        self._leave_unread(app_window, qapp, reader, title, asked, artifact,
+                           sample_manga)
+
+    def test_tab_from_the_toolbar_to_the_page_field(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # No next chapter, Tab only. Without a
+        # guard, the scroll that shows "Back to series" (the entry reveal,
+        # or Qt's reveal when Tab moves on) marks the chapter, and leaving
+        # trashes the file.
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            chapters=("1",))
+        back = _back_button(reader)
+        _focus(qtbot, reader._zoom_in_btn)
+        seen = []
+        for _ in range(3):
+            _press(_focused(), "Key_Tab")
+            seen.append(_focused())
+        assert seen == [back, reader._progress_track,
+                        reader._page_indicator]
+        self._unread(app_window, reader, title, asked, artifact)
+        self._leave_unread(app_window, qapp, reader, title, asked, artifact,
+                           sample_manga)
+
+    def test_tab_between_retry_buttons(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # The last page is short, so showing its Retry also shows
+        # the pages' end: without a guard that reveal marks the chapter.
+        from .test_reader_lazy_loading import _settle
+        _broken_pages(monkeypatch, {"page001.jpg", "page007.jpg"})
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            chapters=("1",), sizes=[PORTRAIT] * 7 + [(400, 300)])
+        _settle(qtbot, reader)
+        reader._jump_to_page(7)  # decode (and fail) the last page
+        _settle(qtbot, reader)
+        reader._jump_to_page(0)
+        _settle(qtbot, reader)
+        first = reader._page_slots[1].retry_button()
+        last = reader._page_slots[7].retry_button()
+        assert not first.isHidden() and not last.isHidden()
+        self._unread(app_window, reader, title, asked, artifact)
+        _focus_quietly(qtbot, first)
+        _press(first, "Key_Tab")
+        assert _focused() is last and _in_view(reader, last)
+        self._unread(app_window, reader, title, asked, artifact)
+        _key(reader, "Key_End")  # one explicit forward input
+        assert app_window.app_state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+
+    def test_tab_into_the_strip_reveals_the_control(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # The entry reveal. Qt reveals a control only when Tab starts
+        # inside the page area; without the entry reveal the Tab from Zoom
+        # in leaves focus on an off-screen Next and the first assertion
+        # fails.
+        from PySide6.QtCore import Qt
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        bar = reader._scroll.verticalScrollBar()
+        _focus(qtbot, reader._zoom_in_btn)
+        _press(reader._zoom_in_btn, "Key_Tab")
+        assert _focused() is reader._next_footer_btn
+        assert _in_view(reader, reader._next_footer_btn)
+        self._unread(app_window, reader, title, asked, artifact)
+        bar.setValue(0)
+        slider = reader._progress_track
+        _focus(qtbot, slider)
+        _press(slider, "Key_Backtab", Qt.KeyboardModifier.ShiftModifier)
+        back = _back_button(reader)
+        assert _focused() is back and _in_view(reader, back)
+        self._unread(app_window, reader, title, asked, artifact)
+
+    def test_reading_inputs_after_a_reveal(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # The reveal restarted the furthest mark, so moving
+        # back to it or onto the panel is not reading; an explicit
+        # forward input is.
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        bar = reader._scroll.verticalScrollBar()
+        nxt = reader._next_footer_btn
+        _focus_quietly(qtbot, nxt)
+        _press(nxt, "Key_Tab")
+        revealed = bar.value()
+        assert revealed > 200
+        bar.setValue(revealed - 200)
+        bar.setValue(revealed)
+        self._unread(app_window, reader, title, asked, artifact)
+        _drag(reader, -150)
+        self._unread(app_window, reader, title, asked, artifact)
+        _wheel(reader, -120)
+        assert app_window.app_state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+
+    def test_real_progress_after_a_reveal_still_reads(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # A reveal in the middle, then the user scrolls on to
+        # the pages' end: real forward progress reads, once.
+        from PySide6.QtCore import Qt
+        from .test_reader_lazy_loading import _settle
+        _broken_pages(monkeypatch, {"page003.jpg"})
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            chapters=("1",))
+        _settle(qtbot, reader)
+        reader._jump_to_page(3)
+        _settle(qtbot, reader)
+        reader._jump_to_page(0)
+        _settle(qtbot, reader)
+        retry = reader._page_slots[3].retry_button()
+        retry.setFocus(Qt.FocusReason.TabFocusReason)
+        qtbot.waitUntil(retry.hasFocus, timeout=2000)
+        bar = reader._scroll.verticalScrollBar()
+        assert _in_view(reader, retry) and bar.value() < _page_end(reader)
+        self._unread(app_window, reader, title, asked, artifact)
+        bar.setValue(_page_end(reader))
+        assert app_window.app_state.is_chapter_read(title, "1")
+        assert asked == [(title, ["1"])]
+
+    def test_a_reveal_voids_a_waiting_wheel_check(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # A wheel step that does not show the end leaves a
+        # deferred check; a reveal to the end before it runs is our move
+        # (_view_moves), so the check is void. Without that, the check
+        # would find the end on screen and mark.
+        from PySide6.QtCore import Qt
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        _wheel(reader, -120)
+        nxt = reader._next_footer_btn
+        nxt.setFocus(Qt.FocusReason.TabFocusReason)
+        assert _in_view(reader, nxt)
+        qapp.processEvents()
+        qapp.processEvents()
+        self._unread(app_window, reader, title, asked, artifact)
+
+    def test_a_reveal_never_starts_the_autosave(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # The stored record is not rewritten by a
+        # reveal; a later user scroll of a screen starts it as before.
+        from PySide6.QtCore import Qt
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        timer = reader._autosave_timer
+        timer.setInterval(80)
+        state = app_window.app_state
+        bar = reader._scroll.verticalScrollBar()
+        bar.setValue(reader._viewport_height() + 10)
+        assert timer.isActive()
+        qtbot.waitUntil(lambda: state.get_reader_position(title, "1")
+                        is not None, timeout=3000)
+        saved = state.get_reader_position(title, "1")
+        reader._next_footer_btn.setFocus(Qt.FocusReason.TabFocusReason)
+        assert not timer.isActive()
+        qtbot.wait(300)
+        assert not timer.isActive()
+        assert state.get_reader_position(title, "1") == saved
+        bar.setValue(bar.value() - reader._viewport_height() - 10)
+        assert timer.isActive()
+        self._unread(app_window, reader, title, asked, artifact)
+
+    def test_focus_for_another_reason_does_not_scroll(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # G from a focused panel button, then Esc. Focus comes
+        # back to the button (not by Tab): the view must not move. A
+        # reveal on every focus-in would fail here, and so would hiding
+        # the page field while it still has focus: Qt then passes focus
+        # on as by Tab, to the first page-area control after the field
+        # (Next), and the reveal scrolls to it before focus comes back.
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        bar = reader._scroll.verticalScrollBar()
+        back = _back_button(reader)
+        _focus_quietly(qtbot, back)
+        assert bar.value() == 0
+        moves = reader._view_moves
+        _press(back, "Key_G")
+        assert reader._page_entry.hasFocus()
+        assert bar.value() == 0
+        QTest.keyClick(reader._page_entry, Qt.Key.Key_Escape)
+        assert _focused() is back
+        assert bar.value() == 0
+        assert reader._view_moves == moves  # no scroll at all, not even ours
+        self._unread(app_window, reader, title, asked, artifact)
+        self._leave_unread(app_window, qapp, reader, title, asked, artifact,
+                           sample_manga)
+
+    def test_go_to_page_from_the_page_keeps_the_view(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # G with focus on the page, part way down, then Esc; then G and
+        # Enter on an empty field. Both change nothing: the view, the
+        # furthest mark and the held position stay, and focus is back on
+        # the page. Before the fix, closing hid the still-focused field,
+        # Qt passed focus on as by Tab to Next, and the reveal scrolled
+        # the view to the end of the chapter.
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from .test_reader_lazy_loading import _settle
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        bar = reader._scroll.verticalScrollBar()
+        bar.setValue(reader._viewport_height())
+        _settle(qtbot, reader)
+        _focus_quietly(qtbot, reader)
+        start, anchor = bar.value(), reader._capture_anchor()
+        assert 0 < start < _page_end(reader)
+        assert not _in_view(reader, reader._next_footer_btn)
+        furthest, moves = reader._furthest, reader._view_moves
+        entry = reader._page_entry
+
+        def unchanged():
+            assert bar.value() == start
+            assert reader._capture_anchor() == anchor
+            assert (reader._furthest, reader._view_moves) == (furthest,
+                                                              moves)
+            self._unread(app_window, reader, title, asked, artifact)
+
+        _press(reader, "Key_G")
+        assert entry.hasFocus()
+        unchanged()
+        QTest.keyClick(entry, Qt.Key.Key_Escape)
+        assert not entry.isVisible() and _focused() is reader
+        unchanged()
+
+        _press(reader, "Key_G")
+        assert entry.hasFocus()
+        entry.selectAll()
+        QTest.keyClick(entry, Qt.Key.Key_Delete)
+        QTest.keyClick(entry, Qt.Key.Key_Return)
+        assert not entry.isVisible() and _focused() is reader
+        unchanged()
+        self._leave_unread(app_window, qapp, reader, title, asked, artifact,
+                           sample_manga)
+        record = app_window.app_state.get_reader_position(title, "1")
+        assert record["page_index"] == anchor.page
+
+    def test_paged_panel_and_retry_focus_change_nothing(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # In paged layouts a focus scroll never changes the view,
+        # the panel state, the read state or the stored position.
+        from .test_reader_lazy_loading import _settle
+        _broken_pages(monkeypatch, {"page000.jpg"})
+        reader, title, asked, artifact = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch,
+            mode="single", sizes=[PORTRAIT] * 3)
+        _settle(qtbot, reader)
+        retry = reader._page_slots[0].retry_button()
+        assert not retry.isHidden()
+        _focus(qtbot, reader._zoom_in_btn)
+        _press(reader._zoom_in_btn, "Key_Tab")
+        assert _focused() is retry
+        assert reader._current_page == 0 and reader._boundary is None
+        self._unread(app_window, reader, title, asked, artifact)
+        assert app_window.app_state.get_reader_position(title, "1") is None
+
+        for _ in range(3):
+            _key(reader, "Key_Right")  # to the end panel (reads it)
+        assert reader._boundary == "end"
+        state = app_window.app_state
+        before = (reader._current_page, state.is_chapter_read(title, "1"),
+                  state.get_reader_position(title, "1"), list(asked))
+        nxt = reader._next_footer_btn
+        _focus_quietly(qtbot, nxt)
+        _press(nxt, "Key_Tab")
+        assert _focused() is _back_button(reader)
+        assert reader._boundary == "end"
+        assert (reader._current_page, state.is_chapter_read(title, "1"),
+                state.get_reader_position(title, "1"), list(asked)) == before
+
+    def test_the_guard_is_restored(
+            self, app_window, qapp, qtbot, tmp_path, sample_manga,
+            monkeypatch):
+        # The traversal restores the guard to what it was.
+        reader, _title, _asked, _artifact_path = self._open(
+            app_window, qapp, qtbot, tmp_path, sample_manga, monkeypatch)
+        nxt = reader._next_footer_btn
+        _focus_quietly(qtbot, nxt)
+        _press(nxt, "Key_Tab")
+        assert reader._applying_anchor is False
+        _focus_quietly(qtbot, nxt)
+        reader._applying_anchor = True
+        try:
+            assert reader._scroll.focusNextPrevChild(True)
+            assert reader._applying_anchor is True
+        finally:
+            reader._applying_anchor = False
+
+
 # ── Toolbar and panel buttons ────────────────────────────────────────────
 
 

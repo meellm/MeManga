@@ -373,6 +373,30 @@ def page_end(offsets: Sequence[int], heights: Sequence[int],
     return max(0, last_bottom - max(0, viewport_height))
 
 
+def prefetch_window(first: int, last: int, count: int, ahead: int,
+                    behind: int, direction: int = 1):
+    """Decode order and kept range for units (views or pages) *first* to
+    *last* on screen out of *count*: the visible units, then *ahead*
+    units in the direction of travel, then *behind* the other way. The
+    kept range adds one unit of slack on each side, so a unit at the
+    edge of the window doesn't flip in and out. Returns
+    ``(order, (low, high))``, all clamped to the chapter."""
+    if count <= 0:
+        return [], (0, -1)
+    first = max(0, min(count - 1, first))
+    last = max(first, min(count - 1, last))
+    forward = direction >= 0
+    n_after = ahead if forward else behind
+    n_before = behind if forward else ahead
+    after = list(range(last + 1, min(count, last + 1 + n_after)))
+    before = list(range(first - 1, max(-1, first - 1 - n_before), -1))
+    visible = list(range(first, last + 1))
+    order = visible + (after + before if forward else before + after)
+    low = max(0, first - n_before - 1)
+    high = min(count - 1, last + n_after + 1)
+    return order, (low, high)
+
+
 def page_at_fraction(heights: Sequence[int], fraction: float) -> int:
     """The page at *fraction* (0-1) of the strip's height: how a position
     saved as a scroll ratio by older versions maps onto a page."""

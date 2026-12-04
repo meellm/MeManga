@@ -5,7 +5,7 @@ second key press that crosses into the next or previous chapter, and the
 continuous "press again" arming at the bottom of the strip.
 """
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
@@ -20,6 +20,27 @@ from . import reader_layout as rl
 KEY = "key"
 REPEAT = "repeat"
 POINTER = "pointer"
+
+TAB_REASONS = (Qt.FocusReason.TabFocusReason,
+               Qt.FocusReason.BacktabFocusReason)
+
+
+class _StripFocusReveal(QObject):
+    """Filter on the Tab stops inside the page area (panel and Retry
+    buttons): one that gets focus from Tab or Shift+Tab, also from the
+    bars outside the area, is brought into view, so the focus ring is
+    always on screen. Focus for any other reason moves nothing. Never
+    consumes the event."""
+
+    def __init__(self, reader):
+        super().__init__(reader)
+        self._reader = reader
+
+    def eventFilter(self, obj, event):
+        if (event.type() == QEvent.Type.FocusIn
+                and event.reason() in TAB_REASONS):
+            self._reader._reveal_focused(obj)
+        return False
 
 
 class ReaderBoundaryMixin:
@@ -294,7 +315,27 @@ class ReaderBoundaryMixin:
         keys = getattr(self, "_toolbar_keys", None)
         if keys is not None:
             btn.installEventFilter(keys)
+        btn.installEventFilter(self._focus_reveal)
         return btn
+
+    def _reveal_focused(self, widget):
+        """Show *widget*, a page-area control that got focus by Tab, with
+        Qt's own margins (so the scroll area's own reveal right after
+        finds it in view). The scroll is our movement: it never marks the
+        chapter read or starts the autosave; it restarts the furthest mark
+        and voids pending wheel checks. A position still waiting to be
+        applied is left alone."""
+        scroll = self._scroll
+        if scroll is None:
+            return
+        try:
+            content = scroll.widget()
+            if content is None or not content.isAncestorOf(widget):
+                return
+            with self._own_scroll():
+                scroll.ensureWidgetVisible(widget)
+        except RuntimeError:
+            pass
 
     def _refresh_prev_panel(self):
         """The start panel names the previous chapter as it is now."""

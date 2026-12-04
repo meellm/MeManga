@@ -2627,7 +2627,8 @@ class TestReadRule:
         bar.setValue(bar.maximum() - 50)
         bar.setValue(bar.maximum())
         assert calls == [(title, "1")]
-        assert reader._progress_track.value() == 1000
+        track = reader._progress_track
+        assert track.value() == track.maximum()  # the slider at its end
 
 
 # ── What marks a continuous chapter read: explicit forward input, or the

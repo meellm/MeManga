@@ -9,7 +9,7 @@ import html
 from PySide6.QtCore import QEvent, QObject, QSize, Qt, QTimer
 from PySide6.QtGui import QActionGroup
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton,
+    QFrame, QHBoxLayout, QLabel, QMenu, QPushButton,
     QSizePolicy, QToolButton, QVBoxLayout, QWidget, QWidgetAction,
 )
 
@@ -237,13 +237,9 @@ class ReaderChromeMixin:
         self._zoom_in_btn.clicked.connect(
             lambda checked=False: self._zoom_in())
         top_layout.addWidget(self._zoom_in_btn)
-
-        # Page count indicator: '{cur} / {total}'.
-        self._page_indicator = QLabel("— / —")
-        self._page_indicator.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        # The page count ('{cur} / {total}') is the page field in the
+        # bottom bar (reader_seek).
         self._page_slot_digits = 0
-        top_layout.addWidget(self._page_indicator)
         chrome_layout.addWidget(top)
 
         # ── Credit line (MangaDex chapters), hidden when not applicable ──
@@ -262,24 +258,14 @@ class ReaderChromeMixin:
         self._body_layout.setSpacing(0)
         chrome_layout.addWidget(slot, 1)
 
-        # ── Bottom progress bar (reader_progress) ──
+        # ── Bottom bar: seek slider, page field, percentage ──
         bottom = QFrame()
         bottom.setObjectName("readerBottomBar")
         self._bottom_bar = bottom
         pb_l = QHBoxLayout(bottom)
         pb_l.setContentsMargins(BAR_MARGIN, 10, BAR_MARGIN, 10)
         pb_l.setSpacing(12)
-        self._progress_left = QLabel("")
-        pb_l.addWidget(self._progress_left)
-        self._progress_track = QProgressBar()
-        self._progress_track.setRange(0, 1000)  # finer granularity for scroll
-        self._progress_track.setValue(0)
-        self._progress_track.setTextVisible(False)
-        self._progress_track.setFixedHeight(4)
-        self._progress_track.setAccessibleName("Reading progress")
-        pb_l.addWidget(self._progress_track, 1)
-        self._progress_pct = QLabel("0%")
-        pb_l.addWidget(self._progress_pct)
+        self._build_seek_bar(bottom, pb_l)
         chrome_layout.addWidget(bottom)
 
         # ── HUD: one transient line over the bottom centre of the body ──
@@ -307,6 +293,9 @@ class ReaderChromeMixin:
         self._toolbar_keys = _ToolbarKeys(self)
         for control in chain:
             control.installEventFilter(self._toolbar_keys)
+        # The page field's button follows the same key rule (Space,
+        # Return and Enter open the field; arrows read).
+        self._page_indicator.installEventFilter(self._toolbar_keys)
         self._toolbar_controls = chain
         self._chrome = chrome
 
@@ -361,16 +350,20 @@ class ReaderChromeMixin:
         self._refresh_mode_btns()
 
     def _fit_number_slots(self, pages: int = 0):
-        """Fixed widths for the zoom label and the page indicator, from
-        their widest text in their own font and padding: "000%" and
-        three-digit pages. A chapter of 1000 pages or more widens the
-        page slot to its own widest text."""
+        """Fixed widths for the zoom label, the page field and the
+        percentage, from their widest text in their own font and padding:
+        "000%", three-digit pages and "000%". A chapter of 1000 pages or
+        more widens the page slot to its own widest text. The page
+        number entry takes the page field's width, so opening it moves
+        nothing."""
         if self._chrome is None:
             return
         digits = max(PAGE_SLOT_DIGITS, len(str(max(0, int(pages)))))
         page_text = f"{'0' * digits}–{'0' * digits} / {'0' * digits}"
+        page_width = 0
         for label, template in ((self._zoom_label, ZOOM_SLOT_TEXT),
-                                (self._page_indicator, page_text)):
+                                (self._page_indicator, page_text),
+                                (self._progress_pct, ZOOM_SLOT_TEXT)):
             try:
                 label.ensurePolished()
                 shown = label.text()
@@ -382,6 +375,13 @@ class ReaderChromeMixin:
                 label.setFixedWidth(width)
             except RuntimeError:
                 return
+            if label is self._page_indicator:
+                page_width = width
+        try:
+            self._page_entry.setFixedWidth(page_width)
+            self._page_field.setFixedWidth(page_width)
+        except RuntimeError:
+            return
         self._page_slot_digits = digits
 
     def _fit_page_slot(self, pages: int):
@@ -418,15 +418,18 @@ class ReaderChromeMixin:
             self._zoom_label.setStyleSheet(
                 f"font-family: 'Geist Mono', monospace; font-size: 10pt;"
                 f"color: {tokens['text.t_3']}; padding: 0px;")
+            # The page field: a borderless button showing '12 / 40', and
+            # the number entry that replaces it in place.
             self._page_indicator.setStyleSheet(
                 f"font-family: 'Geist Mono', monospace; font-size: 11pt;"
-                f"color: {tokens['text.t_3']}; padding: 0px;")
-            self._fit_number_slots(len(self._images))
-            self._progress_left.setStyleSheet(
-                f"color: {tokens['text.t_2']}; font-size: 11pt;")
+                f"color: {tokens['text.t_2']}; padding: 2px 4px;")
+            self._page_entry.setStyleSheet(
+                f"font-family: 'Geist Mono', monospace; font-size: 11pt;"
+                f"padding: 1px 4px;")
             self._progress_pct.setStyleSheet(
                 f"font-family: 'Geist Mono', monospace; font-size: 10pt;"
                 f"color: {tokens['text.t_3']};")
+            self._fit_number_slots(len(self._images))
             self._hud.setStyleSheet(
                 f"background-color: {tokens['surfaces.bg_2']};"
                 f"color: {tokens['text.t_1']};"
@@ -462,7 +465,7 @@ class ReaderChromeMixin:
             self._navigation_neighbor(+1, title) is not None)
         self._refresh_mode_btns()
         self._hide_hud()
-        self._show_progress("— / —", "", 0.0)
+        self._show_progress_empty()
         self._show_zoom_label()
 
     def _set_credit(self, text: str):
@@ -471,11 +474,13 @@ class ReaderChromeMixin:
         self._credit_label.setVisible(bool(text))
 
     def _set_view_controls_enabled(self, enabled: bool):
-        """Layout, View options and zoom work only on a chapter with
-        pages. Back, Prev and Next always work."""
+        """Layout, View options, zoom and the page field work only on a
+        chapter with pages (the slider follows its range). Back, Prev
+        and Next always work."""
         for btn, _icon in self._mode_btns.values():
             btn.setEnabled(enabled)
         self._view_btn.setEnabled(enabled)
+        self._page_indicator.setEnabled(enabled)
         self._refresh_zoom_buttons()
 
     def _refresh_zoom_buttons(self):

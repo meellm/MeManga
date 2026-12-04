@@ -151,6 +151,21 @@ class TestStrip:
         assert rl.strip_column_width(3000) == 1200
         assert rl.strip_column_width(200) == 800
 
+    def test_prefetch_follows_the_direction_of_travel(self):
+        order, keep = rl.prefetch_window(5, 5, 20, 3, 1, +1)
+        assert order == [5, 6, 7, 8, 4]
+        assert keep == (3, 9)
+        order, keep = rl.prefetch_window(5, 5, 20, 3, 1, -1)
+        assert order == [5, 4, 3, 2, 6]
+        assert keep == (1, 7)
+        # Clamped at both ends; a span of visible units comes first.
+        assert rl.prefetch_window(0, 0, 20, 3, 1, -1)[0] == [0, 1]
+        assert rl.prefetch_window(19, 19, 20, 3, 1, +1) == ([19, 18],
+                                                            (17, 19))
+        assert rl.prefetch_window(4, 6, 20, 3, 1, +1)[0] == [
+            4, 5, 6, 7, 8, 9, 3]
+        assert rl.prefetch_window(0, 0, 0, 3, 1) == ([], (0, -1))
+
     def test_page_end_is_where_the_last_page_meets_the_window_bottom(self):
         offsets, heights = [0, 600, 1300], [600, 700, 500]
         assert rl.page_end(offsets, heights, 800) == 1000
