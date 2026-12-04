@@ -779,3 +779,64 @@ class TestTypedDelivery:
         from memanga.config import PostProcessingSettings
         assert (asdict(PostProcessingSettings())
                 == config._default_config()["delivery"]["post_processing"])
+
+
+class TestReaderOptionKeys:
+    """Global defaults of the reader's View options."""
+
+    KEYS = {
+        "reader.direction": ("choice", ("rtl", "ltr"), "rtl"),
+        "reader.fit": ("choice", ("page", "width", "height", "original"),
+                       "page"),
+        "reader.cover_alone": ("bool", None, True),
+        "reader.strip_width": ("choice",
+                               ("narrow", "medium", "wide", "window"),
+                               "medium"),
+        "reader.page_gap": ("choice", ("none", "small"), "none"),
+        "reader.click_zones": ("bool", None, True),
+    }
+
+    def test_defaults_kinds_and_choices(self, config):
+        from memanga.config import CONFIG_KEYS, config_key_spec
+        defaults = config._default_config()["reader"]
+        for key, (kind, choices, default) in self.KEYS.items():
+            assert key in CONFIG_KEYS
+            spec = config_key_spec(key)
+            assert spec["kind"] == kind
+            if choices is not None:
+                assert tuple(spec["choices"]) == choices
+            assert defaults[key.split(".", 1)[1]] == default
+            assert config._known(key) == default
+
+    @pytest.mark.parametrize("key,text,expected", [
+        ("reader.direction", "ltr", "ltr"),
+        ("reader.fit", "height", "height"),
+        ("reader.cover_alone", "off", False),
+        ("reader.strip_width", "window", "window"),
+        ("reader.page_gap", "small", "small"),
+        ("reader.click_zones", "no", False),
+    ])
+    def test_set_accepts_valid_values(self, key, text, expected):
+        from memanga.config import parse_config_value
+        value = parse_config_value(key, text)
+        assert value == expected
+        assert type(value) is type(expected)
+
+    @pytest.mark.parametrize("key,text", [
+        ("reader.direction", "up"),
+        ("reader.fit", "stretch"),
+        ("reader.cover_alone", "maybe"),
+        ("reader.strip_width", "huge"),
+        ("reader.page_gap", "large"),
+        ("reader.click_zones", "sometimes"),
+    ])
+    def test_set_refuses_invalid_values(self, key, text):
+        from memanga.config import parse_config_value
+        with pytest.raises(ValueError):
+            parse_config_value(key, text)
+
+    def test_invalid_stored_value_reads_as_the_default(self, config):
+        config.set("reader.direction", "sideways")
+        config.set("reader.cover_alone", "yes")
+        assert config._known("reader.direction") == "rtl"
+        assert config._known("reader.cover_alone") is True

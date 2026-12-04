@@ -397,6 +397,15 @@ class Config:
             # stays on disk after it is read unless the user opts in.
             "reader": {
                 "remove_after_read": False,
+                # Reader view defaults; a manga's own choice (stored on
+                # its library entry) wins over these.
+                "direction": "rtl",
+                "fit": "page",
+                "cover_alone": True,
+                "strip_width": "medium",
+                "page_gap": "none",
+                # Clicking the left or right third of a page turns it.
+                "click_zones": True,
             },
             "mangadex": {
                 "data_saver": False,
@@ -812,6 +821,15 @@ CONFIG_KEYS = {
     # Bounds match MIN/MAX_DISK_LIMIT_MB in gui/cache.py.
     "gui.cover_cache_max_mb": {"kind": "int", "min": 10, "max": 10000},
     "reader.remove_after_read": {"kind": "bool"},
+    # Choices match the reader's options (gui/pages/reader_layout.py).
+    "reader.direction": {"kind": "choice", "choices": ("rtl", "ltr")},
+    "reader.fit": {"kind": "choice",
+                   "choices": ("page", "width", "height", "original")},
+    "reader.cover_alone": {"kind": "bool"},
+    "reader.strip_width": {"kind": "choice",
+                           "choices": ("narrow", "medium", "wide", "window")},
+    "reader.page_gap": {"kind": "choice", "choices": ("none", "small")},
+    "reader.click_zones": {"kind": "bool"},
     "mangadex.data_saver": {"kind": "bool"},
     "mangadex.removed_group_ids": {
         "kind": "list", "read_only": "memanga config --mangadex-remove-group"},

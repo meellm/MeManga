@@ -58,11 +58,17 @@ class ReaderInputMixin:
         elif key == Qt.Key.Key_P:
             self._go_prev_chapter()
         elif self._view_mode in self.PAGED_MODES and key in (
-                Qt.Key.Key_Right, Qt.Key.Key_PageDown, Qt.Key.Key_Space):
+                Qt.Key.Key_PageDown, Qt.Key.Key_Space):
             self._page_step(+1)
-        elif self._view_mode in self.PAGED_MODES and key in (
-                Qt.Key.Key_Left, Qt.Key.Key_PageUp):
+        elif self._view_mode in self.PAGED_MODES and key == Qt.Key.Key_PageUp:
             self._page_step(-1)
+        elif self._view_mode in self.PAGED_MODES and key in (
+                Qt.Key.Key_Left, Qt.Key.Key_Right):
+            # Left/Right follow the reading direction: right to left
+            # reads forward with Left.
+            forward = (Qt.Key.Key_Left if self._direction == "rtl"
+                       else Qt.Key.Key_Right)
+            self._page_step(+1 if key == forward else -1)
         elif self._view_mode in self.PAGED_MODES and key == Qt.Key.Key_Home:
             self._go_to_page(0)
         elif self._view_mode in self.PAGED_MODES and key == Qt.Key.Key_End:
@@ -356,11 +362,7 @@ class ReaderInputMixin:
             self._pinch_accum += step
 
     def _toggle_fit_width(self):
-        """F: in the paged layouts, fit page <-> fit width; in
-        continuous, the column follows the window or keeps the default
-        width."""
+        """F: in the paged layouts, fit page <-> fit width. Nothing in
+        continuous, whose column width is the strip width option."""
         if self._view_mode in self.PAGED_MODES:
             self._set_fit("page" if self._fit == "width" else "width")
-            return
-        self._fit_width = not self._fit_width
-        self._rebuild_images()

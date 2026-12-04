@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 from PySide6.QtWidgets import (
-    QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
+    QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QScrollArea, QWidget,
 )
 from PySide6.QtGui import QPixmap, QShortcut
@@ -17,6 +17,7 @@ from PySide6.QtCore import (Qt, QByteArray, QBuffer, QObject, QRect,
 
 from ...image_limits import exceeds_pixel_limit
 from .base import BasePage
+from .reader_chrome import DIRECTION_NAMES, ReaderChromeMixin
 from .reader_input import ReaderInputMixin
 from .reader_navigation import ReaderNavigationMixin
 from .reader_view_modes import ReaderViewModeMixin
@@ -46,12 +47,13 @@ def _is_inside_download_dir(candidate: Path, download_dir: Path) -> bool:
 
 
 class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
-                 ReaderViewModeMixin, BasePage):
+                 ReaderViewModeMixin, ReaderChromeMixin, BasePage):
     """Manga reader with continuous / single-page / two-up layouts,
     keyboard shortcuts and zoom. Input handling lives in reader_input,
-    chapter Prev/Next and prefetch in reader_navigation, the layouts and
-    page turning in reader_view_modes, page indexing and decoding in
-    reader_pages."""
+    chapter Prev/Next and prefetch in reader_navigation, the layouts,
+    reading options and page turning in reader_view_modes, the toolbar,
+    View options menu and HUD in reader_chrome, page indexing and
+    decoding in reader_pages."""
 
     # Zoom moves along reader_layout.ZOOM_LADDER (50-400 %).
     ZOOM_MIN = rl.ZOOM_LADDER[0]
@@ -179,11 +181,22 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._removal_timer.setInterval(self.REMOVAL_RETRY_MS)
         self._removal_timer.timeout.connect(self._retry_pending_removals)
         self._zoom_level = 1.0
-        # Continuous: the column follows the window (True) or stays at
-        # the default width. Paged layouts use the fit mode instead,
-        # resolved per manga from its ``reader_fit``.
-        self._fit_width = True
+        # Reading options, resolved per chapter in _load_chapter (series
+        # value, else global key, else built-in): paged direction, fit,
+        # first page alone in spreads, continuous strip width and gap.
+        # These are the cold defaults.
+        self._direction = "rtl"
         self._fit = rl.DEFAULT_FIT
+        self._cover_alone = True
+        self._strip_width = "medium"
+        self._page_gap = "none"
+        # Choices for a series not in the library: kept while the reader
+        # stays on that title (_session_title), dropped for another.
+        self._session_options = {}
+        self._session_title = None
+        # The toolbar, credit line, body slot and bottom bar
+        # (reader_chrome), built when the first chapter opens.
+        self._chrome = None
         # Issue #32: reader layout — "continuous" (vertical scroll, all
         # pages stacked), "single" (one page at a time) or "double"
         # (two-up spreads, one spread at a time). Resolved per manga in
@@ -244,7 +257,6 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         if chapter:
             self._chapter = chapter
         self._zoom_level = 1.0
-        self._fit_width = True
         if self._manga and self._chapter:
             self._load_chapter()
             title = self._manga.get("title", "")
@@ -311,6 +323,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                 label.setText(f"{round(self._zoom_level * 100)}%")
             except RuntimeError:
                 pass
+        self._refresh_zoom_buttons()
 
     # ── Zoom (ladder, settle, pins) ───────────────────────────────────
 
@@ -318,14 +331,8 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         """Highest zoom allowed now: the top rung, or lower in continuous
         when a long strip would exceed Qt's widget size limit."""
         if self._view_mode == "continuous" and self._page_sizes:
-            spacing = 1
-            if self._image_layout is not None:
-                try:
-                    spacing = max(0, self._image_layout.spacing())
-                except RuntimeError:
-                    pass
             return rl.max_strip_zoom(self._page_sizes, self._strip_column(),
-                                     spacing)
+                                     self._strip_gap())
         return rl.ZOOM_LADDER[-1]
 
     def _apply_zoom(self, level: float, cursor=None, gesture: bool = False):
@@ -624,7 +631,8 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
 
     def _build_views(self, keep_start: Optional[int] = None):
         return rl.build_views(self._page_sizes, self._view_mode,
-                              cover_alone=True, keep_start=keep_start)
+                              cover_alone=bool(self._cover_alone),
+                              keep_start=keep_start)
 
     def _current_view(self) -> Tuple[int, int]:
         if not self._views:
@@ -642,8 +650,16 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         return dict(zip(range(first, last + 1), sizes))
 
     def _strip_column(self) -> int:
-        return rl.strip_column_width(self._layout_viewport[0],
-                                     self._fit_width)
+        """Continuous column: the viewport less the margin, capped by the
+        strip width preset (Window: no cap)."""
+        return rl.strip_column_width(
+            self._layout_viewport[0],
+            rl.STRIP_WIDTHS.get(self._strip_width,
+                                rl.STRIP_WIDTHS["medium"]))
+
+    def _strip_gap(self) -> int:
+        """Pixels between continuous pages for the page gap option."""
+        return rl.STRIP_GAPS.get(self._page_gap, 0)
 
     def _strip_page_sizes(self) -> List[Tuple[int, int]]:
         column = self._strip_column()
@@ -1285,6 +1301,8 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                         self._preview_pages.add(index)
         except RuntimeError:
             return False  # a label is already gone: rebuild instead
+        # A page gap change takes effect with the new offsets.
+        self._image_layout.setSpacing(self._strip_gap())
         self._recompute_page_offsets()
         return True
 
@@ -1651,17 +1669,18 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._reset_page_loading()
         self._finish_pending_removal(reopening=(
             (self._manga or {}).get("title", ""), str(self._chapter)))
-        # Tear down previous content. It is taken out of the reader's
-        # layout and hidden now, so the new content is measured against
-        # the whole reader rather than sharing it with a widget that only
-        # goes away when the deferred deletion runs. The deletion itself
-        # stays deferred (signals of the old widgets may still be queued).
+        # The toolbar, credit line and bottom bar are built once; only
+        # the body (scroll area and pages, or a message) is replaced.
+        self._ensure_chrome()
+        # Tear down the previous body. It is taken out of the body slot
+        # and hidden now, so the new body is measured against the whole
+        # slot rather than sharing it with a widget that only goes away
+        # when the deferred deletion runs. The deletion itself stays
+        # deferred (signals of the old widgets may still be queued).
         if self._content:
             old = self._content
             self._content = None
-            page_layout = self.layout()
-            if page_layout is not None:
-                page_layout.removeWidget(old)
+            self._body_layout.removeWidget(old)
             old.hide()
             old.deleteLater()
         # The scroll area goes with it: nothing may scroll or measure it.
@@ -1671,10 +1690,9 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # Issue #45: each chapter load starts with an unread gate, even
         # when navigating Prev/Next within the reader.
         self._read_marked = False
-        # Issue #107: the previous chapter's Next controls die with
-        # self._content above — drop the handles so a stray refresh
-        # can't poke deleted widgets.
-        self._next_btn = None
+        # Issue #107: the previous chapter's footer dies with its body
+        # above — drop the handles so a stray refresh can't poke deleted
+        # widgets. The toolbar's Next button stays.
         self._next_footer = None
         self._next_footer_btn = None
         self._prefetch_fallback_key = None
@@ -1685,7 +1703,10 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # _restore_reader_position re-applies once the images are in.
         self._current_page = 0
         self._view_mode = self._resolve_view_mode()
-        self._fit = self._resolve_fit()
+        # Direction, fit, first page alone, strip width and page gap:
+        # series → global → built-in (session values for a series not in
+        # the library).
+        self._resolve_options()
         self._page_sizes = []
         self._views = []
         self._restore_anchor = None
@@ -1694,134 +1715,15 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._range_clamped = False
         self._furthest = 0
 
+        title = self._manga.get("title", "Unknown")
+        self._update_chrome_for_chapter(title)
+
+        # The body: a scroll area with the pages, or a message.
         self._content = QWidget()
         content_layout = QVBoxLayout(self._content)
         content_layout.setContentsMargins(0, 0, 0, 0)
         content_layout.setSpacing(0)
-
-        # Ensure this widget has a layout
-        if not self.layout():
-            QVBoxLayout(self)
-            self.layout().setContentsMargins(0, 0, 0, 0)
-            self.layout().setSpacing(0)
-        self.layout().addWidget(self._content)
-
-        title = self._manga.get("title", "Unknown")
-
-        # ── Reader header (matches HTML spec.screens.reader.reader_header) ──
-        top = QFrame()
-        top.setStyleSheet(
-            f"background-color: {T.tokens()['surfaces.bg_1']};"
-            f"border-bottom: 1px solid {T.tokens()['surfaces.border']};"
-        )
-        top_layout = QHBoxLayout(top)
-        top_layout.setContentsMargins(24, 12, 24, 12)
-        top_layout.setSpacing(10)
-
-        # Issue #396: the reader buttons take focus from Tab only. A
-        # click leaves focus on the page, so Space, arrows and the
-        # other reader keys keep working instead of going to the button
-        # just clicked.
-        back_btn = QPushButton("‹ Back")
-        back_btn.setProperty("variant", "ghost")
-        back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        back_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        back_btn.clicked.connect(lambda: self.app.show_page("detail", manga=self._manga))
-        top_layout.addWidget(back_btn)
-
-        # Title: '{manga_title} · Chapter {n} — {chapter_title}'
-        title_text = (
-            f"<b style='color:{T.tokens()['text.t_1']}'>{title}</b>  "
-            f"<span style='color:{T.tokens()['text.t_3']}'>·  Chapter {self._chapter}</span>"
-        )
-        title_label = QLabel(title_text)
-        title_label.setStyleSheet(f"font-size: 13pt;")
-        top_layout.addWidget(title_label)
-
-        top_layout.addStretch()
-
-        # Chapter navigation
-        prev_ch = self._navigation_neighbor(-1, title)
-        next_ch = self._navigation_neighbor(+1, title)
-
-        if prev_ch is not None:
-            prev_btn = QPushButton("‹ Prev")
-            prev_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            prev_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            prev_btn.clicked.connect(lambda checked=False, c=prev_ch: self._navigate_chapter(c))
-            top_layout.addWidget(prev_btn)
-
-        # Issue #107: the Next button always exists (hidden without a
-        # successor) so a prefetched chapter finishing mid-read can
-        # reveal it via _refresh_next_controls instead of a full reload.
-        # It resolves its target on click, so no chapter is captured.
-        self._next_btn = QPushButton("Next ›")
-        self._next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._next_btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self._next_btn.clicked.connect(
-            lambda checked=False: self._go_next_chapter())
-        self._next_btn.setVisible(next_ch is not None)
-        top_layout.addWidget(self._next_btn)
-
-        # ── Layout toggle (issues #24, #32) ─────────────────────────────
-        # Three iconified buttons (same style as the zoom +/- chip):
-        # continuous scroll, single page, two-up. The active layout's
-        # icon is accent-tinted in _refresh_mode_btns.
-        self._mode_btns = {}
-        for mode, icon_name, label, tip in (
-            ("continuous", "view_continuous", "Continuous scroll",
-             "Continuous vertical scroll"),
-            ("single", "view_single", "Single page", "Single page at a time"),
-            ("double", "view_dual", "Two-page spread", "Two-page spreads"),
-        ):
-            btn = QPushButton()
-            btn.setFixedSize(36, 28)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            btn.setToolTip(tip)
-            # Icon-only: the tooltip alone ends up as the description,
-            # leaving no name (issue #394).
-            btn.setAccessibleName(label)
-            btn.clicked.connect(lambda checked=False, m=mode: self._set_view_mode(m))
-            self._mode_btns[mode] = (btn, icon_name)
-            top_layout.addWidget(btn)
-        self._refresh_mode_btns()
-
-        # Zoom chip
-        zoom_minus = QPushButton("−")
-        zoom_minus.setToolTip("Zoom out")
-        zoom_minus.setAccessibleName("Zoom out")
-        zoom_minus.setFixedSize(28, 28)
-        zoom_minus.setCursor(Qt.CursorShape.PointingHandCursor)
-        zoom_minus.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        zoom_minus.clicked.connect(self._zoom_out)
-        top_layout.addWidget(zoom_minus)
-
-        self._zoom_label = QLabel("100%")
-        self._zoom_label.setStyleSheet(
-            f"font-family: 'Geist Mono', monospace; font-size: 10pt;"
-            f"color: {T.tokens()['text.t_3']}; padding: 0 8px;"
-        )
-        top_layout.addWidget(self._zoom_label)
-
-        zoom_plus = QPushButton("+")
-        zoom_plus.setToolTip("Zoom in")
-        zoom_plus.setAccessibleName("Zoom in")
-        zoom_plus.setFixedSize(28, 28)
-        zoom_plus.setCursor(Qt.CursorShape.PointingHandCursor)
-        zoom_plus.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        zoom_plus.clicked.connect(self._zoom_in)
-        top_layout.addWidget(zoom_plus)
-
-        # Page count indicator: '{cur} / {total}' (mono t_3)
-        self._page_indicator = QLabel("— / —")
-        self._page_indicator.setStyleSheet(
-            f"font-family: 'Geist Mono', monospace; font-size: 11pt;"
-            f"color: {T.tokens()['text.t_3']}; padding-left: 12px;"
-        )
-        top_layout.addWidget(self._page_indicator)
-
-        content_layout.addWidget(top)
+        self._body_layout.addWidget(self._content)
 
         # MangaDex chapters credit MangaDex and the scanlation group, and a
         # chapter from a group that asked for removal is not shown.
@@ -1839,18 +1741,16 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         is_mangadex = source in ("mangadex.org", "api.mangadex.org")
         unavailable = is_mangadex and bool(
             removed_group_ids(self.app.config) & set(entry.get("group_ids", [])))
+        credit = ""
         if is_mangadex:
             names = entry.get("group_names", [])
             credit = "MangaDex" + (" · " + ", ".join(names) if names else "")
-            credit_label = QLabel(credit)
-            credit_label.setTextFormat(Qt.TextFormat.PlainText)
-            credit_label.setProperty("role", "hint")
-            credit_label.setContentsMargins(24, 6, 24, 6)
-            content_layout.addWidget(credit_label)
+        self._set_credit(credit)
 
         # ── Load images ──
         self._images = [] if unavailable else self._find_and_load_chapter()
         self._page_labels.clear()
+        self._fit_page_slot(len(self._images))
 
         if not self._images:
             from ...downloader import _sanitize_filename
@@ -1870,6 +1770,10 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                 empty.setText("This chapter is unavailable at the scanlation group's request. Recheck the series for current chapters.")
             empty.setWordWrap(True)
             content_layout.addWidget(empty, 1)
+            # Back, Prev and Next still work; layout, View options and
+            # zoom have nothing to act on.
+            self._set_view_controls_enabled(False)
+            self._activate_layouts()
             return
 
         # The layout model's view of the chapter: each page's usable
@@ -1887,10 +1791,6 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # after the empty-images bail-out above, so a chapter whose file
         # was cleaned up never touches (or trips over) its stale position.
         self._restore_reader_position()
-
-        self._page_indicator.setText(
-            f"{int(self._zoom_level * 100)}%  |  {len(self._images)} pages"
-        )
 
         # ── Scrollable image area (reader_body) ──
         scroll = QScrollArea()
@@ -1945,7 +1845,7 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
 
         scroll_content = QWidget()
         self._image_layout = QVBoxLayout(scroll_content)
-        self._image_layout.setSpacing(1)
+        self._image_layout.setSpacing(self._strip_gap())
         self._image_layout.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         # The style's margins frame the continuous strip; the paged
         # layouts use their own padding (reader_layout.PAGED_PADDING).
@@ -1953,44 +1853,13 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         scroll.setWidget(scroll_content)
         content_layout.addWidget(scroll, 1)
 
-        # ── Sticky bottom progress (reader_progress) ──
-        # Tracks scroll position vs. document height.
-        progress_bar = QFrame()
-        progress_bar.setStyleSheet(
-            f"background-color: {T.tokens()['surfaces.bg_1']};"
-            f"border-top: 1px solid {T.tokens()['surfaces.border']};"
-        )
-        pb_l = QHBoxLayout(progress_bar)
-        pb_l.setContentsMargins(24, 10, 24, 10)
-        pb_l.setSpacing(12)
-
-        self._progress_left = QLabel(f"Page 1 of {len(self._images)}")
-        self._progress_left.setStyleSheet(f"color: {T.tokens()['text.t_2']}; font-size: 11pt;")
-        pb_l.addWidget(self._progress_left)
-
-        from PySide6.QtWidgets import QProgressBar
-        self._progress_track = QProgressBar()
-        self._progress_track.setRange(0, 1000)  # finer granularity for scroll
-        self._progress_track.setValue(0)
-        self._progress_track.setTextVisible(False)
-        self._progress_track.setFixedHeight(4)
-        self._progress_track.setAccessibleName("Reading progress")
-        pb_l.addWidget(self._progress_track, 1)
-
-        self._progress_pct = QLabel("0%")
-        self._progress_pct.setStyleSheet(
-            f"font-family: 'Geist Mono', monospace; font-size: 10pt;"
-            f"color: {T.tokens()['text.t_3']};"
-        )
-        pb_l.addWidget(self._progress_pct)
-
-        content_layout.addWidget(progress_bar)
-
         # Lay the reader out now, so the first page layout is computed
         # for the real viewport rather than a new widget's default size;
         # a later size change re-fits through the resize debounce.
         self._activate_layouts()
         self._render_images()
+        self._set_view_controls_enabled(True)
+        next_ch = self._navigation_neighbor(+1, title)
 
         # "Next Chapter" button at bottom — continuous mode only: the
         # paged layouts re-render per page, so an in-flow footer would
@@ -2038,11 +1907,15 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         # Issue #107: with the chapter on screen, quietly prepare the
         # next one for manual-mode manga (setting-gated, cache-first).
         self._maybe_prefetch_next()
+        # A paged chapter says which way it reads when it opens.
+        if self._view_mode in self.PAGED_MODES:
+            self._show_hud(DIRECTION_NAMES[self._direction])
 
     def _activate_layouts(self):
-        """Apply the pending layouts of the page stack, the reader page
-        and its content now (Qt otherwise does it from a posted event),
-        so the reader has its real size before it is first laid out.
+        """Apply the pending layouts of the page stack, the reader page,
+        its chrome, the body slot and the body now (Qt otherwise does it
+        from a posted event), so the reader has its real size before it
+        is first laid out.
 
         Only while the reader is on screen: a reader that was never shown
         has no real size yet, and laying it out would give the scroll
@@ -2051,7 +1924,8 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         if not self.isVisible():
             return
         self._show_new_content()
-        for widget in (self.parentWidget(), self, self._content):
+        for widget in (self.parentWidget(), self, self._chrome,
+                       self._body_slot, self._content):
             layout = widget.layout() if widget is not None else None
             if layout is None:
                 continue
@@ -2061,25 +1935,32 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
                 pass
 
     def _show_new_content(self):
-        """Show the reader's freshly built content now, as Qt would one
-        event-loop turn later: until then the layouts count it as empty
+        """Show the reader's freshly built widgets now, as Qt would one
+        event-loop turn later: until then the layouts count them as empty
         and the first page layout would use a provisional size, then jump.
-        Widgets hidden on purpose (Next without a successor) stay hidden."""
-        content = self._content
-        if content is None:
+        Covers the chrome (new only on the first chapter) two levels down
+        and the body one level down. Widgets hidden on purpose (Prev or
+        Next without a chapter, the credit line, the HUD) stay hidden."""
+        self._show_pending(self._chrome, 2)
+        self._show_pending(self._content, 1)
+
+    def _show_pending(self, widget, depth: int):
+        if widget is None:
             return
-        layout = content.layout()
-        widgets = [content] + [
-            layout.itemAt(i).widget() for i in range(layout.count())
-            if layout.itemAt(i) is not None
-            and layout.itemAt(i).widget() is not None]
-        for widget in widgets:
-            try:
-                if (widget.isHidden() and not widget.testAttribute(
-                        Qt.WidgetAttribute.WA_WState_ExplicitShowHide)):
-                    widget.show()
-            except RuntimeError:
-                pass
+        try:
+            if (widget.isHidden() and not widget.testAttribute(
+                    Qt.WidgetAttribute.WA_WState_ExplicitShowHide)):
+                widget.show()
+            layout = widget.layout()
+        except RuntimeError:
+            return
+        if depth <= 0 or layout is None:
+            return
+        for i in range(layout.count()):
+            item = layout.itemAt(i)
+            child = item.widget() if item is not None else None
+            if child is not None:
+                self._show_pending(child, depth - 1)
 
     def _find_and_load_chapter(self) -> List[PageRef]:
         # Issue #111: the downloader saves under the *sanitized* title

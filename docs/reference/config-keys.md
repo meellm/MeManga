@@ -6,7 +6,7 @@
 - **[Email and Kindle](#email-and-kindle):** [`email.kindle_email`](#email-kindle-email) · [`email.sender_email`](#email-sender-email) · [`email.smtp_server`](#email-smtp-server) · [`email.smtp_port`](#email-smtp-port) · [`email.smtp_tls`](#email-smtp-tls) · [`email.smtp_timeout`](#email-smtp-timeout) · [`email.max_email_mb`](#email-max-email-mb) · [`email.app_password`](#email-app-password) · [`email.kindle_scope`](#email-kindle-scope)
 - **[Scheduled checks](#scheduled-checks):** [`cron.enabled`](#cron-enabled) · [`cron.time`](#cron-time)
 - **[Desktop app](#desktop-app):** [`gui.sort_by`](#gui-sort-by) · [`gui.auto_check`](#gui-auto-check) · [`gui.auto_check_interval`](#gui-auto-check-interval) · [`gui.reader_prefetch_next`](#gui-reader-prefetch-next) · [`gui.network_check`](#gui-network-check) · [`gui.network_check_hosts`](#gui-network-check-hosts) · [`gui.mangadex_cover_fallback`](#gui-mangadex-cover-fallback) · [`gui.search_chapter_counts`](#gui-search-chapter-counts) · [`gui.cover_cache_max_mb`](#gui-cover-cache-max-mb) · [`gui.max_concurrent_downloads`](#gui-max-concurrent-downloads) · [`gui.view_mode`](#gui-view-mode) · [`gui.reader_view_mode`](#gui-reader-view-mode) · [`gui.reader_dual_page`](#gui-reader-dual-page) · [`gui.browser_install_skipped`](#gui-browser-install-skipped) · [`gui.download_dir_confirmed`](#gui-download-dir-confirmed)
-- **[Reader](#reader):** [`reader.remove_after_read`](#reader-remove-after-read)
+- **[Reader](#reader):** [`reader.remove_after_read`](#reader-remove-after-read) · [`reader.direction`](#reader-direction) · [`reader.fit`](#reader-fit) · [`reader.cover_alone`](#reader-cover-alone) · [`reader.strip_width`](#reader-strip-width) · [`reader.page_gap`](#reader-page-gap) · [`reader.click_zones`](#reader-click-zones)
 - **[MangaDex](#mangadex):** [`mangadex.data_saver`](#mangadex-data-saver) · [`mangadex.removed_group_ids`](#mangadex-removed-group-ids)
 - **[Partial chapters](#partial-chapters):** [`partial_chapters.enabled`](#partial-chapters-enabled) · [`partial_chapters.threshold_percent`](#partial-chapters-threshold-percent)
 - **[Trackers](#trackers):** [`trackers.auto_sync`](#trackers-auto-sync) · [`trackers.anilist.client_id`](#trackers-anilist-client-id) · [`trackers.mal.client_id`](#trackers-mal-client-id) · [`trackers.mal.redirect_uri`](#trackers-mal-redirect-uri)
@@ -272,7 +272,7 @@ Layout of the library in the desktop app.
 
 ### gui.reader_view_mode
 
-Reader layout for a manga without a layout of its own. A layout chosen in the reader is stored with the manga; this key is only written when that manga is no longer in the library.
+Reader layout for a manga without a layout of its own. A layout chosen in the reader is stored with the manga; this key is written by "Use as default for all series" in the reader's View options, and when that manga is no longer in the library.
 
 - **Type:** one of `continuous`, `single`, `double`
 - **Default:** not in a new config file. While it is missing, `continuous` is used, or `double` when `gui.reader_dual_page` is `true`.
@@ -313,6 +313,66 @@ Delete a chapter's downloaded file after you have read it in the built-in reader
 - **Type:** `true` or `false`
 - **Default:** `false`
 - **Change it:** in the desktop app, Settings → Advanced; `memanga config set reader.remove_after_read VALUE`.
+
+### reader.direction
+
+<Badge type="info" text="Not in v0.5.0" />
+
+Reading direction of the single-page and two-page layouts: `rtl` (right to left, as manga) or `ltr`. In a spread the lower page number is on the right with `rtl`, and the left arrow key goes forward. A manga's own choice wins over this.
+
+- **Type:** one of `rtl`, `ltr`
+- **Default:** `rtl`
+- **Change it:** in the desktop app, View options in the reader; `memanga config set reader.direction VALUE`.
+
+### reader.fit
+
+<Badge type="info" text="Not in v0.5.0" />
+
+How a page fits the window in the single-page and two-page layouts: the whole page, the width, the height, or the original size. A manga's own choice wins over this.
+
+- **Type:** one of `page`, `width`, `height`, `original`
+- **Default:** `page`
+- **Change it:** in the desktop app, View options in the reader; `memanga config set reader.fit VALUE`.
+
+### reader.cover_alone
+
+<Badge type="info" text="Not in v0.5.0" />
+
+Show the first page alone in the two-page layout, so spreads pair as printed. A manga's own choice wins over this.
+
+- **Type:** `true` or `false`
+- **Default:** `true`
+- **Change it:** in the desktop app, View options in the reader; `memanga config set reader.cover_alone VALUE`.
+
+### reader.strip_width
+
+<Badge type="info" text="Not in v0.5.0" />
+
+Width of the continuous strip: `narrow`, `medium`, `wide` or `window` (as wide as the window). A manga's own choice wins over this.
+
+- **Type:** one of `narrow`, `medium`, `wide`, `window`
+- **Default:** `medium`
+- **Change it:** in the desktop app, View options in the reader; `memanga config set reader.strip_width VALUE`.
+
+### reader.page_gap
+
+<Badge type="info" text="Not in v0.5.0" />
+
+Space between pages in the continuous strip: `none` or `small`. A manga's own choice wins over this.
+
+- **Type:** one of `none`, `small`
+- **Default:** `none`
+- **Change it:** in the desktop app, View options in the reader; `memanga config set reader.page_gap VALUE`.
+
+### reader.click_zones
+
+<Badge type="info" text="Not in v0.5.0" />
+
+Clicking the left or right third of a page in the built-in reader turns the page.
+
+- **Type:** `true` or `false`
+- **Default:** `true`
+- **Change it:** `memanga config set reader.click_zones VALUE`.
 
 ## MangaDex
 

@@ -160,6 +160,33 @@ reader:
   # built-in reader.
   remove_after_read: false
 
+  # Reading direction of the single-page and two-page layouts: rtl (right
+  # to left, as manga) or ltr. In a spread the lower page number is on the
+  # right with rtl, and the left arrow key goes forward. A manga's own
+  # choice wins over this.
+  direction: "rtl"
+
+  # How a page fits the window in the single-page and two-page layouts:
+  # the whole page, the width, the height, or the original size. A manga's
+  # own choice wins over this.
+  fit: "page"
+
+  # Show the first page alone in the two-page layout, so spreads pair as
+  # printed. A manga's own choice wins over this.
+  cover_alone: true
+
+  # Width of the continuous strip: narrow, medium, wide or window (as wide
+  # as the window). A manga's own choice wins over this.
+  strip_width: "medium"
+
+  # Space between pages in the continuous strip: none or small. A manga's
+  # own choice wins over this.
+  page_gap: "none"
+
+  # Clicking the left or right third of a page in the built-in reader
+  # turns the page.
+  click_zones: true
+
 # MangaDex
 mangadex:
   # Download MangaDex chapters as smaller, compressed images.

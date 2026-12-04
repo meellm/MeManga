@@ -10,13 +10,33 @@ from PySide6.QtWidgets import QHBoxLayout
 
 from .. import theme as T
 from . import reader_layout as rl
+from .reader_chrome import DIRECTION_NAMES
+
+# Reading options: option → (series key, global key, built-in, choices).
+# The reader keeps each one's current value in ``_<option>``.
+READER_OPTIONS = {
+    "direction": ("reader_direction", "reader.direction", "rtl",
+                  ("rtl", "ltr")),
+    "fit": ("reader_fit", "reader.fit", rl.DEFAULT_FIT, rl.FITS),
+    "cover_alone": ("reader_cover_alone", "reader.cover_alone", True, ()),
+    "strip_width": ("reader_strip_width", "reader.strip_width", "medium",
+                    tuple(rl.STRIP_WIDTHS)),
+    "page_gap": ("reader_page_gap", "reader.page_gap", "none",
+                 tuple(rl.STRIP_GAPS)),
+}
+# Everything "Reset this series" removes: the layout and the options.
+SERIES_KEYS = ("reader_mode",) + tuple(
+    series for series, _g, _d, _c in READER_OPTIONS.values())
 
 
 class ReaderViewModeMixin:
-    """Layout choice, fit, page turning and per-layout page placement.
+    """Layout choice, reading options, page turning and per-layout page
+    placement.
 
     ReaderPage initialises the state used here (``_view_mode``,
-    ``_current_page``, ``_views``, ``_fit``, ``_mode_btns``, ``_images``,
+    ``_current_page``, ``_views``, the reading options ``_direction``,
+    ``_fit``, ``_cover_alone``, ``_strip_width`` and ``_page_gap``, the
+    session choices, ``_mode_btns``, ``_images``,
     ``_scroll``, ``_image_layout``, ``_page_labels`` and the lazy-loading
     fields) and provides ``_rebuild_images``, ``_rebuild_page_widgets``,
     ``_page_label``, ``_view_sizes``, ``_strip_page_sizes``, the anchor
@@ -106,11 +126,12 @@ class ReaderViewModeMixin:
             return "double"
         return "continuous"
 
-    def _set_view_mode(self, mode: str):
-        """Switch layout, persist it for this manga, and re-render at the
-        same place: continuous → paged opens the view holding the page
-        that fills most of the window, paged → continuous puts the top of
-        the view's first page at the top of the window."""
+    def _set_view_mode(self, mode: str, store: bool = True):
+        """Switch layout, persist it for this manga (unless *store* is
+        off: a reset re-resolving it), and re-render at the same place:
+        continuous → paged opens the view holding the page that fills
+        most of the window, paged → continuous puts the top of the view's
+        first page at the top of the window."""
         if mode not in self.VIEW_MODES or mode == self._view_mode:
             return
         page = None
@@ -121,7 +142,7 @@ class ReaderViewModeMixin:
                 page = self._dominant_page()
         self._view_mode = mode
 
-        if not self._store_manga_value("reader_mode", mode):
+        if store and not self._store_manga_value("reader_mode", mode):
             # Manga not in config (e.g. removed mid-read): fall back to
             # the global default so the choice still sticks.
             self.app.config.set("gui.reader_view_mode", mode)
@@ -151,6 +172,8 @@ class ReaderViewModeMixin:
             self._hold_anchor(rl.Anchor(self._current_page, 0.0)
                               if page is not None else None)
             self._update_progress_display(mark=False)
+        # The highest zoom allowed depends on the layout.
+        self._show_zoom_label()
 
     def _dominant_page(self) -> int:
         """Continuous: the page that fills most of the viewport, or the
@@ -167,16 +190,141 @@ class ReaderViewModeMixin:
         return rl.dominant_page(self._page_offsets, self._page_heights, top,
                                 viewport_h)
 
-    # ── Fit (paged layouts) ───────────────────────────────────────────
+    # ── Reading options (direction, fit, spreads, strip) ──────────────
+    # Each resolves series value → global key → built-in; an invalid
+    # value at one level falls through to the next. A series not in the
+    # library keeps its choices for the session instead of a series value.
 
-    def _resolve_fit(self) -> str:
-        """Paged fit mode for the current manga: its ``reader_fit`` when
-        valid, else the built-in default. A manga not in the config keeps
-        the fit chosen in this session."""
-        found, fit = self._manga_entry_value("reader_fit")
-        if not found:
-            return rl.resolve_fit(self._fit)
-        return rl.resolve_fit(fit)
+    def _option_valid(self, option: str, value) -> bool:
+        _series, _global, default, choices = READER_OPTIONS[option]
+        if isinstance(default, bool):
+            return isinstance(value, bool)
+        return isinstance(value, str) and value in choices
+
+    def _session_values(self) -> dict:
+        """In-memory choices of the series on screen when it is not in
+        the library; another series starts with none."""
+        title = (self._manga or {}).get("title", "")
+        if self._session_title != title:
+            self._session_title = title
+            self._session_options = {}
+        return self._session_options
+
+    def _resolve_option(self, option: str):
+        series_key, global_key, default, _choices = READER_OPTIONS[option]
+        found, value = self._manga_entry_value(series_key)
+        if found:
+            if self._option_valid(option, value):
+                return value
+        else:
+            session = self._session_values()
+            if option in session:
+                return session[option]
+        value = self.app.config.get(global_key)
+        if self._option_valid(option, value):
+            return value
+        return default
+
+    def _resolve_options(self):
+        """Resolve every reading option for the series on screen.
+        Opening another series drops the session choices of the last."""
+        self._session_values()
+        for option in READER_OPTIONS:
+            setattr(self, "_" + option, self._resolve_option(option))
+
+    def _store_option(self, option: str, value):
+        """Remember *option* for this series only: its series key, or the
+        session when the series is not in the library."""
+        if not self._store_manga_value(READER_OPTIONS[option][0], value):
+            self._session_values()[option] = value
+
+    def _set_option(self, option: str, value):
+        """Apply a View options choice and remember it for this series.
+        Every change relays the chapter out through _rebuild_images, so
+        the reading position is held and nothing is marked read."""
+        if option not in READER_OPTIONS or not self._option_valid(
+                option, value):
+            return
+        if option == "fit":
+            self._set_fit(value)
+            return
+        if value == getattr(self, "_" + option):
+            return
+        setattr(self, "_" + option, value)
+        self._store_option(option, value)
+        if option == "direction":
+            if self._view_mode == "double":
+                self._rebuild_images()  # the pair changes sides
+            if self._view_mode in self.PAGED_MODES:
+                self._show_hud(DIRECTION_NAMES[value])
+        elif option == "cover_alone":
+            if self._view_mode == "double":
+                self._rebuild_views_keeping_start()
+        elif self._view_mode == "continuous":
+            # Strip width or page gap.
+            self._rebuild_images()
+
+    def _rebuild_views_keeping_start(self):
+        """Two-up: build the spreads again with the page on screen kept
+        as a view start, then lay that view out from its top."""
+        if not self._images:
+            return
+        self._views = self._build_views(keep_start=self._current_page)
+        self._current_page = self._views[
+            rl.view_index(self._views, self._current_page)][0]
+        self._rebuild_images(to_page_start=True)
+
+    def _series_has_options(self) -> bool:
+        """True when this series has its own layout or reading option to
+        reset."""
+        title = (self._manga or {}).get("title", "")
+        for entry in self.app.config.get("manga", []) or []:
+            if entry.get("title") == title:
+                return any(key in entry for key in SERIES_KEYS)
+        return bool(self._session_values())
+
+    def _use_as_default(self):
+        """Write this series' effective layout and reading options to the
+        global keys in one save. Other series' own values stay."""
+        config = self.app.config
+        config.set("gui.reader_view_mode", self._view_mode)
+        for option, (_series, global_key, _d, _c) in READER_OPTIONS.items():
+            config.set(global_key, getattr(self, "_" + option))
+        config.save()
+        self._show_hud("Saved as default")
+
+    def _reset_series(self):
+        """Drop this series' own layout and reading options, follow the
+        global keys again and lay out at the same place."""
+        title = (self._manga or {}).get("title", "")
+
+        def _drop(entry):
+            for key in SERIES_KEYS:
+                entry.pop(key, None)
+        if not (title and self.app.config.update_manga(title, _drop)):
+            self._session_values().clear()
+
+        before = {option: getattr(self, "_" + option)
+                  for option in READER_OPTIONS}
+        self._resolve_options()
+        changed = {option for option in READER_OPTIONS
+                   if getattr(self, "_" + option) != before[option]}
+        mode = self._resolve_view_mode()
+        if mode != self._view_mode:
+            # Switches the way the layout buttons do, without storing.
+            self._set_view_mode(mode, store=False)
+        elif self._images and self._scroll is not None:
+            paged = self._view_mode in self.PAGED_MODES
+            if paged and "cover_alone" in changed and mode == "double":
+                self._rebuild_views_keeping_start()
+            elif paged and "fit" in changed:
+                self._rebuild_images(to_page_start=True)
+            elif changed & ({"direction"} if paged
+                            else {"strip_width", "page_gap"}):
+                self._rebuild_images()
+        self._show_hud("Reset to default")
+
+    # ── Fit (paged layouts) ───────────────────────────────────────────
 
     def _set_fit(self, fit: str):
         """Change the paged fit mode, remember it for this manga, and
@@ -185,23 +333,25 @@ class ReaderViewModeMixin:
         if fit not in rl.FITS or fit == self._fit:
             return
         self._fit = fit
-        self._store_manga_value("reader_fit", fit)
+        self._store_option("fit", fit)
         if self._view_mode in self.PAGED_MODES:
             self._rebuild_images(to_page_start=True)
 
     def _refresh_mode_btns(self):
-        """Accent-tint the active layout's toolbar button."""
+        """Accent-tint and check the active layout's toolbar button."""
         from ..assets.icons import icon as _ic
         from PySide6.QtCore import QSize
         for mode, (btn, icon_name) in self._mode_btns.items():
-            color = (T.tokens()["accent.primary"] if mode == self._view_mode
+            current = mode == self._view_mode
+            color = (T.tokens()["accent.primary"] if current
                      else T.tokens()["text.t_2"])
             btn.setIcon(_ic(icon_name, color, 16))
             btn.setIconSize(QSize(16, 16))
-            # The tint is visual only; say which layout is active.
+            btn.setChecked(current)
+            # Say which layout is active in the description as well.
             tip = btn.toolTip()
             btn.setAccessibleDescription(
-                f"{tip}, current layout" if mode == self._view_mode else tip)
+                f"{tip}, current layout" if current else tip)
 
     def _render_images(self, measure: bool = True):
         # Issue #389: page widgets start as fixed-size placeholders; decoded
@@ -244,6 +394,7 @@ class ReaderViewModeMixin:
             # range, resume position and read rule behave as if the
             # whole chapter were loaded.
             self._page_target_w = int(self._strip_column() * self._zoom_level)
+            self._image_layout.setSpacing(self._strip_gap())
             spacing = max(0, self._image_layout.spacing())
             top = self._image_layout.contentsMargins().top()
             for index, size in enumerate(self._strip_page_sizes()):
@@ -275,16 +426,18 @@ class ReaderViewModeMixin:
             return
 
         # ── Two-up (issues #24, #32): one spread, two pages at one
-        # common height, touching, fitted as a unit. Left to right
-        # for now.
+        # common height, touching, fitted as a unit. Right to left puts
+        # the lower page number on the right. _page_labels stays in page
+        # order; only the on-screen order follows the direction.
         spread = QHBoxLayout()
         spread.setSpacing(0)
         spread.setContentsMargins(0, 0, 0, 0)
         spread.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        for index in (first, last):
-            lbl = self._page_label(index, sizes[index])
+        pair = [self._page_label(index, sizes[index])
+                for index in (first, last)]
+        self._page_labels.extend(pair)
+        for lbl in (pair if self._direction == "ltr" else reversed(pair)):
             spread.addWidget(lbl)
-            self._page_labels.append(lbl)
 
         self._image_layout.addLayout(spread)
         for lbl in self._page_labels:

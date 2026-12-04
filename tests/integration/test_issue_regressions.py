@@ -661,6 +661,8 @@ def test_issue_104_deletion_failure_keeps_downloaded(app_window, qapp,
 def test_issue_32_single_mode_arrows_turn_pages(app_window, qapp,
                                                   sample_manga, make_cbz):
     from PySide6.QtCore import Qt
+    # Left to right, so Right is forward (right to left is the default).
+    app_window.config.set("reader.direction", "ltr")
     reader = _open_reader(app_window, qapp, sample_manga, make_cbz,
                           chapters=("1", "2"), pages=4)
     reader._set_view_mode("single")
@@ -700,6 +702,8 @@ def test_issue_32_single_mode_space_pgdn_home_end(app_window, qapp,
 def test_issue_32_double_mode_steps_by_spread(app_window, qapp,
                                                 sample_manga, make_cbz):
     from PySide6.QtCore import Qt
+    # Left to right, so Right is forward (right to left is the default).
+    app_window.config.set("reader.direction", "ltr")
     reader = _open_reader(app_window, qapp, sample_manga, make_cbz, pages=5)
     reader._set_view_mode("double")
     qapp.processEvents()
@@ -722,6 +726,8 @@ def test_issue_32_right_at_last_page_stays_in_chapter(app_window, qapp,
                                                         sample_manga,
                                                         make_cbz):
     from PySide6.QtCore import Qt
+    # Left to right, so Right is forward (right to left is the default).
+    app_window.config.set("reader.direction", "ltr")
     reader = _open_reader(app_window, qapp, sample_manga, make_cbz,
                           chapters=("1", "2"), pages=2)
     reader._set_view_mode("single")

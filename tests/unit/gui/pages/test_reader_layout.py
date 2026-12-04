@@ -150,7 +150,20 @@ class TestStrip:
         assert rl.strip_column_width(1000) == 960
         assert rl.strip_column_width(3000) == 1200
         assert rl.strip_column_width(200) == 800
-        assert rl.strip_column_width(3000, fit_width=False) == 800
+
+    def test_width_presets_cap_the_column(self):
+        widths = rl.STRIP_WIDTHS
+        assert widths == {"narrow": 720, "medium": 900, "wide": 1200,
+                          "window": None}
+        assert rl.strip_column_width(3000, widths["narrow"]) == 720
+        assert rl.strip_column_width(3000, widths["medium"]) == 900
+        assert rl.strip_column_width(3000, widths["wide"]) == 1200
+        assert rl.strip_column_width(3000, widths["window"]) == 2960
+        # A narrow viewport gives less than the preset; below the minimum
+        # the fallback width applies.
+        assert rl.strip_column_width(800, widths["wide"]) == 760
+        assert rl.strip_column_width(200, widths["window"]) == 800
+        assert rl.STRIP_GAPS == {"none": 0, "small": 8}
 
     def test_page_shrinks_to_column_never_enlarges(self):
         assert rl.strip_page_size((1000, 3000), 500) == (500, 1500)

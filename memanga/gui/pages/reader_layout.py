@@ -48,6 +48,10 @@ STRIP_MARGIN = 40
 STRIP_MAX_WIDTH = 1200
 STRIP_MIN_WIDTH = 300
 STRIP_DEFAULT_WIDTH = 800
+# Strip width presets (column cap in logical px; None = the window's
+# width) and the gap between strip pages, by stored name.
+STRIP_WIDTHS = {"narrow": 720, "medium": 900, "wide": 1200, "window": None}
+STRIP_GAPS = {"none": 0, "small": 8}
 
 # Height of the stand-in shape of a page whose size is unknown, per
 # unit of width (a 2:3 portrait page).
@@ -230,13 +234,14 @@ def view_sizes(sizes: Sequence[Size], viewport: Size, fit: str,
 # ── Continuous strip ─────────────────────────────────────────────────────
 
 
-def strip_column_width(viewport_width: int, fit_width: bool = True) -> int:
-    """Width of the continuous column: the viewport less STRIP_MARGIN,
-    at most STRIP_MAX_WIDTH; the default width when the viewport is too
-    narrow to use or fit-to-width is off."""
-    if not fit_width:
-        return STRIP_DEFAULT_WIDTH
-    width = min(int(viewport_width) - STRIP_MARGIN, STRIP_MAX_WIDTH)
+def strip_column_width(viewport_width: int,
+                       cap: Optional[int] = STRIP_MAX_WIDTH) -> int:
+    """Width of the continuous column: the viewport less STRIP_MARGIN, at
+    most *cap* (a strip width preset; None for no cap); the default width
+    when the viewport is too narrow to use."""
+    width = int(viewport_width) - STRIP_MARGIN
+    if cap is not None:
+        width = min(width, int(cap))
     return STRIP_DEFAULT_WIDTH if width < STRIP_MIN_WIDTH else width
 
 
