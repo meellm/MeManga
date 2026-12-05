@@ -361,7 +361,15 @@ class Sidebar(QWidget):
             "Check failed" if check_failed_outright(data or {})
             else "All caught up")
         self._sync_dot.set_active(False)
-        QTimer.singleShot(2000, lambda: self._sync_progress.setValue(0))
+        # A timer per check, owned by the sidebar: deleting the sidebar
+        # deletes it, so the reset never runs on a deleted bar. It deletes
+        # itself once it has fired.
+        reset = QTimer(self)
+        reset.setSingleShot(True)
+        reset.setInterval(2000)
+        reset.timeout.connect(lambda: self._sync_progress.setValue(0))
+        reset.timeout.connect(reset.deleteLater)
+        reset.start()
         self._refresh_sync_card()
 
     def _refresh_sync_card(self):

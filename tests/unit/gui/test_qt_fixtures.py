@@ -1,6 +1,7 @@
 """The shared Qt fixtures: a GUI test starts without the widgets earlier
 tests left for the garbage collector, and a main window a test is done
-with is deleted, not only closed, so windows do not pile up."""
+with is deleted, not only closed, so windows do not pile up; a delayed
+callback of a deleted window is not called."""
 
 from __future__ import annotations
 
@@ -80,3 +81,24 @@ def test_closed_main_windows_do_not_accumulate(theme, retire_window):
         assert retire_window(window) is True
         assert not shiboken6.isValid(window)
         assert (len(app.allWidgets()), len(app.topLevelWidgets())) == before
+
+
+def test_the_sync_bar_resets_after_its_delay_and_never_on_a_deleted_window(
+        theme, qtbot, retire_window):
+    from memanga.gui.app import MeMangaApp
+
+    window = MeMangaApp()
+    sidebar = window._sidebar
+    sidebar._on_check_done({})
+    assert sidebar._sync_progress.value() == 100
+    # On a live window the bar still goes back to empty.
+    qtbot.wait(2500)
+    assert sidebar._sync_progress.value() == 0
+
+    sidebar._on_check_done({})
+    assert sidebar._sync_progress.value() == 100
+    assert retire_window(window) is True
+    # The window is gone before the delay ends: the reset is not called.
+    with qtbot.capture_exceptions() as raised:
+        qtbot.wait(2500)
+    assert raised == []

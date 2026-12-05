@@ -587,9 +587,17 @@ class DownloadsPage(BasePage):
         if item:
             item.set_complete(data.get("path"), partial=data.get("partial"))
             attempt = item.attempt
-            QTimer.singleShot(
-                2000, lambda tid=task_id, d=data, row=item, n=attempt:
+            # A timer per completion, owned by the page: deleting the page
+            # deletes it, so the move never runs on a deleted page. It
+            # deletes itself once it has fired.
+            move = QTimer(self)
+            move.setSingleShot(True)
+            move.setInterval(2000)
+            move.timeout.connect(
+                lambda tid=task_id, d=data, row=item, n=attempt:
                 self._move_to_completed(tid, d, row=row, attempt=n))
+            move.timeout.connect(move.deleteLater)
+            move.start()
         self._schedule_refresh()
 
     def _on_error(self, data):

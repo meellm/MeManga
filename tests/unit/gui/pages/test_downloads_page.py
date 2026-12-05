@@ -316,18 +316,46 @@ def test_completion_timer_does_not_move_a_restarted_row(
     import types
     import memanga.gui.pages.downloads as downloads_mod
     later = []
-    monkeypatch.setattr(downloads_mod, "QTimer", types.SimpleNamespace(
-        singleShot=lambda ms, fn: later.append(fn)))
+
+    class _Timer:
+        """Records the delay a completion starts; fired by the test."""
+        def __init__(self, parent):
+            self.parent, self.single, self.interval = parent, None, None
+            self.slots, self.started, self.deleted = [], False, False
+            self.timeout = types.SimpleNamespace(connect=self.slots.append)
+            later.append(self)
+
+        def setSingleShot(self, on):
+            self.single = on
+
+        def setInterval(self, ms):
+            self.interval = ms
+
+        def start(self):
+            self.started = True
+
+        def deleteLater(self):
+            self.deleted = True
+
+        def __call__(self):
+            for slot in list(self.slots):
+                slot()
+
+    monkeypatch.setattr(downloads_mod, "QTimer", _Timer)
     page = app_window._pages["downloads"]
     _publish(app_window, qapp, "download_started", task_id="M:1", title="M",
              chapter="1")
     _publish(app_window, qapp, "download_complete", task_id="M:1", title="M",
              chapter="1", path=None)
     assert _row(page)[0] == "saved"
+    # One 2 s single shot per completion, owned by the page.
+    assert (later[0].parent, later[0].single, later[0].interval,
+            later[0].started) == (page, True, 2000, True)
     # Asked for again within the 2 s before the move.
     _publish(app_window, qapp, "download_queued", task_id="M:1", title="M",
              chapter="1", source="a.test")
     later[0]()
+    assert later[0].deleted   # a fired timer goes away
     assert _row(page)[0] == "queued"
     assert page._completed_widgets == []
     # A completion nobody restarted moves as before.
@@ -335,11 +363,40 @@ def test_completion_timer_does_not_move_a_restarted_row(
              chapter="2")
     _publish(app_window, qapp, "download_complete", task_id="M:2", title="M",
              chapter="2", path=None)
+    assert later[1] is not later[0] and later[1].parent is page
     later[1]()
     assert "M:2" not in page._active_items
     assert len(page._completed_widgets) == 1
     page._run_refresh()
     assert page._tab_buttons["completed"].text() == "Completed  1"
+
+
+def test_a_saved_row_moves_after_its_delay_and_never_on_a_deleted_page(
+        theme, qapp, qtbot, retire_window):
+    from memanga.gui.app import MeMangaApp
+
+    window = MeMangaApp()
+    page = window._pages["downloads"]
+    _publish(window, qapp, "download_started", task_id="M:1", title="M",
+             chapter="1")
+    _publish(window, qapp, "download_complete", task_id="M:1", title="M",
+             chapter="1", path=None)
+    assert _row(page)[0] == "saved"
+    # On a live page the delay still moves the row.
+    qtbot.wait(2500)
+    assert "M:1" not in page._active_items
+    assert len(page._completed_widgets) == 1
+
+    _publish(window, qapp, "download_started", task_id="M:2", title="M",
+             chapter="2")
+    _publish(window, qapp, "download_complete", task_id="M:2", title="M",
+             chapter="2", path=None)
+    assert _row(page, "M:2")[0] == "saved"
+    assert retire_window(window) is True
+    # The page is gone before its delay ends: the move is not called.
+    with qtbot.capture_exceptions() as raised:
+        qtbot.wait(2500)
+    assert raised == []
 
 
 def test_cancel_of_an_earlier_attempt_keeps_the_new_row(
