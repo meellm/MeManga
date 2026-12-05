@@ -87,6 +87,22 @@ def check_failed_outright(payload) -> bool:
     return not payload.get("results") and bool(payload.get("errors"))
 
 
+def _with_downloaded_in_range(selected, listed, from_chapter, title, state):
+    """``selected`` plus the chapters of ``listed`` (the primary source's
+    full list) that start at ``from_chapter`` and are recorded as
+    downloaded: the selection of an explicit redownload. The bound is
+    the one :func:`check_for_updates` applies to ``from_chapter``, so
+    both halves cover the same range. Records are only read."""
+    chosen = {ch.number for ch in selected}
+    again = [
+        ch for ch in listed
+        if ch.numeric > from_chapter - 0.001
+        and ch.number not in chosen
+        and state.is_chapter_downloaded(title, ch.number)
+    ]
+    return sorted([*selected, *again])
+
+
 class BackgroundWorker:
     """Runs download/check/search tasks in background threads."""
 
@@ -225,7 +241,8 @@ class BackgroundWorker:
 
     def check_updates(self, manga_list: list, state, config,
                       force: bool = False, queue_all: bool = False,
-                      request_id=None):
+                      request_id=None, from_chapter: Optional[float] = None,
+                      redownload: bool = False):
         """Check for new chapters across a list of manga.
 
         The library-wide sweep only checks manga whose status is
@@ -241,10 +258,28 @@ class BackgroundWorker:
         chapters for every manga regardless of mode — manual-mode manga
         are otherwise only surfaced, never auto-queued.
 
+        ``from_chapter`` is the request's own inclusive start, passed to
+        :func:`check_for_updates` as `memanga check --from`/`--all` do
+        (0 selects every chapter, chapter 0 and unnumbered labels
+        included). It is fixed when the request is made, so the stored
+        last-chapter cursor is neither read nor written for it, and a
+        download that finishes before this check runs cannot narrow it.
+        Without it the check is the ordinary incremental one.
+
+        ``redownload`` (only with ``from_chapter``) also selects the
+        chapters in range that are recorded as downloaded, once the
+        source has listed them. Their records are left alone: a chapter
+        only replaces its saved copy and records when it downloads again.
+        It is echoed on ``check_complete`` so the Downloads page queues
+        those chapters instead of skipping them.
+
         ``check_complete`` also carries ``errors``: how many
         ``check_error`` events this check published. See
         :func:`check_failed_outright`.
         """
+        # A redownload is a range request; it means nothing without one.
+        redownload = bool(redownload) and from_chapter is not None
+
         def _complete_payload(results, **extra):
             payload = {"results": results, **extra}
             if request_id is not None:
@@ -322,9 +357,18 @@ class BackgroundWorker:
                 logger.debug("Source domain: %s", domain)
 
                 try:
+                    # A normal check makes the same call as before; only an
+                    # explicit request carries its start.
+                    range_kwargs = ({} if from_chapter is None
+                                    else {"from_chapter": from_chapter})
                     new_chapters, all_chapters = check_for_updates(
-                        manga, state, return_all=True,
+                        manga, state, return_all=True, **range_kwargs,
                     )
+                    if redownload:
+                        new_chapters = _with_downloaded_in_range(
+                            new_chapters, all_chapters, from_chapter,
+                            title, state,
+                        )
                     logger.info(
                         "'%s': %d new chapter(s) (total %d available on primary)",
                         title, len(new_chapters), len(all_chapters),
@@ -352,7 +396,7 @@ class BackgroundWorker:
             self._events.publish(
                 "check_complete",
                 _complete_payload(results, queue_all=queue_all,
-                                  errors=errors),
+                                  redownload=redownload, errors=errors),
             )
 
         self._safe_submit(_task)

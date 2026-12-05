@@ -963,6 +963,147 @@ class TestFirstCheckAfterTrackerProgress:
         assert state.library.get_read_elsewhere_upto(title) == 40
 
 
+class TestExplicitDownloadRange:
+    """"Download all" / "Download from chapter" carry their start in the
+    request (``from_chapter``), as `memanga check --all`/`--from` do,
+    instead of rewriting the stored last-chapter cursor for a check
+    that reads it later."""
+
+    TITLE = "Range One"
+    MANGA = {"title": TITLE, "status": "reading", "mode": "auto",
+             "sources": [{"url": "https://mock.test/m", "source": "mock.test"}]}
+
+    @staticmethod
+    def _catalogue(scraper, labels):
+        from memanga.scrapers.base import Chapter
+        scraper._chapters = [
+            Chapter(number=label, title="", url=f"https://mock.test/c/{label}")
+            for label in labels]
+
+    def _check(self, worker, event_bus, state, before_run=None, **kwargs):
+        import time
+        done = []
+        errors = []
+        event_bus.subscribe("check_complete", lambda d: done.append(d))
+        event_bus.subscribe("check_error", lambda d: errors.append(d))
+        worker.check_updates([dict(self.MANGA)], state, config=None,
+                             force=True, queue_all=True, **kwargs)
+        if before_run is not None:
+            before_run()
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not done:
+            event_bus.poll()
+            time.sleep(0.02)
+        event_bus.poll()
+        assert done, "check_complete never fired"
+        return done[0], errors
+
+    @staticmethod
+    def _numbers(payload):
+        [result] = payload["results"]
+        return [c.number for c in result["chapters"]]
+
+    def _state_of(self, state):
+        return (state.get_last_chapter(self.TITLE),
+                list(state.get_downloaded_chapters(self.TITLE)),
+                dict(state.get_partial_chapters(self.TITLE)))
+
+    def test_all_includes_zero_and_unnumbered_and_keeps_cursor(
+            self, worker, event_bus, state, patch_get_scraper):
+        self._catalogue(patch_get_scraper,
+                        ["0", "Extra", "1", "2", "3", "4", "5"])
+        state.add_downloaded_chapter(self.TITLE, "2")
+        state.add_downloaded_chapter(self.TITLE, "3")
+        payload, errors = self._check(worker, event_bus, state,
+                                      from_chapter=0.0)
+        assert errors == []
+        assert sorted(self._numbers(payload)) == sorted(
+            ["0", "Extra", "1", "4", "5"])
+        assert payload["queue_all"] is True and payload["redownload"] is False
+        assert state.get_last_chapter(self.TITLE) == "3"
+
+    def test_from_n_is_inclusive(self, worker, event_bus, state,
+                                 patch_get_scraper):
+        self._catalogue(patch_get_scraper,
+                        ["0", "Extra", "2", "2.5", "3", "3.5", "4"])
+        state.add_downloaded_chapter(self.TITLE, "4")
+        payload, _ = self._check(worker, event_bus, state, from_chapter=3.0)
+        assert self._numbers(payload) == ["3", "3.5"]
+        assert state.get_last_chapter(self.TITLE) == "4"
+
+    def test_normal_check_still_follows_the_cursor(
+            self, worker, event_bus, state, patch_get_scraper):
+        self._catalogue(patch_get_scraper, ["0", "Extra", "1", "2", "3", "4"])
+        state.add_downloaded_chapter(self.TITLE, "2")
+        payload, _ = self._check(worker, event_bus, state)
+        assert self._numbers(payload) == ["3", "4"]
+        assert payload["redownload"] is False
+
+    def test_completion_before_a_queued_request_runs_does_not_narrow_it(
+            self, worker, event_bus, state, patch_get_scraper):
+        # Baseline race: with every worker thread busy, the request waits;
+        # a chapter finishing meanwhile moves the stored cursor to 101.
+        labels = ["0", "Extra"] + [str(n) for n in range(1, 106)]
+        assert len(labels) == 107
+        self._catalogue(patch_get_scraper, labels)
+        gate = threading.Event()
+        busy = [worker.submit_task(lambda: gate.wait(5.0)) for _ in range(3)]
+        assert all(f is not None for f in busy)
+
+        def _download_finishes_then_threads_free():
+            state.add_downloaded_chapter(self.TITLE, "101")
+            assert state.get_last_chapter(self.TITLE) == "101"
+            gate.set()
+
+        try:
+            payload, _ = self._check(
+                worker, event_bus, state, from_chapter=0.0,
+                before_run=_download_finishes_then_threads_free)
+        finally:
+            gate.set()
+        numbers = self._numbers(payload)
+        assert len(numbers) == len(set(numbers)) == 106
+        assert set(numbers) == set(labels) - {"101"}
+
+    def test_redownload_selects_saved_chapters_and_keeps_records(
+            self, worker, event_bus, state, patch_get_scraper):
+        self._catalogue(patch_get_scraper, ["1", "2", "3", "4", "5"])
+        for n in ("1", "3", "4"):
+            state.add_downloaded_chapter(self.TITLE, n)
+        state.add_partial_chapter(self.TITLE, "4", failed_pages=[1],
+                                  total_pages=3)
+        before = self._state_of(state)
+        payload, _ = self._check(worker, event_bus, state,
+                                 from_chapter=3.0, redownload=True)
+        assert self._numbers(payload) == ["3", "4", "5"]
+        assert payload["redownload"] is True
+        # Selecting them again clears nothing; only a saved copy will.
+        assert self._state_of(state) == before
+
+    def test_redownload_without_a_range_is_a_normal_check(
+            self, worker, event_bus, state, patch_get_scraper):
+        self._catalogue(patch_get_scraper, ["1", "2", "3"])
+        state.add_downloaded_chapter(self.TITLE, "2")
+        payload, _ = self._check(worker, event_bus, state, redownload=True)
+        assert self._numbers(payload) == ["3"]
+        assert payload["redownload"] is False
+
+    @pytest.mark.parametrize("redownload", [False, True])
+    def test_failed_discovery_changes_nothing(
+            self, worker, event_bus, state, patch_get_scraper, redownload):
+        self._catalogue(patch_get_scraper, ["1", "2", "3"])
+        patch_get_scraper._raise_on_fetch = True
+        state.add_downloaded_chapter(self.TITLE, "2")
+        state.add_downloaded_chapter(self.TITLE, "3")
+        state.add_partial_chapter(self.TITLE, "3", failed_pages=[1],
+                                  total_pages=3)
+        before = self._state_of(state)
+        payload, errors = self._check(worker, event_bus, state,
+                                      from_chapter=0.0, redownload=redownload)
+        assert payload["results"] == [] and len(errors) == 1
+        assert self._state_of(state) == before
+
+
 class TestSearchRelevanceFilter:
     """Regression for the 'searching Blue Lock returns Beastars, Tokyo
     Ghoul, …' bug. Single-manga aggregators (TGManga, BeastarsManga,

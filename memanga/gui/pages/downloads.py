@@ -557,6 +557,9 @@ class DownloadsPage(BasePage):
         # Such a request must queue the resolved chapters regardless of mode;
         # the background sweep only auto-queues auto-mode manga.
         queue_all = data.get("queue_all", False)
+        # An explicit redownload ("Download from chapter" with "Skip
+        # chapters already downloaded" off) asked for recorded chapters too.
+        redownload = queue_all and data.get("redownload", False)
         # One mode policy for the CLI and the app (#341).
         from ...chapter_pipeline import manga_auto_downloads
 
@@ -614,8 +617,10 @@ class DownloadsPage(BasePage):
                 # Issue #15: never re-queue a chapter that's already on
                 # disk. Belt-and-suspenders against any caller that
                 # didn't filter beforehand (Library "Download All",
-                # auto-check, etc.).
-                if self.app.app_state.is_chapter_downloaded(m_title, str(ch.number)):
+                # auto-check, etc.). A redownload request is the one
+                # caller that asked for them.
+                if not redownload and self.app.app_state.is_chapter_downloaded(
+                        m_title, str(ch.number)):
                     skipped += 1
                     if is_auto:
                         batch = auto_batches.setdefault(
