@@ -3,6 +3,7 @@ Detail page - Manga info, edit, chapters, download from chapter, and actions.
 """
 
 import html
+import math
 from pathlib import Path
 from urllib.parse import urlparse
 from PySide6.QtWidgets import (
@@ -1423,49 +1424,47 @@ class DetailPage(BasePage):
 
         DownloadFromModal(self, self._manga, on_confirm=_on_confirm).exec()
 
-    def _do_download_from_skip(self, value, skip_existing=False):
-        """Same as _do_download_from but honors a skip-existing flag.
-
-        When ``skip_existing`` is True we don't reset progress for chapters
-        already in the downloaded set, so the worker re-issues just the
-        gaps. (Backend doesn't yet expose a per-chapter skip flag — for
-        now the value is propagated and ignored downstream, so wiring is
-        unblocked once the downloader grows that knob.)
-        """
-        return self._do_download_from(value)
-
     def _do_download_from(self, value, skip_existing=False):
+        """Download every chapter the source lists from ``value`` on
+        (0: all of them, chapter 0 and unnumbered labels included), as
+        `memanga check --from`/`--all` select them.
+
+        The start travels with the request; the last-chapter cursor and
+        the download records are not touched, so a failed or offline
+        check changes nothing. With ``skip_existing`` off, chapters
+        already recorded as downloaded are downloaded again; their
+        records stay until each new copy is saved.
+        """
         if not value:
             return
         try:
             from_ch = float(value)
         except ValueError:
+            from_ch = math.nan
+        if not math.isfinite(from_ch):
             Toast(self, "Invalid chapter number", kind="error")
             return
-
-        title = self._manga.get("title", "")
-
+        # Anything at or below 0 has always meant "from the beginning".
         if from_ch <= 0:
-            # "Download all" — preserve `downloaded` (issue #15) and let
-            # check_for_updates return every chapter from the source.
-            self.app.app_state.set_last_chapter(title, None)
-        else:
-            if not skip_existing:
-                self.app.app_state.reset_manga_progress(title, from_ch)
-            # Issue #20: tell check_for_updates to only return chapters
-            # >= from_ch. It treats `last_chapter` as a `>` cursor, so
-            # subtract 0.001 to make from_ch itself qualify.
-            self.app.app_state.set_last_chapter(title, str(from_ch - 0.001))
+            from_ch = 0.0
 
         self.app.worker.check_updates(
             [self._manga], self.app.app_state, self.app.config,
             force=True, queue_all=True,
+            from_chapter=from_ch, redownload=not skip_existing,
         )
         self.app.show_page("downloads")
-        Toast(self, f"Downloading from chapter {format_chapter_value(from_ch)}...", kind="info")
+        if from_ch == 0:
+            message = "Checking all chapters..."
+        else:
+            message = (f"Checking chapters from "
+                       f"{format_chapter_value(from_ch)}...")
+        Toast(self, message, kind="info")
 
     def _download_all(self):
-        self._do_download_from("0")
+        # Issue #15: "Download all" fills the gaps; it never downloads
+        # saved chapters again.
+        self._do_download_from("0", skip_existing=True)
 
     # ── Remove ──
 
@@ -1547,6 +1546,8 @@ class DetailPage(BasePage):
             allow_partial=self.app.config.partial_enabled,
             partial_threshold=self.app.config.partial_threshold,
             delete_after_send=self.app.config.delivery.delete_after_send,
+            # The user asked for this chapter: a stopped source reopens.
+            explicit=True,
         )
 
         # Visual feedback: disable the button and relabel until completion

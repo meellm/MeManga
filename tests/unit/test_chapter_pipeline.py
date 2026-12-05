@@ -579,6 +579,81 @@ class TestProgressAndCancellation:
         assert not state.is_chapter_downloaded(TITLE, "71")
 
 
+class TestSourceDeferral:
+    """A source that asked us to wait defers the chapter: a complete
+    backup copy is still taken, otherwise nothing is recorded."""
+
+    @staticmethod
+    def _refused():
+        from memanga.downloader.errors import SourceUnavailableError
+        return SourceUnavailableError("primary.test asked to wait",
+                                      host="primary.test", retry_after=120)
+
+    def test_complete_backup_is_still_saved(self, state, tmp_path, pdf):
+        downloads = _Downloads({
+            ("primary.test", False): self._refused(),
+            ("backup.test", False): pdf,
+        })
+        pipeline = _pipeline(state, tmp_path, downloads, backup=_backup())
+        outcome = pipeline.process(WITH_BACKUP, _primary())
+        assert outcome.saved and outcome.from_backup
+        assert state.is_chapter_downloaded(TITLE, "71")
+
+    def test_deferral_records_nothing_and_accepts_no_partial(
+            self, state, tmp_path, pdf):
+        from memanga.downloader.errors import SourceUnavailableError
+        downloads = _Downloads({
+            ("primary.test", False): self._refused(),
+            ("primary.test", True): ("partial", pdf, [3], 20),
+            ("backup.test", False): DownloaderError("backup broke"),
+            ("backup.test", True): ("partial", pdf, [3], 20),
+        })
+        pipeline = _pipeline(state, tmp_path, downloads, backup=_backup(),
+                             allow_partial=True, partial_threshold=50)
+        with pytest.raises(SourceUnavailableError):
+            pipeline.process(WITH_BACKUP, _primary())
+        # Backup tried once for a complete copy; no partial salvage.
+        assert downloads.calls == [("primary.test", False), ("backup.test", None)]
+        assert state.get_failed_chapters(TITLE) == {}
+        assert state.get_partial_chapters(TITLE) == {}
+        assert not state.is_chapter_downloaded(TITLE, "71")
+        assert not any(e[0] == "failed" for e in pipeline.reporter.events)
+
+    def test_failed_primary_with_refused_backup_is_deferred(
+            self, state, tmp_path, pdf):
+        # The backup could still have completed the chapter; it asked us
+        # to wait, so the chapter waits too instead of failing for good.
+        from memanga.downloader.errors import SourceUnavailableError
+        refused = SourceUnavailableError("backup.test asked to wait",
+                                         host="backup.test", retry_after=300)
+        downloads = _Downloads({
+            ("primary.test", False): DownloaderError("primary broke"),
+            ("primary.test", True): ("partial", pdf, [3], 20),
+            ("backup.test", False): refused,
+            ("backup.test", True): ("partial", pdf, [3], 20),
+        })
+        pipeline = _pipeline(state, tmp_path, downloads, backup=_backup(),
+                             allow_partial=True, partial_threshold=50)
+        with pytest.raises(SourceUnavailableError) as exc:
+            pipeline.process(WITH_BACKUP, _primary())
+        assert exc.value is refused
+        assert downloads.calls == [("primary.test", False), ("backup.test", None)]
+        assert state.get_failed_chapters(TITLE) == {}
+        assert state.get_partial_chapters(TITLE) == {}
+        assert not state.is_chapter_downloaded(TITLE, "71")
+
+    def test_single_source_deferral_is_not_kept_as_partial(
+            self, state, tmp_path, pdf):
+        from memanga.downloader.errors import SourceUnavailableError
+        downloads = _Downloads({("primary.test", True): self._refused()})
+        pipeline = _pipeline(state, tmp_path, downloads,
+                             allow_partial=True, partial_threshold=50)
+        with pytest.raises(SourceUnavailableError):
+            pipeline.process(SINGLE, _primary())
+        assert state.get_failed_chapters(TITLE) == {}
+        assert state.get_partial_chapters(TITLE) == {}
+
+
 class TestDeleteFailure:
     def test_failed_delete_keeps_file_and_counts_as_sent(
             self, state, tmp_path, pdf, monkeypatch):

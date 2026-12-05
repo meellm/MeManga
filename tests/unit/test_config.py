@@ -610,9 +610,8 @@ class TestSaveLater:
         assert writes.calls == []
 
     def test_no_snapshot_from_before_a_reload_is_written_after_it(
-            self, config, writes, delay):
+            self, config, writes, delay, monkeypatch):
         import threading
-        import time
         delay(0.01)
         entered, release = writes.hold_next()
         config.set("test.value", "background")
@@ -623,12 +622,16 @@ class TestSaveLater:
         saver = threading.Thread(target=config.save, daemon=True)
         saver.start()
         _wait_for(lambda: config._snapshot_seq == seq + 1)
-        reloaded = []
+        # reload() reads the file while it holds the write lock, so no
+        # write is in progress then: this counts the writes before it.
+        written_before = []
+        load = config._load
 
-        def reload():
-            config.reload()
-            reloaded.append(time.monotonic())
-        reloader = threading.Thread(target=reload, daemon=True)
+        def counting_load():
+            written_before.append(len(writes.calls))
+            return load()
+        monkeypatch.setattr(config, "_load", counting_load)
+        reloader = threading.Thread(target=config.reload, daemon=True)
         reloader.start()
         reloader.join(0.2)
         assert reloader.is_alive()  # waits for the write in progress
@@ -639,8 +642,8 @@ class TestSaveLater:
         # Whichever went first, the file is what the reload read, and
         # nothing was written after the reload.
         assert _on_disk(config, "test.value") == config.get("test.value")
-        assert all(at < reloaded[0] for _name, at, _text in writes.calls)
         assert config.flush_pending()
+        assert written_before == [len(writes.calls)]
 
     # A writer thread that can't be started leaves no writer behind: the
     # failure is counted and logged (its type only), the request stays

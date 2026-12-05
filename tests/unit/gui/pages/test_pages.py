@@ -1304,6 +1304,23 @@ class TestSettingsPage:
         assert isinstance(page._concurrent_slider, JumpSlider)
         assert page._concurrent_slider.pageStep() == 1
 
+    def test_concurrent_slider_save_reaches_the_live_worker(
+            self, app_window, qapp):
+        from memanga.gui.workers import DOWNLOADS_PER_SOURCE
+        page = app_window._pages["settings"]
+        calls = []
+        real = app_window.worker.set_max_concurrent_downloads
+        app_window.worker.set_max_concurrent_downloads = (
+            lambda value: calls.append(value) or real(value))
+        page._concurrent_slider.setValue(6)
+        page._save()
+        assert calls == [6]
+        assert app_window.worker.max_concurrent_downloads == 6
+        assert app_window.config.get("gui.max_concurrent_downloads") == 6
+        # The hint states both limits.
+        assert (f"at most {DOWNLOADS_PER_SOURCE} from one source"
+                in page._concurrent_slider.accessibleDescription())
+
     @pytest.mark.parametrize(
         ("login_error", "expected"),
         [
@@ -2417,30 +2434,71 @@ class TestDetailPage:
                  if m.get("title") == sample_manga["title"])
         assert m.get("status") == "completed"
 
-    def test_download_from_with_value_zero_resets_last_chapter(self, app_window,
-                                                                  qapp,
-                                                                  sample_manga):
+    def _explicit_request(self, app_window, qapp, sample_manga, action):
+        """Run a Detail-page download action against a recorded
+        check_updates; return its kwargs and the manga's state before and
+        after (the action itself must leave the state alone)."""
+        title = sample_manga["title"]
         app_window.config.set("manga", [sample_manga])
+        state = app_window.app_state
+        state.add_downloaded_chapter(title, "1")
+        state.add_downloaded_chapter(title, "6")
+        state.add_partial_chapter(title, "6", failed_pages=[2], total_pages=9)
         app_window.show_page("detail", manga=sample_manga); qapp.processEvents()
         page = app_window._pages["detail"]
-        app_window.app_state.add_downloaded_chapter(sample_manga["title"], "1")
-        app_window.worker.check_updates = lambda *a, **k: None
-        page._do_download_from("0", skip_existing=True)
-        # last_chapter cleared, downloaded preserved
-        assert app_window.app_state.get_last_chapter(sample_manga["title"]) is None
-        assert "1" in app_window.app_state.get_downloaded_chapters(
-            sample_manga["title"])
+        calls = []
+        app_window.worker.check_updates = (
+            lambda *a, **k: calls.append(k))
 
-    def test_download_from_n_sets_threshold(self, app_window, qapp,
-                                              sample_manga):
-        app_window.config.set("manga", [sample_manga])
-        app_window.show_page("detail", manga=sample_manga); qapp.processEvents()
-        page = app_window._pages["detail"]
-        app_window.worker.check_updates = lambda *a, **k: None
-        page._do_download_from("5", skip_existing=True)
-        # last_chapter set to 4.999 so check_for_updates returns 5+
-        assert app_window.app_state.get_last_chapter(
-            sample_manga["title"]) == "4.999"
+        def snapshot():
+            return (state.get_last_chapter(title),
+                    list(state.get_downloaded_chapters(title)),
+                    dict(state.get_partial_chapters(title)))
+
+        before = snapshot()
+        action(page)
+        return calls, before, snapshot()
+
+    def test_download_all_requests_everything_and_keeps_state(
+            self, app_window, qapp, sample_manga):
+        calls, before, after = self._explicit_request(
+            app_window, qapp, sample_manga, lambda p: p._download_all())
+        # The range travels with the request; "Download all" never
+        # downloads saved chapters again (issue #15).
+        [kw] = calls
+        assert kw["from_chapter"] == 0.0 and kw["redownload"] is False
+        assert kw["queue_all"] is True and kw["force"] is True
+        assert after == before and before[0] == "6"
+
+    @pytest.mark.parametrize("value, skip, start, redownload", [
+        ("5", True, 5.0, False),
+        ("5", False, 5.0, True),
+        ("2.5", False, 2.5, True),
+        # The modal's checkbox is honoured for 0 too.
+        ("0", False, 0.0, True),
+        ("0", True, 0.0, False),
+        ("-3", True, 0.0, False),
+    ])
+    def test_download_from_passes_range_and_keeps_state(
+            self, app_window, qapp, sample_manga, value, skip, start,
+            redownload):
+        calls, before, after = self._explicit_request(
+            app_window, qapp, sample_manga,
+            lambda p: p._do_download_from(value, skip_existing=skip))
+        [kw] = calls
+        assert kw["from_chapter"] == start
+        assert kw["redownload"] is redownload
+        # No cursor trick and no progress reset before the source answers:
+        # an explicit redownload keeps its records until a new copy saves.
+        assert after == before
+
+    @pytest.mark.parametrize("value", ["abc", "nan", "inf"])
+    def test_download_from_refuses_non_numbers(self, app_window, qapp,
+                                               sample_manga, value):
+        calls, before, after = self._explicit_request(
+            app_window, qapp, sample_manga,
+            lambda p: p._do_download_from(value))
+        assert calls == [] and after == before
 
     def test_partial_chapter_retry_queues_even_when_downloaded(
             self, app_window, qapp, sample_manga):
@@ -2462,9 +2520,11 @@ class TestDetailPage:
         page = app_window._pages["detail"]
 
         queued = []
+        explicit = []
         def accept(**kw):
             number = str(kw["chapter"].number)
             queued.append(number)
+            explicit.append(kw.get("explicit"))
             return f"{title}:{number}"
         app_window.worker.download_chapter = accept
 
@@ -2474,6 +2534,8 @@ class TestDetailPage:
         )
 
         assert queued == ["7"]
+        # The user asked for it: a stopped source reopens for it.
+        assert explicit == [True]
 
     @pytest.mark.parametrize("send_to_kindle", [True, False])
     def test_download_passes_shared_email_settings(
@@ -2859,6 +2921,21 @@ class TestDownloadsQueueing:
 
         assert queued == [None]
 
+    @pytest.mark.parametrize("queue_all", [True, False])
+    def test_only_explicit_requests_are_marked_explicit(
+            self, app_window, qapp, sample_manga, queue_all):
+        manga = {**sample_manga, "mode": "auto"}
+        app_window.show_page("downloads"); qapp.processEvents()
+        page = app_window._pages["downloads"]
+        explicit = []
+        app_window.worker.download_chapter = (
+            lambda **kw: explicit.append(kw.get("explicit")))
+        page._on_check_complete({
+            "results": [self._result(manga, "1", "2")],
+            "queue_all": queue_all,
+        })
+        assert explicit == [queue_all, queue_all]
+
     def test_background_sweep_does_not_queue_manual_manga(self, app_window,
                                                           qapp, sample_manga):
         app_window.show_page("downloads"); qapp.processEvents()
@@ -2923,6 +3000,67 @@ class TestDownloadsQueueing:
         })
         # Chapter 1 is already on disk; only 2 is queued.
         assert queued == ["2"]
+
+    @pytest.mark.parametrize("redownload, expected", [
+        (True, ["1", "2"]),
+        # A background sweep can't ask for saved chapters.
+        (False, ["2"]),
+    ])
+    def test_redownload_request_queues_saved_chapters(
+            self, app_window, qapp, sample_manga, redownload, expected):
+        app_window.show_page("downloads"); qapp.processEvents()
+        page = app_window._pages["downloads"]
+        title = sample_manga["title"]
+        app_window.app_state.add_downloaded_chapter(title, "1")
+
+        queued = []
+        app_window.worker.download_chapter = (
+            lambda **kw: queued.append(str(kw["chapter"].number))
+        )
+        page._on_check_complete({
+            "results": [self._result(sample_manga, "1", "2")],
+            "queue_all": True, "redownload": redownload,
+        })
+        assert queued == expected
+        # Queueing again changes no record; the new copy will.
+        assert app_window.app_state.is_chapter_downloaded(title, "1")
+
+    def test_redownload_flag_needs_an_explicit_request(
+            self, app_window, qapp, sample_manga):
+        manga = {**sample_manga, "mode": "auto"}
+        app_window.show_page("downloads"); qapp.processEvents()
+        page = app_window._pages["downloads"]
+        app_window.app_state.add_downloaded_chapter(manga["title"], "1")
+        queued = []
+        app_window.worker.download_chapter = (
+            lambda **kw: queued.append(str(kw["chapter"].number))
+        )
+        page._on_check_complete({
+            "results": [self._result(manga, "1", "2")], "redownload": True,
+        })
+        assert queued == ["2"]
+
+    def test_large_explicit_request_admits_each_missing_chapter_once(
+            self, app_window, qapp, sample_manga):
+        # 300 listed, 2 saved: every other chapter reaches the worker once.
+        app_window.show_page("downloads"); qapp.processEvents()
+        page = app_window._pages["downloads"]
+        title = sample_manga["title"]
+        numbers = ["0", "Extra"] + [str(n) for n in range(1, 299)]
+        for saved in ("0", "150"):
+            app_window.app_state.add_downloaded_chapter(title, saved)
+
+        task_ids = []
+        app_window.worker.download_chapter = (
+            lambda **kw: task_ids.append(
+                f"{kw['manga']['title']}:{kw['chapter'].number}"))
+        page._on_check_complete({
+            "results": [self._result(sample_manga, *numbers)],
+            "queue_all": True,
+        })
+        assert len(task_ids) == len(set(task_ids)) == 298
+        assert f"{title}:Extra" in task_ids
+        assert f"{title}:0" not in task_ids and f"{title}:150" not in task_ids
 
     def test_auto_badge_clears_after_batch_finishes(self, app_window, qapp,
                                                     sample_manga):

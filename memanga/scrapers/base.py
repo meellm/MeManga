@@ -10,10 +10,12 @@ import threading
 import weakref
 import requests
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from typing import List, Optional
+import math
+from typing import Dict, List, Optional, Tuple
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -164,6 +166,156 @@ def is_retryable_request_error(error: BaseException) -> bool:
 # would only send a request it already said it will refuse.
 MAX_RETRY_AFTER = 60.0
 
+# How long a host that refused (HTTP 429, or 503 with Retry-After) is left
+# alone when it named no usable wait, or a wait we already spent.
+DEFAULT_SOURCE_COOLDOWN = 60.0
+
+# Bound once: tests may replace this module's ``time``; the refusal
+# registry always measures on the monotonic clock.
+_monotonic = time.monotonic
+
+
+def wait_seconds_text(seconds: float) -> str:
+    """``"120s"``, or words for a wait too large to state."""
+    if math.isfinite(seconds):
+        return f"{seconds:.0f}s"
+    return "an unbounded time"
+
+
+class SourceCooldownError(requests.RequestException):
+    """A request refused here, without touching the network, because its
+    host asked us to wait (see :func:`note_source_refusal`)."""
+
+    def __init__(self, host: str, retry_after: float):
+        super().__init__(
+            f"{host} asked to wait; {wait_seconds_text(retry_after)} left "
+            "before it is tried again")
+        self.host = host
+        self.retry_after = retry_after
+
+
+# host -> (monotonic deadline, seconds the host asked for). Records only
+# ever expire; none is cleared by a success, so a request that was in
+# flight before a refusal cannot lift it.
+_refusals_lock = threading.Lock()
+_refusals: Dict[str, Tuple[float, float]] = {}
+
+# Per thread: host -> the refusal deadline this thread has already waited
+# out. A wait is never served twice, even when the clock it is measured on
+# did not move (a test's own clock); a later deadline is waited for again.
+_served = threading.local()
+
+
+def _cooldown_seconds(seconds) -> float:
+    """The wait a host asked for, kept as asked: a valid wait of any
+    length (an unrepresentably large one stays infinite, so nothing is
+    sent to the host again in this process). Not a number, or negative:
+    ``DEFAULT_SOURCE_COOLDOWN``."""
+    try:
+        seconds = float(seconds)
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_SOURCE_COOLDOWN
+    if math.isnan(seconds) or seconds < 0:
+        return DEFAULT_SOURCE_COOLDOWN
+    return seconds
+
+
+def note_source_refusal(host: str, seconds) -> float:
+    """Remember that ``host`` asked us to wait ``seconds`` (as asked; not
+    a number or negative means ``DEFAULT_SOURCE_COOLDOWN``). A refusal
+    already recorded with a later deadline is kept: a deadline is never
+    brought forward. Returns the seconds left on the host's record."""
+    host = (host or "").lower()
+    seconds = _cooldown_seconds(seconds)
+    now = _monotonic()
+    deadline = now + seconds
+    with _refusals_lock:
+        current = _refusals.get(host)
+        if current is None or deadline > current[0]:
+            _refusals[host] = (deadline, seconds)
+        else:
+            deadline = current[0]
+    return deadline - now
+
+
+def _refusal_deadline(host: str) -> Optional[float]:
+    """The monotonic deadline of ``host``'s refusal in force, or None."""
+    host = (host or "").lower()
+    now = _monotonic()
+    with _refusals_lock:
+        current = _refusals.get(host)
+        if current is None:
+            return None
+        if current[0] <= now:
+            del _refusals[host]
+            return None
+        return current[0]
+
+
+def source_refusal(host: str) -> Optional[float]:
+    """Seconds left before ``host`` may be sent a request again, or None
+    when it has no refusal in force."""
+    deadline = _refusal_deadline(host)
+    if deadline is None:
+        return None
+    return deadline - _monotonic()
+
+
+def _served_deadlines() -> Dict[str, float]:
+    served = getattr(_served, "deadlines", None)
+    if served is None:
+        served = _served.deadlines = {}
+    return served
+
+
+def _mark_served(deadlines: Dict[str, float]) -> None:
+    """Record that this thread has waited out each host's refusal up to the
+    given deadline. Callers pass deadlines read *before* the wait that
+    covered them: a deadline lengthened during the wait was not waited out
+    and must stay unserved."""
+    served = _served_deadlines()
+    for host, until in deadlines.items():
+        host = (host or "").lower()
+        if until is not None and until > served.get(host, -math.inf):
+            served[host] = until
+
+
+def _unserved_wait(host: str) -> Optional[Tuple[float, float]]:
+    """``(seconds left, deadline)`` of ``host``'s refusal in force that
+    this thread has not waited out yet, or None."""
+    deadline = _refusal_deadline(host)
+    if deadline is None:
+        return None
+    if deadline <= _served_deadlines().get((host or "").lower(), -math.inf):
+        return None
+    return deadline - _monotonic(), deadline
+
+
+def _wait_out_refusal(host: str, scope) -> None:
+    """Before a request to ``host``: wait out its refusal when at most
+    ``MAX_RETRY_AFTER`` is left, re-reading the deadline after every wait
+    (another thread may have lengthened it meanwhile); raise
+    :class:`SourceCooldownError` when more is left. Never waits under the
+    registry lock; each round waits for a later deadline, so it ends."""
+    while True:
+        pending = _unserved_wait(host)
+        if pending is None:
+            return
+        left, deadline = pending
+        if left > MAX_RETRY_AFTER:
+            raise SourceCooldownError(host, left)
+        _pause(max(0.0, left), scope)
+        # ``deadline`` was read before this wait, which lasted until it.
+        _mark_served({host: deadline})
+
+
+def reset_source_refusals() -> None:
+    """Forget every host refusal (tests; a new process starts empty), and
+    what this thread has waited out."""
+    with _refusals_lock:
+        _refusals.clear()
+    _served_deadlines().clear()
+
 
 def _parse_http_date(value: str) -> Optional[datetime]:
     """Parse an HTTP-date (RFC 9110 section 5.6.7) as an aware UTC datetime.
@@ -205,13 +357,158 @@ def parse_retry_after(value: Optional[str], now: Optional[datetime] = None) -> O
     return max(0.0, (retry_at - now).total_seconds())
 
 
-def _rate_limited_response(error: BaseException) -> Optional[requests.Response]:
-    """The response of an HTTP 429 error, or None for any other error."""
+class RequestScope:
+    """What a download asks of the requests made on its thread (see
+    :func:`request_scope`): the cancel event, a cap on ``_retry``
+    attempts, and what the requests ended with."""
+
+    __slots__ = ("cancel", "max_attempts", "failures", "successes", "refusals")
+
+    def __init__(self, cancel=None, max_attempts=None):
+        self.cancel = cancel
+        self.max_attempts = max_attempts
+        # One entry per ``_retry`` call that gave up: False when the
+        # source refused for good (an HTTP status that is not 429/5xx),
+        # True for anything that may succeed if sent again.
+        self.failures: List[bool] = []
+        # ``_retry`` calls that succeeded.
+        self.successes = 0
+        # ``(host, seconds)`` for each request that ended because a host
+        # asked us to wait (see :func:`note_source_refusal`), kept even
+        # when a scraper's own handler swallows the error.
+        self.refusals: List[Tuple[str, float]] = []
+
+
+_scope_state = threading.local()
+
+
+def current_request_scope() -> Optional[RequestScope]:
+    """The innermost :func:`request_scope` open on this thread, if any."""
+    return getattr(_scope_state, "scope", None)
+
+
+@contextmanager
+def request_scope(cancel=None, max_attempts=None):
+    """Open a request scope for this thread; yields the
+    :class:`RequestScope`.
+
+    Inside it ``_retry`` makes at most ``max_attempts`` attempts per call,
+    records how each call ended, and its waits (backoff, Retry-After,
+    ``_request`` spacing) end with ``InterruptedError`` once ``cancel`` is
+    set; no new request is sent after that. A request already sent still
+    runs until it answers or times out. A nested scope that gives no
+    ``cancel`` or ``max_attempts`` keeps the enclosing one's; it records
+    into its own lists. The enclosing scope (or none) is restored on exit,
+    so a pooled thread carries nothing into its next task. Outside any
+    scope nothing changes.
+    """
+    outer = current_request_scope()
+    if outer is not None:
+        if cancel is None:
+            cancel = outer.cancel
+        if max_attempts is None:
+            max_attempts = outer.max_attempts
+    scope = RequestScope(cancel, max_attempts)
+    _scope_state.scope = scope
+    try:
+        yield scope
+    finally:
+        _scope_state.scope = outer
+
+
+def _raise_if_cancelled(scope: Optional[RequestScope]) -> None:
+    if scope is not None and scope.cancel is not None and scope.cancel.is_set():
+        raise InterruptedError("Download cancelled")
+
+
+def _pause(seconds: float, scope: Optional[RequestScope]) -> None:
+    """Wait ``seconds``; inside a scope with a cancel event, raise
+    ``InterruptedError`` as soon as it is set instead."""
+    cancel = scope.cancel if scope is not None else None
+    if cancel is None:
+        time.sleep(seconds)
+    elif cancel.wait(seconds):
+        raise InterruptedError("Download cancelled")
+
+
+# How often a cancellable wait for another thread's request-spacing turn
+# looks at the cancel event.
+_CANCEL_POLL = 0.1
+
+
+@contextmanager
+def _spacing_turn(lock: threading.Lock, scope: Optional[RequestScope]):
+    """Hold a request-spacing lock. With a scope cancel event, waiting for
+    it ends with ``InterruptedError`` once the event is set."""
+    cancel = scope.cancel if scope is not None else None
+    if cancel is None:
+        with lock:
+            yield
+        return
+    while not lock.acquire(timeout=_CANCEL_POLL):
+        _raise_if_cancelled(scope)
+    try:
+        _raise_if_cancelled(scope)
+        yield
+    finally:
+        lock.release()
+
+
+def _refused_for_good(error: BaseException) -> bool:
+    """An HTTP error whose status says the same request will be refused
+    again (403, 404, 410, ...). Errors without a status, and statuses that
+    may pass later (429, 5xx), are not."""
+    return (isinstance(error, requests.HTTPError)
+            and error.response is not None
+            and not is_retryable_request_error(error))
+
+
+def _record_failure(scope: Optional[RequestScope], error: BaseException) -> None:
+    if scope is not None:
+        scope.failures.append(not _refused_for_good(error))
+
+
+def _record_refusal(scope: Optional[RequestScope], host: str, seconds: float) -> None:
+    if scope is not None:
+        scope.refusals.append((host or "source", float(seconds)))
+
+
+def _refusal_response(error: BaseException) -> Optional[requests.Response]:
+    """The response of an error by which the host asked us to wait: HTTP
+    429, or 503 with a readable Retry-After (RFC 9110 section 10.2.3). A
+    503 without one is an ordinary transient error. None otherwise."""
     if isinstance(error, requests.HTTPError):
         response = error.response
-        if response is not None and response.status_code == 429:
+        if response is None:
+            return None
+        if response.status_code == 429:
+            return response
+        if response.status_code == 503 and _retry_after_wait(response) is not None:
             return response
     return None
+
+
+def _refusal_hosts(response: requests.Response) -> List[str]:
+    """Hosts a refusal applies to: the one that answered, and the one first
+    asked when the request was redirected there."""
+    hosts = []
+    for earlier in list(getattr(response, "history", None) or []) + [response]:
+        host = urlsplit(getattr(earlier, "url", None) or "").hostname
+        if host and host not in hosts:
+            hosts.append(host)
+    return hosts
+
+
+def _give_up_on_refusal(scope: Optional[RequestScope], response: requests.Response,
+                        wait: Optional[float]) -> None:
+    """Remember a refusal we stop retrying: the host is left alone for the
+    wait it asked for, and at least ``DEFAULT_SOURCE_COOLDOWN``."""
+    seconds = max(wait or 0.0, DEFAULT_SOURCE_COOLDOWN)
+    hosts = _refusal_hosts(response)
+    for host in hosts:
+        note_source_refusal(host, seconds)
+    _record_refusal(scope, hosts[0] if hosts else _response_host(response),
+                    _cooldown_seconds(seconds))
 
 
 def _retry_after_wait(response: requests.Response) -> Optional[float]:
@@ -240,46 +537,90 @@ def _retry(func, max_attempts=3, base_delay=1.0, exceptions=(Exception,), retry_
         retry_if: Optional predicate; a caught exception it returns False
             for is raised right away instead of being retried
 
+    Inside a :func:`request_scope` the scope's ``max_attempts`` caps
+    ``max_attempts``, no attempt starts once its cancel event is set,
+    waits end with ``InterruptedError`` when it is set, an
+    ``InterruptedError`` is never retried, and how the call ended is
+    recorded on the scope.
+
     Returns:
         Result of func()
     """
+    scope = current_request_scope()
+    if scope is not None and scope.max_attempts is not None:
+        max_attempts = max(1, min(max_attempts, scope.max_attempts))
     last_error = None
     for attempt in range(1, max_attempts + 1):
+        _raise_if_cancelled(scope)
         try:
-            return func()
+            result = func()
         except exceptions as e:
+            if scope is not None and isinstance(e, InterruptedError):
+                raise
+            if isinstance(e, SourceCooldownError):
+                # Refused here without a request: retrying would only be
+                # refused again.
+                _record_refusal(scope, e.host, e.retry_after)
+                raise
             if retry_if is not None and not retry_if(e):
+                _record_failure(scope, e)
                 raise
             last_error = e
-            rate_limited = _rate_limited_response(e)
-            if rate_limited is not None:
-                host = _response_host(rate_limited)
+            refused = _refusal_response(e)
+            if refused is not None:
+                host = _response_host(refused)
+                status = refused.status_code
+                wait = _retry_after_wait(refused)
+                hosts = _refusal_hosts(refused)
+                if wait is not None:
+                    # Shared at once: other requests to the host wait too
+                    # instead of drawing their own refusal meanwhile.
+                    for refused_host in hosts:
+                        note_source_refusal(refused_host, wait)
+                # The deadlines in force for the host(s) now, ours or ones
+                # another request recorded; the wait below covers each of
+                # them, and only they are marked waited out after it.
+                now = _monotonic()
+                deadlines = {h: _refusal_deadline(h) for h in hosts}
+                recorded = max((d - now for d in deadlines.values()
+                                if d is not None), default=0.0)
                 if attempt >= max_attempts:
                     logger.warning(
-                        "%s is still rate limiting requests (HTTP 429) after %d attempts",
-                        host, max_attempts,
+                        "%s is still limiting requests (HTTP %d) after %d attempts",
+                        host, status, max_attempts,
                     )
+                    _give_up_on_refusal(scope, refused, wait)
                     break
                 delay = base_delay * (2 ** (attempt - 1))
-                wait = _retry_after_wait(rate_limited)
-                if wait is not None and wait > MAX_RETRY_AFTER:
+                longest = max(wait or 0.0, recorded)
+                if longest > MAX_RETRY_AFTER:
                     logger.warning(
-                        "%s is rate limiting requests (HTTP 429) and asks to wait %.0fs, "
+                        "%s is limiting requests (HTTP %d) and asks to wait %s, "
                         "more than the %.0fs limit; not retrying",
-                        host, wait, MAX_RETRY_AFTER,
+                        host, status, wait_seconds_text(longest), MAX_RETRY_AFTER,
                     )
+                    _give_up_on_refusal(scope, refused, longest)
+                    _record_failure(scope, e)
                     raise
-                if wait is not None:
-                    delay = max(delay, wait)
+                delay = max(delay, wait or 0.0, recorded)
                 logger.info(
-                    "%s is rate limiting requests (HTTP 429); retrying in %.1fs (attempt %d/%d)",
-                    host, delay, attempt, max_attempts,
+                    "%s is limiting requests (HTTP %d); retrying in %.1fs (attempt %d/%d)",
+                    host, status, delay, attempt, max_attempts,
                 )
-                time.sleep(delay)
+                _pause(delay, scope)
+                # ``delay`` was at least each captured deadline's remaining
+                # time, so those are waited out; one lengthened meanwhile
+                # is not, and the next attempt's `_request` waits for it.
+                _mark_served(deadlines)
             elif attempt < max_attempts:
                 delay = base_delay * (2 ** (attempt - 1))
                 logger.debug(f"Attempt {attempt}/{max_attempts} failed: {e}. Retrying in {delay}s...")
-                time.sleep(delay)
+                _pause(delay, scope)
+        else:
+            if scope is not None:
+                scope.successes += 1
+            return result
+    _record_failure(scope, last_error)
     raise last_error
 
 
@@ -415,15 +756,38 @@ class BaseScraper(ABC):
         return clone
 
     def _request(self, url: str, **kwargs) -> requests.Response:
-        """Make a rate-limited request with retry."""
-        def _do_request():
-            # Thread-safe rate limiting, shared by every instance of the class
-            with self._rate_lock:
-                elapsed = time.time() - self._last_request
-                if elapsed < self._rate_limit:
-                    time.sleep(self._rate_limit - elapsed)
-                self._last_request = time.time()
+        """Make a rate-limited request with retry.
 
+        Inside a :func:`request_scope` with a cancel event, waiting for
+        the spacing turn ends once it is set, and no request is sent
+        after that.
+
+        A host that asked us to wait (:func:`note_source_refusal`) is not
+        sent anything until its time is up: with more than
+        ``MAX_RETRY_AFTER`` left this raises :class:`SourceCooldownError`
+        at once, with less it waits first. The deadline is read again
+        after every wait, the spacing turn included, right before the
+        request is sent.
+        """
+        host = urlsplit(url).hostname or ""
+
+        def _do_request():
+            scope = current_request_scope()
+            while True:
+                if host:
+                    _wait_out_refusal(host, scope)
+                # Thread-safe rate limiting, shared by every instance of the class
+                with _spacing_turn(self._rate_lock, scope):
+                    elapsed = time.time() - self._last_request
+                    if elapsed < self._rate_limit:
+                        _pause(self._rate_limit - elapsed, scope)
+                    self._last_request = time.time()
+                # A refusal recorded while we waited: wait for it (or give
+                # up) and take a new turn, rather than send early.
+                if not host or _unserved_wait(host) is None:
+                    break
+
+            _raise_if_cancelled(scope)
             response = self.session.get(url, timeout=30, **kwargs)
             response.raise_for_status()
             return response

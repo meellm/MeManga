@@ -55,3 +55,36 @@ class TestEventBus:
             prev = len(seen)
             event_bus.poll()
         assert len(seen) == 200
+
+
+class TestPollCount:
+    """poll() says how many events it handled: fewer than its cap means
+    it found the queue empty."""
+
+    def test_empty_queue_returns_zero(self, event_bus):
+        assert event_bus.poll() == 0
+
+    def test_returns_the_number_handled(self, event_bus):
+        seen = []
+        event_bus.subscribe("x", seen.append)
+        for i in range(3):
+            event_bus.publish("x", i)
+        event_bus.publish("nobody-listens", None)
+        assert event_bus.poll() == 4
+        assert seen == [0, 1, 2]
+
+    def test_stops_at_the_cap_with_more_left(self, event_bus):
+        from memanga.gui.events import EventBus
+        cap = EventBus.POLL_CAP
+        for i in range(cap + 7):
+            event_bus.publish("x", i)
+        assert event_bus.poll() == cap
+        assert event_bus.poll() == 7
+        assert event_bus.poll() == 0
+
+    def test_a_failing_handler_still_counts(self, event_bus):
+        def boom(_):
+            raise ValueError("nope")
+        event_bus.subscribe("x", boom)
+        event_bus.publish("x", None)
+        assert event_bus.poll() == 1

@@ -192,6 +192,12 @@ Then choose what to do with them:
 Each page is tried several times before a chapter fails.
 `memanga check --retries N` changes how many times for one run.
 
+When a source asks MeManga to wait, `check` and `failed retry` leave the
+rest of that series' chapters for a later run and go on with the other
+series. Waiting adds no failed records, and chapters that `failed retry`
+leaves keep their earlier failed or partial records. The summary counts them
+as **deferred**: run the same command again later.
+
 ### Chapters with a few missing pages
 
 By default, a chapter with even one missing page counts as failed and is

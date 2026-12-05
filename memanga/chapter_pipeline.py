@@ -23,6 +23,7 @@ from .chapters import ChapterWithSource
 from .downloader import (DEFAULT_PAGE_RETRIES, DownloaderError,
                          _find_chapter_on_backup, _get_sources_from_manga,
                          download_chapter)
+from .downloader.errors import SourceUnavailableError
 from .email_settings import EmailSettings, manga_sends_to_kindle
 from .emailer import (EmailPartError, kindle_file_error, kindle_format_error,
                       send_to_kindle)
@@ -223,7 +224,11 @@ class ChapterPipeline:
         could save is recorded as failed. Only :class:`DownloaderError`
         is handled here; anything else, including the
         :class:`InterruptedError` of a cancelled download, propagates to
-        the caller without a record.
+        the caller without a record. So does a
+        :class:`~memanga.downloader.errors.SourceUnavailableError` (the
+        source asked us to wait), from the primary or from the backup it
+        then tried, when no complete copy was saved: it is a deferral,
+        with no partial accepted and nothing recorded.
         """
         opts = self.options
         is_from_backup = isinstance(chapter, ChapterWithSource) and chapter.is_backup
@@ -300,6 +305,17 @@ class ChapterPipeline:
                     from_backup=True,
                     source=chapter_source(manga, backup_ch),
                 )
+
+        # A source asked us to wait and no complete copy was saved: a
+        # deferral, tried again later. That holds when the primary was
+        # refused, and when the primary failed but the backup, which could
+        # still have completed it, was refused. No partial salvage (pages
+        # missing only because of a wait are no reason to accept a
+        # partial) and no failed record.
+        if isinstance(error, SourceUnavailableError):
+            raise error
+        if isinstance(backup_error, SourceUnavailableError):
+            raise backup_error
 
         # 2) No complete chapter anywhere. With partial tolerance on,
         #    salvage the best partial within the threshold.

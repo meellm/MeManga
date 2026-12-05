@@ -23,8 +23,8 @@ folders are kept on your computer only.
 ## Concurrent downloads
 
 **Concurrent Downloads** sets how many chapters download at the same time,
-from 1 to 8. A higher number is faster but makes it more likely that a
-source limits you.
+from 1 to 8. At most 2 of them come from the same source, to limit the load
+on it. A higher number makes it more likely that a source limits you.
 
 ## File names
 

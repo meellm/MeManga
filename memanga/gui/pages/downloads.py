@@ -2,6 +2,7 @@
 Downloads page - Active/Completed/History with tab navigation.
 """
 
+import logging
 from pathlib import Path
 from PySide6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
@@ -13,11 +14,18 @@ from .. import theme as T
 from ..components.error_details import summarize_error
 from ..components.progress_item import ProgressItem
 from ..components.toast import Toast
-from ..workers import check_failed_outright
+from ...perf import timed
+from ..workers import admission_message, check_failed_outright
+
+logger = logging.getLogger(__name__)
 
 
 class DownloadsPage(BasePage):
     """Downloads view with Active/Completed/History tabs."""
+
+    # Counts, stats, held/stopped row text and button labels are refreshed
+    # together at most this often (ms), however many events arrive.
+    REFRESH_MS = 250
 
     def __init__(self, parent, app):
         super().__init__(parent, app)
@@ -25,6 +33,14 @@ class DownloadsPage(BasePage):
         self._completed_widgets: list = []
         self._history_widgets: list = []
         self._current_tab = "active"
+        # A "Retry failed" check is running (the button waits for it).
+        self._retry_pending = False
+        # New rows, built hidden, shown together by the next refresh.
+        self._pending_rows: list = []
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setInterval(self.REFRESH_MS)
+        self._refresh_timer.timeout.connect(self._run_refresh)
         self._build()
 
         self.app.events.subscribe("download_started", self._on_started)
@@ -35,6 +51,9 @@ class DownloadsPage(BasePage):
         self.app.events.subscribe("download_cancelled", self._on_cancelled)
         self.app.events.subscribe("check_complete", self._on_check_complete)
         self.app.events.subscribe("check_error", self._on_check_error)
+        for name in ("source_hold", "source_resumed", "downloads_paused",
+                     "downloads_resumed"):
+            self.app.events.subscribe(name, self._schedule_refresh)
 
     def _build(self):
         layout = QVBoxLayout(self)
@@ -51,6 +70,7 @@ class DownloadsPage(BasePage):
         title = QLabel("Downloads")
         title.setProperty("role", "h1")
         top_row.addWidget(title)
+        self._title_label = title
         top_row.addStretch(1)
 
         from ..assets.icons import icon as _ic
@@ -68,6 +88,19 @@ class DownloadsPage(BasePage):
         self._pause_all_btn.clicked.connect(self._toggle_pause_all)
         top_row.addWidget(self._pause_all_btn)
 
+        # Retry failed (N): shown only while the library has failed
+        # chapter records; it downloads exactly those chapters again.
+        self._retry_failed_btn = QPushButton("  Retry failed")
+        self._retry_failed_btn.setProperty("variant", "ghost")
+        self._retry_failed_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._retry_failed_btn.setAccessibleName("Retry failed chapters")
+        self._retry_failed_btn.setToolTip(
+            "Download the chapters that failed again")
+        self._retry_failed_btn.clicked.connect(self._retry_failed)
+        self._retry_failed_btn.setVisible(False)
+        # Placed in the tab row below (the title row has no room for it
+        # with the widest labels and a long count).
+
         self._cancel_all_btn = QPushButton("  Cancel all")
         self._cancel_all_btn.setProperty("variant", "danger")
         self._cancel_all_btn.setIcon(_ic("x_close", T.tokens()["status.danger"], 14))
@@ -77,12 +110,12 @@ class DownloadsPage(BasePage):
         self._cancel_all_btn.setEnabled(False)
         top_row.addWidget(self._cancel_all_btn)
         h_layout.addLayout(top_row)
+        self._title_row = top_row
 
-        # Meta line — live counts are populated by the download / queue
-        # event handlers below. Initial render uses placeholder zeros.
-        meta = QLabel("● 0 active  ·  0 queued  ·  Auto-refreshed each download event")
-        meta.setProperty("role", "meta")
-        h_layout.addWidget(meta)
+        # Meta line: live counts by row state (see _run_refresh).
+        self._meta_label = QLabel("No active downloads")
+        self._meta_label.setProperty("role", "meta")
+        h_layout.addWidget(self._meta_label)
 
         layout.addWidget(header_w)
 
@@ -113,11 +146,6 @@ class DownloadsPage(BasePage):
             self._stat_cards[key] = card
         layout.addLayout(stats_row)
         layout.addSpacing(8)
-        # Refresh stats on download events.
-        self.app.events.subscribe("download_complete", lambda d: self._refresh_stats())
-        self.app.events.subscribe("download_started", lambda d: self._refresh_stats())
-        # Initial paint.
-        self._stats_pending_first_paint = True
 
         # Tab bar with live count pills (HTML spec.components.tabs.count_pill).
         tab_bar = QHBoxLayout()
@@ -134,12 +162,10 @@ class DownloadsPage(BasePage):
             self._tab_buttons[key] = btn
             self._tab_labels[key] = tab_name
         tab_bar.addStretch()
+        # Right end of the tab row; showing it moves nothing else.
+        tab_bar.addWidget(self._retry_failed_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(tab_bar)
-        # Refresh counts whenever downloads change.
-        self.app.events.subscribe("download_complete", lambda d: self._refresh_tab_counts())
-        self.app.events.subscribe("download_started", lambda d: self._refresh_tab_counts())
-        self.app.events.subscribe("download_cancelled", lambda d: self._refresh_tab_counts())
-        self.app.events.subscribe("download_queued", lambda d: self._refresh_tab_counts())
+        self._tab_bar = tab_bar
 
         # ── Active tab ──
         self._active_scroll = QScrollArea()
@@ -284,23 +310,131 @@ class DownloadsPage(BasePage):
     def on_show(self, **kwargs):
         if self._current_tab == "history":
             self._render_history()
-        self._refresh_stats()
-        self._refresh_tab_counts()
-        self._update_empty_state()
+        self._run_refresh()
 
-    def _refresh_tab_counts(self):
-        """Re-render each tab button label with a trailing count like 'Active 3'."""
+    # ── Coalesced refresh ──
+
+    def _schedule_refresh(self, *_):
+        """Refresh counts, stats, held text and buttons once, shortly:
+        many download events in a row cost one refresh."""
+        if not self._refresh_timer.isActive():
+            self._refresh_timer.start()
+
+    def _row_counts(self) -> dict:
+        counts = dict.fromkeys(ProgressItem.LIVE_STATES + ("saved", "partial", "failed"), 0)
+        for item in self._active_items.values():
+            counts[item.state] = counts.get(item.state, 0) + 1
+        return counts
+
+    def _apply_holds(self):
+        """Show which waiting rows are held or stopped, from the worker's
+        current holds (not from earlier events): a row changes only when
+        its hold does."""
+        held = self.app.worker.held_sources()
+        for item in self._active_items.values():
+            if item.state not in ProgressItem.WAITING_STATES:
+                continue
+            info = held.get(item.source_key) if item.source_key else None
+            if info is None:
+                if item.state != "queued":
+                    item.set_waiting()
+                continue
+            host = info.get("host") or item.source_key
+            if info.get("stopped"):
+                if item.state != "stopped" or item.held_host() != host:
+                    item.set_stopped(host)
+            elif item.state != "held" or item.held_host() != host:
+                item.set_held(host)
+        return held
+
+    def _run_refresh(self):
+        """One pass: new rows shown together, then row states and counts,
+        meta line, stat cards (one read of the download history), tab pills
+        and the header buttons."""
+        with timed("downloads.show_rows"):
+            self._show_new_rows()
+        with timed("downloads.refresh"):
+            self._refresh_once()
+
+    def _show_new_rows(self):
+        """Show the rows built since the last refresh as one group.
+
+        Showing a widget under a visible parent makes Qt redo the parent's
+        layout at once, for every row shown. With the list's layout
+        disabled (and its updates off) during the group, the list is laid
+        out and repainted once afterwards. Nothing runs the event loop in
+        between. A row removed or replaced before this is never shown. If
+        showing a row fails, it and the rows after it stay pending for the
+        next refresh; the layout and updates are restored either way.
+        """
+        pending, self._pending_rows = self._pending_rows, []
+        if not pending:
+            return
+        content, layout = self._active_content, self._active_layout
+        updates = content.updatesEnabled()
+        content.setUpdatesEnabled(False)
+        layout.setEnabled(False)
         try:
-            active_n = len(self._active_items)
-            completed_n = len(self.app.app_state.get("completed_downloads") or [])
-            history_n = len(self.app.app_state.get("download_history") or [])
-        except Exception:
-            active_n = completed_n = history_n = 0
-        counts = {"active": active_n, "completed": completed_n, "history": history_n}
+            for index, item in enumerate(pending):
+                if self._active_items.get(item.task_id) is not item:
+                    continue
+                try:
+                    item.show()
+                except Exception:
+                    logger.exception("Could not show download row %s",
+                                     item.task_id)
+                    self._pending_rows = pending[index:] + self._pending_rows
+                    break
+        finally:
+            layout.setEnabled(True)
+            layout.invalidate()
+            layout.activate()
+            content.setUpdatesEnabled(updates)
+
+    def _refresh_once(self):
+        self._refresh_timer.stop()
+        held = self._apply_holds()
+        counts = self._row_counts()
+        waiting = counts["queued"]
+        held_n = counts["held"] + counts["stopped"]
+        running = counts["running"]
+        failed = counts["failed"]
+        in_progress = waiting + held_n + running
+
+        parts = [f"{n} {label}" for n, label in (
+            (running, "downloading"), (waiting, "waiting"),
+            (held_n, "held"), (failed, "failed")) if n]
+        self._meta_label.setText("  ·  ".join(parts) if parts
+                                 else "No active downloads")
+
+        history = self._refresh_stats(in_progress)
+        tab_counts = {"active": in_progress,
+                      "completed": len(self._completed_widgets),
+                      "history": len(history)}
         for key, btn in self._tab_buttons.items():
             base = self._tab_labels.get(key, key.title())
-            n = counts.get(key, 0)
+            n = tab_counts.get(key, 0)
             btn.setText(f"{base}  {n}" if n else base)
+
+        try:
+            self._empty_label.setVisible(not self._active_items)
+        except Exception:
+            pass
+        # Live work: Cancel all. Only failed rows left: Clear failed.
+        if in_progress or not failed:
+            self._cancel_all_btn.setText("  Cancel all")
+            self._cancel_all_btn.setEnabled(bool(in_progress))
+        else:
+            self._cancel_all_btn.setText("  Clear failed")
+            self._cancel_all_btn.setEnabled(True)
+        stopped = any(info.get("stopped") for info in held.values())
+        resume = self.app.worker.is_paused() or stopped
+        self._pause_all_btn.setText("  Resume all" if resume else "  Pause all")
+        failed_records = sum(len(chapters) for chapters
+                             in self._failed_records().values())
+        self._retry_failed_btn.setVisible(failed_records > 0)
+        self._retry_failed_btn.setText(f"  Retry failed ({failed_records})")
+        self._retry_failed_btn.setEnabled(not self._retry_pending)
 
     # ── Stats strip helpers ──
 
@@ -333,30 +467,39 @@ class DownloadsPage(BasePage):
         l.addLayout(val_row)
         return card
 
-    def _refresh_stats(self):
-        """Pull live values from state into the 4 stat cards."""
+    def _refresh_stats(self, in_progress: int) -> list:
+        """The 4 stat cards from one read of the download history and one
+        pass over it; returns that history (for the History pill)."""
         try:
-            from datetime import datetime, timedelta
             history = self.app.app_state.get("download_history") or []
+        except Exception:
+            history = []
+        self._set_stat("in_progress", str(in_progress), "chapters")
+        try:
+            from datetime import datetime
             now = datetime.now()
-            today = sum(1 for h in history
-                        if (datetime.fromisoformat(h["timestamp"]).date() == now.date()))
-            today_mb = sum(h.get("size_mb", 0) for h in history
-                            if datetime.fromisoformat(h["timestamp"]).date() == now.date())
-            week = sum(1 for h in history
-                        if (now - datetime.fromisoformat(h["timestamp"])).days < 7)
-            week_gb = sum(h.get("size_mb", 0) for h in history
-                            if (now - datetime.fromisoformat(h["timestamp"])).days < 7) / 1024
-            disk_gb = sum(h.get("size_mb", 0) for h in history) / 1024
-            active = len(self._active_items)
-
-            self._set_stat("in_progress", str(active), "chapters")
+            today = week = 0
+            today_mb = week_mb = disk_mb = 0.0
+            for h in history:
+                size = h.get("size_mb", 0) or 0
+                disk_mb += size
+                try:
+                    when = datetime.fromisoformat(h["timestamp"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if when.date() == now.date():
+                    today += 1
+                    today_mb += size
+                if (now - when).days < 7:
+                    week += 1
+                    week_mb += size
             self._set_stat("today", str(today), f"{today_mb:.1f} MB")
-            self._set_stat("week", str(week), f"{week_gb:.2f} GB")
-            self._set_stat("disk", f"{disk_gb:.1f}", "GB")
+            self._set_stat("week", str(week), f"{week_mb / 1024:.2f} GB")
+            self._set_stat("disk", f"{disk_mb / 1024:.1f}", "GB")
         except Exception:
             # Stats are non-critical — never crash the page.
             pass
+        return history
 
     def _set_stat(self, key: str, value: str, unit: str):
         card = self._stat_cards.get(key)
@@ -369,75 +512,148 @@ class DownloadsPage(BasePage):
 
     # ── Download event handlers ──
 
-    def _update_empty_state(self):
-        # _active_items mirrors both running and queued downloads, so it is
-        # the single source of truth for "is there anything to cancel".
-        has_items = len(self._active_items) > 0
-        try:
-            self._empty_label.setVisible(not has_items)
-            self._cancel_all_btn.setEnabled(has_items)
-        except Exception:
-            pass
+    def _new_row(self, data) -> ProgressItem:
+        item = ProgressItem(
+            self._active_content, task_id=data["task_id"],
+            title=data["title"], chapter=str(data["chapter"]),
+            on_cancel=self._cancel_download,
+        )
+        # Hidden before it joins the list, so adding it does not show it
+        # (and lay the list out) on its own; the next refresh shows it.
+        item.hide()
+        self._active_layout.addWidget(item)
+        self._active_items[data["task_id"]] = item
+        self._pending_rows.append(item)
+        return item
+
+    @staticmethod
+    def _older_attempt(item, data) -> bool:
+        """Whether ``data`` is an event of an attempt older than the one
+        ``item`` shows (attempt ids only grow). Events without one, from
+        older callers, are taken as current."""
+        attempt = data.get("attempt")
+        return (attempt is not None and item.attempt_id is not None
+                and attempt < item.attempt_id)
+
+    def _row_for(self, data):
+        """The event's row, or None when there is none or the event is
+        an older attempt's (it must not change a newer attempt's row)."""
+        item = self._active_items.get(data["task_id"])
+        if item is None or self._older_attempt(item, data):
+            return None
+        if data.get("attempt") is not None:
+            item.attempt_id = data["attempt"]
+        return item
 
     def _on_started(self, data):
-        task_id = data["task_id"]
-        if task_id in self._active_items:
+        item = self._active_items.get(data["task_id"])
+        if item is None:
+            item = self._new_row(data)
+        elif self._older_attempt(item, data):
             return
-        item = ProgressItem(
-            self._active_content, task_id=task_id,
-            title=data["title"], chapter=str(data["chapter"]),
-            on_cancel=self._cancel_download,
-        )
-        self._active_layout.addWidget(item)
-        self._active_items[task_id] = item
-        self._update_empty_state()
+        else:
+            item.attempt += 1
+        if data.get("attempt") is not None:
+            item.attempt_id = data["attempt"]
+        # Says so before the first page arrives.
+        item.set_running()
+        self._schedule_refresh()
 
     def _on_queued(self, data):
-        task_id = data["task_id"]
-        if task_id in self._active_items:
+        item = self._active_items.get(data["task_id"])
+        if item is None:
+            item = self._new_row(data)
+        elif self._older_attempt(item, data):
             return
-        item = ProgressItem(
-            self._active_content, task_id=task_id,
-            title=data["title"], chapter=str(data["chapter"]),
-            on_cancel=self._cancel_download,
-        )
-        self._active_layout.addWidget(item)
-        self._active_items[task_id] = item
-        self._update_empty_state()
+        else:
+            # Queued again (deferred, or a failed chapter asked for again):
+            # no old pages, bar or error.
+            item.attempt += 1
+            item.set_waiting()
+        if data.get("attempt") is not None:
+            item.attempt_id = data["attempt"]
+        if data.get("source"):
+            item.source_key = data["source"]
+        self._schedule_refresh()
 
     def _on_progress(self, data):
-        item = self._active_items.get(data["task_id"])
+        item = self._row_for(data)
         if item:
             item.update_progress(data["current"], data["total"])
 
     def _on_complete(self, data):
         task_id = data["task_id"]
-        item = self._active_items.get(task_id)
+        item = self._row_for(data)
         if item:
-            item.set_complete(data.get("path"))
-            QTimer.singleShot(2000, lambda tid=task_id, d=data: self._move_to_completed(tid, d))
+            item.set_complete(data.get("path"), partial=data.get("partial"))
+            attempt = item.attempt
+            # A timer per completion, owned by the page: deleting the page
+            # deletes it, so the move never runs on a deleted page. It
+            # deletes itself once it has fired.
+            move = QTimer(self)
+            move.setSingleShot(True)
+            move.setInterval(2000)
+            move.timeout.connect(
+                lambda tid=task_id, d=data, row=item, n=attempt:
+                self._move_to_completed(tid, d, row=row, attempt=n))
+            move.timeout.connect(move.deleteLater)
+            move.start()
+        self._schedule_refresh()
 
     def _on_error(self, data):
-        item = self._active_items.get(data["task_id"])
+        item = self._row_for(data)
         if item:
-            item.set_error(data.get("error", "Unknown error"))
+            title = data.get("title", "")
+            chapter = data.get("chapter", "")
+            try:
+                kept = bool(title) and self.app.app_state.is_chapter_downloaded(
+                    title, str(chapter))
+            except Exception:
+                kept = False
+            item.set_error(data.get("error", "Unknown error"), kept_copy=kept)
+        self._schedule_refresh()
 
     def _on_cancelled(self, data):
-        item = self._active_items.pop(data["task_id"], None)
+        task_id = data["task_id"]
+        item = self._active_items.get(task_id)
+        if item is not None and data.get("attempt") is not None:
+            # Attempt ids decide: an older attempt's cancel leaves the row.
+            if not self._older_attempt(item, data):
+                self._remove_row(task_id)
+        elif item is not None and self.app.worker.is_pending(task_id):
+            # The cancel of an earlier attempt; this chapter was asked for
+            # again and is still queued or running.
+            if item.state not in ProgressItem.LIVE_STATES:
+                item.attempt += 1
+                item.set_waiting()
+        else:
+            self._remove_row(task_id)
+        self._schedule_refresh()
+
+    def _remove_row(self, task_id):
+        item = self._active_items.pop(task_id, None)
         if item:
             try:
                 item.deleteLater()
             except Exception:
                 pass
-        self._update_empty_state()
 
     def _cancel_download(self, task_id):
+        item = self._active_items.get(task_id)
+        if item is not None and item.state == "failed":
+            # Nothing runs: dismiss the row. Its failed record is kept.
+            self._remove_row(task_id)
+            self._schedule_refresh()
+            return
         self.app.worker.cancel_download(task_id)
 
     def _toggle_pause_all(self):
-        """Flip the global pause flag on the worker pool."""
+        """Flip the global pause flag on the worker pool. While a source is
+        stopped (it kept asking us to wait), the button resumes instead."""
         from ..components.toast import Toast
-        if self.app.worker.is_paused():
+        stopped = any(info.get("stopped")
+                      for info in self.app.worker.held_sources().values())
+        if self.app.worker.is_paused() or stopped:
             self.app.worker.resume_all()
             self._pause_all_btn.setText("  Pause all")
             Toast(self, "Downloads resumed", kind="info")
@@ -445,6 +661,33 @@ class DownloadsPage(BasePage):
             self.app.worker.pause_all()
             self._pause_all_btn.setText("  Resume all")
             Toast(self, "Downloads paused — in-flight jobs continue", kind="info")
+        self._schedule_refresh()
+
+    def _failed_records(self) -> dict:
+        """Failed chapter records of manga still in the library."""
+        titles = {m.get("title") for m in self.app.config.get("manga", [])}
+        try:
+            records = self.app.app_state.get_all_failed_chapters()
+        except Exception:
+            return {}
+        return {title: chapters for title, chapters in records.items()
+                if title in titles and chapters}
+
+    def _retry_failed(self):
+        """List each manga with failed records once and download exactly
+        those chapters again (records stay until a copy is saved)."""
+        records = self._failed_records()
+        manga_list = [m for m in self.app.config.get("manga", [])
+                      if m.get("title") in records]
+        if self._retry_pending or not manga_list:
+            return
+        self._retry_pending = True
+        self._retry_failed_btn.setEnabled(False)
+        self.app.worker.check_updates(
+            manga_list, self.app.app_state, self.app.config,
+            force=True, queue_all=True, only_failed=True,
+        )
+        Toast(self, "Checking failed chapters...", kind="info")
 
     def _open_download_folder(self):
         """Open the download directory in the OS file manager."""
@@ -453,55 +696,37 @@ class DownloadsPage(BasePage):
             Toast(self, "Couldn't open the download folder", kind="error")
 
     def _cancel_all(self):
-        # Order matters: set cancel flags on every queued item AND clear
-        # the queue inside the same lock acquisition. Otherwise
-        # _start_next_download can pop a queued item between us cancelling
-        # actives and clearing — and that fresh task wouldn't have its
-        # cancel flag set, defeating Round 2's whole cancel fix.
-        #
-        # Also issue #14: queued tasks that get cleared from the worker
-        # queue never actually run, so `_run_download` never publishes
-        # download_cancelled for them, so the UI rows ("Waiting…") would
-        # linger forever. Capture the queued task_ids while we still
-        # hold the lock and synthesize the cancel event ourselves below.
-        with self.app.worker._lock:
-            queued_task_ids = [it["task_id"] for it in self.app.worker._download_queue]
-            for item in self.app.worker._download_queue:
-                item["cancel"].set()
-            self.app.worker._download_queue.clear()
-
-        # Real cancel-flag set for actually-running tasks. _run_download
-        # will publish download_cancelled when its inner loop sees the flag.
-        running_task_ids = [
-            tid for tid in self._active_items.keys()
-            if tid not in queued_task_ids
-        ]
-
+        """Cancel all live downloads; with only failed rows left, clear
+        those rows instead (their failed records are kept)."""
+        live = any(item.state in ProgressItem.LIVE_STATES
+                   for item in self._active_items.values())
+        failed = [tid for tid, item in self._active_items.items()
+                  if item.state == "failed"]
+        if not live and failed:
+            for task_id in failed:
+                self._remove_row(task_id)
+            self._run_refresh()
+            Toast(self, f"Cleared {len(failed)} failed row(s). "
+                        "Their records are kept.", kind="info")
+            return
+        # The worker cancels queued and running chapters under one lock and
+        # publishes download_cancelled for the queued ones; running ones
+        # publish it when they stop (issue #14: every row settles).
+        queued_ids, running_ids = self.app.worker.cancel_all()
         # Issue #47: with nothing running and nothing queued there is
         # nothing to cancel — no events, no "Cancelled" confirmation.
-        # The button is disabled in that state, but guard the handler too
-        # so a stale click can never report a cancel that didn't happen.
-        if not running_task_ids and not queued_task_ids:
+        if not queued_ids and not running_ids:
             return
-
-        for task_id in running_task_ids:
-            self.app.worker.cancel_download(task_id)
-
-        # Synthesize download_cancelled for items that were ONLY queued —
-        # they never enter _run_download, so we have to publish on their
-        # behalf to drain the UI list and refresh badges/tab counts.
-        for task_id in queued_task_ids:
-            self.app.events.publish("download_cancelled", {"task_id": task_id})
-
         Toast(self, "Cancelled all downloads", kind="warning")
 
-    def _move_to_completed(self, task_id, data):
-        item = self._active_items.pop(task_id, None)
-        if item:
-            try:
-                item.deleteLater()
-            except Exception:
-                pass
+    def _move_to_completed(self, task_id, data, row=None, attempt=None):
+        item = self._active_items.get(task_id)
+        if row is not None and (
+                item is not row or item.attempt != attempt
+                or item.state not in ("saved", "partial")):
+            # Queued or started again since it was saved: not done.
+            return
+        self._remove_row(task_id)
 
         row = QFrame()
         row.setProperty("class", "card")
@@ -524,7 +749,7 @@ class DownloadsPage(BasePage):
 
         self._completed_layout.addWidget(row)
         self._completed_widgets.append(row)
-        self._update_empty_state()
+        self._schedule_refresh()
 
     def _open_folder(self, path):
         # `path` is a chapter file; reveal its containing manga folder.
@@ -548,8 +773,15 @@ class DownloadsPage(BasePage):
               kind="error")
 
     def _on_check_complete(self, data):
+        if getattr(self.app, "_closing", False):
+            # Closing: a result from before the stop queues nothing.
+            return
         if data.get("request_id") is not None:
             return
+        if data.get("retry_failed"):
+            # The Retry failed check has ended, however it went.
+            self._retry_pending = False
+            self._schedule_refresh()
         if check_failed_outright(data):
             return  # its error toast already says why
         results = data.get("results", [])
@@ -557,6 +789,11 @@ class DownloadsPage(BasePage):
         # Such a request must queue the resolved chapters regardless of mode;
         # the background sweep only auto-queues auto-mode manga.
         queue_all = data.get("queue_all", False)
+        # An explicit redownload ("Download from chapter" with "Skip
+        # chapters already downloaded" off) asked for recorded chapters too;
+        # so does "Retry failed" (a failed redownload keeps its old copy).
+        redownload = queue_all and data.get("redownload", False)
+        retry_failed = queue_all and data.get("retry_failed", False)
         # One mode policy for the CLI and the app (#341).
         from ...chapter_pipeline import manga_auto_downloads
 
@@ -574,8 +811,14 @@ class DownloadsPage(BasePage):
         if not to_queue:
             if queue_all:
                 # Explicit request resolved nothing to download (e.g. every
-                # chapter is already on disk).
-                Toast(self, "No chapters to download", kind="info")
+                # chapter is already on disk): say which.
+                Toast(self, admission_message(
+                    0,
+                    saved=sum(r.get("saved", 0) for r in results),
+                    listed=sum(r.get("listed", 0) for r in results),
+                    not_listed=sum(r.get("not_listed", 0) for r in results),
+                    retry_failed=retry_failed,
+                ), kind="info")
                 return
             # Background sweep: distinguish "nothing found" from "found, but
             # waiting for the user to download from the Detail page".
@@ -593,30 +836,51 @@ class DownloadsPage(BasePage):
                 Toast(self, "No new chapters found", kind="info")
             return
 
-        total = sum(len(r["chapters"]) for r in to_queue)
-        Toast(self, f"Found {total} new chapter(s), downloading...", kind="success")
+        with timed("downloads.admit"):
+            message = self._admit(to_queue, results, queue_all=queue_all,
+                                  redownload=redownload,
+                                  retry_failed=retry_failed)
+        # One statement, after admission, from what really happened.
+        Toast(self, message, kind="success")
 
+    def _admit(self, to_queue, results, *, queue_all, redownload,
+               retry_failed) -> str:
+        """Queue the selected chapters of ``to_queue``; returns the
+        admission message (counts over all ``results``: a manga with
+        nothing left to queue still has saved or unlisted chapters).
+        Per manga once: the downloaded set and the Kindle settings. Each
+        admitted attempt joins one download batch (the app's one summary
+        for this request)."""
+        from ...chapter_pipeline import manga_auto_downloads
         from ...email_settings import kindle_delivery_settings
+        worker = self.app.worker
         delivery = self.app.config.delivery
         naming_template = delivery.naming_template
         # The live section: turning the hook off also stops queued chapters.
         post_processing = self.app.config.get("delivery.post_processing")
         delete_after_send = delivery.delete_after_send
+        skip_saved = not (redownload or retry_failed)
+        # Chapters already queued or running, before this request.
+        pending = {task_id for task_id, flag in worker.active_tasks.items()
+                   if not flag.is_set()}
 
-        skipped = 0
+        saved_now = 0
         jobs = []
         auto_batches: dict[str, dict[str, object]] = {}
         for r in to_queue:
             manga = r["manga"]
             m_title = manga.get("title", "")
             is_auto = manga_auto_downloads(manga)
+            # Read once per manga in every mode: it decides the skip and,
+            # for a redownload, which admitted chapters are downloaded again.
+            downloaded = set(self.app.app_state.get_downloaded_chapters(m_title))
+            kindle_cfg = kindle_delivery_settings(self.app.config, manga)
             for ch in r["chapters"]:
                 # Issue #15: never re-queue a chapter that's already on
-                # disk. Belt-and-suspenders against any caller that
-                # didn't filter beforehand (Library "Download All",
-                # auto-check, etc.).
-                if self.app.app_state.is_chapter_downloaded(m_title, str(ch.number)):
-                    skipped += 1
+                # disk (one saved since the listing included). A
+                # redownload or Retry failed is the caller that asked.
+                if skip_saved and str(ch.number) in downloaded:
+                    saved_now += 1
                     if is_auto:
                         batch = auto_batches.setdefault(
                             m_title, {"task_ids": [], "resolved": 0}
@@ -627,8 +891,9 @@ class DownloadsPage(BasePage):
                 jobs.append({
                     "manga": manga,
                     "chapter": ch,
-                    "kindle_cfg": kindle_delivery_settings(self.app.config, manga),
+                    "kindle_cfg": kindle_cfg,
                     "task_id": f"{m_title}:{ch.number}",
+                    "saved_before": str(ch.number) in downloaded,
                 })
 
                 if is_auto:
@@ -647,17 +912,55 @@ class DownloadsPage(BasePage):
                 already_resolved=batch["resolved"],
             )
 
-        for job in jobs:
-            self.app.worker.download_chapter(
-                manga=job["manga"], chapter=job["chapter"],
-                output_dir=self.app.config.download_dir,
-                output_format=self.app.config.output_format,
-                state=self.app.app_state, kindle_cfg=job["kindle_cfg"],
-                naming_template=naming_template,
-                post_processing=post_processing,
-                allow_partial=self.app.config.partial_enabled,
-                partial_threshold=self.app.config.partial_threshold,
-                delete_after_send=delete_after_send,
-            )
-        if skipped:
-            Toast(self, f"Skipped {skipped} chapter(s) already on disk", kind="info")
+        queued = already_queued = not_queued = again = 0
+        titles = []
+        batch_id = self.app.begin_download_batch()
+        try:
+            for job in jobs:
+                task_id = worker.download_chapter(
+                    manga=job["manga"], chapter=job["chapter"],
+                    output_dir=self.app.config.download_dir,
+                    output_format=self.app.config.output_format,
+                    state=self.app.app_state, kindle_cfg=job["kindle_cfg"],
+                    naming_template=naming_template,
+                    post_processing=post_processing,
+                    allow_partial=self.app.config.partial_enabled,
+                    partial_threshold=self.app.config.partial_threshold,
+                    delete_after_send=delete_after_send,
+                    # Download all / from chapter: the user asked for these.
+                    explicit=queue_all,
+                )
+                if task_id:
+                    queued += 1
+                    if job["saved_before"]:
+                        again += 1
+                    title = job["manga"].get("title", "")
+                    if title not in titles:
+                        titles.append(title)
+                    self.app.add_batch_member(
+                        batch_id, task_id,
+                        worker.last_admitted_attempt(task_id))
+                elif job["task_id"] in pending:
+                    already_queued += 1
+                else:
+                    not_queued += 1
+        finally:
+            label = titles[0] if len(titles) == 1 else f"{len(titles)} manga"
+            self.app.end_download_batch(batch_id, label)
+            # Once per request, after admission: counts of queued work
+            # (the sidebar's Downloads badge) are read again. Their
+            # check_complete refresh ran before anything was queued.
+            self.app.events.publish("downloads_admitted", {"queued": queued})
+
+        saved = saved_now
+        if queue_all and skip_saved:
+            saved += sum(r.get("saved", 0) for r in results)
+        return admission_message(
+            queued, already_queued=already_queued, saved=saved,
+            not_queued=not_queued,
+            selected=sum(len(r["chapters"]) for r in to_queue),
+            listed=sum(r.get("listed", 0) for r in results),
+            not_listed=sum(r.get("not_listed", 0) for r in results),
+            explicit=queue_all, again=again,
+            retry_failed=retry_failed,
+        )
