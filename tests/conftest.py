@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 from typing import Iterator
 
@@ -249,8 +250,35 @@ def fake_trash(monkeypatch, tmp_path) -> Path:
     return trash_dir
 
 
+# Temporary diagnostic for the CI gui shards: when MEMANGA_TEST_TRACE names
+# a folder, `qapp` and `theme` append one line per step to
+# <folder>/<xdist worker>.log, flushed at once so the lines written before
+# a crash survive it. Unset (the default), nothing is written and the
+# fixtures behave as before. Each line: monotonic time, step, widget,
+# top-level and thread counts, extra values, then the test's node id.
+_TRACE_DIR = os.environ.get("MEMANGA_TEST_TRACE") or None
+
+
+def _trace(request, app, step, **extra):
+    if _TRACE_DIR is None:
+        return
+    # Counted at once: the wrapper lists are dropped before anything else.
+    widgets = len(app.allWidgets())
+    top = len(app.topLevelWidgets())
+    fields = [f"{time.monotonic():.3f}", step, f"widgets={widgets}",
+              f"top={top}", f"threads={threading.active_count()}"]
+    fields += [f"{key}={value}" for key, value in extra.items()]
+    fields.append(request.node.nodeid)
+    folder = Path(_TRACE_DIR)
+    folder.mkdir(parents=True, exist_ok=True)
+    worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
+    with open(folder / f"{worker}.log", "a", encoding="utf-8") as out:
+        out.write(" ".join(fields) + "\n")
+        out.flush()
+
+
 @pytest.fixture
-def qapp(qapp_session, isolated_home, fake_trash):
+def qapp(qapp_session, isolated_home, fake_trash, request):
     """Per-test alias that pulls in HOME and trash isolation
     automatically.
 
@@ -260,7 +288,11 @@ def qapp(qapp_session, isolated_home, fake_trash):
     one of Qt's loops over every widget (an application style sheet or
     palette change, with a Python event filter running per widget), and
     the process then crashes on the widget it just freed."""
-    gc.collect()
+    _trace(request, qapp_session, "before-gc")
+    started = time.monotonic()
+    collected = gc.collect()
+    _trace(request, qapp_session, "after-gc", collected=collected,
+           secs=f"{time.monotonic() - started:.3f}")
     return qapp_session
 
 
@@ -285,7 +317,7 @@ def fresh_settings(monkeypatch, isolated_home):
 
 
 @pytest.fixture
-def theme(qapp, fresh_settings):
+def theme(qapp, fresh_settings, request):
     """Import the theme package + reset _current so tests pick the
     default dark theme. Returns the module so tests can call
     `theme.set_theme()`, `theme.tokens()` etc."""
@@ -297,7 +329,9 @@ def theme(qapp, fresh_settings):
     # The legacy colour constants (T.BG, T.ACCENT, ...) follow the active
     # theme only through a theme switch; repoint them too.
     T._refresh_legacy_constants()
+    started = time.monotonic()
     T.apply(qapp)
+    _trace(request, qapp, "theme", secs=f"{time.monotonic() - started:.3f}")
     return T
 
 
