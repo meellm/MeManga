@@ -21,6 +21,7 @@ from .workers import BackgroundWorker, check_failed_outright
 from .cache import CoverCache
 from .network_status import NetworkMonitor, configured_endpoints, invalid_hosts
 from . import tracker_service
+from . import trash
 from .tracker_service import TrackerService
 from . import theme as T
 from .components.sidebar import Sidebar
@@ -30,6 +31,26 @@ from .focus import disable_scroll_area_focus, focus_into, install_focus_marker
 from .pages.base import BasePage
 
 logger = logging.getLogger(__name__)
+
+KEEP_OPEN_LABEL = "Keep MeManga open"
+CLOSE_UNSAVED_LABEL = "Close without saving"
+
+
+def ask_close_without_saving(parent, heading: str, text: str) -> bool:
+    """Ask whether to close although changes could not be saved. True
+    only when the user picks "Close without saving"; "Keep MeManga open"
+    is the default, and Esc or closing the box keeps MeManga open too."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle(heading)
+    box.setText(text)
+    keep = box.addButton(KEEP_OPEN_LABEL, QMessageBox.ButtonRole.RejectRole)
+    close = box.addButton(CLOSE_UNSAVED_LABEL,
+                          QMessageBox.ButtonRole.DestructiveRole)
+    box.setDefaultButton(keep)
+    box.setEscapeButton(keep)
+    box.exec()
+    return box.clickedButton() is close
 
 
 class MeMangaApp(QMainWindow):
@@ -1029,17 +1050,22 @@ class MeMangaApp(QMainWindow):
     def closeEvent(self, event):
         # Reader layout and option choices are written a moment after
         # the click (Config.save_later). Written here before anything is
-        # stopped: when that fails the window stays open and working, the
-        # user is told, and closing again retries.
+        # stopped: when that fails the user is asked. Keeping MeManga open
+        # (the default) leaves it open and working, and closing again
+        # retries; closing without saving goes on with the close below,
+        # without asking about the settings again.
         if not self.config.flush_pending():
             event.ignore()
-            QMessageBox.warning(
-                self, "MeManga",
-                "Your latest reader settings could not be saved to "
-                f"{self.config.config_path}.\n\nMeManga stays open so they "
-                "are not lost. Check that the disk has space and the folder "
-                "can be written to, then close MeManga again to retry.")
-            return
+            if not ask_close_without_saving(
+                    self, "MeManga",
+                    "Your latest reader settings could not be saved to "
+                    f"{self.config.config_path}.\n\nMeManga stays open so "
+                    "they are not lost. Check that the disk has space and "
+                    "the folder can be written to, then close MeManga again "
+                    "to retry.\n\nIf you close without saving, MeManga "
+                    "closes now and those settings may be lost."):
+                return
+            event.accept()
         # Issue #106: closing the app doesn't route through show_page, so
         # the reader never gets its on_hide save point — ask the current
         # page to persist its reading position before the final flush.
@@ -1047,25 +1073,34 @@ class MeMangaApp(QMainWindow):
         if page is not None and hasattr(page, "save_reading_position"):
             page.save_reading_position()
         # The state is written here too, before anything is stopped: when
-        # that fails or does not finish in time, the window stays open and
-        # working, the user is told, and closing again retries.
+        # that fails or does not finish in time, the user is asked, as for
+        # the settings above.
         state = self.app_state
+        state_left_unsaved = False
         if not state.load_error and not state.flush_pending():
             event.ignore()
-            QMessageBox.warning(
-                self, "MeManga",
-                "MeManga could not finish saving your latest library and "
-                f"reading changes to {state.state_path}: another task was "
-                "still using them, or the save failed.\n\nMeManga stays open "
-                "so they are not lost. Wait a moment, then close MeManga "
-                "again to retry. If this keeps happening, check that the "
-                "disk has space and the folder can be written to.")
-            return
+            if not ask_close_without_saving(
+                    self, "MeManga",
+                    "MeManga could not finish saving your latest library and "
+                    f"reading changes to {state.state_path}: another task "
+                    "was still using them, or the save failed.\n\nMeManga "
+                    "stays open so they are not lost. Wait a moment, then "
+                    "close MeManga again to retry. If this keeps happening, "
+                    "check that the disk has space and the folder can be "
+                    "written to.\n\nIf you close without saving, MeManga "
+                    "closes now and those changes may be lost."):
+                return
+            event.accept()
+            state_left_unsaved = True
         # Issue #389: stop the reader's page workers and finish a deferred
         # remove-after-read before the final flush records it.
         reader = self._pages.get("reader")
         if reader is not None:
-            reader.shutdown_page_loader()
+            # Closing without saving the state moves no finished chapter
+            # to the trash: its removal would be recorded only in the
+            # state that could not be saved.
+            reader.shutdown_page_loader(
+                remove_finished=not state_left_unsaved)
             # Fullscreen ends after the saves and the shutdown (a refused
             # close above leaves it on and working). The relayout this
             # resize may start finds the loader closed: harmless.
@@ -1085,11 +1120,26 @@ class MeMangaApp(QMainWindow):
         if not state.load_error and not state.flush_pending():
             logger.error("The last changes could not be saved to %s",
                          state.state_path.name)
-            QMessageBox.warning(
-                self, "MeManga",
-                "The last changes could not be saved to "
-                f"{state.state_path}. MeManga closes now; the changes made "
-                "before closing were saved.")
+            if state_left_unsaved:
+                # Asked above and chosen: nothing was saved since.
+                text = ("Your latest library and reading changes could not "
+                        f"be saved to {state.state_path}. MeManga closes "
+                        "now, as you chose; those changes may be lost.")
+            else:
+                text = ("The last changes could not be saved to "
+                        f"{state.state_path}. MeManga closes now; the "
+                        "library and reading changes made before closing "
+                        "were saved, but not those made while closing.")
+                if self.config.reader_remove_after_read:
+                    # The reader's shutdown above may have moved a
+                    # finished chapter; its removal is in the unsaved
+                    # part. Nothing is moved back.
+                    text += (
+                        " A finished chapter may already have been moved "
+                        f"to the {trash.trash_name()} while closing "
+                        "although that could not be recorded, so MeManga "
+                        "may still list it as downloaded.")
+            QMessageBox.warning(self, "MeManga", text)
         self.worker.shutdown()
         if hasattr(self, "network"):
             self.network.stop()

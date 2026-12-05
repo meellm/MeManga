@@ -368,7 +368,7 @@ Space between pages in the continuous strip: `none` or `small`. A manga's own ch
 
 <Badge type="info" text="Not in v0.5.0" />
 
-Clicking the left or right third of a page in the built-in reader turns the page.
+In the single-page and two-page layouts of the built-in reader, clicking the left or right third of the reading area, margins beside the page included, turns the page.
 
 - **Type:** `true` or `false`
 - **Default:** `true`

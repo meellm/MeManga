@@ -655,12 +655,29 @@ class Config:
                     return False
                 self._pending.wait(remaining)
 
-    def _start_writer(self):
-        """Start the save_later worker. Caller holds ``_pending``."""
+    def _start_writer(self) -> bool:
+        """Start the save_later worker. Caller holds ``_pending``.
+
+        When the thread can't be started, no writer is left registered
+        and the failure is counted (a waiting ``flush_pending`` returns
+        False): the requests stay unsaved, and the next ``save_later``,
+        ``save`` or ``flush_pending`` tries again. False then."""
         writer = threading.Thread(target=self._write_pending,
                                   name="memanga-config-save", daemon=True)
         self._writer = writer
-        writer.start()
+        try:
+            writer.start()
+        except RuntimeError as error:
+            self._writer = None
+            self._failures += 1
+            self._pending.notify_all()
+            # The type only, as for a failed write: no values in the log.
+            logger.error(
+                "Could not start saving the settings (%s); they are kept "
+                "and saved again on the next change or on exit",
+                type(error).__name__)
+            return False
+        return True
 
     def _write_pending(self):
         """The save_later worker: wait until due, save, and go on while

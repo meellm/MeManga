@@ -352,8 +352,9 @@ KEYS: Dict[str, KeyDoc] = {
         "manga's own choice wins over this.",
         desktop="View options in the reader"),
     "reader.click_zones": KeyDoc(
-        "Clicking the left or right third of a page in the built-in reader "
-        "turns the page."),
+        "In the single-page and two-page layouts of the built-in reader, "
+        "clicking the left or right third of the reading area, margins beside "
+        "the page included, turns the page."),
 
     # ── MangaDex ───────────────────────────────────────────────────────
     "mangadex.data_saver": KeyDoc(

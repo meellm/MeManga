@@ -642,6 +642,77 @@ class TestSaveLater:
         assert all(at < reloaded[0] for _name, at, _text in writes.calls)
         assert config.flush_pending()
 
+    # A writer thread that can't be started leaves no writer behind: the
+    # failure is counted and logged (its type only), the request stays
+    # unsaved, and a later flush or request starts a writer again.
+
+    @classmethod
+    def _refuse_writer_start(cls, monkeypatch):
+        """Thread.start raises for the settings writer only. Returns a
+        function that puts the real start back."""
+        import threading
+        real_start = threading.Thread.start
+
+        def start(thread):
+            if thread.name == cls.WRITER:
+                raise RuntimeError("can't start new thread")
+            return real_start(thread)
+        monkeypatch.setattr(threading.Thread, "start", start)
+        return lambda: monkeypatch.setattr(threading.Thread, "start",
+                                           real_start)
+
+    def test_a_writer_that_cannot_start_is_retried_by_a_flush(
+            self, config, writes, delay, monkeypatch, caplog):
+        delay(0.01)
+        restore = self._refuse_writer_start(monkeypatch)
+        config.set("test.value", "sentinel-config-value")
+        with caplog.at_level("ERROR", logger="memanga.config"):
+            config.save_later()  # does not raise
+            assert config._writer is None
+            assert config._failures == 1
+            assert config.save_pending
+            # Still can't start: refused at once, not after the bound.
+            assert config.flush_pending() is False
+            assert config._writer is None
+            assert config._failures == 2
+            assert config.save_pending
+        messages = [r.getMessage() for r in caplog.records
+                    if r.name == "memanga.config"]
+        assert len(messages) == 2
+        for message in messages:
+            assert "Could not start saving the settings" in message
+            assert "RuntimeError" in message
+            assert "sentinel-config-value" not in message
+        assert writes.calls == []
+
+        restore()
+        assert config.flush_pending() is True
+        assert not config.save_pending and config._writer is None
+        assert writes.threads() == [self.WRITER]
+        assert _on_disk(config, "test.value") == "sentinel-config-value"
+
+    def test_a_later_request_starts_the_writer_again(
+            self, config, writes, delay, monkeypatch, caplog):
+        delay(0.01)
+        restore = self._refuse_writer_start(monkeypatch)
+        config.set("test.first", "one")
+        with caplog.at_level("ERROR", logger="memanga.config"):
+            config.save_later()
+        assert config._writer is None
+        assert config._failures == 1
+        assert config.save_pending
+        assert writes.calls == []
+
+        restore()
+        config.set("test.second", "two")
+        config.save_later()
+        _wait_for(lambda: not config.save_pending
+                  and config._writer is None)
+        assert writes.threads() == [self.WRITER]
+        assert _on_disk(config, "test.first") == "one"
+        assert _on_disk(config, "test.second") == "two"
+        assert config.flush_pending() is True
+
 
 class TestPartialChapterConfig:
     """Partial-chapter tolerance settings (issue #86)."""

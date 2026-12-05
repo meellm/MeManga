@@ -183,8 +183,9 @@ reader:
   # own choice wins over this.
   page_gap: "none"
 
-  # Clicking the left or right third of a page in the built-in reader
-  # turns the page.
+  # In the single-page and two-page layouts of the built-in reader,
+  # clicking the left or right third of the reading area, margins beside
+  # the page included, turns the page.
   click_zones: true
 
 # MangaDex

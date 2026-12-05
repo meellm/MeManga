@@ -164,7 +164,8 @@ def _in_reader(reader, widget, point):
 
 
 def _warnings(monkeypatch):
-    """The window's warnings, recorded instead of shown."""
+    """The window's warnings and close questions, recorded instead of
+    shown; every close question is answered "Keep MeManga open"."""
     from memanga.gui import app as app_mod
     shown = []
 
@@ -173,6 +174,8 @@ def _warnings(monkeypatch):
         def warning(*args):
             shown.append(args)
     monkeypatch.setattr(app_mod, "QMessageBox", _Box)
+    monkeypatch.setattr(app_mod, "ask_close_without_saving",
+                        lambda *args: shown.append(args) or False)
     return shown
 
 

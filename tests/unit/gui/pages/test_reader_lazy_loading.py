@@ -2022,9 +2022,9 @@ class TestPdfDocumentHold:
 
     def test_one_open_serves_the_index_and_every_page(
             self, qapp, qtbot, tmp_path, monkeypatch):
-        # Four pages on two workers at once, at the strip widths of the
-        # P2 quality check: the same pixels as a full read and a smooth
-        # scale of the stored JPEG, and no page opens the file.
+        # Four pages on two workers at once, at two strip widths: pixel
+        # for pixel the same as a full read and a smooth scale of the
+        # stored JPEG, and no page opens the file.
         from memanga.gui.pages import reader_layout as rl
         from memanga.gui.pages.reader_pages import FilesInUse
         data = _tone_and_line_jpeg()
@@ -2511,7 +2511,8 @@ def _lane_loader(files, max_workers=2):
 
 
 def _scaled_sizes(ref):
-    """The natural size and the two strip widths of the P2 check."""
+    """The natural size and two strip widths for the pixel-identity
+    checks."""
     return [(ref.width, ref.height)] + [
         (width, round(width * ref.height / ref.width))
         for width in (828, 745)]

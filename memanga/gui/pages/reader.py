@@ -2390,9 +2390,15 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         elif not self._removal_timer.isActive():
             self._removal_timer.start()
 
-    def shutdown_page_loader(self):
+    def shutdown_page_loader(self, remove_finished: bool = True):
         """Stop the index and page decode workers and finish a deferred
-        remove-after-read (app close)."""
+        remove-after-read (app close).
+
+        With *remove_finished* False (the app closes although its state
+        could not be saved) the workers stop the same way, but no finished
+        chapter is moved to the trash: its removal would be recorded only
+        in the unsaved state. Pending and queued removals are dropped, so
+        the files stay where the saved state says they are."""
         # The exit saves have run; no autosave may write after them.
         self._stop_autosave()
         self._autosave_closed = True
@@ -2409,6 +2415,11 @@ class ReaderPage(ReaderInputMixin, ReaderNavigationMixin,
         self._stop_fill()
         self._body_disposer.stop()
         self._page_loader.shutdown()
+        if not remove_finished:
+            self._pending_removal = None
+            self._removal_timer.stop()
+            self._removal_queue.clear()
+            return
         self._finish_pending_removal()
         self._removal_timer.stop()
         # Nothing can retry after the app closes: the chapter stays on
