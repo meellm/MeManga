@@ -114,7 +114,8 @@ def _not_in_container(monkeypatch, _empty_root):
 @pytest.fixture(autouse=True)
 def _reset_scraper_cache():
     """get_scraper() reuses instances and request spacing is shared per
-    scraper class (issue #254); neither may carry over to the next test."""
+    scraper class (issue #254); neither may carry over to the next test,
+    nor may a host's request to wait."""
     yield
     scrapers = sys.modules.get("memanga.scrapers")
     if scrapers is not None:
@@ -122,6 +123,7 @@ def _reset_scraper_cache():
     base = sys.modules.get("memanga.scrapers.base")
     if base is not None:
         base.reset_request_spacing()
+        base.reset_source_refusals()
 
 
 # ─────────────────────────────────────────────────────────────────────────

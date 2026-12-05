@@ -274,8 +274,9 @@ class TestRetryHonorsRetryAfter:
         assert len(calls) == 3
 
     def test_other_errors_ignore_retry_after(self, sleeps):
+        # Only 429 and 503 carry a request to wait (see TestSourceRefusals).
         error = _rate_limited("30")
-        error.response.status_code = 503
+        error.response.status_code = 500
         fn, _ = self._flaky(error, IOError("reset"))
         assert _retry(fn, max_attempts=3, base_delay=1.0) == "ok"
         assert sleeps == [1.0, 2.0]
@@ -568,6 +569,352 @@ class TestRequestScope:
             with request_scope(cancel=cancel):
                 with pytest.raises(InterruptedError):
                     s._request("https://dummy.test/p1")
+        finally:
+            timer.cancel()
+        assert time.monotonic() - start < 2.0
+        assert sent == []
+
+
+class TestSourceRefusals:
+    """A host that asks us to wait (429, or 503 with Retry-After) and is
+    not retried is remembered for that wait: other requests to it are
+    refused here without being sent, until the wait is over."""
+
+    @pytest.fixture
+    def clock(self, monkeypatch):
+        now = [1000.0]
+        monkeypatch.setattr("memanga.scrapers.base._monotonic", lambda: now[0])
+        return now
+
+    @pytest.fixture
+    def sleeps(self, monkeypatch):
+        sleeps = []
+        monkeypatch.setattr("memanga.scrapers.base.time.sleep", sleeps.append)
+        return sleeps
+
+    def _scraper(self, monkeypatch, answer):
+        """_DummyScraper whose session answers ``answer(url, n)`` with a
+        status or (status, headers); returns (scraper, sent urls)."""
+        s = _DummyScraper()
+        s._rate_limit = 0
+        sent = []
+
+        def fake_get(url, **kw):
+            sent.append(url)
+            status = answer(url, sent.count(url))
+            headers = {}
+            if isinstance(status, tuple):
+                status, headers = status
+            response = requests.Response()
+            response.status_code = status
+            response.url = url
+            response.headers.update(headers)
+            response._content = b"ok"
+            return response
+        monkeypatch.setattr(s.session, "get", fake_get)
+        return s, sent
+
+    def test_long_wait_blocks_the_host_and_only_that_host(
+            self, monkeypatch, clock, sleeps):
+        from memanga.scrapers.base import SourceCooldownError, source_refusal
+        s, sent = self._scraper(
+            monkeypatch,
+            lambda url, n: (429, {"Retry-After": "120"})
+            if "busy.test" in url else 200)
+        with pytest.raises(requests.HTTPError):
+            s._request("https://busy.test/a")
+        assert source_refusal("busy.test") == pytest.approx(120)
+        with pytest.raises(SourceCooldownError) as exc:
+            s._request("https://busy.test/b")
+        assert exc.value.host == "busy.test"
+        assert sent == ["https://busy.test/a"]   # nothing more was sent
+        assert s._request("https://other.test/x").status_code == 200
+        clock[0] += 121
+        with pytest.raises(requests.HTTPError):
+            s._request("https://busy.test/b")
+        assert sent[-1] == "https://busy.test/b"   # sent again after the wait
+
+    def test_deadline_is_never_shortened_and_expires(self, clock):
+        from memanga.scrapers.base import note_source_refusal, source_refusal
+        note_source_refusal("h.test", 300)
+        note_source_refusal("h.test", 100)   # a later, shorter refusal
+        assert source_refusal("h.test") == pytest.approx(300)
+        note_source_refusal("h.test", 500)
+        assert source_refusal("h.test") == pytest.approx(500)
+        clock[0] += 501
+        assert source_refusal("h.test") is None
+
+    @pytest.mark.parametrize("asked, kept", [
+        # Not a wait at all: the default.
+        (float("nan"), 60.0), (-5, 60.0), ("soon", 60.0),
+        # Valid waits are kept as asked, however long.
+        (86400, 86400.0), (1e12, 1e12), (0, 0.0),
+        # Too large to represent: nothing is sent again in this process.
+        (float("inf"), float("inf")),
+    ])
+    def test_waits_are_kept_as_asked(self, clock, asked, kept):
+        from memanga.scrapers.base import note_source_refusal, source_refusal
+        note_source_refusal("h.test", asked)
+        left = source_refusal("h.test")
+        assert (left or 0.0) == pytest.approx(kept)
+
+    def test_day_long_wait_still_blocks_after_six_hours(
+            self, monkeypatch, clock, sleeps):
+        from memanga.scrapers.base import SourceCooldownError
+        s, sent = self._scraper(
+            monkeypatch,
+            lambda url, n: (429, {"Retry-After": "86400"})
+            if url.endswith("/a") else 200)
+        with pytest.raises(requests.HTTPError):
+            s._request("https://busy.test/a")
+        clock[0] += 6 * 3600 + 1
+        with pytest.raises(SourceCooldownError):
+            s._request("https://busy.test/b")
+        assert sent == ["https://busy.test/a"]
+        clock[0] = 1000.0 + 86400 + 1
+        assert s._request("https://busy.test/b").status_code == 200
+
+    def test_wait_is_shared_while_the_first_request_waits(self, monkeypatch, clock):
+        # 429 with Retry-After 5: recorded on receipt, so other requests to
+        # the host wait as well instead of drawing their own 429.
+        from memanga.scrapers.base import source_refusal
+        seen = []
+        monkeypatch.setattr("memanga.scrapers.base.time.sleep",
+                            lambda s: seen.append((s, source_refusal("cdn.example.test"))))
+        fn, calls = self._flaky_once(_rate_limited("5"))
+        assert _retry(fn, max_attempts=3, base_delay=1.0) == "ok"
+        assert seen == [(5.0, pytest.approx(5.0))]
+        assert len(calls) == 2
+
+    @staticmethod
+    def _flaky_once(error):
+        calls = []
+
+        def fn():
+            calls.append(1)
+            if len(calls) == 1:
+                raise error
+            return "ok"
+        return fn, calls
+
+    def test_retry_waits_for_a_longer_wait_recorded_by_another_request(
+            self, clock, sleeps):
+        from memanga.scrapers.base import note_source_refusal
+        note_source_refusal("cdn.example.test", 40)   # another request's
+        fn, _ = self._flaky_once(_rate_limited("5"))
+        assert _retry(fn, max_attempts=3, base_delay=1.0) == "ok"
+        assert sleeps == [pytest.approx(40)]
+
+    @pytest.mark.parametrize("extended_to, outcome", [
+        (40, "sent after both waits"),
+        (300, "refused"),
+    ])
+    def test_wait_lengthened_while_waiting_is_honoured(
+            self, monkeypatch, clock, extended_to, outcome):
+        from memanga.scrapers.base import (SourceCooldownError,
+                                           note_source_refusal)
+        s, sent = self._scraper(monkeypatch, lambda url, n: 200)
+        note_source_refusal("busy.test", 30)
+        waits = []
+
+        def sleep(seconds):
+            waits.append(seconds)
+            clock[0] += seconds
+            if len(waits) == 1:
+                # Another request is refused while this one waits.
+                note_source_refusal("busy.test", extended_to)
+
+        monkeypatch.setattr("memanga.scrapers.base.time.sleep", sleep)
+        if outcome == "refused":
+            with pytest.raises(SourceCooldownError):
+                s._request("https://busy.test/a")
+            assert sent == [] and waits == [pytest.approx(30)]
+        else:
+            assert s._request("https://busy.test/a").status_code == 200
+            assert waits == [pytest.approx(30), pytest.approx(40)]
+            assert sent == ["https://busy.test/a"]
+
+    @pytest.mark.parametrize("extended_to, outcome", [
+        (40, "sent after both waits"),
+        (300, "refused"),
+    ])
+    def test_wait_lengthened_during_a_retry_after_wait_is_honoured(
+            self, monkeypatch, clock, extended_to, outcome):
+        # The request's own 429 asks for 5 s; while it waits them, another
+        # request's refusal lengthens the host's wait. Only the 5 s were
+        # waited out, so the retry must not be sent before the new deadline.
+        from memanga.scrapers.base import (SourceCooldownError,
+                                           note_source_refusal)
+        s, sent = self._scraper(
+            monkeypatch,
+            lambda url, n: (429, {"Retry-After": "5"}) if n == 1 else 200)
+        waits = []
+
+        def sleep(seconds):
+            waits.append(seconds)
+            clock[0] += seconds
+            if len(waits) == 1:
+                note_source_refusal("busy.test", extended_to)
+
+        monkeypatch.setattr("memanga.scrapers.base.time.sleep", sleep)
+        if outcome == "refused":
+            with pytest.raises(SourceCooldownError):
+                s._request("https://busy.test/a")
+            assert waits == [pytest.approx(5)]
+            assert sent == ["https://busy.test/a"]   # no early retry
+        else:
+            assert s._request("https://busy.test/a").status_code == 200
+            assert waits == [pytest.approx(5), pytest.approx(40)]
+            assert sent == ["https://busy.test/a", "https://busy.test/a"]
+
+    def test_refusal_during_the_spacing_wait_is_honoured(self, monkeypatch, clock):
+        from memanga.scrapers.base import note_source_refusal
+        s, sent = self._scraper(monkeypatch, lambda url, n: 200)
+        s._rate_limit = 5.0
+        s._last_request = time.time()   # this request must wait its turn
+        waits = []
+
+        def sleep(seconds):
+            waits.append(seconds)
+            clock[0] += seconds
+            if len(waits) == 1:
+                # A refusal recorded while waiting for the spacing turn.
+                note_source_refusal("busy.test", 30)
+                assert sent == []
+
+        monkeypatch.setattr("memanga.scrapers.base.time.sleep", sleep)
+        assert s._request("https://busy.test/a").status_code == 200
+        assert pytest.approx(30) in waits[1:]
+        assert sent == ["https://busy.test/a"]
+
+    def test_success_in_flight_does_not_lift_a_newer_refusal(
+            self, monkeypatch, clock):
+        from memanga.scrapers.base import note_source_refusal, source_refusal
+
+        def answer(url, n):
+            # Another thread's request to the host is refused while this
+            # one is on the wire; this one then succeeds.
+            note_source_refusal("busy.test", 300)
+            return 200
+
+        s, _ = self._scraper(monkeypatch, answer)
+        assert s._request("https://busy.test/a").status_code == 200
+        assert source_refusal("busy.test") == pytest.approx(300)
+
+    @pytest.mark.parametrize("headers, noted", [
+        ({}, 60.0),                         # no wait named: default
+        ({"Retry-After": "0"}, 60.0),       # nothing left of it: default
+        ({"Retry-After": "soon"}, 60.0),    # malformed: default
+        ({"Retry-After": "5"}, 60.0),       # waited in-request already
+    ])
+    def test_persistent_429_is_remembered_for_at_least_the_default(
+            self, clock, sleeps, headers, noted):
+        from memanga.scrapers.base import request_scope, source_refusal
+        error = _rate_limited(headers.get("Retry-After"))
+        calls = []
+
+        def fn():
+            calls.append(1)
+            raise error
+
+        with request_scope() as scope:
+            with pytest.raises(requests.HTTPError):
+                _retry(fn, max_attempts=3, base_delay=1.0)
+        assert len(calls) == 3
+        # Retry-After 0 never makes a zero wait: the backoff still applies.
+        assert all(s >= 1.0 for s in sleeps)
+        assert source_refusal("cdn.example.test") == pytest.approx(noted)
+        assert scope.refusals == [("cdn.example.test", noted)]
+
+    def test_http_date_wait_is_measured_from_the_server_date(self, clock, sleeps):
+        from memanga.scrapers.base import source_refusal
+        fn = lambda: (_ for _ in ()).throw(_rate_limited(   # noqa: E731
+            "Wed, 21 Oct 2015 09:28:00 GMT", date="Wed, 21 Oct 2015 07:28:00 GMT"))
+        with pytest.raises(requests.HTTPError):
+            _retry(fn, max_attempts=3)
+        assert sleeps == []
+        assert source_refusal("cdn.example.test") == pytest.approx(7200)
+
+    def test_503_with_retry_after_is_honoured_and_remembered(self, clock, sleeps):
+        from memanga.scrapers.base import source_refusal
+        error = _rate_limited("2")
+        error.response.status_code = 503
+        pending = [error]
+
+        def fn():
+            if pending:
+                raise pending.pop()
+            return "ok"
+
+        assert _retry(fn, max_attempts=3, base_delay=1.0) == "ok"
+        assert sleeps == [2.0]
+        persistent = _rate_limited("2")
+        persistent.response.status_code = 503
+        with pytest.raises(requests.HTTPError):
+            _retry(lambda: (_ for _ in ()).throw(persistent), max_attempts=2)
+        assert source_refusal("cdn.example.test") == pytest.approx(60)
+
+    def test_503_without_retry_after_stays_transient(self, clock, sleeps):
+        from memanga.scrapers.base import request_scope, source_refusal
+        error = _rate_limited(None)
+        error.response.status_code = 503
+        with request_scope() as scope:
+            with pytest.raises(requests.HTTPError):
+                _retry(lambda: (_ for _ in ()).throw(error), max_attempts=3)
+        assert sleeps == [1.0, 2.0]
+        assert source_refusal("cdn.example.test") is None
+        assert scope.refusals == [] and scope.failures == [True]
+
+    def test_short_remaining_wait_is_waited_then_sent(
+            self, monkeypatch, clock, sleeps):
+        from memanga.scrapers.base import note_source_refusal
+        s, sent = self._scraper(monkeypatch, lambda url, n: 200)
+        note_source_refusal("busy.test", 30)
+        assert s._request("https://busy.test/a").status_code == 200
+        assert sleeps == [pytest.approx(30)]
+        assert sent == ["https://busy.test/a"]
+
+    def test_local_refusal_spends_no_attempts_and_is_recorded(self, sleeps):
+        from memanga.scrapers.base import SourceCooldownError, request_scope
+        calls = []
+
+        def fn():
+            calls.append(1)
+            raise SourceCooldownError("busy.test", 300)
+
+        with request_scope() as scope:
+            with pytest.raises(SourceCooldownError):
+                # A direct caller that retries every exception.
+                _retry(fn, max_attempts=3, exceptions=(Exception,))
+        assert calls == [1] and sleeps == []
+        assert scope.refusals == [("busy.test", 300.0)]
+
+    def test_refusal_is_recorded_when_an_override_swallows_it(
+            self, monkeypatch, clock, sleeps, tmp_path):
+        from memanga.scrapers.base import request_scope
+        s, _ = self._scraper(
+            monkeypatch, lambda url, n: (429, {"Retry-After": "120"}))
+        with request_scope() as scope:
+            # The base download_image returns False on any error.
+            assert s.download_image("https://busy.test/p.png",
+                                    tmp_path / "p.png") is False
+        assert scope.refusals == [("busy.test", 120.0)]
+        assert not (tmp_path / "p.png").exists()
+
+    def test_cancel_while_waiting_for_a_blocked_host_sends_nothing(
+            self, monkeypatch, clock):
+        import threading
+        from memanga.scrapers.base import note_source_refusal, request_scope
+        s, sent = self._scraper(monkeypatch, lambda url, n: 200)
+        note_source_refusal("busy.test", 30)
+        cancel = threading.Event()
+        timer = threading.Timer(0.2, cancel.set)
+        start = time.monotonic()
+        timer.start()
+        try:
+            with request_scope(cancel=cancel):
+                with pytest.raises(InterruptedError):
+                    s._request("https://busy.test/a")
         finally:
             timer.cancel()
         assert time.monotonic() - start < 2.0

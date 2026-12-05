@@ -57,6 +57,8 @@ def gated_downloads(monkeypatch):
             self.max_running = 0
             self.by_source: dict[str, int] = {}
             self.max_by_source: dict[str, int] = {}
+            # task id -> error raised once when that chapter's gate opens.
+            self.defer: dict[str, Exception] = {}
             self._lock = threading.Lock()
 
         def release(self, *task_ids):
@@ -93,6 +95,9 @@ def gated_downloads(monkeypatch):
         with h._lock:
             h.running.discard(tid)
             h.by_source[source] -= 1
+            error = h.defer.pop(tid, None)
+        if error is not None:
+            raise error
         return None
 
     monkeypatch.setattr(dl, "download_chapter", fake_download_chapter)
@@ -473,6 +478,253 @@ class TestDownloadSourceKey:
                                                   source="Mock.Test")) == "mock.test"
         assert download_source_key(
             {"title": "T"}, types.SimpleNamespace(number="1")) == "unknown"
+
+
+class TestSourceHolds:
+    """A chapter deferred because its source asked us to wait goes back
+    in the queue (identity, flag and order kept); its source is held while
+    others go on, reopens at its time, and stops after three holds in a
+    row until the user resumes it. Clock and timers are the test's own."""
+
+    KEY = "a.test"
+    _queue = staticmethod(TestDownloadScheduling._queue)
+
+    @pytest.fixture
+    def clock(self, monkeypatch):
+        now = [500.0]
+        monkeypatch.setattr("memanga.gui.workers._monotonic", lambda: now[0])
+        return now
+
+    @pytest.fixture
+    def timers(self, monkeypatch):
+        armed = []
+
+        class _Timer:
+            def __init__(self, delay, fn, args):
+                self.delay, self.fn, self.args = delay, fn, args
+                self.cancelled = False
+                self.fired = False
+
+            def cancel(self):
+                self.cancelled = True
+
+            def fire(self):
+                self.fired = True
+                self.fn(*self.args)
+
+        def start(delay, fn, *args):
+            timer = _Timer(delay, fn, args)
+            armed.append(timer)
+            return timer
+
+        monkeypatch.setattr("memanga.gui.workers._start_timer", start)
+        return armed
+
+    @staticmethod
+    def _refusal(seconds=120, host="img.a.test"):
+        from memanga.downloader.errors import SourceUnavailableError
+        return SourceUnavailableError(f"{host} asked to wait", host=host,
+                                      retry_after=seconds)
+
+    @staticmethod
+    def _events(event_bus, *names):
+        seen = {name: [] for name in names}
+        for name in names:
+            event_bus.subscribe(name, seen[name].append)
+        return seen
+
+    @staticmethod
+    def _queued(worker):
+        return [it["task_id"] for it in worker._download_queue]
+
+    @staticmethod
+    def _live(timers):
+        """Timers still waiting to fire."""
+        return [t for t in timers if not t.cancelled and not t.fired]
+
+    def _hold_source_a(self, worker, harness, state):
+        """a.test/1-3 and b.test/4-6 queued at limit 8; chapters 1 and 2
+        of a.test are refused together."""
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, harness, state, "a.test/1", "a.test/2",
+                    "a.test/3", "b.test/4", "b.test/5", "b.test/6")
+        assert harness.wait_for(
+            lambda: harness.running == {"M:1", "M:2", "M:4", "M:5"})
+        harness.defer["M:1"] = self._refusal()
+        harness.defer["M:2"] = self._refusal()
+        harness.release("M:1", "M:2")
+        assert harness.wait_for(
+            lambda: self._queued(worker)[:3] == ["M:1", "M:2", "M:3"]
+            and worker._running_by_source.get(self.KEY) is None)
+
+    def test_refusals_together_make_one_hold_and_others_go_on(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "source_hold", "download_error")
+        self._hold_source_a(worker, gated_downloads, state)
+        event_bus.poll()
+        # One hold, one message, the chapters still in line with their flags.
+        assert len(seen["source_hold"]) == 1
+        hold = seen["source_hold"][0]
+        assert hold["stopped"] is False and hold["host"] == "img.a.test"
+        assert hold["seconds"] == 120 and hold["waiting"] == 3
+        assert seen["download_error"] == []
+        assert state.get_failed_chapters("M") == {}
+        assert {"M:1", "M:2", "M:3"} <= set(worker.active_tasks)
+        assert len(self._live(timers)) == 1
+        assert self._live(timers)[0].delay == pytest.approx(120)
+        # The other source keeps going; the held one starts nothing.
+        gated_downloads.release("M:4")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:5", "M:6"})
+        assert not gated_downloads.wait_for(
+            lambda: "M:3" in gated_downloads.running, timeout=0.3)
+        assert worker.held_sources()[self.KEY]["stopped"] is False
+
+    def test_hold_reopens_at_its_time_and_ignores_stale_wakeups(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "source_resumed", "download_complete")
+        self._hold_source_a(worker, gated_downloads, state)
+        timer = self._live(timers)[0]
+        key, gen, deadline = timer.args
+        # A wake-up of an older hold, or one before its time, starts nothing.
+        worker._on_hold_timer(key, gen - 1, deadline)
+        timer.fire()
+        assert self._queued(worker)[:3] == ["M:1", "M:2", "M:3"]
+        clock[0] += 120
+        self._live(timers)[-1].fire()
+        assert gated_downloads.wait_for(
+            lambda: "M:3" in gated_downloads.running)
+        event_bus.poll()
+        assert len(seen["source_resumed"]) == 1
+        assert {"M:1", "M:2"} <= {d["task_id"] for d in seen["download_complete"]}
+
+    @pytest.mark.parametrize("resume", ["resume_all", "request_again"])
+    def test_three_holds_in_a_row_stop_until_resumed(
+            self, worker, event_bus, gated_downloads, state, clock, timers,
+            resume):
+        seen = self._events(event_bus, "source_hold", "download_complete")
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        for cycle in range(3):
+            gated_downloads.defer["M:1"] = self._refusal()
+            gated_downloads.defer["M:2"] = self._refusal()
+            if cycle == 0:
+                gated_downloads.release("M:1", "M:2")
+            else:
+                clock[0] += 120
+                self._live(timers)[-1].fire()
+            assert gated_downloads.wait_for(
+                lambda: self._queued(worker) == ["M:1", "M:2"]
+                and worker._active_downloads == 0)
+        event_bus.poll()
+        assert [h["stopped"] for h in seen["source_hold"]] == [False, False, True]
+        assert self._live(timers) == []   # no more probes
+        clock[0] += 10_000
+        assert not gated_downloads.wait_for(
+            lambda: worker._active_downloads, timeout=0.3)
+        if resume == "resume_all":
+            assert not worker.is_paused()
+            worker.resume_all()
+        else:
+            self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: not worker._download_queue and worker._active_downloads == 0)
+        event_bus.poll()
+        assert {"M:1", "M:2"} <= {d["task_id"] for d in seen["download_complete"]}
+        assert worker.held_sources() == {}
+
+    def test_saved_job_from_before_the_hold_does_not_end_the_run(
+            self, worker, gated_downloads, state, clock, timers):
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        gated_downloads.defer["M:2"] = self._refusal()
+        gated_downloads.release("M:2")
+        assert gated_downloads.wait_for(lambda: self._queued(worker) == ["M:2"])
+        gated_downloads.release("M:1")   # started before the hold; saved
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        assert worker._hold_strikes[self.KEY] == 1
+        assert self.KEY in worker.held_sources()
+
+    def test_cancel_a_held_chapter_settles_it(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "download_cancelled")
+        self._hold_source_a(worker, gated_downloads, state)
+        worker.cancel_download("M:3")
+        event_bus.poll()
+        assert [d["task_id"] for d in seen["download_cancelled"]] == ["M:3"]
+        assert "M:3" not in worker.active_tasks
+        assert "M:3" not in self._queued(worker)
+
+    def test_deferred_job_cancelled_while_running_ends_cancelled(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "download_cancelled", "source_hold")
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        gated_downloads.defer["M:1"] = self._refusal()
+        worker.cancel_download("M:1")
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        event_bus.poll()
+        assert [d["task_id"] for d in seen["download_cancelled"]] == ["M:1"]
+        assert seen["source_hold"] == []
+        assert worker.active_tasks == {} and worker._download_queue == []
+
+    def test_shutdown_stops_the_wakeup(self, worker, gated_downloads, state,
+                                       clock, timers):
+        self._hold_source_a(worker, gated_downloads, state)
+        timer = self._live(timers)[0]
+        worker.shutdown()
+        assert timer.cancelled
+        clock[0] += 120
+        timer.fire()   # a wake-up that raced the shutdown
+        assert self._queued(worker)[:3] == ["M:1", "M:2", "M:3"]
+
+    @pytest.mark.parametrize("seconds, start", [
+        (7200, "img.a.test asked to wait 2 h."),
+        # A wait too large to represent stops it too, never a 60 s retry.
+        (float("inf"), "img.a.test asked to wait a long time."),
+    ])
+    def test_long_wait_stops_the_source_at_once(
+            self, worker, event_bus, gated_downloads, state, clock, timers,
+            seconds, start):
+        from memanga.gui.workers import source_hold_message
+        seen = self._events(event_bus, "source_hold")
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2",
+                    "a.test/3")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        gated_downloads.defer["M:1"] = self._refusal(seconds=seconds)
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: "M:1" in self._queued(worker))
+        event_bus.poll()
+        [hold] = seen["source_hold"]
+        assert hold["stopped"] is True and self._live(timers) == []
+        message = source_hold_message(hold)
+        assert message.startswith(start)
+        assert "Resume all" in message
+
+
+class TestSourceHoldMessage:
+    @pytest.mark.parametrize("data, expected", [
+        ({"host": "x.test", "waiting": 5, "seconds": 120, "stopped": False},
+         "x.test asked to wait 2 min. 5 chapter(s) are waiting and will "
+         "continue by themselves."),
+        ({"host": "x.test", "waiting": 5, "seconds": 120, "stopped": True},
+         "x.test keeps limiting requests. 5 chapter(s) are waiting. Press "
+         "Resume all on the Downloads page, or Download all again, to try "
+         "again."),
+        ({"host": "x.test", "waiting": 1, "seconds": 45, "stopped": False},
+         "x.test asked to wait 45 s. 1 chapter(s) are waiting and will "
+         "continue by themselves."),
+    ])
+    def test_message(self, data, expected):
+        from memanga.gui.workers import source_hold_message
+        assert source_hold_message(data) == expected
 
 
 class TestPartialDownload:

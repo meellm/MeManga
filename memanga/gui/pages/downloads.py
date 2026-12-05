@@ -35,6 +35,7 @@ class DownloadsPage(BasePage):
         self.app.events.subscribe("download_cancelled", self._on_cancelled)
         self.app.events.subscribe("check_complete", self._on_check_complete)
         self.app.events.subscribe("check_error", self._on_check_error)
+        self.app.events.subscribe("source_hold", self._on_source_hold)
 
     def _build(self):
         layout = QVBoxLayout(self)
@@ -434,10 +435,20 @@ class DownloadsPage(BasePage):
     def _cancel_download(self, task_id):
         self.app.worker.cancel_download(task_id)
 
+    def _stopped_sources(self) -> bool:
+        return any(info.get("stopped")
+                   for info in self.app.worker.held_sources().values())
+
+    def _on_source_hold(self, data):
+        # A stopped source waits for the user: the button offers Resume.
+        if data.get("stopped"):
+            self._pause_all_btn.setText("  Resume all")
+
     def _toggle_pause_all(self):
-        """Flip the global pause flag on the worker pool."""
+        """Flip the global pause flag on the worker pool. While a source is
+        stopped (it kept asking us to wait), the button resumes instead."""
         from ..components.toast import Toast
-        if self.app.worker.is_paused():
+        if self.app.worker.is_paused() or self._stopped_sources():
             self.app.worker.resume_all()
             self._pause_all_btn.setText("  Pause all")
             Toast(self, "Downloads resumed", kind="info")
@@ -466,8 +477,12 @@ class DownloadsPage(BasePage):
         # hold the lock and synthesize the cancel event ourselves below.
         with self.app.worker._lock:
             queued_task_ids = [it["task_id"] for it in self.app.worker._download_queue]
+            flags = self.app.worker._cancel_flags
             for item in self.app.worker._download_queue:
                 item["cancel"].set()
+                # Never runs, so nothing else would drop its flag.
+                if flags.get(item["task_id"]) is item["cancel"]:
+                    del flags[item["task_id"]]
             self.app.worker._download_queue.clear()
 
         # Real cancel-flag set for actually-running tasks. _run_download

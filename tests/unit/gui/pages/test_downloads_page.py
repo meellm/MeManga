@@ -85,6 +85,43 @@ def test_cancel_all_confirms_when_cancelling(app_window, qapp, monkeypatch):
     assert toasts == ["Cancelled all downloads"]
 
 
+def test_cancel_all_drops_queued_flags(app_window, qapp, monkeypatch):
+    # Queued chapters never run, so nothing else would drop their flags.
+    import memanga.gui.pages.downloads as downloads_mod
+    monkeypatch.setattr(downloads_mod, "Toast", lambda *a, **k: None)
+    _queue_fake_download(app_window)
+    app_window.events.poll()
+    qapp.processEvents()
+    app_window._pages["downloads"]._cancel_all()
+    assert "sim-47" not in app_window.worker.active_tasks
+
+
+def test_stopped_source_turns_the_button_into_resume(app_window, qapp,
+                                                     monkeypatch):
+    # A source that kept asking us to wait is stopped; with nothing paused
+    # the button resumes it instead of pausing everything.
+    import memanga.gui.pages.downloads as downloads_mod
+    monkeypatch.setattr(downloads_mod, "Toast", lambda *a, **k: None)
+    page = app_window._pages["downloads"]
+    worker = app_window.worker
+    resumed = []
+    monkeypatch.setattr(worker, "held_sources", lambda: {
+        "a.test": {"host": "img.a.test", "seconds": 120, "stopped": True,
+                   "waiting": 4}})
+    monkeypatch.setattr(worker, "resume_all", lambda: resumed.append(1))
+    app_window.events.publish("source_hold", {
+        "source": "a.test", "host": "img.a.test", "seconds": 120,
+        "waiting": 4, "stopped": True})
+    app_window.events.poll()
+    qapp.processEvents()
+    assert page._pause_all_btn.text().strip() == "Resume all"
+    assert not worker.is_paused()
+    page._toggle_pause_all()
+    assert resumed == [1]
+    assert page._pause_all_btn.text().strip() == "Pause all"
+    assert not worker.is_paused()
+
+
 def test_history_shows_kindle_and_deletion_status(app_window, qapp):
     # Issue #338: History says which chapters went to the Kindle and
     # which of those had their local copy deleted afterwards.

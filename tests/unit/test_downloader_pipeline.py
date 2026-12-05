@@ -1684,6 +1684,79 @@ class TestPageWaitsEndOnCancel:
                       threading.Event())
 
 
+class TestSourceRefusalDeferral:
+    """A chapter whose pages or page list were refused because the host
+    asked us to wait is deferred: not saved as a partial, not failed."""
+
+    _manga = {"title": "X", "url": "https://cdn.test/x", "source": "cdn.test"}
+
+    @pytest.fixture(autouse=True)
+    def no_waits(self, monkeypatch):
+        monkeypatch.setattr("memanga.scrapers.base.time.sleep", lambda s: None)
+
+    def _run(self, monkeypatch, tmp_path, fake_state, scraper, **kwargs):
+        import memanga.downloader as dl
+        from memanga.downloader import download_chapter
+        monkeypatch.setattr(dl.chapter, "get_scraper", lambda d: scraper)
+        return download_chapter(self._manga, _partial_chapter(), tmp_path,
+                                "cbz", fake_state, **kwargs)
+
+    def test_refused_page_defers_instead_of_keeping_a_partial(
+            self, tmp_path, fake_state, monkeypatch):
+        from memanga.downloader.errors import SourceUnavailableError
+        calls = []
+        scraper = _budget_scraper(
+            lambda url, n: (429, {"Retry-After": "120"}) if url == _BAD_PAGE
+            else 200, calls)
+        with pytest.raises(SourceUnavailableError) as exc:
+            self._run(monkeypatch, tmp_path, fake_state, scraper,
+                      max_retries=3, allow_partial=True, partial_threshold=100)
+        assert exc.value.host == "cdn.test"
+        assert exc.value.retry_after == pytest.approx(120, abs=5)
+        # Not passed again while the host's wait runs.
+        assert calls.count(_BAD_PAGE) == 1
+        assert not any(p.is_file() for p in tmp_path.rglob("*"))
+
+    def test_refused_page_list_is_a_deferral(self, tmp_path, fake_state,
+                                             monkeypatch):
+        from memanga.downloader.errors import SourceUnavailableError
+        calls = []
+        scraper = _budget_scraper(
+            lambda url, n: (503, {"Retry-After": "300"}), calls)
+        monkeypatch.setattr(scraper, "get_pages",
+                            lambda url: scraper._get_html(url) and [])
+        with pytest.raises(SourceUnavailableError) as exc:
+            self._run(monkeypatch, tmp_path, fake_state, scraper)
+        assert exc.value.host == "cdn.test"
+        assert calls == ["https://cdn.test/c/71"]
+
+    def test_next_chapter_on_a_blocked_host_sends_nothing(
+            self, tmp_path, fake_state, monkeypatch):
+        from memanga.downloader.errors import SourceUnavailableError
+        from memanga.scrapers.base import note_source_refusal
+        calls = []
+        scraper = _budget_scraper(lambda url, n: 200, calls)
+        note_source_refusal("cdn.test", 300)
+        with pytest.raises(SourceUnavailableError):
+            self._run(monkeypatch, tmp_path, fake_state, scraper,
+                      max_retries=3, allow_partial=True, partial_threshold=100)
+        assert calls == []
+
+    def test_ordinary_failure_is_unchanged(self, tmp_path, fake_state,
+                                           monkeypatch):
+        # 503 without Retry-After is not a request to wait.
+        from memanga.downloader import DownloaderError
+        from memanga.downloader.errors import SourceUnavailableError
+        calls = []
+        scraper = _budget_scraper(
+            lambda url, n: 503 if url == _BAD_PAGE else 200, calls)
+        with pytest.raises(DownloaderError) as exc:
+            self._run(monkeypatch, tmp_path, fake_state, scraper,
+                      max_retries=1)
+        assert not isinstance(exc.value, SourceUnavailableError)
+        assert exc.value.failed_pages == [2]
+
+
 class TestRestartBrowsers:
     def test_callable_without_running_browsers(self):
         """restart_browsers() should be a no-op-safe call even with no

@@ -17,7 +17,8 @@ from ..chapters import format_chapter_value
 from ..config import Config
 from ..state import State
 from .events import EventBus
-from .workers import BackgroundWorker, check_failed_outright
+from .workers import (BackgroundWorker, check_failed_outright,
+                      source_hold_message)
 from .cache import CoverCache
 from .network_status import NetworkMonitor, configured_endpoints, invalid_hosts
 from . import tracker_service
@@ -134,6 +135,8 @@ class MeMangaApp(QMainWindow):
         self.events.subscribe("download_complete", self._on_download_complete)
         self.events.subscribe("download_error", self._on_download_error)
         self.events.subscribe("download_cancelled", self._on_download_cancelled)
+        self.events.subscribe("source_hold", self._on_source_hold)
+        self.events.subscribe("source_resumed", self._on_source_resumed)
         self.events.subscribe("check_complete", self._on_check_complete)
         self.events.subscribe("check_error", self._on_check_error)
         self.events.subscribe("kindle_sent", self._on_kindle_sent)
@@ -661,6 +664,30 @@ class MeMangaApp(QMainWindow):
         self._settle_new_chapter_download(
             title, data.get("task_id"), failed=True
         )
+
+    def _toast_current_page(self, text, kind):
+        try:
+            from .components.toast import Toast
+            page = self._stack.currentWidget() if hasattr(self, "_stack") else None
+            if page is not None:
+                Toast(page, text, kind=kind)
+        except Exception:
+            pass
+
+    def _on_source_hold(self, data):
+        """A source asked us to wait: one notification per hold, saying
+        how many chapters wait and how they continue."""
+        message = source_hold_message(data)
+        self.app_state.add_notification("warn", message)
+        self.events.publish("notification_added", {})
+        self._toast_current_page(message, "warning")
+
+    def _on_source_resumed(self, data):
+        waiting = int(data.get("waiting") or 0)
+        if waiting:
+            self._toast_current_page(
+                f"{data.get('host') or data.get('source')}: continuing "
+                f"{waiting} waiting chapter(s)", "info")
 
     def _on_download_cancelled(self, data):
         title = data.get("title", "")

@@ -3,8 +3,11 @@ Background worker for long-running operations.
 Wraps ThreadPoolExecutor; publishes events to the EventBus.
 """
 
+import itertools
 import logging
+import math
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -75,6 +78,59 @@ DEFAULT_CONCURRENT_DOWNLOADS = 2
 # each chapter fetches several pages in parallel, so a higher total only
 # multiplies requests to the same site (and its rate limits).
 DOWNLOADS_PER_SOURCE = 2
+
+# A source that asked us to wait (HTTP 429, or 503 with Retry-After) is
+# held: its queued chapters stay queued while other sources go on. The
+# hold lasts the wait it asked for, within these bounds, then reopens by
+# itself. A source that asks for longer than the most, or is held this
+# many times in a row with no chapter saved in between, is stopped until
+# the user resumes it. The bounds and the count are chosen values.
+SOURCE_HOLD_MIN = 60.0
+SOURCE_HOLD_MAX = 600.0
+SOURCE_HOLD_STRIKES = 3
+
+# Bound once so tests can drive hold deadlines with their own clock.
+_monotonic = time.monotonic
+
+
+def wait_text(seconds) -> str:
+    """A wait in words: "45 s", "10 min", "2 h"."""
+    try:
+        seconds = max(0.0, float(seconds))
+    except (TypeError, ValueError):
+        seconds = 0.0
+    if not math.isfinite(seconds):
+        return "a long time"
+    if seconds < 120:
+        return f"{seconds:.0f} s"
+    if seconds < 2 * 3600:
+        return f"{round(seconds / 60)} min"
+    return f"{round(seconds / 3600)} h"
+
+
+def source_hold_message(data) -> str:
+    """The notification for a ``source_hold`` event."""
+    host = data.get("host") or data.get("source") or "A source"
+    waiting = int(data.get("waiting") or 0)
+    seconds = data.get("seconds") or 0
+    chapters = f"{waiting} chapter(s) are waiting"
+    if not data.get("stopped"):
+        return (f"{host} asked to wait {wait_text(seconds)}. "
+                f"{chapters} and will continue by themselves.")
+    if seconds > SOURCE_HOLD_MAX:
+        return (f"{host} asked to wait {wait_text(seconds)}. {chapters}. "
+                "After that, press Resume all on the Downloads page, or "
+                "Download all again.")
+    return (f"{host} keeps limiting requests. {chapters}. Press Resume all "
+            "on the Downloads page, or Download all again, to try again.")
+
+
+def _start_timer(delay: float, fn, *args) -> threading.Timer:
+    """Run ``fn(*args)`` on a daemon timer thread after ``delay`` seconds."""
+    timer = threading.Timer(delay, fn, args=args)
+    timer.daemon = True
+    timer.start()
+    return timer
 
 
 def download_source_key(manga, chapter) -> str:
@@ -152,6 +208,15 @@ class BackgroundWorker:
         # total and per source key; changed only under `_lock`.
         self._active_downloads: int = 0
         self._running_by_source: Dict[str, int] = {}
+        # Sources held because they asked us to wait, by source key:
+        # {"deadline": monotonic seconds (inf = stopped), "gen": int,
+        #  "host": str, "seconds": float asked, "timer": Timer or None}.
+        # Hold generations and consecutive hold counts outlive a hold.
+        # All three are changed only under `_lock`.
+        self._source_holds: Dict[str, Dict[str, Any]] = {}
+        self._admission_seq = itertools.count()
+        self._hold_gen: Dict[str, int] = {}
+        self._hold_strikes: Dict[str, int] = {}
         self._max_concurrent_downloads = DEFAULT_CONCURRENT_DOWNLOADS
         self._paused: bool = False
         self._lock = threading.Lock()
@@ -202,6 +267,12 @@ class BackgroundWorker:
         self._pool.shutdown(wait=False)
         # Running chapters finish as before; nothing queued starts.
         self._download_pool.shutdown(wait=False)
+        # No source reopens after this.
+        with self._lock:
+            for hold in self._source_holds.values():
+                if hold.get("timer") is not None:
+                    hold["timer"].cancel()
+                hold["timer"] = None
         for pool in (self._count_pool, self._cover_pool):
             try:
                 pool.shutdown(wait=False, cancel_futures=True)
@@ -496,6 +567,20 @@ class BackgroundWorker:
             # and a check outside the lock leaves a duplicate race.
             existing = self._cancel_flags.get(task_id)
             if existing is not None and not existing.is_set():
+                # A duplicate. Asking again for a chapter waiting on a
+                # stopped source is asking to try that source again.
+                to_start = self._resume_stopped_for_locked(task_id)
+                duplicate = True
+            else:
+                duplicate = False
+        if duplicate:
+            self._start_downloads(to_start)
+            return None
+        with self._lock:
+            # Checked again: registration must happen under the same
+            # lock as the duplicate check.
+            existing = self._cancel_flags.get(task_id)
+            if existing is not None and not existing.is_set():
                 return None
             cancel = threading.Event()
             self._cancel_flags[task_id] = cancel
@@ -514,6 +599,8 @@ class BackgroundWorker:
                 "partial_threshold": partial_threshold,
                 "delete_after_send": delete_after_send,
                 "source_key": source_key,
+                # Admission order: a deferred chapter goes back in it.
+                "_seq": next(self._admission_seq),
             }
             # One path starts chapters: the new one joins the queue and
             # starts now only if it is first in line for a free slot of
@@ -532,9 +619,22 @@ class BackgroundWorker:
         return task_id
 
     def cancel_download(self, task_id: str):
-        """Signal a download to cancel."""
-        if task_id in self._cancel_flags:
-            self._cancel_flags[task_id].set()
+        """Cancel a download. A queued one (held sources included, whose
+        chapters may not start for a long time) leaves the queue at once
+        with ``download_cancelled``; a running one is signalled and
+        publishes it when it stops."""
+        with self._lock:
+            cancel = self._cancel_flags.get(task_id)
+            if cancel is None:
+                return
+            cancel.set()
+            for index, queued in enumerate(self._download_queue):
+                if queued["task_id"] == task_id and queued["cancel"] is cancel:
+                    del self._download_queue[index]
+                    del self._cancel_flags[task_id]
+                    self._events.publish("download_cancelled",
+                                         {"task_id": task_id})
+                    break
 
     def send_pending(self, manga, chapter_number, state,
                      kindle_cfg: Optional[EmailSettings],
@@ -641,6 +741,7 @@ class BackgroundWorker:
                 PipelineOptions,
                 chapter_source,
             )
+            from ..downloader.errors import SourceUnavailableError
             from .download_events import (
                 GuiChapterReporter,
                 download_complete_payload,
@@ -695,6 +796,13 @@ class BackgroundWorker:
             outcome = pipeline.process(manga, chapter)
         except InterruptedError:
             self._events.publish("download_cancelled", {"task_id": task_id})
+        except SourceUnavailableError as e:
+            # The source asked us to wait: nothing was recorded, and
+            # `_release_download` puts the chapter back in the queue and
+            # holds its source.
+            logger.info("Deferred %s Ch.%s: %s", manga['title'],
+                        chapter.number, e)
+            item["_deferred"] = e
         except Exception as e:
             # Not a download failure the pipeline knows how to record
             # (those come back as a FAILED outcome): keep a record anyway
@@ -718,6 +826,7 @@ class BackgroundWorker:
             })
         else:
             if outcome.saved:
+                item["_saved"] = True
                 self._events.publish(
                     "download_complete",
                     download_complete_payload(task_id, manga, outcome),
@@ -738,11 +847,13 @@ class BackgroundWorker:
         ``_max_concurrent_downloads`` run in total and fewer than
         ``DOWNLOADS_PER_SOURCE`` run from its source. A chapter of a busy
         source stays queued without holding back later chapters of
-        other sources; chapters of one source start in queue order.
+        other sources; chapters of one source start in queue order. A
+        held source's chapters wait the same way.
         Nothing starts while paused or after shutdown.
         """
         if self._paused or getattr(self, "_shutdown", False):
             return []
+        now = _monotonic()
         to_start = []
         index = 0
         while (index < len(self._download_queue)
@@ -752,11 +863,14 @@ class BackgroundWorker:
             if not key:
                 key = item["source_key"] = download_source_key(
                     item.get("manga"), item.get("chapter"))
-            if self._running_by_source.get(key, 0) >= DOWNLOADS_PER_SOURCE:
+            if (self._running_by_source.get(key, 0) >= DOWNLOADS_PER_SOURCE
+                    or self._source_held_locked(key, now)):
                 index += 1
                 continue
             del self._download_queue[index]
             item["_reserved"] = True
+            # Which hold epoch of its source this job started in.
+            item["_hold_gen"] = self._hold_gen.get(key, 0)
             self._active_downloads += 1
             self._running_by_source[key] = self._running_by_source.get(key, 0) + 1
             to_start.append(item)
@@ -777,7 +891,13 @@ class BackgroundWorker:
     def _release_download(self, item):
         """Give back the slot and source count ``item`` reserved, once,
         and drop its cancel flag unless a newer request for the same
-        chapter has already registered its own."""
+        chapter has already registered its own.
+
+        A chapter deferred because its source asked us to wait goes back
+        in the queue, ahead of its source's other queued chapters, with
+        its cancel flag, and its source is held. If it was cancelled
+        meanwhile (or the worker is shutting down) it ends as cancelled.
+        """
         with self._lock:
             if not item.get("_reserved"):
                 return
@@ -790,8 +910,188 @@ class BackgroundWorker:
             else:
                 self._running_by_source.pop(key, None)
             task_id = item["task_id"]
-            if self._cancel_flags.get(task_id) is item["cancel"]:
+            own_flag = self._cancel_flags.get(task_id) is item["cancel"]
+            deferred = item.pop("_deferred", None)
+            if item.pop("_saved", False) and (
+                    item.get("_hold_gen", 0) == self._hold_gen.get(key, 0)):
+                # Saved since the source's last hold began: no longer a
+                # run of holds. A job that started before it proves nothing.
+                self._hold_strikes.pop(key, None)
+            if (deferred is not None and own_flag
+                    and not item["cancel"].is_set()
+                    and not getattr(self, "_shutdown", False)):
+                # Back in admission order among its source's chapters.
+                seq = item.get("_seq", -1)
+                position = next(
+                    (i for i, queued in enumerate(self._download_queue)
+                     if queued.get("source_key") == key
+                     and queued.get("_seq", math.inf) > seq),
+                    len(self._download_queue))
+                self._download_queue.insert(position, item)
+                self._events.publish("download_queued", {
+                    "task_id": task_id,
+                    "title": item["manga"]["title"],
+                    "chapter": item["chapter"].number,
+                })
+                self._hold_source_locked(key, item, deferred)
+                return
+            if own_flag:
                 del self._cancel_flags[task_id]
+            if deferred is not None and own_flag:
+                self._events.publish("download_cancelled", {"task_id": task_id})
+
+    # ── Source holds ─────────────────────────────────────────────────
+
+    def _source_held_locked(self, key, now) -> bool:
+        """Whether ``key``'s chapters must wait; an expired hold is dropped."""
+        hold = self._source_holds.get(key)
+        if hold is None:
+            return False
+        if hold["deadline"] > now:
+            return True
+        self._clear_hold_locked(key, keep_strikes=True)
+        return False
+
+    def _clear_hold_locked(self, key, keep_strikes=False):
+        hold = self._source_holds.pop(key, None)
+        if hold is not None and hold.get("timer") is not None:
+            hold["timer"].cancel()
+        if not keep_strikes:
+            self._hold_strikes.pop(key, None)
+
+    def _waiting_count_locked(self, key) -> int:
+        """Chapters of ``key`` not yet done: queued, and still running
+        (those either finish or come back to wait)."""
+        return (sum(1 for queued in self._download_queue
+                    if queued.get("source_key") == key)
+                + self._running_by_source.get(key, 0))
+
+    def _hold_source_locked(self, key, item, error):
+        """Hold ``key`` after ``item`` was deferred with ``error`` (caller
+        holds ``_lock``).
+
+        Deferrals during one hold, and those of jobs that started before
+        it, belong to it: they only extend its deadline, never shorten
+        it, and add no count and no message. A new hold counts toward
+        ``SOURCE_HOLD_STRIKES`` only for a job that started after the
+        previous hold began. One ``source_hold`` event per hold, and one
+        more if it becomes stopped.
+        """
+        now = _monotonic()
+        try:
+            asked = float(getattr(error, "retry_after", None))
+        except (TypeError, ValueError):
+            asked = SOURCE_HOLD_MIN
+        if math.isnan(asked) or asked < 0:
+            asked = SOURCE_HOLD_MIN
+        # An unbounded wait stops the source like any long one.
+        too_long = asked > SOURCE_HOLD_MAX
+        deadline = now + min(max(asked, SOURCE_HOLD_MIN), SOURCE_HOLD_MAX)
+        host = getattr(error, "host", "") or key
+        gen = self._hold_gen.get(key, 0)
+        hold = self._source_holds.get(key)
+        same_epoch = item.get("_hold_gen", 0) < gen
+
+        if hold is not None and hold["deadline"] > now:
+            # The hold in force: extend it, or stop it if asked for longer.
+            if math.isinf(hold["deadline"]):
+                return
+            if too_long:
+                self._stop_hold_locked(key, hold, asked, host)
+            elif deadline > hold["deadline"]:
+                hold["deadline"] = deadline
+                self._arm_hold_timer_locked(key, hold)
+            return
+
+        if not same_epoch:
+            self._hold_strikes[key] = self._hold_strikes.get(key, 0) + 1
+            gen += 1
+            self._hold_gen[key] = gen
+        if hold is not None:
+            self._clear_hold_locked(key, keep_strikes=True)
+        hold = self._source_holds[key] = {
+            "deadline": deadline, "gen": gen, "host": host,
+            "seconds": asked, "timer": None,
+        }
+        if too_long or self._hold_strikes.get(key, 0) >= SOURCE_HOLD_STRIKES:
+            self._stop_hold_locked(key, hold, asked, host)
+            return
+        self._arm_hold_timer_locked(key, hold)
+        self._events.publish("source_hold", {
+            "source": key, "host": host, "seconds": asked,
+            "waiting": self._waiting_count_locked(key), "stopped": False,
+        })
+
+    def _stop_hold_locked(self, key, hold, asked, host):
+        """Stop ``key`` until the user resumes it: no timer, no probe."""
+        if hold.get("timer") is not None:
+            hold["timer"].cancel()
+        hold.update(deadline=math.inf, timer=None, seconds=asked, host=host)
+        self._events.publish("source_hold", {
+            "source": key, "host": host, "seconds": asked,
+            "waiting": self._waiting_count_locked(key), "stopped": True,
+        })
+
+    def _arm_hold_timer_locked(self, key, hold):
+        """One wake-up per source at its hold's deadline."""
+        if hold.get("timer") is not None:
+            hold["timer"].cancel()
+        hold["timer"] = None
+        if getattr(self, "_shutdown", False) or math.isinf(hold["deadline"]):
+            return
+        delay = max(0.0, hold["deadline"] - _monotonic())
+        hold["timer"] = _start_timer(delay, self._on_hold_timer, key,
+                                     hold["gen"], hold["deadline"])
+
+    def _on_hold_timer(self, key, gen, deadline):
+        """A hold's wake-up: reopen the source if this is still its hold
+        and its time is up; ignore a stale or superseded wake-up."""
+        with self._lock:
+            hold = self._source_holds.get(key)
+            if (hold is None or hold["gen"] != gen
+                    or hold["deadline"] != deadline
+                    or getattr(self, "_shutdown", False)):
+                return
+            if hold["deadline"] > _monotonic():
+                # Woke early (timer clocks may differ): wait the rest.
+                self._arm_hold_timer_locked(key, hold)
+                return
+            hold["timer"] = None
+            self._clear_hold_locked(key, keep_strikes=True)
+            self._events.publish("source_resumed", {
+                "source": key, "host": hold["host"],
+                "waiting": self._waiting_count_locked(key),
+            })
+        self._fill_download_slots()
+
+    def _resume_stopped_for_locked(self, task_id) -> list:
+        """Reopen the stopped source of queued chapter ``task_id``, if it
+        is stopped; returns the chapters that may start now."""
+        queued = next((q for q in self._download_queue
+                       if q["task_id"] == task_id), None)
+        key = queued.get("source_key") if queued else None
+        hold = self._source_holds.get(key) if key else None
+        if hold is None or not math.isinf(hold["deadline"]):
+            return []
+        self._clear_hold_locked(key)
+        self._events.publish("source_resumed", {
+            "source": key, "host": hold["host"],
+            "waiting": self._waiting_count_locked(key),
+        })
+        return self._take_startable_locked()
+
+    def held_sources(self) -> Dict[str, Dict[str, Any]]:
+        """Sources holding their chapters now, by source key: ``host``,
+        ``seconds`` asked, ``stopped``, ``waiting`` chapters."""
+        now = _monotonic()
+        with self._lock:
+            return {
+                key: {"host": hold["host"], "seconds": hold["seconds"],
+                      "stopped": math.isinf(hold["deadline"]),
+                      "waiting": self._waiting_count_locked(key)}
+                for key, hold in self._source_holds.items()
+                if hold["deadline"] > now
+            }
 
     def _fill_download_slots(self):
         """Start queued chapters into free slots (see
@@ -1210,8 +1510,14 @@ class BackgroundWorker:
         self._events.publish("downloads_paused", {})
 
     def resume_all(self):
+        """End a pause and every source hold, stopped ones included, even
+        when nothing was paused. A host's own request to wait still holds:
+        its chapters are refused here without a request and held again."""
         with self._lock:
             self._paused = False
+            for key in list(self._source_holds):
+                self._clear_hold_locked(key)
+            self._hold_strikes.clear()
         self._events.publish("downloads_resumed", {})
         # Refill every free download slot from the held queue. Only a
         # finishing job releases a slot (_release_download); releasing

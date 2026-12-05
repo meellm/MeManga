@@ -12,9 +12,10 @@ from typing import Any, Dict, Literal, Optional
 from ..chapters import Chapter, ChapterWithSource
 from ..image_limits import ImageTooLargeError
 from ..scrapers import UnsupportedSourceError, get_scraper
-from ..scrapers.base import BaseScraper, is_image_file, request_scope
+from ..scrapers.base import (MAX_RETRY_AFTER, BaseScraper, is_image_file,
+                             request_scope, source_refusal, wait_seconds_text)
 from ..state import State
-from .errors import DownloaderError
+from .errors import DownloaderError, SourceUnavailableError
 from .formats import (_build_comicinfo_xml, _images_to_cbz, _images_to_epub,
                       _images_to_folder, _images_to_pdf, _manga_language)
 from .naming import (DEFAULT_NAMING_TEMPLATE, _chapter_base_name,
@@ -41,6 +42,20 @@ PAGE_RETRY_ATTEMPTS = 1
 _SAVED = "saved"          # a valid image is on disk
 _RETRY = "retry"          # failed; may succeed in a retry pass
 _GIVE_UP = "give_up"      # the source refused it for good (403, 404, ...)
+_DEFERRED = "deferred"    # the host asked us to wait (429, 503 + Retry-After)
+
+
+def _source_unavailable(host, seconds) -> SourceUnavailableError:
+    """The error for a chapter left undone because ``host`` asked us to
+    wait ``seconds``; it carries the time left on the host's record."""
+    left = source_refusal(host)
+    if left is None:
+        left = seconds
+    return SourceUnavailableError(
+        f"{host} asked to wait ({wait_seconds_text(left)}); the chapter will "
+        "be tried again later",
+        host=host, retry_after=left,
+    )
 
 
 def download_chapter(
@@ -145,12 +160,16 @@ def download_chapter(
         # Get page URLs. Its waits end on cancel; a cancel is never
         # reported as a failed chapter (that would start backup recovery).
         try:
-            with request_scope(cancel=cancel_event):
+            with request_scope(cancel=cancel_event) as listing:
                 page_urls = scraper.get_pages(chapter.url)
         except Exception as e:
             # Also catches an InterruptedError the scope raised, or a
             # scraper's own handler that swallowed it.
             _check_cancel()
+            if listing.refusals:
+                # The host asked us to wait: a deferral, not a failure.
+                host, seconds = listing.refusals[-1]
+                raise _source_unavailable(host, seconds) from e
             raise DownloaderError(f"Failed to get pages: {e}") from e
 
         _check_cancel()
@@ -199,8 +218,18 @@ def download_chapter(
             # a cancel included.
             _check_cancel()
             if saved:
+                with page_refusals_lock:
+                    page_refusals.pop(img_path, None)
                 return _SAVED
             Path(img_path).unlink(missing_ok=True)
+            if scope.refusals:
+                # Recorded by the shared helper even when the override
+                # swallowed the error.
+                with page_refusals_lock:
+                    page_refusals[img_path] = scope.refusals[-1]
+                return _DEFERRED
+            with page_refusals_lock:
+                page_refusals.pop(img_path, None)
             # Given up only when every request the shared helper made for
             # this page was refused for good and none succeeded. Anything
             # it did not see (a scraper's own requests, a block page served
@@ -216,6 +245,21 @@ def download_chapter(
         # Pages the source refused for good (404, 403, ...): not retried
         # either, still listed as failed.
         refused = set()
+        # Pages whose last fetch ended because the host asked us to wait,
+        # by page path: (host, seconds).
+        page_refusals: Dict[Path, Any] = {}
+        page_refusals_lock = threading.Lock()
+
+        def _host_still_waiting(img_path, longer_than=0.0) -> Optional[tuple]:
+            """The page's refusal while its host's wait is not over."""
+            with page_refusals_lock:
+                refusal = page_refusals.get(img_path)
+            if refusal is None:
+                return None
+            left = source_refusal(refusal[0])
+            if left is None or left <= longer_than:
+                return None
+            return refusal
 
         def _refuse_page(idx, error):
             too_large[idx] = error
@@ -289,10 +333,14 @@ def download_chapter(
         # whose own retries were spent in the first fetch.
         if max_retries > 0:
             for attempt in range(1, max_retries + 1):
+                # A page whose host still has a long wait to run is not
+                # sent again now; it would only be refused here.
                 failed = [(idx, url, img_path)
                           for idx, url, img_path in download_tasks
                           if idx not in results and idx not in too_large
-                          and idx not in refused]
+                          and idx not in refused
+                          and _host_still_waiting(
+                              img_path, longer_than=MAX_RETRY_AFTER) is None]
                 if not failed:
                     break
                 logger.debug(
@@ -321,6 +369,14 @@ def download_chapter(
             _check_cancel()
 
         still_failed = [idx for idx, _, _ in download_tasks if idx not in results]
+        # A page lost because its host asked us to wait, while that wait
+        # is still running, makes the chapter a deferral: never a partial,
+        # never a failed chapter.
+        for idx, _, img_path in download_tasks:
+            if idx in still_failed:
+                refusal = _host_still_waiting(img_path)
+                if refusal is not None:
+                    raise _source_unavailable(*refusal)
         if still_failed:
             failed_page_nums = [i + 1 for i in still_failed]
             failed_pct = len(still_failed) / total_pages * 100
