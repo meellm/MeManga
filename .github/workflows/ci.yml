@@ -125,10 +125,6 @@ jobs:
           - shard: gui-pages
             dist: worksteal
             paths: tests/unit/gui/pages
-            # Temporary diagnostic (one run): each test's result as it
-            # ends, and the Qt setup trace printed below.
-            addopts: -v
-            trace: true
           - shard: gui
             dist: worksteal
             paths: tests/unit/gui --ignore=tests/unit/gui/pages
@@ -162,23 +158,7 @@ jobs:
           python -m pip install --require-hashes -r requirements/dev.txt
           python -m pip install --no-deps -e .
       - name: Run tests
-        # Shorter than the job, so the trace below is still printed.
-        timeout-minutes: 80
-        env:
-          PYTEST_ADDOPTS: ${{ matrix.addopts }}
-          MEMANGA_TEST_TRACE: ${{ matrix.trace && format('{0}/qt-trace', runner.temp) || '' }}
         run: python -m pytest -n auto --dist ${{ matrix.dist }} ${{ matrix.paths }}
-      - name: Print the Qt setup trace
-        # Temporary diagnostic: one file per xdist worker.
-        if: always() && matrix.trace
-        timeout-minutes: 5
-        run: |
-          shopt -s nullglob
-          for trace in "$RUNNER_TEMP"/qt-trace/*.log; do
-            echo "::group::$(basename "$trace")"
-            cat "$trace"
-            echo "::endgroup::"
-          done
 
   compat:
     # The non-GUI unit tests on the oldest and newest supported Python
