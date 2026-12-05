@@ -2372,6 +2372,787 @@ class TestPdfDocumentHold:
             indexer.shutdown()
 
 
+# ── Render lane: whole-page PDF renders off the interpreter lock ─────────
+
+
+def _vector_pdf(path, count=1, size=(80, 120)):
+    """A PDF of *count* pages with drawn content and no image: every page
+    is a whole-page render. A filled square (its shade changes per page)
+    and a diagonal stroke, so smoothing shows in the pixels."""
+    import pikepdf
+    with pikepdf.new() as pdf:
+        for i in range(count):
+            page = pdf.add_blank_page(page_size=size)
+            shade = (i % 5) / 5
+            page.obj.Contents = pdf.make_stream(
+                b"%.2f 0 1 rg 10 10 30 30 re f 0 0 0 RG 2 w 0 0 m %d %d l S"
+                % (shade, size[0], size[1]))
+        pdf.save(path)
+    return path
+
+
+def _form_pdf(path):
+    """One image page with a filled form field (a whole-page render after
+    the field is burned in)."""
+    pdf = _image_pdf(path, [
+        (_jpg((80, 120), "red"), "/DCTDecode", "/DeviceRGB", (80, 120))])
+    _edit_pdf(pdf, lambda doc: TestPdfFallback._add_text_field(
+        doc, doc.pages[0], appearance=True))
+    return pdf
+
+
+def _on_lane() -> bool:
+    """True on a render lane's host thread (a Qt thread: its Python name
+    says nothing, its Qt object name does)."""
+    from PySide6.QtCore import QThread
+    from memanga.gui.pages.reader_pages import LANE_THREAD_NAME
+    return QThread.currentThread().objectName() == LANE_THREAD_NAME
+
+
+def _open_fds(path) -> int:
+    """Descriptors of this process open on *path* (Linux /proc)."""
+    import os
+    fd_dir = Path("/proc/self/fd")
+    if not fd_dir.is_dir():
+        pytest.skip("needs /proc/self/fd")
+    target = str(Path(path).resolve())
+    count = 0
+    for entry in fd_dir.iterdir():
+        try:
+            if os.readlink(entry) == target:
+                count += 1
+        except OSError:
+            pass
+    return count
+
+
+class _LaneOpens:
+    """Forwarding spy on reader_pages._open_qt_pdf: every call as
+    (on a lane thread, source), in order. With *hold*, the first call on
+    a lane thread waits after the real open (its document, and the file,
+    are open) until ``release`` is set."""
+
+    def __init__(self, monkeypatch, hold=False, log=None):
+        from memanga.gui.pages import reader_pages
+        real = reader_pages._open_qt_pdf
+        self.calls = []
+        self.entered, self.release = threading.Event(), threading.Event()
+        self._hold = hold
+        self._log = log
+
+        def spy(source):
+            doc = real(source)
+            lane = _on_lane()
+            self.calls.append((lane, source))
+            if self._log is not None:
+                self._log.append(("lane-open" if lane else "open"))
+            if lane and self._hold:
+                self._hold = False
+                self.entered.set()
+                assert self.release.wait(30), "the held open was never released"
+            return doc
+        monkeypatch.setattr(reader_pages, "_open_qt_pdf", spy)
+
+    def lane_sources(self):
+        return [source for lane, source in self.calls if lane]
+
+
+class _LaneLock:
+    """Stands in for reader_pages._QT_PDF_LANE around the real lock;
+    ``attempted`` is set when the thread named *name* tries to take it."""
+
+    def __init__(self, inner, name):
+        self._inner = inner
+        self._name = name
+        self.attempted = threading.Event()
+
+    def _note(self):
+        if threading.current_thread().name == self._name:
+            self.attempted.set()
+
+    def acquire(self, *args, **kwargs):
+        self._note()
+        return self._inner.acquire(*args, **kwargs)
+
+    def release(self):
+        return self._inner.release()
+
+    def locked(self):
+        return self._inner.locked()
+
+    def __enter__(self):
+        self._note()
+        return self._inner.__enter__()
+
+    def __exit__(self, *exc):
+        return self._inner.__exit__(*exc)
+
+
+def _lane_loader(files, max_workers=2):
+    """A loader on *files* and its deliveries (index -> (token, image,
+    reason, natural)), received on the GUI thread."""
+    from PySide6.QtCore import QObject, Qt
+    from memanga.gui.pages.reader_pages import PageLoader
+
+    class Receiver(QObject):
+        def __init__(self):
+            super().__init__()
+            self.got = {}
+
+        def on_ready(self, token, index, w, h, nat_w, nat_h, image, reason):
+            self.got[index] = (token, image, reason, (nat_w, nat_h))
+
+    loader = PageLoader(files=files, max_workers=max_workers)
+    receiver = Receiver()
+    loader.page_ready.connect(receiver.on_ready,
+                              Qt.ConnectionType.QueuedConnection)
+    loader._test_receiver = receiver  # kept alive with the loader
+    return loader, receiver.got
+
+
+def _scaled_sizes(ref):
+    """The natural size and the two strip widths of the P2 check."""
+    return [(ref.width, ref.height)] + [
+        (width, round(width * ref.height / ref.width))
+        for width in (828, 745)]
+
+
+def _assert_lane_gone(lane):
+    from memanga.gui.pages.reader_pages import live_lanes
+    assert lane.closed
+    assert lane.thread.isFinished()
+    assert lane not in live_lanes()
+
+
+class TestPdfRenderLane:
+    """A page loader renders whole PDF pages through its render lane: Qt
+    PDF's page renderer on a Qt thread that runs no Python. Real loader,
+    FilesInUse, indexer and PDFs; only forwarding spies and event holds
+    (at the lane's document open, after the real open)."""
+
+    @pytest.fixture(autouse=True)
+    def _pikepdf(self):
+        pytest.importorskip("pikepdf")
+
+    @pytest.fixture(autouse=True)
+    def _lane_lock_free(self):
+        from memanga.gui.pages import reader_pages
+        assert not reader_pages._QT_PDF_LANE.locked()
+        yield
+        assert not reader_pages._QT_PDF_LANE.locked()
+
+    @pytest.fixture
+    def python_renders(self, monkeypatch):
+        """Forwarding spy on the only place a Python thread renders a PDF
+        page (the inline path): the threads that did."""
+        from memanga.gui.pages import reader_pages
+        real = reader_pages._render_inline
+        threads = []
+
+        def spy(ref, data):
+            threads.append(threading.current_thread().name)
+            return real(ref, data)
+        monkeypatch.setattr(reader_pages, "_render_inline", spy)
+        return threads
+
+    def test_lane_pixels_equal_the_inline_render(self, qapp, qtbot,
+                                                 tmp_path):
+        # 1: the same document, size, options and white paper as the
+        # inline render, at the natural size and both strip widths.
+        from memanga.gui.pages import reader_pages as rp
+        vector = _vector_pdf(tmp_path / "v.pdf")
+        form = _form_pdf(tmp_path / "f.pdf")
+        refs = [rp.index_chapter_file(vector)[0],
+                rp.index_chapter_file(form)[0]]
+        assert [r.kind for r in refs] == [rp.KIND_PDF_RENDER,
+                                          rp.KIND_PDF_FORM]
+        wanted = []
+        for ref in refs:
+            natural = rp._render_pdf_page(ref)  # no lane here: inline
+            assert natural.size().toTuple() == (ref.width, ref.height)
+            for size in _scaled_sizes(ref):
+                wanted.append((ref, size,
+                               rp.scale_page(natural, ref, *size)))
+        files = rp.FilesInUse()
+        loader, got = _lane_loader(files)
+        assert loader._lane is None
+        try:
+            for index, (ref, size, _expected) in enumerate(wanted):
+                assert loader.request(index, ref, *size)
+            qtbot.waitUntil(lambda: len(got) == len(wanted), timeout=20000)
+            lane = loader._lane
+            assert lane in rp.live_lanes()
+            stats = lane.stats()
+            assert stats["requested"] == stats["rendered"] == len(wanted)
+            assert stats["failed"] == stats["abandoned"] == 0
+            for index, (ref, size, expected) in enumerate(wanted):
+                _token, image, reason, natural = got[index]
+                assert reason == "ok"
+                assert natural == (ref.width, ref.height)
+                assert image.size().toTuple() == size
+                assert image == expected
+        finally:
+            loader.shutdown()
+        _assert_lane_gone(lane)
+
+    def test_renders_leave_python_threads_and_arrive_without_the_gui_loop(
+            self, qapp, qtbot, tmp_path, monkeypatch, python_renders):
+        # 2: the render runs on the lane, never on a Python thread, and
+        # its result reaches the waiting worker while the GUI thread
+        # turns no event loop.
+        from memanga.gui.pages import reader_pages as rp
+        pdf = _vector_pdf(tmp_path / "v.pdf")
+        ref = rp.index_chapter_file(pdf)[0]
+        opens = _LaneOpens(monkeypatch, hold=True)
+        files = rp.FilesInUse()
+        loader, got = _lane_loader(files)
+        try:
+            assert loader.request(0, ref, ref.width, ref.height)
+            assert opens.entered.wait(10)
+            assert files.wait_idle(0, pdf) is False
+            opens.release.set()
+            # From the request to here no event loop has turned.
+            assert files.wait_idle(10, pdf) is True
+            assert got == {}
+            stats = loader._lane.stats()
+            assert stats["requested"] == stats["rendered"] == 1
+            assert stats["finished"] == 1
+            assert opens.lane_sources() == [pdf]
+            qtbot.waitUntil(lambda: 0 in got, timeout=5000)
+            assert got[0][2] == "ok"
+            assert python_renders == []
+            lane = loader._lane
+        finally:
+            loader.shutdown()
+        _assert_lane_gone(lane)
+
+    def test_the_file_is_closed_before_its_worker_leaves(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        # 3 (N1): Qt PDF keeps the file open until the document is
+        # destroyed; the lane destroys it before the worker is woken.
+        from memanga.gui.pages import reader_pages as rp
+        pdf = _vector_pdf(tmp_path / "v.pdf")
+        ref = rp.index_chapter_file(pdf)[0]
+        assert _open_fds(pdf) == 0
+        opens = _LaneOpens(monkeypatch, hold=True)
+        files = rp.FilesInUse()
+        loader, got = _lane_loader(files)
+        try:
+            assert loader.request(0, ref, ref.width, ref.height)
+            assert opens.entered.wait(10)
+            # Held with its document open: the file is open and in use.
+            assert _open_fds(pdf) >= 1
+            assert files.wait_idle(0, pdf) is False
+            opens.release.set()
+            assert files.wait_idle(10, pdf) is True
+            assert _open_fds(pdf) == 0
+            qtbot.waitUntil(lambda: 0 in got, timeout=5000)
+            assert got[0][2] == "ok"
+            lane = loader._lane
+        finally:
+            loader.shutdown()
+        _assert_lane_gone(lane)
+
+    def test_reset_finishes_queued_jobs_without_opening_the_file(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        # 4: two jobs wait behind a held one; after reset they are
+        # finished as stale and never open the file.
+        from memanga.gui.pages import reader_pages as rp
+        pdf = _vector_pdf(tmp_path / "v.pdf", count=3)
+        refs = rp.index_chapter_file(pdf)
+        opens = _LaneOpens(monkeypatch, hold=True)
+        files = rp.FilesInUse()
+        loader, got = _lane_loader(files, max_workers=3)
+        try:
+            for index, ref in enumerate(refs):
+                assert loader.request(index, ref, ref.width, ref.height)
+            assert opens.entered.wait(10)
+            lane = loader._lane
+            qtbot.waitUntil(lambda: lane.queued() == 2, timeout=10000)
+            loader.reset()
+            opens.release.set()
+            assert _no_job_counts(files, pdf)
+            qapp.processEvents()
+            assert got == {}  # nothing for the old token
+            assert opens.lane_sources() == [pdf]
+            stats = lane.stats()
+            assert stats["abandoned"] == 2
+            assert stats["requested"] == stats["rendered"] == 1
+            assert _open_fds(pdf) == 0
+        finally:
+            loader.shutdown()
+        _assert_lane_gone(lane)
+
+    def test_an_index_waits_for_a_lane_render_to_end(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        # 5: no other thread enters Qt PDF while the lane renders.
+        from memanga.gui.pages import reader_pages as rp
+        pdf = _vector_pdf(tmp_path / "v.pdf")
+        other = _vector_pdf(tmp_path / "w.pdf", size=(100, 50))
+        ref = rp.index_chapter_file(pdf)[0]
+        order = []
+        lock = _LaneLock(rp._QT_PDF_LANE, "index")
+        monkeypatch.setattr(rp, "_QT_PDF_LANE", lock)
+        real_destroy = rp._destroy_qt_pdf
+
+        def destroy(doc):
+            order.append("lane-destroy" if _on_lane() else "destroy")
+            return real_destroy(doc)
+        monkeypatch.setattr(rp, "_destroy_qt_pdf", destroy)
+        opens = _LaneOpens(monkeypatch, hold=True, log=order)
+        files = rp.FilesInUse()
+        loader, got = _lane_loader(files)
+        pages, errors = [], []
+
+        def index():
+            try:
+                pages.extend(rp.index_chapter_file(other))
+            except BaseException as exc:  # surfaced by the test
+                errors.append(exc)
+        try:
+            assert loader.request(0, ref, ref.width, ref.height)
+            assert opens.entered.wait(10)
+            indexer = threading.Thread(target=index, name="index")
+            indexer.start()
+            assert lock.attempted.wait(10)
+            assert indexer.is_alive()
+            assert order == ["lane-open"]
+            opens.release.set()
+            indexer.join(10)
+            assert not indexer.is_alive()
+            assert errors == []
+            assert order == ["lane-open", "lane-destroy", "open", "destroy"]
+            assert [(p.width, p.height) for p in pages] == [
+                (_rendered(100), _rendered(50))]
+            qtbot.waitUntil(lambda: 0 in got, timeout=5000)
+            assert got[0][2] == "ok"
+            lane = loader._lane
+        finally:
+            opens.release.set()
+            loader.shutdown()
+        _assert_lane_gone(lane)
+
+    def test_failed_pages_fail_as_inline_and_the_lane_goes_on(
+            self, qapp, qtbot, tmp_path, caplog):
+        # 6: a file Qt PDF can't open and a page out of range fail with
+        # the inline path's reason and log line, leave no descriptor, and
+        # the next page renders.
+        import logging
+        from memanga.gui.pages import reader_pages as rp
+        pdf = _vector_pdf(tmp_path / "v.pdf")
+        good = rp.index_chapter_file(pdf)[0]
+        bad_file = tmp_path / "bad.pdf"
+        bad_file.write_bytes(b"not a pdf at all")
+        bad = rp.PageRef(bad_file, rp.KIND_PDF_RENDER, page=0,
+                         width=50, height=50)
+        missing = rp.PageRef(pdf, rp.KIND_PDF_RENDER, page=7,
+                             width=good.width, height=good.height)
+
+        def warnings():
+            return [r.getMessage() for r in caplog.records
+                    if r.name == "memanga.gui.pages.reader_pages"
+                    and r.levelno == logging.WARNING]
+        caplog.set_level(logging.WARNING, logger="memanga.gui.pages.reader_pages")
+        inline = []
+        for ref in (bad, missing):
+            caplog.clear()
+            assert rp.decode_page(ref).isNull()
+            assert rp.decode_failure_reason() == rp.DECODE_FAILED
+            inline.append(warnings())
+        assert all(len(found) == 1 for found in inline)
+
+        files = rp.FilesInUse()
+        loader, got = _lane_loader(files)
+        try:
+            for index, ref in enumerate((bad, missing)):
+                caplog.clear()
+                assert loader.request(index, ref, ref.width, ref.height)
+                qtbot.waitUntil(lambda: index in got, timeout=10000)
+                _token, image, reason, natural = got[index]
+                assert image.isNull()
+                assert reason == rp.DECODE_FAILED
+                assert natural == (0, 0)
+                assert _no_job_counts(files, ref.source)
+                assert warnings() == inline[index]
+                assert _open_fds(ref.source) == 0
+            assert loader.request(2, good, good.width, good.height)
+            qtbot.waitUntil(lambda: 2 in got, timeout=10000)
+            assert got[2][2] == "ok"
+            lane = loader._lane
+            stats = lane.stats()
+            assert stats["failed"] == 1  # the load
+            assert stats["requested"] == stats["rendered"] == 2
+        finally:
+            loader.shutdown()
+        _assert_lane_gone(lane)
+
+    def test_shutdown_ends_an_idle_lane(self, qapp, qtbot, tmp_path):
+        # 7: the host thread finishes and leaves the registry.
+        from memanga.gui.pages import reader_pages as rp
+        pdf = _vector_pdf(tmp_path / "v.pdf")
+        ref = rp.index_chapter_file(pdf)[0]
+        before = set(rp.live_lanes())
+        files = rp.FilesInUse()
+        loader, got = _lane_loader(files)
+        assert loader._lane is None
+        assert loader.request(0, ref, ref.width, ref.height)
+        qtbot.waitUntil(lambda: 0 in got, timeout=10000)
+        lane = loader._lane
+        assert lane.thread.isRunning()
+        assert set(rp.live_lanes()) == before | {lane}
+        loader.shutdown()
+        _assert_lane_gone(lane)
+        assert loader._lane is None
+        assert set(rp.live_lanes()) == before
+        assert loader.request(1, ref, ref.width, ref.height) is False
+
+    def test_shutdown_waits_for_a_render_in_flight(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        # 8: the join waits; the held open is released only once the
+        # join has begun, from inside it.
+        from memanga.gui.pages import reader_pages as rp
+        pdf = _vector_pdf(tmp_path / "v.pdf")
+        ref = rp.index_chapter_file(pdf)[0]
+        opens = _LaneOpens(monkeypatch, hold=True)
+        joins = []
+        real_join = rp.PdfRenderLane.join
+
+        def join(lane, timeout):
+            joins.append(timeout)
+            opens.release.set()
+            return real_join(lane, timeout)
+        monkeypatch.setattr(rp.PdfRenderLane, "join", join)
+        files = rp.FilesInUse()
+        loader, got = _lane_loader(files)
+        try:
+            assert loader.request(0, ref, ref.width, ref.height)
+            assert opens.entered.wait(10)
+            lane = loader._lane
+        finally:
+            loader.shutdown()
+        assert joins == [rp.LANE_JOIN_S]
+        _assert_lane_gone(lane)
+        assert _no_job_counts(files, pdf)
+        assert _open_fds(pdf) == 0
+        qapp.processEvents()
+        assert got == {}  # closed: nothing delivered
+        stats = lane.stats()
+        assert stats["requested"] == stats["rendered"] == 1
+
+    def test_fifty_pages_through_one_lane(self, qapp, qtbot, tmp_path):
+        # 9: every job is finished exactly once; the same page and size
+        # asked again is rendered again (no pending request is reused).
+        from memanga.gui.pages import reader_pages as rp
+        pdf = _vector_pdf(tmp_path / "v.pdf", count=5)
+        refs = rp.index_chapter_file(pdf)
+        files = rp.FilesInUse()
+        loader, got = _lane_loader(files)
+        sizes = {}
+        try:
+            for index in range(50):
+                ref = refs[index % 5]
+                size = ((ref.width, ref.height) if index % 2 == 0
+                        else (ref.width // 2, ref.height // 2))
+                sizes[index] = size
+                assert loader.request(index, ref, *size)
+            qtbot.waitUntil(lambda: len(got) == 50, timeout=60000)
+            for index in range(50):
+                _token, image, reason, _natural = got[index]
+                assert reason == "ok"
+                assert image.size().toTuple() == sizes[index]
+            lane = loader._lane
+            stats = lane.stats()
+            assert stats["requested"] == stats["rendered"] == 50
+            assert stats["finished"] == 50
+            assert stats["failed"] == stats["abandoned"] == 0
+            assert stats["rebuilt"] == 0
+        finally:
+            loader.shutdown()
+        _assert_lane_gone(lane)
+
+    def test_without_a_lane_pages_render_inline(
+            self, qapp, qtbot, tmp_path, monkeypatch, caplog,
+            python_renders):
+        # 10: the lane can't start: the workers render as before, with the
+        # same pixels.
+        import logging
+        from memanga.gui.pages import reader_pages as rp
+        pdf = _vector_pdf(tmp_path / "v.pdf")
+        ref = rp.index_chapter_file(pdf)[0]
+        expected = rp._render_pdf_page(ref)
+        python_renders.clear()
+
+        def refuse():
+            raise RuntimeError("no thread")
+        monkeypatch.setattr(rp, "_new_render_lane", refuse)
+        before = set(rp.live_lanes())
+        caplog.set_level(logging.WARNING, logger="memanga.gui.pages.reader_pages")
+        files = rp.FilesInUse()
+        loader, got = _lane_loader(files)
+        try:
+            assert loader.request(0, ref, ref.width, ref.height)
+            assert loader.request(1, ref, *_scaled_sizes(ref)[1])
+            qtbot.waitUntil(lambda: len(got) == 2, timeout=10000)
+            assert got[0][2] == got[1][2] == "ok"
+            assert got[0][1] == expected
+            assert got[1][1] == rp.scale_page(expected, ref,
+                                              *_scaled_sizes(ref)[1])
+            assert loader._lane is None and loader._lane_failed
+            assert len(python_renders) == 2
+            assert all(name.startswith("memanga-reader")
+                       for name in python_renders)
+            started = [r for r in caplog.records
+                       if "render lane did not start" in r.getMessage()]
+            assert len(started) == 1
+            assert set(rp.live_lanes()) == before
+        finally:
+            loader.shutdown()
+
+    def test_a_mixed_pdf_keeps_its_image_path(
+            self, qapp, qtbot, tmp_path, monkeypatch, python_renders):
+        # 11: the image page still comes from the kept document (no
+        # pikepdf.open of its own), the drawn page from the lane.
+        from memanga.gui.pages import reader_pages as rp
+        jpg = _jpg((80, 120), "red")
+        pdf = _image_pdf(tmp_path / "c.pdf", [
+            (jpg, "/DCTDecode", "/DeviceRGB", (80, 120)),
+            (jpg, "/DCTDecode", "/DeviceRGB", (80, 120))])
+        _edit_pdf(pdf, lambda doc: TestPdfFallback._add_vector(
+            doc, doc.pages[1]))
+        docs = _PdfDocs(monkeypatch)
+        files = rp.FilesInUse()
+        indexer, job = TestPdfDocumentHold._index(files, pdf)
+        loader, got = _lane_loader(files)
+        try:
+            assert [p.kind for p in job.pages] == [rp.KIND_PDF_PIKEPDF,
+                                                   rp.KIND_PDF_RENDER]
+            assert len(docs.opened) == 1
+            for index, ref in enumerate(job.pages):
+                assert loader.request(index, ref, ref.width, ref.height)
+            qtbot.waitUntil(lambda: len(got) == 2, timeout=10000)
+            assert got[0][2] == got[1][2] == "ok"
+            assert len(docs.opened) == 1
+            assert docs.threads()[0].startswith("memanga-index")
+            assert TestPdfDocumentHold._same(
+                got[0][1], TestPdfDocumentHold._expected(jpg, (80, 120)))
+            lane = loader._lane
+            stats = lane.stats()
+            assert stats["requested"] == stats["rendered"] == 1
+            assert python_renders == []
+            python_renders.clear()
+            assert got[1][1] == rp._render_pdf_page(job.pages[1])
+        finally:
+            loader.shutdown()
+            indexer.shutdown()
+        _assert_lane_gone(lane)
+
+    def test_every_qt_pdf_document_dies_under_the_lane_lock(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        # 14 (N2): opened and destroyed in equal numbers, each destroyed
+        # while _QT_PDF_LANE is held: index (sized, Qt PDF failing,
+        # cancelled while sizing), inline (ok, failing) and lane (ok,
+        # failing).
+        from PySide6.QtPdf import QPdfDocument
+        from memanga.gui.pages import reader_pages as rp
+        pdf = _vector_pdf(tmp_path / "v.pdf", count=2)
+        bad_file = tmp_path / "bad.pdf"
+        bad_file.write_bytes(b"not a pdf at all")
+        opened, destroyed = [], []
+        real_open, real_destroy = rp._open_qt_pdf, rp._destroy_qt_pdf
+
+        def open_(source):
+            opened.append(source)
+            return real_open(source)
+
+        def destroy(doc):
+            destroyed.append(rp._QT_PDF_LANE.locked())
+            return real_destroy(doc)
+        monkeypatch.setattr(rp, "_open_qt_pdf", open_)
+        monkeypatch.setattr(rp, "_destroy_qt_pdf", destroy)
+
+        refs = rp.index_chapter_file(pdf)
+        assert [(r.width, r.height) for r in refs] == [
+            (_rendered(80), _rendered(120))] * 2
+        with monkeypatch.context() as m:
+            real_load = QPdfDocument.load
+            m.setattr(QPdfDocument, "load",
+                      lambda doc, source: real_load(doc, str(bad_file)))
+            unsized = rp.index_chapter_file(pdf)
+        assert [(r.width, r.height) for r in unsized] == [(0, 0)] * 2
+        calls = []
+
+        def cancelled():
+            calls.append(None)
+            # Two pages read, the check before the Qt PDF part, then
+            # the first page being sized.
+            return len(calls) >= 4
+        with pytest.raises(rp.IndexCancelled):
+            rp.index_chapter_file(pdf, cancelled=cancelled)
+        assert not rp._render_pdf_page(refs[0]).isNull()
+        bad = rp.PageRef(bad_file, rp.KIND_PDF_RENDER, page=0,
+                         width=50, height=50)
+        with pytest.raises(ValueError):
+            rp._render_pdf_page(bad)
+        files = rp.FilesInUse()
+        loader, got = _lane_loader(files)
+        try:
+            assert loader.request(0, refs[1], refs[1].width, refs[1].height)
+            assert loader.request(1, bad, 50, 50)
+            qtbot.waitUntil(lambda: len(got) == 2, timeout=10000)
+            assert got[0][2] == "ok" and got[1][2] == rp.DECODE_FAILED
+            lane = loader._lane
+        finally:
+            loader.shutdown()
+        _assert_lane_gone(lane)
+        assert len(opened) == 7
+        assert len(destroyed) == len(opened)
+        assert all(destroyed)
+        assert _open_fds(pdf) == 0 and _open_fds(bad_file) == 0
+
+    def test_a_reused_request_fails_its_job_and_rebuilds_the_renderer(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        # 15 (N3): a renderer that answers with the id of a request still
+        # pending (Qt does so for one that was never rendered) would leave
+        # the job unanswered forever: it fails at once, and the next job
+        # renders on a new renderer.
+        from PySide6.QtPdf import QPdfPageRenderer
+        from memanga.gui.pages import reader_pages as rp
+        pdf = _vector_pdf(tmp_path / "v.pdf", count=3)
+        refs = rp.index_chapter_file(pdf)
+        made = []
+
+        class Reusing(QPdfPageRenderer):
+            def __init__(self):
+                super().__init__()
+                self.asked = 0
+
+            def requestPage(self, page, size, options):
+                self.asked += 1
+                if self.asked == 1:
+                    return super().requestPage(page, size, options)
+                return 1  # the first request's id, as if still pending
+
+        def factory():
+            renderer = Reusing() if not made else QPdfPageRenderer()
+            made.append(type(renderer).__name__)
+            return renderer
+        monkeypatch.setattr(rp, "_new_pdf_renderer", factory)
+        files = rp.FilesInUse()
+        loader, got = _lane_loader(files)
+        try:
+            for index, ref in enumerate(refs):
+                assert loader.request(index, ref, ref.width, ref.height)
+                qtbot.waitUntil(lambda: index in got, timeout=10000)
+                assert _no_job_counts(files, pdf)
+            assert [got[i][2] for i in range(3)] == [
+                "ok", rp.DECODE_FAILED, "ok"]
+            assert made == ["Reusing", "QPdfPageRenderer"]
+            lane = loader._lane
+            assert lane.thread.isRunning()
+            stats = lane.stats()
+            assert stats["rebuilt"] == 1
+            assert stats["failed"] == 1
+            assert stats["requested"] == stats["rendered"] == 2
+            assert _open_fds(pdf) == 0
+        finally:
+            loader.shutdown()
+        _assert_lane_gone(lane)
+
+    def test_a_failing_detach_still_destroys_then_drops_before_waking(
+            self, qapp, qtbot, tmp_path, monkeypatch):
+        # A renderer whose setDocument(None) raises an unexpected error:
+        # the document is still destroyed, then the form buffer dropped,
+        # both under the lane lock and while the worker still counts the
+        # file; the job fails, the lock is free, the next job renders.
+        # The renderer runs in Qt PDF's MultiThreaded mode.
+        from PySide6.QtPdf import QPdfPageRenderer
+        from memanga.gui.pages import reader_pages as rp
+        form = _form_pdf(tmp_path / "f.pdf")
+        ref = rp.index_chapter_file(form)[0]
+        assert ref.kind == rp.KIND_PDF_FORM
+        files = rp.FilesInUse()
+        events = []
+        raised = []
+
+        class Detaching(QPdfPageRenderer):
+            def setDocument(self, document):
+                if document is None:
+                    events.append(("detach", self.renderMode()))
+                    if not raised:
+                        raised.append(True)
+                        raise RuntimeError("detach failed")
+                return super().setDocument(document)
+
+        def state():
+            return (rp._QT_PDF_LANE.locked(),
+                    files.wait_idle(0, form) is False)
+        real_destroy, real_drop = rp._destroy_qt_pdf, rp._drop_buffer
+
+        def destroy(doc):
+            if _on_lane():
+                events.append(("destroy",) + state())
+            return real_destroy(doc)
+
+        def drop(buf):
+            if _on_lane():
+                events.append(("drop",) + state())
+            return real_drop(buf)
+        monkeypatch.setattr(rp, "_new_pdf_renderer", Detaching)
+        monkeypatch.setattr(rp, "_destroy_qt_pdf", destroy)
+        monkeypatch.setattr(rp, "_drop_buffer", drop)
+        loader, got = _lane_loader(files)
+        try:
+            assert loader.request(0, ref, ref.width, ref.height)
+            qtbot.waitUntil(lambda: 0 in got, timeout=10000)
+            assert _no_job_counts(files, form)
+            multi = QPdfPageRenderer.RenderMode.MultiThreaded
+            assert events == [("detach", multi),
+                              ("destroy", True, True),
+                              ("drop", True, True)]
+            _token, image, reason, _natural = got[0]
+            assert image.isNull() and reason == rp.DECODE_FAILED
+            assert files.wait_idle(0, form) is True
+            assert not rp._QT_PDF_LANE.locked()
+            lane = loader._lane
+            assert lane.stats()["failed"] == 1
+
+            events.clear()
+            assert loader.request(1, ref, ref.width, ref.height)
+            qtbot.waitUntil(lambda: 1 in got, timeout=10000)
+            assert got[1][2] == "ok"
+            assert events == [("detach", multi),
+                              ("destroy", True, True),
+                              ("drop", True, True)]
+            assert _no_job_counts(files, form)
+            stats = lane.stats()
+            assert stats["requested"] == stats["rendered"] == 2
+            assert stats["finished"] == 1 and stats["failed"] == 1
+            assert _open_fds(form) == 0
+        finally:
+            loader.shutdown()
+        _assert_lane_gone(lane)
+
+    def test_the_exit_backstop_stops_every_lane(self, qapp, monkeypatch):
+        # The interpreter's thread shutdown runs the hook before its
+        # thread joins: every lane still running is closed and waited
+        # for, so no running Qt thread is destroyed.
+        from memanga.gui.pages import reader_pages as rp
+        registered = []
+        monkeypatch.setattr(rp, "_lanes_exit_hook", False)
+        monkeypatch.setattr(threading, "_register_atexit",
+                            registered.append, raising=False)
+        lane = rp.PdfRenderLane()
+        try:
+            assert registered == [rp._stop_lanes_at_exit]
+            assert lane in rp.live_lanes()
+            assert lane.thread.isRunning()
+            rp._stop_lanes_at_exit()
+            _assert_lane_gone(lane)
+        finally:
+            lane.close()
+            lane.join(5)
+
+
 class TestRemoveAfterReadWithLazyPages:
     """Pages are decoded from the chapter file on demand, so
     remove-after-read (#104) deletes it only once the reader leaves the
@@ -2426,6 +3207,148 @@ class TestRemoveAfterReadWithLazyPages:
         qapp.processEvents()
         _settle(qtbot, reader)
         return reader, title, dl / f"{title} - Chapter {chapters[0]}.pdf"
+
+    def _finish_vector_chapter(self, app_window, qapp, qtbot, sample_manga,
+                               chapters=("1",)):
+        """As _finish_pdf_chapter, for chapters of drawn pages only: every
+        page renders through the reader's render lane."""
+        pytest.importorskip("pikepdf")
+        app_window.config.set("reader.remove_after_read", True)
+        app_window.config.set("manga", [sample_manga])
+        title = sample_manga["title"]
+        dl = Path(app_window.config.download_dir) / title
+        dl.mkdir(parents=True, exist_ok=True)
+        for chapter in chapters:
+            _vector_pdf(dl / f"{title} - Chapter {chapter}.pdf", count=10,
+                        size=(200, 300))
+            app_window.app_state.add_downloaded_chapter(title, chapter)
+        app_window.show()
+        app_window.show_page("reader", manga=sample_manga,
+                             chapter=chapters[0])
+        qapp.processEvents()
+        reader = app_window._pages["reader"]
+        _settle(qtbot, reader)
+        sb = reader._scroll.verticalScrollBar()
+        assert sb.maximum() > 0
+        sb.setValue(sb.maximum())
+        qapp.processEvents()
+        _settle(qtbot, reader)
+        return reader, title, dl / f"{title} - Chapter {chapters[0]}.pdf"
+
+    def _hold_a_lane_render(self, reader, monkeypatch, qtbot):
+        """Hold the next lane render with its document open, and start it
+        (smaller rasters than any rendered so far, as _hold_decodes)."""
+        lane = reader._page_loader._lane
+        assert lane is not None and lane.thread.isRunning()
+        opens = _LaneOpens(monkeypatch, hold=True)
+        reader._zoom_out()
+        qtbot.waitUntil(opens.entered.is_set, timeout=5000)
+        return lane, opens
+
+    def _record_removals(self, reader, monkeypatch, artifact):
+        """_remove_after_read forwarded, with the descriptors open on
+        *artifact* at each call."""
+        seen = []
+        real_remove = reader._remove_after_read
+
+        def remove(*args):
+            seen.append((args, _open_fds(artifact)))
+            return real_remove(*args)
+        monkeypatch.setattr(reader, "_remove_after_read", remove)
+        return seen
+
+    def test_next_waits_for_a_lane_render_then_removes_once(
+            self, app_window, qapp, qtbot, sample_manga, monkeypatch):
+        # 12: the removal's bounded wait covers a render on the lane; it
+        # runs once, with the file closed.
+        reader, title, artifact = self._finish_vector_chapter(
+            app_window, qapp, qtbot, sample_manga, chapters=("1", "2"))
+        assert app_window.app_state.is_chapter_read(title, "1")
+        assert reader._page_loader._lane.stats()["rendered"] >= 1
+        lane, opens = self._hold_a_lane_render(reader, monkeypatch, qtbot)
+        assert _open_fds(artifact) >= 1
+        files = reader._files_in_use
+        busy_at_wait = []
+        real_wait = files.wait_idle
+
+        def wait_idle(timeout, path=None):
+            if path == artifact and not busy_at_wait:
+                busy_at_wait.append(real_wait(0, path) is False)
+                opens.release.set()  # the render ends inside the wait
+            return real_wait(timeout, path)
+        monkeypatch.setattr(files, "wait_idle", wait_idle)
+        seen = self._record_removals(reader, monkeypatch, artifact)
+        try:
+            reader._go_next_chapter()
+        finally:
+            opens.release.set()
+        assert reader._chapter == "2"
+        assert busy_at_wait == [True]
+        assert seen == [((title, "1", artifact), 0)]
+        assert not artifact.exists()
+        assert not app_window.app_state.is_chapter_downloaded(title, "1")
+        assert app_window.app_state.is_chapter_read(title, "1")
+        assert lane.thread.isRunning()  # the reader goes on with it
+
+    def test_close_waits_for_a_lane_render_then_removes(
+            self, app_window, qapp, qtbot, sample_manga, monkeypatch):
+        # 13: the loader's shutdown joins the lane before the removal
+        # wait; the render ends inside the join and the file is removed.
+        from memanga.gui.pages import reader_pages as rp
+        reader, title, artifact = self._finish_vector_chapter(
+            app_window, qapp, qtbot, sample_manga)
+        lane, opens = self._hold_a_lane_render(reader, monkeypatch, qtbot)
+        joins = []
+        real_join = rp.PdfRenderLane.join
+
+        def join(self_, timeout):
+            joins.append(timeout)
+            opens.release.set()  # the render ends inside the join
+            return real_join(self_, timeout)
+        monkeypatch.setattr(rp.PdfRenderLane, "join", join)
+        seen = self._record_removals(reader, monkeypatch, artifact)
+        try:
+            assert app_window.close() is True
+        finally:
+            opens.release.set()
+        assert joins == [rp.LANE_JOIN_S]
+        _assert_lane_gone(lane)
+        assert seen == [((title, "1", artifact), 0)]
+        assert not artifact.exists()
+        from memanga.state import State
+        saved = State(app_window.config.config_dir)
+        assert not saved.is_chapter_downloaded(title, "1")
+        assert saved.is_chapter_read(title, "1")
+
+    @pytest.mark.slow
+    def test_close_with_a_lane_render_past_the_bounds_keeps_the_chapter(
+            self, app_window, qapp, qtbot, sample_manga, monkeypatch):
+        # 13, second half: the render outlasts the join and the removal
+        # wait: the file is kept, the user is told, and the lane is left
+        # to the exit backstop until its render ends.
+        from memanga.gui.pages import reader_pages as rp
+        reader, title, artifact = self._finish_vector_chapter(
+            app_window, qapp, qtbot, sample_manga)
+        lane, opens = self._hold_a_lane_render(reader, monkeypatch, qtbot)
+        seen = self._record_removals(reader, monkeypatch, artifact)
+        try:
+            began = time.monotonic()
+            assert app_window.close() is True
+            # The join and the removal wait, each bounded.
+            assert (time.monotonic() - began
+                    < rp.LANE_JOIN_S + reader.REMOVAL_WAIT_S + 1.5)
+            assert seen == []
+            assert artifact.exists()
+            assert app_window.app_state.is_chapter_downloaded(title, "1")
+            assert any("still in use" in n["message"] for n in
+                       app_window.app_state.get_notifications())
+            assert lane in rp.live_lanes()
+            assert not lane.thread.isFinished()
+        finally:
+            opens.release.set()
+        assert lane.join(10)
+        _assert_lane_gone(lane)
+        assert _open_fds(artifact) == 0
 
     @pytest.mark.parametrize("how", ["next", "back", "close"])
     def test_a_finished_pdf_is_removed_after_its_document_closes(

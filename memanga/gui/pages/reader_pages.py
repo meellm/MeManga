@@ -12,18 +12,24 @@ Thread rules (Qt): QImage may be created and scaled on any thread; QPixmap
 only on the GUI thread. Workers therefore hand QImages back through a
 queued signal, and PixmapCache is touched from the GUI thread only. Qt PDF
 runs every PDFium call under one process-wide lock (PDFium is not
-reentrant), so each decode opens, renders and drops its own QPdfDocument
-on its worker thread.
+reentrant), and no Qt PDF call of the binding releases the interpreter
+lock. The reader's page loader therefore hands whole-page PDF renders to
+a render lane (PdfRenderLane): Qt PDF's own page renderer renders on a Qt
+thread that never holds the interpreter lock, while the decode worker
+waits. Every Qt PDF call, and every document's destruction, happens
+under _QT_PDF_LANE, so no Python thread waits for Qt's lock while
+holding the interpreter lock.
 """
 
 from __future__ import annotations
 
+import atexit
 import logging
 import os
 import posixpath
 import threading
 import zipfile
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -33,8 +39,9 @@ from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import unquote
 from xml.etree import ElementTree
 
+import shiboken6
 from PySide6.QtCore import (QBuffer, QByteArray, QIODevice, QObject, QSize,
-                            Qt, Signal)
+                            Qt, QThread, Signal, Slot)
 from PySide6.QtGui import QImage, QImageReader, QPainter, QPixmap
 
 from ...image_limits import (MAX_PAGE_PIXELS, ImageTooLargeError,
@@ -65,6 +72,17 @@ _HEADER_BYTES = 64 * 1024
 # a broken page box) can't exhaust memory.
 _PDF_DPI = 150
 _PDF_MAX_SIDE = 8192
+
+# Held by the one Python thread that is in Qt PDF, from before it creates
+# a document until after that document is destroyed, and by the render
+# lane for the same span around each render. Qt PDF has one process-wide
+# lock of its own, and no binding call releases the interpreter lock, so
+# a Python thread that called into Qt PDF while the lane renders would
+# wait for Qt's lock holding the interpreter lock, stopping the window.
+# The reader's index and decode workers take it; the GUI thread does only
+# in the reader's fallback that indexes a chapter in place when the
+# indexer's pool refuses the job, and may then wait for a render here.
+_QT_PDF_LANE = threading.Lock()
 
 # Backend kinds a PageRef can name. A PDF page that is exactly one image
 # covering the whole page, which is how MeManga writes every page, shows
@@ -118,20 +136,28 @@ def _check(cancelled: Optional[Callable[[], bool]]):
 # pikepdf.open of its own. Anything unusual goes to the per-page path.
 
 # The FilesInUse of the index or decode job running on this thread, set
-# around index_chapter / render_page by ChapterIndexer and PageLoader.
+# around index_chapter / render_page by ChapterIndexer and PageLoader;
+# for a page decode also the loader's render lane and its stale check.
 _pdf_context = threading.local()
 
 
 @contextmanager
-def _pdf_files(files: Optional["FilesInUse"]):
-    """Name *files* as this thread's FilesInUse for the block; the value
-    before it is restored afterwards."""
-    before = getattr(_pdf_context, "files", None)
+def _pdf_files(files: Optional["FilesInUse"],
+               lane: Optional["PdfRenderLane"] = None,
+               stale: Optional[Callable[[], bool]] = None):
+    """Name *files* (and *lane*, *stale*) as this thread's for the block;
+    the values before it are restored afterwards."""
+    before = (getattr(_pdf_context, "files", None),
+              getattr(_pdf_context, "lane", None),
+              getattr(_pdf_context, "stale", None))
     _pdf_context.files = files
+    _pdf_context.lane = lane
+    _pdf_context.stale = stale
     try:
         yield
     finally:
-        _pdf_context.files = before
+        (_pdf_context.files, _pdf_context.lane,
+         _pdf_context.stale) = before
 
 
 def _file_signature(path: Path) -> Tuple[int, int, int]:
@@ -394,15 +420,55 @@ def _has_form_fields(page) -> bool:
 def _open_qt_pdf(source):
     """A loaded QPdfDocument for a file path or an open QIODevice, which
     must outlive the document. Both load synchronously: a local file and
-    an in-memory buffer are complete when load() returns."""
+    an in-memory buffer are complete when load() returns.
+
+    Caller holds _QT_PDF_LANE and destroys the document with
+    _destroy_qt_pdf before releasing it. When loading fails, the
+    document is destroyed here before the error leaves."""
     from PySide6.QtPdf import QPdfDocument
     doc = QPdfDocument()
-    doc.load(str(source) if isinstance(source, Path) else source)
-    if doc.status() != QPdfDocument.Status.Ready:
-        error = doc.error()
-        doc.close()
-        raise ValueError(f"Qt PDF can't open it ({error.name})")
+    try:
+        doc.load(str(source) if isinstance(source, Path) else source)
+        if doc.status() != QPdfDocument.Status.Ready:
+            raise ValueError(f"Qt PDF can't open it ({doc.error().name})")
+    except BaseException:
+        _destroy_qt_pdf(doc)
+        raise
     return doc
+
+
+def _destroy_qt_pdf(doc):
+    """Close *doc* and destroy it now. Closing alone keeps the file open
+    (Qt PDF frees its QFile only when the document is destroyed), and the
+    destructor takes Qt PDF's lock: caller holds _QT_PDF_LANE."""
+    try:
+        doc.close()
+    finally:
+        shiboken6.delete(doc)
+
+
+def _drop_buffer(buf):
+    """Close and destroy a form page's buffer, after its document."""
+    try:
+        buf.close()
+    finally:
+        shiboken6.delete(buf)
+
+
+def _pdf_buffer(data: bytes) -> QBuffer:
+    buf = QBuffer()
+    buf.setData(QByteArray(data))
+    buf.open(QIODevice.OpenModeFlag.ReadOnly)
+    return buf
+
+
+def _render_options():
+    """The options of every whole-page render: annotations drawn."""
+    from PySide6.QtPdf import QPdfDocumentRenderOptions
+    options = QPdfDocumentRenderOptions()
+    options.setRenderFlags(
+        QPdfDocumentRenderOptions.RenderFlag.Annotations)
+    return options
 
 
 def _render_size(doc, page: int) -> Tuple[int, int]:
@@ -455,32 +521,42 @@ def _index_pdf(filepath: Path, cancelled=None) -> List[PageRef]:
                                  page=i, width=width, height=height))
         if any(p.kind in _RENDERED_PDF_KINDS for p in pages):
             _check(cancelled)
-            try:
-                doc = _open_qt_pdf(filepath)
-            except Exception as e:
-                _check(cancelled)  # abandoned meanwhile: not worth a warning
-                # Pages keep no size; their decode fails and shows as such.
-                logger.warning("Couldn't read page sizes of %s: %s",
-                               filepath, e)
-            else:
-                # Opened, used and closed on this thread.
-                try:
-                    sized = []
-                    for p in pages:
-                        _check(cancelled)
-                        if p.kind in _RENDERED_PDF_KINDS:
-                            width, height = _render_size(doc, p.page)
-                            p = replace(p, width=width, height=height)
-                        sized.append(p)
-                    pages = sized
-                finally:
-                    doc.close()
+            # Waits (without the interpreter lock) while the render lane
+            # renders; the whole Qt PDF section, the document's
+            # destruction included, runs under the lane lock.
+            with _QT_PDF_LANE:
+                pages = _sized_pdf_pages(filepath, pages, cancelled)
         parked = _park_index_pdf(files, filepath, pdf, signature, pages,
                                  cancelled)
         return pages
     finally:
         if not parked:
             pdf.close()
+
+
+def _sized_pdf_pages(filepath: Path, pages: List[PageRef],
+                     cancelled) -> List[PageRef]:
+    """*pages* with the whole-page renders sized by Qt PDF. Caller holds
+    _QT_PDF_LANE; the document is destroyed before this returns or
+    raises. When Qt PDF can't open the file, the pages keep no size and
+    their decode fails and shows as such."""
+    try:
+        doc = _open_qt_pdf(filepath)
+    except Exception as e:
+        _check(cancelled)  # abandoned meanwhile: not worth a warning
+        logger.warning("Couldn't read page sizes of %s: %s", filepath, e)
+        return pages
+    try:
+        sized = []
+        for p in pages:
+            _check(cancelled)
+            if p.kind in _RENDERED_PDF_KINDS:
+                width, height = _render_size(doc, p.page)
+                p = replace(p, width=width, height=height)
+            sized.append(p)
+        return sized
+    finally:
+        _destroy_qt_pdf(doc)
 
 
 def _park_index_pdf(files: Optional[FilesInUse], filepath: Path, pdf,
@@ -769,30 +845,59 @@ def _flattened_form_page(ref: PageRef) -> bytes:
 
 def _render_pdf_page(ref: PageRef) -> QImage:
     """The whole PDF page, annotations and form fields included, on
-    white paper."""
-    from PySide6.QtPdf import QPdfDocumentRenderOptions
-    buf = None
-    if ref.kind == KIND_PDF_FORM:
-        buf = QBuffer()
-        buf.setData(QByteArray(_flattened_form_page(ref)))
-        buf.open(QIODevice.OpenModeFlag.ReadOnly)
-        doc, index = _open_qt_pdf(buf), 0
-    else:
-        doc, index = _open_qt_pdf(ref.source), ref.page
-    try:
-        size = ((ref.width, ref.height) if ref.width and ref.height
-                else _render_size(doc, index))
-        options = QPdfDocumentRenderOptions()
-        options.setRenderFlags(
-            QPdfDocumentRenderOptions.RenderFlag.Annotations)
-        page = doc.render(index, QSize(*size), options)
-    finally:
-        doc.close()
-        if buf is not None:
-            buf.close()
+    white paper.
+
+    A form page is flattened first, here on the calling thread. On a page
+    loader's worker the render itself goes to the loader's render lane
+    (the worker waits without the interpreter lock); anywhere else, or
+    when the lane refuses, it runs here under _QT_PDF_LANE. The same
+    document, size, options and white paper either way."""
+    data = _flattened_form_page(ref) if ref.kind == KIND_PDF_FORM else None
+    lane = getattr(_pdf_context, "lane", None)
+    page = None
+    if lane is not None:
+        page = lane.render(ref, data, getattr(_pdf_context, "stale", None))
+    if page is None:
+        page = _render_inline(ref, data)
     if page.isNull():
         raise ValueError("Qt PDF couldn't render the page")
-    # Qt PDF leaves every part of the page nothing paints transparent.
+    return _on_white(page)
+
+
+def _render_inline(ref: PageRef, data: Optional[bytes]) -> QImage:
+    """Render on this thread. A form page (its flattened bytes in *data*)
+    is page 0 of its one-page copy."""
+    with _QT_PDF_LANE:
+        doc = buf = None
+        try:
+            if data is not None:
+                buf = _pdf_buffer(data)
+                doc, index = _open_qt_pdf(buf), 0
+            else:
+                doc, index = _open_qt_pdf(ref.source), ref.page
+            size = _page_render_size(ref, doc, index)
+            return doc.render(index, QSize(*size), _render_options())
+        finally:
+            if doc is not None:
+                _destroy_qt_pdf(doc)
+            if buf is not None:
+                _drop_buffer(buf)
+
+
+def _page_render_size(ref_or_size, doc, index: int) -> Tuple[int, int]:
+    """The size the index found (a PageRef, or a (width, height) pair),
+    else the page's size read from *doc*."""
+    if isinstance(ref_or_size, PageRef):
+        size = (ref_or_size.width, ref_or_size.height)
+    else:
+        size = ref_or_size or (0, 0)
+    if size[0] and size[1]:
+        return size
+    return _render_size(doc, index)
+
+
+def _on_white(page: QImage) -> QImage:
+    """Qt PDF leaves every part of the page nothing paints transparent."""
     img = QImage(page.size(), QImage.Format.Format_RGB32)
     img.fill(Qt.GlobalColor.white)
     painter = QPainter(img)
@@ -937,6 +1042,12 @@ def decode_page(ref: PageRef) -> QImage:
     _decode_failure.reason = DECODE_FAILED
     try:
         img = _decode(ref)
+    except _RenderAbandoned:
+        # Its page is no longer wanted (the reader moved on or closed);
+        # the result is dropped anyway. Not a failure worth a warning.
+        logger.debug("Reader page %s (%s) was not rendered: no longer "
+                     "wanted", ref.source, where)
+        return QImage()
     except Exception as e:
         if isinstance(e, ImageTooLargeError):
             _decode_failure.reason = DECODE_TOO_LARGE
@@ -980,6 +1091,392 @@ def render_page(ref: PageRef, target_w: int,
         return img, (0, 0)
     natural = (img.width(), img.height())
     return scale_page(img, ref, target_w, target_h), natural
+
+
+# ── Render lane: whole-page PDF renders off the interpreter lock ─────────
+# Qt PDF's QPdfPageRenderer in MultiThreaded mode renders on a Qt thread
+# of its own that runs no Python, so the render never holds the
+# interpreter lock. It lives on a host QThread of the lane (its results
+# are delivered there, never through the GUI's event loop, so a removal
+# waiting on the GUI thread still sees the render end). One document and
+# one render at a time; Qt PDF renders one at a time anyway.
+
+LANE_THREAD_NAME = "memanga-pdf-lane"
+# PageLoader.shutdown waits this long for a render in flight; past it the
+# lane is waited for at interpreter exit (_stop_lanes_at_exit).
+LANE_JOIN_S = 2.0
+# A worker waiting for its render checks this often whether the lane's
+# thread has ended without answering.
+LANE_WAIT_SLICE_S = 0.25
+
+
+class _RenderAbandoned(Exception):
+    """A lane render that was not done because its page is no longer
+    wanted (stale, or the lane closed). Never a visible failure."""
+
+
+class _RenderJob:
+    """One page for the lane. *path* or *data* (a form page's flattened
+    one-page PDF); *size* (0, 0) means read it from the document."""
+
+    def __init__(self, path: Optional[Path], data: Optional[bytes],
+                 page: int, size: Tuple[int, int],
+                 stale: Optional[Callable[[], bool]]):
+        self.path = path
+        self.data = data
+        self.page = page
+        self.size = size
+        self._stale = stale
+        self.done = threading.Event()
+        self.image: Optional[QImage] = None
+        self.error: Optional[str] = None
+        self.abandoned = False
+
+    def is_stale(self) -> bool:
+        if self._stale is None:
+            return False
+        try:
+            return bool(self._stale())
+        except Exception:
+            return False
+
+
+# Every lane whose host thread may still run, held until a wait() has
+# seen it finish: a running QThread must never be destroyed, and nothing
+# else may be what keeps it alive (the reader and its loader are gone
+# before any exit hook runs).
+_lanes: List["PdfRenderLane"] = []
+_lanes_guard = threading.Lock()
+_lanes_exit_hook = False
+
+
+def live_lanes() -> Tuple["PdfRenderLane", ...]:
+    """The lanes whose host thread has not been seen to finish."""
+    with _lanes_guard:
+        return tuple(_lanes)
+
+
+def _keep_lane(lane: "PdfRenderLane"):
+    global _lanes_exit_hook
+    with _lanes_guard:
+        _lanes.append(lane)
+        install, _lanes_exit_hook = not _lanes_exit_hook, True
+    if install:
+        # Before the interpreter joins its threads (the decode pool's
+        # workers may be waiting for a lane) and before Qt's own exit
+        # cleanup, as concurrent.futures does; plain atexit otherwise.
+        register = getattr(threading, "_register_atexit", atexit.register)
+        try:
+            register(_stop_lanes_at_exit)
+        except RuntimeError:  # the interpreter is already shutting down
+            atexit.register(_stop_lanes_at_exit)
+
+
+def _forget_lane(lane: "PdfRenderLane"):
+    with _lanes_guard:
+        if lane in _lanes:
+            _lanes.remove(lane)
+
+
+def _stop_lanes_at_exit():
+    """Exit backstop: close every lane still running and wait for it,
+    without limit, as the decode pool's own exit join waits for a
+    render in flight."""
+    for lane in live_lanes():
+        lane.close()
+        lane.join(None)
+
+
+def _new_pdf_renderer():
+    """The lane's page renderer, made on its host thread."""
+    from PySide6.QtPdf import QPdfPageRenderer
+    return QPdfPageRenderer()
+
+
+class _LaneBridge(QObject):
+    """Runs on the lane's host thread: takes jobs, opens each document,
+    asks the renderer and finishes the job when the result arrives.
+    Every accepted job is finished exactly once, and no exception leaves
+    a slot."""
+
+    wake = Signal()
+
+    def __init__(self, lane: "PdfRenderLane"):
+        super().__init__()
+        self._lane = lane
+        self._renderer = None
+        self._active: Optional[_RenderJob] = None
+        self._doc = None
+        self._buf = None
+        self._request_id = 0
+        self._last_id = 0
+        self._holds_lane = False
+        # Queued even when emitted on the host itself: the next job never
+        # starts inside the renderer's own signal.
+        self.wake.connect(self._pump, Qt.ConnectionType.QueuedConnection)
+
+    @Slot()
+    def _pump(self):
+        try:
+            while self._active is None:
+                job = self._lane._take()
+                if job is None:
+                    if self._lane.closed:
+                        self._teardown()
+                    return
+                if self._lane.closed or job.is_stale():
+                    # Never opened: the file is not touched.
+                    self._lane._finish(job, abandoned=True)
+                    continue
+                self._start(job)
+        except BaseException as e:
+            logger.error("Reader PDF render lane failed (%s)",
+                         type(e).__name__)
+            self._end_active(error="Qt PDF render lane failed")
+
+    def _start(self, job: _RenderJob):
+        from PySide6.QtPdf import QPdfPageRenderer
+        self._active = job
+        try:
+            _QT_PDF_LANE.acquire()
+            self._holds_lane = True
+            if self._renderer is None:
+                renderer = _new_pdf_renderer()
+                renderer.setRenderMode(
+                    QPdfPageRenderer.RenderMode.MultiThreaded)
+                renderer.pageRendered.connect(self._on_rendered)
+                self._renderer = renderer
+            if job.data is not None:
+                self._buf = _pdf_buffer(job.data)
+                self._doc = _open_qt_pdf(self._buf)
+            else:
+                self._doc = _open_qt_pdf(job.path)
+            size = _page_render_size(job.size, self._doc, job.page)
+            self._renderer.setDocument(self._doc)
+            request_id = self._renderer.requestPage(
+                job.page, QSize(*size), _render_options())
+            if request_id and request_id <= self._last_id:
+                # An earlier request with the same page, size and options
+                # is still pending in the renderer and was never answered:
+                # this one would never be rendered. Start a new renderer.
+                self._lane._count("rebuilt")
+                self._drop_renderer()
+                raise ValueError("Qt PDF render request was not taken")
+            if not request_id:
+                raise ValueError("Qt PDF render request was not taken")
+            self._last_id = self._request_id = request_id
+            self._lane._count("requested")
+        except Exception as e:
+            self._end_active(error=str(e) or type(e).__name__)
+
+    def _on_rendered(self, page, size, image, options, request_id):
+        try:
+            if self._active is None or request_id != self._request_id:
+                return
+            self._lane._count("rendered")
+            self._end_active(image=QImage(image))
+        except BaseException as e:
+            logger.error("Reader PDF render lane failed (%s)",
+                         type(e).__name__)
+            self._end_active(error="Qt PDF render lane failed")
+        finally:
+            self.wake.emit()
+
+    def _end_active(self, image: Optional[QImage] = None,
+                    error: Optional[str] = None):
+        """Finish the active job: its document destroyed and the lane lock
+        released first, so the file is closed before its worker leaves
+        FilesInUse.using()."""
+        job, self._active = self._active, None
+        self._request_id = 0
+        try:
+            self._release_document()
+        except BaseException as e:
+            # The document and buffer are gone (_release_document); the
+            # job fails all the same.
+            logger.error("Reader PDF render lane: releasing the document "
+                         "failed (%s)", type(e).__name__)
+            if image is not None or error is None:
+                image, error = None, "Qt PDF render lane failed"
+        finally:
+            try:
+                if self._holds_lane:
+                    self._holds_lane = False
+                    _QT_PDF_LANE.release()
+            finally:
+                # Even when releasing the lock raises (that error goes
+                # on to the slot's handler), the worker is woken.
+                if job is not None:
+                    self._lane._finish(job, image=image, error=error)
+
+    def _release_document(self):
+        """Detach, then destroy the document, then drop its buffer, on
+        every path: whatever detaching raises still propagates (the
+        caller fails the job), but only after the document is destroyed
+        and the buffer dropped, in that order, under the lane lock."""
+        doc, self._doc = self._doc, None
+        buf, self._buf = self._buf, None
+        try:
+            if doc is not None and self._renderer is not None:
+                try:
+                    self._renderer.setDocument(None)
+                except (TypeError, ValueError):
+                    # Destroying the document clears the renderer's
+                    # pointers to it as well.
+                    pass
+        finally:
+            try:
+                if doc is not None:
+                    _destroy_qt_pdf(doc)
+            finally:
+                if buf is not None:
+                    _drop_buffer(buf)
+
+    def _drop_renderer(self):
+        renderer, self._renderer = self._renderer, None
+        self._last_id = 0
+        if renderer is not None:
+            # Its destructor stops and waits for its own (idle) thread.
+            shiboken6.delete(renderer)
+
+    def _teardown(self):
+        """Closed and idle: the renderer goes, then the host thread."""
+        try:
+            self._drop_renderer()
+        finally:
+            self.thread().quit()
+
+
+class PdfRenderLane:
+    """Whole-page PDF renders for one page loader, on Qt PDF's page
+    renderer, so no Python thread holds the interpreter lock while a page
+    renders. Made on the GUI thread; render() is called by decode
+    workers, which wait for their page without the interpreter lock.
+
+    The host thread and the bridge have no parent and are kept in a
+    module registry until a wait() has seen the thread finish."""
+
+    def __init__(self):
+        from PySide6.QtPdf import QPdfPageRenderer  # noqa: F401  (present)
+        self._jobs: deque = deque()
+        self._jobs_lock = threading.Lock()
+        self._closed = False
+        self._stats = dict.fromkeys(
+            ("submitted", "requested", "rendered", "finished", "failed",
+             "abandoned", "rebuilt"), 0)
+        thread = QThread()
+        thread.setObjectName(LANE_THREAD_NAME)
+        bridge = _LaneBridge(self)
+        bridge.moveToThread(thread)
+        self._thread = thread
+        self._bridge = bridge
+        thread.start()
+        if not thread.isRunning():
+            raise RuntimeError("the PDF render thread did not start")
+        _keep_lane(self)
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    @property
+    def thread(self) -> QThread:
+        return self._thread
+
+    def stats(self) -> Dict[str, int]:
+        """Counts of jobs submitted, renders requested and delivered, and
+        jobs finished, failed, abandoned; renderer rebuilds."""
+        with self._jobs_lock:
+            return dict(self._stats)
+
+    def queued(self) -> int:
+        """Jobs waiting behind the one being rendered."""
+        with self._jobs_lock:
+            return len(self._jobs)
+
+    def render(self, ref: PageRef, data: Optional[bytes],
+               stale: Optional[Callable[[], bool]]) -> Optional[QImage]:
+        """Render *ref* (a form page's flattened bytes in *data*) and wait.
+        None when the lane takes no more jobs (the caller renders on its
+        own). Raises ValueError for a failed render, _RenderAbandoned when
+        the page is no longer wanted."""
+        job = _RenderJob(None if data is not None else Path(ref.source),
+                         data, 0 if data is not None else ref.page,
+                         (ref.width, ref.height), stale)
+        if not self._submit(job):
+            if job.is_stale():
+                raise _RenderAbandoned()
+            return None
+        while not job.done.wait(LANE_WAIT_SLICE_S):
+            if self._thread.isFinished():
+                # Nobody is left to answer it.
+                self._finish(job, error="Qt PDF render lane stopped",
+                             abandoned=job.is_stale())
+        if job.abandoned:
+            raise _RenderAbandoned()
+        if job.error is not None:
+            raise ValueError(job.error)
+        return job.image if job.image is not None else QImage()
+
+    def close(self):
+        """No more jobs: queued ones are finished as abandoned, and the
+        host thread ends after the render in flight. Any thread."""
+        with self._jobs_lock:
+            if self._closed:
+                return
+            self._closed = True
+        self._wake()
+
+    def join(self, timeout: Optional[float]) -> bool:
+        """Wait for the host thread to finish (without limit when
+        *timeout* is None), releasing the interpreter lock. True when it
+        has; the lane then leaves the registry."""
+        if timeout is None:
+            done = self._thread.wait()
+        else:
+            done = self._thread.wait(max(0, int(timeout * 1000)))
+        if done:
+            _forget_lane(self)
+        return done
+
+    def _submit(self, job: _RenderJob) -> bool:
+        with self._jobs_lock:
+            if self._closed or self._thread.isFinished():
+                return False
+            self._jobs.append(job)
+            self._stats["submitted"] += 1
+        self._wake()
+        return True
+
+    def _wake(self):
+        try:
+            self._bridge.wake.emit()
+        except RuntimeError:
+            pass  # bridge gone with its finished thread
+
+    def _take(self) -> Optional[_RenderJob]:
+        with self._jobs_lock:
+            return self._jobs.popleft() if self._jobs else None
+
+    def _count(self, key: str):
+        with self._jobs_lock:
+            self._stats[key] += 1
+
+    def _finish(self, job: _RenderJob, image: Optional[QImage] = None,
+                error: Optional[str] = None, abandoned: bool = False):
+        """Record *job*'s outcome and wake its worker, once."""
+        with self._jobs_lock:
+            if job.done.is_set():
+                return
+            job.image, job.error, job.abandoned = image, error, abandoned
+            key = ("abandoned" if abandoned
+                   else "failed" if error is not None else "finished")
+            self._stats[key] += 1
+            job.done.set()
+
+
+def _new_render_lane() -> PdfRenderLane:
+    return PdfRenderLane()
 
 
 # ── Bounded cache (GUI thread) ───────────────────────────────────────────
@@ -1196,6 +1693,10 @@ class PageLoader(QObject):
         # worker still has a chapter file open (remove-after-read). The
         # reader shares this with its chapter indexer.
         self._files = files if files is not None else FilesInUse()
+        # Whole-page PDF renders, made with the first such request. When
+        # it can't start, pages render on the workers as before.
+        self._lane: Optional[PdfRenderLane] = None
+        self._lane_failed = False
 
     @property
     def token(self) -> int:
@@ -1225,6 +1726,8 @@ class PageLoader(QObject):
         key = (index, target_w, target_h)
         if self._closed or key in self._pending:
             return False
+        if ref.kind in _RENDERED_PDF_KINDS:
+            self._ensure_lane()
         with self._lock:
             if self._executor is None:
                 self._executor = ThreadPoolExecutor(
@@ -1265,12 +1768,35 @@ class PageLoader(QObject):
         return self._files.wait_idle(timeout, path)
 
     def shutdown(self):
+        """No more work. A render in flight on the lane is waited for, up
+        to LANE_JOIN_S, so a removal wait that follows finds it done;
+        past that the lane is waited for at interpreter exit."""
         self._closed = True
         self.reset()
         with self._lock:
             executor, self._executor = self._executor, None
         if executor is not None:
             executor.shutdown(wait=False, cancel_futures=True)
+        lane, self._lane = self._lane, None
+        if lane is not None:
+            lane.close()
+            lane.join(LANE_JOIN_S)
+
+    def _ensure_lane(self):
+        """The render lane, made on the GUI thread with the first request
+        for a rendered page."""
+        if self._lane is not None or self._lane_failed:
+            return
+        try:
+            self._lane = _new_render_lane()
+        except Exception as e:
+            self._lane_failed = True
+            logger.warning("Whole PDF pages render on the reader's decode "
+                           "threads: the render lane did not start (%s)",
+                           type(e).__name__)
+
+    def _stale(self, token: int) -> bool:
+        return self._closed or token != self._token
 
     def _run(self, token: int, index: int, ref: PageRef, target_w: int,
              target_h: int):
@@ -1285,7 +1811,8 @@ class PageLoader(QObject):
             return
         _decode_failure.reason = DECODE_FAILED
         try:
-            with _pdf_files(self._files):
+            with _pdf_files(self._files, lane=self._lane,
+                            stale=lambda: self._stale(token)):
                 image, natural = render_page(ref, target_w, target_h)
         except Exception as e:
             logger.warning("Couldn't render reader page %s (%s): %s",
