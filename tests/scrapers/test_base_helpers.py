@@ -377,6 +377,203 @@ class TestRequestRetries:
         assert len(calls) == 2
 
 
+def _status_error(status):
+    response = requests.Response()
+    response.status_code = status
+    response.url = "https://cdn.example.test/p.jpg"
+    return requests.HTTPError(f"{status} Error", response=response)
+
+
+class TestRequestScope:
+    """A download's page fetch opens a thread-local scope that
+    caps `_retry`, records how it ended and makes its waits cancellable."""
+
+    def test_nesting_inherits_and_restores(self):
+        import threading
+        from memanga.scrapers.base import current_request_scope, request_scope
+        cancel = threading.Event()
+        assert current_request_scope() is None
+        with request_scope(cancel=cancel, max_attempts=3) as outer:
+            with pytest.raises(RuntimeError):
+                with request_scope(max_attempts=1) as inner:
+                    assert current_request_scope() is inner
+                    assert inner.cancel is cancel and inner.max_attempts == 1
+                    assert inner.failures is not outer.failures
+                    raise RuntimeError("boom")
+            assert current_request_scope() is outer
+            with request_scope() as plain:
+                assert plain.max_attempts == 3
+        assert current_request_scope() is None
+
+    def test_scope_belongs_to_one_thread_and_never_leaks_into_a_pool(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from memanga.scrapers.base import current_request_scope, request_scope
+
+        def scoped_task():
+            with request_scope(max_attempts=1):
+                with pytest.raises(requests.HTTPError):
+                    _retry(lambda: (_ for _ in ()).throw(_status_error(404)),
+                           retry_if=is_retryable_request_error)
+            return current_request_scope()
+
+        with request_scope(max_attempts=2):
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                # Not inherited by another thread ...
+                assert pool.submit(current_request_scope).result() is None
+                assert pool.submit(scoped_task).result() is None
+                # ... and nothing left behind for the thread's next task.
+                assert pool.submit(current_request_scope).result() is None
+
+    @pytest.fixture
+    def no_sleep(self, monkeypatch):
+        monkeypatch.setattr("memanga.scrapers.base.time.sleep", lambda _s: None)
+
+    def _failing(self, error):
+        calls = []
+
+        def fn():
+            calls.append(1)
+            raise error
+        return fn, calls
+
+    def test_scope_caps_attempts_and_records_a_retryable_failure(self, no_sleep):
+        from memanga.scrapers.base import request_scope
+        fn, calls = self._failing(_status_error(503))
+        with request_scope(max_attempts=1) as scope:
+            with pytest.raises(requests.HTTPError):
+                _retry(fn, max_attempts=3,
+                       exceptions=(requests.RequestException,),
+                       retry_if=is_retryable_request_error)
+        assert len(calls) == 1
+        assert scope.failures == [True] and scope.successes == 0
+
+    def test_permanent_status_is_recorded_as_refused(self, no_sleep):
+        from memanga.scrapers.base import request_scope
+        fn, calls = self._failing(_status_error(404))
+        with request_scope() as scope:
+            with pytest.raises(requests.HTTPError):
+                _retry(fn, exceptions=(requests.RequestException,),
+                       retry_if=is_retryable_request_error)
+        assert len(calls) == 1 and scope.failures == [False]
+
+    def test_failure_without_a_status_is_never_called_permanent(self, no_sleep):
+        # A helper that catches everything and fails with no HTTP status
+        # (here a parsing error) may still succeed later.
+        from memanga.scrapers.base import request_scope
+        fn, calls = self._failing(ValueError("bad body"))
+        with request_scope() as scope:
+            with pytest.raises(ValueError):
+                _retry(fn, max_attempts=3, exceptions=(Exception,))
+        assert len(calls) == 3 and scope.failures == [True]
+
+    def test_success_is_counted(self):
+        from memanga.scrapers.base import request_scope
+        with request_scope() as scope:
+            assert _retry(lambda: "ok") == "ok"
+        assert scope.successes == 1 and scope.failures == []
+
+    def test_cancel_ends_the_backoff_wait_and_sends_nothing_more(self):
+        import threading
+        from memanga.scrapers.base import request_scope
+        cancel = threading.Event()
+        fn, calls = self._failing(_status_error(503))
+        timer = threading.Timer(0.2, cancel.set)
+        start = time.monotonic()
+        timer.start()
+        try:
+            with request_scope(cancel=cancel):
+                with pytest.raises(InterruptedError):
+                    # Backoff would be 10 s, then 20 s.
+                    _retry(fn, max_attempts=3, base_delay=10.0,
+                           exceptions=(Exception,))
+        finally:
+            timer.cancel()
+        assert time.monotonic() - start < 2.0
+        assert len(calls) == 1
+
+    def test_cancel_ends_a_retry_after_wait(self):
+        import threading
+        from memanga.scrapers.base import request_scope
+        cancel = threading.Event()
+        fn, calls = self._failing(_rate_limited("5"))
+        timer = threading.Timer(0.2, cancel.set)
+        start = time.monotonic()
+        timer.start()
+        try:
+            with request_scope(cancel=cancel):
+                with pytest.raises(InterruptedError):
+                    _retry(fn, max_attempts=3, base_delay=1.0)
+        finally:
+            timer.cancel()
+        assert time.monotonic() - start < 2.0
+        assert len(calls) == 1
+
+    def test_no_attempt_starts_after_cancel(self):
+        import threading
+        from memanga.scrapers.base import request_scope
+        cancel = threading.Event()
+        cancel.set()
+        calls = []
+        with request_scope(cancel=cancel):
+            with pytest.raises(InterruptedError):
+                _retry(lambda: calls.append(1))
+        assert calls == []
+
+    def test_request_waiting_for_its_spacing_turn_ends_on_cancel(
+            self, monkeypatch):
+        import threading
+        from memanga.scrapers.base import request_scope
+        s = _DummyScraper()
+        s._rate_limit = 0
+        sent = []
+        monkeypatch.setattr(s.session, "get",
+                            lambda url, **kw: sent.append(url))
+        cancel = threading.Event()
+        outcome = []
+
+        def request():
+            with request_scope(cancel=cancel):
+                try:
+                    s._request("https://dummy.test/p1")
+                except InterruptedError as e:
+                    outcome.append(e)
+
+        lock = s._rate_lock
+        lock.acquire()   # another thread's spacing turn
+        try:
+            worker = threading.Thread(target=request)
+            worker.start()
+            time.sleep(0.2)
+            cancel.set()
+            worker.join(timeout=2.0)
+            assert not worker.is_alive()
+        finally:
+            lock.release()
+        assert len(outcome) == 1 and sent == []
+
+    def test_cancel_during_spacing_sends_nothing(self, monkeypatch):
+        import threading
+        from memanga.scrapers.base import request_scope
+        s = _DummyScraper()
+        s._rate_limit = 5.0
+        s._last_request = time.time()  # the next request must wait 5 s
+        sent = []
+        monkeypatch.setattr(s.session, "get",
+                            lambda url, **kw: sent.append(url))
+        cancel = threading.Event()
+        timer = threading.Timer(0.2, cancel.set)
+        start = time.monotonic()
+        timer.start()
+        try:
+            with request_scope(cancel=cancel):
+                with pytest.raises(InterruptedError):
+                    s._request("https://dummy.test/p1")
+        finally:
+            timer.cancel()
+        assert time.monotonic() - start < 2.0
+        assert sent == []
+
+
 class TestGetCoverUrl:
     def test_returns_og_image_when_present(self, monkeypatch):
         s = _DummyScraper()

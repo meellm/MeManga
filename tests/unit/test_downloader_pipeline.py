@@ -1378,6 +1378,312 @@ class TestPagePixelLimit:
 # ─────────────────────────────────────────────────────────────────────────
 
 
+# ─────────────────────────────────────────────────────────────────────────
+# One request budget per page, cancellable waits.
+# ─────────────────────────────────────────────────────────────────────────
+
+
+def _budget_scraper(answer, calls, pages=2):
+    """A real BaseScraper over a fake session. ``answer(url, n)`` gives
+    the status (200 = a valid PNG) or ``(status, headers)`` for the n-th
+    request (1-based) to ``url``; every request is appended to ``calls``."""
+    import threading
+    import requests
+    from memanga.scrapers.base import BaseScraper
+
+    body = _png_bytes()
+    lock = threading.Lock()
+
+    class _Session(requests.Session):
+        def get(self, url, **kwargs):
+            with lock:
+                calls.append(url)
+                n = calls.count(url)
+            status = answer(url, n)
+            headers = {}
+            if isinstance(status, tuple):
+                status, headers = status
+            response = requests.Response()
+            response.status_code = status
+            response.url = url
+            response.headers.update(headers)
+            response._content = body if status == 200 else b"<html>no</html>"
+            return response
+
+    class _Scraper(BaseScraper):
+        def __init__(self):
+            super().__init__()
+            self.session = _Session()
+            self._rate_limit = 0
+
+        def search(self, query):
+            return []
+
+        def get_chapters(self, url):
+            return []
+
+        def get_pages(self, url):
+            return [f"https://cdn.test/p{i}.png" for i in range(pages)]
+
+    return _Scraper()
+
+
+_BAD_PAGE = "https://cdn.test/p1.png"
+
+
+class TestPageRequestBudget:
+    """A failing page costs at most 3 + max_retries requests through the
+    shared helper (was 3 x (1 + max_retries)); a page refused for good
+    costs one; scrapers the helper cannot see keep 1 + max_retries."""
+
+    _manga = {"title": "X", "url": "https://cdn.test/x", "source": "cdn.test"}
+
+    @pytest.fixture(autouse=True)
+    def no_waits(self, monkeypatch):
+        # Backoff and pass waits (no cancel event here) use time.sleep.
+        monkeypatch.setattr("memanga.scrapers.base.time.sleep", lambda s: None)
+
+    def _run(self, monkeypatch, tmp_path, fake_state, scraper, **kwargs):
+        import memanga.downloader as dl
+        from memanga.downloader import download_chapter
+        monkeypatch.setattr(dl.chapter, "get_scraper", lambda d: scraper)
+        return download_chapter(self._manga, _partial_chapter(), tmp_path,
+                                "cbz", fake_state, **kwargs)
+
+    @pytest.mark.parametrize("max_retries, requests_sent", [
+        (3, 6), (0, 3), (1, 4),
+    ])
+    def test_retryable_page_costs_three_plus_one_per_pass(
+            self, tmp_path, fake_state, monkeypatch, max_retries,
+            requests_sent):
+        from memanga.downloader import DownloaderError
+        calls = []
+        scraper = _budget_scraper(
+            lambda url, n: 503 if url == _BAD_PAGE else 200, calls)
+        with pytest.raises(DownloaderError) as exc:
+            self._run(monkeypatch, tmp_path, fake_state, scraper,
+                      max_retries=max_retries)
+        assert calls.count(_BAD_PAGE) == requests_sent
+        assert exc.value.failed_pages == [2]
+        assert "pages [2]" in str(exc.value)
+
+    @pytest.mark.parametrize("status", [404, 403, 410])
+    def test_page_refused_for_good_is_sent_once(
+            self, tmp_path, fake_state, monkeypatch, status):
+        from memanga.downloader import DownloaderError
+        calls = []
+        scraper = _budget_scraper(
+            lambda url, n: status if url == _BAD_PAGE else 200, calls)
+        with pytest.raises(DownloaderError) as exc:
+            self._run(monkeypatch, tmp_path, fake_state, scraper,
+                      max_retries=3)
+        assert calls.count(_BAD_PAGE) == 1
+        assert exc.value.failed_pages == [2]
+        assert exc.value.total_pages == 2
+
+    def test_page_answering_on_the_fourth_request_is_saved(
+            self, tmp_path, fake_state, monkeypatch):
+        calls = []
+        scraper = _budget_scraper(
+            lambda url, n: 503 if url == _BAD_PAGE and n <= 3 else 200, calls)
+        out = self._run(monkeypatch, tmp_path, fake_state, scraper,
+                        max_retries=3)
+        assert calls.count(_BAD_PAGE) == 4
+        with zipfile.ZipFile(out) as zf:
+            assert len([n for n in zf.namelist()
+                        if n.startswith("page_")]) == 2
+
+    def test_mixed_failures_are_not_treated_as_permanent(
+            self, tmp_path, fake_state, monkeypatch):
+        # A two-step override: the reader page answers, the image is 404.
+        # The page is not given up, since the helper also saw a success.
+        calls = []
+        scraper = _budget_scraper(
+            lambda url, n: 404 if url.endswith("/img1.png") else 200, calls)
+
+        def two_step(url, path):
+            from pathlib import Path as _P
+            image = url.replace("/p", "/img")
+            try:
+                scraper._request(url)
+                response = scraper._request(image)
+            except Exception:
+                return False
+            _P(path).write_bytes(response.content)
+            return True
+
+        monkeypatch.setattr(scraper, "download_image", two_step)
+        # Copies made for page threads share the override.
+        monkeypatch.setattr(scraper, "worker_copy", lambda: scraper)
+        from memanga.downloader import DownloaderError
+        with pytest.raises(DownloaderError):
+            self._run(monkeypatch, tmp_path, fake_state, scraper,
+                      max_retries=2)
+        assert calls.count("https://cdn.test/img1.png") == 1 + 2
+
+    def test_opaque_false_keeps_one_plus_retries_calls(
+            self, tmp_path, fake_state, monkeypatch):
+        from memanga.downloader import DownloaderError
+
+        class _Opaque(_PartialScraper):
+            def __init__(self):
+                super().__init__(2, {1})
+                self.calls = 0
+
+            def download_image(self, url, path):
+                if url.endswith("p1.jpg"):
+                    self.calls += 1
+                return super().download_image(url, path)
+
+        scraper = _Opaque()
+        monkeypatch.setattr("memanga.downloader.chapter.time.sleep",
+                            lambda s: None)
+        with pytest.raises(DownloaderError):
+            self._run(monkeypatch, tmp_path, fake_state, scraper,
+                      max_retries=2)
+        assert scraper.calls == 1 + 2
+
+    def test_page_scope_does_not_outlive_the_download(
+            self, tmp_path, fake_state, monkeypatch):
+        from memanga.scrapers.base import current_request_scope
+        seen = []
+        calls = []
+        scraper = _budget_scraper(lambda url, n: 200, calls)
+        original = scraper.get_pages
+
+        def get_pages(url):
+            seen.append(current_request_scope())
+            return original(url)
+
+        monkeypatch.setattr(scraper, "get_pages", get_pages)
+        self._run(monkeypatch, tmp_path, fake_state, scraper, max_retries=0)
+        assert seen[0] is not None and seen[0].max_attempts is None
+        assert current_request_scope() is None
+
+
+class TestPageWaitsEndOnCancel:
+    """Cancel ends our waits at once and is never reported as a failed
+    chapter (no backup lookup, no failed record)."""
+
+    _manga = {"title": "X", "url": "https://cdn.test/x", "source": "cdn.test"}
+
+    def _run(self, monkeypatch, tmp_path, fake_state, scraper, cancel,
+             **kwargs):
+        import memanga.downloader as dl
+        from memanga.downloader import download_chapter
+        monkeypatch.setattr(dl.chapter, "get_scraper", lambda d: scraper)
+        return download_chapter(self._manga, _partial_chapter(), tmp_path,
+                                "cbz", fake_state, cancel_event=cancel,
+                                **kwargs)
+
+    @staticmethod
+    def _cancel_after(cancel, seconds):
+        import threading
+        timer = threading.Timer(seconds, cancel.set)
+        timer.start()
+        return timer
+
+    def test_cancel_during_retry_after_wait(self, tmp_path, fake_state,
+                                            monkeypatch):
+        import threading
+        import time
+        calls = []
+        scraper = _budget_scraper(
+            lambda url, n: (429, {"Retry-After": "5"}) if url == _BAD_PAGE
+            else 200, calls)
+        cancel = threading.Event()
+        timer = self._cancel_after(cancel, 0.3)
+        start = time.monotonic()
+        try:
+            with pytest.raises(InterruptedError):
+                self._run(monkeypatch, tmp_path, fake_state, scraper, cancel)
+        finally:
+            timer.cancel()
+        assert time.monotonic() - start < 2.0
+        assert calls.count(_BAD_PAGE) == 1
+        time.sleep(0.2)
+        assert calls.count(_BAD_PAGE) == 1  # nothing sent afterwards
+
+    def test_cancel_during_the_wait_between_passes(
+            self, tmp_path, fake_state, monkeypatch):
+        import threading
+        import time
+        calls = []
+        # A block page served with 200: no backoff in the first fetch,
+        # then the 1 s wait before the first retry pass.
+        scraper = _budget_scraper(lambda url, n: 200, calls)
+        original = scraper.download_image
+
+        def block_page(url, path):
+            if url == _BAD_PAGE:
+                calls.append("block")
+                return False
+            return original(url, path)
+
+        monkeypatch.setattr(scraper, "download_image", block_page)
+        monkeypatch.setattr(scraper, "worker_copy", lambda: scraper)
+        cancel = threading.Event()
+        timer = self._cancel_after(cancel, 0.3)
+        start = time.monotonic()
+        try:
+            with pytest.raises(InterruptedError):
+                self._run(monkeypatch, tmp_path, fake_state, scraper, cancel,
+                          max_retries=3)
+        finally:
+            timer.cancel()
+        assert time.monotonic() - start < 0.95
+        assert calls.count("block") == 1
+
+    def test_cancel_while_listing_pages_is_not_a_failed_chapter(
+            self, tmp_path, state, monkeypatch):
+        import threading
+        import memanga.downloader as dl
+        from memanga.chapter_pipeline import ChapterPipeline, PipelineOptions
+        from memanga.downloader import download_chapter
+
+        cancel = threading.Event()
+
+        class _Listing(_PartialScraper):
+            def get_pages(self, url):
+                # The cancel lands while the listing request fails.
+                cancel.set()
+                raise RuntimeError("connection reset")
+
+        monkeypatch.setattr(dl.chapter, "get_scraper",
+                            lambda d: _Listing(2, set()))
+        backups = []
+        manga = {"title": "X", "sources": [
+            {"source": "cdn.test", "url": "https://cdn.test/x"},
+            {"source": "other.test", "url": "https://other.test/x"}]}
+        pipeline = ChapterPipeline(
+            options=PipelineOptions(download_dir=tmp_path,
+                                    output_format="cbz",
+                                    allow_partial=True, partial_threshold=50),
+            state=state,
+            download=download_chapter,
+            find_backup=lambda *a: backups.append(a),
+            cancel_event=cancel,
+        )
+        with pytest.raises(InterruptedError):
+            pipeline.process(manga, _partial_chapter())
+        assert backups == []
+        assert state.get_failed_chapters("X") == {}
+        assert not state.is_chapter_downloaded("X", "71")
+
+    def test_failed_listing_without_cancel_is_still_a_failed_chapter(
+            self, tmp_path, fake_state, monkeypatch):
+        import threading
+        from memanga.downloader import DownloaderError
+
+        class _Listing(_PartialScraper):
+            def get_pages(self, url):
+                raise RuntimeError("connection reset")
+
+        with pytest.raises(DownloaderError, match="Failed to get pages"):
+            self._run(monkeypatch, tmp_path, fake_state, _Listing(2, set()),
+                      threading.Event())
+
+
 class TestRestartBrowsers:
     def test_callable_without_running_browsers(self):
         """restart_browsers() should be a no-op-safe call even with no

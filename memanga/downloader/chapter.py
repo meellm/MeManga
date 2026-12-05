@@ -12,7 +12,7 @@ from typing import Any, Dict, Literal, Optional
 from ..chapters import Chapter, ChapterWithSource
 from ..image_limits import ImageTooLargeError
 from ..scrapers import UnsupportedSourceError, get_scraper
-from ..scrapers.base import BaseScraper, is_image_file
+from ..scrapers.base import BaseScraper, is_image_file, request_scope
 from ..state import State
 from .errors import DownloaderError
 from .formats import (_build_comicinfo_xml, _images_to_cbz, _images_to_epub,
@@ -29,6 +29,18 @@ OutputFormat = Literal["pdf", "epub", "cbz", "zip", "jpg", "png", "webp"]
 
 # Default number of times a failed page download is retried
 DEFAULT_PAGE_RETRIES = 3
+
+# Request attempts per page through the shared request helper: up to
+# PAGE_FETCH_ATTEMPTS in the first fetch, then PAGE_RETRY_ATTEMPTS in
+# each retry pass, so the two retry layers no longer multiply
+# (3 + max_retries requests per failed page, not 3 * (1 + max_retries)).
+PAGE_FETCH_ATTEMPTS = 3
+PAGE_RETRY_ATTEMPTS = 1
+
+# How one page fetch ended.
+_SAVED = "saved"          # a valid image is on disk
+_RETRY = "retry"          # failed; may succeed in a retry pass
+_GIVE_UP = "give_up"      # the source refused it for good (403, 404, ...)
 
 
 def download_chapter(
@@ -58,8 +70,10 @@ def download_chapter(
         progress_callback: Optional callable(current, total) for progress updates
         cancel_event: Optional threading.Event — when set, raises
             InterruptedError before/during page fetching to abort the download.
-        max_retries: Number of times to retry failed page downloads
-            (with exponential back-off). 0 to disable.
+        max_retries: Number of retry passes over failed pages (with
+            exponential back-off), each one more request per page. 0 to
+            disable. A page the source refused for good (an HTTP status
+            such as 404 seen by the shared request helper) is not retried.
         post_processing: Optional ``delivery.post_processing`` config dict
             ({"enabled", "command", "fail_on_error"}). When enabled, the
             command is run after the output file/folder is created. If
@@ -98,6 +112,13 @@ def download_chapter(
         if cancel_event is not None and cancel_event.is_set():
             raise InterruptedError("Download cancelled")
 
+    def _wait(seconds):
+        """Wait between retry passes; ends early on cancel."""
+        if cancel_event is None:
+            time.sleep(seconds)
+        elif cancel_event.wait(seconds):
+            raise InterruptedError("Download cancelled")
+
     # Get source from chapter if available (ChapterWithSource), else from manga config
     if isinstance(chapter, ChapterWithSource):
         source = chapter.source
@@ -121,10 +142,15 @@ def download_chapter(
     with tempfile.TemporaryDirectory() as temp_dir:
         temp_path = Path(temp_dir)
 
-        # Get page URLs
+        # Get page URLs. Its waits end on cancel; a cancel is never
+        # reported as a failed chapter (that would start backup recovery).
         try:
-            page_urls = scraper.get_pages(chapter.url)
+            with request_scope(cancel=cancel_event):
+                page_urls = scraper.get_pages(chapter.url)
         except Exception as e:
+            # Also catches an InterruptedError the scope raised, or a
+            # scraper's own handler that swallowed it.
+            _check_cancel()
             raise DownloaderError(f"Failed to get pages: {e}") from e
 
         _check_cancel()
@@ -152,25 +178,44 @@ def download_chapter(
                     worker_copies.append(own)
             return own
 
-        def _fetch_page(url, img_path) -> bool:
+        def _fetch_page(url, img_path, attempts=PAGE_FETCH_ATTEMPTS) -> str:
             # A page counts only when the saved bytes are an image, whatever
             # the scraper returned: an HTML block page or empty body is a
             # failed page that goes through retry/partial handling (#229).
             # A page over the pixel limit raises ImageTooLargeError (#386).
-            try:
-                if not _page_scraper().download_image(url, img_path):
-                    return False
-                if is_image_file(img_path):
-                    return True
-            except ImageTooLargeError:
-                Path(img_path).unlink(missing_ok=True)
-                raise
+            #
+            # The scope is opened here, on the thread that fetches, so the
+            # attempt cap, the cancel event and the record of how its
+            # requests ended belong to this page alone.
+            with request_scope(cancel=cancel_event,
+                               max_attempts=attempts) as scope:
+                try:
+                    saved = (_page_scraper().download_image(url, img_path)
+                             and is_image_file(img_path))
+                except ImageTooLargeError:
+                    Path(img_path).unlink(missing_ok=True)
+                    raise
+            # Most download_image overrides return False on any exception,
+            # a cancel included.
+            _check_cancel()
+            if saved:
+                return _SAVED
             Path(img_path).unlink(missing_ok=True)
-            return False
+            # Given up only when every request the shared helper made for
+            # this page was refused for good and none succeeded. Anything
+            # it did not see (a scraper's own requests, a block page served
+            # with 200) is retried as before.
+            if (scope.failures and not any(scope.failures)
+                    and not scope.successes):
+                return _GIVE_UP
+            return _RETRY
 
         # Pages refused for their size (#386): failed pages that are never
         # retried, since the same image is refused again.
         too_large: Dict[int, ImageTooLargeError] = {}
+        # Pages the source refused for good (404, 403, ...): not retried
+        # either, still listed as failed.
+        refused = set()
 
         def _refuse_page(idx, error):
             too_large[idx] = error
@@ -199,8 +244,11 @@ def download_chapter(
             for future in as_completed(futures):
                 idx, url, img_path = futures[future]
                 try:
-                    if future.result():
+                    outcome = future.result()
+                    if outcome == _SAVED:
                         results[idx] = img_path
+                    elif outcome == _GIVE_UP:
+                        refused.add(idx)
                 except ImageTooLargeError as e:
                     _refuse_page(idx, e)
                 except Exception:
@@ -237,27 +285,40 @@ def download_chapter(
         # incomplete CBZ and mark the chapter as "downloaded".
         # Now we retry up to `max_retries` times then raise so the
         # caller can record the failure and try the backup source.
+        # Each pass sends one request per page through the shared helper,
+        # whose own retries were spent in the first fetch.
         if max_retries > 0:
             for attempt in range(1, max_retries + 1):
                 failed = [(idx, url, img_path)
                           for idx, url, img_path in download_tasks
-                          if idx not in results and idx not in too_large]
+                          if idx not in results and idx not in too_large
+                          and idx not in refused]
                 if not failed:
                     break
                 logger.debug(
                     "Retrying %d failed page(s), attempt %d/%d",
                     len(failed), attempt, max_retries,
                 )
-                time.sleep(2 ** (attempt - 1))
+                _wait(2 ** (attempt - 1))
                 for idx, url, img_path in failed:
                     _check_cancel()
                     try:
-                        if _fetch_page(url, img_path):
-                            results[idx] = img_path
+                        outcome = _fetch_page(url, img_path,
+                                              attempts=PAGE_RETRY_ATTEMPTS)
                     except ImageTooLargeError as e:
                         _refuse_page(idx, e)
+                        continue
+                    except InterruptedError:
+                        _check_cancel()
+                        continue
                     except Exception:
-                        pass
+                        continue
+                    if outcome == _SAVED:
+                        results[idx] = img_path
+                    elif outcome == _GIVE_UP:
+                        refused.add(idx)
+            # A cancel during the last page of the last pass.
+            _check_cancel()
 
         still_failed = [idx for idx, _, _ in download_tasks if idx not in results]
         if still_failed:
@@ -312,16 +373,19 @@ def download_chapter(
                         sources = _get_sources_from_manga(manga)
                         manga_url = sources[0]["url"] if sources else ""
                     if manga_url:
-                        cover_url = scraper.get_cover_url(manga_url)
+                        with request_scope(cancel=cancel_event):
+                            cover_url = scraper.get_cover_url(manga_url)
                 except Exception:
                     pass
             if cover_url:
                 cover_path = temp_path / "cover_art.jpg"
                 try:
-                    if not _fetch_page(cover_url, cover_path):
+                    if _fetch_page(cover_url, cover_path) != _SAVED:
                         cover_path = None
                 except Exception:
                     cover_path = None
+            # Either step may have swallowed a cancel.
+            _check_cancel()
 
         # Convert to output format
         safe_title = _sanitize_filename(title)

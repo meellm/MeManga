@@ -10,6 +10,7 @@ import threading
 import weakref
 import requests
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -205,6 +206,113 @@ def parse_retry_after(value: Optional[str], now: Optional[datetime] = None) -> O
     return max(0.0, (retry_at - now).total_seconds())
 
 
+class RequestScope:
+    """What a download asks of the requests made on its thread (see
+    :func:`request_scope`): the cancel event, a cap on ``_retry``
+    attempts, and what the requests ended with."""
+
+    __slots__ = ("cancel", "max_attempts", "failures", "successes")
+
+    def __init__(self, cancel=None, max_attempts=None):
+        self.cancel = cancel
+        self.max_attempts = max_attempts
+        # One entry per ``_retry`` call that gave up: False when the
+        # source refused for good (an HTTP status that is not 429/5xx),
+        # True for anything that may succeed if sent again.
+        self.failures: List[bool] = []
+        # ``_retry`` calls that succeeded.
+        self.successes = 0
+
+
+_scope_state = threading.local()
+
+
+def current_request_scope() -> Optional[RequestScope]:
+    """The innermost :func:`request_scope` open on this thread, if any."""
+    return getattr(_scope_state, "scope", None)
+
+
+@contextmanager
+def request_scope(cancel=None, max_attempts=None):
+    """Open a request scope for this thread; yields the
+    :class:`RequestScope`.
+
+    Inside it ``_retry`` makes at most ``max_attempts`` attempts per call,
+    records how each call ended, and its waits (backoff, Retry-After,
+    ``_request`` spacing) end with ``InterruptedError`` once ``cancel`` is
+    set; no new request is sent after that. A request already sent still
+    runs until it answers or times out. A nested scope that gives no
+    ``cancel`` or ``max_attempts`` keeps the enclosing one's; it records
+    into its own lists. The enclosing scope (or none) is restored on exit,
+    so a pooled thread carries nothing into its next task. Outside any
+    scope nothing changes.
+    """
+    outer = current_request_scope()
+    if outer is not None:
+        if cancel is None:
+            cancel = outer.cancel
+        if max_attempts is None:
+            max_attempts = outer.max_attempts
+    scope = RequestScope(cancel, max_attempts)
+    _scope_state.scope = scope
+    try:
+        yield scope
+    finally:
+        _scope_state.scope = outer
+
+
+def _raise_if_cancelled(scope: Optional[RequestScope]) -> None:
+    if scope is not None and scope.cancel is not None and scope.cancel.is_set():
+        raise InterruptedError("Download cancelled")
+
+
+def _pause(seconds: float, scope: Optional[RequestScope]) -> None:
+    """Wait ``seconds``; inside a scope with a cancel event, raise
+    ``InterruptedError`` as soon as it is set instead."""
+    cancel = scope.cancel if scope is not None else None
+    if cancel is None:
+        time.sleep(seconds)
+    elif cancel.wait(seconds):
+        raise InterruptedError("Download cancelled")
+
+
+# How often a cancellable wait for another thread's request-spacing turn
+# looks at the cancel event.
+_CANCEL_POLL = 0.1
+
+
+@contextmanager
+def _spacing_turn(lock: threading.Lock, scope: Optional[RequestScope]):
+    """Hold a request-spacing lock. With a scope cancel event, waiting for
+    it ends with ``InterruptedError`` once the event is set."""
+    cancel = scope.cancel if scope is not None else None
+    if cancel is None:
+        with lock:
+            yield
+        return
+    while not lock.acquire(timeout=_CANCEL_POLL):
+        _raise_if_cancelled(scope)
+    try:
+        _raise_if_cancelled(scope)
+        yield
+    finally:
+        lock.release()
+
+
+def _refused_for_good(error: BaseException) -> bool:
+    """An HTTP error whose status says the same request will be refused
+    again (403, 404, 410, ...). Errors without a status, and statuses that
+    may pass later (429, 5xx), are not."""
+    return (isinstance(error, requests.HTTPError)
+            and error.response is not None
+            and not is_retryable_request_error(error))
+
+
+def _record_failure(scope: Optional[RequestScope], error: BaseException) -> None:
+    if scope is not None:
+        scope.failures.append(not _refused_for_good(error))
+
+
 def _rate_limited_response(error: BaseException) -> Optional[requests.Response]:
     """The response of an HTTP 429 error, or None for any other error."""
     if isinstance(error, requests.HTTPError):
@@ -240,15 +348,28 @@ def _retry(func, max_attempts=3, base_delay=1.0, exceptions=(Exception,), retry_
         retry_if: Optional predicate; a caught exception it returns False
             for is raised right away instead of being retried
 
+    Inside a :func:`request_scope` the scope's ``max_attempts`` caps
+    ``max_attempts``, no attempt starts once its cancel event is set,
+    waits end with ``InterruptedError`` when it is set, an
+    ``InterruptedError`` is never retried, and how the call ended is
+    recorded on the scope.
+
     Returns:
         Result of func()
     """
+    scope = current_request_scope()
+    if scope is not None and scope.max_attempts is not None:
+        max_attempts = max(1, min(max_attempts, scope.max_attempts))
     last_error = None
     for attempt in range(1, max_attempts + 1):
+        _raise_if_cancelled(scope)
         try:
-            return func()
+            result = func()
         except exceptions as e:
+            if scope is not None and isinstance(e, InterruptedError):
+                raise
             if retry_if is not None and not retry_if(e):
+                _record_failure(scope, e)
                 raise
             last_error = e
             rate_limited = _rate_limited_response(e)
@@ -268,6 +389,7 @@ def _retry(func, max_attempts=3, base_delay=1.0, exceptions=(Exception,), retry_
                         "more than the %.0fs limit; not retrying",
                         host, wait, MAX_RETRY_AFTER,
                     )
+                    _record_failure(scope, e)
                     raise
                 if wait is not None:
                     delay = max(delay, wait)
@@ -275,11 +397,16 @@ def _retry(func, max_attempts=3, base_delay=1.0, exceptions=(Exception,), retry_
                     "%s is rate limiting requests (HTTP 429); retrying in %.1fs (attempt %d/%d)",
                     host, delay, attempt, max_attempts,
                 )
-                time.sleep(delay)
+                _pause(delay, scope)
             elif attempt < max_attempts:
                 delay = base_delay * (2 ** (attempt - 1))
                 logger.debug(f"Attempt {attempt}/{max_attempts} failed: {e}. Retrying in {delay}s...")
-                time.sleep(delay)
+                _pause(delay, scope)
+        else:
+            if scope is not None:
+                scope.successes += 1
+            return result
+    _record_failure(scope, last_error)
     raise last_error
 
 
@@ -415,15 +542,22 @@ class BaseScraper(ABC):
         return clone
 
     def _request(self, url: str, **kwargs) -> requests.Response:
-        """Make a rate-limited request with retry."""
+        """Make a rate-limited request with retry.
+
+        Inside a :func:`request_scope` with a cancel event, waiting for
+        the spacing turn ends once it is set, and no request is sent
+        after that.
+        """
         def _do_request():
+            scope = current_request_scope()
             # Thread-safe rate limiting, shared by every instance of the class
-            with self._rate_lock:
+            with _spacing_turn(self._rate_lock, scope):
                 elapsed = time.time() - self._last_request
                 if elapsed < self._rate_limit:
-                    time.sleep(self._rate_limit - elapsed)
+                    _pause(self._rate_limit - elapsed, scope)
                 self._last_request = time.time()
 
+            _raise_if_cancelled(scope)
             response = self.session.get(url, timeout=30, **kwargs)
             response.raise_for_status()
             return response
