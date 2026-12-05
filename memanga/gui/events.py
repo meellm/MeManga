@@ -14,6 +14,9 @@ logger = logging.getLogger(__name__)
 class EventBus:
     """Simple publish/subscribe event bus backed by a thread-safe queue."""
 
+    # Events handled per poll at most, so the UI stays responsive.
+    POLL_CAP = 50
+
     def __init__(self):
         self._queue: queue.Queue = queue.Queue()
         self._subscribers: Dict[str, List[Callable]] = {}
@@ -39,10 +42,13 @@ class EventBus:
         """Publish an event (safe to call from any thread)."""
         self._queue.put((event_type, data))
 
-    def poll(self):
-        """Process all pending events. Call from the main thread only."""
+    def poll(self) -> int:
+        """Process pending events, at most ``POLL_CAP``; call from the main
+        thread only. Returns how many were handled: fewer than
+        ``POLL_CAP`` means the queue was found empty (FIFO, so everything
+        published before this call has been handled)."""
         processed = 0
-        while processed < 50:  # Cap per poll to avoid UI freezing
+        while processed < self.POLL_CAP:
             try:
                 event_type, data = self._queue.get_nowait()
             except queue.Empty:
@@ -59,3 +65,4 @@ class EventBus:
                     logger.exception("Event handler error [%s] %s: %s",
                                      event_type, callback.__name__, e)
             processed += 1
+        return processed

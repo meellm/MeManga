@@ -4,12 +4,13 @@ MeManga GUI Application - PySide6 MainWindow with sidebar + QStackedWidget.
 
 import itertools
 import logging
+import time
 from collections import OrderedDict
 from datetime import datetime
 
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QMessageBox, QWidget, QHBoxLayout,
-    QStackedWidget,
+    QApplication, QDialog, QLabel, QMainWindow, QMessageBox, QWidget,
+    QHBoxLayout, QStackedWidget, QVBoxLayout,
 )
 from PySide6.QtCore import QEvent, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QShortcut, QKeySequence
@@ -21,7 +22,8 @@ from ..state import State
 from .events import EventBus
 from ..perf import timed
 from .workers import (BATCH_DETAILED_ERRORS, BackgroundWorker, batch_summary,
-                      check_failed_outright, source_hold_message)
+                      check_failed_outright, close_downloads_text,
+                      closing_wait_text, source_hold_message)
 from .cache import CoverCache
 from .network_status import NetworkMonitor, configured_endpoints, invalid_hosts
 from . import tracker_service
@@ -55,6 +57,64 @@ def ask_close_without_saving(parent, heading: str, text: str) -> bool:
     box.setEscapeButton(keep)
     box.exec()
     return box.clickedButton() is close
+
+
+KEEP_DOWNLOADING_LABEL = "Keep downloading"
+STOP_AND_CLOSE_LABEL = "Stop and close"
+
+
+def ask_stop_downloads(parent, text: str) -> bool:
+    """Ask whether to stop the downloads and close. True only when the
+    user picks "Stop and close"; "Keep downloading" is the default, and
+    Esc or closing the box keeps downloading too."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle("MeManga")
+    box.setText(text)
+    keep = box.addButton(KEEP_DOWNLOADING_LABEL,
+                         QMessageBox.ButtonRole.RejectRole)
+    stop = box.addButton(STOP_AND_CLOSE_LABEL,
+                         QMessageBox.ButtonRole.DestructiveRole)
+    box.setDefaultButton(keep)
+    box.setEscapeButton(keep)
+    box.exec()
+    return box.clickedButton() is stop
+
+
+class ClosingWaitDialog(QDialog):
+    """Shown while closing waits for running work to end. It has no
+    button, and Esc and its own close do not end it (both go through
+    :meth:`reject`); it accepts itself once ``settled()`` holds, and
+    meanwhile shows ``text(*status())``. A quit request can still end its
+    event loop; the caller then keeps waiting without it."""
+
+    TICK_MS = 100
+
+    def __init__(self, parent, settled, status, text):
+        super().__init__(parent)
+        self._settled = settled
+        self._status = status
+        self._text = text
+        self.setWindowTitle("MeManga")
+        self.setWindowModality(Qt.WindowModality.ApplicationModal)
+        layout = QVBoxLayout(self)
+        self._label = QLabel(self)
+        self._label.setWordWrap(True)
+        layout.addWidget(self._label)
+        self._label.setText(self._text(*self._status()))
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start(self.TICK_MS)
+
+    def _tick(self):
+        if self._settled():
+            self._timer.stop()
+            self.accept()
+            return
+        self._label.setText(self._text(*self._status()))
+
+    def reject(self):
+        """Nothing ends the wait but the work ending."""
 
 
 class MeMangaApp(QMainWindow):
@@ -115,6 +175,12 @@ class MeMangaApp(QMainWindow):
         # one: their notification waits for the admission to end.
         self._open_batch_count = 0
         self._early_terminals: dict[tuple, tuple] = {}
+        # Closing: set once the close can no longer be refused (downloads
+        # stopped, waiting for running work); `_close_running` while the
+        # close handler runs. Attempts saved while closing, once each.
+        self._closing = False
+        self._close_running = False
+        self._saved_while_closing: set = set()
 
         # Centralised network status — probes connectivity in a daemon
         # thread, publishes `network_online` / `network_offline` events.
@@ -490,6 +556,8 @@ class MeMangaApp(QMainWindow):
         def _task():
             from .cover_fallback import fetch_mangadex_cover
             for t in titles:
+                if getattr(self, "_closing", False):
+                    return
                 # Re-check per title: MangaDex may have been turned off
                 # since this task was queued (issue #337). Forget the
                 # attempt so allowing it again can still repair the URL.
@@ -552,6 +620,10 @@ class MeMangaApp(QMainWindow):
             self._ended_attempts[key] = None
             while len(self._ended_attempts) > self._ENDED_ATTEMPTS_KEPT:
                 self._ended_attempts.popitem(last=False)
+        if getattr(self, "_closing", False) and kind in ("saved", "partial"):
+            # Its file is written and its record is in memory; the final
+            # save must still keep it (see closeEvent).
+            self._saved_while_closing.add(key)
         stale = (attempt is not None
                  and attempt < self._attempt_seen.get(task_id, attempt))
         if not stale:
@@ -846,6 +918,8 @@ class MeMangaApp(QMainWindow):
         self._download_ended(data, "failed")
 
     def _toast_current_page(self, text, kind):
+        if getattr(self, "_closing", False):
+            return
         try:
             from .components.toast import Toast
             page = self._stack.currentWidget() if hasattr(self, "_stack") else None
@@ -857,6 +931,9 @@ class MeMangaApp(QMainWindow):
     def _on_source_hold(self, data):
         """A source asked us to wait: one notification per hold, saying
         how many chapters wait and how they continue."""
+        if getattr(self, "_closing", False):
+            # Its chapters were just dropped: none of them waits.
+            return
         message = source_hold_message(data)
         self.app_state.add_notification("warn", message)
         self.events.publish("notification_added", {})
@@ -877,6 +954,10 @@ class MeMangaApp(QMainWindow):
             self._handle_check_complete(data)
 
     def _handle_check_complete(self, data):
+        if getattr(self, "_closing", False):
+            # A result left over from before the stop: nothing is queued,
+            # cached or recorded from it (the next check finds it again).
+            return
         results = data.get("results", [])
         correlated = data.get("request_id") is not None
         total_new = sum(len(r["chapters"]) for r in results)
@@ -1139,6 +1220,8 @@ class MeMangaApp(QMainWindow):
         don't re-query MangaDex on every launch for titles it doesn't
         carry. The flag clears on title rename (Detail → Edit).
         """
+        if getattr(self, "_closing", False):
+            return
         # Bail when offline — we'd just mark every title as failed,
         # which the on-recovery hook then has to clean up. The
         # `network_online` subscriber re-runs this when we come back.
@@ -1169,8 +1252,9 @@ class MeMangaApp(QMainWindow):
             for t in titles:
                 # Re-check per title: MangaDex may have been turned off
                 # while this pass runs (issue #337). Stop without marking
-                # the remaining titles failed.
-                if not mangadex_fallback_allowed(self.config):
+                # the remaining titles failed. Closing stops it too.
+                if (getattr(self, "_closing", False)
+                        or not mangadex_fallback_allowed(self.config)):
                     return
                 try:
                     cover = fetch_mangadex_cover(t)
@@ -1210,6 +1294,8 @@ class MeMangaApp(QMainWindow):
         Notifies the rest of the app via existing events so library /
         sources pages re-render.
         """
+        if getattr(self, "_closing", False):
+            return
         # Toast so the user knows the app picked up the recovery.
         try:
             from .components.toast import Toast
@@ -1226,6 +1312,8 @@ class MeMangaApp(QMainWindow):
                           lambda: self.trackers.request_drain("online"))
 
     def _auto_check(self):
+        if getattr(self, "_closing", False):
+            return
         # Network gate — the worker would also short-circuit, but
         # bailing here avoids advancing last_check and creating an
         # empty "0 new chapters" event.
@@ -1250,6 +1338,77 @@ class MeMangaApp(QMainWindow):
                 self.worker.check_updates(manga_list, self.app_state, self.config)
 
     def closeEvent(self, event):
+        # A close asked for while this one runs (its question, a prompt
+        # or the wait below run a nested event loop) is refused.
+        if getattr(self, "_close_running", False):
+            event.ignore()
+            return
+        self._close_running = True
+        try:
+            self._close_window(event)
+        finally:
+            self._close_running = False
+
+    # Polls per round while looking for finished download requests.
+    _CLOSE_POLLS = 20
+
+    def _download_work(self) -> dict:
+        """The download work to ask about, after handling every event
+        already published: a download request whose listing has finished
+        has queued its chapters by then, so they are counted."""
+        counts = self.worker.download_counts()
+        while True:
+            before = counts["listing"]
+            for _ in range(self._CLOSE_POLLS):
+                if self.events.poll() < EventBus.POLL_CAP:
+                    break
+            counts = self.worker.download_counts()
+            # Listings are added on this thread only: a handler that
+            # added one during the polls keeps it counted.
+            if counts["listing"] >= before:
+                return counts
+
+    def _owned_work_settled(self) -> bool:
+        """No chapter and no counted job left (read first), then every
+        event they published handled: a poll that handled fewer than its
+        cap found the queue empty."""
+        if sum(self.worker.owned_jobs()):
+            return False
+        return self.events.poll() < EventBus.POLL_CAP
+
+    def _drain_owned_work(self):
+        """Wait, without a way out, until downloads and counted jobs have
+        ended and their events are handled.
+
+        Normally the wait runs in the dialog's own event loop: the window
+        and the dialog keep repainting and the poll timer keeps handling
+        events. If that loop is ended from outside (for example by a quit
+        request, which ends it), the wait goes on in a plain blocking loop
+        on this thread instead: events are still handled, but nothing
+        repaints and no Qt timer runs until the work has ended."""
+        if self._owned_work_settled():
+            return
+        dialog = ClosingWaitDialog(self, self._owned_work_settled,
+                                   self.worker.owned_jobs, closing_wait_text)
+        dialog.exec()
+        dialog.deleteLater()
+        # The loop above can be ended from outside (the application
+        # quitting): wait here then, without an event loop (blocking; no
+        # repaint and no Qt timer until the work has ended).
+        while not self._owned_work_settled():
+            self.events.poll()
+            time.sleep(0.05)
+
+    def _close_window(self, event):
+        # Download work is asked about first, before anything is saved or
+        # stopped: keeping it (the default) leaves everything as it was.
+        # A worker already shut down starts nothing more: nothing to keep.
+        counts = self._download_work()
+        if not counts["stopped"] and (counts["running"] or counts["waiting"]
+                                      or counts["listing"]):
+            if not ask_stop_downloads(self, close_downloads_text(counts)):
+                event.ignore()
+                return
         # Reader layout and option choices are written a moment after
         # the click (Config.save_later). Written here before anything is
         # stopped: when that fails the user is asked. Keeping MeManga open
@@ -1294,6 +1453,15 @@ class MeMangaApp(QMainWindow):
                 return
             event.accept()
             state_left_unsaved = True
+        # From here the close goes on. Downloads stop: nothing new starts
+        # and the waiting list is dropped. Running chapters and jobs that
+        # may write the state or settings are waited for, with their
+        # events handled, so the final save below keeps what they wrote.
+        self._closing = True
+        self.worker.stop_downloads()
+        self._drain_owned_work()
+        # No event is handled after this point.
+        self._timer.stop()
         # Issue #389: stop the reader's page workers and finish a deferred
         # remove-after-read before the final flush records it.
         reader = self._pages.get("reader")
@@ -1341,6 +1509,13 @@ class MeMangaApp(QMainWindow):
                         f"to the {trash.trash_name()} while closing "
                         "although that could not be recorded, so MeManga "
                         "may still list it as downloaded.")
+            late = len(self._saved_while_closing)
+            if late:
+                # Their records were in the changes that were not saved.
+                text += (f" {late} chapter(s) finished downloading while "
+                         "closing; their files are saved, but that could "
+                         "not be recorded, so MeManga may download them "
+                         "again.")
             QMessageBox.warning(self, "MeManga", text)
         self.worker.shutdown()
         if hasattr(self, "network"):

@@ -196,6 +196,54 @@ def _with_attempt(payload: Dict[str, Any], item) -> Dict[str, Any]:
     return payload
 
 
+_CLOSE_EXPLANATION = (
+    "\n\nIf you close now, the downloads stop and the waiting list is not "
+    "kept: nothing in it is downloaded later by itself. Chapters already "
+    "saved stay saved. A chapter that is being saved right now is finished "
+    "and recorded first. MeManga stays open until that is done: a request "
+    "already sent to a site cannot be interrupted, so this can take a "
+    "while.\n\nTo get the rest later, use Download all again.")
+
+
+def close_downloads_text(counts) -> str:
+    """The question asked when closing with download work (``counts`` as
+    :meth:`BackgroundWorker.download_counts` returns them)."""
+    running = int(counts.get("running") or 0)
+    waiting = int(counts.get("waiting") or 0)
+    held = int(counts.get("held") or 0)
+    parts = []
+    if running and waiting:
+        parts.append(f"{running} chapter(s) are downloading and "
+                     f"{waiting} are waiting.")
+    elif running:
+        parts.append(f"{running} chapter(s) are downloading.")
+    elif waiting:
+        parts.append(f"{waiting} chapter(s) are waiting to download.")
+    if held and waiting:
+        parts.append(f"{held} of the waiting ones are held because a "
+                     "source asked to wait.")
+    if counts.get("paused"):
+        parts.append("Downloads are paused.")
+    if counts.get("listing"):
+        parts.append("A download request is still looking up its chapters.")
+    return " ".join(parts) + _CLOSE_EXPLANATION
+
+
+def closing_wait_text(downloads, other) -> str:
+    """What the closing wait says while ``downloads`` chapters and
+    ``other`` counted jobs are still ending."""
+    lines = ["Finishing before MeManga closes…"]
+    if downloads:
+        lines.append(f"{downloads} chapter(s) are stopping or being saved.")
+    if other:
+        lines.append(f"{other} other task(s) are finishing.")
+    return "\n".join(lines) + (
+        "\n\nA request already sent to a site cannot be interrupted; it "
+        "ends when the site answers or the request times out. A chapter "
+        "that is already being saved is finished and recorded. MeManga "
+        "closes by itself when this is done.")
+
+
 def _start_timer(delay: float, fn, *args) -> threading.Timer:
     """Run ``fn(*args)`` on a daemon timer thread after ``delay`` seconds."""
     timer = threading.Timer(delay, fn, args=args)
@@ -321,6 +369,13 @@ class BackgroundWorker:
         self._max_concurrent_downloads = DEFAULT_CONCURRENT_DOWNLOADS
         self._paused: bool = False
         self._lock = threading.Lock()
+        # One-way stop of all admission (stop_downloads, shutdown); it
+        # decides under `_lock` wherever work would be admitted.
+        self._shutdown = False
+        # Counted `_pool` jobs that may write state or config, and of
+        # those the pending "Download all" listings (see _submit_writer).
+        self._writer_jobs = 0
+        self._listings = 0
         self._cancel_flags: Dict[str, threading.Event] = {}
         # Each call to search_manga() bumps _search_seq. Every event the
         # search task publishes carries that seq, and the UI drops
@@ -390,13 +445,53 @@ class BackgroundWorker:
         """Run a fire-and-forget callable on the shared worker pool.
 
         Use this for one-off background work (e.g. cover backfill) so
-        callers don't have to reach into ``_pool`` directly.
+        callers don't have to reach into ``_pool`` directly. Counted as a
+        job that may write (see :meth:`_submit_writer`): closing waits for
+        it.
 
         Becomes a no-op after :meth:`shutdown` — guards against
         QTimer-driven callbacks firing during application close (and
         keeps tests that re-use a process across many windows clean).
         """
-        return self._safe_submit(fn)
+        return self._submit_writer(fn)
+
+    def _submit_writer(self, fn, *args, listing=False):
+        """Run ``fn(*args)`` on the shared pool as a job that may write
+        state or config; returns its future, or None when refused.
+
+        Counted under `_lock` from submission until the job has ended, in
+        its own thread after everything it published (so closing can wait
+        for it and then handle its events). Refused once downloads are
+        stopped; a counted job that starts after the stop does nothing. A
+        submission the pool refuses gives its count back. ``listing``
+        marks a pending "Download all" listing.
+        """
+        with self._lock:
+            if self._shutdown:
+                return None
+            self._writer_jobs += 1
+            if listing:
+                self._listings += 1
+            try:
+                return self._pool.submit(self._run_writer, fn, args, listing)
+            except RuntimeError:
+                self._writer_jobs -= 1
+                if listing:
+                    self._listings -= 1
+                return None
+
+    def _run_writer(self, fn, args, listing):
+        try:
+            with self._lock:
+                stopped = self._shutdown
+            if not stopped:
+                return fn(*args)
+            return None
+        finally:
+            with self._lock:
+                self._writer_jobs -= 1
+                if listing:
+                    self._listings -= 1
 
     def _safe_submit(self, fn, *args, **kwargs):
         """Internal pool.submit wrapper that becomes a no-op after
@@ -533,6 +628,9 @@ class BackgroundWorker:
                 payload["request_id"] = request_id
             return payload
 
+        if self._shutdown:
+            # Closing: no check starts, and nothing is published.
+            return
         # Short-circuit when we know we're offline. Every per-manga
         # check_for_updates() would otherwise burn 30 s × 3 retries
         # against an unreachable host.
@@ -561,6 +659,9 @@ class BackgroundWorker:
             results = []
             errors = 0
             for i, manga in enumerate(manga_list):
+                if self._shutdown:
+                    # Closing: stop at the next manga, publish nothing.
+                    return
                 status = manga.get("status", "reading")
                 if not force and status != "reading":
                     logger.debug("Skipping '%s' — status=%s", manga.get('title'), status)
@@ -633,6 +734,8 @@ class BackgroundWorker:
                         "check_error", _error_payload(title, str(e)))
                     errors += 1
             logger.info("Check done: %d manga checked", len(results))
+            if self._shutdown:
+                return
             self._events.publish(
                 "check_complete",
                 _complete_payload(results, queue_all=queue_all,
@@ -640,7 +743,10 @@ class BackgroundWorker:
                                   retry_failed=only_failed, errors=errors),
             )
 
-        self._safe_submit(_task)
+        # A user's download request that is still listing is pending work:
+        # closing asks about it and waits for it.
+        self._submit_writer(_task,
+                            listing=bool(queue_all and request_id is None))
 
     # ------------------------------------------------------------------
     # Downloading
@@ -683,6 +789,9 @@ class BackgroundWorker:
         # block a worker slot until per-source retries time out.
         # Surfacing `download_error` lets the Downloads page + Toast
         # show the user a clean reason.
+        if self._shutdown:
+            # Closing: nothing is admitted, and nothing is published.
+            return None
         if self._is_offline():
             self._events.publish("download_error", {
                 "task_id": task_id,
@@ -692,8 +801,6 @@ class BackgroundWorker:
                 "offline": True,
             })
             return
-        if getattr(self, "_shutdown", False):
-            return None
         # Resolved before taking the lock: the first lookup reads the
         # scraper registry.
         source_key = download_source_key(manga, chapter)
@@ -715,7 +822,9 @@ class BackgroundWorker:
             return None
         with self._lock:
             # Checked again: registration must happen under the same
-            # lock as the duplicate check.
+            # lock as the duplicate check, and as the stop.
+            if self._shutdown:
+                return None
             existing = self._cancel_flags.get(task_id)
             if existing is not None and not existing.is_set():
                 return None
@@ -807,25 +916,76 @@ class BackgroundWorker:
         running loses its hold. The hosts' own requests to wait are kept.
         """
         with self._lock:
-            queued_ids = []
-            queued_items = list(self._download_queue)
-            for item in self._download_queue:
-                task_id = item["task_id"]
-                item["cancel"].set()
-                if self._cancel_flags.get(task_id) is item["cancel"]:
-                    del self._cancel_flags[task_id]
-                queued_ids.append(task_id)
-            self._download_queue.clear()
-            # What is left registered is running (or already cancelled).
-            running_ids = [task_id for task_id, flag in self._cancel_flags.items()
-                           if not flag.is_set()]
-            for task_id in running_ids:
-                self._cancel_flags[task_id].set()
-            self._drop_idle_holds_locked()
+            return self._cancel_all_locked(publish=True)
+
+    def _cancel_all_locked(self, publish):
+        """The body of :meth:`cancel_all` (caller holds `_lock`); with
+        ``publish`` false, queued chapters leave without any event."""
+        queued_ids = []
+        queued_items = list(self._download_queue)
+        for item in self._download_queue:
+            task_id = item["task_id"]
+            item["cancel"].set()
+            if self._cancel_flags.get(task_id) is item["cancel"]:
+                del self._cancel_flags[task_id]
+            queued_ids.append(task_id)
+        self._download_queue.clear()
+        # What is left registered is running (or already cancelled).
+        running_ids = [task_id for task_id, flag in self._cancel_flags.items()
+                       if not flag.is_set()]
+        for task_id in running_ids:
+            self._cancel_flags[task_id].set()
+        self._drop_idle_holds_locked()
+        if publish:
             for item in queued_items:
                 self._events.publish("download_cancelled", _with_attempt(
                     {"task_id": item["task_id"]}, item))
         return queued_ids, running_ids
+
+    def stop_downloads(self):
+        """Stop for closing; returns ``(queued_ids, running_ids)``.
+
+        In one `_lock` hold: admission ends for good (no chapter starts or
+        goes back to the queue, no counted job starts its work), every
+        hold timer is cancelled, the waiting list is dropped without any
+        event (nothing is kept or reported for it), and running chapters
+        are signalled. Running jobs end on their own; :meth:`owned_jobs`
+        tells when. Safe to call again.
+        """
+        with self._lock:
+            self._shutdown = True
+            for hold in self._source_holds.values():
+                if hold.get("timer") is not None:
+                    hold["timer"].cancel()
+                hold["timer"] = None
+            return self._cancel_all_locked(publish=False)
+
+    def owned_jobs(self):
+        """``(downloads, other)``: chapters holding a slot, and counted jobs
+        that may write state or config, not yet ended."""
+        with self._lock:
+            return self._active_downloads, self._writer_jobs
+
+    def download_counts(self) -> Dict[str, Any]:
+        """Download work now: ``running`` chapters, ``waiting`` queued ones
+        (``held`` of them wait on a source's request to wait), ``paused``,
+        and pending ``listing`` requests; ``stopped`` once nothing is
+        admitted any more (:meth:`stop_downloads` or :meth:`shutdown`), so
+        none of it can go on. Reads only: an expired hold is neither
+        counted nor dropped."""
+        now = _monotonic()
+        with self._lock:
+            held_keys = {key for key, hold in self._source_holds.items()
+                         if hold["deadline"] > now}
+            return {
+                "running": self._active_downloads,
+                "waiting": len(self._download_queue),
+                "held": sum(1 for queued in self._download_queue
+                            if queued.get("source_key") in held_keys),
+                "paused": self._paused,
+                "listing": self._listings,
+                "stopped": self._shutdown,
+            }
 
     def is_pending(self, task_id: str) -> bool:
         """Whether ``task_id`` is queued or running and not cancelled."""
@@ -849,6 +1009,8 @@ class BackgroundWorker:
         title = manga["title"]
         number = str(chapter_number)
         task_id = f"{title}:{number}"
+        if self._shutdown:
+            return None
         if self._is_offline():
             self._events.publish("kindle_error", {
                 "task_id": task_id, "title": title, "chapter": number,
@@ -859,8 +1021,8 @@ class BackgroundWorker:
                 "sent": False,
             })
             return None
-        return self._safe_submit(self._run_send_pending, manga, number,
-                                 state, kindle_cfg, delete_after_send)
+        return self._submit_writer(self._run_send_pending, manga, number,
+                                   state, kindle_cfg, delete_after_send)
 
     def _run_send_pending(self, manga, number, state, kindle_cfg,
                           delete_after_send):
@@ -913,6 +1075,12 @@ class BackgroundWorker:
         """Run one started chapter, then give back exactly its own slot
         and refill from the queue, however the job ended."""
         try:
+            if item["cancel"].is_set():
+                # Cancelled (or stopped for closing) after its slot was
+                # reserved and before it began: nothing runs, no request.
+                self._events.publish("download_cancelled", _with_attempt(
+                    {"task_id": item["task_id"]}, item))
+                return
             self._download(item)
         except Exception as e:
             # Failed before the pipeline ran (e.g. building its options):
@@ -1670,6 +1838,8 @@ class BackgroundWorker:
         # the open internet — the eventual results would all be
         # "error". Just bounce so the UI doesn't show a frozen
         # "rechecking…" spinner.
+        if self._shutdown:
+            return
         if self._is_offline():
             self._events.publish("sources_health_updated", {
                 "count": 0, "offline": True,
@@ -1706,7 +1876,7 @@ class BackgroundWorker:
                 list(ex.map(_ping_one, sources))
             self._events.publish("sources_health_updated", {"count": len(sources)})
 
-        self._safe_submit(_task)
+        self._submit_writer(_task)
 
     # ------------------------------------------------------------------
     # Pause / resume

@@ -2693,3 +2693,419 @@ class TestImportedLibraryCheck:
                     if n.get("type") == "warn" and self.TITLE in n.get("message", "")]
         assert len(warnings) == 1
         assert lib.state.get_last_chapter(self.TITLE) == "5"
+
+
+def _wait(predicate, timeout=5.0):
+    import time
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return predicate()
+
+
+_DOWNLOAD_EVENTS = ("download_queued", "download_started", "download_progress",
+                    "download_complete", "download_error", "download_cancelled")
+
+
+def _record_downloads(event_bus):
+    seen = []
+    for name in _DOWNLOAD_EVENTS:
+        event_bus.subscribe(name, lambda d, n=name: seen.append((n, d)))
+    return seen
+
+
+class TestStopDownloads:
+    """Stopping for closing: admission ends for good, the waiting list is
+    dropped without any event, hold timers are cancelled and running
+    chapters are signalled; they end on their own."""
+
+    _queue = staticmethod(TestDownloadScheduling._queue)
+    _refusal = staticmethod(TestSourceHolds._refusal)
+    _live = staticmethod(TestSourceHolds._live)
+    _queued = staticmethod(TestSourceHolds._queued)
+    clock = TestSourceHolds.clock
+    timers = TestSourceHolds.timers
+
+    def test_queue_is_dropped_silently_and_running_ones_signalled(
+            self, worker, event_bus, gated_downloads, state):
+        self._queue(worker, gated_downloads, state,
+                    *[f"s{i}.test/{i}" for i in range(1, 8)])
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        event_bus.poll()
+        seen = _record_downloads(event_bus)
+        queued, running = worker.stop_downloads()
+        assert sorted(queued) == [f"M:{i}" for i in range(3, 8)]
+        assert sorted(running) == ["M:1", "M:2"]
+        assert worker._download_queue == []
+        assert set(worker.active_tasks) == {"M:1", "M:2"}
+        assert all(flag.is_set() for flag in worker.active_tasks.values())
+        assert worker.owned_jobs() == (2, 0)
+        gated_downloads.release_all()
+        assert gated_downloads.wait_for(lambda: worker.owned_jobs() == (0, 0))
+        # Nothing else starts once the slots are free.
+        assert not gated_downloads.wait_for(
+            lambda: gated_downloads.running, timeout=0.3)
+        assert gated_downloads.max_running == 2
+        event_bus.poll()
+        dropped = {f"M:{i}" for i in range(3, 8)}
+        assert [d for _, d in seen if d.get("task_id") in dropped] == []
+        assert worker.active_tasks == {}
+
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_nothing_is_admitted_after_the_stop(
+            self, worker, event_bus, gated_downloads, state, offline):
+        import types
+        worker.pause_all()
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        worker.stop_downloads()
+        event_bus.poll()
+        if offline:
+            worker.network = types.SimpleNamespace(is_online=False)
+        seen = _record_downloads(event_bus)
+        gated_downloads.gates["M:2"] = threading.Event()
+        assert worker.download_chapter(
+            {"title": "M"}, types.SimpleNamespace(number="2", source="a.test"),
+            "/tmp/out", "pdf", state, explicit=True) is None
+        worker.resume_all()
+        worker.set_max_concurrent_downloads(8)
+        assert not gated_downloads.wait_for(
+            lambda: gated_downloads.running, timeout=0.3)
+        event_bus.poll()
+        assert seen == []
+        assert worker._download_queue == [] and worker.active_tasks == {}
+        assert worker.owned_jobs() == (0, 0)
+
+    def test_held_chapters_are_dropped_and_timers_cancelled(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2",
+                    "a.test/3")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        gated_downloads.defer["M:1"] = self._refusal()
+        gated_downloads.defer["M:2"] = self._refusal()
+        gated_downloads.release("M:1", "M:2")
+        assert gated_downloads.wait_for(
+            lambda: self._queued(worker) == ["M:1", "M:2", "M:3"]
+            and worker._active_downloads == 0)
+        event_bus.poll()
+        timer = self._live(timers)[0]
+        seen = _record_downloads(event_bus)
+        queued, running = worker.stop_downloads()
+        assert sorted(queued) == ["M:1", "M:2", "M:3"] and running == []
+        assert timer.cancelled and self._live(timers) == []
+        assert worker.held_sources() == {}
+        clock[0] += 120
+        timer.fire()   # a wake-up that raced the stop
+        assert not gated_downloads.wait_for(
+            lambda: gated_downloads.running, timeout=0.3)
+        event_bus.poll()
+        assert seen == []
+        assert worker.owned_jobs() == (0, 0)
+
+    def test_chapter_deferred_after_the_stop_ends_cancelled(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        event_bus.poll()
+        seen = _record_downloads(event_bus)
+        holds = []
+        event_bus.subscribe("source_hold", holds.append)
+        assert worker.stop_downloads() == ([], ["M:1"])
+        gated_downloads.defer["M:1"] = self._refusal()
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: worker.owned_jobs() == (0, 0))
+        event_bus.poll()
+        assert [(n, d["task_id"]) for n, d in seen] == [
+            ("download_cancelled", "M:1")]
+        assert holds == [] and self._live(timers) == []
+        assert worker._download_queue == [] and worker.active_tasks == {}
+
+    def test_calling_it_twice_is_harmless(
+            self, worker, event_bus, gated_downloads, state):
+        self._queue(worker, gated_downloads, state, "a.test/1", "b.test/2",
+                    "c.test/3")
+        assert gated_downloads.wait_for(
+            lambda: len(gated_downloads.running) == 2)
+        first = worker.stop_downloads()
+        assert first[0] == ["M:3"] and len(first[1]) == 2
+        assert worker.stop_downloads() == ([], [])
+        gated_downloads.release_all()
+        assert gated_downloads.wait_for(lambda: worker.owned_jobs() == (0, 0))
+
+
+class TestCancelledBeforeStart:
+    """A chapter cancelled after its slot was reserved and before its
+    thread began never runs the pipeline and ends once as cancelled."""
+
+    _queue = staticmethod(TestDownloadScheduling._queue)
+
+    @pytest.mark.parametrize("how", ["cancel_download", "stop_downloads"])
+    def test_reserved_job_does_nothing(
+            self, worker, event_bus, gated_downloads, state, monkeypatch, how):
+        started = []
+        monkeypatch.setattr(worker._download_pool, "submit",
+                            lambda fn, *args: started.append((fn, args))
+                            or object())
+        seen = _record_downloads(event_bus)
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        attempt = worker.last_admitted_attempt("M:1")
+        [(run, (item,))] = started
+        assert worker._download_queue == [] and worker._active_downloads == 1
+        if how == "cancel_download":
+            worker.cancel_download("M:1")
+        else:
+            worker.stop_downloads()
+        gated_downloads.gates["M:1"].set()
+        run(item)   # its thread begins only now
+        event_bus.poll()
+        assert gated_downloads.max_running == 0   # the pipeline never ran
+        names = [n for n, _ in seen]
+        assert "download_started" not in names
+        cancelled = [d for n, d in seen if n == "download_cancelled"]
+        assert [(d["task_id"], d["attempt"]) for d in cancelled] == [
+            ("M:1", attempt)]
+        assert worker._active_downloads == 0
+        assert worker._running_by_source == {} and worker.active_tasks == {}
+
+
+class TestWriterJobs:
+    """Jobs that may write state or config are counted from submission
+    until they end (after their last event); after the stop none starts
+    its work and nothing new is accepted."""
+
+    @staticmethod
+    def _gated_check(monkeypatch, gate, entered):
+        import memanga.downloader as downloader
+        checked = []
+
+        def _fake_check(manga, _state, return_all=False, **kw):
+            checked.append(manga.get("title"))
+            entered.set()
+            gate.wait(5.0)
+            return ([], []) if return_all else []
+
+        monkeypatch.setattr(downloader, "check_for_updates", _fake_check)
+        return checked
+
+    @staticmethod
+    def _manga(*titles):
+        return [{"title": t, "status": "reading", "source": "mock.test",
+                 "url": "u"} for t in titles]
+
+    def test_counted_until_it_returns_and_its_event_comes_first(
+            self, worker, event_bus):
+        entered, gate = threading.Event(), threading.Event()
+        seen = []
+        event_bus.subscribe("job_done", seen.append)
+
+        def _job():
+            entered.set()
+            gate.wait(5.0)
+            event_bus.publish("job_done", 1)
+
+        assert worker.submit_task(_job) is not None
+        assert entered.wait(5.0)
+        assert worker.owned_jobs() == (0, 1)
+        gate.set()
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+        # Counted down only after its last publish.
+        assert event_bus.poll() == 1 and seen == [1]
+
+    def test_submit_task_still_returns_the_result(self, worker):
+        assert worker.submit_task(lambda: 42).result(timeout=2) == 42
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+
+    def test_a_queued_job_never_runs_after_the_stop(self, worker):
+        gate = threading.Event()
+        busy = [worker.submit_task(lambda: gate.wait(5.0)) for _ in range(3)]
+        ran = []
+        try:
+            assert worker.submit_task(lambda: ran.append(1)) is not None
+            assert worker.owned_jobs() == (0, 4)
+            worker.stop_downloads()
+            assert worker.submit_task(lambda: ran.append(2)) is None
+            assert worker.owned_jobs() == (0, 4)
+        finally:
+            gate.set()
+        assert all(f is not None for f in busy)
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+        assert ran == []
+
+    def test_a_refused_submission_gives_its_count_back(
+            self, worker, state, monkeypatch):
+        def _refuse(*args, **kwargs):
+            raise RuntimeError("cannot schedule new futures after shutdown")
+
+        monkeypatch.setattr(worker._pool, "submit", _refuse)
+        assert worker.submit_task(lambda: None) is None
+        worker.check_updates(self._manga("A"), state, config=None,
+                             force=True, queue_all=True)
+        assert worker.owned_jobs() == (0, 0)
+        assert worker.download_counts()["listing"] == 0
+
+    def test_a_check_stops_at_the_next_manga(
+            self, worker, event_bus, state, monkeypatch):
+        entered, gate = threading.Event(), threading.Event()
+        checked = self._gated_check(monkeypatch, gate, entered)
+        seen = []
+        for name in ("check_complete", "check_progress", "check_error"):
+            event_bus.subscribe(name, lambda d, n=name: seen.append(n))
+        worker.check_updates(self._manga("A", "B"), state, config=None,
+                             force=True, queue_all=True)
+        try:
+            assert entered.wait(5.0)
+            worker.stop_downloads()
+        finally:
+            gate.set()
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+        event_bus.poll()
+        assert checked == ["A"]
+        assert "check_complete" not in seen
+        assert worker.download_counts()["listing"] == 0
+
+    @pytest.mark.parametrize("queue_all, request_id, listing", [
+        (True, None, 1),     # Download all: the user's request
+        (True, 7, 0),        # a page's own lookup
+        (False, None, 0),    # the background sweep
+    ])
+    def test_only_a_download_request_counts_as_listing(
+            self, worker, event_bus, state, monkeypatch, queue_all,
+            request_id, listing):
+        entered, gate = threading.Event(), threading.Event()
+        self._gated_check(monkeypatch, gate, entered)
+        worker.check_updates(self._manga("A"), state, config=None,
+                             force=True, queue_all=queue_all,
+                             request_id=request_id)
+        try:
+            assert entered.wait(5.0)
+            assert worker.download_counts()["listing"] == listing
+            assert worker.owned_jobs() == (0, 1)
+        finally:
+            gate.set()
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+        assert worker.download_counts()["listing"] == 0
+        event_bus.poll()
+
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_writers_are_refused_after_the_stop_without_an_event(
+            self, worker, event_bus, state, monkeypatch, offline):
+        import types
+        import memanga.downloader as downloader
+        monkeypatch.setattr(
+            downloader, "check_for_updates",
+            lambda *a, **k: pytest.fail("a check ran after the stop"))
+        worker.stop_downloads()
+        if offline:
+            worker.network = types.SimpleNamespace(is_online=False)
+        seen = []
+        for name in ("check_error", "check_complete", "kindle_error",
+                     "kindle_resend_done", "sources_health_updated"):
+            event_bus.subscribe(name, lambda d, n=name: seen.append(n))
+        worker.check_updates(self._manga("A"), state, config=None,
+                             force=True, queue_all=True)
+        assert worker.send_pending({"title": "M"}, "1", state, None) is None
+        worker.ping_sources(["mock.test"], state)
+        assert worker.submit_task(lambda: None) is None
+        assert worker.owned_jobs() == (0, 0)
+        assert event_bus.poll() == 0 and seen == []
+
+    def test_search_and_storage_are_not_counted(
+            self, worker, tmp_path, monkeypatch):
+        submitted = []
+        monkeypatch.setattr(worker._pool, "submit",
+                            lambda fn, *a, **k: submitted.append(fn)
+                            or object())
+        worker.calculate_storage(str(tmp_path))
+        worker.search_manga("x", ["mock.test"])
+        assert worker.owned_jobs() == (0, 0)
+        worker.submit_task(lambda: None)   # counted, never run here
+        assert worker.owned_jobs() == (0, 1)
+
+
+class TestDownloadCounts:
+    """What closing asks about: running, waiting (held among them),
+    paused and pending listings; reading never drops an expired hold."""
+
+    _queue = staticmethod(TestDownloadScheduling._queue)
+    _refusal = staticmethod(TestSourceHolds._refusal)
+    _queued = staticmethod(TestSourceHolds._queued)
+    clock = TestSourceHolds.clock
+    timers = TestSourceHolds.timers
+
+    def test_idle(self, worker):
+        assert worker.download_counts() == {
+            "running": 0, "waiting": 0, "held": 0, "paused": False,
+            "listing": 0, "stopped": False}
+        worker.stop_downloads()
+        assert worker.download_counts()["stopped"] is True
+
+    def test_running_waiting_held_and_paused(
+            self, worker, gated_downloads, state, clock, timers):
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2",
+                    "a.test/3", "b.test/4")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2", "M:4"})
+        gated_downloads.defer["M:1"] = self._refusal()
+        gated_downloads.defer["M:2"] = self._refusal()
+        gated_downloads.release("M:1", "M:2")
+        assert gated_downloads.wait_for(
+            lambda: self._queued(worker) == ["M:1", "M:2", "M:3"]
+            and worker._active_downloads == 1)
+        assert worker.download_counts() == {
+            "running": 1, "waiting": 3, "held": 3, "paused": False,
+            "listing": 0, "stopped": False}
+        worker.pause_all()
+        assert worker.download_counts()["paused"] is True
+        clock[0] += 120   # the hold has expired; its wake-up has not run
+        counts = worker.download_counts()
+        assert counts["held"] == 0 and counts["waiting"] == 3
+        assert "a.test" in worker._source_holds   # not dropped by reading
+        gated_downloads.release_all()
+
+
+class TestCloseTexts:
+    @pytest.mark.parametrize("counts, start", [
+        (dict(running=2, waiting=5),
+         "2 chapter(s) are downloading and 5 are waiting."),
+        (dict(running=2), "2 chapter(s) are downloading."),
+        (dict(waiting=5), "5 chapter(s) are waiting to download."),
+        (dict(waiting=5, held=3),
+         "5 chapter(s) are waiting to download. 3 of the waiting ones are "
+         "held because a source asked to wait."),
+        (dict(running=1, waiting=4, paused=True),
+         "1 chapter(s) are downloading and 4 are waiting. Downloads are "
+         "paused."),
+        (dict(listing=1),
+         "A download request is still looking up its chapters."),
+        (dict(running=1, listing=2),
+         "1 chapter(s) are downloading. A download request is still "
+         "looking up its chapters."),
+    ])
+    def test_question(self, counts, start):
+        from memanga.gui.workers import close_downloads_text
+        text = close_downloads_text(counts)
+        assert text.startswith(start + "\n\n")
+        assert "the waiting list is not kept" in text
+        assert "a request already sent to a site cannot be interrupted" in text
+        assert text.endswith("To get the rest later, use Download all again.")
+
+    @pytest.mark.parametrize("downloads, other, lines", [
+        (2, 0, ["2 chapter(s) are stopping or being saved."]),
+        (0, 1, ["1 other task(s) are finishing."]),
+        (3, 2, ["3 chapter(s) are stopping or being saved.",
+                "2 other task(s) are finishing."]),
+        (0, 0, []),
+    ])
+    def test_wait(self, downloads, other, lines):
+        from memanga.gui.workers import closing_wait_text
+        text = closing_wait_text(downloads, other)
+        head, _, tail = text.partition("\n\n")
+        assert head.split("\n") == ["Finishing before MeManga closes…"] + lines
+        assert "cannot be interrupted" in tail
+        assert tail.endswith("MeManga closes by itself when this is done.")

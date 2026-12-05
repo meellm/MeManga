@@ -765,6 +765,9 @@ class DownloadsPage(BasePage):
               kind="error")
 
     def _on_check_complete(self, data):
+        if getattr(self.app, "_closing", False):
+            # Closing: a result from before the stop queues nothing.
+            return
         if data.get("request_id") is not None:
             return
         if data.get("retry_failed"):
