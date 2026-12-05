@@ -275,6 +275,7 @@ def test_the_read_runs_on_the_tracker_thread_and_stores_nothing(pulled):
     [push] = data["push"]
     assert (push["key"], push["needs_pull"], push["needs_push"]) == (
         ["push", "Pulled", MAL], True, False)
+    pulled.idle()  # the bus event follows the result
     assert [d for t, d in pulled.events if t == ts.EVENT_REQUEST] == [{"request": rid}]
     assert {t for t, _d in pulled.events} == {ts.EVENT_REQUEST}
     assert pulled.files() == before

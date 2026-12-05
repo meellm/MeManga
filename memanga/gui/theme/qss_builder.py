@@ -32,6 +32,7 @@ def build_stylesheet(theme: dict) -> str:
     t_1 = t["text.t_1"]
     t_2 = t["text.t_2"]
     t_3 = t["text.t_3"]
+    t_4 = t["text.t_4"]
 
     a_primary = t["accent.primary"]
     a_primary_2 = t["accent.primary_2"]
@@ -449,6 +450,40 @@ QProgressBar::chunk {{
     background-color: {a_primary};
     border-radius: 2px;
 }}
+
+/* ════════════════════════════════════════════════════════════════
+   Slider — a 4 px groove like the progress bar, the part already read
+   in the accent, and a round handle that stands out from the bar
+   (3:1 or more for the groove, handle and focus rim). The style sheet
+   draws the sub-page left of the handle whatever the direction, so a
+   slider mirrored for right-to-left reading carries mirrored="true"
+   and the two colours swap: the accent is always the read side.
+   ════════════════════════════════════════════════════════════════ */
+QSlider:horizontal {{ min-height: 24px; }}
+QSlider::groove:horizontal {{
+    height: 4px;
+    border-radius: 2px;
+    background: {t_3};
+}}
+QSlider::sub-page:horizontal {{ background: {a_primary}; border-radius: 2px; }}
+QSlider::add-page:horizontal {{ background: {t_3}; border-radius: 2px; }}
+QSlider[mirrored="true"]::sub-page:horizontal {{ background: {t_3}; }}
+QSlider[mirrored="true"]::add-page:horizontal {{ background: {a_primary}; }}
+/* A 14 px disc in a 2 px border, transparent until keyboard focus: the
+   handle keeps its size when the rim shows. */
+QSlider::handle:horizontal {{
+    background: {t_1};
+    border: 2px solid transparent;
+    width: 14px;
+    height: 14px;
+    margin: -7px 0;
+    border-radius: 9px;
+}}
+QSlider::handle:horizontal:focus {{ border-color: {a_primary}; }}
+QSlider::groove:horizontal:disabled,
+QSlider::sub-page:horizontal:disabled,
+QSlider::add-page:horizontal:disabled {{ background: {t_4}; }}
+QSlider::handle:horizontal:disabled {{ background: {t_4}; }}
 
 /* ════════════════════════════════════════════════════════════════
    Shell — sidebar, title bar, cards, page chrome

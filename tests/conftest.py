@@ -417,16 +417,40 @@ def patch_get_scraper(monkeypatch, mock_scraper):
 
 
 @pytest.fixture
-def app_window(qapp, theme, isolated_home):
+def app_window(qapp, theme, isolated_home, monkeypatch):
     """Fully-constructed MeMangaApp window. Use sparingly — each
-    construction registers every page and starts a few QTimers."""
+    construction registers every page and starts a few QTimers.
+
+    The reader indexes a chapter on a worker and finishes opening in the
+    same call when the index is done within OPEN_GRACE_MS. Here that
+    grace is long, so a test sees the chapter open when show_page()
+    returns, through the same quick path as in use. Tests of a slow open
+    set it to 0 themselves. Restored after the test.
+
+    The same holds for a chapter entered from another page
+    (ENTER_GRACE_MS), and the continuous strip's build reach is wide
+    enough that every page gets its widget in that call: no stand-in and
+    no fill, as for a chapter that fits its build window. Tests of the
+    strip fill set the product reach themselves.
+
+    The reader's chrome is not built ahead (CHROME_PREBUILD_MS None), so
+    no test meets a toolbar it did not open a chapter for; tests of the
+    prebuild switch it on themselves. A reader choice still waiting to be
+    saved (Config.save_later) is written before the window closes, so no
+    writer thread outlives the test's folder."""
     from memanga.gui.app import MeMangaApp
+    from memanga.gui.pages.reader import ReaderPage
+    monkeypatch.setattr(ReaderPage, "OPEN_GRACE_MS", 30_000)
+    monkeypatch.setattr(ReaderPage, "ENTER_GRACE_MS", 30_000)
+    monkeypatch.setattr(ReaderPage, "STRIP_BUILD_REACH", 1_000_000)
+    monkeypatch.setattr(ReaderPage, "CHROME_PREBUILD_MS", None)
     w = MeMangaApp()
     yield w
     try:
         w.worker.shutdown()
     except Exception:
         pass
+    w.config.flush_pending()
     w.close()
 
 

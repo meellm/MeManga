@@ -675,6 +675,533 @@ def test_failed_write_back_is_reported_plainly(ready, monkeypatch):
     assert lib.files()["config.yaml"] == config_before
 
 
+# ── A commit next to the reader's delayed config save ───────────────────
+# The reader writes a layout choice a moment later on a worker thread
+# (Config.save_later). A commit holds config writes from before it reads
+# the files until its rollback is done, so it neither puts back bytes from
+# before that write nor lets an older snapshot replace its own.
+
+COMMIT = "commit"
+
+
+class _ConfigWrites:
+    """Stands in for memanga.config.atomic_write_text. Records every
+    config.yaml write as (thread name, text); with ``hold_first`` the
+    first write waits inside the call until ``release`` is set; writes
+    on a thread named in ``fail_on`` raise."""
+
+    def __init__(self, monkeypatch, hold_first=False, fail_on=()):
+        import threading
+        from memanga import config as config_mod
+        self._real = config_mod.atomic_write_text
+        self.calls = []
+        self.hold_first = hold_first
+        self.fail_on = set(fail_on)
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        monkeypatch.setattr(config_mod, "atomic_write_text", self)
+
+    def threads(self):
+        return [name for name, _text in self.calls]
+
+    def __call__(self, path, text, *args, **kwargs):
+        import threading
+        name = threading.current_thread().name
+        first = not self.calls
+        self.calls.append((name, text))
+        if first and self.hold_first:
+            self.entered.set()
+            assert self.release.wait(10), "the held write was never released"
+        if name in self.fail_on:
+            raise OSError(28, "No space left on device")
+        return self._real(path, text, *args, **kwargs)
+
+
+@pytest.fixture
+def reader_library(tmp_path, monkeypatch):
+    """One series, saved; the reader's save delay set per test."""
+    from memanga import config as config_mod
+
+    def make(delay):
+        monkeypatch.setattr(config_mod, "SAVE_LATER_DELAY", delay)
+        config = Config(config_dir=tmp_path)
+        config.set("manga", [{"title": "Existing", "sources": []}])
+        config.save()
+        return config, State(config_dir=tmp_path)
+    yield make
+
+
+def _choose_layout(config, mode):
+    """What the reader does for a layout choice: the entry at once, the
+    file a moment later."""
+    def store(entry):
+        entry["reader_mode"] = mode
+        return False
+    assert config.update_manga("Existing", store)
+    config.save_later()
+
+
+def _add_imported(new_manga):
+    new_manga.append({"title": "Imported", "sources": []})
+
+
+def _commit_on_thread(config, state, change):
+    """Run _commit on a thread named COMMIT; returns (thread, outcome)."""
+    import threading
+    outcome = []
+
+    def run():
+        try:
+            outcome.append(importer._commit(config, state, ["Imported"], change))
+        except BaseException as error:
+            outcome.append(error)
+    thread = threading.Thread(target=run, name=COMMIT, daemon=True)
+    thread.start()
+    return thread, outcome
+
+
+def _on_disk(config):
+    import yaml
+    return yaml.safe_load(config.config_path.read_text(encoding="utf-8"))
+
+
+def _titles(manga):
+    return [entry["title"] for entry in manga]
+
+
+def test_a_commit_waits_for_a_background_write_and_its_rollback_keeps_it(
+        reader_library, monkeypatch):
+    import threading
+    config, state = reader_library(0.01)
+    writes = _ConfigWrites(monkeypatch, hold_first=True, fail_on=(COMMIT,))
+    _choose_layout(config, "single")
+    assert writes.entered.wait(5)  # the worker is writing the choice
+    began = threading.Event()
+
+    def change(new_manga):
+        began.set()
+        _add_imported(new_manga)
+    thread, outcome = _commit_on_thread(config, state, change)
+    # The commit reads the files only after that write is done.
+    assert not began.wait(0.3)
+    assert thread.is_alive()
+    writes.release.set()
+    thread.join(10)
+    assert not thread.is_alive()
+    assert began.is_set()
+    assert len(outcome) == 1 and isinstance(outcome[0], OSError)
+    # Its own config write failed; the file is the worker's write, which
+    # holds the choice, and nothing was put back over it.
+    assert writes.threads() == ["memanga-config-save", COMMIT]
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing"]
+    assert disk["manga"][0]["reader_mode"] == "single"
+    assert _titles(config.get("manga")) == ["Existing"]
+    assert config.get("manga")[0]["reader_mode"] == "single"
+    assert not config.save_pending
+    assert config.flush_pending()
+    assert len(writes.calls) == 2
+
+
+def test_a_commit_after_an_older_snapshot_is_never_undone_by_it(
+        reader_library, monkeypatch):
+    import threading
+    import time
+    config, state = reader_library(0.01)
+    writes = _ConfigWrites(monkeypatch, hold_first=True)
+    _choose_layout(config, "single")
+    assert writes.entered.wait(5)
+    # A synchronous save on another thread takes its snapshot now and
+    # waits for the held write.
+    seq = config._snapshot_seq
+    config.set("test.marker", "older snapshot")
+    saver = threading.Thread(target=config.save, name="saver", daemon=True)
+    saver.start()
+    deadline = time.monotonic() + 5
+    while config._snapshot_seq != seq + 1:
+        assert time.monotonic() < deadline, "the saver took no snapshot"
+        time.sleep(0.005)
+    thread, outcome = _commit_on_thread(config, state, _add_imported)
+    thread.join(0.3)
+    assert thread.is_alive()  # waits for the held write too
+    writes.release.set()
+    for waiting in (saver, thread):
+        waiting.join(10)
+        assert not waiting.is_alive()
+    assert outcome == [(None, False, True)]
+    # Either may write first; the commit's newer snapshot is the last
+    # write and the file, and the older one never comes after it.
+    assert writes.threads()[-1] == COMMIT
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing", "Imported"]
+    assert disk["manga"][0]["reader_mode"] == "single"
+    assert disk["test"]["marker"] == "older snapshot"
+    assert config.flush_pending()
+    assert writes.threads()[-1] == COMMIT
+
+
+def test_a_commit_skips_an_older_snapshot_waiting_to_publish(
+        reader_library, monkeypatch):
+    """Forced order: a save's older snapshot waits for the write lock
+    while the commit publishes. The test thread holds the write lock
+    first (only it, while no thread holds or waits for the config lock)
+    and runs the commit inside it; the lock is reentrant."""
+    import threading
+    import time
+    config, state = reader_library(60)
+    writes = _ConfigWrites(monkeypatch)
+    seq = config._snapshot_seq
+    config._save_lock.acquire()
+    try:
+        config.set("test.marker", "older snapshot")
+        saver = threading.Thread(target=config.save, name="saver", daemon=True)
+        saver.start()
+        deadline = time.monotonic() + 5
+        while config._snapshot_seq != seq + 1:
+            assert time.monotonic() < deadline, "the saver took no snapshot"
+            time.sleep(0.005)
+        saver.join(0.2)
+        assert saver.is_alive()  # its snapshot waits for the write lock
+        result = importer._commit(config, state, ["Imported"], _add_imported)
+        assert result == (None, False, True)
+        assert config._published_seq == seq + 2
+    finally:
+        config._save_lock.release()
+    saver.join(10)
+    assert not saver.is_alive()
+    # The older snapshot was skipped: the commit's is the only write.
+    assert writes.threads() == [threading.current_thread().name]
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing", "Imported"]
+    assert disk["test"]["marker"] == "older snapshot"
+
+
+def test_a_rolled_back_commit_starts_a_writer_for_the_reopened_choice(
+        reader_library, monkeypatch):
+    """The commit's own write covered the waiting choice and the worker
+    left; after the rollback a writer is started for the choice, and it
+    writes without any flush or new request."""
+    import threading
+    import time
+    from memanga import config as config_mod
+    config, state = reader_library(60)
+    _choose_layout(config, "single")
+    writes = _ConfigWrites(monkeypatch)
+    real = config.save
+
+    def save():
+        real()
+        if threading.current_thread().name == COMMIT:
+            # The waiting worker saw the choice covered and ended.
+            deadline = time.monotonic() + 5
+            while config._writer is not None:
+                assert time.monotonic() < deadline, "the worker did not end"
+                time.sleep(0.005)
+            monkeypatch.setattr(config_mod, "SAVE_LATER_DELAY", 0.01)
+            raise RuntimeError("late failure")
+    monkeypatch.setattr(config, "save", save)
+    thread, outcome = _commit_on_thread(config, state, _add_imported)
+    thread.join(10)
+    assert not thread.is_alive()
+    assert len(outcome) == 1 and isinstance(outcome[0], RuntimeError)
+    deadline = time.monotonic() + 5
+    while config.save_pending or config._writer is not None:
+        assert time.monotonic() < deadline, "the reopened choice was not written"
+        time.sleep(0.005)
+    assert writes.threads() == [COMMIT, "memanga-config-save"]
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing"]
+    assert disk["manga"][0]["reader_mode"] == "single"
+
+
+def test_a_rolled_back_commit_leaves_a_waiting_choice_to_be_written(
+        reader_library, monkeypatch):
+    import threading
+    config, state = reader_library(60)
+    before = config.config_path.read_bytes()
+    _choose_layout(config, "single")
+    assert config.save_pending
+    real = config.save
+
+    def save():
+        real()  # the commit's config.yaml is really written first
+        if threading.current_thread().name == COMMIT:
+            raise RuntimeError("late failure")
+    monkeypatch.setattr(config, "save", save)
+    thread, outcome = _commit_on_thread(config, state, _add_imported)
+    thread.join(10)
+    assert not thread.is_alive()
+    assert len(outcome) == 1 and isinstance(outcome[0], RuntimeError)
+    # Put back as it was; the choice its write held is unsaved again, not
+    # counted as saved by the write that was taken back.
+    assert config.config_path.read_bytes() == before
+    assert _titles(config.get("manga")) == ["Existing"]
+    assert config.save_pending
+    assert config.flush_pending()
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing"]
+    assert disk["manga"][0]["reader_mode"] == "single"
+
+
+def test_a_failed_config_write_back_keeps_the_bookkeeping_of_the_file(
+        reader_library, monkeypatch):
+    import threading
+    config, state = reader_library(60)
+    _choose_layout(config, "single")
+    real = config.save
+
+    def save():
+        real()
+        if threading.current_thread().name == COMMIT:
+            raise RuntimeError("late failure")
+
+    def put_back(path, original):
+        raise OSError("read-only file system")
+    monkeypatch.setattr(config, "save", save)
+    monkeypatch.setattr(importer, "_put_back", put_back)
+    thread, outcome = _commit_on_thread(config, state, _add_imported)
+    thread.join(10)
+    assert not thread.is_alive()
+    assert len(outcome) == 1 and isinstance(outcome[0], RollbackFailed)
+    assert "config.yaml could not be put back" in str(outcome[0])
+    # The file kept the commit's write, which holds the choice: it counts
+    # as saved, and a later save writes the memory, which was put back.
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing", "Imported"]
+    assert disk["manga"][0]["reader_mode"] == "single"
+    assert _titles(config.get("manga")) == ["Existing"]
+    assert not config.save_pending
+    assert config.flush_pending()
+    config.save()
+    disk = _on_disk(config)
+    assert _titles(disk["manga"]) == ["Existing"]
+    assert disk["manga"][0]["reader_mode"] == "single"
+
+
+# ── A commit next to the periodic background state save ─────────────────
+# The app writes state.json on a worker thread (State.flush_later). A
+# commit holds state writes from before it reads the files until its
+# rollback is done, so it never puts back bytes from before that write.
+
+STATE_WRITER = "memanga-state-save"
+
+
+class _StateWrites:
+    """Stands in for memanga.state.atomic_write_text. Records every
+    state.json write as (thread name, text); with ``hold_first`` the
+    first write waits inside the call until ``release`` is set."""
+
+    def __init__(self, monkeypatch, hold_first=False):
+        import threading
+        from memanga import state as state_mod
+        self._real = state_mod.atomic_write_text
+        self.calls = []
+        self.hold_first = hold_first
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        monkeypatch.setattr(state_mod, "atomic_write_text", self)
+
+    def threads(self):
+        return [name for name, _text in self.calls]
+
+    def __call__(self, path, text, *args, **kwargs):
+        import threading
+        first = not self.calls
+        self.calls.append((threading.current_thread().name, text))
+        if first and self.hold_first:
+            self.entered.set()
+            assert self.release.wait(10), "the held write was never released"
+        return self._real(path, text, *args, **kwargs)
+
+
+class _AttemptedBy:
+    """Wraps a lock; ``attempted`` is set when the named thread tries to
+    enter or acquire it, before it waits."""
+
+    def __init__(self, inner, thread_name):
+        import threading
+        self._inner = inner
+        self._thread_name = thread_name
+        self.attempted = threading.Event()
+
+    def _attempt(self):
+        import threading
+        if threading.current_thread().name == self._thread_name:
+            self.attempted.set()
+
+    def __enter__(self):
+        self._attempt()
+        return self._inner.__enter__()
+
+    def __exit__(self, *exc):
+        return self._inner.__exit__(*exc)
+
+    def acquire(self, *args, **kwargs):
+        self._attempt()
+        return self._inner.acquire(*args, **kwargs)
+
+    def release(self):
+        return self._inner.release()
+
+
+def _state_memory(state):
+    with state._lock:
+        return json.loads(json.dumps(state._data, default=str))
+
+
+def _assert_state_unsaved_and_idle(state):
+    assert not state.state_path.exists()
+    assert not state.backup_path.exists()
+    assert state._dirty is False
+    assert state._gen == state._written_gen
+    assert state._flusher is None
+
+
+def _hold_a_background_state_write(state, monkeypatch):
+    """Start the background writer and hold it inside its write; the
+    state write lock reports the commit thread's attempt."""
+    writes = _StateWrites(monkeypatch, hold_first=True)
+    write_lock = _AttemptedBy(state._write_lock, COMMIT)
+    state._write_lock = write_lock
+    assert state.flush_later()
+    assert writes.entered.wait(5)
+    flusher = state._flusher
+    assert flusher is not None and flusher.is_alive()
+    return writes, write_lock, flusher
+
+
+def _import_into_both(state):
+    """Adds the imported series to the config and records it in the
+    state, so the commit writes state.json before config.yaml."""
+    def change(new_manga):
+        _add_imported(new_manga)
+        with state._locked() as data:
+            data.setdefault("manga", {})["Imported"] = {"last_chapter": "3"}
+    return change
+
+
+def _wait_for_both(writes, write_lock, flusher, thread, outcome):
+    # The commit waits for the publication before it reads state.json.
+    assert write_lock.attempted.wait(5)
+    assert thread.is_alive()
+    assert writes.threads() == [STATE_WRITER]
+    writes.release.set()
+    flusher.join(10)
+    thread.join(10)
+    assert not flusher.is_alive()
+    assert not thread.is_alive()
+    assert len(outcome) == 1 and isinstance(outcome[0], OSError)
+    assert not isinstance(outcome[0], RollbackFailed)
+
+
+def test_a_commit_waits_for_a_background_state_write_and_its_rollback_keeps_it(
+        reader_library, monkeypatch):
+    config, state = reader_library(60)
+    _assert_state_unsaved_and_idle(state)
+    config_before = config.config_path.read_bytes()
+    state.searches.add("before the commit")
+    assert state._dirty is True
+    memory_before = _state_memory(state)
+    config_writes = _ConfigWrites(monkeypatch, fail_on=(COMMIT,))
+    writes, write_lock, flusher = _hold_a_background_state_write(state, monkeypatch)
+
+    thread, outcome = _commit_on_thread(config, state, _import_into_both(state))
+    _wait_for_both(writes, write_lock, flusher, thread, outcome)
+
+    # The commit wrote state.json, its config write failed, and state.json
+    # was put back to the background publication; no other write came in.
+    published = writes.calls[0][1].encode("utf-8")
+    assert writes.threads() == [STATE_WRITER, COMMIT]
+    assert config_writes.threads() == [COMMIT]
+    assert state.state_path.read_bytes() == published
+    assert config.config_path.read_bytes() == config_before
+    assert state._dirty is False
+    assert _state_memory(state) == memory_before
+    assert state._flusher is None
+
+
+def test_a_change_after_the_background_snapshot_stays_unsaved_after_a_rollback(
+        reader_library, monkeypatch):
+    config, state = reader_library(60)
+    _assert_state_unsaved_and_idle(state)
+    state.searches.add("in the snapshot")
+    config_writes = _ConfigWrites(monkeypatch, fail_on=(COMMIT,))
+    writes, write_lock, flusher = _hold_a_background_state_write(state, monkeypatch)
+    state.searches.add("after the snapshot")
+    memory_before = _state_memory(state)
+
+    thread, outcome = _commit_on_thread(config, state, _import_into_both(state))
+    _wait_for_both(writes, write_lock, flusher, thread, outcome)
+
+    published = writes.calls[0][1].encode("utf-8")
+    assert json.loads(published)["search_history"] == ["in the snapshot"]
+    assert writes.threads() == [STATE_WRITER, COMMIT]
+    assert config_writes.threads() == [COMMIT]
+    assert state.state_path.read_bytes() == published
+    assert _state_memory(state) == memory_before
+    assert state._dirty is True
+
+    state.flush()
+    import threading
+    assert writes.threads() == [STATE_WRITER, COMMIT,
+                                threading.current_thread().name]
+    on_disk = json.loads(state.state_path.read_text(encoding="utf-8"))
+    assert on_disk == _state_memory(state)
+    assert on_disk["search_history"] == ["after the snapshot", "in the snapshot"]
+    assert "Imported" not in on_disk["manga"]
+    assert state._dirty is False
+
+
+def test_the_state_drain_waits_for_a_commit_between_its_two_writes(
+        reader_library, monkeypatch):
+    """A commit that has written state.json and not yet config.yaml
+    looks saved (its generations are equal); the drain the app runs at
+    close still waits for the whole commit, and past its bound it gives
+    up without starting a writer."""
+    import threading
+    config, state = reader_library(60)
+    _assert_state_unsaved_and_idle(state)
+    config_writes = _ConfigWrites(monkeypatch, hold_first=True)
+    writes = _StateWrites(monkeypatch)
+    lock = _AttemptedBy(state._lock, "drain")
+    state._lock = lock
+
+    thread, outcome = _commit_on_thread(config, state, _import_into_both(state))
+    drain = None
+    try:
+        # state.json is written; the config write is held.
+        assert config_writes.entered.wait(5)
+        assert writes.threads() == [COMMIT]
+        assert state._dirty is False
+        assert state.flush_pending(timeout=0.2) is False
+        assert state._flusher is None
+        assert writes.threads() == [COMMIT]
+
+        results = []
+        drain = threading.Thread(
+            target=lambda: results.append(state.flush_pending()), name="drain")
+        drain.start()
+        assert lock.attempted.wait(5)
+        assert drain.is_alive()
+        assert results == []
+    finally:
+        config_writes.release.set()
+        thread.join(10)
+        if drain is not None:
+            drain.join(10)
+
+    assert not thread.is_alive() and not drain.is_alive()
+    assert outcome == [(None, True, True)]
+    assert results == [True]
+    assert writes.threads() == [COMMIT]
+    assert config_writes.threads() == [COMMIT]
+    assert _titles(_on_disk(config)["manga"]) == ["Existing", "Imported"]
+    assert "Imported" in json.loads(
+        state.state_path.read_text(encoding="utf-8"))["manga"]
+    assert state._flusher is None
+    assert state._dirty is False
+
+
 # ── Fetch and identity (G10.15, G10.16) ─────────────────────────────────
 
 def reply(payload, status=200):

@@ -369,8 +369,11 @@ def test_issue_43_down_up_arrows_scroll(app_window, qapp, sample_manga,
     assert bar.value() == 0
 
 
-def test_issue_43_left_right_arrows_change_chapter(app_window, qapp,
-                                                     sample_manga, make_cbz):
+def test_issue_43_left_right_arrows_keep_the_chapter(app_window, qapp,
+                                                       sample_manga, make_cbz):
+    # Continuous Left/Right only pan; with nothing to pan they do
+    # nothing, so a reading key never changes the chapter by accident.
+    # N and P still do.
     from PySide6.QtCore import Qt
     reader = _open_reader(app_window, qapp, sample_manga, make_cbz,
                           chapters=("1", "2"))
@@ -378,8 +381,14 @@ def test_issue_43_left_right_arrows_change_chapter(app_window, qapp,
 
     _press(reader, Qt.Key.Key_Right)
     qapp.processEvents()
-    assert str(reader._chapter) == "2"
+    assert str(reader._chapter) == "1"
     _press(reader, Qt.Key.Key_Left)
+    qapp.processEvents()
+    assert str(reader._chapter) == "1"
+    _press(reader, Qt.Key.Key_N)
+    qapp.processEvents()
+    assert str(reader._chapter) == "2"
+    _press(reader, Qt.Key.Key_P)
     qapp.processEvents()
     assert str(reader._chapter) == "1"
 
@@ -661,6 +670,8 @@ def test_issue_104_deletion_failure_keeps_downloaded(app_window, qapp,
 def test_issue_32_single_mode_arrows_turn_pages(app_window, qapp,
                                                   sample_manga, make_cbz):
     from PySide6.QtCore import Qt
+    # Left to right, so Right is forward (right to left is the default).
+    app_window.config.set("reader.direction", "ltr")
     reader = _open_reader(app_window, qapp, sample_manga, make_cbz,
                           chapters=("1", "2"), pages=4)
     reader._set_view_mode("single")
@@ -700,26 +711,32 @@ def test_issue_32_single_mode_space_pgdn_home_end(app_window, qapp,
 def test_issue_32_double_mode_steps_by_spread(app_window, qapp,
                                                 sample_manga, make_cbz):
     from PySide6.QtCore import Qt
+    # Left to right, so Right is forward (right to left is the default).
+    app_window.config.set("reader.direction", "ltr")
     reader = _open_reader(app_window, qapp, sample_manga, make_cbz, pages=5)
     reader._set_view_mode("double")
     qapp.processEvents()
+    # The first page (the cover) is shown alone, then spreads.
     assert reader._current_page == 0
-    assert len(reader._page_labels) == 2  # one spread = two pages
+    assert len(reader._page_labels) == 1
 
     _press(reader, Qt.Key.Key_Right)
-    assert reader._current_page == 2
+    assert reader._current_page == 1
+    assert len(reader._page_labels) == 2  # one spread = two pages
     _press(reader, Qt.Key.Key_End)
-    # Last spread of a 5-page chapter holds only the odd final page.
-    assert reader._current_page == 4
-    assert len(reader._page_labels) == 1
+    # Views of a 5-page chapter: (0), (1, 2), (3, 4).
+    assert reader._current_page == 3
+    assert len(reader._page_labels) == 2
     _press(reader, Qt.Key.Key_Left)
-    assert reader._current_page == 2
+    assert reader._current_page == 1
 
 
 def test_issue_32_right_at_last_page_stays_in_chapter(app_window, qapp,
                                                         sample_manga,
                                                         make_cbz):
     from PySide6.QtCore import Qt
+    # Left to right, so Right is forward (right to left is the default).
+    app_window.config.set("reader.direction", "ltr")
     reader = _open_reader(app_window, qapp, sample_manga, make_cbz,
                           chapters=("1", "2"), pages=2)
     reader._set_view_mode("single")

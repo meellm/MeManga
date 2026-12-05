@@ -64,6 +64,656 @@ class TestConfigLocking:
         assert config.get("gui.sort_by") == "title"
 
 
+# ── Config.save_later / flush_pending ────────────────────────────────────
+
+
+class _Writes:
+    """Stands in for memanga.config.atomic_write_text. Records every
+    config write as (thread name, monotonic time, text); holds the next
+    writes inside the call until released (hold_next); fails while
+    ``fail`` is set, and the next ``fail_next`` writes once each."""
+
+    def __init__(self, real):
+        import threading
+        self._real = real
+        self.calls = []
+        self.fail = False
+        self.fail_next = 0
+        self._holds = []
+        self._made = []
+        self._lock = threading.Lock()
+
+    def hold_next(self):
+        import threading
+        hold = (threading.Event(), threading.Event())
+        with self._lock:
+            self._holds.append(hold)
+            self._made.append(hold)
+        return hold
+
+    def release_all(self):
+        for _entered, release in self._made:
+            release.set()
+
+    def threads(self):
+        return [name for name, _at, _text in self.calls]
+
+    def __call__(self, path, text, *args, **kwargs):
+        import threading
+        import time
+        with self._lock:
+            hold = self._holds.pop(0) if self._holds else None
+            self.calls.append((threading.current_thread().name,
+                               time.monotonic(), text))
+        if hold is not None:
+            hold[0].set()
+            assert hold[1].wait(10), "a held write was never released"
+        with self._lock:
+            failing = self.fail or self.fail_next > 0
+            if not self.fail and self.fail_next > 0:
+                self.fail_next -= 1
+        if failing:
+            raise OSError(28, "No space left on device")
+        return self._real(path, text, *args, **kwargs)
+
+
+@pytest.fixture
+def writes(monkeypatch):
+    from memanga import config as config_mod
+    spy = _Writes(config_mod.atomic_write_text)
+    monkeypatch.setattr(config_mod, "atomic_write_text", spy)
+    yield spy
+    spy.release_all()
+
+
+@pytest.fixture
+def delay(monkeypatch):
+    """Sets SAVE_LATER_DELAY (seconds) for the test."""
+    from memanga import config as config_mod
+
+    def set_delay(seconds):
+        monkeypatch.setattr(config_mod, "SAVE_LATER_DELAY", seconds)
+    return set_delay
+
+
+def _on_disk(cfg, key):
+    import yaml
+    data = yaml.safe_load(cfg.config_path.read_text(encoding="utf-8"))
+    for part in key.split("."):
+        data = data.get(part) if isinstance(data, dict) else None
+    return data
+
+
+def _wait_for(condition, timeout=5.0):
+    import time
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "condition not met in time"
+        time.sleep(0.005)
+
+
+class TestSaveLater:
+    """A save_later request is written a moment later on a worker thread.
+    Saves publish in snapshot order, a request is never dropped silently,
+    a failure is never retried in a loop, and an unloaded config is never
+    written."""
+
+    WRITER = "memanga-config-save"
+
+    def test_requests_are_written_once_after_the_delay(
+            self, config, writes, delay):
+        import time
+        delay(0.3)
+        start = time.monotonic()
+        config.set("test.first", "one")
+        config.save_later()
+        config.set("test.second", "two")
+        config.save_later()
+        assert config.save_pending
+        _wait_for(lambda: not config.save_pending and config._writer is None)
+        assert writes.threads() == [self.WRITER]
+        assert writes.calls[0][1] - start >= 0.3
+        assert _on_disk(config, "test.first") == "one"
+        assert _on_disk(config, "test.second") == "two"
+
+    def test_the_due_time_comes_from_the_first_request(
+            self, config, writes, delay):
+        delay(60)
+        config.set("test.value", "one")
+        config.save_later()
+        due = config._due
+        config.set("test.value", "two")
+        config.save_later()
+        assert config._due == due
+        assert writes.calls == []
+        assert config.flush_pending()
+
+    def test_a_save_covers_the_waiting_requests(self, config, writes, delay):
+        import threading
+        delay(60)
+        config.set("test.value", "one")
+        config.save_later()
+        config.save()
+        assert not config.save_pending
+        assert writes.threads() == [threading.current_thread().name]
+        assert config.flush_pending()
+        assert config._writer is None
+        assert len(writes.calls) == 1
+        assert _on_disk(config, "test.value") == "one"
+
+    def test_flush_writes_at_once(self, config, writes, delay):
+        import time
+        delay(60)
+        config.set("test.value", "one")
+        config.save_later()
+        start = time.monotonic()
+        assert config.flush_pending() is True
+        assert time.monotonic() - start < 5
+        assert writes.threads() == [self.WRITER]
+        assert not config.save_pending and config._writer is None
+        assert _on_disk(config, "test.value") == "one"
+
+    def test_flush_with_nothing_waiting_writes_nothing(self, config, writes):
+        assert config.flush_pending() is True
+        assert writes.calls == []
+        assert config._writer is None
+
+    def test_a_request_during_a_write_is_written_after_it(
+            self, config, writes, delay):
+        delay(0.01)
+        entered, release = writes.hold_next()
+        config.set("test.first", "first-value")
+        config.save_later()
+        assert entered.wait(5)
+        config.set("test.second", "second-value")
+        config.save_later()
+        assert config.save_pending
+        release.set()
+        assert config.flush_pending()
+        assert len(writes.calls) == 2
+        assert "second-value" not in writes.calls[0][2]
+        assert "second-value" in writes.calls[1][2]
+        assert _on_disk(config, "test.second") == "second-value"
+
+    def test_a_newer_save_is_not_undone_by_a_held_background_write(
+            self, config, writes, delay):
+        import threading
+        delay(0.01)
+        entered, release = writes.hold_next()
+        config.set("test.value", "older")
+        config.save_later()
+        assert entered.wait(5)  # the worker's snapshot holds "older"
+        config.set("test.value", "newer")
+        saver = threading.Thread(target=config.save, daemon=True)
+        saver.start()
+        saver.join(0.2)
+        assert saver.is_alive()  # waits for the write in progress
+        release.set()
+        saver.join(5)
+        assert not saver.is_alive()
+        assert config.flush_pending()
+        assert _on_disk(config, "test.value") == "newer"
+        assert "newer" in writes.calls[-1][2]
+
+    def test_saves_on_several_threads_end_with_the_newest(
+            self, config, writes):
+        import threading
+        entered, release = writes.hold_next()
+        config.set("test.value", "first")
+        threads = [threading.Thread(target=config.save, daemon=True)]
+        threads[0].start()
+        assert entered.wait(5)
+        seq = config._snapshot_seq
+        for step, value in enumerate(("older", "newer"), start=1):
+            config.set("test.value", value)
+            threads.append(threading.Thread(target=config.save, daemon=True))
+            threads[-1].start()
+            _wait_for(lambda step=step: config._snapshot_seq == seq + step)
+        release.set()
+        for thread in threads:
+            thread.join(5)
+            assert not thread.is_alive()
+        assert _on_disk(config, "test.value") == "newer"
+        assert "newer" in writes.calls[-1][2]
+        assert 2 <= len(writes.calls) <= 3
+
+    def test_an_older_snapshot_is_skipped_once_a_newer_one_is_published(
+            self, config, writes):
+        """Forced order: the older snapshot reaches the write lock only
+        after the newer one was published. The test thread holds the write
+        lock first (only it, while no thread holds or waits for ``_lock``)
+        and saves newer data inside it; the lock is reentrant."""
+        import threading
+        seq = config._snapshot_seq
+        config._save_lock.acquire()
+        try:
+            config.set("test.value", "older")
+            older = threading.Thread(target=config.save, name="older",
+                                     daemon=True)
+            older.start()
+            _wait_for(lambda: config._snapshot_seq == seq + 1)
+            older.join(0.2)
+            assert older.is_alive()  # its snapshot waits for the write lock
+            config.set("test.value", "newer")
+            config.save()
+            assert config._published_seq == seq + 2
+        finally:
+            config._save_lock.release()
+        older.join(5)
+        assert not older.is_alive()
+        # The older one wrote nothing; the file is the newer snapshot.
+        assert [name for name, _at, _text in writes.calls] == [
+            threading.current_thread().name]
+        assert _on_disk(config, "test.value") == "newer"
+        assert config._published_seq == seq + 2
+
+    def test_a_snapshot_from_before_a_reload_is_skipped(
+            self, config, writes):
+        """Forced order: a snapshot taken before a reload reaches the write
+        lock only after the reload. Held as in the test above."""
+        import threading
+        config.set("test.value", "on disk")
+        config.save()
+        seq = config._snapshot_seq
+        config._save_lock.acquire()
+        try:
+            config.set("test.value", "before reload")
+            stale = threading.Thread(target=config.save, name="stale",
+                                     daemon=True)
+            stale.start()
+            _wait_for(lambda: config._snapshot_seq == seq + 1)
+            stale.join(0.2)
+            assert stale.is_alive()
+            config.reload()
+            assert config.get("test.value") == "on disk"
+        finally:
+            config._save_lock.release()
+        stale.join(5)
+        assert not stale.is_alive()
+        assert [name for name, _at, _text in writes.calls] == [
+            threading.current_thread().name]  # the setup's save only
+        assert _on_disk(config, "test.value") == "on disk"
+
+    def test_a_request_during_a_failing_write_is_written_by_a_later_try(
+            self, config, writes, delay, caplog):
+        delay(0.01)
+        entered, release = writes.hold_next()
+        writes.fail_next = 1  # the held write fails, later ones succeed
+        config.set("test.first", "first-value")
+        with caplog.at_level("ERROR", logger="memanga.config"):
+            config.save_later()
+            assert entered.wait(5)
+            config.set("test.second", "second-value")
+            config.save_later()  # during the write that will fail
+            release.set()
+            # No flush, no new request: the same worker tries again.
+            _wait_for(lambda: not config.save_pending
+                      and config._writer is None)
+        assert config._failures == 1
+        assert caplog.text.count("Could not save the settings") == 1
+        assert writes.threads() == [self.WRITER, self.WRITER]
+        assert _on_disk(config, "test.first") == "first-value"
+        assert _on_disk(config, "test.second") == "second-value"
+
+    # A save in flight whose snapshot covers every request: the worker,
+    # coming due meanwhile, waits for it instead of writing again.
+
+    @staticmethod
+    def _held_save(config, writes):
+        """A synchronous save on thread "saver" whose write is held;
+        returns (thread, release, errors)."""
+        import threading
+        entered, release = writes.hold_next()
+        errors = []
+
+        def run():
+            try:
+                config.save()
+            except Exception as error:
+                errors.append(error)
+        saver = threading.Thread(target=run, name="saver", daemon=True)
+        saver.start()
+        assert entered.wait(5)
+        return saver, release, errors
+
+    @staticmethod
+    def _past_due(config):
+        import time
+        due = config._due
+        assert due is not None
+        _wait_for(lambda: time.monotonic() > due + 0.1)
+
+    def test_a_save_in_progress_covers_a_request_coming_due(
+            self, config, writes, delay):
+        delay(0.3)
+        config.set("test.value", "covered")
+        config.save_later()
+        saver, release, errors = self._held_save(config, writes)
+        self._past_due(config)  # the worker came due during the write
+        assert writes.threads() == ["saver"]
+        release.set()
+        saver.join(5)
+        _wait_for(lambda: config._writer is None)
+        assert errors == []
+        assert writes.threads() == ["saver"]  # no second write
+        assert not config.save_pending
+        assert _on_disk(config, "test.value") == "covered"
+
+    def test_a_request_during_a_covering_save_is_still_written(
+            self, config, writes, delay):
+        delay(0.3)
+        config.set("test.first", "first-value")
+        config.save_later()
+        saver, release, errors = self._held_save(config, writes)
+        self._past_due(config)
+        config.set("test.second", "second-value")
+        config.save_later()  # not covered by the save in flight
+        release.set()
+        saver.join(5)
+        _wait_for(lambda: not config.save_pending
+                  and config._writer is None)
+        assert errors == []
+        assert writes.threads() == ["saver", self.WRITER]
+        assert "second-value" in writes.calls[1][2]
+        assert _on_disk(config, "test.first") == "first-value"
+        assert _on_disk(config, "test.second") == "second-value"
+
+    def test_a_failed_covering_save_leaves_the_request_to_the_worker(
+            self, config, writes, delay):
+        delay(0.3)
+        config.set("test.value", "kept")
+        config.save_later()
+        writes.fail_next = 1  # the held save's write fails
+        saver, release, errors = self._held_save(config, writes)
+        self._past_due(config)
+        release.set()
+        saver.join(5)
+        # No flush, no new request: the waiting worker writes it once.
+        _wait_for(lambda: not config.save_pending
+                  and config._writer is None)
+        assert [type(e) for e in errors] == [OSError]
+        assert writes.threads() == ["saver", self.WRITER]
+        assert config._failures == 0  # the failure was the saver's
+        assert _on_disk(config, "test.value") == "kept"
+
+    def test_reload_ends_a_worker_waiting_on_a_covering_save(
+            self, config, writes, delay):
+        import threading
+        import time
+        delay(0.3)
+        config.set("test.value", "covered")
+        config.save_later()
+        saver, release, errors = self._held_save(config, writes)
+        self._past_due(config)
+        reloaded = []
+
+        def reload():
+            config.reload()  # waits for the write in progress
+            reloaded.append(time.monotonic())
+        reloader = threading.Thread(target=reload, daemon=True)
+        reloader.start()
+        reloader.join(0.2)
+        assert reloader.is_alive()
+        release.set()
+        for thread in (saver, reloader):
+            thread.join(5)
+            assert not thread.is_alive()
+        _wait_for(lambda: config._writer is None)
+        assert errors == []
+        assert writes.threads() == ["saver"]  # nothing after the reload
+        assert all(at < reloaded[0] for _name, at, _text in writes.calls)
+        assert not config.save_pending
+        assert config.get("test.value") == "covered"
+
+    def test_a_holder_of_the_lock_can_save_during_a_background_write(
+            self, config, writes, delay):
+        import threading
+        delay(0.01)
+        entered, release = writes.hold_next()
+        config.set("test.value", "background")
+        config.save_later()
+        assert entered.wait(5)
+
+        def change_and_save():
+            # As the tracker importer does: the config lock held across
+            # a change and its save.
+            with config._lock:
+                config.set("test.value", "held")
+                config.save()
+        holder = threading.Thread(target=change_and_save, daemon=True)
+        holder.start()
+        holder.join(0.2)
+        assert holder.is_alive()
+        release.set()
+        holder.join(5)
+        assert not holder.is_alive()
+        assert config.flush_pending()
+        assert _on_disk(config, "test.value") == "held"
+
+    def test_the_worker_waits_for_a_holder_of_the_lock(
+            self, config, writes, delay):
+        import time
+        delay(0.01)
+        with config._lock:
+            config.set("test.value", "requested")
+            config.save_later()
+            time.sleep(0.2)  # the worker is due and waits for the lock
+            assert writes.calls == []
+            config.set("test.value", "held")
+            config.save()
+        assert config.flush_pending()
+        assert config._writer is None
+        assert _on_disk(config, "test.value") == "held"
+
+    def test_reset_during_a_background_write_does_not_deadlock(
+            self, config, writes, delay):
+        import threading
+        delay(0.01)
+        entered, release = writes.hold_next()
+        config.set("gui.sort_by", "status")
+        config.save_later()
+        assert entered.wait(5)
+        resetter = threading.Thread(target=config.reset, daemon=True)
+        resetter.start()
+        resetter.join(0.2)
+        assert resetter.is_alive()
+        release.set()
+        resetter.join(5)
+        assert not resetter.is_alive()
+        assert config.flush_pending()
+        assert _on_disk(config, "gui.sort_by") == "title"
+
+    def test_a_failed_write_is_kept_and_never_retried_in_a_loop(
+            self, config, writes, delay, caplog, monkeypatch):
+        import threading
+        import time
+        delay(0.01)
+        uncaught = []
+        monkeypatch.setattr(threading, "excepthook", uncaught.append)
+        writes.fail = True
+        config.set("test.secret", "s3cret-value")
+        with caplog.at_level("ERROR", logger="memanga.config"):
+            config.save_later()
+            _wait_for(lambda: config._failures == 1
+                      and config._writer is None)
+        assert config.save_pending
+        assert "OSError" in caplog.text
+        assert "s3cret-value" not in caplog.text
+        assert "No space" not in caplog.text
+        time.sleep(0.2)
+        assert len(writes.calls) == 1  # no retry loop
+        assert config.flush_pending() is False  # one more try, failed
+        assert len(writes.calls) == 2
+        assert config.save_pending and config._writer is None
+        writes.fail = False
+        config.save()
+        assert not config.save_pending
+        assert config.flush_pending() is True
+        assert len(writes.calls) == 3
+        assert uncaught == []
+        assert _on_disk(config, "test.secret") == "s3cret-value"
+
+    def test_a_request_after_a_failure_tries_again(
+            self, config, writes, delay):
+        delay(0.01)
+        writes.fail = True
+        config.set("test.value", "one")
+        config.save_later()
+        _wait_for(lambda: config._failures == 1 and config._writer is None)
+        writes.fail = False
+        config.set("test.value", "two")
+        config.save_later()
+        _wait_for(lambda: not config.save_pending and config._writer is None)
+        assert len(writes.calls) == 2
+        assert _on_disk(config, "test.value") == "two"
+
+    def test_flush_gives_up_after_its_timeout_and_can_be_repeated(
+            self, config, writes, delay):
+        import time
+        delay(0.01)
+        entered, release = writes.hold_next()
+        config.set("test.value", "slow")
+        config.save_later()
+        assert entered.wait(5)
+        start = time.monotonic()
+        assert config.flush_pending(timeout=0.2) is False
+        assert time.monotonic() - start < 2
+        assert config.save_pending
+        release.set()
+        assert config.flush_pending() is True
+        assert len(writes.calls) == 1
+        assert _on_disk(config, "test.value") == "slow"
+
+    def test_an_unloaded_config_never_writes(
+            self, isolated_home, writes, delay):
+        from memanga.config import Config, ConfigError
+        delay(0.01)
+        path = isolated_home / ".config" / "memanga" / "config.yaml"
+        path.write_text("manga: [unclosed\n", encoding="utf-8")
+        cfg = Config(tolerate_errors=True)
+        cfg.set("test.value", "x")
+        with pytest.raises(ConfigError):
+            cfg.save_later()
+        assert not cfg.save_pending and cfg._writer is None
+        assert cfg.flush_pending() is True
+        assert writes.calls == []
+        assert path.read_text(encoding="utf-8") == "manga: [unclosed\n"
+
+    def test_reload_drops_the_waiting_requests(self, config, writes, delay):
+        delay(60)
+        config.set("test.value", "unsaved")
+        config.save_later()
+        config.reload()
+        assert not config.save_pending
+        assert config.get("test.value") is None
+        assert config.flush_pending() is True
+        assert writes.calls == []
+
+    def test_no_snapshot_from_before_a_reload_is_written_after_it(
+            self, config, writes, delay):
+        import threading
+        import time
+        delay(0.01)
+        entered, release = writes.hold_next()
+        config.set("test.value", "background")
+        config.save_later()
+        assert entered.wait(5)
+        seq = config._snapshot_seq
+        config.set("test.value", "before reload")
+        saver = threading.Thread(target=config.save, daemon=True)
+        saver.start()
+        _wait_for(lambda: config._snapshot_seq == seq + 1)
+        reloaded = []
+
+        def reload():
+            config.reload()
+            reloaded.append(time.monotonic())
+        reloader = threading.Thread(target=reload, daemon=True)
+        reloader.start()
+        reloader.join(0.2)
+        assert reloader.is_alive()  # waits for the write in progress
+        release.set()
+        for thread in (saver, reloader):
+            thread.join(5)
+            assert not thread.is_alive()
+        # Whichever went first, the file is what the reload read, and
+        # nothing was written after the reload.
+        assert _on_disk(config, "test.value") == config.get("test.value")
+        assert all(at < reloaded[0] for _name, at, _text in writes.calls)
+        assert config.flush_pending()
+
+    # A writer thread that can't be started leaves no writer behind: the
+    # failure is counted and logged (its type only), the request stays
+    # unsaved, and a later flush or request starts a writer again.
+
+    @classmethod
+    def _refuse_writer_start(cls, monkeypatch):
+        """Thread.start raises for the settings writer only. Returns a
+        function that puts the real start back."""
+        import threading
+        real_start = threading.Thread.start
+
+        def start(thread):
+            if thread.name == cls.WRITER:
+                raise RuntimeError("can't start new thread")
+            return real_start(thread)
+        monkeypatch.setattr(threading.Thread, "start", start)
+        return lambda: monkeypatch.setattr(threading.Thread, "start",
+                                           real_start)
+
+    def test_a_writer_that_cannot_start_is_retried_by_a_flush(
+            self, config, writes, delay, monkeypatch, caplog):
+        delay(0.01)
+        restore = self._refuse_writer_start(monkeypatch)
+        config.set("test.value", "sentinel-config-value")
+        with caplog.at_level("ERROR", logger="memanga.config"):
+            config.save_later()  # does not raise
+            assert config._writer is None
+            assert config._failures == 1
+            assert config.save_pending
+            # Still can't start: refused at once, not after the bound.
+            assert config.flush_pending() is False
+            assert config._writer is None
+            assert config._failures == 2
+            assert config.save_pending
+        messages = [r.getMessage() for r in caplog.records
+                    if r.name == "memanga.config"]
+        assert len(messages) == 2
+        for message in messages:
+            assert "Could not start saving the settings" in message
+            assert "RuntimeError" in message
+            assert "sentinel-config-value" not in message
+        assert writes.calls == []
+
+        restore()
+        assert config.flush_pending() is True
+        assert not config.save_pending and config._writer is None
+        assert writes.threads() == [self.WRITER]
+        assert _on_disk(config, "test.value") == "sentinel-config-value"
+
+    def test_a_later_request_starts_the_writer_again(
+            self, config, writes, delay, monkeypatch, caplog):
+        delay(0.01)
+        restore = self._refuse_writer_start(monkeypatch)
+        config.set("test.first", "one")
+        with caplog.at_level("ERROR", logger="memanga.config"):
+            config.save_later()
+        assert config._writer is None
+        assert config._failures == 1
+        assert config.save_pending
+        assert writes.calls == []
+
+        restore()
+        config.set("test.second", "two")
+        config.save_later()
+        _wait_for(lambda: not config.save_pending
+                  and config._writer is None)
+        assert writes.threads() == [self.WRITER]
+        assert _on_disk(config, "test.first") == "one"
+        assert _on_disk(config, "test.second") == "two"
+        assert config.flush_pending() is True
+
+
 class TestPartialChapterConfig:
     """Partial-chapter tolerance settings (issue #86)."""
 
@@ -779,3 +1429,64 @@ class TestTypedDelivery:
         from memanga.config import PostProcessingSettings
         assert (asdict(PostProcessingSettings())
                 == config._default_config()["delivery"]["post_processing"])
+
+
+class TestReaderOptionKeys:
+    """Global defaults of the reader's View options."""
+
+    KEYS = {
+        "reader.direction": ("choice", ("rtl", "ltr"), "rtl"),
+        "reader.fit": ("choice", ("page", "width", "height", "original"),
+                       "page"),
+        "reader.cover_alone": ("bool", None, True),
+        "reader.strip_width": ("choice",
+                               ("narrow", "medium", "wide", "window"),
+                               "medium"),
+        "reader.page_gap": ("choice", ("none", "small"), "none"),
+        "reader.click_zones": ("bool", None, True),
+    }
+
+    def test_defaults_kinds_and_choices(self, config):
+        from memanga.config import CONFIG_KEYS, config_key_spec
+        defaults = config._default_config()["reader"]
+        for key, (kind, choices, default) in self.KEYS.items():
+            assert key in CONFIG_KEYS
+            spec = config_key_spec(key)
+            assert spec["kind"] == kind
+            if choices is not None:
+                assert tuple(spec["choices"]) == choices
+            assert defaults[key.split(".", 1)[1]] == default
+            assert config._known(key) == default
+
+    @pytest.mark.parametrize("key,text,expected", [
+        ("reader.direction", "ltr", "ltr"),
+        ("reader.fit", "height", "height"),
+        ("reader.cover_alone", "off", False),
+        ("reader.strip_width", "window", "window"),
+        ("reader.page_gap", "small", "small"),
+        ("reader.click_zones", "no", False),
+    ])
+    def test_set_accepts_valid_values(self, key, text, expected):
+        from memanga.config import parse_config_value
+        value = parse_config_value(key, text)
+        assert value == expected
+        assert type(value) is type(expected)
+
+    @pytest.mark.parametrize("key,text", [
+        ("reader.direction", "up"),
+        ("reader.fit", "stretch"),
+        ("reader.cover_alone", "maybe"),
+        ("reader.strip_width", "huge"),
+        ("reader.page_gap", "large"),
+        ("reader.click_zones", "sometimes"),
+    ])
+    def test_set_refuses_invalid_values(self, key, text):
+        from memanga.config import parse_config_value
+        with pytest.raises(ValueError):
+            parse_config_value(key, text)
+
+    def test_invalid_stored_value_reads_as_the_default(self, config):
+        config.set("reader.direction", "sideways")
+        config.set("reader.cover_alone", "yes")
+        assert config._known("reader.direction") == "rtl"
+        assert config._known("reader.cover_alone") is True

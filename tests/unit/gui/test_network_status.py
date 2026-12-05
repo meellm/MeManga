@@ -497,3 +497,29 @@ class TestOfflineBanner:
         b = OfflineBanner(None, on_retry=lambda: called.append(1))
         b._retry_btn.click()
         assert called == [1]
+
+    def test_suppressed_hides_and_release_shows_the_current_state(
+            self, qapp, theme, event_bus):
+        # The reader's fullscreen suppresses the banner; releasing it
+        # shows the online state as it is then, also when it changed
+        # while suppressed.
+        from memanga.gui.components.offline_banner import OfflineBanner
+        b = OfflineBanner(None, events=event_bus)
+        b.set_online(False)
+        assert not b.isHidden()
+        b.set_suppressed(True)
+        assert b.isHidden()
+        b.set_suppressed(False)
+        assert not b.isHidden()  # still offline
+        b.set_suppressed(True)
+        event_bus.publish("network_online", {})
+        event_bus.poll()
+        assert b.isHidden()
+        b.set_suppressed(False)
+        assert b.isHidden()  # online by now
+        b.set_suppressed(True)
+        event_bus.publish("network_offline", {})
+        event_bus.poll()
+        assert b.isHidden()  # offline, but suppressed
+        b.set_suppressed(False)
+        assert not b.isHidden()

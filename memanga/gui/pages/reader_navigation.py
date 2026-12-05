@@ -297,6 +297,13 @@ class ReaderNavigationMixin:
             return f"Next: Chapter {next_chapter} >>"
         return "Next Chapter >>"
 
+    def _next_panel_name(self, next_chapter) -> str:
+        """The footer button's accessible name, set with its caption (the
+        caption's arrows are decoration)."""
+        if next_chapter is not None:
+            return f"Next chapter: Chapter {next_chapter}"
+        return "Next chapter"
+
     def _refresh_next_controls(self):
         """Re-evaluate whether a next downloaded chapter exists and
         show/hide the Next controls accordingly. Safe to call after a
@@ -311,13 +318,17 @@ class ReaderNavigationMixin:
             try:
                 self._next_footer_btn.setText(
                     self._next_footer_label(next_ch))
+                self._next_footer_btn.setAccessibleName(
+                    self._next_panel_name(next_ch))
             except RuntimeError:
                 pass
-        for widget in (self._next_btn, self._next_footer):
+        shown = ((self._next_btn, has_next), (self._next_footer, has_next),
+                 (self._no_next_label, not has_next))
+        for widget, visible in shown:
             if widget is None:
                 continue
             try:
-                widget.setVisible(has_next)
+                widget.setVisible(visible)
             except RuntimeError:
                 # Widget was deleted by a chapter reload; the fresh build
                 # will re-evaluate visibility itself.

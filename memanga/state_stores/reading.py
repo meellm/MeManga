@@ -47,10 +47,15 @@ class ReadingStore(StateDomain):
     # `read_chapters` (the read set): this stores *where inside a chapter*
     # the reader left off, so reopening a chapter can restore the exact
     # page (paged mode) or scroll offset (webtoon/strip mode).
+    # ``page_offset`` (fraction of the page at the top of the viewport)
+    # and ``page_count`` (pages in the chapter when saved) are stored only
+    # when given, so a record without them keeps its earlier shape.
 
     def set_position(self, manga_title: str, chapter, mode: str,
                      page_index: Optional[int] = None,
-                     scroll_ratio: Optional[float] = None) -> None:
+                     scroll_ratio: Optional[float] = None,
+                     page_offset: Optional[float] = None,
+                     page_count: Optional[int] = None) -> None:
         """Save the in-chapter resume position for a manga/chapter."""
         if chapter is None or str(chapter).strip() == "":
             return
@@ -69,6 +74,10 @@ class ReadingStore(StateDomain):
                 pos["page_index"] = max(0, int(page_index))
             if scroll_ratio is not None:
                 pos["scroll_ratio"] = min(1.0, max(0.0, float(scroll_ratio)))
+            if page_offset is not None:
+                pos["page_offset"] = min(1.0, max(0.0, float(page_offset)))
+            if page_count is not None:
+                pos["page_count"] = max(0, int(page_count))
             positions[str(chapter)] = pos
             self._backend._mark_dirty()
 

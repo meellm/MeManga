@@ -296,8 +296,9 @@ KEYS: Dict[str, KeyDoc] = {
         missing="Missing until you switch the layout; `grid` is used."),
     "gui.reader_view_mode": KeyDoc(
         "Reader layout for a manga without a layout of its own. A layout "
-        "chosen in the reader is stored with the manga; this key is only "
-        "written when that manga is no longer in the library.",
+        "chosen in the reader is stored with the manga; this key is "
+        "written by \"Use as default for all series\" in the reader's View "
+        "options, and when that manga is no longer in the library.",
         kind="one of `continuous`, `single`, `double`",
         missing=(
             "While it is missing, `continuous` is used, or `double` when "
@@ -326,6 +327,34 @@ KEYS: Dict[str, KeyDoc] = {
         "Delete a chapter's downloaded file after you have read it in the "
         "built-in reader.",
         desktop="Settings → Advanced"),
+    "reader.direction": KeyDoc(
+        "Reading direction of the single-page and two-page layouts: `rtl` "
+        "(right to left, as manga) or `ltr`. In a spread the lower page "
+        "number is on the right with `rtl`, and the left arrow key goes "
+        "forward. A manga's own choice wins over this.",
+        desktop="View options in the reader"),
+    "reader.fit": KeyDoc(
+        "How a page fits the window in the single-page and two-page "
+        "layouts: the whole page, the width, the height, or the original "
+        "size. A manga's own choice wins over this.",
+        desktop="View options in the reader"),
+    "reader.cover_alone": KeyDoc(
+        "Show the first page alone in the two-page layout, so spreads pair "
+        "as printed. A manga's own choice wins over this.",
+        desktop="View options in the reader"),
+    "reader.strip_width": KeyDoc(
+        "Width of the continuous strip: `narrow`, `medium`, `wide` or "
+        "`window` (as wide as the window). A manga's own choice wins over "
+        "this.",
+        desktop="View options in the reader"),
+    "reader.page_gap": KeyDoc(
+        "Space between pages in the continuous strip: `none` or `small`. A "
+        "manga's own choice wins over this.",
+        desktop="View options in the reader"),
+    "reader.click_zones": KeyDoc(
+        "In the single-page and two-page layouts of the built-in reader, "
+        "clicking the left or right third of the reading area, margins beside "
+        "the page included, turns the page."),
 
     # ── MangaDex ───────────────────────────────────────────────────────
     "mangadex.data_saver": KeyDoc(

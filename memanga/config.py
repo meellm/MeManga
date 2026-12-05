@@ -7,7 +7,9 @@ import math
 import os
 import sys
 import threading
+import time
 import yaml
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, List, Mapping, Optional
@@ -42,6 +44,12 @@ CONFIG_SCHEMA_VERSION = 1
 _CONFIG_MIGRATIONS = {
     0: add_schema_version,
 }
+
+# Config.save_later(): seconds from the first unsaved request to the
+# write, which runs on a worker thread. Config.flush_pending(): longest
+# wait, in seconds, for that write by default.
+SAVE_LATER_DELAY = 0.3
+FLUSH_TIMEOUT = 5.0
 
 
 def platform_config_dir(platform=None, environ=None, home=None) -> Path:
@@ -265,10 +273,19 @@ class DeliverySettings:
 class Config:
     """Manages configuration file.
 
-    Thread-safe: a single ``_lock`` serializes both `_data` mutations from
-    background threads (cover backfill, cover fetch on add) and the YAML
-    write itself. Writes are atomic via tempfile + os.replace so a crash
-    mid-save can never truncate the user's config.
+    Thread-safe: ``_lock`` serializes `_data` mutations from background
+    threads (cover backfill, cover fetch on add) and the YAML snapshot
+    of each save. ``_save_lock`` serializes the file writes, and a newer
+    snapshot is never overwritten on disk by an older one (see
+    ``save``). Lock order: ``_lock``, then ``_save_lock``, then
+    ``_pending``; callers outside this class may hold ``_lock`` around a
+    ``save()``, and ``writes_held`` holds the first two for a caller that
+    puts config.yaml back itself. Writes are atomic via tempfile +
+    os.replace so a crash mid-save can never truncate the user's config.
+
+    ``save_later`` writes on a worker thread a moment after the first
+    unsaved request; ``flush_pending`` writes what is still waiting and
+    says whether everything requested is on disk.
 
     With ``tolerate_errors=True`` an unreadable or invalid config file
     does not raise: defaults are loaded, the problem is kept in
@@ -293,6 +310,29 @@ class Config:
         self.config_path = self.config_dir / "config.yaml"
         self.config_dir.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        # Publication order of the saves: each snapshot gets a number
+        # under _lock; a write takes _save_lock and is skipped when a
+        # later snapshot (or a reload) is already the file's content.
+        # Reentrant: a writes_held() block saves inside it.
+        self._save_lock = threading.RLock()
+        self._snapshot_seq = 0
+        self._published_seq = 0
+        # save_later() bookkeeping, under _pending (a leaf lock: nothing
+        # else is taken while it is held). Each request takes the next
+        # number in _requested; _saved is the highest request a
+        # successful save's snapshot covered. Unsaved while
+        # _requested > _saved. _due is when the worker writes, _writer
+        # the worker thread, _failures counts its failed writes.
+        self._pending = threading.Condition(threading.Lock())
+        self._requested = 0
+        self._saved = 0
+        self._due: Optional[float] = None
+        self._writer: Optional[threading.Thread] = None
+        self._failures = 0
+        # Saves between their snapshot and the end of their write:
+        # snapshot number -> the request number it covers. The worker does
+        # not write again while one of them covers every request.
+        self._inflight = {}
         self._tolerate_errors = tolerate_errors
         self.load_error = None
         self._data = self._load()
@@ -397,6 +437,15 @@ class Config:
             # stays on disk after it is read unless the user opts in.
             "reader": {
                 "remove_after_read": False,
+                # Reader view defaults; a manga's own choice (stored on
+                # its library entry) wins over these.
+                "direction": "rtl",
+                "fit": "page",
+                "cover_alone": True,
+                "strip_width": "medium",
+                "page_gap": "none",
+                # Clicking the left or right third of a page turns it.
+                "click_zones": True,
             },
             "mangadex": {
                 "data_saver": False,
@@ -425,9 +474,19 @@ class Config:
 
         Useful when another process (e.g. the CLI) has updated the file
         and this instance needs to pick up the changes.
+
+        A write already in progress finishes first. A snapshot taken
+        before the reload is never written after it, and requests from
+        ``save_later`` are dropped with the changes they were for.
         """
         with self._lock:
-            self._data = self._load()
+            with self._save_lock:
+                self._data = self._load()
+                self._published_seq = self._snapshot_seq
+            with self._pending:
+                self._saved = self._requested
+                self._due = None
+                self._pending.notify_all()
 
     def get(self, key, default=None):
         """Get a config value."""
@@ -453,27 +512,219 @@ class Config:
                 data = data[k]
             data[keys[-1]] = value
     
-    @timed("config.save")
-    def save(self):
-        """Save config to file atomically. Thread-safe.
-
-        Snapshots `_data` under the lock, then writes to a temp file and
-        atomically replaces the live file. Concurrent saves serialize on
-        the lock instead of fighting over the same file descriptor.
-        """
+    def _refuse_if_unloaded(self):
         if self.load_error:
             raise ConfigError(
                 f"Refusing to overwrite {self.config_path}, which could not "
                 f"be loaded: {self.load_error}"
             )
+
+    @timed("config.save")
+    def save(self):
+        """Save config to file atomically. Thread-safe.
+
+        Snapshots `_data` under ``_lock``, then writes to a temp file and
+        atomically replaces the live file under ``_save_lock``. Saves on
+        several threads publish in snapshot order: a write whose snapshot
+        is older than the file's content is skipped, since the later
+        snapshot already holds its changes. A successful save also covers
+        every ``save_later`` request made before its snapshot; while it is
+        writing, the save_later worker waits for it instead of writing the
+        same requests again.
+        """
+        self._refuse_if_unloaded()
         with self._lock:
+            self._refuse_if_unloaded()
             payload = yaml.dump(
                 self._data, default_flow_style=False, allow_unicode=True,
             )
+            self._snapshot_seq += 1
+            seq = self._snapshot_seq
+            with self._pending:
+                covers = self._requested
+                self._inflight[seq] = covers
 
-        # Issue #243: keep the previous config as config.yaml.bak.
-        atomic_write_text(self.config_path, payload,
-                          backup_path=self.config_dir / "config.yaml.bak")
+        try:
+            with self._save_lock:
+                if seq > self._published_seq:
+                    # Issue #243: keep the previous config as config.yaml.bak.
+                    atomic_write_text(
+                        self.config_path, payload,
+                        backup_path=self.config_dir / "config.yaml.bak")
+                    self._published_seq = seq
+            with self._pending:
+                if covers > self._saved:
+                    self._saved = covers
+        finally:
+            # Every exit after the snapshot was registered: success, skip
+            # or failure. A waiting worker then decides again.
+            with self._pending:
+                self._inflight.pop(seq, None)
+                self._pending.notify_all()
+
+    @contextmanager
+    def writes_held(self):
+        """Hold ``_lock``, then ``_save_lock``, for a caller that reads
+        config.yaml's bytes and may write them back itself (the tracker
+        importer's commit and rollback).
+
+        Entering waits for a write in progress. Inside the block no write
+        of this Config runs on another thread, so the bytes read are the
+        last published save and nothing replaces the file under the
+        caller. Saves on the holding thread still write (both locks are
+        reentrant).
+
+        Yields ``restored``, to be called inside the block after
+        config.yaml was put back to bytes read inside it. The block's own
+        published saves then no longer count: snapshots taken before the
+        block may publish again, in their order, and the ``save_later``
+        requests those saves covered are unsaved again, with a writer
+        started for them.
+        """
+        with self._lock, self._save_lock:
+            with self._pending:
+                published, saved = self._published_seq, self._saved
+
+            def restored():
+                self._published_seq = published
+                with self._pending:
+                    if self._saved > saved:
+                        self._saved = saved
+                        if self._due is None:
+                            self._due = time.monotonic() + SAVE_LATER_DELAY
+                        if self._writer is None:
+                            self._start_writer()
+                    self._pending.notify_all()
+            yield restored
+
+    @property
+    def save_pending(self) -> bool:
+        """True while a ``save_later`` request is not on disk yet."""
+        with self._pending:
+            return self._requested > self._saved
+
+    def save_later(self):
+        """Save soon, on a worker thread, instead of now.
+
+        The caller has already changed the config in memory. The write
+        starts SAVE_LATER_DELAY seconds after the first request that is
+        not saved yet, so later requests never postpone it, and covers
+        every request made before its snapshot. Any ``save()`` in the
+        meantime covers them as well. A failed write is logged without
+        values and stays unsaved; the next request, ``save()`` or
+        ``flush_pending()`` tries again. Raises ConfigError, writing
+        nothing, while ``load_error`` is set.
+        """
+        self._refuse_if_unloaded()
+        with self._pending:
+            self._requested += 1
+            if self._due is None:
+                self._due = time.monotonic() + SAVE_LATER_DELAY
+            if self._writer is None:
+                self._start_writer()
+            else:
+                # A worker waiting on a covering save in flight: this
+                # request is not covered by it, so it decides again.
+                self._pending.notify_all()
+
+    def flush_pending(self, timeout: float = FLUSH_TIMEOUT) -> bool:
+        """Write what ``save_later`` still has waiting, now.
+
+        Returns True once every request is on disk and no writer thread
+        is left, at once (writing nothing) when nothing is waiting.
+        Returns False when the write failed or did not finish within
+        ``timeout`` seconds; the requests then stay unsaved, a write in
+        progress goes on, and a later call tries again. A failure is
+        not raised here; the worker has logged it.
+        """
+        deadline = time.monotonic() + timeout
+        with self._pending:
+            failures = self._failures
+            if self._requested > self._saved:
+                self._due = time.monotonic()
+                if self._writer is None:
+                    self._start_writer()
+            self._pending.notify_all()
+            while True:
+                if self._requested <= self._saved and self._writer is None:
+                    return True
+                if self._failures != failures:
+                    return False
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._pending.wait(remaining)
+
+    def _start_writer(self) -> bool:
+        """Start the save_later worker. Caller holds ``_pending``.
+
+        When the thread can't be started, no writer is left registered
+        and the failure is counted (a waiting ``flush_pending`` returns
+        False): the requests stay unsaved, and the next ``save_later``,
+        ``save`` or ``flush_pending`` tries again. False then."""
+        writer = threading.Thread(target=self._write_pending,
+                                  name="memanga-config-save", daemon=True)
+        self._writer = writer
+        try:
+            writer.start()
+        except RuntimeError as error:
+            self._writer = None
+            self._failures += 1
+            self._pending.notify_all()
+            # The type only, as for a failed write: no values in the log.
+            logger.error(
+                "Could not start saving the settings (%s); they are kept "
+                "and saved again on the next change or on exit",
+                type(error).__name__)
+            return False
+        return True
+
+    def _write_pending(self):
+        """The save_later worker: wait until due, save, and go on while
+        newer requests wait. Ends when nothing is unsaved, or after a
+        failed write unless a new request arrived during it (no retry
+        loop: every further try needs a request, a save or a flush).
+        When due while a save in flight already covers every request, it
+        waits for that save (each one notifies when it ends) instead of
+        writing the same requests again."""
+        pending = self._pending
+        while True:
+            with pending:
+                while True:
+                    if self._requested <= self._saved:
+                        self._writer = None
+                        self._due = None
+                        pending.notify_all()
+                        return
+                    now = time.monotonic()
+                    if self._due is None:
+                        self._due = now + SAVE_LATER_DELAY
+                    if now >= self._due:
+                        if any(covers >= self._requested
+                               for covers in self._inflight.values()):
+                            pending.wait()
+                            continue
+                        break
+                    pending.wait(self._due - now)
+                attempt = self._requested
+                self._due = None
+            try:
+                self.save()
+            except Exception as error:
+                # Values stay out of the log: the config holds secrets.
+                logger.error(
+                    "Could not save the settings (%s); they are kept and "
+                    "saved again on the next change or on exit",
+                    type(error).__name__)
+                with pending:
+                    self._failures += 1
+                    retry = self._requested > attempt and self._due is not None
+                    if not retry:
+                        self._writer = None
+                        self._due = None
+                    pending.notify_all()
+                    if not retry:
+                        return
 
     def update_manga(self, title, mutator):
         """Atomically mutate the manga entry with the given title.
@@ -608,6 +859,13 @@ class Config:
         """Whether a finished chapter is removed (issue #104). Only a
         real ``true`` turns it on: text like ``"no"`` is truthy (#293)."""
         return self._known("reader.remove_after_read")
+
+    @property
+    def reader_click_zones(self) -> bool:
+        """Whether a click on the left or right third of a page turns it
+        in the built-in reader. Only a real boolean counts; an invalid
+        value reads as the default."""
+        return self._known("reader.click_zones")
 
     @property
     def cron_enabled(self) -> bool:
@@ -812,6 +1070,15 @@ CONFIG_KEYS = {
     # Bounds match MIN/MAX_DISK_LIMIT_MB in gui/cache.py.
     "gui.cover_cache_max_mb": {"kind": "int", "min": 10, "max": 10000},
     "reader.remove_after_read": {"kind": "bool"},
+    # Choices match the reader's options (gui/pages/reader_layout.py).
+    "reader.direction": {"kind": "choice", "choices": ("rtl", "ltr")},
+    "reader.fit": {"kind": "choice",
+                   "choices": ("page", "width", "height", "original")},
+    "reader.cover_alone": {"kind": "bool"},
+    "reader.strip_width": {"kind": "choice",
+                           "choices": ("narrow", "medium", "wide", "window")},
+    "reader.page_gap": {"kind": "choice", "choices": ("none", "small")},
+    "reader.click_zones": {"kind": "bool"},
     "mangadex.data_saver": {"kind": "bool"},
     "mangadex.removed_group_ids": {
         "kind": "list", "read_only": "memanga config --mangadex-remove-group"},

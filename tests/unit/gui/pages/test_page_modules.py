@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from memanga.gui.pages import (reader, reader_input, reader_navigation,
+from memanga.gui.pages import (reader, reader_boundary, reader_chrome,
+                                reader_fullscreen, reader_input,
+                                reader_navigation, reader_seek,
                                 reader_view_modes, settings)
 from memanga.gui.pages import settings_tabs
 from memanga.gui.pages.base import BasePage
@@ -28,6 +30,10 @@ READER_MIXINS = (
     reader_input.ReaderInputMixin,
     reader_navigation.ReaderNavigationMixin,
     reader_view_modes.ReaderViewModeMixin,
+    reader_boundary.ReaderBoundaryMixin,
+    reader_seek.ReaderSeekMixin,
+    reader_chrome.ReaderChromeMixin,
+    reader_fullscreen.ReaderFullscreenMixin,
 )
 PAGES = (
     (settings.SettingsPage, SETTINGS_MIXINS),
@@ -74,6 +80,10 @@ def _relative_imports(path: Path):
     PAGES_DIR / "reader_input.py",
     PAGES_DIR / "reader_navigation.py",
     PAGES_DIR / "reader_view_modes.py",
+    PAGES_DIR / "reader_boundary.py",
+    PAGES_DIR / "reader_seek.py",
+    PAGES_DIR / "reader_chrome.py",
+    PAGES_DIR / "reader_fullscreen.py",
 ])
 def test_mixin_modules_never_import_their_page(path):
     # Pages import their mixins, never the other way round.
@@ -112,7 +122,7 @@ class TestReaderInputDispatch:
         QApplication.sendEvent(page, QKeyEvent(
             QKeyEvent.Type.KeyPress, Qt.Key.Key_Plus,
             Qt.KeyboardModifier.NoModifier))
-        assert page._zoom_level == pytest.approx(1.0 + page.ZOOM_STEP)
+        assert page._zoom_level == pytest.approx(1.10)  # next rung
         QApplication.sendEvent(page, QKeyEvent(
             QKeyEvent.Type.KeyPress, Qt.Key.Key_Minus,
             Qt.KeyboardModifier.NoModifier))
@@ -131,7 +141,7 @@ class TestReaderInputDispatch:
             Qt.MouseButton.NoButton, Qt.KeyboardModifier.ControlModifier,
             Qt.ScrollPhase.NoScrollPhase, False)
         QApplication.sendEvent(target, wheel)
-        assert page._zoom_level == pytest.approx(1.0 + page.ZOOM_STEP)
+        assert page._zoom_level == pytest.approx(1.10)  # next rung
         target.removeEventFilter(page)
 
 

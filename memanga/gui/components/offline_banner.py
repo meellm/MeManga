@@ -35,6 +35,10 @@ class OfflineBanner(QWidget):
         self.setFixedHeight(self.HEIGHT)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._on_retry = on_retry
+        # Shown when offline and not suppressed (the reader's fullscreen
+        # suppresses it); the online state is kept while suppressed.
+        self._online = True
+        self._suppressed = False
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(16, 0, 12, 0)
@@ -68,7 +72,17 @@ class OfflineBanner(QWidget):
     # ── API ───────────────────────────────────────────────────────
 
     def set_online(self, online: bool):
-        self.setVisible(not online)
+        self._online = bool(online)
+        self._apply_visibility()
+
+    def set_suppressed(self, suppressed: bool):
+        """Keep the banner hidden while *suppressed*; releasing it shows
+        the online state as it is then."""
+        self._suppressed = bool(suppressed)
+        self._apply_visibility()
+
+    def _apply_visibility(self):
+        self.setVisible(not self._online and not self._suppressed)
 
     # ── internals ─────────────────────────────────────────────────
 

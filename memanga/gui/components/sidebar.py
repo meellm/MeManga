@@ -445,8 +445,15 @@ class Sidebar(QWidget):
             highlight = "library"
 
         for name, btn in self._buttons.items():
-            on = (name == highlight)
-            btn.setProperty("active", "true" if on else "false")
+            value = "true" if name == highlight else "false"
+            if btn.property("active") == value:
+                # Unchanged (detail ↔ reader both highlight Library): its
+                # style and icon already match. A theme switch restyles
+                # every widget and recolours the icons on its own.
+                continue
+            btn.setProperty("active", value)
+            # The style sheet selects on "active": re-polish so the new
+            # value takes effect.
             btn.style().unpolish(btn)
             btn.style().polish(btn)
             # Recolor leading icon to match active/idle text color.

@@ -6,9 +6,10 @@ import logging
 from datetime import datetime
 
 from PySide6.QtWidgets import (
-    QApplication, QMainWindow, QWidget, QHBoxLayout, QStackedWidget,
+    QApplication, QMainWindow, QMessageBox, QWidget, QHBoxLayout,
+    QStackedWidget,
 )
-from PySide6.QtCore import QTimer, Qt, Signal, Slot
+from PySide6.QtCore import QEvent, QTimer, Qt, Signal, Slot
 from PySide6.QtGui import QShortcut, QKeySequence
 
 from .. import __version__
@@ -20,6 +21,7 @@ from .workers import BackgroundWorker, check_failed_outright
 from .cache import CoverCache
 from .network_status import NetworkMonitor, configured_endpoints, invalid_hosts
 from . import tracker_service
+from . import trash
 from .tracker_service import TrackerService
 from . import theme as T
 from .components.sidebar import Sidebar
@@ -29,6 +31,26 @@ from .focus import disable_scroll_area_focus, focus_into, install_focus_marker
 from .pages.base import BasePage
 
 logger = logging.getLogger(__name__)
+
+KEEP_OPEN_LABEL = "Keep MeManga open"
+CLOSE_UNSAVED_LABEL = "Close without saving"
+
+
+def ask_close_without_saving(parent, heading: str, text: str) -> bool:
+    """Ask whether to close although changes could not be saved. True
+    only when the user picks "Close without saving"; "Keep MeManga open"
+    is the default, and Esc or closing the box keeps MeManga open too."""
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Warning)
+    box.setWindowTitle(heading)
+    box.setText(text)
+    keep = box.addButton(KEEP_OPEN_LABEL, QMessageBox.ButtonRole.RejectRole)
+    close = box.addButton(CLOSE_UNSAVED_LABEL,
+                          QMessageBox.ButtonRole.DestructiveRole)
+    box.setDefaultButton(keep)
+    box.setEscapeButton(keep)
+    box.exec()
+    return box.clickedButton() is close
 
 
 class MeMangaApp(QMainWindow):
@@ -126,6 +148,12 @@ class MeMangaApp(QMainWindow):
         self.events.subscribe(tracker_service.EVENT_ACCOUNTS_CHANGED,
                               self._on_tracker_accounts_changed)
 
+        # The reader's fullscreen (set_reader_fullscreen): on or off, and
+        # what to give back when it ends. Memory only.
+        self._reader_fullscreen = False
+        self._fs_was_maximized = False
+        self._fs_sidebar_was_hidden = False
+
         # Window setup
         self.setWindowTitle(f"MeManga v{__version__}")
         self.resize(1100, 750)
@@ -195,9 +223,10 @@ class MeMangaApp(QMainWindow):
         self._timer.timeout.connect(self.events.poll)
         self._timer.start(100)
 
-        # Periodic state flush
+        # Periodic state flush, written on a background thread; each tick
+        # looks up the current State (reload_data replaces it).
         self._flush_timer = QTimer(self)
-        self._flush_timer.timeout.connect(self.app_state.flush)
+        self._flush_timer.timeout.connect(self._flush_state_later)
         self._flush_timer.start(5000)
 
         # Auto-check on open
@@ -282,6 +311,55 @@ class MeMangaApp(QMainWindow):
     def unregister_tracker_request(self, rid):
         self._pages["settings"].unregister_tracker_request(rid)
 
+    # ── Reader fullscreen ─────────────────────────────────────────────
+
+    def set_reader_fullscreen(self, on: bool):
+        """The window part of the reader's fullscreen: the fullscreen
+        bit, the sidebar and the offline banner. Leaving gives back the
+        maximized state and the sidebar as they were. The flag is set
+        after the state change on entering and cleared before it on
+        leaving, so the window's own change never reaches changeEvent's
+        leave path. The same value twice does nothing."""
+        on = bool(on)
+        if on == self._reader_fullscreen:
+            return
+        full = Qt.WindowState.WindowFullScreen
+        if on:
+            self._fs_was_maximized = bool(
+                self.windowState() & Qt.WindowState.WindowMaximized)
+            self._fs_sidebar_was_hidden = self._sidebar.isHidden()
+            self._sidebar.hide()
+            self._offline_banner.set_suppressed(True)
+            self.setWindowState(self.windowState() | full)
+            self._reader_fullscreen = True
+            return
+        self._reader_fullscreen = False
+        state = self.windowState()
+        if state & full:
+            # Only this call clears the bit; then maximized comes back.
+            # Left from outside, the window manager's state stands.
+            state &= ~full
+            if self._fs_was_maximized:
+                state |= Qt.WindowState.WindowMaximized
+            self.setWindowState(state)
+        if not self._fs_sidebar_was_hidden:
+            self._sidebar.show()
+        self._offline_banner.set_suppressed(False)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        # Fullscreen ended from outside (the window manager or its key)
+        # while the reader had it: the reader leaves through its own one
+        # path. Minimizing keeps the bit and changes nothing.
+        if (event.type() == QEvent.Type.WindowStateChange
+                and getattr(self, "_reader_fullscreen", False)):
+            state = self.windowState()
+            if not (state & Qt.WindowState.WindowFullScreen
+                    or state & Qt.WindowState.WindowMinimized):
+                reader = self._pages.get("reader")
+                if reader is not None:
+                    reader._leave_fullscreen()
+
     def show_page(self, name: str, **kwargs):
         if name == self._current_page and not kwargs:
             return
@@ -332,11 +410,31 @@ class MeMangaApp(QMainWindow):
         self._focus_handoff = None
         focus_into(page)
 
-    def reload_data(self):
+    def reload_data(self) -> bool:
+        """Load config and state again from the same directory. Returns
+        False and keeps both objects when the config's waiting save
+        (Config.save_later) or the state's changes could not be written:
+        their writers could otherwise still write after the new files
+        were loaded, or the changes would be lost. A state that could not
+        be loaded is never written; reloading is the way out of it."""
+        if not self.config.flush_pending():
+            logger.warning("Settings not reloaded: a waiting save failed")
+            return False
+        state = self.app_state
+        if not state.load_error and not state.flush_pending():
+            logger.warning("Settings not reloaded: the state could not be "
+                           "saved")
+            return False
         # Same directory, never the default again (issue #249).
         root = self.config.config_dir
         self.config = Config(root)
         self.app_state = State(root)
+        return True
+
+    def _flush_state_later(self):
+        """The periodic state save: on a background thread, for the State
+        in use now. Never waits on the GUI thread."""
+        self.app_state.flush_later()
 
     # ---- Event Handlers ----
 
@@ -950,24 +1048,98 @@ class MeMangaApp(QMainWindow):
                 self.worker.check_updates(manga_list, self.app_state, self.config)
 
     def closeEvent(self, event):
+        # Reader layout and option choices are written a moment after
+        # the click (Config.save_later). Written here before anything is
+        # stopped: when that fails the user is asked. Keeping MeManga open
+        # (the default) leaves it open and working, and closing again
+        # retries; closing without saving goes on with the close below,
+        # without asking about the settings again.
+        if not self.config.flush_pending():
+            event.ignore()
+            if not ask_close_without_saving(
+                    self, "MeManga",
+                    "Your latest reader settings could not be saved to "
+                    f"{self.config.config_path}.\n\nMeManga stays open so "
+                    "they are not lost. Check that the disk has space and "
+                    "the folder can be written to, then close MeManga again "
+                    "to retry.\n\nIf you close without saving, MeManga "
+                    "closes now and those settings may be lost."):
+                return
+            event.accept()
         # Issue #106: closing the app doesn't route through show_page, so
         # the reader never gets its on_hide save point — ask the current
         # page to persist its reading position before the final flush.
         page = self._pages.get(self._current_page)
         if page is not None and hasattr(page, "save_reading_position"):
             page.save_reading_position()
+        # The state is written here too, before anything is stopped: when
+        # that fails or does not finish in time, the user is asked, as for
+        # the settings above.
+        state = self.app_state
+        state_left_unsaved = False
+        if not state.load_error and not state.flush_pending():
+            event.ignore()
+            if not ask_close_without_saving(
+                    self, "MeManga",
+                    "MeManga could not finish saving your latest library and "
+                    f"reading changes to {state.state_path}: another task "
+                    "was still using them, or the save failed.\n\nMeManga "
+                    "stays open so they are not lost. Wait a moment, then "
+                    "close MeManga again to retry. If this keeps happening, "
+                    "check that the disk has space and the folder can be "
+                    "written to.\n\nIf you close without saving, MeManga "
+                    "closes now and those changes may be lost."):
+                return
+            event.accept()
+            state_left_unsaved = True
         # Issue #389: stop the reader's page workers and finish a deferred
         # remove-after-read before the final flush records it.
         reader = self._pages.get("reader")
         if reader is not None:
-            reader.shutdown_page_loader()
+            # Closing without saving the state moves no finished chapter
+            # to the trash: its removal would be recorded only in the
+            # state that could not be saved.
+            reader.shutdown_page_loader(
+                remove_finished=not state_left_unsaved)
+            # Fullscreen ends after the saves and the shutdown (a refused
+            # close above leaves it on and working). The relayout this
+            # resize may start finds the loader closed: harmless.
+            reader._leave_fullscreen()
         # Tracker work stops between series; a request still running after
         # the grace is abandoned with its daemon thread (its mark stays,
         # so the next start sends at most once). Completions marked from
         # here on are saved by the flush below.
         self._tracker_timer.stop()
         self.trackers.shutdown()
-        self.app_state.flush()
+        # The final save, for what the close itself changed. No periodic
+        # writer starts after it. Past this point the close always goes
+        # on: a failure here is reported, and those last changes may be
+        # lost (the state was saved moments earlier, above).
+        self._flush_timer.stop()
+        state = self.app_state
+        if not state.load_error and not state.flush_pending():
+            logger.error("The last changes could not be saved to %s",
+                         state.state_path.name)
+            if state_left_unsaved:
+                # Asked above and chosen: nothing was saved since.
+                text = ("Your latest library and reading changes could not "
+                        f"be saved to {state.state_path}. MeManga closes "
+                        "now, as you chose; those changes may be lost.")
+            else:
+                text = ("The last changes could not be saved to "
+                        f"{state.state_path}. MeManga closes now; the "
+                        "library and reading changes made before closing "
+                        "were saved, but not those made while closing.")
+                if self.config.reader_remove_after_read:
+                    # The reader's shutdown above may have moved a
+                    # finished chapter; its removal is in the unsaved
+                    # part. Nothing is moved back.
+                    text += (
+                        " A finished chapter may already have been moved "
+                        f"to the {trash.trash_name()} while closing "
+                        "although that could not be recorded, so MeManga "
+                        "may still list it as downloaded.")
+            QMessageBox.warning(self, "MeManga", text)
         self.worker.shutdown()
         if hasattr(self, "network"):
             self.network.stop()

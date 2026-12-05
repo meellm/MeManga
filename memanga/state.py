@@ -8,8 +8,10 @@ reachable as attributes, e.g. ``state.reading`` or ``state.failures``.
 """
 
 import json
+import logging
 import os
 import threading
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime
@@ -39,6 +41,12 @@ STATE_SCHEMA_VERSION = 1
 _STATE_MIGRATIONS = {
     0: add_schema_version,
 }
+
+# Longest flush_pending() waits by default for the background writer (the
+# same bound as the config's waiting save). Read at call time.
+FLUSH_TIMEOUT = 5.0
+
+logger = logging.getLogger(__name__)
 
 
 class StateError(Exception):
@@ -82,7 +90,21 @@ class State:
         # Reentrant so mutators that persist immediately can call save()
         # (and nested public getters) while already holding the lock.
         self._lock = threading.RLock()
-        self._dirty = False
+        # Dirty accounting by generations: _gen counts marked changes
+        # (under _lock), _written_gen is the generation the file holds
+        # (under _write_lock). Neither ever decreases. _dirty is a view.
+        self._gen = 0
+        self._written_gen = 0
+        # Held around every write of state.json after loading, by save()
+        # and by the background writer. Lock order: _lock, then
+        # _write_lock; the background writer never holds both. Reentrant:
+        # a caller inside writes_held() may still save().
+        self._write_lock = threading.RLock()
+        # The one background writer (flush_later) and its failure count.
+        # A leaf lock: nothing else is acquired while it is held.
+        self._flush_cv = threading.Condition(threading.Lock())
+        self._flusher: Optional[threading.Thread] = None
+        self._flush_failures = 0
         # Issue #243: set when state.json exists but cannot be loaded and
         # could not be copied aside or restored; save() then refuses to write so the
         # only copy is never replaced.
@@ -287,19 +309,157 @@ class State:
             )
         with self._lock:
             data_snapshot = json.dumps(self._data, indent=None, default=str)
-            atomic_write_text(self.state_path, data_snapshot,
-                              backup_path=self.backup_path)
-            self._dirty = False
+            gen = self._gen
+            # Waits for a background write in flight; this content is
+            # newer than its snapshot, so it is published after it.
+            with self._write_lock:
+                atomic_write_text(self.state_path, data_snapshot,
+                                  backup_path=self.backup_path)
+                self._written_gen = gen
+
+    @property
+    def _dirty(self) -> bool:
+        """Whether memory holds marked changes the file does not. Exact
+        only while _lock and _write_lock are held; otherwise advisory."""
+        return self._gen != self._written_gen
+
+    @_dirty.setter
+    def _dirty(self, value):
+        # True marks a change; False records that the file holds what
+        # memory holds (a caller that knows it, e.g. a rollback).
+        if value:
+            with self._lock:
+                self._gen += 1
+        else:
+            with self._lock, self._write_lock:
+                self._written_gen = self._gen
 
     def _mark_dirty(self):
         """Mark state as modified. Use flush() to write to disk."""
-        self._dirty = True
+        with self._lock:
+            self._gen += 1
 
     def flush(self):
-        """Write to disk only if state has been modified."""
+        """Write to disk only if state has been modified. Waits for a
+        background write in flight first, so its content is not written
+        twice."""
         with self._lock:
-            if self._dirty:
-                self.save()
+            with self._write_lock:
+                if self._gen != self._written_gen:
+                    self.save()
+
+    @contextmanager
+    def writes_held(self):
+        """Hold _lock, then _write_lock, for a caller that reads
+        state.json's bytes and may write them back itself (the tracker
+        importer's commit and rollback). Entering waits for a write in
+        progress; inside the block no write of this State runs on another
+        thread. Saves on the holding thread still write (both locks are
+        reentrant)."""
+        with self._lock, self._write_lock:
+            yield
+
+    def flush_later(self) -> bool:
+        """Write marked changes on a background thread (the GUI's periodic
+        save). Never waits for a lock: returns at once. False when there
+        is nothing to write, the state could not be loaded, a writer is
+        already running or it could not be started."""
+        if self.load_error or self._gen == self._written_gen:
+            return False
+        with self._flush_cv:
+            if self._flusher is not None:
+                return False
+            return self._start_flusher()
+
+    def flush_pending(self, timeout: Optional[float] = None) -> bool:
+        """Wait, at most *timeout* seconds (FLUSH_TIMEOUT by default), until
+        every change marked before the call is on disk and no background
+        writer is left. Starts a writer when one is needed. False on
+        load_error, a failed write during the wait, a writer that could
+        not be started, or the bound (a write in progress goes on).
+
+        First waits for the state lock, as flush() always did: a save or
+        a transaction holding it on another thread (a tracker import
+        between its state and config writes) ends before this returns,
+        even when nothing looks unsaved. Never call it holding _lock."""
+        if self.load_error:
+            return False
+        if timeout is None:
+            timeout = FLUSH_TIMEOUT
+        deadline = time.monotonic() + timeout
+        # Taken and released before _flush_cv, which stays a leaf.
+        if not self._lock.acquire(
+                timeout=max(0.0, deadline - time.monotonic())):
+            return False
+        try:
+            if self.load_error:
+                return False
+            target = self._gen
+        finally:
+            self._lock.release()
+        with self._flush_cv:
+            failures = self._flush_failures
+            while True:
+                if self._flusher is None:
+                    if self._written_gen >= target:
+                        return True
+                    if self._flush_failures != failures:
+                        return False
+                    if not self._start_flusher():
+                        return False
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._flush_cv.wait(remaining)
+
+    def _start_flusher(self) -> bool:
+        """Start the background writer. Caller holds _flush_cv."""
+        thread = threading.Thread(target=self._flush_once,
+                                  name="memanga-state-save", daemon=True)
+        self._flusher = thread
+        try:
+            thread.start()
+        except RuntimeError as error:
+            # No writer runs: let the next tick or caller try again.
+            self._flusher = None
+            self._flush_failures += 1
+            logger.error("Could not start saving %s (%s)",
+                         self.state_path.name, error.__class__.__name__)
+            return False
+        return True
+
+    def _flush_once(self):
+        """One background save: a snapshot under _lock, then the write
+        outside it under _write_lock, unless a newer save already wrote
+        (an older snapshot never replaces the file or the backup)."""
+        ok = True
+        try:
+            with self._lock:
+                gen = self._gen
+                payload = None
+                if not self.load_error and gen != self._written_gen:
+                    with timed("state.flush_later.snapshot"):
+                        payload = json.dumps(self._data, indent=None,
+                                             default=str)
+            if payload is not None:
+                with self._write_lock:
+                    if gen > self._written_gen:
+                        with timed("state.flush_later.write"):
+                            atomic_write_text(self.state_path, payload,
+                                              backup_path=self.backup_path)
+                        self._written_gen = gen
+        except Exception as error:
+            ok = False
+            # The class name only: no state values in the log.
+            logger.error("Could not save %s (%s); the changes are kept and "
+                         "saved again shortly", self.state_path.name,
+                         error.__class__.__name__)
+        finally:
+            with self._flush_cv:
+                if not ok:
+                    self._flush_failures += 1
+                self._flusher = None
+                self._flush_cv.notify_all()
 
     def get(self, key: str, default=None):
         """Get a state value. Containers come back as deep copies so the
@@ -568,10 +728,13 @@ class State:
 
     def set_reader_position(self, manga_title: str, chapter, mode: str,
                             page_index: Optional[int] = None,
-                            scroll_ratio: Optional[float] = None) -> None:
+                            scroll_ratio: Optional[float] = None,
+                            page_offset: Optional[float] = None,
+                            page_count: Optional[int] = None) -> None:
         """See :meth:`ReadingStore.set_position`."""
         self.reading.set_position(manga_title, chapter, mode,
-                                  page_index=page_index, scroll_ratio=scroll_ratio)
+                                  page_index=page_index, scroll_ratio=scroll_ratio,
+                                  page_offset=page_offset, page_count=page_count)
 
     def get_reader_position(self, manga_title: str, chapter) -> Optional[Dict[str, Any]]:
         """See :meth:`ReadingStore.get_position`."""

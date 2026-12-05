@@ -525,6 +525,22 @@ class TestReaderPosition:
         state.set_reader_position("X", "2", mode="webtoon", scroll_ratio=-0.3)
         assert state.get_reader_position("X", "2")["scroll_ratio"] == 0.0
 
+    def test_page_anchor_fields_are_stored_only_when_given(self, state):
+        state.set_reader_position("X", "1", mode="continuous", page_index=3,
+                                  scroll_ratio=0.4, page_offset=1.6,
+                                  page_count=12)
+        pos = state.get_reader_position("X", "1")
+        assert pos["page_offset"] == 1.0  # clamped to the page
+        assert pos["page_count"] == 12
+        state.set_reader_position("X", "2", mode="continuous", page_index=3,
+                                  page_offset=-0.5, page_count=-4)
+        pos = state.get_reader_position("X", "2")
+        assert (pos["page_offset"], pos["page_count"]) == (0.0, 0)
+        # Without them, the record keeps the shape older versions wrote.
+        state.set_reader_position("X", "3", mode="single", page_index=2)
+        assert set(state.get_reader_position("X", "3")) == {
+            "mode", "updated_at", "page_index"}
+
     def test_chapter_keys_are_stringified(self, state):
         state.set_reader_position("X", 7, mode="paged", page_index=1)
         assert state.get_reader_position("X", "7")["page_index"] == 1
