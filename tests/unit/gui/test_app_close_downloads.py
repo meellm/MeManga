@@ -279,8 +279,11 @@ class TestCloseQuestion:
             chapters.defer[number] = SourceUnavailableError(
                 "img.a.test asked to wait", host="img.a.test",
                 retry_after=86400)
-        chapters.open("1", "2")
         _queue(window, tmp_path, 1, 2, 3)
+        # Both are in the page download before either is deferred: a
+        # chapter admitted after its source asked to wait would not start.
+        assert _wait(lambda: sorted(chapters.ran) == ["1", "2"])
+        chapters.open("1", "2")
         assert _wait(lambda: window.worker.download_counts()["held"] == 3
                      and window.worker.owned_jobs() == (0, 0))
         assert window.close() is False
