@@ -46,6 +46,12 @@ _MAYBE_CHANGED = "Cancelled."
 # Answers that list several values: "plan, on-hold" or "12 13 10.5".
 _LIST_SEPARATORS = re.compile(r"[\s,]+")
 
+# Email delivery "set up" means config.email_enabled: delivery mode email
+# and a Kindle address. Nothing else is checked before a message is sent.
+_SMTP_NOTE = "Sender, server and password are checked only when a message is sent."
+_DELETE_NOTE = ("After a successful send the file is deleted from disk "
+                "(delivery.delete_after_send).")
+
 
 class _Back(Exception):
     """``b``, or Ctrl-D/Ctrl-C, at a question the menu asks."""
@@ -212,6 +218,95 @@ def _pick_manga(flow: _Flow, prompt: str, allow_all: bool = False):
 _PICK_PROMPT = "Manga (#N or title, b to go back)"
 
 
+def _takes_part(entry: Dict[str, Any]) -> bool:
+    """Whether this manga takes part in Kindle delivery (its own toggle,
+    else email.kindle_scope), whether or not delivery is set up."""
+    return cli.manga_sends_to_kindle(entry, cli.kindle_scope(cli.config))
+
+
+def _kindle_note(entry: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    """What a download run will try to email, or None when nothing is.
+
+    Describes the settings only: whether a message goes out is known only
+    when the command tries to send it.
+    """
+    if not cli.config.email_enabled:
+        return None
+    if entry is not None and not _takes_part(entry):
+        return None
+    which = ("each chapter it saves" if entry is not None else
+             "each chapter it saves for manga with Kindle delivery on")
+    note = (f"Email delivery is set up, so MeManga tries to email {which} "
+            f"to the Kindle address. {_SMTP_NOTE}")
+    if cli.config.delivery.delete_after_send:
+        note += f" {_DELETE_NOTE}"
+    return note
+
+
+def _print_kindle_note(entry: Optional[Dict[str, Any]] = None) -> None:
+    note = _kindle_note(entry)
+    if note:
+        cli.console.print(note)
+
+
+def _kindle_address() -> str:
+    """The Kindle address, masked and escaped for display."""
+    return escape(str(cli._mask_email(cli.config.get("email.kindle_email"))))
+
+
+def _tracked_index(title: str) -> Optional[int]:
+    """List index of the tracked manga a record title belongs to (case
+    ignored, as the record commands match), or None."""
+    key = title.casefold()
+    for i, manga in enumerate(cli.config.get("manga", [])):
+        if manga["title"].casefold() == key:
+            return i
+    return None
+
+
+def _record_target(title: str) -> str:
+    """``#N`` for a tracked manga, else the exact record title."""
+    index = _tracked_index(title)
+    return title if index is None else f"#{index + 1}"
+
+
+def _pick_recorded(titles: Sequence[str], none_text: str) -> Optional[str]:
+    """Scope over the titles that have records: the only one without a
+    question, else None for all or the title the answer resolves to (with
+    the record commands' own resolver). ``none_text`` is printed, with the
+    title, for a manga that has no records; then it asks again."""
+    if len(titles) == 1:
+        return titles[0]
+    keys = {t.casefold() for t in titles}
+    while True:
+        answer = _ask_text("Manga (#N or title, Enter for all listed, b to go back)")
+        if not answer:
+            return None
+        title, error = cli._resolve_failed_target(answer, recorded=set(titles))
+        if error is not None:
+            continue
+        if title.casefold() not in keys:
+            cli.console.print(none_text.format(title=escape(title)))
+            continue
+        return title
+
+
+def _in_scope(records: Dict[str, Any], title: Optional[str]) -> Dict[str, Any]:
+    """The records of ``title`` (case ignored, as the commands filter), or
+    all of them for None."""
+    if title is None:
+        return records
+    key = title.casefold()
+    return {t: chapters for t, chapters in records.items() if t.casefold() == key}
+
+
+def _plural(count: int, noun: str) -> str:
+    """``1 chapter``, ``2 chapters``; "manga" is its own plural."""
+    if count == 1 or noun == "manga":
+        return f"{count} {noun}"
+    return f"{count} {noun}s"
+
+
 # ---------------------------------------------------------------------------
 # Library
 # ---------------------------------------------------------------------------
@@ -290,7 +385,9 @@ def _summary(target: str, entry: Dict[str, Any]) -> Dict[str, Any]:
     cli.console.print(f"[bold]{escape(info['title'])}[/bold]")
     cli.console.print(f"  Status: {escape(info['status'])}    "
                       f"Download mode: {escape(info['mode'])}")
-    cli.console.print(f"  Kindle: {kindle} ({origin})")
+    inactive = ("" if cli.config.email_enabled
+                else "; inactive, email delivery is off")
+    cli.console.print(f"  Kindle: {kindle} ({origin}){inactive}")
     cli.console.print(f"  Source: {escape(info['source'] or 'none')}    "
                       f"Backups: {backups}")
     return info
@@ -402,7 +499,7 @@ def _path(flow: _Flow) -> None:
 # Chapters
 # ---------------------------------------------------------------------------
 
-def _ask_start_chapter(title: str) -> Optional[str]:
+def _ask_start_chapter() -> Optional[str]:
     """``None`` for new chapters only, ``"all"``, or a validated number."""
     while True:
         answer = _ask_text(
@@ -411,18 +508,50 @@ def _ask_start_chapter(title: str) -> Optional[str]:
         if not answer:
             return None
         if answer.lower() == "all":
-            value = 0.0
-            answer = "all"
-        else:
-            try:
-                value = cli._chapter_bound_arg(answer)
-            except argparse.ArgumentTypeError as e:
-                cli.console.print(f"[prompt.invalid]{escape(str(e))}")
-                continue
-        if value == 0 and not _confirm(
-                f"Download every chapter of [cyan]{escape(title)}[/cyan]?"):
+            return "all"
+        try:
+            cli._chapter_bound_arg(answer)
+        except argparse.ArgumentTypeError as e:
+            cli.console.print(f"[prompt.invalid]{escape(str(e))}")
             continue
         return answer
+
+
+def _ask_stop_chapter(start: Optional[str]) -> Optional[str]:
+    """``None`` for no limit, or a validated number not below a numeric
+    ``start`` (the range rule `check` applies after parsing)."""
+    while True:
+        answer = _ask_text("Stop at chapter (Enter for no limit, or a number; "
+                           "b to go back)")
+        if not answer:
+            return None
+        try:
+            stop = cli._chapter_bound_arg(answer)
+        except argparse.ArgumentTypeError as e:
+            cli.console.print(f"[prompt.invalid]{escape(str(e))}")
+            continue
+        if start not in (None, "all") and stop < cli._chapter_bound_arg(start):
+            cli.console.print(
+                f"[prompt.invalid]Stop chapter {escape(answer)} is below start "
+                f"chapter {escape(start)}; the range must run from low to high.")
+            continue
+        return answer
+
+
+def _ask_bounds(title: str, downloads: bool) -> Tuple[Optional[str], Optional[str]]:
+    """Start and stop chapter for one manga. A download of every chapter
+    (start "all" or 0) is confirmed after both; No asks the start again."""
+    while True:
+        start = _ask_start_chapter()
+        stop = _ask_stop_chapter(start)
+        every = start == "all" or (start is not None
+                                   and cli._chapter_bound_arg(start) == 0)
+        if downloads and every:
+            limit = f" up to {escape(stop)}" if stop is not None else ""
+            if not _confirm(f"Download every chapter of "
+                            f"[cyan]{escape(title)}[/cyan]{limit}?"):
+                continue
+        return start, stop
 
 
 def _ask_format() -> Optional[str]:
@@ -444,32 +573,82 @@ def _check(flow: _Flow) -> None:
         ("2", "Download, ask for each chapter"),
         ("3", "Download all new chapters"),
     ], default="1")
+    downloads = mode != "1"
     argv = ["check"]
     if target:
         argv.append(f"--title={target}")
     if mode == "1":
         argv.append("--dry-run")
-    else:
-        if mode == "3":
-            argv.append("--download")
-        # Starting from a chapter for the whole library stays on the
-        # command line (`memanga check --all` or `--from`).
-        start = _ask_start_chapter(entry["title"]) if target else None
-        if start == "all":
-            argv += ["--all", "--safe"]
-        elif start is not None:
-            argv += [f"--from={start}", "--safe"]
+    elif mode == "3":
+        argv.append("--download")
+    # Bounds for the whole library stay on the command line
+    # (`memanga check --all`, `--from`, `--to`).
+    start, stop = _ask_bounds(entry["title"], downloads) if target else (None, None)
+    if start == "all":
+        argv.append("--all")
+    elif start is not None:
+        argv.append(f"--from={start}")
+    if stop is not None:
+        argv.append(f"--to={stop}")
+    if downloads:
+        if start is not None:
+            argv.append("--safe")
         fmt = _ask_format()
         if fmt:
             argv.append(f"--format={fmt}")
+        _print_kindle_note(entry)
     flow.run(*argv)
 
 
 def _failed(flow: _Flow) -> None:
     flow.run("failed", "list")
     _, _, retryable = cli._collect_retryable()
-    if retryable and _confirm("Retry all now?"):
-        flow.run("failed", "retry")
+    if not retryable:
+        return  # the command printed that nothing is recorded
+    title = _pick_recorded(sorted(retryable),
+                           "No failed or partial chapters recorded for {title}.")
+    scope = _in_scope(retryable, title)
+    chapters = sum(len(c) for c in scope.values())
+    what = (f"{_plural(chapters, 'chapter')} of {escape(title)}" if title
+            else f"{_plural(chapters, 'chapter')} of {_plural(len(scope), 'manga')}")
+    # `failed retry` finds the manga by its exact title; records of any
+    # other title are reported as not found and stay on the list.
+    tracked = {m["title"] for m in cli.config.get("manga", [])}
+    unretryable = sum(len(c) for t, c in scope.items() if t not in tracked)
+    options = [("2", "Clear: forget these records")]
+    if unretryable == chapters:
+        cli.console.print(
+            f"{escape(title)} is no longer in the library; its records can "
+            "only be cleared." if title else
+            "These manga are no longer in the library; their records can "
+            "only be cleared.")
+    else:
+        options.insert(0, ("1", "Retry: download these chapters again"))
+    key = _choose(options)
+    flags = [f"--title={_record_target(title)}"] if title else []
+    if key == "1":
+        cli.console.print("Retrying contacts the sources. Ctrl-C stops it and "
+                          "closes the menu.")
+        if unretryable:
+            cli.console.print(
+                f"{_plural(unretryable, 'chapter')} of manga no longer in the "
+                "library cannot be retried and stay on the list.")
+        index = _tracked_index(title) if title else None
+        _print_kindle_note(cli.config.get("manga", [])[index]
+                           if index is not None else None)
+        if not _confirm(f"Retry {what}?"):
+            raise _Back
+        flow.run("failed", "retry", *flags)
+        return
+    cli.console.print(
+        "Clearing removes these records from the failed list. Nothing is "
+        "downloaded and no file is deleted; chapters saved as partial stay on "
+        "disk. Download history and read marks are kept.")
+    records = f"all {_plural(chapters, 'record')} of {_plural(len(scope), 'manga')}"
+    if not _confirm(f"Clear {_plural(chapters, 'record')} of {escape(title)}?"
+                    if title else f"Clear {records}?"):
+        raise _Back
+    flow.run("failed", "clear", *flags)
 
 
 def _read(flow: _Flow) -> None:
@@ -511,6 +690,116 @@ def _read(flow: _Flow) -> None:
             return
         flow.run(command, target, *tokens)
         return
+
+
+def _send_status(pending: Dict[str, Any]) -> bool:
+    """Print whether email delivery is set up and what is waiting; return
+    whether sending can be offered."""
+    enabled = cli.config.email_enabled
+    if enabled:
+        cli.console.print(f"Email delivery is set up, to {_kindle_address()}. "
+                          f"{_SMTP_NOTE}")
+    else:
+        mode = cli.config.delivery_mode
+        cli.console.print(
+            f"Email delivery is off: the delivery mode is {escape(str(mode))}."
+            if mode != "email" else "Email delivery is off: no Kindle address is set.")
+        cli.console.print("Sending is unavailable. Set it up in Settings.")
+    if pending:
+        count = sum(len(c) for c in pending.values())
+        cli.console.print(f"Waiting to be sent: {_plural(count, 'chapter')} of "
+                          f"{_plural(len(pending), 'manga')}.")
+    else:
+        cli.console.print("No chapters are waiting to be sent.")
+    return enabled
+
+
+def _send_waiting(flow: _Flow, pending: Dict[str, Any], send: bool) -> None:
+    """Forget (``send`` False) or send the chapters waiting to be sent."""
+    if not pending:
+        cli.console.print("No chapters are waiting to be sent.")
+        return
+    flow.run("send", "--pending", "--list")
+    title = _pick_recorded(sorted(pending),
+                           "No chapters of {title} are waiting to be sent.")
+    scope = _in_scope(pending, title)
+    count = _plural(sum(len(c) for c in scope.values()), "waiting chapter")
+    target = _file_arg(_record_target(title)) if title else []
+    if not send:
+        cli.console.print("Forgetting removes these chapters from the waiting "
+                          "list. Nothing is sent and no file is deleted.")
+        if not _confirm(f"Forget {count} of {escape(title)}?"
+                        if title else f"Forget all {count}?"):
+            raise _Back
+        flow.run("send", "--pending", "--clear", *target)
+        return
+    cli.console.print(f"MeManga tries to email each listed chapter to "
+                      f"{_kindle_address()}.")
+    cli.console.print("Chapters of manga that do not take part in Kindle "
+                      "delivery are skipped and stay on the list.")
+    cli.console.print("A chapter that fails to send stays on the list.")
+    if cli.config.delivery.delete_after_send:
+        cli.console.print(_DELETE_NOTE)
+    if not _confirm(f"Send {count} to Kindle now?"):
+        raise _Back
+    flow.run("send", "--pending", *target)
+
+
+def _send_downloaded(flow: _Flow) -> None:
+    """Send downloaded chapters of one manga, after a preview or a yes."""
+    target, entry = _pick_manga(flow, _PICK_PROMPT)
+    title = escape(entry["title"])
+    if not _takes_part(entry):
+        cli.console.print(f"Kindle delivery is off for {title}. Turn it on "
+                          "under Edit manga, Kindle delivery.")
+        return
+    while True:
+        answer = _ask_text("Chapters to send (numbers such as 12 13 10.5; "
+                           "b to go back)")
+        tokens = [t for t in _LIST_SEPARATORS.split(answer) if t]
+        if not tokens:
+            continue
+        if any(t.startswith("-") for t in tokens):
+            cli.console.print("[prompt.invalid]Chapter labels cannot start with '-'.")
+            continue
+        break
+    key = _choose([
+        ("1", "Preview: show what would be sent, send nothing"),
+        ("2", "Send"),
+    ], default="1")
+    if key == "1":
+        flow.run("send", target, *tokens, "--dry-run")
+        return
+    cli.console.print(f"MeManga tries to email each chapter with a PDF or EPUB "
+                      f"file to {_kindle_address()}, also if it was sent before.")
+    cli.console.print("A chapter that fails to send is put on the waiting list.")
+    if cli.config.delivery.delete_after_send:
+        cli.console.print(_DELETE_NOTE)
+    cli.console.print("For several chapters the command asks once more.")
+    if not _confirm("Send to Kindle now?"):
+        raise _Back
+    flow.run("send", target, *tokens)
+
+
+def _send(flow: _Flow) -> None:
+    pending = cli.state.failures.get_all_undelivered()
+    enabled = _send_status(pending)
+    options = [
+        ("1", "Show chapters waiting to be sent"),
+        ("2", "Forget waiting chapters"),
+    ]
+    if enabled:
+        options += [
+            ("3", "Send waiting chapters"),
+            ("4", "Send downloaded chapters of a manga"),
+        ]
+    key = _choose(options, default="1")
+    if key == "1":
+        flow.run("send", "--pending", "--list")
+    elif key == "4":
+        _send_downloaded(flow)
+    else:
+        _send_waiting(flow, pending, send=key == "3")
 
 
 # ---------------------------------------------------------------------------
@@ -591,8 +880,8 @@ def _help(flow: _Flow) -> None:
         "[bold]Help[/bold]",
         "Each entry runs a memanga command; 'memanga --help' lists every "
         "command and option.",
-        "Not in this menu: send, failed clear, tracker, sources, doctor, "
-        "setup, open, watch, and list sorting. Run them as commands, for "
+        "Not in this menu: tracker, sources, doctor, setup, open, watch, "
+        "and list sorting. Run them as commands, for "
         "example 'memanga open TITLE'.",
     ]
     if os.environ.get("MEMANGA_CLI_ONLY"):
@@ -632,6 +921,7 @@ ENTRIES: List[_Entry] = [
     _Entry("5", "Chapters", "Check for new chapters", _check),
     _Entry("6", "Chapters", "Failed downloads", _failed),
     _Entry("r", "Chapters", "Mark chapters read or unread", _read),
+    _Entry("s", "Chapters", "Send to Kindle", _send),
     _Entry("7", "Setup", "Settings", _settings),
     _Entry("8", "Setup", "Schedule", _schedule),
     _Entry("9", "Setup", "Status", _status),

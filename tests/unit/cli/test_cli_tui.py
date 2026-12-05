@@ -37,7 +37,7 @@ class _Tty(io.StringIO):
 
 RECORDED = ("cmd_add", "cmd_update", "cmd_remove", "cmd_check", "cmd_failed",
             "cmd_config", "cmd_cron", "cmd_status", "cmd_export", "cmd_import",
-            "cmd_search", "cmd_path", "cmd_read")
+            "cmd_search", "cmd_path", "cmd_read", "cmd_send")
 
 BACKED_UP = {
     "title": "Alpha", "status": "reading", "send_to_kindle": True,
@@ -68,6 +68,26 @@ def seed(cfg_dir):
         ])
         config.save()
     return _seed
+
+
+@pytest.fixture
+def records(cfg_dir):
+    """State in the menu's config dir, for failure and delivery records."""
+    from memanga.state import State
+    return State(config_dir=cfg_dir)
+
+
+@pytest.fixture
+def email_on(cfg_dir):
+    """Email delivery set up (mode and a reserved, unreachable address);
+    nothing here can send."""
+    def _on(delete_after_send=False):
+        config = Config(cfg_dir)
+        config.set("delivery.mode", "email")
+        config.set("email.kindle_email", "reader@kindle.invalid")
+        config.set("delivery.delete_after_send", delete_after_send)
+        config.save()
+    return _on
 
 
 @pytest.fixture
@@ -118,11 +138,14 @@ def test_header_and_menu_have_no_kindle_or_emoji(drive, calls):
     code, out, _ = drive("q")
     assert code == 0
     assert out.startswith(f"MeManga {cli.__version__}\n{cli_tui.TAGLINE}\n")
-    assert "Kindle" not in out and "automation" not in out
+    assert "automation" not in out
+    # Kindle only where it is the function: the Send entry.
+    assert [line for line in out.splitlines() if "Kindle" in line] == [
+        "  s  Send to Kindle"]
     assert out.isascii()
     for label in ("List manga", "Show download folder", "Check for new chapters",
-                  "Mark chapters read or unread", "Import library", "Help",
-                  "Quit"):
+                  "Mark chapters read or unread", "Send to Kindle",
+                  "Import library", "Help", "Quit"):
         assert label in out
     assert calls == []
 
@@ -161,7 +184,9 @@ def test_help_names_desktop_reader_only_outside_cli_only(drive, calls,
     _, out, _ = drive("?", "q")
     assert "memanga --gui" in out
     assert "cannot start" in out
-    assert "search" not in out.split("Not in this menu:")[1].split(".")[0]
+    missing = out.split("Not in this menu:")[1].split(".")[0]
+    assert "search" not in missing and "send" not in missing
+    assert "failed" not in missing
     monkeypatch.setenv("MEMANGA_CLI_ONLY", "1")
     _, out, _ = drive("?", "q")
     assert "--gui" not in out
@@ -184,9 +209,10 @@ def test_back_at_a_menu_question_changes_nothing(drive, calls, seed, lines):
     ("1", "b"), ("2", "b"), ("2", "1", "b"), ("2", "1", "Berserk", "^C"),
     ("3", "#1", "b"), ("3", "#1", "5", "b"), ("p", "b"), ("r", "#1", "b"),
     ("r", "#1", "1"),  # Ctrl-D at the chapter question
+    ("5", "#1", "3", "b"), ("5", "#1", "", "4", "^C"), ("s", "b"),
 ], ids=["list", "add", "search", "search-source", "edit", "backup", "path",
-        "read", "chapters-eof"])
-def test_back_at_stage_two_questions_changes_nothing(drive, calls, seed, lines):
+        "read", "chapters-eof", "check-start", "check-stop", "send"])
+def test_back_at_menu_flow_questions_changes_nothing(drive, calls, seed, lines):
     seed(BACKED_UP)
     code, out, _ = drive(*lines)
     assert code == 0
@@ -416,7 +442,7 @@ def test_enter_through_check_only_previews(drive, calls, seed):
 def test_check_rejects_bad_chapter_and_format(drive, calls, seed):
     seed("Alpha", "Beta")
     _, out, _ = drive("5", "beta", "3",
-                      "abc", "-1", "nan", "inf", "all", "n", "12",
+                      "abc", "-1", "nan", "inf", "all", "", "n", "12", "",
                       "xyz", "CBZ", "q")
     assert "expected a number" in out
     assert out.count("must be 0 or more") == 3
@@ -428,7 +454,7 @@ def test_check_rejects_bad_chapter_and_format(drive, calls, seed):
 
 def test_check_all_chapters_after_confirming(drive, calls, seed):
     seed("Alpha")
-    drive("5", "#1", "2", "all", "y", "", "q")
+    drive("5", "#1", "2", "all", "", "y", "", "q")
     assert only(calls, "cmd_check") == [parsed(
         "check", "--title=#1", "--all", "--safe")]
 
@@ -436,25 +462,195 @@ def test_check_all_chapters_after_confirming(drive, calls, seed):
 def test_whole_library_download_never_gets_a_start_chapter(drive, calls, seed):
     seed("Alpha")
     _, out, _ = drive("5", "", "3", "", "q")
-    assert "Start from chapter" not in out
+    assert "Start from chapter" not in out and "Stop at chapter" not in out
     assert only(calls, "cmd_check") == [parsed("check", "--download")]
+
+
+def test_check_stop_alone_caps_new_chapters(drive, calls, seed):
+    seed("Alpha")
+    drive("5", "#1", "3", "", "7", "", "q")
+    assert only(calls, "cmd_check") == [parsed(
+        "check", "--title=#1", "--download", "--to=7")]
+
+
+def test_bounded_preview_asks_no_confirm_or_format(drive, calls, seed):
+    seed("Alpha")
+    _, out, _ = drive("5", "#1", "", "3", "5", "5", "#1", "", "all", "", "q")
+    assert "Download every chapter" not in out and "Format:" not in out
+    assert only(calls, "cmd_check") == [
+        parsed("check", "--title=#1", "--dry-run", "--from=3", "--to=5"),
+        parsed("check", "--title=#1", "--dry-run", "--all"),
+    ]
+
+
+def test_check_stop_must_be_a_number_not_below_start(drive, calls, seed):
+    seed("Alpha")
+    _, out, _ = drive("5", "#1", "2", "10", "abc", "-1", "nan", "inf", "5",
+                      "12", "", "q")
+    assert "expected a number" in out
+    assert out.count("must be 0 or more") == 3
+    assert ("Stop chapter 5 is below start chapter 10; the range must run "
+            "from low to high.") in out
+    assert only(calls, "cmd_check") == [parsed(
+        "check", "--title=#1", "--from=10", "--to=12", "--safe")]
+
+
+def test_every_chapter_confirm_names_the_stop(drive, calls, seed):
+    seed("Alpha")
+    _, out, _ = drive("5", "#1", "3", "all", "20", "", "0", "20", "y", "",
+                      "q")
+    assert out.count("Download every chapter of Alpha up to 20?") == 2
+    assert only(calls, "cmd_check") == [parsed(
+        "check", "--title=#1", "--download", "--from=0", "--to=20", "--safe")]
+
+
+def test_check_download_shows_email_note_only_when_set_up(drive, calls, seed,
+                                                          email_on):
+    seed("Alpha")
+    _, out, _ = drive("5", "#1", "3", "", "", "", "q")
+    assert "tries to email" not in out
+    email_on(delete_after_send=True)
+    _, out, _ = drive("5", "#1", "3", "", "", "", "5", "#1", "", "", "",
+                      "q")
+    assert out.count("Email delivery is set up, so MeManga tries to email "
+                     "each chapter it saves") == 1  # not for the preview
+    assert "checked only when a message is sent" in out
+    assert "After a successful send the file is deleted" in out
+    assert "delivered" not in out
 
 
 # ── Other flows ────────────────────────────────────────────────────────
 
-def test_failed_asks_to_retry_only_when_records_exist(drive, calls,
-                                                      monkeypatch):
+# ── Failed downloads ───────────────────────────────────────────────────
+
+def test_failed_without_records_asks_nothing(drive, calls):
     _, out, _ = drive("6", "q")
     assert only(calls, "cmd_failed") == [parsed("failed", "list")]
-    assert "Retry all now?" not in out
+    assert "Retry" not in out and "Clear" not in out
 
-    calls.clear()
-    monkeypatch.setattr(cli, "_collect_retryable",
-                        lambda title=None: ({}, {}, {"Alpha": {"3": {}}}))
-    drive("6", "", "q")
-    assert only(calls, "cmd_failed") == [parsed("failed", "list")]
-    drive("6", "y", "q")
+
+def test_failed_one_manga_needs_an_explicit_yes(drive, calls, seed, records):
+    seed("Alpha")
+    records.add_failed_chapter("Alpha", "3", "mangadex.org", "HTTP 503")
+    _, out, _ = drive("6", "", "1", "", "q")
+    assert "Manga (#N" not in out  # one title: no scope question
+    assert "Please select one of the available options" in out
+    assert "Retrying contacts the sources." in out
+    assert "Retry 1 chapter of Alpha?" in out
+    assert "Cancelled. Nothing was changed." in out
+    _, out, _ = drive("6", "2", "", "q")
+    assert ("Nothing is downloaded and no file is deleted; chapters saved as "
+            "partial stay on disk. Download history and read marks are kept."
+            ) in out
+    assert "Clear 1 record of Alpha?" in out
+    drive("6", "1", "y", "6", "2", "y", "q")
+    assert only(calls, "cmd_failed")[-4:] == [
+        parsed("failed", "list"), parsed("failed", "retry", "--title=#1"),
+        parsed("failed", "list"), parsed("failed", "clear", "--title=#1"),
+    ]
+
+
+def test_failed_scope_over_several_manga(drive, calls, seed, records):
+    seed("Alpha", "Beta", "Gamma")
+    records.add_failed_chapter("Alpha", "3", "mangadex.org", "HTTP 503")
+    records.add_failed_chapter("Beta", "1", "mangadex.org", "timeout")
+    records.add_partial_chapter("Beta", "2", source="mangadex.org")
+    _, out, err = drive("6", "Delta", "#3", "", "2", "y",
+                        "6", "beta", "1", "y", "q")
+    assert "Not found" in err
+    assert "No failed or partial chapters recorded for Gamma." in out
+    assert "Clear all 3 records of 2 manga?" in out
+    assert "Retry 2 chapters of Beta?" in out
+    assert [args for args in only(calls, "cmd_failed")
+            if args["failed_action"] != "list"] == [
+        parsed("failed", "clear"), parsed("failed", "retry", "--title=#2")]
+
+
+def test_untracked_records_can_only_be_cleared(drive, calls, seed, records):
+    seed("Alpha")
+    records.add_failed_chapter("-Gone", "1", "mangadex.org", "HTTP 404")
+    _, out, _ = drive("6", "1", "2", "y", "q")
+    assert "-Gone is no longer in the library; its records can only be cleared." in out
+    assert "Retry: download" not in out
+    assert only(calls, "cmd_failed")[-1] == parsed(
+        "failed", "clear", "--title=-Gone")
+    records.add_failed_chapter("Alpha", "3", "mangadex.org", "HTTP 503")
+    _, out, _ = drive("6", "", "1", "y", "q")
+    assert ("1 chapter of manga no longer in the library cannot be retried "
+            "and stay on the list.") in out
     assert only(calls, "cmd_failed")[-1] == parsed("failed", "retry")
+
+
+# ── Send to Kindle ─────────────────────────────────────────────────────
+
+def test_send_with_email_off_offers_only_list_and_forget(drive, calls, seed,
+                                                         records):
+    seed("Alpha")
+    _, out, _ = drive("s", "3", "b", "s", "", "s", "2", "q")
+    assert "Email delivery is off: the delivery mode is local." in out
+    assert "Sending is unavailable." in out
+    assert "Send waiting chapters" not in out
+    assert "Please select one of the available options" in out
+    assert out.count("No chapters are waiting to be sent.") >= 2
+    assert only(calls, "cmd_send") == [parsed("send", "--pending", "--list")]
+    records.failures.add_undelivered("Alpha", "3", "/nowhere/a.pdf", "SMTP down")
+    records.save()
+    _, out, _ = drive("s", "2", "", "s", "2", "y", "q")
+    assert "Waiting to be sent: 1 chapter of 1 manga." in out
+    assert "Nothing is sent and no file is deleted." in out
+    assert "Forget 1 waiting chapter of Alpha?" in out
+    assert [a for a in only(calls, "cmd_send") if not a["list"]] == [
+        parsed("send", "--pending", "--clear", "#1")]
+
+
+@pytest.mark.parametrize("delete_after_send", [False, True])
+def test_send_waiting_states_effects_and_needs_yes(drive, calls, seed, records,
+                                                   email_on, delete_after_send):
+    seed("Alpha")
+    email_on(delete_after_send)
+    records.failures.add_undelivered("Alpha", "3", "/nowhere/a.pdf", "SMTP down")
+    records.failures.add_undelivered("-Gone", "1", "/nowhere/b.pdf", "SMTP down")
+    records.save()
+    _, out, _ = drive("s", "3", "", "", "s", "3", "-gone", "y", "q")
+    assert "Email delivery is set up, to ***@kindle.invalid." in out
+    assert "reader@" not in out
+    assert "MeManga tries to email each listed chapter to ***@kindle.invalid." in out
+    assert "Send 2 waiting chapters to Kindle now?" in out
+    assert "Cancelled. Nothing was changed." in out
+    assert ("After a successful send the file is deleted" in out) is delete_after_send
+    assert [a for a in only(calls, "cmd_send") if not a["list"]] == [
+        parsed("send", "--pending", "--", "-Gone")]
+
+
+def test_send_downloaded_chapters(drive, calls, seed, email_on):
+    seed("Alpha", {"title": "Beta", "source": "mangadex.org",
+                   "url": "https://mangadex.org/title/1/x",
+                   "send_to_kindle": False})
+    email_on()
+    _, out, _ = drive("s", "4", "#2", "s", "4", "#1", "", "-1", "12, 13", "",
+                      "s", "4", "#1", "12", "2", "", "s", "4", "#1", "12",
+                      "2", "y", "q")
+    assert ("Kindle delivery is off for Beta. Turn it on under Edit manga, "
+            "Kindle delivery.") in out
+    assert "Chapter labels cannot start with '-'." in out
+    assert "also if it was sent before" in out
+    assert "For several chapters the command asks once more." in out
+    assert "Cancelled. Nothing was changed." in out
+    assert only(calls, "cmd_send") == [
+        parsed("send", "#1", "12", "13", "--dry-run"),
+        parsed("send", "#1", "12"),
+    ]
+
+
+def test_edit_summary_marks_kindle_inactive_without_email(drive, calls, seed,
+                                                          email_on):
+    seed("Alpha")
+    _, out, _ = drive("3", "#1", "b", "q")
+    assert ("Kindle: on (follows email.kindle_scope); inactive, email "
+            "delivery is off") in out
+    email_on()
+    _, out, _ = drive("3", "#1", "b", "q")
+    assert "Kindle: on (follows email.kindle_scope)\n" in out
 
 
 def test_schedule_defaults_to_status_and_remove_asks(drive, calls):
