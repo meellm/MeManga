@@ -913,7 +913,7 @@ def cmd_remove(args):
     from .downloader import (UnsafeDownloadPathError, delete_manga_downloads,
                              find_manga_downloads)
 
-    # getattr: the TUI builds its own Namespace without these flags.
+    # getattr: programmatic callers may pass a Namespace without these flags.
     purge_history = (getattr(args, "purge_history", False)
                      or getattr(args, "purge", False))
     keep_files = getattr(args, "keep_files", False)
@@ -1846,7 +1846,7 @@ def cmd_check(args):
     to_chapter = getattr(args, 'to_chapter', None)
     dry_run = getattr(args, 'dry_run', False)
     # `--auto`/`--yes` are aliases of `--download`; programmatic callers
-    # (the TUI) may still pass the old attribute names.
+    # may still pass the old attribute names.
     download = (
         getattr(args, 'download', False)
         or getattr(args, 'auto', False)
@@ -3532,7 +3532,7 @@ def cmd_import(args):
     or an interactive confirmation. The whole payload is validated
     before config or state is touched.
     """
-    # getattr: the TUI builds its own Namespace without these flags.
+    # getattr: programmatic callers may pass a Namespace without these flags.
     dry_run = getattr(args, "dry_run", False)
     yes = getattr(args, "yes", False)
     from_stdin = args.file == "-"
@@ -4436,149 +4436,14 @@ def cmd_setup(args):
 
 
 def cmd_tui(args):
-    """Run interactive TUI."""
+    """The interactive menu (`memanga` or `memanga tui` on a terminal);
+    see cli_tui."""
     if not _stdin_is_tty():
         return _non_interactive_error(
             "the interactive menu needs a terminal; run a subcommand instead (see `memanga --help`)"
         )
-    while True:
-        console.clear()
-        console.print(Panel.fit(
-            "[bold magenta]MeManga[/bold magenta] 📖\n"
-            "[dim]Manga to Kindle automation[/dim]",
-            border_style="magenta"
-        ))
-        console.print()
-        
-        menu_items = [
-            ("1", "📚 List Manga", "Show tracked manga"),
-            ("2", "➕ Add Manga", "Track a new manga"),
-            ("3", "🗑️  Remove Manga", "Stop tracking a manga"),
-            ("4", "🔍 Check Now", "Check for new chapters"),
-            ("5", "⚠️  Failed Chapters", "View/retry failed downloads"),
-            ("6", "⚙️  Configure", "Change settings"),
-            ("7", "⏰ Cron", "Manage auto-check schedule"),
-            ("8", "📊 Status", "View status & config"),
-            ("9", "✏️  Update Manga", "Change URL, backup, or title"),
-            ("e", "📤 Export", "Export manga list to JSON"),
-            ("i", "📥 Import", "Import manga list from JSON"),
-            ("q", "🚪 Quit", "Exit"),
-        ]
-
-        table = Table(show_header=False, box=None, padding=(0, 2))
-        table.add_column(style="bold cyan", width=3)
-        table.add_column(style="bold white", width=18)
-        table.add_column(style="dim")
-
-        for key, title, desc in menu_items:
-            table.add_row(_esc(f"[{key}]"), title, desc)
-
-        console.print(table)
-        console.print()
-
-        choice = Prompt.ask("Select", choices=["1", "2", "3", "4", "5", "6", "7", "8", "9", "e", "i", "q"], default="4")
-        
-        if choice == "q":
-            console.print("[dim]Goodbye.[/dim]")
-            break
-        
-        console.print()
-        
-        if choice == "1":
-            cmd_list(argparse.Namespace())
-        elif choice == "2":
-            cmd_add(argparse.Namespace(interactive=True, title=None, url=None))
-        elif choice == "3":
-            cmd_list(argparse.Namespace())
-            target = Prompt.ask("\nEnter #N or title to remove (or 'b' to go back)")
-            if target != 'b':
-                cmd_remove(argparse.Namespace(target=target, yes=False, purge=False))
-        elif choice == "4":
-            cmd_list(argparse.Namespace())
-            console.print()
-            # Which manga?
-            target = Prompt.ask("Check which manga? ([cyan]a[/cyan]=all, or enter #N / title)", default="a")
-            title = None
-            if target.lower() != "a":
-                manga_list_ref = config.get("manga", [])
-                found, _, candidates = _find_manga(target, manga_list_ref)
-                if not found:
-                    _target_error(target, candidates)
-                else:
-                    title = found["title"]
-
-            if target.lower() == "a" or title:
-                # Auto-download?
-                auto = Confirm.ask("Auto-download new chapters?", default=True)
-
-                # Start from chapter?
-                from_input = Prompt.ask(
-                    "Start from chapter? (Enter for latest, 0 or 'all' for all chapters, or type a number)",
-                    default="",
-                )
-                from_chapter = None
-                if from_input.strip().lower() == "all":
-                    from_chapter = 0
-                elif from_input.strip():
-                    try:
-                        from_chapter = float(from_input)
-                    except ValueError:
-                        console.print("[red]Invalid chapter number, using latest.[/red]")
-
-                # Safe mode auto-enabled for bulk downloads
-                safe = from_chapter is not None
-
-                # Format override?
-                fmt_input = Prompt.ask(
-                    "Output format? (Enter for default, or type pdf/epub/cbz/zip/jpg/png/webp)",
-                    default="",
-                )
-                fmt = fmt_input.strip().lower() if fmt_input.strip().lower() in ("pdf", "epub", "cbz", "zip", "jpg", "png", "webp") else None
-
-                cmd_check(argparse.Namespace(
-                    title=title,
-                    auto=auto,
-                    yes=False,
-                    quiet=False,
-                    from_chapter=from_chapter,
-                    safe=safe,
-                    dry_run=False,
-                    format=fmt,
-                    retries=DEFAULT_PAGE_RETRIES,
-                ))
-        elif choice == "5":
-            retry = Confirm.ask("Retry all failed downloads?", default=False)
-            cmd_failed(argparse.Namespace(title=None, retry=retry, clear=False))
-        elif choice == "6":
-            cmd_config(argparse.Namespace(show=False))
-        elif choice == "7":
-            console.print("[1] Status  [2] Install  [3] Remove")
-            cron_choice = Prompt.ask("Select", choices=["1", "2", "3"], default="1")
-            action = {"1": "status", "2": "install", "3": "remove"}[cron_choice]
-            cmd_cron(argparse.Namespace(action=action, time=None))
-        elif choice == "8":
-            cmd_status(argparse.Namespace())
-        elif choice == "9":
-            cmd_list(argparse.Namespace())
-            target = Prompt.ask("\nEnter #N or title to update (or 'b' to go back)")
-            if target != 'b':
-                url = Prompt.ask("New primary URL (leave blank to skip)", default="") or None
-                backup = Prompt.ask("New backup URL (leave blank to skip)", default="") or None
-                new_title = Prompt.ask("New title (leave blank to skip)", default="") or None
-                cmd_update(argparse.Namespace(target=target, url=url, backup=backup, title=new_title))
-        elif choice == "e":
-            file_path = Prompt.ask("Export file", default=DEFAULT_EXPORT_FILE)
-            cmd_export(argparse.Namespace(file=file_path))
-        elif choice == "i":
-            file_path = Prompt.ask("Import file path")
-            if file_path:
-                replace = Confirm.ask("Replace all data? (No = merge)", default=False)
-                # Answering yes above is the explicit --replace confirmation.
-                cmd_import(argparse.Namespace(file=file_path, replace=replace,
-                                              yes=replace, dry_run=False))
-
-        console.print()
-        Prompt.ask("[dim]Press Enter to continue[/dim]")
+    from . import cli_tui
+    return cli_tui.run()
 
 
 def cmd_tracker(args):
@@ -5693,7 +5558,9 @@ def _main():
             if not _stdin_is_tty():
                 parser.print_help(sys.stderr)
                 sys.exit(cmd_tui(args))
-            cmd_tui(args)
+            result = cmd_tui(args)
+            if result:
+                sys.exit(result)
         elif hasattr(args, 'func'):
             result = args.func(args)
             if result:
