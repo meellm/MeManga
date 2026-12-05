@@ -513,12 +513,10 @@ class SettingsPage(GeneralTabMixin, EmailTabMixin, TrackersTabMixin,
         if hasattr(self, "_concurrent_slider"):
             new_concurrent = int(self._concurrent_slider.value())
             cfg.set("gui.max_concurrent_downloads", new_concurrent)
-            # Push the new value into the live worker pool so it takes
-            # effect immediately, without a restart.
-            try:
-                self.app.worker._max_concurrent_downloads = new_concurrent
-            except Exception:
-                pass
+            # Push the new value into the live worker so it takes effect
+            # immediately, without a restart (a raise starts queued
+            # chapters at once).
+            self.app.worker.set_max_concurrent_downloads(new_concurrent)
 
         template = self._naming_entry.text().strip()
         if not template or ("{title}" not in template and "{chapter}" not in template):

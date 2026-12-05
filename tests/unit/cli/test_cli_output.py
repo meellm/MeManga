@@ -145,6 +145,16 @@ class TestPlainOutput:
          "Dry run: 1 chapter(s) available for download; checked 2 manga, "
          "0 could not be checked, 3 chapter(s) of manual-mode manga "
          "not downloaded"),
+        # Deferred chapters (the source asked us to wait) are neither
+        # downloaded nor failed; failures still name their own step.
+        ((False, 2, 4, 2, 0, 0, 0, 0, 0, 2),
+         "Summary: 2/4 chapters downloaded, 0 failed, 2 deferred (source "
+         "asked to wait); checked 2 manga, 0 could not be checked; "
+         "next: run the same command again later"),
+        ((False, 2, 4, 1, 1, 0, 0, 0, 0, 2),
+         "Summary: 1/4 chapters downloaded, 1 failed, 2 deferred (source "
+         "asked to wait); checked 2 manga, 0 could not be checked; "
+         "next: run 'memanga failed' for details"),
     ])
     def test_summary_line_next_action(self, counts, expected):
         """#372: the line ends with what to do next, only when needed."""

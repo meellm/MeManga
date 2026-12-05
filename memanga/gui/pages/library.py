@@ -740,14 +740,13 @@ class LibraryPage(BasePage):
     def _ctx_download_all(self, manga):
         # Issue #15: don't wipe the `downloaded` list — that's what was
         # causing already-on-disk (already read) chapters to be queued
-        # again. We only reset `last_chapter` so check_for_updates returns
-        # the full chapter list, then the queue step in DownloadsPage
-        # skips anything `is_chapter_downloaded` already covers.
-        title = manga.get("title", "")
-        self.app.app_state.set_last_chapter(title, None)
+        # again. The request carries its own start (as `memanga check
+        # --all`), so every listed chapter that isn't downloaded is
+        # selected, chapter 0 and unnumbered ones included, and the
+        # stored last-chapter cursor is left as it is.
         self.app.worker.check_updates(
             [manga], self.app.app_state, self.app.config,
-            force=True, queue_all=True,
+            force=True, queue_all=True, from_chapter=0.0,
         )
         self.app.show_page("downloads")
 

@@ -759,6 +759,31 @@ def _resolve_class(source: str) -> Optional[Type[BaseScraper]]:
     return None
 
 
+def scraper_key(source: str) -> Optional[str]:
+    """Name of the scraper class that handles ``source``
+    (``"module:Class"``), the same for every domain it serves
+    (``api.mangadex.org`` and ``mangadex.org``; ``ww3.mangafreak.me`` via
+    its parent domain), or None when no scraper does. Same domain rules
+    as :func:`get_scraper`, but only registry names are read: nothing is
+    imported."""
+    source = source.lower()
+    if source.startswith("www."):
+        source = source[4:]
+    # The lazy registry's raw entries are "module:Class" paths (or
+    # template classes); reading them imports nothing.
+    entries = (SCRAPERS._domains() if isinstance(SCRAPERS, _LazyScrapers)
+               else SCRAPERS)
+    candidate = source
+    while candidate:
+        entry = entries.get(candidate)
+        if entry is not None:
+            if isinstance(entry, str):
+                return entry
+            return f"{entry.__module__}:{entry.__qualname__}"
+        _, _, candidate = candidate.partition(".")
+    return None
+
+
 def get_scraper(source: str) -> BaseScraper:
     """Get the scraper instance for a source domain.
 

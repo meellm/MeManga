@@ -23,8 +23,13 @@ LONG_ERROR = (
 
 @pytest.fixture
 def stub(state, event_bus):
-    return SimpleNamespace(app_state=state, events=event_bus,
+    stub = SimpleNamespace(app_state=state, events=event_bus,
                            _settle_new_chapter_download=lambda *a, **k: None)
+    # A download outside any batch, of the current attempt: its own
+    # notification, as the app makes it.
+    stub._download_ended = (
+        lambda data, kind: _app()._notify_nonmember(stub, kind, data))
+    return stub
 
 
 def _app():

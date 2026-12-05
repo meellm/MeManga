@@ -98,6 +98,22 @@ def test_issue_15_preserves_downloaded_list(app_window, qapp, sample_manga,
     assert "1" in downloaded and "2" in downloaded and "3" in downloaded
 
 
+def test_library_download_all_carries_its_range(app_window, qapp,
+                                                 sample_manga):
+    # The request says "from 0" itself (as `memanga check --all`); the
+    # stored cursor is neither cleared nor read for it.
+    title = sample_manga["title"]
+    app_window.config.set("manga", [sample_manga])
+    app_window.app_state.add_downloaded_chapter(title, "3")
+    calls = []
+    app_window.worker.check_updates = lambda *a, **k: calls.append(k)
+    app_window._pages["library"]._ctx_download_all(sample_manga)
+    [kw] = calls
+    assert kw["from_chapter"] == 0.0 and kw["queue_all"] is True
+    assert not kw.get("redownload")
+    assert app_window.app_state.get_last_chapter(title) == "3"
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # #16 — Ctrl+wheel zoom
 # ─────────────────────────────────────────────────────────────────────────
@@ -181,12 +197,13 @@ def test_issue_20_from_chapter_threshold(app_window, qapp, sample_manga):
     app_window.config.set("manga", [sample_manga])
     app_window.show_page("detail", manga=sample_manga); qapp.processEvents()
     page = app_window._pages["detail"]
-    app_window.worker.check_updates = lambda *a, **k: None
+    calls = []
+    app_window.worker.check_updates = lambda *a, **k: calls.append(k)
     page._do_download_from("5", skip_existing=True)
-    # State's last_chapter is set just below 5 so check_for_updates
-    # returns only chapters >= 5
-    assert app_window.app_state.get_last_chapter(
-        sample_manga["title"]) == "4.999"
+    # The request itself starts at 5 (inclusive), as `check --from 5`;
+    # the stored cursor is not rewritten to a fake "4.999" label.
+    assert [k["from_chapter"] for k in calls] == [5.0]
+    assert app_window.app_state.get_last_chapter(sample_manga["title"]) is None
 
 
 # ─────────────────────────────────────────────────────────────────────────

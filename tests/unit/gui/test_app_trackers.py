@@ -115,11 +115,20 @@ def tracker_home(isolated_home, monkeypatch):
     return SimpleNamespace(root=root, remote=remote)
 
 
-def test_start_back_online_and_a_check_each_ask_for_one_drain(tracker_home, app_window,
-                                                              qtbot, monkeypatch):
+@pytest.fixture
+def drains(monkeypatch):
+    """Every drain the window asks for, from its construction on. Listed
+    before ``app_window``: the start timer can fire as soon as setup ends,
+    before the test body runs."""
     asked = []
-    monkeypatch.setattr(app_window.trackers, "request_drain",
-                        lambda reason: asked.append(reason) or True)
+    monkeypatch.setattr(tracker_service.TrackerService, "request_drain",
+                        lambda self, reason: asked.append(reason) or True)
+    return asked
+
+
+def test_start_back_online_and_a_check_each_ask_for_one_drain(tracker_home, drains,
+                                                              app_window, qtbot):
+    asked = drains
     qtbot.waitUntil(lambda: "startup" in asked, timeout=5000)
     app_window.events.publish("check_complete", {"results": [], "request_id": 7})
     app_window.events.publish("check_complete", {"results": [], "errors": ["offline"]})

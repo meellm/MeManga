@@ -44,6 +44,7 @@ def build_stylesheet(theme: dict) -> str:
     danger_soft = t["status.danger_soft"]
     warn = t["status.warn"]
     warn_soft = t["status.warn_soft"]
+    ok = t["status.success"]
 
     sb_thumb = t["scrollbar.thumb"]
     sb_thumb_h = t["scrollbar.thumb_hover"]
@@ -599,6 +600,32 @@ QLabel[role="chapter_state"][state="read"] {{ background-color: {a_primary}; }}
 QLabel[role="chapter_state"][state="downloaded"] {{ background-color: {a_soft10}; }}
 QLabel[role="chapter_state"][state="partial"],
 QLabel[role="chapter_state"][state="external"] {{ background-color: {warn_soft}; }}
+
+/* Downloads page rows: by role as well, for the same reason (hundreds of
+   rows per bulk download). The status colour follows the row's tone. */
+QLabel[role="dl_row_title"] {{ font-size: 11pt; font-weight: bold; }}
+QLabel[role="dl_row_status"] {{ font-size: 10pt; color: {t_3}; }}
+QLabel[role="dl_row_status"][tone="warn"] {{ color: {warn}; }}
+QLabel[role="dl_row_status"][tone="ok"] {{ color: {ok}; }}
+QLabel[role="dl_row_status"][tone="error"] {{ color: {danger}; }}
+/* The row's 22px "x": no fill in any state (the generic button hover,
+   pressed and disabled fills are restated away), no padding so the glyph
+   has room, and its own keyboard focus ring (issue #396). */
+QPushButton[variant="row_x"],
+QPushButton[variant="row_x"]:hover,
+QPushButton[variant="row_x"]:pressed,
+QPushButton[variant="row_x"]:disabled {{
+    background: transparent;
+    border: none;
+    padding: 0;
+    color: {t_3};
+    font-weight: bold;
+}}
+QPushButton[variant="row_x"][focusVisible="true"]:focus {{
+    border: 2px solid {a_primary};
+    border-radius: 4px;
+    padding: 0;
+}}
 
 /* Centered "nothing here" text of a list or grid. */
 QLabel[role="empty"] {{

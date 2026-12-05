@@ -4540,6 +4540,62 @@ class TestFailedSubcommands:
         assert run_cli("failed", "-t", "berserk", "retry") == 0
         assert calls == [("Berserk", "1")]
 
+    def test_retry_deferral_keeps_records_and_goes_on(
+            self, run_cli, records, downloads, monkeypatch, capsys):
+        from memanga import cli
+        from memanga.downloader.errors import SourceUnavailableError
+        calls, _ = downloads
+        original = cli.download_chapter
+
+        def _download(manga, ch, *a, **k):
+            if manga["title"] == "Berserk":
+                calls.append((manga["title"], ch.number))
+                raise SourceUnavailableError(
+                    "mangadex.org asked to wait (300s)", host="mangadex.org",
+                    retry_after=300)
+            return original(manga, ch, *a, **k)
+
+        monkeypatch.setattr(cli, "download_chapter", _download)
+        capsys.readouterr()
+        assert run_cli("failed", "retry") == 3
+        captured = capsys.readouterr()
+        assert sorted(calls) == [("Berserk", "1"), ("Vinland Saga", "10"),
+                                 ("Vinland Saga", "9")]
+        assert "2/2 chapters recovered, 1 deferred" in captured.out
+        assert "1 chapter(s) deferred: mangadex.org asked to wait" in captured.err
+        disk = _disk_state()
+        # The deferred chapter keeps its record for the next retry.
+        assert disk.get_failed_chapters("Berserk")["1"]["error"] == "timeout"
+        assert disk.get_failed_chapters("Vinland Saga") == {}
+
+    def test_retry_with_refused_listing_sends_nothing_more(
+            self, run_cli, records, downloads, monkeypatch, capsys):
+        from memanga import cli
+        from memanga.scrapers.base import Chapter, SourceCooldownError, _retry
+        calls, _ = downloads
+        backups = []
+
+        class _Scraper:
+            def get_chapters(self, url):
+                if "/title/1/" in url:   # Vinland Saga's primary
+                    def refused():
+                        raise SourceCooldownError("mangadex.org", 300)
+                    return _retry(refused, exceptions=(Exception,))
+                return [Chapter(number=n) for n in ("1", "9", "10")]
+
+        monkeypatch.setattr(cli, "get_scraper", lambda source: _Scraper())
+        monkeypatch.setattr(cli, "_find_chapter_on_backup",
+                            lambda *a, **k: backups.append(a))
+        capsys.readouterr()
+        assert run_cli("failed", "retry") == 3
+        captured = capsys.readouterr()
+        assert calls == [("Berserk", "1")]
+        assert backups == []
+        assert "1/1 chapters recovered, 2 deferred" in captured.out
+        disk = _disk_state()
+        assert disk.get_failed_chapters("Vinland Saga")
+        assert disk.get_partial_chapters("Vinland Saga")
+
     def test_retry_still_failing_exits_3(self, run_cli, records, downloads,
                                          capsys):
         calls, fail = downloads
@@ -6633,6 +6689,43 @@ class TestCheckExitCodes:
         assert run_cli("check", "--auto") == 1
         err = capsys.readouterr().err
         assert "HTTP 503" in err and "boom" in err
+
+    def test_deferral_ends_that_manga_only_and_exits_3(
+            self, run_cli, seeded, monkeypatch, tmp_path, capsys):
+        from memanga import cli
+        from memanga.downloader.errors import SourceUnavailableError
+
+        self._updates(monkeypatch, {"Alpha": ["1", "2", "3"], "Beta": ["1"]})
+        calls = []
+
+        def _download(manga, ch, *a, **k):
+            calls.append((manga["title"], ch.number))
+            if (manga["title"], ch.number) == ("Alpha", "2"):
+                raise SourceUnavailableError(
+                    "alpha.test asked to wait (120s)", host="alpha.test",
+                    retry_after=120)
+            path = tmp_path / f"{manga['title']}-{ch.number}.pdf"
+            path.write_bytes(b"pdf")
+            return path
+
+        monkeypatch.setattr(cli, "download_chapter", _download)
+        backups = []
+        monkeypatch.setattr(cli, "_find_chapter_on_backup",
+                            lambda *a, **k: backups.append(a))
+        capsys.readouterr()
+        assert run_cli("check", "--auto") == cli.EXIT_PARTIAL == 3
+        captured = capsys.readouterr()
+        # Chapter 3 of Alpha is not tried; Beta still runs.
+        assert calls == [("Alpha", "1"), ("Alpha", "2"), ("Beta", "1")]
+        assert "2/4 chapters downloaded" in captured.out
+        assert "2 chapter(s) deferred: alpha.test asked to wait" in captured.err
+        assert "could not be checked" not in captured.err
+        assert "failed" not in captured.err
+        disk = _disk_state()
+        assert disk.get_failed_chapters("Alpha") == {}
+        assert disk.get_partial_chapters("Alpha") == {}
+        assert not disk.is_chapter_downloaded("Alpha", "2")
+        assert disk.is_chapter_downloaded("Beta", "1")
 
     def test_failed_retry_still_failing_exits_3(self, run_cli, config,
                                                 cli_state, fake_download,

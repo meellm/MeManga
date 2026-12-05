@@ -18,6 +18,7 @@ PACKAGE = ROOT / "memanga"
 
 # String literals that look like setting keys but are not.
 NOT_SETTINGS = {
+    "gui.check_complete",  # a timer name
     "gui.library.refresh",  # a timer name
     "mangadex.org",  # a source domain
     "reader.php",  # a URL path on a source (scrapers/mangademon.py)

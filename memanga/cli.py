@@ -53,6 +53,7 @@ from .process_lock import (LOCK_FILENAME, ConfigDirBusy, ConfigDirLock,
 from .chapters import ChapterWithSource, chapter_order_key, chapter_sort_key, chapter_value
 from .state import State
 from .downloader import DEFAULT_FALLBACK_DELAY_DAYS, DEFAULT_PAGE_RETRIES, check_for_updates, download_chapter, get_supported_sources, DownloaderError, restart_browsers, _find_chapter_on_backup, _get_sources_from_manga, _configure_mangadex
+from .downloader.errors import SourceUnavailableError
 from .downloader.sources import manga_has_source
 from .trackers.model import PROVIDERS, manga_bindings
 from .scrapers import UnsupportedSourceError, get_scraper
@@ -1708,7 +1709,8 @@ def _process_chapter(pipeline: ChapterPipeline, manga, chapter):
 
 
 def _check_summary_line(dry_run, checked, new, downloaded, failed,
-                        errored, unconfirmed, undelivered=0, manual=0) -> str:
+                        errored, unconfirmed, undelivered=0, manual=0,
+                        deferred=0) -> str:
     """The single plain-text summary of a `check` run (issue #226).
 
     When something is left to do it ends with ``; next: <action>``
@@ -1716,7 +1718,9 @@ def _check_summary_line(dry_run, checked, new, downloaded, failed,
     run. Unconfirmed chapters and failed chapters never occur in the same
     run: the first only happens when nothing is downloaded. ``manual``
     counts new chapters of manual-mode manga that were only listed
-    (#341); they are not part of ``new``.
+    (#341); they are not part of ``new``. ``deferred`` counts chapters
+    left for a later run because their source asked us to wait; they are
+    neither downloaded nor failed, and appear only when there are some.
     """
     if dry_run:
         line = f"Dry run: {new} chapter(s) available for download"
@@ -1726,6 +1730,8 @@ def _check_summary_line(dry_run, checked, new, downloaded, failed,
     else:
         line = (f"Summary: {downloaded}/{new} chapters downloaded, "
                 f"{failed} failed")
+        if deferred:
+            line += f", {deferred} deferred (source asked to wait)"
         if undelivered:
             line += f", {undelivered} not sent to Kindle"
     line += f"; checked {checked} manga, {errored} could not be checked"
@@ -1738,7 +1744,22 @@ def _check_summary_line(dry_run, checked, new, downloaded, failed,
         line += "; next: run 'memanga failed' for details"
     elif undelivered:
         line += "; next: run 'memanga send --pending'"
+    elif deferred:
+        line += "; next: run the same command again later"
     return line
+
+
+def _warn_deferred(count: int, hosts) -> None:
+    """Chapters left for a later run because a source asked us to wait."""
+    if count:
+        names = ", ".join(sorted(hosts)) or "a source"
+        _diagnostic(
+            logging.WARNING,
+            f"[yellow]⚠️  {count} chapter(s) deferred: {_esc(names)} asked to "
+            "wait. Run the same command again later.[/yellow]",
+            "%d chapter(s) deferred: %s asked to wait. Run the same command "
+            "again later.", count, names,
+        )
 
 
 def _warn_undelivered(count: int) -> None:
@@ -1853,6 +1874,10 @@ def cmd_check(args):
     total_new = 0
     total_downloaded = 0
     total_failed = 0
+    # Chapters left for a later run because their source asked us to wait,
+    # and the hosts that asked.
+    total_deferred = 0
+    deferred_hosts = set()
     # Manga checked, and those whose check itself errored (#239).
     total_checked = 0
     total_errored = 0
@@ -1984,7 +2009,7 @@ def cmd_check(args):
             console.print(f"  [green]└─ {len(new_chapters)} new chapter(s)[/green]")
             total_new += len(new_chapters)
             
-            for ch in new_chapters:
+            for position, ch in enumerate(new_chapters):
                 ch_label = _chapter_label(ch)
 
                 # Dry run: just list chapters
@@ -2008,7 +2033,23 @@ def cmd_check(args):
                 if not should_download:
                     continue
 
-                outcome = _process_chapter(pipeline, manga, ch)
+                try:
+                    outcome = _process_chapter(pipeline, manga, ch)
+                except SourceUnavailableError as e:
+                    # The source asked us to wait: nothing was recorded.
+                    # This chapter and the rest of this manga's are left
+                    # for a later run; other manga go on.
+                    left = len(new_chapters) - position
+                    total_deferred += left
+                    deferred_hosts.add(e.host or title)
+                    _diagnostic(
+                        logging.WARNING,
+                        f"  [yellow]└─ {_esc(e)}; {left} chapter(s) left "
+                        "for a later run[/yellow]",
+                        "%s: %s; %d chapter(s) left for a later run",
+                        title, e, left,
+                    )
+                    break
                 if outcome.delivery is DeliveryStatus.FAILED:
                     total_undelivered += 1
                 if outcome.saved:
@@ -2044,7 +2085,7 @@ def cmd_check(args):
         console.print(_check_summary_line(
             dry_run, total_checked, total_new, total_downloaded,
             total_failed, total_errored, total_unconfirmed,
-            total_undelivered, total_manual,
+            total_undelivered, total_manual, total_deferred,
         ), markup=False)
     else:
         console.print()
@@ -2068,6 +2109,7 @@ def cmd_check(args):
             total_failed,
         )
     _warn_undelivered(total_undelivered)
+    _warn_deferred(total_deferred, deferred_hosts)
     if total_errored:
         _diagnostic(
             logging.WARNING,
@@ -2090,7 +2132,7 @@ def cmd_check(args):
     # chapter that was saved but never reached the Kindle (#360).
     if total_checked and total_errored == total_checked:
         return EXIT_ERROR
-    if total_failed or total_errored or total_undelivered:
+    if total_failed or total_errored or total_undelivered or total_deferred:
         return EXIT_PARTIAL
 
 
@@ -3706,22 +3748,34 @@ def _failed_payload(retryable, title_filter=None) -> Dict[str, Any]:
     }
 
 
-def _primary_chapters(src):
+def _primary_chapters(src, with_refusal=False):
     """Chapters listed on a manga's primary source ``src``, by number.
     Empty when the listing fails, so `failed retry` falls back to the
-    backup sources."""
+    backup sources.
+
+    With ``with_refusal``, returns ``(chapters, refusal)``: ``refusal`` is
+    ``(host, seconds)`` when the listing failed because the source asked
+    us to wait, else None."""
+    from .scrapers.base import request_scope
+
     chapters = {}
-    try:
-        scraper = get_scraper(src["source"])
-        _configure_mangadex(scraper, state)
-        # Reading the entries stays inside the guard: a listing whose
-        # entries are not Chapter objects (some scrapers return dicts)
-        # counts as failed, so retry still reaches the backup sources.
-        for ch in scraper.get_chapters(src["url"]):
-            # The first listing of a number wins, as before.
-            chapters.setdefault(ch.number, ch)
-    except Exception:
-        return {}
+    with request_scope() as scope:
+        try:
+            scraper = get_scraper(src["source"])
+            _configure_mangadex(scraper, state)
+            # Reading the entries stays inside the guard: a listing whose
+            # entries are not Chapter objects (some scrapers return dicts)
+            # counts as failed, so retry still reaches the backup sources.
+            for ch in scraper.get_chapters(src["url"]):
+                # The first listing of a number wins, as before.
+                chapters.setdefault(ch.number, ch)
+        except Exception:
+            chapters = {}
+            refusal = scope.refusals[-1] if scope.refusals else None
+        else:
+            refusal = None
+    if with_refusal:
+        return chapters, refusal
     return chapters
 
 
@@ -3820,6 +3874,10 @@ def cmd_failed(args):
         retried = 0
         succeeded = 0
         undelivered = 0
+        # Records left untried because their source asked us to wait;
+        # they keep their failed/partial records for the next retry.
+        deferred = 0
+        deferred_hosts = set()
 
         for manga_title, chapters in retryable.items():
             manga = manga_by_title.get(manga_title)
@@ -3836,9 +3894,25 @@ def cmd_failed(args):
             sources = _get_sources_from_manga(manga)
             # One primary listing per manga, not per failed chapter (#222).
             src = sources[0] if sources else None
-            primary = _primary_chapters(src) if src and chapters else {}
+            primary, refusal = (_primary_chapters(src, with_refusal=True)
+                                if src and chapters else ({}, None))
+            if refusal is not None:
+                # The primary asked us to wait: no backup hunt, nothing
+                # more sent to it for this manga.
+                deferred += len(chapters)
+                deferred_hosts.add(refusal[0])
+                _diagnostic(
+                    logging.WARNING,
+                    f"  [yellow]⚠️  {_esc(refusal[0])} asked to wait; "
+                    f"{len(chapters)} chapter(s) of {_esc(manga_title)} "
+                    "left for a later retry[/yellow]",
+                    "%s asked to wait; %d chapter(s) of %s left for a later retry",
+                    refusal[0], len(chapters), manga_title,
+                )
+                continue
 
-            for chapter_num, info in sorted(chapters.items(), key=_chapter_order):
+            ordered = sorted(chapters.items(), key=_chapter_order)
+            for position, (chapter_num, info) in enumerate(ordered):
                 if not sources:
                     _diagnostic(
                         logging.WARNING,
@@ -3872,8 +3946,22 @@ def cmd_failed(args):
                     ch_obj = ChapterWithSource(ch_obj, src["source"], src["url"], is_backup=False)
 
                 console.print(f"  [dim]⬇️  Retrying {_esc(manga_title)} Chapter {_esc(chapter_num)}...[/dim]")
+                try:
+                    outcome = _process_chapter(pipeline, manga, ch_obj)
+                except SourceUnavailableError as e:
+                    # Nothing recorded: the failed/partial records stay.
+                    left = len(ordered) - position
+                    deferred += left
+                    deferred_hosts.add(e.host or manga_title)
+                    _diagnostic(
+                        logging.WARNING,
+                        f"  [yellow]└─ {_esc(e)}; {left} chapter(s) of "
+                        f"{_esc(manga_title)} left for a later retry[/yellow]",
+                        "%s: %s; %d chapter(s) left for a later retry",
+                        manga_title, e, left,
+                    )
+                    break
                 retried += 1
-                outcome = _process_chapter(pipeline, manga, ch_obj)
                 # Saved again as a partial is not a recovery: the record stays.
                 if outcome.status is ChapterStatus.COMPLETE:
                     succeeded += 1
@@ -3881,9 +3969,13 @@ def cmd_failed(args):
                     undelivered += 1
 
         console.print()
-        console.print(f"[green]📊 Retry summary: {succeeded}/{retried} chapters recovered[/green]")
+        summary = f"📊 Retry summary: {succeeded}/{retried} chapters recovered"
+        if deferred:
+            summary += f", {deferred} deferred (source asked to wait)"
+        console.print(f"[green]{summary}[/green]")
         _warn_undelivered(undelivered)
-        if succeeded < retried or undelivered:
+        _warn_deferred(deferred, deferred_hosts)
+        if succeeded < retried or undelivered or deferred:
             return EXIT_PARTIAL
 
 

@@ -41,60 +41,75 @@ class TestPauseResume:
         assert worker.is_paused() is False
 
 
+@pytest.fixture
+def gated_downloads(monkeypatch):
+    """Patch the downloader with a fake that blocks until released,
+    so tests can hold jobs "in flight" and observe real concurrency
+    (in total and per chapter ``source``).
+    """
+    import time
+    import memanga.downloader as dl
+
+    class Harness:
+        def __init__(self):
+            self.gates: dict[str, threading.Event] = {}
+            self.running: set[str] = set()
+            self.max_running = 0
+            self.by_source: dict[str, int] = {}
+            self.max_by_source: dict[str, int] = {}
+            # task id -> error raised once when that chapter's gate opens.
+            self.defer: dict[str, Exception] = {}
+            self._lock = threading.Lock()
+
+        def release(self, *task_ids):
+            for tid in task_ids:
+                self.gates[tid].set()
+
+        def release_all(self):
+            for gate in self.gates.values():
+                gate.set()
+
+        def wait_for(self, predicate, timeout=5.0):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if predicate():
+                    return True
+                time.sleep(0.02)
+            return predicate()
+
+    h = Harness()
+
+    def fake_download_chapter(manga, chapter, output_dir, output_format,
+                               state, progress_callback=None,
+                               naming_template=None, cancel_event=None,
+                               **kwargs):
+        tid = f"{manga['title']}:{chapter.number}"
+        source = getattr(chapter, "source", "") or ""
+        with h._lock:
+            h.running.add(tid)
+            h.max_running = max(h.max_running, len(h.running))
+            h.by_source[source] = h.by_source.get(source, 0) + 1
+            h.max_by_source[source] = max(h.max_by_source.get(source, 0),
+                                          h.by_source[source])
+        h.gates[tid].wait(timeout=10)
+        with h._lock:
+            h.running.discard(tid)
+            h.by_source[source] -= 1
+            error = h.defer.pop(tid, None)
+        if error is not None:
+            raise error
+        return None
+
+    monkeypatch.setattr(dl, "download_chapter", fake_download_chapter)
+    yield h
+    h.release_all()
+
+
 class TestPauseResumeQueue:
     """Issue #40 — Pause All / Resume All must hold the queue and then
     refill every free slot, without dropping queued items or breaching
     `_max_concurrent_downloads`.
     """
-
-    @pytest.fixture
-    def gated_downloads(self, monkeypatch):
-        """Patch the downloader with a fake that blocks until released,
-        so tests can hold jobs "in flight" and observe real concurrency.
-        """
-        import time
-        import memanga.downloader as dl
-
-        class Harness:
-            def __init__(self):
-                self.gates: dict[str, threading.Event] = {}
-                self.running: set[str] = set()
-                self.max_running = 0
-                self._lock = threading.Lock()
-
-            def release(self, *task_ids):
-                for tid in task_ids:
-                    self.gates[tid].set()
-
-            def release_all(self):
-                for gate in self.gates.values():
-                    gate.set()
-
-            def wait_for(self, predicate, timeout=5.0):
-                deadline = time.monotonic() + timeout
-                while time.monotonic() < deadline:
-                    if predicate():
-                        return True
-                    time.sleep(0.02)
-                return predicate()
-
-        h = Harness()
-
-        def fake_download_chapter(manga, chapter, output_dir, output_format,
-                                   state, progress_callback=None,
-                                   naming_template=None, cancel_event=None,
-                                   **kwargs):
-            tid = f"{manga['title']}:{chapter.number}"
-            with h._lock:
-                h.running.add(tid)
-                h.max_running = max(h.max_running, len(h.running))
-            h.gates[tid].wait(timeout=10)
-            with h._lock:
-                h.running.discard(tid)
-            return None
-
-        monkeypatch.setattr(dl, "download_chapter", fake_download_chapter)
-        return h
 
     def _queue(self, worker, harness, n, state):
         """Queue chapters M:1..M:n through the public API."""
@@ -173,6 +188,795 @@ class TestPauseResumeQueue:
         event_bus.poll()
         assert sorted(completed) == [f"M:{i}" for i in range(1, 6)]
         assert gated_downloads.max_running == 2
+
+
+class TestDownloadScheduling:
+    """Downloads run on their own pool up to the configured limit (1-8),
+    at most DOWNLOADS_PER_SOURCE per source, through one admission path;
+    each job gives back exactly its own slot."""
+
+    @staticmethod
+    def _queue(worker, harness, state, *specs, title="M", explicit=False):
+        """Queue ``"<source>/<n>"`` chapters through the public API."""
+        import types
+        for spec in specs:
+            source, _, number = spec.partition("/")
+            tid = f"{title}:{number}"
+            # A repeated request shares the chapter's gate.
+            harness.gates.setdefault(tid, threading.Event())
+            worker.download_chapter(
+                {"title": title},
+                types.SimpleNamespace(number=number, source=source),
+                "/tmp/out", "pdf", state, explicit=explicit,
+            )
+
+    @staticmethod
+    def _queued(worker):
+        return [it["task_id"] for it in worker._download_queue]
+
+    @staticmethod
+    def _settled(worker, event_bus, errors, count):
+        """Every job published its error and gave its slot back."""
+        event_bus.poll()
+        return len(errors) == count and worker._active_downloads == 0
+
+    def _drained(self, worker, harness):
+        harness.release_all()
+        assert harness.wait_for(
+            lambda: not worker._download_queue
+            and worker._active_downloads == 0)
+        assert worker._running_by_source == {}
+
+    def test_check_completes_while_downloads_fill_the_limit(
+            self, worker, event_bus, gated_downloads, state, monkeypatch):
+        import time
+        import memanga.downloader as downloader
+        monkeypatch.setattr(
+            downloader, "check_for_updates",
+            lambda manga, _state, return_all=False, **kw:
+                ([], []) if return_all else [])
+        assert worker.set_max_concurrent_downloads(8) == 8
+        self._queue(worker, gated_downloads, state,
+                    *[f"s{i % 4}.test/{i}" for i in range(1, 9)])
+        assert gated_downloads.wait_for(
+            lambda: len(gated_downloads.running) == 8)
+
+        done = []
+        event_bus.subscribe("check_complete", lambda d: done.append(d))
+        worker.check_updates([{"title": "Other", "status": "reading",
+                               "source": "mock.test", "url": "u"}],
+                             state, config=None, force=True)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not done:
+            event_bus.poll()
+            time.sleep(0.02)
+        # Answered while all eight chapters still hold their threads.
+        assert done and len(gated_downloads.running) == 8
+        self._drained(worker, gated_downloads)
+
+    def test_limit_above_three_is_honoured_across_sources(
+            self, worker, event_bus, gated_downloads, state):
+        completed = []
+        event_bus.subscribe("download_complete",
+                            lambda d: completed.append(d["task_id"]))
+        worker.set_max_concurrent_downloads(8)
+        specs = [f"s{i % 5}.test/{i}" for i in range(1, 16)]
+        self._queue(worker, gated_downloads, state, *specs)
+        assert gated_downloads.wait_for(
+            lambda: len(gated_downloads.running) == 8)
+        # Started means running: no job waits for a thread uncounted.
+        assert worker._active_downloads == 8
+        assert len(worker._download_queue) == 7
+        self._drained(worker, gated_downloads)
+        event_bus.poll()
+        assert sorted(completed) == sorted(f"M:{i}" for i in range(1, 16))
+        assert gated_downloads.max_running == 8
+        assert max(gated_downloads.max_by_source.values()) == 2
+
+    def test_one_source_runs_two_at_most(self, worker, gated_downloads,
+                                         state):
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, gated_downloads, state,
+                    *[f"one.test/{i}" for i in range(1, 7)])
+        assert gated_downloads.wait_for(
+            lambda: len(gated_downloads.running) == 2)
+        assert not gated_downloads.wait_for(
+            lambda: len(gated_downloads.running) > 2, timeout=0.3)
+        assert self._queued(worker) == [f"M:{i}" for i in range(3, 7)]
+        self._drained(worker, gated_downloads)
+        assert gated_downloads.max_running == 2
+
+    def test_busy_source_does_not_hold_back_others_and_keeps_order(
+            self, worker, event_bus, gated_downloads, state):
+        queued_events = []
+        event_bus.subscribe("download_queued",
+                            lambda d: queued_events.append(d["task_id"]))
+        worker.set_max_concurrent_downloads(3)
+        self._queue(worker, gated_downloads, state,
+                    "a.test/1", "a.test/2", "a.test/3", "a.test/4",
+                    "b.test/5", "b.test/6")
+        # b's first chapter passes a's waiting ones.
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2", "M:5"})
+        assert self._queued(worker) == ["M:3", "M:4", "M:6"]
+        event_bus.poll()
+        assert queued_events == ["M:3", "M:4", "M:6"]
+
+        gated_downloads.release("M:1")   # a frees one: its next in line
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:2", "M:5", "M:3"})
+        gated_downloads.release("M:5")   # b frees one; a is full
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:2", "M:3", "M:6"})
+        assert self._queued(worker) == ["M:4"]
+        self._drained(worker, gated_downloads)
+
+    def test_pause_resume_fills_free_slots_by_source(
+            self, worker, gated_downloads, state):
+        worker.set_max_concurrent_downloads(4)
+        worker.pause_all()
+        self._queue(worker, gated_downloads, state,
+                    "a.test/1", "a.test/2", "a.test/3", "b.test/4",
+                    "b.test/5")
+        assert not gated_downloads.wait_for(
+            lambda: gated_downloads.running, timeout=0.3)
+        worker.resume_all()
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2", "M:4", "M:5"})
+        assert self._queued(worker) == ["M:3"]
+        self._drained(worker, gated_downloads)
+
+    def test_limit_changes_at_runtime(self, worker, gated_downloads, state):
+        self._queue(worker, gated_downloads, state,
+                    "a.test/1", "a.test/2", "b.test/3", "b.test/4",
+                    "c.test/5", "c.test/6")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        # A raise starts queued chapters at once.
+        assert worker.set_max_concurrent_downloads(5) == 5
+        assert gated_downloads.wait_for(
+            lambda: len(gated_downloads.running) == 5)
+        # A cut stops nothing running and starts nothing new until
+        # fewer than the limit run.
+        assert worker.set_max_concurrent_downloads(1) == 1
+        gated_downloads.release("M:1", "M:2", "M:3", "M:4")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:5"})
+        assert not gated_downloads.wait_for(
+            lambda: "M:6" in gated_downloads.running, timeout=0.3)
+        gated_downloads.release("M:5")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:6"})
+        self._drained(worker, gated_downloads)
+        assert gated_downloads.max_running == 5
+
+    @pytest.mark.parametrize("value, expected", [
+        (0, 1), (-4, 1), (9, 8), (99, 8), ("6", 6), (3.7, 3),
+        ("abc", 2), (None, 2), (float("nan"), 2), (float("inf"), 2),
+    ])
+    def test_limit_is_clamped(self, worker, value, expected):
+        assert worker.set_max_concurrent_downloads(value) == expected
+        assert worker.max_concurrent_downloads == expected
+
+    def test_old_job_ending_keeps_its_replacements_flag(
+            self, worker, event_bus, gated_downloads, state):
+        # Cancelled while running, the chapter is requested again before
+        # the old job ends; the old job's cleanup must leave the new one
+        # cancellable and still deduplicated.
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        worker.cancel_download("M:1")
+        worker.pause_all()
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        replacement = worker.active_tasks["M:1"]
+        assert not replacement.is_set()
+        assert self._queued(worker) == ["M:1"]
+
+        gated_downloads.release("M:1")   # the old job ends
+        assert gated_downloads.wait_for(
+            lambda: worker._active_downloads == 0)
+        assert worker.active_tasks["M:1"] is replacement
+        assert worker._running_by_source == {}
+        # A third request is still a duplicate of the queued one.
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert self._queued(worker) == ["M:1"]
+
+        worker.resume_all()
+        assert gated_downloads.wait_for(
+            lambda: "M:1" not in worker.active_tasks
+            and worker._active_downloads == 0)
+        self._drained(worker, gated_downloads)
+
+    def test_import_failure_releases_each_slot_and_source(
+            self, worker, event_bus, gated_downloads, state, monkeypatch):
+        import sys
+        errors = []
+        event_bus.subscribe("download_error",
+                            lambda d: errors.append(d["task_id"]))
+        # `_download` imports this module when the job starts.
+        monkeypatch.setitem(sys.modules, "memanga.gui.download_events", None)
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, gated_downloads, state,
+                    *[f"a.test/{i}" for i in range(1, 6)])
+        # Five jobs of one source can only all end if each released its
+        # source count.
+        assert gated_downloads.wait_for(
+            lambda: self._settled(worker, event_bus, errors, 5))
+        assert sorted(errors) == [f"M:{i}" for i in range(1, 6)]
+        assert worker._running_by_source == {}
+        assert worker.active_tasks == {}
+
+    def test_unexpected_job_error_is_reported_and_released(
+            self, worker, event_bus, gated_downloads, state, monkeypatch):
+        errors = []
+        event_bus.subscribe("download_error",
+                            lambda d: errors.append(d["task_id"]))
+
+        def _boom(item):
+            raise ValueError("bad options")
+
+        monkeypatch.setattr(worker, "_download", _boom)
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2",
+                    "a.test/3")
+        assert gated_downloads.wait_for(
+            lambda: self._settled(worker, event_bus, errors, 3))
+        assert worker._running_by_source == {} and worker.active_tasks == {}
+
+    def test_refused_submission_gives_its_reservation_back(
+            self, worker, gated_downloads, state, monkeypatch):
+        def _refuse(*a, **k):
+            raise RuntimeError("cannot schedule new futures after shutdown")
+
+        monkeypatch.setattr(worker._download_pool, "submit", _refuse)
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert worker._active_downloads == 0
+        assert worker._running_by_source == {}
+        assert worker.active_tasks == {} and worker._download_queue == []
+
+    def test_nothing_is_admitted_after_shutdown(self, worker,
+                                                gated_downloads, state):
+        worker.shutdown()
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert worker._download_queue == [] and worker.active_tasks == {}
+        assert worker._active_downloads == 0
+
+
+class TestDownloadSourceKey:
+    def test_backup_chapter_keys_by_its_own_source(self):
+        from memanga.chapters import Chapter, ChapterWithSource
+        from memanga.gui.workers import download_source_key
+        manga = {"title": "T", "sources": [
+            {"source": "mangadex.org", "url": "https://mangadex.org/title/x"},
+            {"source": "mangafire.to", "url": "https://mangafire.to/manga/x"}]}
+        backup = ChapterWithSource(Chapter(number="3"), "WWW.MangaFire.to",
+                                   "https://mangafire.to/manga/x",
+                                   is_backup=True)
+        primary = ChapterWithSource(Chapter(number="3"), "mangadex.org",
+                                    "https://mangadex.org/title/x")
+        assert download_source_key(manga, backup) == "mangafire:MangaFireScraper"
+        assert download_source_key(manga, primary) == "mangadex:MangaDexScraper"
+
+    def test_plain_chapter_uses_the_configured_primary(self):
+        import types
+        from memanga.gui.workers import download_source_key
+        chapter = types.SimpleNamespace(number="1")
+        new_format = {"title": "T", "sources": [
+            {"url": "https://ww3.mangafreak.me/Manga/x"}]}
+        legacy = {"title": "T", "source": "api.mangadex.org", "url": "u"}
+        assert download_source_key(new_format, chapter) == (
+            "mangafreak:MangaFreakScraper")
+        # Domains of one scraper share one key.
+        assert download_source_key(legacy, chapter) == download_source_key(
+            {"title": "T", "source": "mangadex.org", "url": "u"}, chapter)
+
+    def test_unknown_and_missing_sources(self):
+        import types
+        from memanga.gui.workers import download_source_key
+        assert download_source_key(
+            {"title": "T"}, types.SimpleNamespace(number="1",
+                                                  source="Mock.Test")) == "mock.test"
+        assert download_source_key(
+            {"title": "T"}, types.SimpleNamespace(number="1")) == "unknown"
+
+
+class TestSourceHolds:
+    """A chapter deferred because its source asked us to wait goes back
+    in the queue (identity, flag and order kept); its source is held while
+    others go on, reopens at its time, and stops after three holds in a
+    row until the user resumes it. Clock and timers are the test's own."""
+
+    KEY = "a.test"
+    _queue = staticmethod(TestDownloadScheduling._queue)
+
+    @pytest.fixture
+    def clock(self, monkeypatch):
+        now = [500.0]
+        monkeypatch.setattr("memanga.gui.workers._monotonic", lambda: now[0])
+        return now
+
+    @pytest.fixture
+    def timers(self, monkeypatch):
+        armed = []
+
+        class _Timer:
+            def __init__(self, delay, fn, args):
+                self.delay, self.fn, self.args = delay, fn, args
+                self.cancelled = False
+                self.fired = False
+
+            def cancel(self):
+                self.cancelled = True
+
+            def fire(self):
+                self.fired = True
+                self.fn(*self.args)
+
+        def start(delay, fn, *args):
+            timer = _Timer(delay, fn, args)
+            armed.append(timer)
+            return timer
+
+        monkeypatch.setattr("memanga.gui.workers._start_timer", start)
+        return armed
+
+    @staticmethod
+    def _refusal(seconds=120, host="img.a.test"):
+        from memanga.downloader.errors import SourceUnavailableError
+        return SourceUnavailableError(f"{host} asked to wait", host=host,
+                                      retry_after=seconds)
+
+    @staticmethod
+    def _events(event_bus, *names):
+        seen = {name: [] for name in names}
+        for name in names:
+            event_bus.subscribe(name, seen[name].append)
+        return seen
+
+    @staticmethod
+    def _queued(worker):
+        return [it["task_id"] for it in worker._download_queue]
+
+    @staticmethod
+    def _live(timers):
+        """Timers still waiting to fire."""
+        return [t for t in timers if not t.cancelled and not t.fired]
+
+    def _hold_source_a(self, worker, harness, state):
+        """a.test/1-3 and b.test/4-6 queued at limit 8; chapters 1 and 2
+        of a.test are refused together."""
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, harness, state, "a.test/1", "a.test/2",
+                    "a.test/3", "b.test/4", "b.test/5", "b.test/6")
+        assert harness.wait_for(
+            lambda: harness.running == {"M:1", "M:2", "M:4", "M:5"})
+        harness.defer["M:1"] = self._refusal()
+        harness.defer["M:2"] = self._refusal()
+        harness.release("M:1", "M:2")
+        assert harness.wait_for(
+            lambda: self._queued(worker)[:3] == ["M:1", "M:2", "M:3"]
+            and worker._running_by_source.get(self.KEY) is None)
+
+    def test_refusals_together_make_one_hold_and_others_go_on(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "source_hold", "download_error")
+        self._hold_source_a(worker, gated_downloads, state)
+        event_bus.poll()
+        # One hold, one message, the chapters still in line with their flags.
+        assert len(seen["source_hold"]) == 1
+        hold = seen["source_hold"][0]
+        assert hold["stopped"] is False and hold["host"] == "img.a.test"
+        assert hold["seconds"] == 120 and hold["waiting"] == 3
+        assert seen["download_error"] == []
+        assert state.get_failed_chapters("M") == {}
+        assert {"M:1", "M:2", "M:3"} <= set(worker.active_tasks)
+        assert len(self._live(timers)) == 1
+        assert self._live(timers)[0].delay == pytest.approx(120)
+        # The other source keeps going; the held one starts nothing.
+        gated_downloads.release("M:4")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:5", "M:6"})
+        assert not gated_downloads.wait_for(
+            lambda: "M:3" in gated_downloads.running, timeout=0.3)
+        assert worker.held_sources()[self.KEY]["stopped"] is False
+
+    def test_hold_reopens_at_its_time_and_ignores_stale_wakeups(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "source_resumed", "download_complete")
+        self._hold_source_a(worker, gated_downloads, state)
+        timer = self._live(timers)[0]
+        key, gen, deadline = timer.args
+        # A wake-up of an older hold, or one before its time, starts nothing.
+        worker._on_hold_timer(key, gen - 1, deadline)
+        timer.fire()
+        assert self._queued(worker)[:3] == ["M:1", "M:2", "M:3"]
+        clock[0] += 120
+        self._live(timers)[-1].fire()
+        assert gated_downloads.wait_for(
+            lambda: "M:3" in gated_downloads.running)
+        event_bus.poll()
+        assert len(seen["source_resumed"]) == 1
+        assert {"M:1", "M:2"} <= {d["task_id"] for d in seen["download_complete"]}
+
+    @pytest.mark.parametrize("resume", ["resume_all", "request_again"])
+    def test_three_holds_in_a_row_stop_until_resumed(
+            self, worker, event_bus, gated_downloads, state, clock, timers,
+            resume):
+        seen = self._events(event_bus, "source_hold", "download_complete")
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        for cycle in range(3):
+            gated_downloads.defer["M:1"] = self._refusal()
+            gated_downloads.defer["M:2"] = self._refusal()
+            if cycle == 0:
+                gated_downloads.release("M:1", "M:2")
+            else:
+                clock[0] += 120
+                self._live(timers)[-1].fire()
+            assert gated_downloads.wait_for(
+                lambda: self._queued(worker) == ["M:1", "M:2"]
+                and worker._active_downloads == 0)
+        event_bus.poll()
+        assert [h["stopped"] for h in seen["source_hold"]] == [False, False, True]
+        assert self._live(timers) == []   # no more probes
+        clock[0] += 10_000
+        assert not gated_downloads.wait_for(
+            lambda: worker._active_downloads, timeout=0.3)
+        if resume == "resume_all":
+            assert not worker.is_paused()
+            worker.resume_all()
+        else:
+            self._queue(worker, gated_downloads, state, "a.test/1",
+                        explicit=True)
+        assert gated_downloads.wait_for(
+            lambda: not worker._download_queue and worker._active_downloads == 0)
+        event_bus.poll()
+        assert {"M:1", "M:2"} <= {d["task_id"] for d in seen["download_complete"]}
+        assert worker.held_sources() == {}
+
+    def test_saved_job_from_before_the_hold_does_not_end_the_run(
+            self, worker, gated_downloads, state, clock, timers):
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        gated_downloads.defer["M:2"] = self._refusal()
+        gated_downloads.release("M:2")
+        assert gated_downloads.wait_for(lambda: self._queued(worker) == ["M:2"])
+        gated_downloads.release("M:1")   # started before the hold; saved
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        assert worker._hold_strikes[self.KEY] == 1
+        assert self.KEY in worker.held_sources()
+
+    def test_cancel_a_held_chapter_settles_it(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "download_cancelled")
+        self._hold_source_a(worker, gated_downloads, state)
+        worker.cancel_download("M:3")
+        event_bus.poll()
+        assert [d["task_id"] for d in seen["download_cancelled"]] == ["M:3"]
+        assert "M:3" not in worker.active_tasks
+        assert "M:3" not in self._queued(worker)
+
+    def test_deferred_job_cancelled_while_running_ends_cancelled(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "download_cancelled", "source_hold")
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        gated_downloads.defer["M:1"] = self._refusal()
+        worker.cancel_download("M:1")
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        event_bus.poll()
+        assert [d["task_id"] for d in seen["download_cancelled"]] == ["M:1"]
+        assert seen["source_hold"] == []
+        assert worker.active_tasks == {} and worker._download_queue == []
+
+    def test_shutdown_stops_the_wakeup(self, worker, gated_downloads, state,
+                                       clock, timers):
+        self._hold_source_a(worker, gated_downloads, state)
+        timer = self._live(timers)[0]
+        worker.shutdown()
+        assert timer.cancelled
+        clock[0] += 120
+        timer.fire()   # a wake-up that raced the shutdown
+        assert self._queued(worker)[:3] == ["M:1", "M:2", "M:3"]
+
+    @pytest.mark.parametrize("seconds, start", [
+        (7200, "img.a.test asked to wait 2 h."),
+        # A wait too large to represent stops it too, never a 60 s retry.
+        (float("inf"), "img.a.test asked to wait a long time."),
+    ])
+    def test_long_wait_stops_the_source_at_once(
+            self, worker, event_bus, gated_downloads, state, clock, timers,
+            seconds, start):
+        from memanga.gui.workers import source_hold_message
+        seen = self._events(event_bus, "source_hold")
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2",
+                    "a.test/3")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        gated_downloads.defer["M:1"] = self._refusal(seconds=seconds)
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: "M:1" in self._queued(worker))
+        event_bus.poll()
+        [hold] = seen["source_hold"]
+        assert hold["stopped"] is True and self._live(timers) == []
+        message = source_hold_message(hold)
+        assert message.startswith(start)
+        assert "Resume all" in message
+
+
+class TestHoldLifetimeAndExplicitRequests:
+    """A hold lives only while a chapter of its source is queued or
+    running; Cancel all is one worker call; only a request the user made
+    reopens a stopped source, and never lifts the host's own wait."""
+
+    _queue = staticmethod(TestDownloadScheduling._queue)
+    _refusal = staticmethod(TestSourceHolds._refusal)
+    _events = staticmethod(TestSourceHolds._events)
+    _queued = staticmethod(TestSourceHolds._queued)
+    clock = TestSourceHolds.clock
+    timers = TestSourceHolds.timers
+
+    def _stop_source_a(self, worker, harness, state, *extra):
+        """a.test/1 and 2 run (limit 2), a.test/3 and ``extra`` queue;
+        chapter 1 is refused for two hours: a.test is stopped."""
+        self._queue(worker, harness, state, "a.test/1", "a.test/2",
+                    "a.test/3", *extra)
+        assert harness.wait_for(lambda: harness.running == {"M:1", "M:2"})
+        harness.defer["M:1"] = self._refusal(seconds=7200)
+        harness.release("M:1")
+        assert harness.wait_for(lambda: "M:1" in self._queued(worker))
+        assert worker.held_sources()["a.test"]["stopped"] is True
+
+    def test_cancel_all_is_atomic_and_leaves_no_hold(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "download_cancelled")
+        self._stop_source_a(worker, gated_downloads, state)
+        queued, running = worker.cancel_all()
+        assert sorted(queued) == ["M:1", "M:3"] and running == ["M:2"]
+        assert worker._download_queue == []
+        assert set(worker.active_tasks) == {"M:2"}   # still running
+        assert worker.active_tasks["M:2"].is_set()
+        # The running chapter ends cancelled late; then nothing is left.
+        gated_downloads.defer["M:2"] = InterruptedError("Download cancelled")
+        gated_downloads.release("M:2")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        event_bus.poll()
+        # One download_cancelled per chapter: queued ones from cancel_all,
+        # the running one from its own stop.
+        assert sorted(d["task_id"] for d in seen["download_cancelled"]) == [
+            "M:1", "M:2", "M:3"]
+        assert worker.held_sources() == {} and worker._hold_strikes == {}
+        assert worker.active_tasks == {}
+
+    def test_cancelling_the_last_queued_chapter_drops_the_hold(
+            self, worker, gated_downloads, state, clock, timers):
+        self._stop_source_a(worker, gated_downloads, state)
+        gated_downloads.release("M:2")   # finishes normally
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        assert worker.held_sources()   # M:1 and M:3 still wait on it
+        worker.cancel_download("M:1")
+        assert worker.held_sources()
+        worker.cancel_download("M:3")
+        assert worker.held_sources() == {} and worker._hold_strikes == {}
+
+    @pytest.mark.parametrize("explicit", [True, False])
+    def test_new_chapter_reopens_a_stopped_source_only_when_asked_for(
+            self, worker, event_bus, gated_downloads, state, clock, timers,
+            explicit):
+        seen = self._events(event_bus, "source_resumed", "download_queued")
+        self._stop_source_a(worker, gated_downloads, state)
+        gated_downloads.release("M:2")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        event_bus.poll()
+        seen["download_queued"].clear()
+        self._queue(worker, gated_downloads, state, "a.test/9",
+                    explicit=explicit)
+        event_bus.poll()
+        if explicit:
+            assert [d["source"] for d in seen["source_resumed"]] == ["a.test"]
+            assert gated_downloads.wait_for(
+                lambda: "M:3" in gated_downloads.running)
+            assert "a.test" not in worker.held_sources()
+        else:
+            # A background or prefetch request leaves it stopped; its row
+            # can say so (the queued event names the source).
+            assert seen["source_resumed"] == []
+            assert [d["source"] for d in seen["download_queued"]] == ["a.test"]
+            assert worker.held_sources()["a.test"]["stopped"] is True
+            assert not gated_downloads.wait_for(
+                lambda: gated_downloads.running, timeout=0.3)
+
+    def test_duplicate_request_reopens_only_when_asked_for(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        self._stop_source_a(worker, gated_downloads, state)
+        self._queue(worker, gated_downloads, state, "a.test/3")   # prefetch-like
+        assert worker.held_sources()["a.test"]["stopped"] is True
+        self._queue(worker, gated_downloads, state, "a.test/3", explicit=True)
+        assert "a.test" not in worker.held_sources()
+
+    def test_explicit_request_leaves_a_finite_hold(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "source_resumed")
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        gated_downloads.defer["M:1"] = self._refusal(seconds=120)
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: "M:1" in self._queued(worker))
+        self._queue(worker, gated_downloads, state, "a.test/9", explicit=True)
+        event_bus.poll()
+        assert seen["source_resumed"] == []
+        assert worker.held_sources()["a.test"]["stopped"] is False
+        assert self._queued(worker) == ["M:1", "M:9"]
+
+    def test_explicit_request_after_cancel_all_gets_a_fresh_message(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        # The host's wait still runs: the new chapter is refused (here:
+        # deferred again by the fake, as the shared request helper does
+        # without sending anything) and the user is told again.
+        seen = self._events(event_bus, "source_hold")
+        self._stop_source_a(worker, gated_downloads, state)
+        worker.cancel_all()
+        gated_downloads.release("M:2")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        assert worker.held_sources() == {}
+        gated_downloads.defer["M:9"] = self._refusal(seconds=7000)
+        gated_downloads.gates["M:9"] = threading.Event()
+        gated_downloads.gates["M:9"].set()
+        self._queue(worker, gated_downloads, state, "a.test/9", explicit=True)
+        assert gated_downloads.wait_for(lambda: self._queued(worker) == ["M:9"])
+        event_bus.poll()
+        assert [h["stopped"] for h in seen["source_hold"]] == [True, True]
+        assert worker.held_sources()["a.test"]["stopped"] is True
+
+
+class TestAttemptIdentity:
+    """Each admission is one attempt with its own id on every event; a
+    deferred chapter keeps its id, a new request after a cancel gets a new
+    one."""
+
+    _queue = staticmethod(TestDownloadScheduling._queue)
+    _refusal = staticmethod(TestSourceHolds._refusal)
+    clock = TestSourceHolds.clock
+    timers = TestSourceHolds.timers
+
+    @staticmethod
+    def _record(event_bus):
+        seen = []
+        for name in ("download_queued", "download_started",
+                     "download_progress", "download_complete",
+                     "download_error", "download_cancelled"):
+            event_bus.subscribe(name, lambda d, n=name: seen.append((n, d)))
+        return seen
+
+    def test_events_carry_the_admission_attempt(
+            self, worker, event_bus, gated_downloads, state):
+        seen = self._record(event_bus)
+        worker.pause_all()
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        first = worker.last_admitted_attempt("M:1")
+        assert first is not None
+        assert worker.last_admitted_attempt("M:2") is None
+        # A duplicate admits nothing.
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert worker.last_admitted_attempt("M:1") is None
+        worker.resume_all()
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        event_bus.poll()
+        names = [n for n, _ in seen]
+        assert names[0] == "download_queued" and names[-1] == "download_complete"
+        assert "download_started" in names
+        assert {d.get("attempt") for _, d in seen} == {first}
+
+    def test_deferral_keeps_the_attempt_and_a_new_request_gets_a_new_one(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._record(event_bus)
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        first = worker.last_admitted_attempt("M:1")
+        assert gated_downloads.wait_for(lambda: "M:1" in gated_downloads.running)
+        gated_downloads.defer["M:1"] = self._refusal(seconds=120)
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(
+            lambda: [it["task_id"] for it in worker._download_queue] == ["M:1"])
+        worker.cancel_download("M:1")
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        second = worker.last_admitted_attempt("M:1")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        event_bus.poll()
+        assert second is not None and second > first
+        # Started directly, then deferred: its one queued event is the
+        # requeue, under the same attempt.
+        assert [d["attempt"] for n, d in seen if n == "download_queued"] == [first]
+        assert [d["attempt"] for n, d in seen
+                if n == "download_cancelled"] == [first]
+        assert [d["attempt"] for n, d in seen
+                if n == "download_started"] == [first, second]
+
+    def test_reporter_carries_the_attempt(self, event_bus):
+        import threading as _threading
+        import types
+        from memanga.gui.download_events import GuiChapterReporter
+        seen = []
+        event_bus.subscribe("download_started", seen.append)
+        event_bus.subscribe("download_progress", seen.append)
+        reporter = GuiChapterReporter(
+            event_bus, "M:1", {"title": "M"}, types.SimpleNamespace(number="1"),
+            _threading.Event(), attempt=7)
+        reporter.downloading(None)
+        reporter.progress(1, 2)
+        event_bus.poll()
+        assert [d["attempt"] for d in seen] == [7, 7]
+
+
+class TestAdmissionMessage:
+    @pytest.mark.parametrize("args, kwargs, expected", [
+        ((293,), dict(already_queued=5, saved=2, listed=300),
+         "Queued 293 chapter(s). 5 already in the queue, 2 already saved."),
+        ((298,), dict(saved=2, listed=300), "Queued 298 chapter(s). 2 already saved."),
+        ((0,), dict(already_queued=104, saved=3),
+         "Nothing new to queue. 104 already in the queue, 3 already saved."),
+        ((0,), dict(saved=107, listed=107),
+         "All 107 listed chapter(s) are already saved."),
+        ((0,), dict(), "No chapters to download"),
+        ((107,), dict(again=107), "Queued 107 chapter(s) to download again."),
+        # Only chapters that were saved are "again".
+        ((2,), dict(again=1), "Queued 2 chapter(s), 1 to download again."),
+        ((1,), dict(again=0), "Queued 1 chapter(s)."),
+        # Retry while the failed chapter is already queued: nothing new,
+        # never "no failed chapters".
+        ((0,), dict(retry_failed=True, already_queued=1),
+         "Nothing new to retry. 1 already in the queue."),
+        ((0,), dict(retry_failed=True, not_queued=1),
+         "Nothing new to retry. 1 not queued."),
+        ((0,), dict(retry_failed=True, already_queued=1, not_queued=1,
+                    not_listed=2),
+         "Nothing new to retry. 2 not listed by the source. "
+         "1 already in the queue, 1 not queued."),
+        ((3,), dict(retry_failed=True, not_listed=1),
+         "Retrying 3 failed chapter(s). 1 not listed by the source."),
+        ((0,), dict(retry_failed=True, not_listed=2),
+         "No failed chapters to retry. 2 not listed by the source."),
+        ((5,), dict(explicit=False, selected=5), "Found 5 new chapter(s). Queued 5."),
+        ((1,), dict(not_queued=2), "Queued 1 chapter(s). 2 not queued."),
+    ])
+    def test_message(self, args, kwargs, expected):
+        from memanga.gui.workers import admission_message
+        assert admission_message(*args, **kwargs) == expected
+
+    @pytest.mark.parametrize("counts, expected", [
+        (dict(saved=280, partial=3, failed=17, unlisted_failures=12),
+         "One Piece: 280 saved, 3 partial, 17 failed (12 failure(s) without "
+         "their own notification; see the Downloads page or 'memanga failed')"),
+        (dict(saved=41), "One Piece: 41 saved"),
+    ])
+    def test_batch_summary(self, counts, expected):
+        from memanga.gui.workers import batch_summary
+        assert batch_summary("One Piece", **counts) == expected
+
+
+class TestSourceHoldMessage:
+    @pytest.mark.parametrize("data, expected", [
+        ({"host": "x.test", "waiting": 5, "seconds": 120, "stopped": False},
+         "x.test asked to wait 2 min. 5 chapter(s) are waiting and will "
+         "continue by themselves."),
+        ({"host": "x.test", "waiting": 5, "seconds": 120, "stopped": True},
+         "x.test keeps limiting requests. 5 chapter(s) are waiting. Press "
+         "Resume all on the Downloads page, or Download all again, to try "
+         "again."),
+        ({"host": "x.test", "waiting": 1, "seconds": 45, "stopped": False},
+         "x.test asked to wait 45 s. 1 chapter(s) are waiting and will "
+         "continue by themselves."),
+    ])
+    def test_message(self, data, expected):
+        from memanga.gui.workers import source_hold_message
+        assert source_hold_message(data) == expected
 
 
 class TestPartialDownload:
@@ -963,6 +1767,199 @@ class TestFirstCheckAfterTrackerProgress:
         assert state.library.get_read_elsewhere_upto(title) == 40
 
 
+class TestExplicitDownloadRange:
+    """"Download all" / "Download from chapter" carry their start in the
+    request (``from_chapter``), as `memanga check --all`/`--from` do,
+    instead of rewriting the stored last-chapter cursor for a check
+    that reads it later."""
+
+    TITLE = "Range One"
+    MANGA = {"title": TITLE, "status": "reading", "mode": "auto",
+             "sources": [{"url": "https://mock.test/m", "source": "mock.test"}]}
+
+    @staticmethod
+    def _catalogue(scraper, labels):
+        from memanga.scrapers.base import Chapter
+        scraper._chapters = [
+            Chapter(number=label, title="", url=f"https://mock.test/c/{label}")
+            for label in labels]
+
+    def _check(self, worker, event_bus, state, before_run=None, **kwargs):
+        import time
+        done = []
+        errors = []
+        event_bus.subscribe("check_complete", lambda d: done.append(d))
+        event_bus.subscribe("check_error", lambda d: errors.append(d))
+        worker.check_updates([dict(self.MANGA)], state, config=None,
+                             force=True, queue_all=True, **kwargs)
+        if before_run is not None:
+            before_run()
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not done:
+            event_bus.poll()
+            time.sleep(0.02)
+        event_bus.poll()
+        assert done, "check_complete never fired"
+        return done[0], errors
+
+    @staticmethod
+    def _numbers(payload):
+        [result] = payload["results"]
+        return [c.number for c in result["chapters"]]
+
+    def _state_of(self, state):
+        return (state.get_last_chapter(self.TITLE),
+                list(state.get_downloaded_chapters(self.TITLE)),
+                dict(state.get_partial_chapters(self.TITLE)))
+
+    def test_all_includes_zero_and_unnumbered_and_keeps_cursor(
+            self, worker, event_bus, state, patch_get_scraper):
+        self._catalogue(patch_get_scraper,
+                        ["0", "Extra", "1", "2", "3", "4", "5"])
+        state.add_downloaded_chapter(self.TITLE, "2")
+        state.add_downloaded_chapter(self.TITLE, "3")
+        payload, errors = self._check(worker, event_bus, state,
+                                      from_chapter=0.0)
+        assert errors == []
+        assert sorted(self._numbers(payload)) == sorted(
+            ["0", "Extra", "1", "4", "5"])
+        assert payload["queue_all"] is True and payload["redownload"] is False
+        assert state.get_last_chapter(self.TITLE) == "3"
+
+    def test_from_n_is_inclusive(self, worker, event_bus, state,
+                                 patch_get_scraper):
+        self._catalogue(patch_get_scraper,
+                        ["0", "Extra", "2", "2.5", "3", "3.5", "4"])
+        state.add_downloaded_chapter(self.TITLE, "4")
+        payload, _ = self._check(worker, event_bus, state, from_chapter=3.0)
+        assert self._numbers(payload) == ["3", "3.5"]
+        assert state.get_last_chapter(self.TITLE) == "4"
+
+    def test_normal_check_still_follows_the_cursor(
+            self, worker, event_bus, state, patch_get_scraper):
+        self._catalogue(patch_get_scraper, ["0", "Extra", "1", "2", "3", "4"])
+        state.add_downloaded_chapter(self.TITLE, "2")
+        payload, _ = self._check(worker, event_bus, state)
+        assert self._numbers(payload) == ["3", "4"]
+        assert payload["redownload"] is False
+
+    def test_completion_before_a_queued_request_runs_does_not_narrow_it(
+            self, worker, event_bus, state, patch_get_scraper):
+        # Baseline race: with every worker thread busy, the request waits;
+        # a chapter finishing meanwhile moves the stored cursor to 101.
+        labels = ["0", "Extra"] + [str(n) for n in range(1, 106)]
+        assert len(labels) == 107
+        self._catalogue(patch_get_scraper, labels)
+        gate = threading.Event()
+        busy = [worker.submit_task(lambda: gate.wait(5.0)) for _ in range(3)]
+        assert all(f is not None for f in busy)
+
+        def _download_finishes_then_threads_free():
+            state.add_downloaded_chapter(self.TITLE, "101")
+            assert state.get_last_chapter(self.TITLE) == "101"
+            gate.set()
+
+        try:
+            payload, _ = self._check(
+                worker, event_bus, state, from_chapter=0.0,
+                before_run=_download_finishes_then_threads_free)
+        finally:
+            gate.set()
+        numbers = self._numbers(payload)
+        assert len(numbers) == len(set(numbers)) == 106
+        assert set(numbers) == set(labels) - {"101"}
+
+    def test_redownload_selects_saved_chapters_and_keeps_records(
+            self, worker, event_bus, state, patch_get_scraper):
+        self._catalogue(patch_get_scraper, ["1", "2", "3", "4", "5"])
+        for n in ("1", "3", "4"):
+            state.add_downloaded_chapter(self.TITLE, n)
+        state.add_partial_chapter(self.TITLE, "4", failed_pages=[1],
+                                  total_pages=3)
+        before = self._state_of(state)
+        payload, _ = self._check(worker, event_bus, state,
+                                 from_chapter=3.0, redownload=True)
+        assert self._numbers(payload) == ["3", "4", "5"]
+        assert payload["redownload"] is True
+        # Selecting them again clears nothing; only a saved copy will.
+        assert self._state_of(state) == before
+
+    def test_redownload_without_a_range_is_a_normal_check(
+            self, worker, event_bus, state, patch_get_scraper):
+        self._catalogue(patch_get_scraper, ["1", "2", "3"])
+        state.add_downloaded_chapter(self.TITLE, "2")
+        payload, _ = self._check(worker, event_bus, state, redownload=True)
+        assert self._numbers(payload) == ["3"]
+        assert payload["redownload"] is False
+
+    @pytest.mark.parametrize("redownload", [False, True])
+    def test_failed_discovery_changes_nothing(
+            self, worker, event_bus, state, patch_get_scraper, redownload):
+        self._catalogue(patch_get_scraper, ["1", "2", "3"])
+        patch_get_scraper._raise_on_fetch = True
+        state.add_downloaded_chapter(self.TITLE, "2")
+        state.add_downloaded_chapter(self.TITLE, "3")
+        state.add_partial_chapter(self.TITLE, "3", failed_pages=[1],
+                                  total_pages=3)
+        before = self._state_of(state)
+        payload, errors = self._check(worker, event_bus, state,
+                                      from_chapter=0.0, redownload=redownload)
+        assert payload["results"] == [] and len(errors) == 1
+        assert self._state_of(state) == before
+
+
+class TestRetryFailedSelection:
+    """``only_failed`` lists the whole range once and selects exactly the
+    listed chapters with a failed record, below the cursor and with an old
+    copy included; records are only read."""
+
+    TITLE = "Range One"
+    MANGA = TestExplicitDownloadRange.MANGA
+    _catalogue = staticmethod(TestExplicitDownloadRange._catalogue)
+    _check = TestExplicitDownloadRange._check
+
+    def test_selects_failed_records_whatever_the_cursor(
+            self, worker, event_bus, state, patch_get_scraper):
+        self._catalogue(patch_get_scraper,
+                        ["0", "Extra", "1", "2", "3", "4", "5"])
+        for n in ("1", "2", "3", "4", "5"):
+            state.add_downloaded_chapter(self.TITLE, n)
+        state.set_last_chapter(self.TITLE, "3")
+        for n in ("0", "Extra", "2", "9"):
+            state.add_failed_chapter(self.TITLE, n, "mock.test", "boom")
+        records = state.get_failed_chapters(self.TITLE)
+        payload, errors = self._check(worker, event_bus, state, only_failed=True)
+        assert errors == []
+        [result] = payload["results"]
+        assert sorted(c.number for c in result["chapters"]) == sorted(
+            ["0", "Extra", "2"])
+        assert result["not_listed"] == 1   # chapter 9
+        assert payload["retry_failed"] is True and payload["queue_all"] is True
+        assert state.get_last_chapter(self.TITLE) == "3"
+        assert state.get_failed_chapters(self.TITLE) == records
+
+    def test_failed_listing_selects_nothing(self, worker, event_bus, state,
+                                            patch_get_scraper):
+        self._catalogue(patch_get_scraper, ["1", "2"])
+        patch_get_scraper._raise_on_fetch = True
+        state.add_failed_chapter(self.TITLE, "2", "mock.test", "boom")
+        payload, errors = self._check(worker, event_bus, state, only_failed=True)
+        assert payload["results"] == [] and len(errors) == 1
+        assert payload["retry_failed"] is True
+        assert "2" in state.get_failed_chapters(self.TITLE)
+
+    def test_range_request_reports_listed_and_saved(
+            self, worker, event_bus, state, patch_get_scraper):
+        self._catalogue(patch_get_scraper, ["0", "Extra", "1", "2", "3", "4"])
+        state.add_downloaded_chapter(self.TITLE, "2")
+        state.add_downloaded_chapter(self.TITLE, "4")
+        payload, _ = self._check(worker, event_bus, state, from_chapter=2.0)
+        [result] = payload["results"]
+        # In range: 2, 3, 4 (not 0, Extra, 1); saved of those: 2 and 4.
+        assert (result["listed"], result["saved"]) == (3, 2)
+        assert [c.number for c in result["chapters"]] == ["3"]
+
+
 class TestSearchRelevanceFilter:
     """Regression for the 'searching Blue Lock returns Beastars, Tokyo
     Ghoul, …' bug. Single-manga aggregators (TGManga, BeastarsManga,
@@ -1115,8 +2112,12 @@ class TestSharedChapterPipeline:
         assert payload["source"] == "primary.test"
         assert payload["from_backup"] is False
         assert "partial" not in payload
+        # Every event of this run carries its one admission's attempt.
+        attempt = events[0][1]["attempt"]
+        assert isinstance(attempt, int)
         assert events[1][1] == {"task_id": "Vinland Saga:71",
-                                "current": 1, "total": 2}
+                                "current": 1, "total": 2, "attempt": attempt}
+        assert payload["attempt"] == attempt
         # GUI-only inputs reach the downloader through the pipeline.
         assert seen["naming_template"] == "{title} {chapter}"
         assert seen["cancel_event"] is not None
@@ -1465,9 +2466,13 @@ class TestSharedChapterPipeline:
         events = self._run(worker, event_bus, state, monkeypatch, fake_dl)
 
         assert self._names(events) == ["download_started", "download_error"]
+        # The error belongs to the attempt that started.
+        attempt = events[0][1]["attempt"]
+        assert isinstance(attempt, int)
         assert events[-1][1] == {"task_id": "Vinland Saga:71",
                                  "error": "HTTP 503",
-                                 "title": "Vinland Saga", "chapter": "71"}
+                                 "title": "Vinland Saga", "chapter": "71",
+                                 "attempt": attempt}
         record = state.get_failed_chapters("Vinland Saga")["71"]
         assert (record["source"], record["error"]) == ("primary.test", "HTTP 503")
         assert record["failed_pages"] == [2]
@@ -1688,3 +2693,419 @@ class TestImportedLibraryCheck:
                     if n.get("type") == "warn" and self.TITLE in n.get("message", "")]
         assert len(warnings) == 1
         assert lib.state.get_last_chapter(self.TITLE) == "5"
+
+
+def _wait(predicate, timeout=5.0):
+    import time
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return predicate()
+
+
+_DOWNLOAD_EVENTS = ("download_queued", "download_started", "download_progress",
+                    "download_complete", "download_error", "download_cancelled")
+
+
+def _record_downloads(event_bus):
+    seen = []
+    for name in _DOWNLOAD_EVENTS:
+        event_bus.subscribe(name, lambda d, n=name: seen.append((n, d)))
+    return seen
+
+
+class TestStopDownloads:
+    """Stopping for closing: admission ends for good, the waiting list is
+    dropped without any event, hold timers are cancelled and running
+    chapters are signalled; they end on their own."""
+
+    _queue = staticmethod(TestDownloadScheduling._queue)
+    _refusal = staticmethod(TestSourceHolds._refusal)
+    _live = staticmethod(TestSourceHolds._live)
+    _queued = staticmethod(TestSourceHolds._queued)
+    clock = TestSourceHolds.clock
+    timers = TestSourceHolds.timers
+
+    def test_queue_is_dropped_silently_and_running_ones_signalled(
+            self, worker, event_bus, gated_downloads, state):
+        self._queue(worker, gated_downloads, state,
+                    *[f"s{i}.test/{i}" for i in range(1, 8)])
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        event_bus.poll()
+        seen = _record_downloads(event_bus)
+        queued, running = worker.stop_downloads()
+        assert sorted(queued) == [f"M:{i}" for i in range(3, 8)]
+        assert sorted(running) == ["M:1", "M:2"]
+        assert worker._download_queue == []
+        assert set(worker.active_tasks) == {"M:1", "M:2"}
+        assert all(flag.is_set() for flag in worker.active_tasks.values())
+        assert worker.owned_jobs() == (2, 0)
+        gated_downloads.release_all()
+        assert gated_downloads.wait_for(lambda: worker.owned_jobs() == (0, 0))
+        # Nothing else starts once the slots are free.
+        assert not gated_downloads.wait_for(
+            lambda: gated_downloads.running, timeout=0.3)
+        assert gated_downloads.max_running == 2
+        event_bus.poll()
+        dropped = {f"M:{i}" for i in range(3, 8)}
+        assert [d for _, d in seen if d.get("task_id") in dropped] == []
+        assert worker.active_tasks == {}
+
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_nothing_is_admitted_after_the_stop(
+            self, worker, event_bus, gated_downloads, state, offline):
+        import types
+        worker.pause_all()
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        worker.stop_downloads()
+        event_bus.poll()
+        if offline:
+            worker.network = types.SimpleNamespace(is_online=False)
+        seen = _record_downloads(event_bus)
+        gated_downloads.gates["M:2"] = threading.Event()
+        assert worker.download_chapter(
+            {"title": "M"}, types.SimpleNamespace(number="2", source="a.test"),
+            "/tmp/out", "pdf", state, explicit=True) is None
+        worker.resume_all()
+        worker.set_max_concurrent_downloads(8)
+        assert not gated_downloads.wait_for(
+            lambda: gated_downloads.running, timeout=0.3)
+        event_bus.poll()
+        assert seen == []
+        assert worker._download_queue == [] and worker.active_tasks == {}
+        assert worker.owned_jobs() == (0, 0)
+
+    def test_held_chapters_are_dropped_and_timers_cancelled(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2",
+                    "a.test/3")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        gated_downloads.defer["M:1"] = self._refusal()
+        gated_downloads.defer["M:2"] = self._refusal()
+        gated_downloads.release("M:1", "M:2")
+        assert gated_downloads.wait_for(
+            lambda: self._queued(worker) == ["M:1", "M:2", "M:3"]
+            and worker._active_downloads == 0)
+        event_bus.poll()
+        timer = self._live(timers)[0]
+        seen = _record_downloads(event_bus)
+        queued, running = worker.stop_downloads()
+        assert sorted(queued) == ["M:1", "M:2", "M:3"] and running == []
+        assert timer.cancelled and self._live(timers) == []
+        assert worker.held_sources() == {}
+        clock[0] += 120
+        timer.fire()   # a wake-up that raced the stop
+        assert not gated_downloads.wait_for(
+            lambda: gated_downloads.running, timeout=0.3)
+        event_bus.poll()
+        assert seen == []
+        assert worker.owned_jobs() == (0, 0)
+
+    def test_chapter_deferred_after_the_stop_ends_cancelled(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        event_bus.poll()
+        seen = _record_downloads(event_bus)
+        holds = []
+        event_bus.subscribe("source_hold", holds.append)
+        assert worker.stop_downloads() == ([], ["M:1"])
+        gated_downloads.defer["M:1"] = self._refusal()
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: worker.owned_jobs() == (0, 0))
+        event_bus.poll()
+        assert [(n, d["task_id"]) for n, d in seen] == [
+            ("download_cancelled", "M:1")]
+        assert holds == [] and self._live(timers) == []
+        assert worker._download_queue == [] and worker.active_tasks == {}
+
+    def test_calling_it_twice_is_harmless(
+            self, worker, event_bus, gated_downloads, state):
+        self._queue(worker, gated_downloads, state, "a.test/1", "b.test/2",
+                    "c.test/3")
+        assert gated_downloads.wait_for(
+            lambda: len(gated_downloads.running) == 2)
+        first = worker.stop_downloads()
+        assert first[0] == ["M:3"] and len(first[1]) == 2
+        assert worker.stop_downloads() == ([], [])
+        gated_downloads.release_all()
+        assert gated_downloads.wait_for(lambda: worker.owned_jobs() == (0, 0))
+
+
+class TestCancelledBeforeStart:
+    """A chapter cancelled after its slot was reserved and before its
+    thread began never runs the pipeline and ends once as cancelled."""
+
+    _queue = staticmethod(TestDownloadScheduling._queue)
+
+    @pytest.mark.parametrize("how", ["cancel_download", "stop_downloads"])
+    def test_reserved_job_does_nothing(
+            self, worker, event_bus, gated_downloads, state, monkeypatch, how):
+        started = []
+        monkeypatch.setattr(worker._download_pool, "submit",
+                            lambda fn, *args: started.append((fn, args))
+                            or object())
+        seen = _record_downloads(event_bus)
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        attempt = worker.last_admitted_attempt("M:1")
+        [(run, (item,))] = started
+        assert worker._download_queue == [] and worker._active_downloads == 1
+        if how == "cancel_download":
+            worker.cancel_download("M:1")
+        else:
+            worker.stop_downloads()
+        gated_downloads.gates["M:1"].set()
+        run(item)   # its thread begins only now
+        event_bus.poll()
+        assert gated_downloads.max_running == 0   # the pipeline never ran
+        names = [n for n, _ in seen]
+        assert "download_started" not in names
+        cancelled = [d for n, d in seen if n == "download_cancelled"]
+        assert [(d["task_id"], d["attempt"]) for d in cancelled] == [
+            ("M:1", attempt)]
+        assert worker._active_downloads == 0
+        assert worker._running_by_source == {} and worker.active_tasks == {}
+
+
+class TestWriterJobs:
+    """Jobs that may write state or config are counted from submission
+    until they end (after their last event); after the stop none starts
+    its work and nothing new is accepted."""
+
+    @staticmethod
+    def _gated_check(monkeypatch, gate, entered):
+        import memanga.downloader as downloader
+        checked = []
+
+        def _fake_check(manga, _state, return_all=False, **kw):
+            checked.append(manga.get("title"))
+            entered.set()
+            gate.wait(5.0)
+            return ([], []) if return_all else []
+
+        monkeypatch.setattr(downloader, "check_for_updates", _fake_check)
+        return checked
+
+    @staticmethod
+    def _manga(*titles):
+        return [{"title": t, "status": "reading", "source": "mock.test",
+                 "url": "u"} for t in titles]
+
+    def test_counted_until_it_returns_and_its_event_comes_first(
+            self, worker, event_bus):
+        entered, gate = threading.Event(), threading.Event()
+        seen = []
+        event_bus.subscribe("job_done", seen.append)
+
+        def _job():
+            entered.set()
+            gate.wait(5.0)
+            event_bus.publish("job_done", 1)
+
+        assert worker.submit_task(_job) is not None
+        assert entered.wait(5.0)
+        assert worker.owned_jobs() == (0, 1)
+        gate.set()
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+        # Counted down only after its last publish.
+        assert event_bus.poll() == 1 and seen == [1]
+
+    def test_submit_task_still_returns_the_result(self, worker):
+        assert worker.submit_task(lambda: 42).result(timeout=2) == 42
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+
+    def test_a_queued_job_never_runs_after_the_stop(self, worker):
+        gate = threading.Event()
+        busy = [worker.submit_task(lambda: gate.wait(5.0)) for _ in range(3)]
+        ran = []
+        try:
+            assert worker.submit_task(lambda: ran.append(1)) is not None
+            assert worker.owned_jobs() == (0, 4)
+            worker.stop_downloads()
+            assert worker.submit_task(lambda: ran.append(2)) is None
+            assert worker.owned_jobs() == (0, 4)
+        finally:
+            gate.set()
+        assert all(f is not None for f in busy)
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+        assert ran == []
+
+    def test_a_refused_submission_gives_its_count_back(
+            self, worker, state, monkeypatch):
+        def _refuse(*args, **kwargs):
+            raise RuntimeError("cannot schedule new futures after shutdown")
+
+        monkeypatch.setattr(worker._pool, "submit", _refuse)
+        assert worker.submit_task(lambda: None) is None
+        worker.check_updates(self._manga("A"), state, config=None,
+                             force=True, queue_all=True)
+        assert worker.owned_jobs() == (0, 0)
+        assert worker.download_counts()["listing"] == 0
+
+    def test_a_check_stops_at_the_next_manga(
+            self, worker, event_bus, state, monkeypatch):
+        entered, gate = threading.Event(), threading.Event()
+        checked = self._gated_check(monkeypatch, gate, entered)
+        seen = []
+        for name in ("check_complete", "check_progress", "check_error"):
+            event_bus.subscribe(name, lambda d, n=name: seen.append(n))
+        worker.check_updates(self._manga("A", "B"), state, config=None,
+                             force=True, queue_all=True)
+        try:
+            assert entered.wait(5.0)
+            worker.stop_downloads()
+        finally:
+            gate.set()
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+        event_bus.poll()
+        assert checked == ["A"]
+        assert "check_complete" not in seen
+        assert worker.download_counts()["listing"] == 0
+
+    @pytest.mark.parametrize("queue_all, request_id, listing", [
+        (True, None, 1),     # Download all: the user's request
+        (True, 7, 0),        # a page's own lookup
+        (False, None, 0),    # the background sweep
+    ])
+    def test_only_a_download_request_counts_as_listing(
+            self, worker, event_bus, state, monkeypatch, queue_all,
+            request_id, listing):
+        entered, gate = threading.Event(), threading.Event()
+        self._gated_check(monkeypatch, gate, entered)
+        worker.check_updates(self._manga("A"), state, config=None,
+                             force=True, queue_all=queue_all,
+                             request_id=request_id)
+        try:
+            assert entered.wait(5.0)
+            assert worker.download_counts()["listing"] == listing
+            assert worker.owned_jobs() == (0, 1)
+        finally:
+            gate.set()
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+        assert worker.download_counts()["listing"] == 0
+        event_bus.poll()
+
+    @pytest.mark.parametrize("offline", [False, True])
+    def test_writers_are_refused_after_the_stop_without_an_event(
+            self, worker, event_bus, state, monkeypatch, offline):
+        import types
+        import memanga.downloader as downloader
+        monkeypatch.setattr(
+            downloader, "check_for_updates",
+            lambda *a, **k: pytest.fail("a check ran after the stop"))
+        worker.stop_downloads()
+        if offline:
+            worker.network = types.SimpleNamespace(is_online=False)
+        seen = []
+        for name in ("check_error", "check_complete", "kindle_error",
+                     "kindle_resend_done", "sources_health_updated"):
+            event_bus.subscribe(name, lambda d, n=name: seen.append(n))
+        worker.check_updates(self._manga("A"), state, config=None,
+                             force=True, queue_all=True)
+        assert worker.send_pending({"title": "M"}, "1", state, None) is None
+        worker.ping_sources(["mock.test"], state)
+        assert worker.submit_task(lambda: None) is None
+        assert worker.owned_jobs() == (0, 0)
+        assert event_bus.poll() == 0 and seen == []
+
+    def test_search_and_storage_are_not_counted(
+            self, worker, tmp_path, monkeypatch):
+        submitted = []
+        monkeypatch.setattr(worker._pool, "submit",
+                            lambda fn, *a, **k: submitted.append(fn)
+                            or object())
+        worker.calculate_storage(str(tmp_path))
+        worker.search_manga("x", ["mock.test"])
+        assert worker.owned_jobs() == (0, 0)
+        worker.submit_task(lambda: None)   # counted, never run here
+        assert worker.owned_jobs() == (0, 1)
+
+
+class TestDownloadCounts:
+    """What closing asks about: running, waiting (held among them),
+    paused and pending listings; reading never drops an expired hold."""
+
+    _queue = staticmethod(TestDownloadScheduling._queue)
+    _refusal = staticmethod(TestSourceHolds._refusal)
+    _queued = staticmethod(TestSourceHolds._queued)
+    clock = TestSourceHolds.clock
+    timers = TestSourceHolds.timers
+
+    def test_idle(self, worker):
+        assert worker.download_counts() == {
+            "running": 0, "waiting": 0, "held": 0, "paused": False,
+            "listing": 0, "stopped": False}
+        worker.stop_downloads()
+        assert worker.download_counts()["stopped"] is True
+
+    def test_running_waiting_held_and_paused(
+            self, worker, gated_downloads, state, clock, timers):
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2",
+                    "a.test/3", "b.test/4")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2", "M:4"})
+        gated_downloads.defer["M:1"] = self._refusal()
+        gated_downloads.defer["M:2"] = self._refusal()
+        gated_downloads.release("M:1", "M:2")
+        assert gated_downloads.wait_for(
+            lambda: self._queued(worker) == ["M:1", "M:2", "M:3"]
+            and worker._active_downloads == 1)
+        assert worker.download_counts() == {
+            "running": 1, "waiting": 3, "held": 3, "paused": False,
+            "listing": 0, "stopped": False}
+        worker.pause_all()
+        assert worker.download_counts()["paused"] is True
+        clock[0] += 120   # the hold has expired; its wake-up has not run
+        counts = worker.download_counts()
+        assert counts["held"] == 0 and counts["waiting"] == 3
+        assert "a.test" in worker._source_holds   # not dropped by reading
+        gated_downloads.release_all()
+
+
+class TestCloseTexts:
+    @pytest.mark.parametrize("counts, start", [
+        (dict(running=2, waiting=5),
+         "2 chapter(s) are downloading and 5 are waiting."),
+        (dict(running=2), "2 chapter(s) are downloading."),
+        (dict(waiting=5), "5 chapter(s) are waiting to download."),
+        (dict(waiting=5, held=3),
+         "5 chapter(s) are waiting to download. 3 of the waiting ones are "
+         "held because a source asked to wait."),
+        (dict(running=1, waiting=4, paused=True),
+         "1 chapter(s) are downloading and 4 are waiting. Downloads are "
+         "paused."),
+        (dict(listing=1),
+         "A download request is still looking up its chapters."),
+        (dict(running=1, listing=2),
+         "1 chapter(s) are downloading. A download request is still "
+         "looking up its chapters."),
+    ])
+    def test_question(self, counts, start):
+        from memanga.gui.workers import close_downloads_text
+        text = close_downloads_text(counts)
+        assert text.startswith(start + "\n\n")
+        assert "the waiting list is not kept" in text
+        assert "a request already sent to a site cannot be interrupted" in text
+        assert text.endswith("To get the rest later, use Download all again.")
+
+    @pytest.mark.parametrize("downloads, other, lines", [
+        (2, 0, ["2 chapter(s) are stopping or being saved."]),
+        (0, 1, ["1 other task(s) are finishing."]),
+        (3, 2, ["3 chapter(s) are stopping or being saved.",
+                "2 other task(s) are finishing."]),
+        (0, 0, []),
+    ])
+    def test_wait(self, downloads, other, lines):
+        from memanga.gui.workers import closing_wait_text
+        text = closing_wait_text(downloads, other)
+        head, _, tail = text.partition("\n\n")
+        assert head.split("\n") == ["Finishing before MeManga closes…"] + lines
+        assert "cannot be interrupted" in tail
+        assert tail.endswith("MeManga closes by itself when this is done.")

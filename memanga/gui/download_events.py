@@ -28,9 +28,12 @@ class GuiChapterReporter(ChapterReporter):
 
     def __init__(self, events: EventBus, task_id: str, manga: Dict[str, Any],
                  chapter, cancel: threading.Event,
-                 delete_after_send: bool = False):
+                 delete_after_send: bool = False, attempt=None):
         self._events = events
         self._task_id = task_id
+        # The job's attempt id, carried on its started/progress events so
+        # a later attempt's row is never updated by this one.
+        self._attempt = attempt
         self._title = manga["title"]
         self._chapter = chapter
         self._cancel = cancel
@@ -39,22 +42,27 @@ class GuiChapterReporter(ChapterReporter):
     def _label(self) -> str:
         return f"{self._title} Ch.{self._chapter.number}"
 
+    def _with_attempt(self, payload):
+        if self._attempt is not None:
+            payload["attempt"] = self._attempt
+        return payload
+
     def downloading(self, chapter):
-        self._events.publish("download_started", {
+        self._events.publish("download_started", self._with_attempt({
             "task_id": self._task_id,
             "title": self._title,
             "chapter": self._chapter.number,
-        })
+        }))
 
     def progress(self, current, total):
         if self._cancel.is_set():
             raise InterruptedError("Download cancelled")
         try:
-            self._events.publish("download_progress", {
+            self._events.publish("download_progress", self._with_attempt({
                 "task_id": self._task_id,
                 "current": current,
                 "total": total,
-            })
+            }))
         except Exception:
             pass
 
