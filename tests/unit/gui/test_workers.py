@@ -41,60 +41,70 @@ class TestPauseResume:
         assert worker.is_paused() is False
 
 
+@pytest.fixture
+def gated_downloads(monkeypatch):
+    """Patch the downloader with a fake that blocks until released,
+    so tests can hold jobs "in flight" and observe real concurrency
+    (in total and per chapter ``source``).
+    """
+    import time
+    import memanga.downloader as dl
+
+    class Harness:
+        def __init__(self):
+            self.gates: dict[str, threading.Event] = {}
+            self.running: set[str] = set()
+            self.max_running = 0
+            self.by_source: dict[str, int] = {}
+            self.max_by_source: dict[str, int] = {}
+            self._lock = threading.Lock()
+
+        def release(self, *task_ids):
+            for tid in task_ids:
+                self.gates[tid].set()
+
+        def release_all(self):
+            for gate in self.gates.values():
+                gate.set()
+
+        def wait_for(self, predicate, timeout=5.0):
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if predicate():
+                    return True
+                time.sleep(0.02)
+            return predicate()
+
+    h = Harness()
+
+    def fake_download_chapter(manga, chapter, output_dir, output_format,
+                               state, progress_callback=None,
+                               naming_template=None, cancel_event=None,
+                               **kwargs):
+        tid = f"{manga['title']}:{chapter.number}"
+        source = getattr(chapter, "source", "") or ""
+        with h._lock:
+            h.running.add(tid)
+            h.max_running = max(h.max_running, len(h.running))
+            h.by_source[source] = h.by_source.get(source, 0) + 1
+            h.max_by_source[source] = max(h.max_by_source.get(source, 0),
+                                          h.by_source[source])
+        h.gates[tid].wait(timeout=10)
+        with h._lock:
+            h.running.discard(tid)
+            h.by_source[source] -= 1
+        return None
+
+    monkeypatch.setattr(dl, "download_chapter", fake_download_chapter)
+    yield h
+    h.release_all()
+
+
 class TestPauseResumeQueue:
     """Issue #40 — Pause All / Resume All must hold the queue and then
     refill every free slot, without dropping queued items or breaching
     `_max_concurrent_downloads`.
     """
-
-    @pytest.fixture
-    def gated_downloads(self, monkeypatch):
-        """Patch the downloader with a fake that blocks until released,
-        so tests can hold jobs "in flight" and observe real concurrency.
-        """
-        import time
-        import memanga.downloader as dl
-
-        class Harness:
-            def __init__(self):
-                self.gates: dict[str, threading.Event] = {}
-                self.running: set[str] = set()
-                self.max_running = 0
-                self._lock = threading.Lock()
-
-            def release(self, *task_ids):
-                for tid in task_ids:
-                    self.gates[tid].set()
-
-            def release_all(self):
-                for gate in self.gates.values():
-                    gate.set()
-
-            def wait_for(self, predicate, timeout=5.0):
-                deadline = time.monotonic() + timeout
-                while time.monotonic() < deadline:
-                    if predicate():
-                        return True
-                    time.sleep(0.02)
-                return predicate()
-
-        h = Harness()
-
-        def fake_download_chapter(manga, chapter, output_dir, output_format,
-                                   state, progress_callback=None,
-                                   naming_template=None, cancel_event=None,
-                                   **kwargs):
-            tid = f"{manga['title']}:{chapter.number}"
-            with h._lock:
-                h.running.add(tid)
-                h.max_running = max(h.max_running, len(h.running))
-            h.gates[tid].wait(timeout=10)
-            with h._lock:
-                h.running.discard(tid)
-            return None
-
-        monkeypatch.setattr(dl, "download_chapter", fake_download_chapter)
-        return h
 
     def _queue(self, worker, harness, n, state):
         """Queue chapters M:1..M:n through the public API."""
@@ -173,6 +183,296 @@ class TestPauseResumeQueue:
         event_bus.poll()
         assert sorted(completed) == [f"M:{i}" for i in range(1, 6)]
         assert gated_downloads.max_running == 2
+
+
+class TestDownloadScheduling:
+    """Downloads run on their own pool up to the configured limit (1-8),
+    at most DOWNLOADS_PER_SOURCE per source, through one admission path;
+    each job gives back exactly its own slot."""
+
+    @staticmethod
+    def _queue(worker, harness, state, *specs, title="M"):
+        """Queue ``"<source>/<n>"`` chapters through the public API."""
+        import types
+        for spec in specs:
+            source, _, number = spec.partition("/")
+            tid = f"{title}:{number}"
+            # A repeated request shares the chapter's gate.
+            harness.gates.setdefault(tid, threading.Event())
+            worker.download_chapter(
+                {"title": title},
+                types.SimpleNamespace(number=number, source=source),
+                "/tmp/out", "pdf", state,
+            )
+
+    @staticmethod
+    def _queued(worker):
+        return [it["task_id"] for it in worker._download_queue]
+
+    @staticmethod
+    def _settled(worker, event_bus, errors, count):
+        """Every job published its error and gave its slot back."""
+        event_bus.poll()
+        return len(errors) == count and worker._active_downloads == 0
+
+    def _drained(self, worker, harness):
+        harness.release_all()
+        assert harness.wait_for(
+            lambda: not worker._download_queue
+            and worker._active_downloads == 0)
+        assert worker._running_by_source == {}
+
+    def test_check_completes_while_downloads_fill_the_limit(
+            self, worker, event_bus, gated_downloads, state, monkeypatch):
+        import time
+        import memanga.downloader as downloader
+        monkeypatch.setattr(
+            downloader, "check_for_updates",
+            lambda manga, _state, return_all=False, **kw:
+                ([], []) if return_all else [])
+        assert worker.set_max_concurrent_downloads(8) == 8
+        self._queue(worker, gated_downloads, state,
+                    *[f"s{i % 4}.test/{i}" for i in range(1, 9)])
+        assert gated_downloads.wait_for(
+            lambda: len(gated_downloads.running) == 8)
+
+        done = []
+        event_bus.subscribe("check_complete", lambda d: done.append(d))
+        worker.check_updates([{"title": "Other", "status": "reading",
+                               "source": "mock.test", "url": "u"}],
+                             state, config=None, force=True)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and not done:
+            event_bus.poll()
+            time.sleep(0.02)
+        # Answered while all eight chapters still hold their threads.
+        assert done and len(gated_downloads.running) == 8
+        self._drained(worker, gated_downloads)
+
+    def test_limit_above_three_is_honoured_across_sources(
+            self, worker, event_bus, gated_downloads, state):
+        completed = []
+        event_bus.subscribe("download_complete",
+                            lambda d: completed.append(d["task_id"]))
+        worker.set_max_concurrent_downloads(8)
+        specs = [f"s{i % 5}.test/{i}" for i in range(1, 16)]
+        self._queue(worker, gated_downloads, state, *specs)
+        assert gated_downloads.wait_for(
+            lambda: len(gated_downloads.running) == 8)
+        # Started means running: no job waits for a thread uncounted.
+        assert worker._active_downloads == 8
+        assert len(worker._download_queue) == 7
+        self._drained(worker, gated_downloads)
+        event_bus.poll()
+        assert sorted(completed) == sorted(f"M:{i}" for i in range(1, 16))
+        assert gated_downloads.max_running == 8
+        assert max(gated_downloads.max_by_source.values()) == 2
+
+    def test_one_source_runs_two_at_most(self, worker, gated_downloads,
+                                         state):
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, gated_downloads, state,
+                    *[f"one.test/{i}" for i in range(1, 7)])
+        assert gated_downloads.wait_for(
+            lambda: len(gated_downloads.running) == 2)
+        assert not gated_downloads.wait_for(
+            lambda: len(gated_downloads.running) > 2, timeout=0.3)
+        assert self._queued(worker) == [f"M:{i}" for i in range(3, 7)]
+        self._drained(worker, gated_downloads)
+        assert gated_downloads.max_running == 2
+
+    def test_busy_source_does_not_hold_back_others_and_keeps_order(
+            self, worker, event_bus, gated_downloads, state):
+        queued_events = []
+        event_bus.subscribe("download_queued",
+                            lambda d: queued_events.append(d["task_id"]))
+        worker.set_max_concurrent_downloads(3)
+        self._queue(worker, gated_downloads, state,
+                    "a.test/1", "a.test/2", "a.test/3", "a.test/4",
+                    "b.test/5", "b.test/6")
+        # b's first chapter passes a's waiting ones.
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2", "M:5"})
+        assert self._queued(worker) == ["M:3", "M:4", "M:6"]
+        event_bus.poll()
+        assert queued_events == ["M:3", "M:4", "M:6"]
+
+        gated_downloads.release("M:1")   # a frees one: its next in line
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:2", "M:5", "M:3"})
+        gated_downloads.release("M:5")   # b frees one; a is full
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:2", "M:3", "M:6"})
+        assert self._queued(worker) == ["M:4"]
+        self._drained(worker, gated_downloads)
+
+    def test_pause_resume_fills_free_slots_by_source(
+            self, worker, gated_downloads, state):
+        worker.set_max_concurrent_downloads(4)
+        worker.pause_all()
+        self._queue(worker, gated_downloads, state,
+                    "a.test/1", "a.test/2", "a.test/3", "b.test/4",
+                    "b.test/5")
+        assert not gated_downloads.wait_for(
+            lambda: gated_downloads.running, timeout=0.3)
+        worker.resume_all()
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2", "M:4", "M:5"})
+        assert self._queued(worker) == ["M:3"]
+        self._drained(worker, gated_downloads)
+
+    def test_limit_changes_at_runtime(self, worker, gated_downloads, state):
+        self._queue(worker, gated_downloads, state,
+                    "a.test/1", "a.test/2", "b.test/3", "b.test/4",
+                    "c.test/5", "c.test/6")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        # A raise starts queued chapters at once.
+        assert worker.set_max_concurrent_downloads(5) == 5
+        assert gated_downloads.wait_for(
+            lambda: len(gated_downloads.running) == 5)
+        # A cut stops nothing running and starts nothing new until
+        # fewer than the limit run.
+        assert worker.set_max_concurrent_downloads(1) == 1
+        gated_downloads.release("M:1", "M:2", "M:3", "M:4")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:5"})
+        assert not gated_downloads.wait_for(
+            lambda: "M:6" in gated_downloads.running, timeout=0.3)
+        gated_downloads.release("M:5")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:6"})
+        self._drained(worker, gated_downloads)
+        assert gated_downloads.max_running == 5
+
+    @pytest.mark.parametrize("value, expected", [
+        (0, 1), (-4, 1), (9, 8), (99, 8), ("6", 6), (3.7, 3),
+        ("abc", 2), (None, 2), (float("nan"), 2), (float("inf"), 2),
+    ])
+    def test_limit_is_clamped(self, worker, value, expected):
+        assert worker.set_max_concurrent_downloads(value) == expected
+        assert worker.max_concurrent_downloads == expected
+
+    def test_old_job_ending_keeps_its_replacements_flag(
+            self, worker, event_bus, gated_downloads, state):
+        # Cancelled while running, the chapter is requested again before
+        # the old job ends; the old job's cleanup must leave the new one
+        # cancellable and still deduplicated.
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        worker.cancel_download("M:1")
+        worker.pause_all()
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        replacement = worker.active_tasks["M:1"]
+        assert not replacement.is_set()
+        assert self._queued(worker) == ["M:1"]
+
+        gated_downloads.release("M:1")   # the old job ends
+        assert gated_downloads.wait_for(
+            lambda: worker._active_downloads == 0)
+        assert worker.active_tasks["M:1"] is replacement
+        assert worker._running_by_source == {}
+        # A third request is still a duplicate of the queued one.
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert self._queued(worker) == ["M:1"]
+
+        worker.resume_all()
+        assert gated_downloads.wait_for(
+            lambda: "M:1" not in worker.active_tasks
+            and worker._active_downloads == 0)
+        self._drained(worker, gated_downloads)
+
+    def test_import_failure_releases_each_slot_and_source(
+            self, worker, event_bus, gated_downloads, state, monkeypatch):
+        import sys
+        errors = []
+        event_bus.subscribe("download_error",
+                            lambda d: errors.append(d["task_id"]))
+        # `_download` imports this module when the job starts.
+        monkeypatch.setitem(sys.modules, "memanga.gui.download_events", None)
+        worker.set_max_concurrent_downloads(8)
+        self._queue(worker, gated_downloads, state,
+                    *[f"a.test/{i}" for i in range(1, 6)])
+        # Five jobs of one source can only all end if each released its
+        # source count.
+        assert gated_downloads.wait_for(
+            lambda: self._settled(worker, event_bus, errors, 5))
+        assert sorted(errors) == [f"M:{i}" for i in range(1, 6)]
+        assert worker._running_by_source == {}
+        assert worker.active_tasks == {}
+
+    def test_unexpected_job_error_is_reported_and_released(
+            self, worker, event_bus, gated_downloads, state, monkeypatch):
+        errors = []
+        event_bus.subscribe("download_error",
+                            lambda d: errors.append(d["task_id"]))
+
+        def _boom(item):
+            raise ValueError("bad options")
+
+        monkeypatch.setattr(worker, "_download", _boom)
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2",
+                    "a.test/3")
+        assert gated_downloads.wait_for(
+            lambda: self._settled(worker, event_bus, errors, 3))
+        assert worker._running_by_source == {} and worker.active_tasks == {}
+
+    def test_refused_submission_gives_its_reservation_back(
+            self, worker, gated_downloads, state, monkeypatch):
+        def _refuse(*a, **k):
+            raise RuntimeError("cannot schedule new futures after shutdown")
+
+        monkeypatch.setattr(worker._download_pool, "submit", _refuse)
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert worker._active_downloads == 0
+        assert worker._running_by_source == {}
+        assert worker.active_tasks == {} and worker._download_queue == []
+
+    def test_nothing_is_admitted_after_shutdown(self, worker,
+                                                gated_downloads, state):
+        worker.shutdown()
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert worker._download_queue == [] and worker.active_tasks == {}
+        assert worker._active_downloads == 0
+
+
+class TestDownloadSourceKey:
+    def test_backup_chapter_keys_by_its_own_source(self):
+        from memanga.chapters import Chapter, ChapterWithSource
+        from memanga.gui.workers import download_source_key
+        manga = {"title": "T", "sources": [
+            {"source": "mangadex.org", "url": "https://mangadex.org/title/x"},
+            {"source": "mangafire.to", "url": "https://mangafire.to/manga/x"}]}
+        backup = ChapterWithSource(Chapter(number="3"), "WWW.MangaFire.to",
+                                   "https://mangafire.to/manga/x",
+                                   is_backup=True)
+        primary = ChapterWithSource(Chapter(number="3"), "mangadex.org",
+                                    "https://mangadex.org/title/x")
+        assert download_source_key(manga, backup) == "mangafire:MangaFireScraper"
+        assert download_source_key(manga, primary) == "mangadex:MangaDexScraper"
+
+    def test_plain_chapter_uses_the_configured_primary(self):
+        import types
+        from memanga.gui.workers import download_source_key
+        chapter = types.SimpleNamespace(number="1")
+        new_format = {"title": "T", "sources": [
+            {"url": "https://ww3.mangafreak.me/Manga/x"}]}
+        legacy = {"title": "T", "source": "api.mangadex.org", "url": "u"}
+        assert download_source_key(new_format, chapter) == (
+            "mangafreak:MangaFreakScraper")
+        # Domains of one scraper share one key.
+        assert download_source_key(legacy, chapter) == download_source_key(
+            {"title": "T", "source": "mangadex.org", "url": "u"}, chapter)
+
+    def test_unknown_and_missing_sources(self):
+        import types
+        from memanga.gui.workers import download_source_key
+        assert download_source_key(
+            {"title": "T"}, types.SimpleNamespace(number="1",
+                                                  source="Mock.Test")) == "mock.test"
+        assert download_source_key(
+            {"title": "T"}, types.SimpleNamespace(number="1")) == "unknown"
 
 
 class TestPartialDownload:

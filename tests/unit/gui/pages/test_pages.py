@@ -1304,6 +1304,23 @@ class TestSettingsPage:
         assert isinstance(page._concurrent_slider, JumpSlider)
         assert page._concurrent_slider.pageStep() == 1
 
+    def test_concurrent_slider_save_reaches_the_live_worker(
+            self, app_window, qapp):
+        from memanga.gui.workers import DOWNLOADS_PER_SOURCE
+        page = app_window._pages["settings"]
+        calls = []
+        real = app_window.worker.set_max_concurrent_downloads
+        app_window.worker.set_max_concurrent_downloads = (
+            lambda value: calls.append(value) or real(value))
+        page._concurrent_slider.setValue(6)
+        page._save()
+        assert calls == [6]
+        assert app_window.worker.max_concurrent_downloads == 6
+        assert app_window.config.get("gui.max_concurrent_downloads") == 6
+        # The hint states both limits.
+        assert (f"at most {DOWNLOADS_PER_SOURCE} from one source"
+                in page._concurrent_slider.accessibleDescription())
+
     @pytest.mark.parametrize(
         ("login_error", "expected"),
         [

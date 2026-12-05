@@ -144,7 +144,10 @@ class GeneralTabMixin:
         self._section(f, "Concurrent Downloads")
         slider_row = QHBoxLayout()
         slider_row.setSpacing(14)
-        slider_hint = WrappingLabel("Higher = faster, may trip rate limits.")
+        from ...workers import DOWNLOADS_PER_SOURCE
+        slider_hint = WrappingLabel(
+            "Chapters downloading at once, at most "
+            f"{DOWNLOADS_PER_SOURCE} from one source.")
         slider_hint.setProperty("role", "hint")
         slider_row.addWidget(slider_hint)
 

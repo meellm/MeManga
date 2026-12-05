@@ -455,7 +455,7 @@ class DownloadsPage(BasePage):
     def _cancel_all(self):
         # Order matters: set cancel flags on every queued item AND clear
         # the queue inside the same lock acquisition. Otherwise
-        # _start_next_download can pop a queued item between us cancelling
+        # a finishing job's slot refill can pop a queued item between us cancelling
         # actives and clearing — and that fresh task wouldn't have its
         # cancel flag set, defeating Round 2's whole cancel fix.
         #

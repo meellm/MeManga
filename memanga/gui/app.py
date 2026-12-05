@@ -82,12 +82,8 @@ class MeMangaApp(QMainWindow):
         self.worker = BackgroundWorker(self.events)
         # Honor the persisted concurrency setting on startup so the slider
         # in Settings → General actually takes effect across launches.
-        try:
-            self.worker._max_concurrent_downloads = int(
-                self.config.get("gui.max_concurrent_downloads", 2)
-            )
-        except Exception:
-            pass
+        self.worker.set_max_concurrent_downloads(
+            self.config.get("gui.max_concurrent_downloads", 2))
         self.cover_cache = CoverCache(
             self.config.config_dir, self.events,
             max_disk_mb=self.config.get("gui.cover_cache_max_mb"))

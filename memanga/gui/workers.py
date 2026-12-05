@@ -66,6 +66,37 @@ _COVER_USER_AGENT = BROWSER_USER_AGENT_SHORT
 # a few at a time fills a library quickly without a burst on any site.
 COVER_WORKERS = 4
 
+# Chapters downloading at once: the Settings slider's range, and the
+# size of the download pool, so every started chapter has a thread.
+MIN_CONCURRENT_DOWNLOADS = 1
+MAX_CONCURRENT_DOWNLOADS = 8
+DEFAULT_CONCURRENT_DOWNLOADS = 2
+# Chapters of one source downloading at once, whatever the total limit:
+# each chapter fetches several pages in parallel, so a higher total only
+# multiplies requests to the same site (and its rate limits).
+DOWNLOADS_PER_SOURCE = 2
+
+
+def download_source_key(manga, chapter) -> str:
+    """The source a queued chapter will be downloaded from, as one key
+    for every spelling of it: the chapter's own source (a backup chapter
+    names its backup), else the manga's primary. Domains served by one
+    scraper share its key (:func:`~memanga.scrapers.scraper_key`), as
+    they share its request spacing; an unknown domain keys by itself,
+    lower case and without ``www.``. No scraper is imported."""
+    source = getattr(chapter, "source", None)
+    if not source:
+        from ..downloader.sources import _get_sources_from_manga
+        sources = _get_sources_from_manga(manga) if isinstance(manga, dict) else []
+        source = sources[0].get("source") if sources else ""
+    source = str(source or "").strip().lower()
+    if source.startswith("www."):
+        source = source[4:]
+    if not source:
+        return "unknown"
+    from ..scrapers import scraper_key
+    return scraper_key(source) or source
+
 
 def cover_request_headers(url: str) -> Dict[str, str]:
     """Headers for a cover fetch, with a Referer for CDNs known to
@@ -109,9 +140,19 @@ class BackgroundWorker:
     def __init__(self, event_bus: EventBus):
         self._events = event_bus
         self._pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="memanga-worker")
+        # Chapter downloads run on their own pool, sized for the highest
+        # limit: a started chapter never waits for a thread, and checks,
+        # searches and other work on `_pool` never wait for downloads.
+        self._download_pool = ThreadPoolExecutor(
+            max_workers=MAX_CONCURRENT_DOWNLOADS,
+            thread_name_prefix="chapter-download",
+        )
         self._download_queue: list = []
+        # Chapters started (each holds a slot until its job ends) in
+        # total and per source key; changed only under `_lock`.
         self._active_downloads: int = 0
-        self._max_concurrent_downloads = 2
+        self._running_by_source: Dict[str, int] = {}
+        self._max_concurrent_downloads = DEFAULT_CONCURRENT_DOWNLOADS
         self._paused: bool = False
         self._lock = threading.Lock()
         self._cancel_flags: Dict[str, threading.Event] = {}
@@ -159,6 +200,8 @@ class BackgroundWorker:
         """Clean up the thread pool."""
         self._shutdown = True
         self._pool.shutdown(wait=False)
+        # Running chapters finish as before; nothing queued starts.
+        self._download_pool.shutdown(wait=False)
         for pool in (self._count_pool, self._cover_pool):
             try:
                 pool.shutdown(wait=False, cancel_futures=True)
@@ -442,6 +485,11 @@ class BackgroundWorker:
                 "offline": True,
             })
             return
+        if getattr(self, "_shutdown", False):
+            return None
+        # Resolved before taking the lock: the first lookup reads the
+        # scraper registry.
+        source_key = download_source_key(manga, chapter)
         with self._lock:
             # Check and register under the same lock: reader windows and
             # Detail-page actions can enqueue from separate GUI callbacks,
@@ -465,19 +513,22 @@ class BackgroundWorker:
                 "allow_partial": allow_partial,
                 "partial_threshold": partial_threshold,
                 "delete_after_send": delete_after_send,
+                "source_key": source_key,
             }
-            paused = self._paused
-            if (not paused) and self._active_downloads < self._max_concurrent_downloads:
-                self._active_downloads += 1
-                self._safe_submit(self._run_download, item)
-            else:
-                # While paused or saturated, always queue.
-                self._download_queue.append(item)
+            # One path starts chapters: the new one joins the queue and
+            # starts now only if it is first in line for a free slot of
+            # its source (never ahead of an older chapter of it).
+            self._download_queue.append(item)
+            to_start = self._take_startable_locked()
+            if not any(started is item for started in to_start):
+                # Paused, at the limit, or its source is busy. Published
+                # under the lock so it always precedes the job's start.
                 self._events.publish("download_queued", {
                     "task_id": task_id,
                     "title": manga["title"],
                     "chapter": chapter.number,
                 })
+        self._start_downloads(to_start)
         return task_id
 
     def cancel_download(self, task_id: str):
@@ -562,6 +613,24 @@ class BackgroundWorker:
             })
 
     def _run_download(self, item):
+        """Run one started chapter, then give back exactly its own slot
+        and refill from the queue, however the job ended."""
+        try:
+            self._download(item)
+        except Exception as e:
+            # Failed before the pipeline ran (e.g. building its options):
+            # still end the job visibly.
+            logger.exception("Download job failed: %s", item.get("task_id"))
+            self._events.publish("download_error", {
+                "task_id": item.get("task_id"), "error": str(e),
+                "title": (item.get("manga") or {}).get("title", ""),
+                "chapter": getattr(item.get("chapter"), "number", "?"),
+            })
+        finally:
+            self._release_download(item)
+            self._fill_download_slots()
+
+    def _download(self, item):
         """Execute a single download task through the shared chapter
         pipeline (issue #295), so recovery, delivery and state records
         match `memanga check` and `failed retry`."""
@@ -583,10 +652,7 @@ class BackgroundWorker:
                 "task_id": item["task_id"], "error": f"Import error: {e}",
                 "title": item["manga"]["title"], "chapter": "?",
             })
-            # Release the slot this job held — bailing without it would
-            # leak a concurrency slot and eventually stall the queue.
-            self._cancel_flags.pop(item["task_id"], None)
-            self._start_next_download()
+            # `_run_download` releases the slot this job held.
             return
         task_id = item["task_id"]
         manga = item["manga"]
@@ -661,45 +727,110 @@ class BackgroundWorker:
                     "download_error",
                     download_error_payload(task_id, manga, outcome),
                 )
-        finally:
-            self._cancel_flags.pop(task_id, None)
-            self._start_next_download()
 
-    def _start_next_download(self):
-        """Release the finished download's slot, then refill from the queue.
+    def _take_startable_locked(self) -> list:
+        """Reserve a slot for every queued chapter that may start now and
+        take it off the queue; the caller holds ``_lock`` and submits
+        the returned items with :meth:`_start_downloads` after releasing
+        it. The only place a slot is reserved.
 
-        Called exactly once per finished job (from ``_run_download``'s
-        finally block) — the decrement here is the job giving its slot
-        back. While paused (``pause_all()``) the queue holds — no new
-        jobs are dequeued. In-flight jobs continue until completion.
-        ``resume_all()`` refills the freed slots via
-        ``_fill_download_slots``.
+        Walks the queue in order: a chapter starts while fewer than
+        ``_max_concurrent_downloads`` run in total and fewer than
+        ``DOWNLOADS_PER_SOURCE`` run from its source. A chapter of a busy
+        source stays queued without holding back later chapters of
+        other sources; chapters of one source start in queue order.
+        Nothing starts while paused or after shutdown.
         """
+        if self._paused or getattr(self, "_shutdown", False):
+            return []
+        to_start = []
+        index = 0
+        while (index < len(self._download_queue)
+               and self._active_downloads < self._max_concurrent_downloads):
+            item = self._download_queue[index]
+            key = item.get("source_key")
+            if not key:
+                key = item["source_key"] = download_source_key(
+                    item.get("manga"), item.get("chapter"))
+            if self._running_by_source.get(key, 0) >= DOWNLOADS_PER_SOURCE:
+                index += 1
+                continue
+            del self._download_queue[index]
+            item["_reserved"] = True
+            self._active_downloads += 1
+            self._running_by_source[key] = self._running_by_source.get(key, 0) + 1
+            to_start.append(item)
+        return to_start
+
+    def _start_downloads(self, items):
+        """Submit reserved chapters (outside ``_lock``). One the pool
+        refuses (shut down) gives its reservation back."""
+        for item in items:
+            try:
+                future = self._download_pool.submit(self._run_download, item)
+            except RuntimeError:
+                future = None
+            if future is None:
+                logger.debug("Not started (shutting down): %s", item["task_id"])
+                self._release_download(item)
+
+    def _release_download(self, item):
+        """Give back the slot and source count ``item`` reserved, once,
+        and drop its cancel flag unless a newer request for the same
+        chapter has already registered its own."""
         with self._lock:
+            if not item.get("_reserved"):
+                return
+            item["_reserved"] = False
             self._active_downloads = max(0, self._active_downloads - 1)
-        self._fill_download_slots()
+            key = item.get("source_key") or "unknown"
+            running = self._running_by_source.get(key, 0) - 1
+            if running > 0:
+                self._running_by_source[key] = running
+            else:
+                self._running_by_source.pop(key, None)
+            task_id = item["task_id"]
+            if self._cancel_flags.get(task_id) is item["cancel"]:
+                del self._cancel_flags[task_id]
 
     def _fill_download_slots(self):
-        """Dequeue queued jobs until the concurrency cap is reached.
+        """Start queued chapters into free slots (see
+        :meth:`_take_startable_locked`).
 
-        No-op while paused. Never touches the slot counter for jobs it
-        didn't start, so it's safe to call from anywhere — job
-        completion, ``resume_all``, repeated pause/resume toggles —
-        without dropping queued items or breaching
-        ``_max_concurrent_downloads``.
+        Never touches the slot counter for jobs it didn't start, so it's
+        safe to call from anywhere — job completion, ``resume_all``, a
+        limit change, repeated pause/resume toggles — without dropping
+        queued items or breaching either limit.
         """
-        to_start = []
         with self._lock:
-            if self._paused:
-                # Don't dequeue anything while paused.
-                return
-            while (self._download_queue
-                   and self._active_downloads < self._max_concurrent_downloads):
-                self._active_downloads += 1
-                to_start.append(self._download_queue.pop(0))
-        # Submit outside lock to avoid deadlock
-        for item in to_start:
-            self._safe_submit(self._run_download, item)
+            to_start = self._take_startable_locked()
+        self._start_downloads(to_start)
+
+    @property
+    def max_concurrent_downloads(self) -> int:
+        """Chapters that may download at once, across all sources."""
+        return self._max_concurrent_downloads
+
+    def set_max_concurrent_downloads(self, value) -> int:
+        """Set the total download limit (Settings slider, startup).
+
+        Read as a whole number and clamped to
+        ``MIN_CONCURRENT_DOWNLOADS``–``MAX_CONCURRENT_DOWNLOADS``; a value
+        that can't be read as one keeps the current limit.
+        Raising it starts queued chapters at once; lowering it lets
+        running chapters finish and starts nothing new until fewer run.
+        Returns the limit in effect.
+        """
+        try:
+            limit = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return self._max_concurrent_downloads
+        limit = max(MIN_CONCURRENT_DOWNLOADS,
+                    min(MAX_CONCURRENT_DOWNLOADS, limit))
+        with self._lock:
+            self._max_concurrent_downloads = limit
+        self._fill_download_slots()
+        return limit
 
     # ------------------------------------------------------------------
     # Search
@@ -1082,7 +1213,7 @@ class BackgroundWorker:
         with self._lock:
             self._paused = False
         self._events.publish("downloads_resumed", {})
-        # Refill every free download slot from the held queue. (Not
-        # _start_next_download — that would release a slot no job ever
-        # held, breaching the concurrency cap on each pause/resume.)
+        # Refill every free download slot from the held queue. Only a
+        # finishing job releases a slot (_release_download); releasing
+        # one here would breach the cap on each pause/resume.
         self._fill_download_slots()
