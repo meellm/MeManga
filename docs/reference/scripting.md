@@ -76,11 +76,13 @@ Codes `3`, `130` and `143` need a closer look.
   were waiting for an answer that nobody could give (see
   [Questions](#questions-and-running-without-a-terminal)).
 - `3`: some chapters or some series failed while the rest worked. Also when
-  a chapter was saved but could not be emailed.
+  a chapter was saved but could not be emailed, or when a source asked
+  MeManga to wait and chapters were left for a later run.
 
 **Other commands that use `3`**
 
-- `memanga failed retry`: some chapters are still failed or partial.
+- `memanga failed retry`: some chapters are still failed or partial, or
+  were left for a later retry because their source asked MeManga to wait.
 - `memanga send`: some chapters could not be sent. With `--dry-run`: some
   would not be sent.
 

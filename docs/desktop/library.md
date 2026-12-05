@@ -47,9 +47,15 @@ Each series has a **Mode**, set on its page.
 In manual mode a check tells you how many new chapters are available and
 leaves them for you to pick.
 
-A series' page also has **Download from…**, which downloads from a chapter
-number you give (use `0` for all chapters from the beginning), and
-**Download all**.
+A series' page also has **Download all** and **Download from…**:
+
+- **Download all** downloads every chapter the source lists that is not
+  saved yet or already waiting in **Downloads**, chapter 0 and chapters
+  without a number included.
+- **Download from…** downloads every listed chapter from the number you
+  give, that chapter included. Use `0` to start from the beginning. Saved
+  chapters are downloaded again unless you tick **Skip chapters already
+  downloaded**. If downloading one again fails, the copy you had is kept.
 
 ![A series page with its source, status, mode, reader layout, download buttons and chapter list](/media/app-detail.png)
 
@@ -127,9 +133,31 @@ memanga check --force-suspicious
 tabs: Active, Completed and History.
 
 - **Pause all** stops new downloads from starting. Downloads already running
-  finish.
-- **Cancel all** cancels the queue.
+  finish. While downloads are paused or stopped, it says **Resume all**.
+- **Cancel all** cancels the queue. When only failed rows are left, it says
+  **Clear failed** and removes those rows; **Dismiss** removes one. The
+  chapters stay recorded as failed.
+- **Retry failed (N)** appears while chapters of your library are recorded
+  as failed, and downloads again those that the main source still lists.
+  Failed chapters it no longer lists keep their records, and MeManga says
+  how many. Partial chapters are not included: use **Retry** on their row
+  in the chapter list.
 - **Open folder** opens your download folder.
+
+When a site asks MeManga to wait, a notification says so, and its chapters
+show **Waiting · SITE asked to wait** and continue by themselves, while
+chapters from other sources go on. They are not recorded as failed. If the
+site keeps asking, or asks for a long wait, they show **Stopped · SITE asked
+to wait** instead. Press **Resume all**, or **Download all** again, once the
+wait is over. **Resume all** never cuts short a wait the site asked for.
+
+Closing MeManga while chapters are downloading or waiting asks first.
+**Keep downloading** is the default. **Stop and close** drops the waiting
+list: it is not kept for the next start, so use **Download all** again
+later. Chapters already saved stay saved, and a chapter being saved is
+finished and recorded first. MeManga closes when the running downloads have
+ended. That can take a while, because a request already sent to a site
+cannot be interrupted.
 
 ## Notifications
 
