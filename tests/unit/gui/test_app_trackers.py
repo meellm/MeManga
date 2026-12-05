@@ -12,6 +12,7 @@ import io
 import json
 import threading
 import time
+import weakref
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -117,18 +118,21 @@ def tracker_home(isolated_home, monkeypatch):
 
 @pytest.fixture
 def drains(monkeypatch):
-    """Every drain the window asks for, from its construction on. Listed
-    before ``app_window``: the start timer can fire as soon as setup ends,
-    before the test body runs."""
-    asked = []
-    monkeypatch.setattr(tracker_service.TrackerService, "request_drain",
-                        lambda self, reason: asked.append(reason) or True)
+    """Every drain asked for, kept per service from its construction on.
+    Listed before ``app_window``: the start timer can fire as soon as setup
+    ends, before the test body runs. Per service, because the start timer of
+    a window an earlier test closed can still fire here. Services are held
+    weakly."""
+    asked = weakref.WeakKeyDictionary()
+    monkeypatch.setattr(
+        tracker_service.TrackerService, "request_drain",
+        lambda self, reason: asked.setdefault(self, []).append(reason) or True)
     return asked
 
 
 def test_start_back_online_and_a_check_each_ask_for_one_drain(tracker_home, drains,
                                                               app_window, qtbot):
-    asked = drains
+    asked = drains.setdefault(app_window.trackers, [])
     qtbot.waitUntil(lambda: "startup" in asked, timeout=5000)
     app_window.events.publish("check_complete", {"results": [], "request_id": 7})
     app_window.events.publish("check_complete", {"results": [], "errors": ["offline"]})
@@ -140,6 +144,21 @@ def test_start_back_online_and_a_check_each_ask_for_one_drain(tracker_home, drai
     qtbot.waitUntil(lambda: "online" in asked, timeout=5000)
     qtbot.wait(300)
     assert sorted(asked) == ["check", "online", "startup"]
+
+
+def test_drains_are_recorded_per_service(drains):
+    make = tracker_service.TrackerService.__new__
+    mine, other = (make(tracker_service.TrackerService) for _ in range(2))
+    assert mine.request_drain("startup") is True  # before anyone reads the list
+    other.request_drain("startup")                # another window's service
+    asked = drains.setdefault(mine, [])
+    assert asked == ["startup"]
+    other.request_drain("check")
+    mine.request_drain("check")
+    assert asked == ["startup", "check"]
+    gone = weakref.ref(other)
+    del other
+    assert gone() is None and list(drains) == [mine]
 
 
 def test_closing_returns_within_the_grace_with_the_state_saved(tracker_home, app_window):

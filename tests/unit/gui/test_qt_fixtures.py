@@ -1,5 +1,6 @@
 """The shared Qt fixtures: a GUI test starts without the widgets earlier
-tests left for the garbage collector."""
+tests left for the garbage collector, and a main window a test is done
+with is deleted, not only closed, so windows do not pile up."""
 
 from __future__ import annotations
 
@@ -32,3 +33,50 @@ def test_qapp_frees_widgets_left_in_a_reference_cycle(qapp_session, request):
         assert "left-in-a-cycle" not in _window_names(qapp_session)
     finally:
         gc.enable()
+
+
+def test_a_retired_window_is_deleted_although_still_referenced(qapp, retire_window):
+    import shiboken6
+    from PySide6.QtWidgets import QLabel, QMainWindow
+
+    class Window(QMainWindow):
+        """The parts of the main window its teardown uses."""
+        def __init__(self):
+            super().__init__()
+            self.worker = type("W", (), {"shutdown": lambda self: None})()
+            self.config = type("C", (), {"flush_pending": lambda self: True})()
+            self._pages = {}
+
+    before = len(qapp.allWidgets())
+    window = Window()
+    window.setObjectName("still-referenced")
+    child = QLabel("child", window)
+    held = [window]  # whatever keeps a real window: not the collector's to free
+
+    window.close()
+    gc.collect()
+    # Closing and collecting destroy nothing.
+    assert shiboken6.isValid(window)
+    assert "still-referenced" in _window_names(qapp)
+
+    assert retire_window(window) is True
+
+    assert not shiboken6.isValid(window) and not shiboken6.isValid(child)
+    assert "still-referenced" not in _window_names(qapp)
+    assert len(qapp.allWidgets()) == before
+    assert held == [window]  # still referenced, and gone all the same
+
+
+def test_closed_main_windows_do_not_accumulate(theme, retire_window):
+    import shiboken6
+    from PySide6.QtWidgets import QApplication
+    from memanga.gui.app import MeMangaApp
+
+    app = QApplication.instance()
+    before = (len(app.allWidgets()), len(app.topLevelWidgets()))
+    for _ in range(3):
+        window = MeMangaApp()
+        assert len(app.allWidgets()) > before[0]
+        assert retire_window(window) is True
+        assert not shiboken6.isValid(window)
+        assert (len(app.allWidgets()), len(app.topLevelWidgets())) == before

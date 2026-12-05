@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import warnings
 from pathlib import Path
 from typing import Iterator
 
@@ -451,9 +452,67 @@ def patch_get_scraper(monkeypatch, mock_scraper):
 # MainWindow construction — slow, gated behind a fixture
 # ─────────────────────────────────────────────────────────────────────────
 
+# How long a closed window's reader workers get to end before the window is
+# left undeleted (the close itself already waits for a removal).
+_WINDOW_IDLE_S = 10.0
+
+
+def _top_level_addresses(app) -> set:
+    """Addresses of the top-level widgets now: no widget object is kept."""
+    import shiboken6
+    return {shiboken6.getCppPointer(w)[0] for w in app.topLevelWidgets()}
+
+
+def _delete_now(widgets):
+    """Delete widgets through Qt, now. A deferred delete posted outside a
+    running event loop is otherwise delivered inside a later test."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    for widget in widgets:
+        widget.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def _retire_window(app, window, known: set) -> bool:
+    """Close *window* and delete it with everything it owns, then any
+    top-level widget that was not there before (*known* addresses). False,
+    with a warning, when that is not safe: the window is then left closed
+    and alive, as before.
+
+    close() only hides a window. Closed test windows were found never to
+    be freed: each stayed for the rest of the worker's run and every later
+    test restyled all of them. What keeps them is not established;
+    deleting the C++ side through Qt does not depend on it."""
+    import shiboken6
+    try:
+        window.worker.shutdown()
+    except Exception:
+        pass
+    window.config.flush_pending()
+    if not window.close():
+        warnings.warn("test window refused to close; left alive")
+        return False
+    reader = window._pages.get("reader")
+    if reader is not None and not reader._files_in_use.wait_idle(_WINDOW_IDLE_S):
+        warnings.warn("reader workers still running after close; "
+                      "test window left alive")
+        return False
+    _delete_now([window])
+    _delete_now([w for w in app.topLevelWidgets()
+                 if shiboken6.getCppPointer(w)[0] not in known])
+    return True
+
 
 @pytest.fixture
-def app_window(qapp, theme, isolated_home, monkeypatch):
+def retire_window(qapp):
+    """Closes and deletes a main window: ``retire_window(window)``. The
+    teardown of ``app_window``, for tests that build a window themselves.
+    Top-level widgets that existed before this fixture are kept."""
+    known = _top_level_addresses(qapp)
+    return lambda window: _retire_window(qapp, window, known)
+
+
+@pytest.fixture
+def app_window(qapp, theme, isolated_home, monkeypatch, retire_window):
     """Fully-constructed MeMangaApp window. Use sparingly — each
     construction registers every page and starts a few QTimers.
 
@@ -473,7 +532,8 @@ def app_window(qapp, theme, isolated_home, monkeypatch):
     no test meets a toolbar it did not open a chapter for; tests of the
     prebuild switch it on themselves. A reader choice still waiting to be
     saved (Config.save_later) is written before the window closes, so no
-    writer thread outlives the test's folder."""
+    writer thread outlives the test's folder. After it closes, the window
+    is deleted (see ``_retire_window``)."""
     from memanga.gui.app import MeMangaApp
     from memanga.gui.pages.reader import ReaderPage
     monkeypatch.setattr(ReaderPage, "OPEN_GRACE_MS", 30_000)
@@ -482,12 +542,7 @@ def app_window(qapp, theme, isolated_home, monkeypatch):
     monkeypatch.setattr(ReaderPage, "CHROME_PREBUILD_MS", None)
     w = MeMangaApp()
     yield w
-    try:
-        w.worker.shutdown()
-    except Exception:
-        pass
-    w.config.flush_pending()
-    w.close()
+    retire_window(w)
 
 
 # ─────────────────────────────────────────────────────────────────────────
