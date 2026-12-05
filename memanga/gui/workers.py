@@ -523,8 +523,16 @@ class BackgroundWorker:
                          kindle_cfg: Optional[EmailSettings] = None,
                          naming_template=None,
                          post_processing=None, allow_partial=False,
-                         partial_threshold=0.0, delete_after_send=False):
+                         partial_threshold=0.0, delete_after_send=False,
+                         explicit=False):
         """Queue a chapter download.
+
+        ``explicit`` marks a request the user made for this chapter
+        (Download all / from chapter, a Detail-page chapter button). Only
+        such a request reopens a source stopped because it kept asking us
+        to wait; background checks and the reader prefetch leave it
+        stopped. A finite hold and the host's own request to wait are
+        never lifted here.
 
         ``allow_partial``/``partial_threshold`` carry the partial-chapter
         tolerance settings (issue #86) from config through to the
@@ -567,9 +575,10 @@ class BackgroundWorker:
             # and a check outside the lock leaves a duplicate race.
             existing = self._cancel_flags.get(task_id)
             if existing is not None and not existing.is_set():
-                # A duplicate. Asking again for a chapter waiting on a
-                # stopped source is asking to try that source again.
-                to_start = self._resume_stopped_for_locked(task_id)
+                # A duplicate. Asking again, explicitly, for a chapter
+                # waiting on a stopped source is asking to try it again.
+                to_start = (self._resume_stopped_for_locked(task_id)
+                            if explicit else [])
                 duplicate = True
             else:
                 duplicate = False
@@ -606,6 +615,12 @@ class BackgroundWorker:
             # starts now only if it is first in line for a free slot of
             # its source (never ahead of an older chapter of it).
             self._download_queue.append(item)
+            if explicit:
+                # A new chapter the user asked for reopens a stopped
+                # source, as asking again for a queued one does. If the
+                # host's wait still runs, the chapter is refused locally
+                # and held again with a new message: never a silent wait.
+                self._reopen_stopped_locked(source_key)
             to_start = self._take_startable_locked()
             if not any(started is item for started in to_start):
                 # Paused, at the limit, or its source is busy. Published
@@ -614,6 +629,7 @@ class BackgroundWorker:
                     "task_id": task_id,
                     "title": manga["title"],
                     "chapter": chapter.number,
+                    "source": source_key,
                 })
         self._start_downloads(to_start)
         return task_id
@@ -634,7 +650,43 @@ class BackgroundWorker:
                     del self._cancel_flags[task_id]
                     self._events.publish("download_cancelled",
                                          {"task_id": task_id})
+                    self._drop_idle_holds_locked()
                     break
+
+    def cancel_all(self):
+        """Cancel every queued and running download at once; returns
+        ``(queued_ids, running_ids)``.
+
+        Under one lock: queued chapters leave the queue with their cancel
+        flags dropped (they never run) and get ``download_cancelled`` here;
+        running ones are signalled and publish it themselves when they
+        stop, so no chapter gets two. A source with nothing left queued or
+        running loses its hold. The hosts' own requests to wait are kept.
+        """
+        with self._lock:
+            queued_ids = []
+            for item in self._download_queue:
+                task_id = item["task_id"]
+                item["cancel"].set()
+                if self._cancel_flags.get(task_id) is item["cancel"]:
+                    del self._cancel_flags[task_id]
+                queued_ids.append(task_id)
+            self._download_queue.clear()
+            # What is left registered is running (or already cancelled).
+            running_ids = [task_id for task_id, flag in self._cancel_flags.items()
+                           if not flag.is_set()]
+            for task_id in running_ids:
+                self._cancel_flags[task_id].set()
+            self._drop_idle_holds_locked()
+            for task_id in queued_ids:
+                self._events.publish("download_cancelled", {"task_id": task_id})
+        return queued_ids, running_ids
+
+    def is_pending(self, task_id: str) -> bool:
+        """Whether ``task_id`` is queued or running and not cancelled."""
+        with self._lock:
+            flag = self._cancel_flags.get(task_id)
+            return flag is not None and not flag.is_set()
 
     def send_pending(self, manga, chapter_number, state,
                      kindle_cfg: Optional[EmailSettings],
@@ -932,6 +984,7 @@ class BackgroundWorker:
                     "task_id": task_id,
                     "title": item["manga"]["title"],
                     "chapter": item["chapter"].number,
+                    "source": key,
                 })
                 self._hold_source_locked(key, item, deferred)
                 return
@@ -939,6 +992,9 @@ class BackgroundWorker:
                 del self._cancel_flags[task_id]
             if deferred is not None and own_flag:
                 self._events.publish("download_cancelled", {"task_id": task_id})
+            # The last chapter of a held source has left (saved, failed or
+            # cancelled): nothing is waiting on its hold any more.
+            self._drop_idle_holds_locked()
 
     # ── Source holds ─────────────────────────────────────────────────
 
@@ -1070,15 +1126,30 @@ class BackgroundWorker:
         queued = next((q for q in self._download_queue
                        if q["task_id"] == task_id), None)
         key = queued.get("source_key") if queued else None
-        hold = self._source_holds.get(key) if key else None
-        if hold is None or not math.isinf(hold["deadline"]):
+        if not key or not self._reopen_stopped_locked(key):
             return []
+        return self._take_startable_locked()
+
+    def _reopen_stopped_locked(self, key) -> bool:
+        """Lift ``key``'s hold and its count if the source is stopped, with
+        ``source_resumed``. A finite hold reopens by itself and is left
+        alone. Returns whether it reopened."""
+        hold = self._source_holds.get(key)
+        if hold is None or not math.isinf(hold["deadline"]):
+            return False
         self._clear_hold_locked(key)
         self._events.publish("source_resumed", {
             "source": key, "host": hold["host"],
             "waiting": self._waiting_count_locked(key),
         })
-        return self._take_startable_locked()
+        return True
+
+    def _drop_idle_holds_locked(self):
+        """A hold, or a run of holds, exists only while a chapter of its
+        source is queued or running; drop those with none left."""
+        for key in set(self._source_holds) | set(self._hold_strikes):
+            if self._waiting_count_locked(key) == 0:
+                self._clear_hold_locked(key)
 
     def held_sources(self) -> Dict[str, Dict[str, Any]]:
         """Sources holding their chapters now, by source key: ``host``,

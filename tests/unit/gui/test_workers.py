@@ -196,7 +196,7 @@ class TestDownloadScheduling:
     each job gives back exactly its own slot."""
 
     @staticmethod
-    def _queue(worker, harness, state, *specs, title="M"):
+    def _queue(worker, harness, state, *specs, title="M", explicit=False):
         """Queue ``"<source>/<n>"`` chapters through the public API."""
         import types
         for spec in specs:
@@ -207,7 +207,7 @@ class TestDownloadScheduling:
             worker.download_chapter(
                 {"title": title},
                 types.SimpleNamespace(number=number, source=source),
-                "/tmp/out", "pdf", state,
+                "/tmp/out", "pdf", state, explicit=explicit,
             )
 
     @staticmethod
@@ -628,7 +628,8 @@ class TestSourceHolds:
             assert not worker.is_paused()
             worker.resume_all()
         else:
-            self._queue(worker, gated_downloads, state, "a.test/1")
+            self._queue(worker, gated_downloads, state, "a.test/1",
+                        explicit=True)
         assert gated_downloads.wait_for(
             lambda: not worker._download_queue and worker._active_downloads == 0)
         event_bus.poll()
@@ -707,6 +708,132 @@ class TestSourceHolds:
         message = source_hold_message(hold)
         assert message.startswith(start)
         assert "Resume all" in message
+
+
+class TestHoldLifetimeAndExplicitRequests:
+    """A hold lives only while a chapter of its source is queued or
+    running; Cancel all is one worker call; only a request the user made
+    reopens a stopped source, and never lifts the host's own wait."""
+
+    _queue = staticmethod(TestDownloadScheduling._queue)
+    _refusal = staticmethod(TestSourceHolds._refusal)
+    _events = staticmethod(TestSourceHolds._events)
+    _queued = staticmethod(TestSourceHolds._queued)
+    clock = TestSourceHolds.clock
+    timers = TestSourceHolds.timers
+
+    def _stop_source_a(self, worker, harness, state, *extra):
+        """a.test/1 and 2 run (limit 2), a.test/3 and ``extra`` queue;
+        chapter 1 is refused for two hours: a.test is stopped."""
+        self._queue(worker, harness, state, "a.test/1", "a.test/2",
+                    "a.test/3", *extra)
+        assert harness.wait_for(lambda: harness.running == {"M:1", "M:2"})
+        harness.defer["M:1"] = self._refusal(seconds=7200)
+        harness.release("M:1")
+        assert harness.wait_for(lambda: "M:1" in self._queued(worker))
+        assert worker.held_sources()["a.test"]["stopped"] is True
+
+    def test_cancel_all_is_atomic_and_leaves_no_hold(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "download_cancelled")
+        self._stop_source_a(worker, gated_downloads, state)
+        queued, running = worker.cancel_all()
+        assert sorted(queued) == ["M:1", "M:3"] and running == ["M:2"]
+        assert worker._download_queue == []
+        assert set(worker.active_tasks) == {"M:2"}   # still running
+        assert worker.active_tasks["M:2"].is_set()
+        # The running chapter ends cancelled late; then nothing is left.
+        gated_downloads.defer["M:2"] = InterruptedError("Download cancelled")
+        gated_downloads.release("M:2")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        event_bus.poll()
+        # One download_cancelled per chapter: queued ones from cancel_all,
+        # the running one from its own stop.
+        assert sorted(d["task_id"] for d in seen["download_cancelled"]) == [
+            "M:1", "M:2", "M:3"]
+        assert worker.held_sources() == {} and worker._hold_strikes == {}
+        assert worker.active_tasks == {}
+
+    def test_cancelling_the_last_queued_chapter_drops_the_hold(
+            self, worker, gated_downloads, state, clock, timers):
+        self._stop_source_a(worker, gated_downloads, state)
+        gated_downloads.release("M:2")   # finishes normally
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        assert worker.held_sources()   # M:1 and M:3 still wait on it
+        worker.cancel_download("M:1")
+        assert worker.held_sources()
+        worker.cancel_download("M:3")
+        assert worker.held_sources() == {} and worker._hold_strikes == {}
+
+    @pytest.mark.parametrize("explicit", [True, False])
+    def test_new_chapter_reopens_a_stopped_source_only_when_asked_for(
+            self, worker, event_bus, gated_downloads, state, clock, timers,
+            explicit):
+        seen = self._events(event_bus, "source_resumed", "download_queued")
+        self._stop_source_a(worker, gated_downloads, state)
+        gated_downloads.release("M:2")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        event_bus.poll()
+        seen["download_queued"].clear()
+        self._queue(worker, gated_downloads, state, "a.test/9",
+                    explicit=explicit)
+        event_bus.poll()
+        if explicit:
+            assert [d["source"] for d in seen["source_resumed"]] == ["a.test"]
+            assert gated_downloads.wait_for(
+                lambda: "M:3" in gated_downloads.running)
+            assert "a.test" not in worker.held_sources()
+        else:
+            # A background or prefetch request leaves it stopped; its row
+            # can say so (the queued event names the source).
+            assert seen["source_resumed"] == []
+            assert [d["source"] for d in seen["download_queued"]] == ["a.test"]
+            assert worker.held_sources()["a.test"]["stopped"] is True
+            assert not gated_downloads.wait_for(
+                lambda: gated_downloads.running, timeout=0.3)
+
+    def test_duplicate_request_reopens_only_when_asked_for(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        self._stop_source_a(worker, gated_downloads, state)
+        self._queue(worker, gated_downloads, state, "a.test/3")   # prefetch-like
+        assert worker.held_sources()["a.test"]["stopped"] is True
+        self._queue(worker, gated_downloads, state, "a.test/3", explicit=True)
+        assert "a.test" not in worker.held_sources()
+
+    def test_explicit_request_leaves_a_finite_hold(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "source_resumed")
+        self._queue(worker, gated_downloads, state, "a.test/1", "a.test/2")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1", "M:2"})
+        gated_downloads.defer["M:1"] = self._refusal(seconds=120)
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: "M:1" in self._queued(worker))
+        self._queue(worker, gated_downloads, state, "a.test/9", explicit=True)
+        event_bus.poll()
+        assert seen["source_resumed"] == []
+        assert worker.held_sources()["a.test"]["stopped"] is False
+        assert self._queued(worker) == ["M:1", "M:9"]
+
+    def test_explicit_request_after_cancel_all_gets_a_fresh_message(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        # The host's wait still runs: the new chapter is refused (here:
+        # deferred again by the fake, as the shared request helper does
+        # without sending anything) and the user is told again.
+        seen = self._events(event_bus, "source_hold")
+        self._stop_source_a(worker, gated_downloads, state)
+        worker.cancel_all()
+        gated_downloads.release("M:2")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        assert worker.held_sources() == {}
+        gated_downloads.defer["M:9"] = self._refusal(seconds=7000)
+        gated_downloads.gates["M:9"] = threading.Event()
+        gated_downloads.gates["M:9"].set()
+        self._queue(worker, gated_downloads, state, "a.test/9", explicit=True)
+        assert gated_downloads.wait_for(lambda: self._queued(worker) == ["M:9"])
+        event_bus.poll()
+        assert [h["stopped"] for h in seen["source_hold"]] == [True, True]
+        assert worker.held_sources()["a.test"]["stopped"] is True
 
 
 class TestSourceHoldMessage:

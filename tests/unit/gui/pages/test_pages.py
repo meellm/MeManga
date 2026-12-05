@@ -2520,9 +2520,11 @@ class TestDetailPage:
         page = app_window._pages["detail"]
 
         queued = []
+        explicit = []
         def accept(**kw):
             number = str(kw["chapter"].number)
             queued.append(number)
+            explicit.append(kw.get("explicit"))
             return f"{title}:{number}"
         app_window.worker.download_chapter = accept
 
@@ -2532,6 +2534,8 @@ class TestDetailPage:
         )
 
         assert queued == ["7"]
+        # The user asked for it: a stopped source reopens for it.
+        assert explicit == [True]
 
     @pytest.mark.parametrize("send_to_kindle", [True, False])
     def test_download_passes_shared_email_settings(
@@ -2916,6 +2920,21 @@ class TestDownloadsQueueing:
         })
 
         assert queued == [None]
+
+    @pytest.mark.parametrize("queue_all", [True, False])
+    def test_only_explicit_requests_are_marked_explicit(
+            self, app_window, qapp, sample_manga, queue_all):
+        manga = {**sample_manga, "mode": "auto"}
+        app_window.show_page("downloads"); qapp.processEvents()
+        page = app_window._pages["downloads"]
+        explicit = []
+        app_window.worker.download_chapter = (
+            lambda **kw: explicit.append(kw.get("explicit")))
+        page._on_check_complete({
+            "results": [self._result(manga, "1", "2")],
+            "queue_all": queue_all,
+        })
+        assert explicit == [queue_all, queue_all]
 
     def test_background_sweep_does_not_queue_manual_manga(self, app_window,
                                                           qapp, sample_manga):

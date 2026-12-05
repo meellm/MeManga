@@ -1546,6 +1546,8 @@ class DetailPage(BasePage):
             allow_partial=self.app.config.partial_enabled,
             partial_threshold=self.app.config.partial_threshold,
             delete_after_send=self.app.config.delivery.delete_after_send,
+            # The user asked for this chapter: a stopped source reopens.
+            explicit=True,
         )
 
         # Visual feedback: disable the button and relabel until completion
