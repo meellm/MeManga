@@ -125,6 +125,77 @@ def source_hold_message(data) -> str:
             "on the Downloads page, or Download all again, to try again.")
 
 
+def admission_message(queued, *, already_queued=0, saved=0, not_queued=0,
+                      selected=0, listed=0, not_listed=0, explicit=True,
+                      again=0, retry_failed=False) -> str:
+    """The one statement made after a request's chapters were admitted,
+    from what really happened: ``queued`` admitted now (``again`` of them
+    already saved, so downloaded again), ``already_queued`` already
+    waiting or running, ``saved`` already downloaded and skipped (listed
+    in the request's range), ``not_queued`` refused (offline, closing),
+    ``not_listed`` failed records the source no longer lists."""
+    extras = [text for n, text in (
+        (already_queued, f"{already_queued} already in the queue"),
+        (saved, f"{saved} already saved"),
+        (not_queued, f"{not_queued} not queued")) if n]
+    tail = (" " + ", ".join(extras) + ".") if extras else ""
+    if retry_failed:
+        if queued:
+            head = f"Retrying {queued} failed chapter(s)."
+        elif already_queued or not_queued:
+            # There are failed chapters; none could be added now.
+            head = "Nothing new to retry."
+        else:
+            head = "No failed chapters to retry."
+        if not_listed:
+            head += f" {not_listed} not listed by the source."
+        return head + tail
+    if not explicit:
+        return f"Found {selected} new chapter(s). Queued {queued}." + tail
+    if queued:
+        if again and again >= queued:
+            return f"Queued {queued} chapter(s) to download again." + tail
+        if again:
+            return (f"Queued {queued} chapter(s), {again} to download again."
+                    + tail)
+        return f"Queued {queued} chapter(s)." + tail
+    if listed and saved >= listed and not already_queued and not not_queued:
+        return f"All {listed} listed chapter(s) are already saved."
+    if extras:
+        return "Nothing new to queue." + tail
+    return "No chapters to download"
+
+
+# Per download batch, failures that keep their own detailed notification;
+# later ones are counted in the batch summary (details stay on the row and
+# in the failed-chapter record).
+BATCH_DETAILED_ERRORS = 5
+
+
+def batch_summary(label, saved=0, partial=0, failed=0, unlisted_failures=0) -> str:
+    """One line for a finished download batch: ``label`` is the manga's
+    title or "N manga"; zero counts are left out."""
+    parts = [text for n, text in (
+        (saved, f"{saved} saved"), (partial, f"{partial} partial"),
+        (failed, f"{failed} failed")) if n]
+    line = f"{label}: " + ", ".join(parts)
+    if unlisted_failures:
+        line += (f" ({unlisted_failures} failure(s) without their own "
+                 "notification; see the Downloads page or 'memanga failed')")
+    return line
+
+
+def _with_attempt(payload: Dict[str, Any], item) -> Dict[str, Any]:
+    """``payload`` with the job's attempt id (``item["_seq"]``) when it has
+    one. Every admission gets its own id; a chapter deferred and queued
+    again keeps it; a new request after a cancel gets a new one. Ids only
+    grow, so an event of an earlier attempt is told apart by value."""
+    attempt = item.get("_seq") if isinstance(item, dict) else None
+    if attempt is not None:
+        payload["attempt"] = attempt
+    return payload
+
+
 def _start_timer(delay: float, fn, *args) -> threading.Timer:
     """Run ``fn(*args)`` on a daemon timer thread after ``delay`` seconds."""
     timer = threading.Timer(delay, fn, args=args)
@@ -190,6 +261,34 @@ def _with_downloaded_in_range(selected, listed, from_chapter, title, state):
     return sorted([*selected, *again])
 
 
+def _in_range(chapter, from_chapter) -> bool:
+    # The bound check_for_updates applies to ``from_chapter``.
+    return chapter.numeric > from_chapter - 0.001
+
+
+def _range_counts(listed, from_chapter, title, state, count_saved=True):
+    """``listed``: primary chapters in the request's range (one per number;
+    backup-only chapters are not in ``listed``). ``saved``: of those,
+    recorded as downloaded now (left out of the selection already)."""
+    in_range = {ch.number for ch in listed if _in_range(ch, from_chapter)}
+    counts = {"listed": len(in_range)}
+    if count_saved:
+        saved = set(state.get_downloaded_chapters(title))
+        counts["saved"] = len(in_range & saved)
+    return counts
+
+
+def _failed_listed(listed, title, state):
+    """The listed chapters with a failed record (one per number, sorted),
+    and how many failed records the source no longer lists."""
+    failed = set(state.get_failed_chapters(title))
+    chosen = {}
+    for ch in listed:
+        if ch.number in failed and ch.number not in chosen:
+            chosen[ch.number] = ch
+    return sorted(chosen.values()), len(failed - set(chosen))
+
+
 class BackgroundWorker:
     """Runs download/check/search tasks in background threads."""
 
@@ -215,6 +314,8 @@ class BackgroundWorker:
         # All three are changed only under `_lock`.
         self._source_holds: Dict[str, Dict[str, Any]] = {}
         self._admission_seq = itertools.count()
+        # The attempt id of each calling thread's last admission.
+        self._admitted = threading.local()
         self._hold_gen: Dict[str, int] = {}
         self._hold_strikes: Dict[str, int] = {}
         self._max_concurrent_downloads = DEFAULT_CONCURRENT_DOWNLOADS
@@ -356,7 +457,7 @@ class BackgroundWorker:
     def check_updates(self, manga_list: list, state, config,
                       force: bool = False, queue_all: bool = False,
                       request_id=None, from_chapter: Optional[float] = None,
-                      redownload: bool = False):
+                      redownload: bool = False, only_failed: bool = False):
         """Check for new chapters across a list of manga.
 
         The library-wide sweep only checks manga whose status is
@@ -387,10 +488,26 @@ class BackgroundWorker:
         It is echoed on ``check_complete`` so the Downloads page queues
         those chapters instead of skipping them.
 
+        ``only_failed`` ("Retry failed") lists each manga's whole range
+        once and selects exactly the listed chapters that have a failed
+        record, whether or not an older copy is recorded as downloaded,
+        and whatever the cursor says. Records are only read; the download
+        clears a record when it saves the chapter. Each result carries
+        ``not_listed``: failed records the source no longer lists (kept).
+        ``retry_failed`` is echoed on ``check_complete``.
+
+        An explicit range request's results also carry ``listed`` (primary
+        chapters in its range) and ``saved`` (of those, recorded as
+        downloaded when listed), so the page can say what it skipped:
+        the selection alone has already left saved chapters out.
+
         ``check_complete`` also carries ``errors``: how many
         ``check_error`` events this check published. See
         :func:`check_failed_outright`.
         """
+        if only_failed:
+            from_chapter = 0.0
+            redownload = False
         # A redownload is a range request; it means nothing without one.
         redownload = bool(redownload) and from_chapter is not None
 
@@ -422,8 +539,8 @@ class BackgroundWorker:
         if self._is_offline():
             self._events.publish("check_error", _error_payload(
                 "Offline", "Can't check for updates while offline."))
-            self._events.publish("check_complete",
-                                 _complete_payload([], errors=1))
+            self._events.publish("check_complete", _complete_payload(
+                [], errors=1, queue_all=queue_all, retry_failed=only_failed))
             return
         logger.info("Checking %d manga for updates", len(manga_list))
         for m in manga_list:
@@ -478,11 +595,19 @@ class BackgroundWorker:
                     new_chapters, all_chapters = check_for_updates(
                         manga, state, return_all=True, **range_kwargs,
                     )
-                    if redownload:
+                    counts = {}
+                    if only_failed:
+                        new_chapters, counts["not_listed"] = _failed_listed(
+                            all_chapters, title, state)
+                    elif redownload:
                         new_chapters = _with_downloaded_in_range(
                             new_chapters, all_chapters, from_chapter,
                             title, state,
                         )
+                    if from_chapter is not None:
+                        counts.update(_range_counts(
+                            all_chapters, from_chapter, title, state,
+                            count_saved=not (redownload or only_failed)))
                     logger.info(
                         "'%s': %d new chapter(s) (total %d available on primary)",
                         title, len(new_chapters), len(all_chapters),
@@ -494,6 +619,7 @@ class BackgroundWorker:
                         "manga": manga,
                         "chapters": new_chapters,
                         "all_chapters": all_chapters,
+                        **counts,
                     })
                     # Mark source healthy
                     if domain:
@@ -510,7 +636,8 @@ class BackgroundWorker:
             self._events.publish(
                 "check_complete",
                 _complete_payload(results, queue_all=queue_all,
-                                  redownload=redownload, errors=errors),
+                                  redownload=redownload,
+                                  retry_failed=only_failed, errors=errors),
             )
 
         self._safe_submit(_task)
@@ -546,6 +673,7 @@ class BackgroundWorker:
         failed) before the matching event is published.
         """
         task_id = f"{manga['title']}:{chapter.number}"
+        self._admitted.attempt = None
         # Issue #107: drop duplicate requests for a chapter that is
         # already active or queued (its cancel flag stays registered
         # until the job finishes). The reader prefetch, a Detail-page
@@ -609,8 +737,10 @@ class BackgroundWorker:
                 "delete_after_send": delete_after_send,
                 "source_key": source_key,
                 # Admission order: a deferred chapter goes back in it.
+                # Also the attempt id on this job's events.
                 "_seq": next(self._admission_seq),
             }
+            self._admitted.attempt = (task_id, item["_seq"])
             # One path starts chapters: the new one joins the queue and
             # starts now only if it is first in line for a free slot of
             # its source (never ahead of an older chapter of it).
@@ -625,14 +755,27 @@ class BackgroundWorker:
             if not any(started is item for started in to_start):
                 # Paused, at the limit, or its source is busy. Published
                 # under the lock so it always precedes the job's start.
-                self._events.publish("download_queued", {
+                self._events.publish("download_queued", _with_attempt({
                     "task_id": task_id,
                     "title": manga["title"],
                     "chapter": chapter.number,
                     "source": source_key,
-                })
+                }, item))
         self._start_downloads(to_start)
         return task_id
+
+    def last_admitted_attempt(self, task_id: Optional[str] = None) -> Optional[int]:
+        """The attempt id of this thread's last ``download_chapter`` call,
+        or None when that call admitted nothing (duplicate, offline, shut
+        down) or, with ``task_id``, admitted another chapter. Read right
+        after the call it belongs to."""
+        admitted = getattr(self._admitted, "attempt", None)
+        if admitted is None:
+            return None
+        admitted_id, attempt = admitted
+        if task_id is not None and admitted_id != task_id:
+            return None
+        return attempt
 
     def cancel_download(self, task_id: str):
         """Cancel a download. A queued one (held sources included, whose
@@ -648,8 +791,8 @@ class BackgroundWorker:
                 if queued["task_id"] == task_id and queued["cancel"] is cancel:
                     del self._download_queue[index]
                     del self._cancel_flags[task_id]
-                    self._events.publish("download_cancelled",
-                                         {"task_id": task_id})
+                    self._events.publish("download_cancelled", _with_attempt(
+                        {"task_id": task_id}, queued))
                     self._drop_idle_holds_locked()
                     break
 
@@ -665,6 +808,7 @@ class BackgroundWorker:
         """
         with self._lock:
             queued_ids = []
+            queued_items = list(self._download_queue)
             for item in self._download_queue:
                 task_id = item["task_id"]
                 item["cancel"].set()
@@ -678,8 +822,9 @@ class BackgroundWorker:
             for task_id in running_ids:
                 self._cancel_flags[task_id].set()
             self._drop_idle_holds_locked()
-            for task_id in queued_ids:
-                self._events.publish("download_cancelled", {"task_id": task_id})
+            for item in queued_items:
+                self._events.publish("download_cancelled", _with_attempt(
+                    {"task_id": item["task_id"]}, item))
         return queued_ids, running_ids
 
     def is_pending(self, task_id: str) -> bool:
@@ -773,11 +918,11 @@ class BackgroundWorker:
             # Failed before the pipeline ran (e.g. building its options):
             # still end the job visibly.
             logger.exception("Download job failed: %s", item.get("task_id"))
-            self._events.publish("download_error", {
+            self._events.publish("download_error", _with_attempt({
                 "task_id": item.get("task_id"), "error": str(e),
                 "title": (item.get("manga") or {}).get("title", ""),
                 "chapter": getattr(item.get("chapter"), "number", "?"),
-            })
+            }, item))
         finally:
             self._release_download(item)
             self._fill_download_slots()
@@ -801,10 +946,10 @@ class BackgroundWorker:
             )
         except Exception as e:
             logger.exception("Failed to import downloader: %s", e)
-            self._events.publish("download_error", {
+            self._events.publish("download_error", _with_attempt({
                 "task_id": item["task_id"], "error": f"Import error: {e}",
                 "title": item["manga"]["title"], "chapter": "?",
-            })
+            }, item))
             # `_run_download` releases the slot this job held.
             return
         task_id = item["task_id"]
@@ -836,6 +981,7 @@ class BackgroundWorker:
             reporter=GuiChapterReporter(
                 self._events, task_id, manga, chapter, item["cancel"],
                 delete_after_send=options.delete_after_send,
+                attempt=item.get("_seq"),
             ),
             download=downloader.download_chapter,
             find_backup=downloader._find_chapter_on_backup,
@@ -847,7 +993,8 @@ class BackgroundWorker:
         try:
             outcome = pipeline.process(manga, chapter)
         except InterruptedError:
-            self._events.publish("download_cancelled", {"task_id": task_id})
+            self._events.publish("download_cancelled", _with_attempt(
+                {"task_id": task_id}, item))
         except SourceUnavailableError as e:
             # The source asked us to wait: nothing was recorded, and
             # `_release_download` puts the chapter back in the queue and
@@ -872,21 +1019,23 @@ class BackgroundWorker:
                     )
                 except Exception:
                     logger.exception("Could not record the failed chapter")
-            self._events.publish("download_error", {
+            self._events.publish("download_error", _with_attempt({
                 "task_id": task_id, "error": str(e),
                 "title": manga["title"], "chapter": chapter.number,
-            })
+            }, item))
         else:
             if outcome.saved:
                 item["_saved"] = True
                 self._events.publish(
-                    "download_complete",
-                    download_complete_payload(task_id, manga, outcome),
+                    "download_complete", _with_attempt(
+                        download_complete_payload(task_id, manga, outcome),
+                        item),
                 )
             else:
                 self._events.publish(
-                    "download_error",
-                    download_error_payload(task_id, manga, outcome),
+                    "download_error", _with_attempt(
+                        download_error_payload(task_id, manga, outcome),
+                        item),
                 )
 
     def _take_startable_locked(self) -> list:
@@ -980,18 +1129,19 @@ class BackgroundWorker:
                      and queued.get("_seq", math.inf) > seq),
                     len(self._download_queue))
                 self._download_queue.insert(position, item)
-                self._events.publish("download_queued", {
+                self._events.publish("download_queued", _with_attempt({
                     "task_id": task_id,
                     "title": item["manga"]["title"],
                     "chapter": item["chapter"].number,
                     "source": key,
-                })
+                }, item))
                 self._hold_source_locked(key, item, deferred)
                 return
             if own_flag:
                 del self._cancel_flags[task_id]
             if deferred is not None and own_flag:
-                self._events.publish("download_cancelled", {"task_id": task_id})
+                self._events.publish("download_cancelled", _with_attempt(
+                    {"task_id": task_id}, item))
             # The last chapter of a held source has left (saved, failed or
             # cancelled): nothing is waiting on its hold any more.
             self._drop_idle_holds_locked()

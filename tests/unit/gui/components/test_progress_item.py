@@ -89,3 +89,45 @@ def test_x_button_has_room_for_its_glyph_under_the_app_theme(row):
     assert (btn.width(), btn.height()) == (22, 22)
     assert contents.width() >= btn.fontMetrics().horizontalAdvance("x")
     assert contents.height() > 0
+
+
+def test_row_has_no_style_sheet_of_its_own(row):
+    # Styled by role in the app sheet, like the Detail chapter rows.
+    from PySide6.QtWidgets import QWidget
+    assert all(not w.styleSheet() for w in [row, *row.findChildren(QWidget)])
+
+
+@pytest.mark.parametrize("setter, tone, token", [
+    (lambda r: r.set_waiting(), "muted", "text.t_3"),
+    (lambda r: r.set_held("h.test"), "muted", "text.t_3"),
+    (lambda r: r.set_stopped("h.test"), "warn", "status.warn"),
+    (lambda r: r.set_running(), "muted", "text.t_3"),
+    (lambda r: r.set_complete("/x"), "ok", "status.success"),
+    (lambda r: r.set_complete("/x", partial={"failed_pages": [1], "total": 2}),
+     "warn", "status.warn"),
+    (lambda r: r.set_error("boom"), "error", "status.danger"),
+])
+def test_status_tone_and_colour_follow_the_state(row, theme, setter, tone, token):
+    from PySide6.QtGui import QColor, QPalette
+    label = row._status_label
+    # Start from another tone, so the change itself is tested.
+    if tone == "error":
+        row.set_complete("/start")
+    else:
+        row.set_error("first")
+    setter(row)
+    label.ensurePolished()
+    assert label.property("tone") == tone
+    colour = label.palette().color(QPalette.ColorRole.WindowText)
+    assert colour == QColor(theme.tokens()[token])
+
+
+def test_x_keeps_its_name_size_and_glyph_under_the_theme(row):
+    from PySide6.QtWidgets import QPushButton
+    btn = row.findChild(QPushButton)
+    btn.ensurePolished()
+    assert btn.property("variant") == "row_x"
+    assert (btn.text(), btn.width(), btn.height()) == ("x", 22, 22)
+    assert btn.accessibleName() == "Cancel download"
+    row.set_error("boom")
+    assert btn.accessibleName() == "Dismiss" and btn.toolTip() == "Dismiss"

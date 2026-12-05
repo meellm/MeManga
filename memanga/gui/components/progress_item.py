@@ -1,5 +1,9 @@
 """
 Download progress bar widget.
+
+Styled by role in the app style sheet (``dl_row_title``, ``dl_row_status``
+with a ``tone``, ``variant="row_x"``), like the Detail chapter rows: no
+style sheet per row widget, and rows follow a theme switch.
 """
 
 from PySide6.QtWidgets import QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QProgressBar
@@ -30,6 +34,9 @@ class ProgressItem(QFrame):
         # Bumped by the page each time this chapter is queued or started
         # again, so a timer set for an earlier attempt can tell.
         self.attempt = 0
+        # The worker's attempt id this row shows (None until an event
+        # carries one); events of an older attempt are ignored.
+        self.attempt_id = None
         # The worker's source key, from the queued event; None until known.
         self.source_key = None
         self._held_host = None
@@ -42,29 +49,23 @@ class ProgressItem(QFrame):
 
         top = QHBoxLayout()
         title_label = QLabel(f"{title} - Ch. {chapter}")
-        title_label.setStyleSheet(f"font-size: {T.FONT_SIZE_SM}pt; font-weight: bold;")
+        title_label.setProperty("role", "dl_row_title")
         top.addWidget(title_label, 1)
 
         self._status_label = QLabel("Waiting")
         self._status_label.setTextFormat(Qt.TextFormat.PlainText)
-        self._status_label.setStyleSheet(f"font-size: {T.FONT_SIZE_XS}pt; color: {T.FG_MUTED};")
-        self._status_colour = T.FG_MUTED
+        self._status_label.setProperty("role", "dl_row_status")
+        self._status_label.setProperty("tone", "muted")
+        self._tone = "muted"
         top.addWidget(self._status_label)
 
         if on_cancel:
             cancel_btn = QPushButton("x")
             cancel_btn.setFixedSize(22, 22)
-            cancel_btn.setStyleSheet(
-                # No padding: the app's button padding (6px 14px) is wider
-                # than this 22px button and would leave the "x" no room,
-                # as for the app's own icon buttons.
-                f"QPushButton {{ background: transparent; border: none;"
-                f" padding: 0; color: {T.FG_MUTED}; font-weight: bold; }}"
-                # Keyboard focus ring (issue #396).
-                f"QPushButton[focusVisible=\"true\"]:focus {{"
-                f" border: 2px solid {T.tokens()['accent.primary']};"
-                f" border-radius: 4px; padding: 0; }}"
-            )
+            # Transparent, no padding (the app's 6px 14px would leave the
+            # "x" no room in 22px) and its own focus ring (issue #396):
+            # QPushButton[variant="row_x"] in the app style sheet.
+            cancel_btn.setProperty("variant", "row_x")
             cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             # "x" is a glyph, not a label (issue #394).
             cancel_btn.setToolTip("Cancel download")
@@ -87,17 +88,21 @@ class ProgressItem(QFrame):
 
     # ── State setters ────────────────────────────────────────────────
 
-    def _show(self, state, text, colour, bar, tooltip="", description=None):
+    def _show(self, state, text, tone, bar, tooltip="", description=None):
+        """``tone``: muted, warn, ok or error (the status colour)."""
         self.state = state
         self._status_label.setText(text)
         self._status_label.setToolTip(tooltip)
         self._status_label.setAccessibleDescription(
             text if description is None else description)
-        if colour != self._status_colour:
-            # Restyled only on a colour change: cheap for many rows.
-            self._status_label.setStyleSheet(
-                f"font-size: {T.FONT_SIZE_XS}pt; color: {colour};")
-            self._status_colour = colour
+        if tone != self._tone:
+            # Repolished only on a tone change: cheap for many rows. The
+            # style sheet reads the property when the widget is polished.
+            label = self._status_label
+            label.setProperty("tone", tone)
+            label.style().unpolish(label)
+            label.style().polish(label)
+            self._tone = tone
         self._progress.setValue(bar)
         if self._cancel_btn is not None:
             # A failed row has nothing left to cancel: "x" dismisses it.
@@ -109,17 +114,17 @@ class ProgressItem(QFrame):
 
     def set_waiting(self):
         """Queued, not started: no pages, no earlier error."""
-        self._show("queued", "Waiting", T.FG_MUTED, 0)
+        self._show("queued", "Waiting", "muted", 0)
 
     def set_held(self, host: str):
         """Waiting because ``host`` asked us to wait; continues by itself."""
         self._held_host = host
-        self._show("held", f"Waiting · {host} asked to wait", T.FG_MUTED, 0)
+        self._show("held", f"Waiting · {host} asked to wait", "muted", 0)
 
     def set_stopped(self, host: str):
         """Waiting until the user resumes: ``host`` kept asking us to wait."""
         self._held_host = host
-        self._show("stopped", f"Stopped · {host} asked to wait", T.WARNING, 0,
+        self._show("stopped", f"Stopped · {host} asked to wait", "warn", 0,
                    tooltip="Press Resume all to try again.")
 
     def held_host(self):
@@ -127,11 +132,11 @@ class ProgressItem(QFrame):
 
     def set_running(self):
         """Started; no page fetched yet."""
-        self._show("running", "Downloading", T.FG_MUTED, 0)
+        self._show("running", "Downloading", "muted", 0)
 
     def update_progress(self, current: int, total: int):
         if total > 0:
-            self._show("running", f"{current}/{total} pages", T.FG_MUTED,
+            self._show("running", f"{current}/{total} pages", "muted",
                        int(current / total * 100))
 
     def set_complete(self, path: str = None, partial=None):
@@ -142,9 +147,9 @@ class ProgressItem(QFrame):
             total = partial.get("total") or 0
             of = f" of {total}" if total else ""
             self._show("partial", f"Saved · {missing}{of} page(s) missing",
-                       T.WARNING, 100)
+                       "warn", 100)
         else:
-            self._show("saved", "Complete", T.SUCCESS, 100)
+            self._show("saved", "Complete", "ok", 100)
 
     def set_error(self, error: str, kept_copy: bool = False):
         # Issue #342: short label; the whole (redacted) error on hover,
@@ -152,5 +157,5 @@ class ProgressItem(QFrame):
         text = f"Error: {summarize_error(error, 40)}"
         if kept_copy:
             text += " · existing copy kept"
-        self._show("failed", text, T.ERROR, 0, tooltip=detail_tooltip(error),
+        self._show("failed", text, "error", 0, tooltip=detail_tooltip(error),
                    description=redact_diagnostic(error))

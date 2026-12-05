@@ -172,3 +172,27 @@ class TestRepeatedApply:
         accent = theme.tokens()["accent.primary"].lower()
         assert button.palette().button().color().name().lower() == accent
         assert sheets_set == [self._sheet(theme, "dark")]
+
+
+@pytest.mark.parametrize("name", ["dark", "light"])
+def test_download_row_rules_use_the_theme_tokens(name):
+    # Download rows are styled by role; the "x" keeps no fill in any
+    # state and has its own focus ring.
+    from memanga.gui.theme.tokens import THEMES
+    from memanga.gui.theme.qss_builder import build_stylesheet
+    qss = build_stylesheet(THEMES[name])
+    status = THEMES[name]["status"]
+    for rule in (
+        'QLabel[role="dl_row_title"]',
+        'QLabel[role="dl_row_status"]',
+        f'QLabel[role="dl_row_status"][tone="warn"] {{ color: {status["warn"]}; }}',
+        f'QLabel[role="dl_row_status"][tone="ok"] {{ color: {status["success"]}; }}',
+        f'QLabel[role="dl_row_status"][tone="error"] {{ color: {status["danger"]}; }}',
+        'QPushButton[variant="row_x"]:hover',
+        'QPushButton[variant="row_x"]:pressed',
+        'QPushButton[variant="row_x"]:disabled',
+        'QPushButton[variant="row_x"][focusVisible="true"]:focus',
+    ):
+        assert rule in qss, rule
+    # After the generic button rules, so equal-specificity ties go to it.
+    assert qss.index('QPushButton[variant="row_x"]') > qss.index("QPushButton:hover")

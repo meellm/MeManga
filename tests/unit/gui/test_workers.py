@@ -836,6 +836,131 @@ class TestHoldLifetimeAndExplicitRequests:
         assert worker.held_sources()["a.test"]["stopped"] is True
 
 
+class TestAttemptIdentity:
+    """Each admission is one attempt with its own id on every event; a
+    deferred chapter keeps its id, a new request after a cancel gets a new
+    one."""
+
+    _queue = staticmethod(TestDownloadScheduling._queue)
+    _refusal = staticmethod(TestSourceHolds._refusal)
+    clock = TestSourceHolds.clock
+    timers = TestSourceHolds.timers
+
+    @staticmethod
+    def _record(event_bus):
+        seen = []
+        for name in ("download_queued", "download_started",
+                     "download_progress", "download_complete",
+                     "download_error", "download_cancelled"):
+            event_bus.subscribe(name, lambda d, n=name: seen.append((n, d)))
+        return seen
+
+    def test_events_carry_the_admission_attempt(
+            self, worker, event_bus, gated_downloads, state):
+        seen = self._record(event_bus)
+        worker.pause_all()
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        first = worker.last_admitted_attempt("M:1")
+        assert first is not None
+        assert worker.last_admitted_attempt("M:2") is None
+        # A duplicate admits nothing.
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert worker.last_admitted_attempt("M:1") is None
+        worker.resume_all()
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        event_bus.poll()
+        names = [n for n, _ in seen]
+        assert names[0] == "download_queued" and names[-1] == "download_complete"
+        assert "download_started" in names
+        assert {d.get("attempt") for _, d in seen} == {first}
+
+    def test_deferral_keeps_the_attempt_and_a_new_request_gets_a_new_one(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._record(event_bus)
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        first = worker.last_admitted_attempt("M:1")
+        assert gated_downloads.wait_for(lambda: "M:1" in gated_downloads.running)
+        gated_downloads.defer["M:1"] = self._refusal(seconds=120)
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(
+            lambda: [it["task_id"] for it in worker._download_queue] == ["M:1"])
+        worker.cancel_download("M:1")
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        second = worker.last_admitted_attempt("M:1")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        event_bus.poll()
+        assert second is not None and second > first
+        # Started directly, then deferred: its one queued event is the
+        # requeue, under the same attempt.
+        assert [d["attempt"] for n, d in seen if n == "download_queued"] == [first]
+        assert [d["attempt"] for n, d in seen
+                if n == "download_cancelled"] == [first]
+        assert [d["attempt"] for n, d in seen
+                if n == "download_started"] == [first, second]
+
+    def test_reporter_carries_the_attempt(self, event_bus):
+        import threading as _threading
+        import types
+        from memanga.gui.download_events import GuiChapterReporter
+        seen = []
+        event_bus.subscribe("download_started", seen.append)
+        event_bus.subscribe("download_progress", seen.append)
+        reporter = GuiChapterReporter(
+            event_bus, "M:1", {"title": "M"}, types.SimpleNamespace(number="1"),
+            _threading.Event(), attempt=7)
+        reporter.downloading(None)
+        reporter.progress(1, 2)
+        event_bus.poll()
+        assert [d["attempt"] for d in seen] == [7, 7]
+
+
+class TestAdmissionMessage:
+    @pytest.mark.parametrize("args, kwargs, expected", [
+        ((293,), dict(already_queued=5, saved=2, listed=300),
+         "Queued 293 chapter(s). 5 already in the queue, 2 already saved."),
+        ((298,), dict(saved=2, listed=300), "Queued 298 chapter(s). 2 already saved."),
+        ((0,), dict(already_queued=104, saved=3),
+         "Nothing new to queue. 104 already in the queue, 3 already saved."),
+        ((0,), dict(saved=107, listed=107),
+         "All 107 listed chapter(s) are already saved."),
+        ((0,), dict(), "No chapters to download"),
+        ((107,), dict(again=107), "Queued 107 chapter(s) to download again."),
+        # Only chapters that were saved are "again".
+        ((2,), dict(again=1), "Queued 2 chapter(s), 1 to download again."),
+        ((1,), dict(again=0), "Queued 1 chapter(s)."),
+        # Retry while the failed chapter is already queued: nothing new,
+        # never "no failed chapters".
+        ((0,), dict(retry_failed=True, already_queued=1),
+         "Nothing new to retry. 1 already in the queue."),
+        ((0,), dict(retry_failed=True, not_queued=1),
+         "Nothing new to retry. 1 not queued."),
+        ((0,), dict(retry_failed=True, already_queued=1, not_queued=1,
+                    not_listed=2),
+         "Nothing new to retry. 2 not listed by the source. "
+         "1 already in the queue, 1 not queued."),
+        ((3,), dict(retry_failed=True, not_listed=1),
+         "Retrying 3 failed chapter(s). 1 not listed by the source."),
+        ((0,), dict(retry_failed=True, not_listed=2),
+         "No failed chapters to retry. 2 not listed by the source."),
+        ((5,), dict(explicit=False, selected=5), "Found 5 new chapter(s). Queued 5."),
+        ((1,), dict(not_queued=2), "Queued 1 chapter(s). 2 not queued."),
+    ])
+    def test_message(self, args, kwargs, expected):
+        from memanga.gui.workers import admission_message
+        assert admission_message(*args, **kwargs) == expected
+
+    @pytest.mark.parametrize("counts, expected", [
+        (dict(saved=280, partial=3, failed=17, unlisted_failures=12),
+         "One Piece: 280 saved, 3 partial, 17 failed (12 failure(s) without "
+         "their own notification; see the Downloads page or 'memanga failed')"),
+        (dict(saved=41), "One Piece: 41 saved"),
+    ])
+    def test_batch_summary(self, counts, expected):
+        from memanga.gui.workers import batch_summary
+        assert batch_summary("One Piece", **counts) == expected
+
+
 class TestSourceHoldMessage:
     @pytest.mark.parametrize("data, expected", [
         ({"host": "x.test", "waiting": 5, "seconds": 120, "stopped": False},
@@ -1783,6 +1908,58 @@ class TestExplicitDownloadRange:
         assert self._state_of(state) == before
 
 
+class TestRetryFailedSelection:
+    """``only_failed`` lists the whole range once and selects exactly the
+    listed chapters with a failed record, below the cursor and with an old
+    copy included; records are only read."""
+
+    TITLE = "Range One"
+    MANGA = TestExplicitDownloadRange.MANGA
+    _catalogue = staticmethod(TestExplicitDownloadRange._catalogue)
+    _check = TestExplicitDownloadRange._check
+
+    def test_selects_failed_records_whatever_the_cursor(
+            self, worker, event_bus, state, patch_get_scraper):
+        self._catalogue(patch_get_scraper,
+                        ["0", "Extra", "1", "2", "3", "4", "5"])
+        for n in ("1", "2", "3", "4", "5"):
+            state.add_downloaded_chapter(self.TITLE, n)
+        state.set_last_chapter(self.TITLE, "3")
+        for n in ("0", "Extra", "2", "9"):
+            state.add_failed_chapter(self.TITLE, n, "mock.test", "boom")
+        records = state.get_failed_chapters(self.TITLE)
+        payload, errors = self._check(worker, event_bus, state, only_failed=True)
+        assert errors == []
+        [result] = payload["results"]
+        assert sorted(c.number for c in result["chapters"]) == sorted(
+            ["0", "Extra", "2"])
+        assert result["not_listed"] == 1   # chapter 9
+        assert payload["retry_failed"] is True and payload["queue_all"] is True
+        assert state.get_last_chapter(self.TITLE) == "3"
+        assert state.get_failed_chapters(self.TITLE) == records
+
+    def test_failed_listing_selects_nothing(self, worker, event_bus, state,
+                                            patch_get_scraper):
+        self._catalogue(patch_get_scraper, ["1", "2"])
+        patch_get_scraper._raise_on_fetch = True
+        state.add_failed_chapter(self.TITLE, "2", "mock.test", "boom")
+        payload, errors = self._check(worker, event_bus, state, only_failed=True)
+        assert payload["results"] == [] and len(errors) == 1
+        assert payload["retry_failed"] is True
+        assert "2" in state.get_failed_chapters(self.TITLE)
+
+    def test_range_request_reports_listed_and_saved(
+            self, worker, event_bus, state, patch_get_scraper):
+        self._catalogue(patch_get_scraper, ["0", "Extra", "1", "2", "3", "4"])
+        state.add_downloaded_chapter(self.TITLE, "2")
+        state.add_downloaded_chapter(self.TITLE, "4")
+        payload, _ = self._check(worker, event_bus, state, from_chapter=2.0)
+        [result] = payload["results"]
+        # In range: 2, 3, 4 (not 0, Extra, 1); saved of those: 2 and 4.
+        assert (result["listed"], result["saved"]) == (3, 2)
+        assert [c.number for c in result["chapters"]] == ["3"]
+
+
 class TestSearchRelevanceFilter:
     """Regression for the 'searching Blue Lock returns Beastars, Tokyo
     Ghoul, …' bug. Single-manga aggregators (TGManga, BeastarsManga,
@@ -1935,8 +2112,12 @@ class TestSharedChapterPipeline:
         assert payload["source"] == "primary.test"
         assert payload["from_backup"] is False
         assert "partial" not in payload
+        # Every event of this run carries its one admission's attempt.
+        attempt = events[0][1]["attempt"]
+        assert isinstance(attempt, int)
         assert events[1][1] == {"task_id": "Vinland Saga:71",
-                                "current": 1, "total": 2}
+                                "current": 1, "total": 2, "attempt": attempt}
+        assert payload["attempt"] == attempt
         # GUI-only inputs reach the downloader through the pipeline.
         assert seen["naming_template"] == "{title} {chapter}"
         assert seen["cancel_event"] is not None
@@ -2285,9 +2466,13 @@ class TestSharedChapterPipeline:
         events = self._run(worker, event_bus, state, monkeypatch, fake_dl)
 
         assert self._names(events) == ["download_started", "download_error"]
+        # The error belongs to the attempt that started.
+        attempt = events[0][1]["attempt"]
+        assert isinstance(attempt, int)
         assert events[-1][1] == {"task_id": "Vinland Saga:71",
                                  "error": "HTTP 503",
-                                 "title": "Vinland Saga", "chapter": "71"}
+                                 "title": "Vinland Saga", "chapter": "71",
+                                 "attempt": attempt}
         record = state.get_failed_chapters("Vinland Saga")["71"]
         assert (record["source"], record["error"]) == ("primary.test", "HTTP 503")
         assert record["failed_pages"] == [2]

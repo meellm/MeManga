@@ -193,6 +193,8 @@ class Sidebar(QWidget):
         )
         self.app.events.subscribe("library_updated", lambda d: self._refresh_badges())
         self.app.events.subscribe("download_complete", lambda d: self._refresh_badges())
+        # Chapters a download request queued (one event per request).
+        self.app.events.subscribe("downloads_admitted", lambda d: self._refresh_badges())
         # Initial paint.
         self._refresh_badges()
 
