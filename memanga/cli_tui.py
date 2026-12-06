@@ -49,7 +49,7 @@ _LIST_SEPARATORS = re.compile(r"[\s,]+")
 # Email delivery "set up" means config.email_enabled: delivery mode email
 # and a Kindle address. Nothing else is checked before a message is sent.
 _SMTP_NOTE = "Sender, server and password are checked only when a message is sent."
-_DELETE_NOTE = ("After a successful send the file is deleted from disk "
+_DELETE_NOTE = ("The file is deleted after a successful send "
                 "(delivery.delete_after_send).")
 
 
@@ -99,7 +99,7 @@ class _Flow:
 def _ask(prompt: str, **kwargs) -> str:
     """A Rich prompt where Ctrl-D and Ctrl-C mean back."""
     try:
-        return Prompt.ask(prompt, console=cli.console, **kwargs)
+        return Prompt.ask(cli._question(prompt), console=cli.console, **kwargs)
     except (EOFError, KeyboardInterrupt):
         cli.console.print()
         raise _Back from None
@@ -116,7 +116,8 @@ def _ask_text(prompt: str) -> str:
 def _confirm(prompt: str) -> bool:
     """A yes/no question that defaults to No."""
     try:
-        return Confirm.ask(prompt, console=cli.console, default=False)
+        return Confirm.ask(cli._question(prompt), console=cli.console,
+                           default=False)
     except (EOFError, KeyboardInterrupt):
         cli.console.print()
         raise _Back from None
@@ -234,10 +235,11 @@ def _kindle_note(entry: Optional[Dict[str, Any]] = None) -> Optional[str]:
         return None
     if entry is not None and not _takes_part(entry):
         return None
-    which = ("each chapter it saves" if entry is not None else
-             "each chapter it saves for manga with Kindle delivery on")
-    note = (f"Email delivery is set up, so MeManga tries to email {which} "
-            f"to the Kindle address. {_SMTP_NOTE}")
+    which = ("each saved chapter" if entry is not None else
+             "each saved chapter of manga with Kindle delivery on")
+    note = (f"Email delivery is set up: MeManga tries to email {which} to the "
+            "Kindle address (sender, server and password are checked only "
+            "then). A failed send waits under Send to Kindle.")
     if cli.config.delivery.delete_after_send:
         note += f" {_DELETE_NOTE}"
     return note
@@ -411,14 +413,14 @@ def _edit_status(entry, info) -> List[str]:
 
 
 def _edit_mode(entry, info) -> List[str]:
-    cli.console.print("A preview never downloads. Checking this manga by "
-                      "name ignores this setting.")
+    cli.console.print("Applies when all manga are checked; a check of this "
+                      "manga alone ignores it. A preview never downloads.")
     modes = ("auto", "manual")
     key = _choose([
-        ("1", "auto: included when all manga are checked with a download "
-              "option" + (" (current)" if info["mode"] == "auto" else "")),
-        ("2", "manual: when all manga are checked, its new chapters are only "
-              "listed unless the check asks for each chapter"
+        ("1", "auto: a download run downloads new chapters"
+              + (" (current)" if info["mode"] == "auto" else "")),
+        ("2", "manual: new chapters are only listed, unless the check asks "
+              "for each chapter"
               + (" (current)" if info["mode"] == "manual" else "")),
     ], default="", prompt="Download mode (Enter to keep, b to go back)")
     return [f"--mode={modes[int(key) - 1]}"] if key else []
@@ -609,12 +611,16 @@ def _failed(flow: _Flow) -> None:
                            "No failed or partial chapters recorded for {title}.")
     scope = _in_scope(retryable, title)
     chapters = sum(len(c) for c in scope.values())
-    what = (f"{_plural(chapters, 'chapter')} of {escape(title)}" if title
-            else f"{_plural(chapters, 'chapter')} of {_plural(len(scope), 'manga')}")
     # `failed retry` finds the manga by its exact title; records of any
-    # other title are reported as not found and stay on the list.
+    # other title are reported as not found and stay on the list, so the
+    # question counts only the records it will retry.
     tracked = {m["title"] for m in cli.config.get("manga", [])}
-    unretryable = sum(len(c) for t, c in scope.items() if t not in tracked)
+    retry_scope = {t: c for t, c in scope.items() if t in tracked}
+    retried = sum(len(c) for c in retry_scope.values())
+    unretryable = chapters - retried
+    what = (f"{_plural(retried, 'chapter')} of {escape(title)}" if title
+            else f"{_plural(retried, 'chapter')} of "
+                 f"{_plural(len(retry_scope), 'manga')}")
     options = [("2", "Clear: forget these records")]
     if unretryable == chapters:
         cli.console.print(
@@ -631,8 +637,8 @@ def _failed(flow: _Flow) -> None:
                           "closes the menu.")
         if unretryable:
             cli.console.print(
-                f"{_plural(unretryable, 'chapter')} of manga no longer in the "
-                "library cannot be retried and stay on the list.")
+                f"Not retried, kept on the list: {_plural(unretryable, 'chapter')} "
+                "of manga no longer in the library.")
         index = _tracked_index(title) if title else None
         _print_kindle_note(cli.config.get("manga", [])[index]
                            if index is not None else None)
@@ -641,9 +647,8 @@ def _failed(flow: _Flow) -> None:
         flow.run("failed", "retry", *flags)
         return
     cli.console.print(
-        "Clearing removes these records from the failed list. Nothing is "
-        "downloaded and no file is deleted; chapters saved as partial stay on "
-        "disk. Download history and read marks are kept.")
+        "Clearing only removes these records. No file is deleted and nothing "
+        "is downloaded; history and read marks are kept.")
     records = f"all {_plural(chapters, 'record')} of {_plural(len(scope), 'manga')}"
     if not _confirm(f"Clear {_plural(chapters, 'record')} of {escape(title)}?"
                     if title else f"Clear {records}?"):
@@ -742,10 +747,8 @@ def _send_waiting(flow: _Flow, pending: Dict[str, Any], send: bool) -> None:
         flow.run("send", "--pending", "--clear", *target)
         return
     cli.console.print(f"MeManga tries to email each listed chapter to "
-                      f"{_kindle_address()}.")
-    cli.console.print("Chapters of manga that do not take part in Kindle "
-                      "delivery are skipped and stay on the list.")
-    cli.console.print("A chapter that fails to send stays on the list.")
+                      f"{_kindle_address()}. Chapters that fail, or whose manga "
+                      "does not take part in Kindle delivery, stay on the list.")
     if cli.config.delivery.delete_after_send:
         cli.console.print(_DELETE_NOTE)
     if not _confirm(f"Send {count} to Kindle now?"):
@@ -779,8 +782,8 @@ def _send_downloaded(flow: _Flow) -> None:
         flow.run("send", target, *tokens, "--dry-run")
         return
     cli.console.print(f"MeManga tries to email each chapter with a PDF or EPUB "
-                      f"file to {_kindle_address()}, also if it was sent before.")
-    cli.console.print("A chapter that fails to send is put on the waiting list.")
+                      f"file to {_kindle_address()}, even if it was sent before. "
+                      "A failed send goes to the waiting list.")
     if cli.config.delivery.delete_after_send:
         cli.console.print(_DELETE_NOTE)
     cli.console.print("For several chapters the command asks once more.")
@@ -839,13 +842,11 @@ def _settings(flow: _Flow) -> None:
     if key == "1":
         flow.run("config", "show")
     elif key == "2":
-        cli.console.print("The guided setup asks for each setting; Enter keeps "
-                          "the current value where one is shown. It saves at "
-                          "the end, also when nothing was changed.")
-        cli.console.print("Ctrl-C or Ctrl-D stops it and closes the menu. "
-                          "Answers so far are then not saved, except a new app "
-                          "password: it is stored at once and can save the "
-                          "answers given before it.")
+        cli.console.print("Enter keeps a value that is shown. Settings are "
+                          "saved at the end, also when nothing changed.")
+        cli.console.print("Ctrl-C or Ctrl-D stops it and closes the menu without "
+                          "saving, except a new app password: it is stored at "
+                          "once and can save the answers given before it.")
         flow.run("config")
     elif key == "3":
         server = _smtp_address()
@@ -867,10 +868,9 @@ def _settings(flow: _Flow) -> None:
 
 def _diagnostics(flow: _Flow) -> None:
     cli.console.print("Local checks contact no server, start no browser and "
-                      "change no setting. They test folders by creating and "
-                      "removing an empty file, read the scheduler entries, and "
-                      "look up the stored app password (in email mode) and "
-                      "where tracker sign-ins are kept.")
+                      "change no setting. They read the schedule, look up the "
+                      "app password (in email mode) and where tracker sign-ins "
+                      "are kept, and test folders with a temporary empty file.")
     cli.console.print("The email login test is under Settings.")
     key = _choose([
         ("1", "Run local checks"),
@@ -898,11 +898,11 @@ def _diagnostics(flow: _Flow) -> None:
         return
     folder = escape(os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
                     or "Playwright's default browser folder")
-    cli.console.print("Missing Firefox or Chromium builds are downloaded from "
-                      f"the internet: several hundred MB, saved in {folder}. "
-                      "If none is missing, nothing is downloaded.")
-    cli.console.print("A download can take up to 30 minutes. Ctrl-C stops it "
-                      "and closes the menu.")
+    cli.console.print("Missing Firefox and Chromium builds are downloaded "
+                      f"(several hundred MB) to {folder}. If none is missing, "
+                      "nothing is downloaded.")
+    cli.console.print("This can take up to 30 minutes. Ctrl-C stops it and "
+                      "closes the menu.")
     if not _confirm("Run setup and download missing browsers now?"):
         raise _Back
     flow.run("setup", "--install-browsers")
@@ -933,10 +933,8 @@ def _trackers(flow: _Flow) -> None:
     connected = [p for p in cli.PROVIDERS
                  if cli.state.trackers.get_account(p) is not None]
     if not connected:
-        cli.console.print("No tracker is connected, so a sync preview is not "
-                          "offered. Connecting, importing lists, linking series "
-                          "and sending progress are done on the command line; "
-                          "see 'memanga tracker --help'.")
+        cli.console.print("No tracker is connected. Connect one on the command "
+                          "line; see 'memanga tracker --help'.")
         flow.run("tracker", "status")
         return
     key = _choose([
@@ -946,13 +944,12 @@ def _trackers(flow: _Flow) -> None:
     if key == "1":
         flow.run("tracker", "status")
         return
-    cli.console.print("The preview reads your lists on the connected trackers "
-                      "over the network, with the saved sign-in, which may "
-                      "need renewing. It sends no progress and changes no "
-                      "series.")
-    cli.console.print("It can renew a MyAnimeList sign-in and record that a "
-                      "sign-in or a tracker needs attention. Ctrl-C stops it "
-                      "and closes the menu.")
+    cli.console.print("The preview reads your tracker lists over the network "
+                      "with the saved sign-in. It sends no progress and changes "
+                      "no series.")
+    cli.console.print("It may renew a MyAnimeList sign-in, or record that a "
+                      "sign-in has expired or a tracker asked to wait. Ctrl-C "
+                      "stops it and closes the menu.")
     cli.console.print("To send progress, run 'memanga tracker sync' on the "
                       "command line.")
     flow.run("tracker", "sync", "--dry-run")

@@ -522,10 +522,11 @@ def test_check_download_shows_email_note_only_when_set_up(drive, calls, seed,
     email_on(delete_after_send=True)
     _, out, _ = drive("5", "#1", "3", "", "", "", "5", "#1", "", "", "",
                       "q")
-    assert out.count("Email delivery is set up, so MeManga tries to email "
-                     "each chapter it saves") == 1  # not for the preview
-    assert "checked only when a message is sent" in out
-    assert "After a successful send the file is deleted" in out
+    assert out.count("Email delivery is set up: MeManga tries to email each "
+                     "saved chapter to the Kindle address") == 1  # not for the preview
+    assert "password are checked only then" in out
+    assert "A failed send waits under Send to Kindle." in out
+    assert "The file is deleted after a successful send" in out
     assert "delivered" not in out
 
 
@@ -549,9 +550,8 @@ def test_failed_one_manga_needs_an_explicit_yes(drive, calls, seed, records):
     assert "Retry 1 chapter of Alpha?" in out
     assert "Cancelled. Nothing was changed." in out
     _, out, _ = drive("6", "2", "", "q")
-    assert ("Nothing is downloaded and no file is deleted; chapters saved as "
-            "partial stay on disk. Download history and read marks are kept."
-            ) in out
+    assert ("Clearing only removes these records. No file is deleted and "
+            "nothing is downloaded; history and read marks are kept.") in out
     assert "Clear 1 record of Alpha?" in out
     drive("6", "1", "y", "6", "2", "y", "q")
     assert only(calls, "cmd_failed")[-4:] == [
@@ -585,9 +585,13 @@ def test_untracked_records_can_only_be_cleared(drive, calls, seed, records):
     assert only(calls, "cmd_failed")[-1] == parsed(
         "failed", "clear", "--title=-Gone")
     records.add_failed_chapter("Alpha", "3", "mangadex.org", "HTTP 503")
+    records.add_failed_chapter("Alpha", "4", "mangadex.org", "HTTP 503")
     _, out, _ = drive("6", "", "1", "y", "q")
-    assert ("1 chapter of manga no longer in the library cannot be retried "
-            "and stay on the list.") in out
+    # Mixed scope: the question counts only the records `failed retry`
+    # will retry; the untracked one is named as kept.
+    assert ("Not retried, kept on the list: 1 chapter of manga no longer in "
+            "the library.") in out
+    assert "Retry 2 chapters of 1 manga?" in out
     assert only(calls, "cmd_failed")[-1] == parsed("failed", "retry")
 
 
@@ -625,9 +629,11 @@ def test_send_waiting_states_effects_and_needs_yes(drive, calls, seed, records,
     assert "Email delivery is set up, to ***@kindle.invalid." in out
     assert "reader@" not in out
     assert "MeManga tries to email each listed chapter to ***@kindle.invalid." in out
+    assert ("Chapters that fail, or whose manga does not take part in Kindle "
+            "delivery, stay on the list.") in out
     assert "Send 2 waiting chapters to Kindle now?" in out
     assert "Cancelled. Nothing was changed." in out
-    assert ("After a successful send the file is deleted" in out) is delete_after_send
+    assert ("The file is deleted after a successful send" in out) is delete_after_send
     assert [a for a in only(calls, "cmd_send") if not a["list"]] == [
         parsed("send", "--pending", "--", "-Gone")]
 
@@ -643,7 +649,7 @@ def test_send_downloaded_chapters(drive, calls, seed, email_on):
     assert ("Kindle delivery is off for Beta. Turn it on under Edit manga, "
             "Kindle delivery.") in out
     assert "Chapter labels cannot start with '-'." in out
-    assert "also if it was sent before" in out
+    assert "even if it was sent before. A failed send goes to the waiting list." in out
     assert "For several chapters the command asks once more." in out
     assert "Cancelled. Nothing was changed." in out
     assert only(calls, "cmd_send") == [
@@ -682,8 +688,9 @@ def test_settings_without_email_offers_no_tests(drive, calls):
             "(option 2).") in out
     assert "Test the email login" not in out
     assert "Please select one of the available options" in out
-    assert "Enter keeps the current value where one is shown." in out
-    assert "except a new app password: it is stored at once" in out
+    assert ("Enter keeps a value that is shown. Settings are saved at the end, "
+            "also when nothing changed.") in out
+    assert "without saving, except a new app password: it is stored at once" in out
     assert only(calls, "cmd_config") == [parsed("config")]
 
 
@@ -710,10 +717,11 @@ def test_diagnostics_and_setup_flags(drive, calls, monkeypatch):
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", "/opt/[pw]")
     _, out, _ = drive("d", "2", "d", "3", "", "1", "d", "3", "2", "",
                       "d", "3", "2", "y", "q")
-    assert "creating and removing an empty file" in out
+    assert "test folders with a temporary empty file" in out
     assert "no site is contacted" in out
     assert "installs no system packages" in out
-    assert "saved in /opt/[pw]." in out
+    assert "(several hundred MB) to /opt/[pw]." in out
+    assert "This can take up to 30 minutes." in out
     assert "Cancelled. Nothing was changed." in out
     assert only(calls, "cmd_doctor") == [parsed("doctor", "--launch-browsers")]
     setups = only(calls, "cmd_setup")
@@ -738,15 +746,49 @@ def test_sources_query_and_filters(drive, calls):
 
 def test_trackers_preview_only_with_a_saved_connection(drive, calls, records):
     _, out, _ = drive("t", "q")
-    assert "No tracker is connected, so a sync preview is not offered." in out
+    assert ("No tracker is connected. Connect one on the command line; see "
+            "'memanga tracker --help'.") in out
     assert "Preview a sync" not in out
     assert only(calls, "cmd_tracker") == [parsed("tracker", "status")]
     records.trackers.connect_account("anilist", 424242, "reader")
     _, out, _ = drive("t", "", "t", "2", "q")
-    assert "may need renewing" in out
+    assert "with the saved sign-in. It sends no progress" in out
+    assert "record that a sign-in has expired or a tracker asked to wait" in out
     assert "To send progress, run 'memanga tracker sync'" in out
     assert only(calls, "cmd_tracker")[1:] == [
         parsed("tracker", "status"), parsed("tracker", "sync", "--dry-run")]
+
+
+# ── Questions show data as typed ───────────────────────────────────────
+
+LITERAL_TITLE = "Love♥ ★ 🔥 :x: [b]x[/b]"
+
+
+def test_question_keeps_codes_and_brackets_as_data():
+    question = cli._question(f"Remove [cyan]{cli._esc(LITERAL_TITLE)}[/cyan]?")
+    assert question.plain == f"Remove {LITERAL_TITLE}?"
+    assert str(question.style) == "prompt"
+
+
+def test_menu_and_command_questions_show_the_title_as_typed(drive, seed):
+    seed(LITERAL_TITLE)
+    _, out, _ = drive("r", "#1", "1", "all", "", "b", "4", "#1", "n", "q")
+    # A menu question, then the remove command's own question.
+    assert f"Mark every downloaded chapter of {LITERAL_TITLE} read?" in out
+    assert f"Remove {LITERAL_TITLE}?" in out
+
+
+def test_tracker_questions_pass_data_literally(monkeypatch):
+    from memanga import cli_trackers
+    seen = []
+    monkeypatch.setattr(cli_trackers.Confirm, "ask",
+                        lambda question, **k: seen.append(question) or False)
+    monkeypatch.setattr(cli_trackers.Prompt, "ask",
+                        lambda question, **k: seen.append(question) or "")
+    cli_trackers._confirm(f"Link {LITERAL_TITLE}?")
+    cli_trackers._ask(f"Source for {LITERAL_TITLE}")
+    assert [q.plain for q in seen] == [f"Link {LITERAL_TITLE}?",
+                                       f"Source for {LITERAL_TITLE}"]
 
 
 def test_schedule_defaults_to_status_and_remove_asks(drive, calls):

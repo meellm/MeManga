@@ -447,7 +447,7 @@ def _mal_sign_in(args, client_id: str, redirect_uri: str) -> accounts.Verified:
 
 
 def _confirm(question: str) -> bool:
-    return Confirm.ask(cli._esc(question), default=False)
+    return Confirm.ask(cli._question(cli._esc(question)), default=False)
 
 
 def _connect(args) -> int:
@@ -689,7 +689,8 @@ def _plan_payload(plan: importer.Plan) -> dict:
 
 
 def _ask(question: str, default: str = "") -> str:
-    return Prompt.ask(cli._esc(question), default=default, show_default=False)
+    return Prompt.ask(cli._question(cli._esc(question)), default=default,
+                      show_default=False)
 
 
 def _choose_source(plan: importer.Plan, row: importer.Row) -> bool:

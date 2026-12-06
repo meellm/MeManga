@@ -96,6 +96,16 @@ def _esc(value) -> str:
     return escape(str(value))
 
 
+def _question(markup: str) -> Text:
+    """A prompt question from Rich markup, for questions that contain data.
+
+    Rich prompts render a plain string with emoji codes on, whatever the
+    console says, so a title such as "a:x:b" would gain an emoji. The
+    markup (data already escaped with :func:`_esc`) keeps its styles.
+    """
+    return Text.from_markup(markup, style="prompt", emoji=False)
+
+
 def _panel(text: str, **kwargs):
     """A Panel, or just its text when stdout is plain (issue #226)."""
     if is_plain_console(console):
@@ -957,7 +967,7 @@ def cmd_remove(args):
         prompt = f"Remove [cyan]{_esc(title)}[/cyan]"
         if files_dir is not None:
             prompt += f" and delete [yellow]{_esc(files_dir)}[/yellow]"
-        if not Confirm.ask(prompt + "?"):
+        if not Confirm.ask(_question(prompt + "?")):
             return None
         # Interactive runs may opt in to extra cleanup; both default to
         # no and are asked before anything is written (issues #237/#349).
@@ -969,7 +979,8 @@ def cmd_remove(args):
             except (UnsafeDownloadPathError, OSError):
                 candidate = None
             if candidate is not None and Confirm.ask(
-                    f"Also delete downloaded files in [yellow]{_esc(candidate)}[/yellow]?",
+                    _question(f"Also delete downloaded files in "
+                              f"[yellow]{_esc(candidate)}[/yellow]?"),
                     default=False):
                 delete_files, files_dir = True, candidate
 
@@ -2028,7 +2039,8 @@ def cmd_check(args):
                     total_unconfirmed += 1
                     continue
                 if not should_download:
-                    should_download = Confirm.ask(f"     Download {ch_label}?", default=True)
+                    should_download = Confirm.ask(
+                        _question(f"     Download {ch_label}?"), default=True)
 
                 if not should_download:
                     continue
@@ -3591,8 +3603,8 @@ def cmd_import(args):
                     "state without confirmation; pass --yes (or --dry-run to preview)"
                 )
             if not Confirm.ask(
-                    f"Replace all {current_count} manga and download state with "
-                    f"{len(imported_manga)} manga from [cyan]{_esc(source_label)}[/cyan]?",
+                    _question(f"Replace all {current_count} manga and download state with "
+                              f"{len(imported_manga)} manga from [cyan]{_esc(source_label)}[/cyan]?"),
                     default=False):
                 console.print("[yellow]Import cancelled; nothing was changed.[/yellow]")
                 return None
@@ -4177,8 +4189,8 @@ def _send_chapters(args):
         )
         return EXIT_PARTIAL if problems else None
 
-    if ask and not Confirm.ask(
-            f"Send {len(to_send)} chapters of [cyan]{_esc(title)}[/cyan] to Kindle?"):
+    if ask and not Confirm.ask(_question(
+            f"Send {len(to_send)} chapters of [cyan]{_esc(title)}[/cyan] to Kindle?")):
         return None
 
     sent = 0
@@ -4403,7 +4415,7 @@ def cmd_setup(args):
                       f"{_esc(result.message)}")
 
     def confirm(question):
-        return Confirm.ask(_esc(question), default=True)
+        return Confirm.ask(_question(_esc(question)), default=True)
 
     def notify(text):
         console.print(f"[dim]{_esc(text)}[/dim]")

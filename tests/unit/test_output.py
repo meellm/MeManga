@@ -426,7 +426,7 @@ class TestPlainOutput:
         for name in ("cli.py", "cli_trackers.py", "cli_tui.py"):
             src = (package / name).read_text(encoding="utf-8")
             found = {ch for ch in src
-                     if ch in output.APP_DECORATION or ch == "️"
+                     if ch in output.APP_DECORATION or ch == "\ufe0f"
                      or ord(ch) >= 0x1F000}
             assert not found, (name, sorted(found))
 
