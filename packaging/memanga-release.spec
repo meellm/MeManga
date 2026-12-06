@@ -190,10 +190,10 @@ a = Analysis(
 # mapped back to the distribution, Python runtime or system package it came
 # from, so the notices list what this binary actually contains; the
 # PyInstaller bootloader is added explicitly because it is not a collected
-# file. The file is written next to the binary (build_app.py moves it into
-# release/ and the workflow ships it with every asset) and is also embedded
-# in the binary. Generation fails if any bundled component, native
-# libraries included, has no license text.
+# file. The file is written next to the binary; build_app.py moves it into
+# release/ and the release workflow keeps it as a build record. It is not
+# part of the app or the downloads. Generation fails if any bundled
+# component, native libraries included, has no license text.
 import importlib.util as _ilu
 
 _notices_spec = _ilu.spec_from_file_location(
@@ -266,36 +266,6 @@ try:
     )
 except _notices.NoticesError as exc:
     raise SystemExit(f"third-party notices: {exc}")
-
-# One-shot recovery of v0.5.0 (see the release workflow). Its tag holds
-# older copies of this file and the workflow, so the notices name the
-# commit that built the download. Tag builds do not set this.
-_recipe_commit = os.environ.get("MEMANGA_RECIPE_COMMIT", "")
-if _recipe_commit:
-    import re as _re
-    import textwrap as _textwrap
-
-    if not _re.fullmatch(r"[0-9a-f]{40}", _recipe_commit):
-        raise SystemExit("MEMANGA_RECIPE_COMMIT is not a full commit id")
-    _anchor = "MeManga's own source code, including the files"
-    _notices_text = Path(_notices_path).read_text(encoding="utf-8")
-    if _notices_text.count(_anchor) != 1:
-        raise SystemExit("third-party notices: no place for the build note")
-    _build_note = "\n".join(_textwrap.wrap(
-        "Build note for this download: .github/workflows/release.yml and "
-        "packaging/memanga-release.spec come from commit "
-        f"{_recipe_commit}, not from the tag: "
-        f"{_notices.PROJECT_HOMEPAGE}/tree/{_recipe_commit} . Use that copy "
-        "of the spec to rebuild it; it leaves out Tcl/Tk, which the app does "
-        "not use, and on Windows the Universal CRT, which Windows provides. "
-        "The program source and the other files named below are those of "
-        "the tag.",
-        width=79, break_long_words=False, break_on_hyphens=False))
-    Path(_notices_path).write_text(
-        _notices_text.replace(_anchor, f"{_build_note}\n\n{_anchor}"),
-        encoding="utf-8", newline="\n")
-
-a.datas.append((_notices.FILENAME, _notices_path, "DATA"))
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 

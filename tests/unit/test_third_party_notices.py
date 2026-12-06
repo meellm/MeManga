@@ -11,8 +11,10 @@ the installed distributions and Playwright browser builds in the image),
 and fails when a component - native libraries included - has no license
 text; there is no warning-only path. These tests drive it with
 real `importlib.metadata` distributions built in a temp dir, plus static
-guards that the release spec, workflow and Dockerfile generate, check and
-ship the file. The real PyInstaller and Docker builds only run on CI.
+guards that the release spec, workflow and Dockerfile generate and check
+the file. The Docker image ships it; the desktop downloads do not carry
+it (it is kept as a build record). The real PyInstaller and Docker builds
+only run on CI.
 """
 
 from __future__ import annotations
@@ -35,7 +37,9 @@ NOTICES_PY = REPO_ROOT / "packaging" / "third_party_notices.py"
 LICENSES = REPO_ROOT / "packaging" / "licenses"
 SPEC = REPO_ROOT / "packaging" / "memanga-release.spec"
 BUILD_APP = REPO_ROOT / "build_app.py"
-WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
+# The desktop build job; release.yml calls it on a tag.
+WORKFLOW = REPO_ROOT / ".github" / "workflows" / "desktop-build.yml"
+RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 DOCKERFILE = REPO_ROOT / "Dockerfile"
 DOCKERIGNORE = REPO_ROOT / ".dockerignore"
 
@@ -727,7 +731,7 @@ def _step(name):
     raise AssertionError(f"workflow step missing: {name}")
 
 
-def test_release_spec_generates_and_embeds_notices():
+def test_release_spec_generates_notices():
     text = SPEC.read_text(encoding="utf-8")
     assert "third_party_notices.py" in text
     # Anchor on the call itself; comments may mention the function by name.
@@ -739,14 +743,49 @@ def test_release_spec_generates_and_embeds_notices():
         assert toc in args
     assert "generated_dirs=(workpath,)" in text
     assert "os.path.join(DISTPATH, _notices.FILENAME)" in text
-    assert 'a.datas.append((_notices.FILENAME, _notices_path, "DATA"))' in text
-    assert text.index("a.datas.append((_notices.FILENAME") < text.index("exe = EXE(")
 
 
 def test_build_app_moves_notices_into_release_dir():
     text = BUILD_APP.read_text(encoding="utf-8")
     assert 'NOTICES = "THIRD_PARTY_NOTICES.txt"' in text
     assert "DIST_TMP / NOTICES" in text and "RELEASE_DIR / NOTICES" in text
+
+
+@pytest.mark.parametrize("onedir", [True, False])
+def test_notices_stay_out_of_every_payload(tmp_path, monkeypatch, onedir):
+    """The notices are generated and checked for every desktop build, but no
+    download carries them: the spec adds nothing to what PyInstaller packs
+    once they are written, and build_app.py leaves them beside the app in
+    release/, not inside it."""
+    text = SPEC.read_text(encoding="utf-8")
+    assert "a.datas.append(" not in text
+    after_notices = text.split("except _notices.NoticesError", 1)[1]
+    assert "_notices_path" not in after_notices
+    assert "_notices.FILENAME" not in after_notices
+
+    build_app = _load_build_app()
+    dist, build, release = tmp_path / "dist", tmp_path / "build", tmp_path / "release"
+    monkeypatch.setattr(build_app, "DIST_TMP", dist)
+    monkeypatch.setattr(build_app, "BUILD_TMP", build)
+    monkeypatch.setattr(build_app, "RELEASE_DIR", release)
+    monkeypatch.setattr(build_app, "ONEDIR", onedir)
+    exe = build_app._exe_name()
+    if onedir:
+        (dist / "MeManga" / "_internal").mkdir(parents=True)
+        (dist / "MeManga" / exe).write_bytes(b"launcher")
+    else:
+        dist.mkdir()
+        (dist / exe).write_bytes(b"launcher")
+    build.mkdir()
+    (dist / build_app.NOTICES).write_text("notices\n", encoding="utf-8")
+
+    app = build_app.collect_artifact()
+
+    assert app == release / ("MeManga" if onedir else exe)
+    assert (release / build_app.NOTICES).read_text(encoding="utf-8") == "notices\n"
+    shipped = list(app.rglob("*")) if onedir else [app]
+    assert shipped and not [p for p in shipped if "THIRD_PARTY_NOTICES" in p.name]
+    assert not dist.exists() and not build.exists()
 
 
 def test_workflow_checks_notices_before_packaging():
@@ -761,28 +800,34 @@ def test_workflow_checks_notices_before_packaging():
     assert "if" not in check, "every platform must run the notices check"
 
 
-def test_workflow_ships_notices_with_every_asset():
+def test_workflow_keeps_notices_as_a_build_record_only():
+    """Every leg uploads its notices as their own workflow artifact, for
+    audit; the release takes only the MeManga-* artifacts, and nothing puts
+    the notices into an archive or the macOS app."""
+    text = WORKFLOW.read_text(encoding="utf-8")
     _, package = _step("Package artifact for upload")
-    run = package["run"]
-    assert 'notices="${base}-THIRD_PARTY_NOTICES.txt"' in run
-    assert "notices_path=$notices" in run
-    # The Linux tarball holds the one-folder app, whose notices sit at its
-    # top level (issue #381).
-    assert 'tar -czf "${base}.tar.gz" "$base"' in run
-    _, gate = _step("Verify Linux archive preserves the executable bit")
-    assert 'third_party_notices.py check \\\n' in gate["run"]
-    assert '"$workdir/$asset/THIRD_PARTY_NOTICES.txt"' in gate["run"]
-
-
-def test_workflow_bundles_notices_in_macos_app():
-    _, build = _step("Package macOS app bundle")
-    assert "--resource release/THIRD_PARTY_NOTICES.txt" in build["run"]
-    for name in ("Validate packaged macOS app bundle",
-                 "Verify release zip is signed, stapled and notarized"):
-        _, step = _step(name)
-        assert "--require-resource THIRD_PARTY_NOTICES.txt" in step["run"]
-    # Resources are added before signing so the bundle seal covers them.
-    assert _step("Package macOS app bundle")[0] < _step("Sign macOS app bundle")[0]
+    assert "NOTICES" not in package["run"]
+    _, upload = _step("Upload artifact")
+    assert upload["with"]["name"] == "MeManga-${{ matrix.platform }}"
+    assert "NOTICES" not in upload["with"]["path"]
+    upload_i, _ = _step("Upload artifact")
+    record_i, record = _step("Upload third-party notices")
+    assert upload_i < record_i
+    assert str(record["uses"]).startswith("actions/upload-artifact@")
+    assert "if" not in record, "every leg keeps its notices"
+    assert record["with"] == {
+        "name": "third-party-notices-${{ matrix.platform }}",
+        "path": "release/THIRD_PARTY_NOTICES.txt",
+        "if-no-files-found": "error",
+        "retention-days": 90,
+    }
+    for gone in ("notices_path", "--resource", "--require-resource",
+                 "$workdir/$asset/THIRD_PARTY_NOTICES.txt"):
+        assert gone not in text, gone
+    release = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+    (download,) = [s for s in release["jobs"]["release"]["steps"]
+                   if str(s.get("uses", "")).startswith("actions/download-artifact@")]
+    assert download["with"]["pattern"] == "MeManga-*"
 
 
 def test_dockerfile_generates_and_checks_notices():
@@ -942,9 +987,15 @@ def test_bundle_notices_fail_on_gpl_only_file(tmp_path, project):
     assert not out.exists()
 
 
+def _notices_of(root):
+    # Where _onedir_app writes the build's notices: beside the folder, as
+    # build_app.py leaves them in release/.
+    return root.parent / notices.FILENAME
+
+
 def _onedir_app(tmp_path, project, python, *, windows=False):
-    """A one-folder app as build_app.py leaves it: launcher, _internal/ with
-    the LGPL files, notices at the top."""
+    """A one-folder app as build_app.py leaves it: launcher and _internal/
+    with the LGPL files; the notices beside the folder, not inside it."""
     root = tmp_path / "MeManga"
     internal = root / notices.CONTENTS_DIR
     files = {
@@ -965,7 +1016,7 @@ def _onedir_app(tmp_path, project, python, *, windows=False):
     (root / ("MeManga.exe" if windows else "MeManga")).write_bytes(
         b"MZ" if windows else b"\x7fELF")
     text = _render(project, python, _lgpl_components(tmp_path), layout="onedir")
-    (root / notices.FILENAME).write_text(text, encoding="utf-8")
+    _notices_of(root).write_text(text, encoding="utf-8")
     return root
 
 
@@ -974,26 +1025,26 @@ def test_check_bundle_requires_qt_pdf_entries_when_it_ships_qt_pdf(
     root = _onedir_app(tmp_path, project, python)
     lib = root / notices.CONTENTS_DIR / "PySide6" / "Qt" / "lib" / "libQt6Pdf.so.6"
     lib.write_bytes(b"\x7fELF")
-    problems = notices.bundle_problems(root)
+    problems = notices.bundle_problems(root, _notices_of(root))
     assert any("ships Qt PDF but THIRD_PARTY_NOTICES.txt has no entry for PDFium"
                in p for p in problems), problems
     # Notices that carry the entries pass. _onedir_app already built the
     # components' distributions under tmp_path.
     text = _render(project, python, _lgpl_components(tmp_path / "entries")
                    + notices.load_embedded()[0].components, layout="onedir")
-    (root / notices.FILENAME).write_text(text, encoding="utf-8")
-    assert notices.bundle_problems(root) == []
+    _notices_of(root).write_text(text, encoding="utf-8")
+    assert notices.bundle_problems(root, _notices_of(root)) == []
 
 
 @pytest.mark.parametrize("windows", [False, True])
 def test_check_bundle_accepts_replaceable_onedir_app(tmp_path, project, python, windows):
-    assert notices.bundle_problems(_onedir_app(tmp_path, project, python,
-                                               windows=windows)) == []
+    root = _onedir_app(tmp_path, project, python, windows=windows)
+    assert notices.bundle_problems(root, _notices_of(root)) == []
 
 
 def test_check_bundle_flags_onefile_build(tmp_path):
     (tmp_path / "MeManga").write_bytes(b"\x7fELF")
-    assert notices.bundle_problems(tmp_path) == [
+    assert notices.bundle_problems(tmp_path, tmp_path / notices.FILENAME) == [
         f"{tmp_path} has no _internal folder (not a one-folder build)"]
 
 
@@ -1005,7 +1056,12 @@ def test_check_bundle_flags_onefile_build(tmp_path):
     (lambda r: (r / "_internal" / "shiboken6" / "__init__.py").unlink(),
      "Shiboken6 Python package source is not a separate file"),
     (lambda r: (r / "MeManga").unlink(), "has no MeManga launcher"),
-    (lambda r: (r / notices.FILENAME).unlink(), "is missing or empty"),
+    (lambda r: _notices_of(r).unlink(), "is missing or empty"),
+    # The notices stay out of the download (the folder users get).
+    (lambda r: (r / notices.FILENAME).write_text("x", encoding="utf-8"),
+     "ships THIRD_PARTY_NOTICES.txt, but the third-party notices stay out"),
+    (lambda r: (r / "_internal" / notices.FILENAME).write_text("x", encoding="utf-8"),
+     "ships _internal/THIRD_PARTY_NOTICES.txt, but the third-party notices stay out"),
     (lambda r: (r / "_internal" / "libQt6VirtualKeyboard.so.6").write_bytes(b"\x7fELF"),
      "ships libQt6VirtualKeyboard.so.6, which is not available under the LGPL"),
     (lambda r: (r / "_internal" / "shiboken6" / "libshiboken6.abi3.so.6.11")
@@ -1017,17 +1073,21 @@ def test_check_bundle_flags_onefile_build(tmp_path):
 def test_check_bundle_flags_problems(tmp_path, project, python, mutate, problem):
     root = _onedir_app(tmp_path, project, python)
     mutate(root)
-    problems = notices.bundle_problems(root)
+    problems = notices.bundle_problems(root, _notices_of(root))
     assert any(problem in p for p in problems), problems
 
 
 def test_check_bundle_cli(tmp_path, project, python, capsys):
     root = _onedir_app(tmp_path, project, python)
-    assert notices.main(["check-bundle", str(root)]) == 0
+    args = ["check-bundle", str(root), "--notices", str(_notices_of(root))]
+    assert notices.main(args) == 0
     assert f"OK: {root}" in capsys.readouterr().out
     (root / "_internal" / "img2pdf.py").unlink()
-    assert notices.main(["check-bundle", str(root)]) == 1
+    assert notices.main(args) == 1
     assert "img2pdf module source" in capsys.readouterr().err
+    # The build's notices must be named; the folder does not hold them.
+    with pytest.raises(SystemExit):
+        notices.main(["check-bundle", str(root)])
 
 
 def test_release_spec_builds_replaceable_onedir_without_upx():
@@ -1074,15 +1134,6 @@ def test_release_spec_leaves_out_unused_tcl_tk():
     tk_import = re.compile(r"^\s*(?:from|import)\s+_?tkinter\b", re.M)
     for path in (REPO_ROOT / "memanga").rglob("*.py"):
         assert not tk_import.search(path.read_text(encoding="utf-8")), path
-
-
-@pytest.mark.parametrize("layout", ["onedir", "onefile"])
-def test_recovery_build_note_has_its_place_in_the_notices(
-        tmp_path, project, python, layout):
-    anchor = "MeManga's own source code, including the files"
-    assert f'_anchor = "{anchor}"' in SPEC.read_text(encoding="utf-8")
-    text = _render(project, python, _lgpl_components(tmp_path), layout=layout)
-    assert text.count(anchor) == 1
 
 
 def _notices_input(collected, platform, base_prefix):
@@ -1148,8 +1199,9 @@ def test_build_app_collects_onedir_and_checks_it():
     text = BUILD_APP.read_text(encoding="utf-8")
     assert 'ONEDIR = platform.system() != "Darwin"' in text
     assert 'DIST_TMP / "MeManga" if ONEDIR' in text
-    assert "shutil.copy2(notices_src, dest / NOTICES)" in text
+    assert "dest / NOTICES" not in text
     assert '"check-bundle"' in text
+    assert '"--notices", str(RELEASE_DIR / NOTICES)' in text
     assert "if ONEDIR and not check_bundle(artifact):" in text
 
 
@@ -1165,7 +1217,8 @@ def test_workflow_ships_windows_as_zipped_onedir_and_gates_it():
     gate_i, gate = _step("Verify Windows archive keeps LGPL files replaceable")
     assert gate["if"] == "runner.os == 'Windows'"
     assert "shutil.unpack_archive" in gate["run"]
-    assert 'third_party_notices.py check-bundle "$workdir/$base"' in gate["run"]
+    assert ('third_party_notices.py check-bundle "$workdir/$base" \\\n'
+            "  --notices release/THIRD_PARTY_NOTICES.txt") in gate["run"]
     upload_i, _ = _step("Upload artifact")
     assert package_i < gate_i < upload_i
 
@@ -1173,7 +1226,8 @@ def test_workflow_ships_windows_as_zipped_onedir_and_gates_it():
 def test_workflow_checks_linux_archive_keeps_lgpl_files_replaceable():
     _, gate = _step("Verify Linux archive preserves the executable bit")
     assert 'extracted="$workdir/$asset/${{ matrix.artifact_name }}"' in gate["run"]
-    assert 'third_party_notices.py check-bundle "$workdir/$asset"' in gate["run"]
+    assert ('third_party_notices.py check-bundle "$workdir/$asset" \\\n'
+            "  --notices release/THIRD_PARTY_NOTICES.txt") in gate["run"]
     _, check = _step("Check third-party notices")
     assert "--require img2pdf" in check["run"]
 
@@ -1186,7 +1240,7 @@ def test_docs_document_onedir_downloads_and_lgpl_replacement():
         return " ".join((REPO_ROOT / path).read_text(encoding="utf-8").split())
 
     assets = (REPO_ROOT / "docs/.vitepress/release.ts").read_text(encoding="utf-8")
-    workflow = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    workflow = WORKFLOW.read_text(encoding="utf-8")
     install = flat("docs/guide/install.md")
     readme = flat("README.md")
     # Released: a .zip holding the folder.
@@ -1256,9 +1310,15 @@ def test_workflow_checks_release_tag_before_building():
     tag_i, tag = _step("Check release tag matches the project version")
     build_i, _ = _step("Build release executable")
     assert tag_i < build_i
-    assert "if" not in tag, "every leg must check the tag"
+    # Every leg of a release checks the tag release.yml passes; a branch
+    # build has none.
+    assert tag["if"] == "inputs.release_tag != ''"
+    assert tag["env"] == {"RELEASE_TAG": "${{ inputs.release_tag }}"}
     assert tag["run"].strip() == (
         'python packaging/third_party_notices.py check-tag "$RELEASE_TAG"')
+    release = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+    assert release["jobs"]["build"]["with"] == {
+        "release_tag": "${{ github.ref_name }}"}
 
 
 def test_onefile_rebuild_route_keeps_the_modified_component(tmp_path, project, python):

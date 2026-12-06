@@ -42,11 +42,14 @@ CLI:
         --project-license LICENSE --output THIRD_PARTY_NOTICES.txt
     python packaging/third_party_notices.py check THIRD_PARTY_NOTICES.txt \\
         --require pyside6 --require playwright --require-browser firefox
-    python packaging/third_party_notices.py check-bundle release/MeManga
+    python packaging/third_party_notices.py check-bundle release/MeManga \\
+        --notices release/THIRD_PARTY_NOTICES.txt
     python packaging/third_party_notices.py check-tag v1.2.3
 
 The release spec calls `write_bundle_notices()` directly with the paths
-PyInstaller collected.
+PyInstaller collected. For the desktop apps the file is a build gate and a
+record kept with the repository's release builds; it is not shipped inside
+the downloads, and `check-bundle` fails if a one-folder app carries it.
 
 LGPL components (issue #381): when anything listed is LGPL-licensed, the
 file opens with a section naming those components, the exact source
@@ -1081,11 +1084,14 @@ def _upx_packed(path: Path, scan: int = 4096) -> bool:
     return any(marker in head for marker in _UPX_MARKERS)
 
 
-def bundle_problems(root: Path, embedded=None) -> list[str]:
+def bundle_problems(root: Path, notices: Path, embedded=None) -> list[str]:
     """Problems with a one-folder desktop app at `root`; empty when the
-    LGPL components are separate, unpacked files next to valid notices
-    that list the third-party code compiled into the bundled libraries."""
+    LGPL components are separate, unpacked files, the valid `notices`
+    generated for the build list the third-party code compiled into the
+    bundled libraries, and the folder itself carries no notices file (it
+    is not part of the download)."""
     root = Path(root)
+    notices = Path(notices)
     internal = root / CONTENTS_DIR
     if not internal.is_dir():
         return [f"{root} has no {CONTENTS_DIR} folder (not a one-folder build)"]
@@ -1094,14 +1100,16 @@ def bundle_problems(root: Path, embedded=None) -> list[str]:
     launcher = next((p for p in launchers if p.is_file()), None)
     if launcher is None:
         problems.append(f"{root} has no {PROJECT_SECTION} launcher")
-    problems += check(root / FILENAME)
+    problems += check(notices)
+    for path in sorted(root.rglob(FILENAME)):
+        problems.append(f"{root}: ships {path.relative_to(root).as_posix()}, "
+                        "but the third-party notices stay out of the download")
     files = [p for p in internal.rglob("*") if p.is_file()]
     rels = [p.relative_to(internal).as_posix() for p in files]
     for what, patterns in REPLACEABLE:
         if not any(fnmatch.fnmatchcase(rel, p) or fnmatch.fnmatchcase(rel, "*/" + p)
                    for rel in rels for p in patterns):
             problems.append(f"{root}: {what} is not a separate file in {CONTENTS_DIR}")
-    notices = root / FILENAME
     sections = (_sections(notices.read_text(encoding="utf-8", errors="replace"))
                 if notices.is_file() else {})
     for entry in load_embedded() if embedded is None else embedded:
@@ -1143,8 +1151,11 @@ def main(argv: list[str] | None = None) -> int:
                           % ", ".join(BROWSER_PREFIXES))
 
     bundle = sub.add_parser("check-bundle", help="validate a one-folder desktop app: "
-                                                 "notices, separate LGPL files, no UPX")
+                                                 "separate LGPL files, no UPX, no "
+                                                 "notices file inside")
     bundle.add_argument("path", type=Path)
+    bundle.add_argument("--notices", type=Path, required=True,
+                        help=f"the {FILENAME} generated for this build")
 
     tag = sub.add_parser("check-tag", help="fail unless the release tag is "
                                            "v<__version__ from memanga/__init__.py>")
@@ -1153,7 +1164,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.cmd in ("check-bundle", "check-tag"):
-        problems = (bundle_problems(args.path) if args.cmd == "check-bundle"
+        problems = (bundle_problems(args.path, args.notices) if args.cmd == "check-bundle"
                     else release_tag_problems(args.tag, args.project_root))
         for problem in problems:
             print(f"error: {problem}", file=sys.stderr)

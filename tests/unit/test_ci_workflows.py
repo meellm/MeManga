@@ -3,7 +3,6 @@ health run, the documentation site and how the release workflow depends
 on them (#255, #317, #285, #385, #423)."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -43,6 +42,11 @@ def ci():
 @pytest.fixture(scope="module")
 def release():
     return _load("release.yml")
+
+
+@pytest.fixture(scope="module")
+def desktop():
+    return _load("desktop-build.yml")
 
 
 @pytest.fixture(scope="module")
@@ -228,7 +232,12 @@ def test_release_publishes_only_after_tests_and_audit(release):
     assert jobs["audit"]["uses"] == "./.github/workflows/dependency-audit.yml"
     assert set(jobs["release"]["needs"]) == {"build", "tests", "audit", "pypi-check"}
     # The builds still start right away, in parallel with the tests.
-    assert set(jobs["build"]["needs"]) == {"locks", "recovery-proof"}
+    assert jobs["build"]["needs"] == "locks"
+    assert jobs["build"]["uses"] == "./.github/workflows/desktop-build.yml"
+    # Nothing skipped is accepted: every job needs its jobs to succeed.
+    for name, job in jobs.items():
+        if name != "publish-pypi":
+            assert "if" not in job, name
 
 
 def test_changelog_section_is_checked_before_anything_else_runs(release):
@@ -309,7 +318,7 @@ def test_only_the_release_keeps_the_checked_packages(ci, release):
 
 def test_pypi_gate_reads_the_packages_before_the_github_release(release):
     job = release["jobs"]["pypi-check"]
-    assert set(job["needs"]) == {"tests", "recovery-proof"}
+    assert job["needs"] == "tests"
     assert job["permissions"] == {"contents": "read"}
     assert job["outputs"] == {"publish": "${{ steps.gate.outputs.publish }}"}
     (checkout,) = _steps_using(job, "actions/checkout")
@@ -318,16 +327,15 @@ def test_pypi_gate_reads_the_packages_before_the_github_release(release):
     assert download["with"] == {"name": "python-dist", "path": "dist"}
     (check,) = [s for s in job["steps"] if s.get("id") == "gate"]
     assert check["run"].strip() == (
-        'python3 scripts/pypi_release_gate.py "$RELEASE_TAG" "$RELEASE_SHA" dist')
+        'python3 scripts/pypi_release_gate.py "$RELEASE_TAG" "$GITHUB_SHA" dist')
     assert "pypi-check" in release["jobs"]["release"]["needs"]
 
 
 def test_pypi_upload_follows_the_github_release(release):
     job = release["jobs"]["publish-pypi"]
     assert set(job["needs"]) == {"release", "pypi-check"}
-    assert job["if"] == (
-        "${{ !cancelled() && needs.release.result == 'success' "
-        "&& needs.pypi-check.outputs.publish == 'true' }}")
+    # Without a status function the job also needs both jobs to succeed.
+    assert job["if"] == "needs.pypi-check.outputs.publish == 'true'"
     assert job["environment"]["name"] == "pypi"
     # Two pinned actions, no repository code.
     download, publish = job["steps"]
@@ -338,99 +346,66 @@ def test_pypi_upload_follows_the_github_release(release):
     assert "with" not in publish
 
 
-# ─── One-shot v0.5.0 recovery ───────────────────────────────────────────
+# ─── Tag-only release and the desktop build ─────────────────────────────
 
-RECOVERY_SHA = "969798f361ea18fb0c63b8bedde10479477de593"
-
-
-def test_manual_release_run_can_only_recover_v0_5_0(release):
-    # No inputs: a manual run cannot name another version or commit.
-    triggers = _triggers(release)
-    assert set(triggers) == {"push", "workflow_dispatch"}
-    assert triggers["workflow_dispatch"] is None
-    manual = "${{ github.event_name == 'workflow_dispatch' && "
-    assert release["env"] == {
-        "RELEASE_TAG": manual + "'v0.5.0' || github.ref_name }}",
-        "RELEASE_SHA": manual + f"'{RECOVERY_SHA}' || github.sha }}}}",
-        "RECOVERY_SOURCE": manual + f"'{RECOVERY_SHA}' || '' }}}}",
-    }
-    # Every source checkout: the tag's commit by hand, the default on a push.
-    for name in ("notes", "locks", "build", "pypi-check", "release"):
-        (checkout,) = _steps_using(release["jobs"][name], "actions/checkout")
-        assert checkout["with"]["ref"] == "${{ env.RECOVERY_SOURCE }}", name
+def test_release_runs_only_for_a_pushed_tag(release):
+    # The one-shot v0.5.0 recovery (a manual run building an older tag) is
+    # gone: every job works on the pushed tag and its commit.
+    assert _triggers(release) == {"push": {"tags": ["v*"]}}
+    assert release["env"] == {"RELEASE_TAG": "${{ github.ref_name }}"}
+    assert "concurrency" not in release
+    for name, job in release["jobs"].items():
+        if "steps" not in job:
+            continue  # a called workflow
+        for checkout in _steps_using(job, "actions/checkout"):
+            assert "ref" not in checkout.get("with", {}), name
+    text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    for gone in ("recovery", "RECOVERY_SOURCE", "RELEASE_SHA", "workflow_dispatch"):
+        assert gone not in text, gone
+    spec = (ROOT / "packaging" / "memanga-release.spec").read_text(encoding="utf-8")
+    assert "MEMANGA_RECIPE_COMMIT" not in spec
 
 
-def test_recovery_proof_runs_no_repository_code(release):
-    job = release["jobs"]["recovery-proof"]
-    assert job["needs"] == "notes"
-    assert job["if"] == "github.event_name == 'workflow_dispatch'"
-    assert job["permissions"] == {"contents": "read", "actions": "read"}
-    assert not _steps_using(job, "actions/checkout")
-    proof = job["steps"][0]["run"]
-    for required in ('expect "workflow ref" "$GITHUB_REF" "refs/heads/main"',
-                     "$TAG_OBJECT", "$CI_RUN", "$SOURCE_RUN", "$PACKAGE_DIGEST",
-                     '"$release_status" 404', '"$pypi_status" 404'):
-        assert required in proof, required
-    (download,) = _steps_using(job, "actions/download-artifact")
-    assert re.fullmatch(r"actions/download-artifact@[0-9a-f]{40}", download["uses"])
-    assert download["with"]["name"] == "python-dist"
-    assert download["with"]["run-id"] == "${{ env.SOURCE_RUN }}"
-    assert "digest-mismatch" not in download["with"]
-    (upload,) = _steps_using(job, "actions/upload-artifact")
-    assert upload["with"]["name"] == "python-dist"
-    assert upload["with"]["if-no-files-found"] == "error"
+def test_release_builds_the_desktop_apps_through_the_reusable_workflow(release, desktop):
+    build = release["jobs"]["build"]
+    assert build["with"] == {"release_tag": "${{ github.ref_name }}"}
+    # The macOS legs read the optional signing secrets.
+    assert build["secrets"] == "inherit"
+    assert build["permissions"] == {"contents": "read"}
+    inputs = _triggers(desktop)["workflow_call"]["inputs"]
+    assert set(inputs) == {"release_tag"}
+    assert inputs["release_tag"]["type"] == "string"
+    assert inputs["release_tag"]["default"] == ""
+    # In a called workflow `github` is the caller's context, so the tag
+    # input is the only signal that this is a release build.
+    text = (WORKFLOWS / "desktop-build.yml").read_text(encoding="utf-8")
+    assert "github.event_name" not in text and "RECOVERY" not in text
 
 
-def test_recovery_skips_only_the_checks_it_reuses(release):
-    jobs = release["jobs"]
-    for name in ("tests", "audit"):
-        assert jobs[name]["if"] == "github.event_name == 'push'", name
-    for name in ("notes", "locks"):
-        assert "if" not in jobs[name], name
-    for needed in ("locks", "recovery-proof"):
-        assert f"needs.{needed}.result == 'success'" in jobs["build"]["if"]
-    assert "needs.recovery-proof.result == 'success'" in jobs["pypi-check"]["if"]
-    # A tag push still needs everything it needed before.
-    assert ("github.event_name == 'push' && needs.tests.result == 'success'"
-            in jobs["pypi-check"]["if"])
-    for needed in ("build", "pypi-check", "tests", "audit"):
-        assert f"needs.{needed}.result == 'success'" in jobs["release"]["if"]
+def test_desktop_build_runs_on_branches_that_change_the_packaging(desktop):
+    on = _triggers(desktop)
+    assert set(on) == {"workflow_call", "push", "workflow_dispatch"}
+    # Branches only: path filters are not applied to tag pushes, so without
+    # a branch filter a version tag would start a second, standalone build.
+    assert on["push"]["branches"] == ["**"]
+    assert "tags" not in on["push"]
+    assert on["push"]["paths"] == [
+        "packaging/**", "build_app.py", "requirements/build.txt",
+        ".github/workflows/desktop-build.yml"]
 
 
-def test_recovery_replaces_only_the_release_spec(release):
-    # The tag stays as it is: one build file, at an exact blob, comes from
-    # the workflow's commit. Remove this with the one-shot recovery.
-    steps = release["jobs"]["build"]["steps"]
-    assert str(steps[0]["uses"]).startswith("actions/checkout@")
-    step = steps[1]
-    assert step["if"] == "github.event_name == 'workflow_dispatch'"
-    assert step["shell"] == "bash"
-    spec = (ROOT / "packaging" / "memanga-release.spec").read_bytes()
-    assert step["env"] == {
-        "TAG_SPEC_BLOB": "06a7ca436acc5af675d34c1f1ca0686a09f12d31",
-        "FIXED_SPEC_BLOB": hashlib.sha1(b"blob %d\0" % len(spec) + spec).hexdigest(),
-    }
-    lines = step["run"].splitlines()
-    assert lines[0] == "spec=packaging/memanga-release.spec"
-    for guard in ('test "$(git rev-parse HEAD)" = "$RELEASE_SHA"',
-                  'test -z "$(git status --porcelain)"',
-                  'test "$(git rev-parse "HEAD:$spec")" = "$TAG_SPEC_BLOB"',
-                  'test "$(git rev-parse "FETCH_HEAD:$spec")" = "$FIXED_SPEC_BLOB"',
-                  'test "$(git hash-object --no-filters -- "$spec")" = "$FIXED_SPEC_BLOB"',
-                  'test "$(git status --porcelain)" = " M $spec"'):
-        assert guard in lines, guard
-    assert lines.index('git show "FETCH_HEAD:$spec" > "$spec"') < lines.index(
-        'test "$(git status --porcelain)" = " M $spec"')
-    (build,) = [s for s in steps if s.get("name") == "Build release executable"]
-    assert build["env"]["MEMANGA_RECIPE_COMMIT"] == (
-        "${{ github.event_name == 'workflow_dispatch' && github.sha || '' }}")
-    names = [s.get("name") for s in steps]
-    note = names.index("Confirm the notices name the recovery recipe")
-    assert note == names.index("Check third-party notices") + 1
-    assert steps[note]["if"] == "github.event_name == 'workflow_dispatch'"
-    assert steps[note]["shell"] == "bash"
-    assert steps[note]["run"].strip() == (
-        'grep -Fq "$GITHUB_SHA" release/THIRD_PARTY_NOTICES.txt')
+def test_desktop_build_only_reads_and_keeps_artifacts_per_leg(desktop):
+    assert desktop["permissions"] == {"contents": "read"}
+    assert list(desktop["jobs"]) == ["build"]
+    job = desktop["jobs"]["build"]
+    assert "permissions" not in job
+    assert job["strategy"]["fail-fast"] is False
+    cells = job["strategy"]["matrix"]["include"]
+    platforms = [cell["platform"] for cell in cells]
+    assert platforms == ["windows-x64", "macos-arm64", "macos-x64", "linux-x64"]
+    names = [s["with"]["name"] for s in _steps_using(job, "actions/upload-artifact")]
+    assert names == ["MeManga-${{ matrix.platform }}",
+                     "third-party-notices-${{ matrix.platform }}"]
 
 
 def test_only_the_release_publisher_and_pages_deploy_request_an_identity():
@@ -452,8 +427,16 @@ def test_only_the_release_publisher_and_pages_deploy_request_an_identity():
 def test_github_release_assets_leave_out_the_python_packages(release):
     (download,) = _steps_using(release["jobs"]["release"], "actions/download-artifact")
     assert download["with"]["pattern"] == "MeManga-*"
-    for cell in release["jobs"]["build"]["strategy"]["matrix"]["include"]:
+
+
+def test_github_release_assets_are_the_desktop_downloads_only(desktop):
+    # The release downloads MeManga-*: the app of every leg, never the
+    # third-party-notices-* build records.
+    for cell in desktop["jobs"]["build"]["strategy"]["matrix"]["include"]:
         assert cell["asset_name"].startswith("MeManga-"), cell["asset_name"]
+    (upload, notices) = _steps_using(desktop["jobs"]["build"], "actions/upload-artifact")
+    assert upload["with"]["name"].startswith("MeManga-")
+    assert not notices["with"]["name"].startswith("MeManga-")
 
 
 # ─── Dependency audit ───────────────────────────────────────────────────
@@ -575,7 +558,7 @@ def test_scraper_health_fails_only_on_a_broken_run():
 def test_branch_checks_can_run_by_hand():
     # The read-only checks run on a branch without a pull request.
     for name in ("ci.yml", "dependency-audit.yml", "dependency-locks.yml",
-                 "source-docs.yml", "scraper-health.yml"):
+                 "source-docs.yml", "scraper-health.yml", "desktop-build.yml"):
         assert "workflow_dispatch" in _triggers(_load(name)), name
 
 

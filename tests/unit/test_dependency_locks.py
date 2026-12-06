@@ -173,12 +173,23 @@ RELEASE_ENV_CHECK = "python scripts/lock_dependencies.py --check-installed build
 RELEASE_BUILD = "python build_app.py --no-install"
 
 
-def _release_workflow():
-    return yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text(
+# The release workflow; its desktop build job is the reusable
+# desktop-build.yml it calls on a tag.
+RELEASE_WORKFLOWS = ("release.yml", "desktop-build.yml")
+
+
+def _workflow(name):
+    return yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(
         encoding="utf-8"))
 
 
+def _release_workflow():
+    return _workflow("release.yml")
+
+
 def _release_steps(job="build"):
+    if job == "build":
+        return _workflow("desktop-build.yml")["jobs"]["build"]["steps"]
     return _release_workflow()["jobs"][job]["steps"]
 
 
@@ -186,12 +197,16 @@ def _release_step_running(command):
     steps = _release_steps()
     found = [i for i, step in enumerate(steps)
              if command in step.get("run", "").splitlines()]
-    assert len(found) == 1, f"{command!r} runs {len(found)} times in release.yml"
+    assert len(found) == 1, f"{command!r} runs {len(found)} times in desktop-build.yml"
     return found[0], steps[found[0]]
 
 
+def _release_runs():
+    return [run for name in RELEASE_WORKFLOWS for run in _workflow_runs(name)]
+
+
 def test_release_workflow_installs_the_build_lock():
-    runs = "\n".join(_workflow_runs("release.yml"))
+    runs = "\n".join(_release_runs())
     assert RELEASE_INSTALL in runs
     assert "pip install pyinstaller" not in runs
 
@@ -204,7 +219,7 @@ def test_release_workflow_installs_nothing_unpinned():
         for line in step.get("run", "").splitlines():
             if "pip install" in line:
                 assert line.strip() == RELEASE_INSTALL, line
-    for run in _workflow_runs("release.yml"):
+    for run in _release_runs():
         for line in run.splitlines():
             if "pip install" in line:
                 assert "--require-hashes --only-binary :all:" in line, line
@@ -216,8 +231,10 @@ def test_release_builds_only_after_the_full_lock_check(locks):
     # #316: the tag's locks must be what its pyproject.toml generates, row
     # for row; the recorded input digest alone does not show that.
     workflow = _release_workflow()
-    assert "locks" in workflow["jobs"]["build"]["needs"]
-    assert "needs.locks.result == 'success'" in workflow["jobs"]["build"]["if"]
+    # Without an `if`, the build runs only when the locks job succeeded.
+    assert workflow["jobs"]["build"]["needs"] == "locks"
+    assert "if" not in workflow["jobs"]["build"]
+    assert workflow["jobs"]["build"]["uses"] == "./.github/workflows/desktop-build.yml"
     (step,) = [s for s in _release_steps("locks") if "run" in s]
     lines = step["run"].splitlines()
     # uv comes from its hashed wheel, at the release the locks are made with.
