@@ -11,7 +11,11 @@ own syntax check (`brew style`) runs on a Mac.
 from __future__ import annotations
 
 import importlib.util
+import os
 import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -200,3 +204,93 @@ def test_cli_fails_without_writing(tmp_path, capsys):
 def test_template_is_ascii_with_unix_newlines():
     raw = TEMPLATE.read_bytes()
     assert raw.isascii() and b"\r" not in raw and raw.endswith(b"end\n")
+
+
+# ── The optional tap push (release job) ─────────────────────────────────
+
+PUSH_TAP = HOMEBREW / "push_tap.sh"
+needs_git_bash = pytest.mark.skipif(
+    sys.platform == "win32" or not shutil.which("bash") or not shutil.which("git"),
+    reason="the release job runs the push in bash with git on Linux")
+
+
+def test_push_script_is_strict_ascii_bash():
+    raw = PUSH_TAP.read_bytes()
+    assert raw.isascii() and b"\r" not in raw
+    text = raw.decode()
+    assert text.startswith("#!/usr/bin/env bash\n")
+    assert "\nset -euo pipefail\n" in text
+    if sys.platform != "win32":
+        assert os.access(PUSH_TAP, os.X_OK)
+    # The credential goes in a header for this run, never into a URL or
+    # the clone's configuration, and is masked in the log.
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    assert "@github.com" not in code
+    assert 'echo "::add-mask::$auth"' in code
+    assert '"http.https://github.com/.extraheader=AUTHORIZATION: basic $auth"' in code
+    assert "git config" not in code
+
+
+def _git(*args, cwd=None):
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=tests",
+                           "-c", "init.defaultBranch=main", *args],
+                          cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+
+@pytest.fixture
+def tap(tmp_path):
+    """A local bare tap repository that https://github.com/<tap> resolves to."""
+    remote = tmp_path / "remote" / "meellm" / "homebrew-memanga.git"
+    remote.parent.mkdir(parents=True)
+    _git("init", "--bare", "--quiet", str(remote))
+    _git("symbolic-ref", "HEAD", "refs/heads/main", cwd=remote)
+    seed = tmp_path / "seed"
+    _git("init", "--quiet", str(seed))
+    (seed / "README.md").write_text("tap\n", encoding="utf-8")
+    _git("add", "README.md", cwd=seed)
+    _git("commit", "--quiet", "-m", "init", cwd=seed)
+    _git("push", "--quiet", str(remote), "HEAD:refs/heads/main", cwd=seed)
+    env = dict(os.environ,
+               HOMEBREW_TAP_TOKEN="not-a-real-credential",
+               GIT_CONFIG_COUNT="1",
+               GIT_CONFIG_KEY_0=f"url.{(tmp_path / 'remote').as_uri()}/.insteadOf",
+               GIT_CONFIG_VALUE_0="https://github.com/")
+    return remote, env
+
+
+def _push(cask, version, env):
+    return subprocess.run(["bash", str(PUSH_TAP), str(cask), version],
+                          env=env, capture_output=True, text=True)
+
+
+@needs_git_bash
+def test_push_commits_the_cask_once(tmp_path, tap):
+    remote, env = tap
+    cask = tmp_path / "memanga.rb"
+    cask.write_text(render_cask.render(TEMPLATE.read_text(encoding="utf-8"), "v1.2.3", SUMS),
+                    encoding="utf-8")
+    result = _push(cask, "1.2.3", env)
+    assert result.returncode == 0, result.stderr
+    assert "not-a-real-credential" not in result.stdout + result.stderr
+    assert _git("show", "main:Casks/memanga.rb", cwd=remote) == cask.read_text(encoding="utf-8")
+    log = _git("log", "-1", "--format=%an|%s", "main", cwd=remote).strip()
+    assert log == "github-actions[bot]|memanga 1.2.3"
+    # The same cask again: nothing to push.
+    again = _push(cask, "1.2.3", env)
+    assert again.returncode == 0, again.stderr
+    assert "nothing to push" in again.stdout
+    assert _git("rev-list", "--count", "main", cwd=remote).strip() == "2"
+
+
+@needs_git_bash
+def test_push_needs_the_credential_and_the_matching_version(tmp_path, tap):
+    remote, env = tap
+    cask = tmp_path / "memanga.rb"
+    cask.write_text(render_cask.render(TEMPLATE.read_text(encoding="utf-8"), "v1.2.3", SUMS),
+                    encoding="utf-8")
+    without = {k: v for k, v in env.items() if k != "HOMEBREW_TAP_TOKEN"}
+    result = _push(cask, "1.2.3", without)
+    assert result.returncode == 1 and "HOMEBREW_TAP_TOKEN is not set" in result.stderr
+    result = _push(cask, "1.2.4", env)
+    assert result.returncode == 1 and "not for version 1.2.4" in result.stderr
+    assert _git("rev-list", "--count", "main", cwd=remote).strip() == "1"

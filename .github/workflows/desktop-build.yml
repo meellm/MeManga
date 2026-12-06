@@ -869,6 +869,7 @@ jobs:
           echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
 
       - name: Unpack the checked Linux app
+        id: unpack
         shell: bash
         run: |
           mkdir app
@@ -894,17 +895,27 @@ jobs:
 
       - name: Build the snap
         # snapcraft's destructive mode builds on this Ubuntu 24.04 host and
-        # installs packages, so it runs as root.
+        # installs packages, so it runs as root; on failure its log is
+        # printed. The snap is built and checked when the Flatpak steps
+        # failed too, so one run reports both.
+        id: build-snap
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
         timeout-minutes: 30
         shell: bash
         run: |
+          status=0
           sudo python3 packaging/linux/linux_package.py snap \
             --app "app/MeManga-${{ matrix.platform }}" \
             --arch "${{ matrix.snap_arch }}" --out "${{ matrix.snap_name }}" \
-            --work "$RUNNER_TEMP/memanga-snap"
+            --work "$RUNNER_TEMP/memanga-snap" || status=$?
+          if [ "$status" -ne 0 ]; then
+            sudo find /root -path '*/snapcraft/log/*.log' -exec tail -n 300 {} + || true
+            exit "$status"
+          fi
           sudo chown "$(id -u):$(id -g)" "${{ matrix.snap_name }}"
 
       - name: Verify the snap
+        if: ${{ !cancelled() && steps.build-snap.outcome == 'success' }}
         timeout-minutes: 30
         shell: bash
         run: |

@@ -5,7 +5,8 @@ on:
     tags:
       - "v*"
 
-# Only the release job writes to the repository: it creates the release.
+# Only the release job writes to the repository: it creates the release
+# and attests its files.
 permissions:
   contents: read
 
@@ -115,10 +116,19 @@ jobs:
         run: python3 scripts/pypi_release_gate.py "$RELEASE_TAG" "$GITHUB_SHA" dist
 
   release:
+    # Issue #320: publishes exactly the desktop downloads, with SHA256SUMS
+    # and a build provenance attestation for each of them, and renders the
+    # Homebrew cask from the published disk images.
     needs: [build, tests, pypi-check]
     runs-on: ubuntu-latest
+    # The only job that writes: the release (contents), and the signed
+    # attestation (its signing identity, its storage and the artifact
+    # record, as actions/attest asks).
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -131,20 +141,88 @@ jobs:
           pattern: MeManga-*
           path: artifacts/
 
-      - name: Flatten artifact tree
+      - name: Assemble the release files and SHA256SUMS
+        # Fails on a missing download, on any other file and on two
+        # artifacts with a file of the same name; see the script.
+        run: python3 packaging/release_assets.py assemble --artifacts artifacts --release release
+
+      - name: Check SHA256SUMS with sha256sum
+        working-directory: release
         run: |
-          mkdir -p release
-          find artifacts -type f -exec cp {} release/ \;
-          ls -la release/
+          LC_ALL=C sha256sum --check --strict SHA256SUMS
+          ls -la
+
+      - name: Attest the build provenance of the downloads
+        # Every file SHA256SUMS lists; checked by users with
+        # gh attestation verify <file> -R meellm/MeManga.
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: release/SHA256SUMS
+
+      - name: Render the Homebrew cask
+        # The version and the SHA256 of both disk images, from SHA256SUMS.
+        # Kept as the homebrew-cask artifact of this run (not a release
+        # file).
+        run: |
+          mkdir -p homebrew-cask
+          python3 packaging/homebrew/render_cask.py --version "$RELEASE_TAG" \
+            --sums release/SHA256SUMS --out homebrew-cask/memanga.rb
+          if command -v ruby >/dev/null; then
+            ruby -c homebrew-cask/memanga.rb
+          fi
+
+      - name: Upload the Homebrew cask
+        uses: actions/upload-artifact@v7
+        with:
+          name: homebrew-cask
+          path: homebrew-cask/memanga.rb
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Write the release text
+        # The tag's announcement and a line linking the third-party
+        # license texts at the tag and their documentation: the downloads
+        # carry no notices file.
+        run: |
+          python3 scripts/release_notes.py "$RELEASE_TAG" \
+            --announcement ".github/release-announcements/${RELEASE_TAG}.md" \
+            --output "$RUNNER_TEMP/release-body.md"
+          cat "$RUNNER_TEMP/release-body.md"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           # An existing tag is used as it is; the release does not move it.
           tag_name: ${{ env.RELEASE_TAG }}
-          body_path: .github/release-announcements/${{ env.RELEASE_TAG }}.md
+          body_path: ${{ runner.temp }}/release-body.md
           generate_release_notes: false
           files: release/*
+          fail_on_unmatched_files: true
+
+      - name: Check for the Homebrew tap credential
+        # The tap push is optional (issue #320): it runs only when the
+        # repository has the HOMEBREW_TAP_TOKEN credential, and only for a
+        # stable version, so a prerelease never reaches brew users.
+        # Without it the cask stays the homebrew-cask artifact above.
+        id: tap
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::notice::No HOMEBREW_TAP_TOKEN: the cask is kept as the homebrew-cask artifact and not pushed to the tap."
+            echo "push=false" >> "$GITHUB_OUTPUT"
+          elif [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::notice::$RELEASE_TAG is not a stable version: the cask is not pushed to the tap."
+            echo "push=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "push=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Push the cask to the Homebrew tap
+        if: steps.tap.outputs.push == 'true'
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: bash packaging/homebrew/push_tap.sh homebrew-cask/memanga.rb "${RELEASE_TAG#v}"
 
   publish-pypi:
     # Issue #218: runs only after the GitHub Release succeeded, on the

@@ -118,6 +118,80 @@ def test_cli_fails_without_a_section(notes, changelog, capsys):
     assert "no '## [3.0.0]' section" in capsys.readouterr().err
 
 
+# ── The release text (#320) ─────────────────────────────────────────────
+
+LICENSES_LINE = (
+    "Third-party licenses: [license texts]"
+    "(https://github.com/meellm/MeManga/tree/v1.2.3/packaging/licenses)"
+    " · [third-party licenses]"
+    "(https://meellm.github.io/MeManga/guide/install#third-party-licenses)")
+
+
+def test_licenses_line_links_the_texts_at_the_tag(notes):
+    assert notes.licenses_line("v1.2.3") == LICENSES_LINE
+    with pytest.raises(ValueError, match="not v<version>"):
+        notes.licenses_line("1.2.3")
+
+
+def test_licenses_link_targets_exist_in_the_tree(notes):
+    # The texts folder at the tag is this tree's, and the docs anchor is a
+    # heading of the install guide.
+    assert (ROOT / "packaging" / "licenses").is_dir()
+    assert any((ROOT / "packaging" / "licenses").iterdir())
+    guide = (ROOT / "docs" / "guide" / "install.md").read_text(encoding="utf-8")
+    assert "\n## Third-party licenses\n" in guide
+    assert notes.THIRD_PARTY_DOCS.endswith("/guide/install#third-party-licenses")
+
+
+def test_release_body_is_the_announcement_and_the_licenses_line(notes, tmp_path):
+    announcement = tmp_path / "v1.2.3.md"
+    announcement.write_text("\nMeManga 1.2.3 is out.\n\n[Documentation](x)\n\n",
+                            encoding="utf-8")
+    body, problem = notes.release_body("v1.2.3", announcement)
+    assert problem is None
+    assert body == f"MeManga 1.2.3 is out.\n\n[Documentation](x)\n\n{LICENSES_LINE}"
+
+
+def test_release_body_keeps_an_announcement_that_links_the_texts(notes, tmp_path):
+    announcement = tmp_path / "v1.2.3.md"
+    text = ("Out now. [Licenses](https://github.com/meellm/MeManga/tree/v1.2.3/"
+            "packaging/licenses)")
+    announcement.write_text(text + "\n", encoding="utf-8")
+    assert notes.release_body("v1.2.3", announcement) == (text, None)
+
+
+@pytest.mark.parametrize("tag, content, fragment", [
+    ("v1.2.3", "  \n\n", "is empty"),
+    ("1.2.3", "Out now.", "not v<version>"),
+    ("v1.2.3", None, "cannot read"),
+])
+def test_release_body_problems(notes, tmp_path, tag, content, fragment):
+    announcement = tmp_path / "v1.2.3.md"
+    if content is not None:
+        announcement.write_text(content, encoding="utf-8")
+    body, problem = notes.release_body(tag, announcement)
+    assert body is None and fragment in problem
+
+
+def test_cli_writes_the_release_text(notes, tmp_path):
+    announcement = tmp_path / "v1.2.3.md"
+    announcement.write_text("Out now.\n", encoding="utf-8")
+    out = tmp_path / "body.md"
+    assert notes.main(["v1.2.3", "--announcement", str(announcement),
+                       "--output", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == f"Out now.\n\n{LICENSES_LINE}\n"
+
+
+def test_repository_announcements_give_a_release_text(notes):
+    folder = ROOT / ".github" / "release-announcements"
+    announcements = sorted(folder.glob("v*.md"))
+    assert announcements
+    for path in announcements:
+        body, problem = notes.release_body(path.stem, path)
+        assert problem is None, (path.name, problem)
+        assert f"/tree/{path.stem}/packaging/licenses" in body
+
+
 def test_repository_changelog_versions_have_notes(notes):
     # Every released version in CHANGELOG.md gives release notes.
     text = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")

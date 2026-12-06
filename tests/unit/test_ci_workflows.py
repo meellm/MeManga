@@ -275,7 +275,10 @@ def test_only_the_release_job_can_write(release):
     for name, job in release["jobs"].items():
         permissions = job.get("permissions", {})
         if name == "release":
-            assert permissions == {"contents": "write"}
+            # The release, and the attestation of its files (#320).
+            assert permissions == {"contents": "write", "id-token": "write",
+                                   "attestations": "write",
+                                   "artifact-metadata": "write"}
         elif name == "publish-pypi":
             # Its PyPI identity, and no access to the repository.
             assert permissions == {"id-token": "write"}
@@ -283,18 +286,89 @@ def test_only_the_release_job_can_write(release):
             assert "write" not in permissions.values(), name
 
 
-def test_release_body_is_the_tag_announcement(release):
+def test_release_body_is_the_tag_announcement_with_the_licenses_line(release):
+    # #320: the announcement, then the third-party licenses line; the
+    # CHANGELOG section is not the release text.
     steps = release["jobs"]["release"]["steps"]
-    assert not [s for s in steps if "scripts/release_notes.py" in s.get("run", "")]
+    (write,) = [s for s in steps if "scripts/release_notes.py" in s.get("run", "")]
+    assert " ".join(write["run"].replace("\\\n", " ").split()).startswith(
+        'python3 scripts/release_notes.py "$RELEASE_TAG" '
+        '--announcement ".github/release-announcements/${RELEASE_TAG}.md" '
+        '--output "$RUNNER_TEMP/release-body.md"')
     (publish,) = [s for s in steps
                   if str(s.get("uses", "")).startswith("softprops/action-gh-release@")]
     with_ = publish["with"]
     assert with_["tag_name"] == "${{ env.RELEASE_TAG }}"
     assert "target_commitish" not in with_
-    assert with_["body_path"] == (
-        ".github/release-announcements/${{ env.RELEASE_TAG }}.md")
+    assert with_["body_path"] == "${{ runner.temp }}/release-body.md"
     assert with_["generate_release_notes"] is False
+    assert with_["files"] == "release/*"
+    assert with_["fail_on_unmatched_files"] is True
+    assert steps.index(write) < steps.index(publish)
     assert str(steps[0].get("uses", "")).startswith("actions/checkout@")
+
+
+ATTEST = "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6"
+
+
+def test_release_job_checks_sums_and_attests_before_publishing(release):
+    steps = release["jobs"]["release"]["steps"]
+    names = [s["name"] for s in steps]
+    assert names == [
+        "Checkout",
+        "Download the app artifacts",
+        "Assemble the release files and SHA256SUMS",
+        "Check SHA256SUMS with sha256sum",
+        "Attest the build provenance of the downloads",
+        "Render the Homebrew cask",
+        "Upload the Homebrew cask",
+        "Write the release text",
+        "Create GitHub Release",
+        "Check for the Homebrew tap credential",
+        "Push the cask to the Homebrew tap",
+    ]
+    by_name = {s["name"]: s for s in steps}
+    assert by_name["Download the app artifacts"]["with"] == {
+        "pattern": "MeManga-*", "path": "artifacts/"}
+    assert by_name["Assemble the release files and SHA256SUMS"]["run"].strip() == (
+        "python3 packaging/release_assets.py assemble --artifacts artifacts --release release")
+    check = by_name["Check SHA256SUMS with sha256sum"]
+    assert check["working-directory"] == "release"
+    assert "LC_ALL=C sha256sum --check --strict SHA256SUMS" in check["run"]
+    # actions/attest v4.2.2, pinned by its commit, over every listed file.
+    attest = by_name["Attest the build provenance of the downloads"]
+    assert attest["uses"] == ATTEST
+    assert attest["with"] == {"subject-checksums": "release/SHA256SUMS"}
+    text = (WORKFLOWS / "release.yml").read_text(encoding="utf-8")
+    assert f"uses: {ATTEST} # v4.2.2" in text
+
+
+def test_release_renders_the_cask_and_pushes_it_only_when_configured(release):
+    steps = {s["name"]: s for s in release["jobs"]["release"]["steps"]}
+    render = " ".join(steps["Render the Homebrew cask"]["run"].replace("\\\n", " ").split())
+    assert ('python3 packaging/homebrew/render_cask.py --version "$RELEASE_TAG" '
+            '--sums release/SHA256SUMS --out homebrew-cask/memanga.rb') in render
+    upload = steps["Upload the Homebrew cask"]
+    assert upload["uses"] == "actions/upload-artifact@v7"
+    # Not MeManga-*, so never a release file.
+    assert upload["with"]["name"] == "homebrew-cask"
+    assert upload["with"]["path"] == "homebrew-cask/memanga.rb"
+    detect = steps["Check for the Homebrew tap credential"]
+    assert detect["id"] == "tap"
+    assert detect["env"] == {"HOMEBREW_TAP_TOKEN": "${{ secrets.HOMEBREW_TAP_TOKEN }}"}
+    assert '[ -z "$HOMEBREW_TAP_TOKEN" ]' in detect["run"]
+    assert r'^v[0-9]+\.[0-9]+\.[0-9]+$' in detect["run"]
+    assert detect["run"].count('echo "push=true"') == 1
+    assert "if" not in detect
+    push = steps["Push the cask to the Homebrew tap"]
+    assert push["if"] == "steps.tap.outputs.push == 'true'"
+    assert push["env"] == detect["env"]
+    assert push["run"].strip() == (
+        'bash packaging/homebrew/push_tap.sh homebrew-cask/memanga.rb "${RELEASE_TAG#v}"')
+    # The credential reaches only the two steps that need it.
+    others = [s for name, s in steps.items() if name not in (
+        "Check for the Homebrew tap credential", "Push the cask to the Homebrew tap")]
+    assert not [s for s in others if "secrets." in str(s)]
 
 
 # ─── PyPI publishing ────────────────────────────────────────────────────
@@ -420,7 +494,9 @@ def test_desktop_build_only_reads_and_keeps_artifacts_per_leg(desktop):
 def test_only_the_release_publisher_and_pages_deploy_request_an_identity():
     # PyPI trusts publish-pypi within release.yml; the Pages deployment
     # needs its own identity.
-    allowed = {("release.yml", "publish-pypi"), ("docs.yml", "deploy")}
+    # The release job signs its attestation (#320).
+    allowed = {("release.yml", "publish-pypi"), ("release.yml", "release"),
+               ("docs.yml", "deploy")}
     found = set()
     for workflow in sorted(WORKFLOWS.glob("*.yml")):
         data = _load(workflow.name)
