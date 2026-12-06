@@ -128,7 +128,7 @@ resolve-at = "2026-05-25T08:00:00Z"
 # PySide6 (with pyside6-essentials, pyside6-addons and shiboken6) and
 # pikepdf are read at releases whose wheels meet the desktop app's
 # compatibility floors: glibc 2.31 on Linux (the Debian 11 build base),
-# macOS 13 on Intel and 14 on Apple silicon, Windows 10 1809. The desktop
+# macOS 13.5 on Intel and 14 on Apple silicon, Windows 10 1809. The desktop
 # build checks those floors (packaging/check_floors.py).
 #
 # certifi, Pillow, soupsieve and urllib3 are read at their releases with

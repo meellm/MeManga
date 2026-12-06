@@ -51,7 +51,7 @@ unstapled app. Without the credentials the bundle is ad-hoc signed
 only: an ad-hoc signature has the same shape.
 
 The bundle's LSMinimumSystemVersion is the leg's compatibility floor
-(issue #320): macOS 14.0 for the Apple silicon build and 13.0 for the
+(issue #320): macOS 14.0 for the Apple silicon build and 13.5 for the
 Intel build. `build --min-macos` sets it; without it the floor is taken
 from the executable's own architecture, and a universal or unknown binary
 gets the higher one.
@@ -89,7 +89,7 @@ STAPLED_TICKET_REL = "Contents/CodeResources"
 # The oldest macOS each release build supports (issue #320), by the
 # executable's architecture. Anything else (universal, unknown) gets the
 # higher floor, so the bundle never claims more than a slice supports.
-MIN_MACOS = {"arm64": "14.0", "x86_64": "13.0"}
+MIN_MACOS = {"arm64": "14.0", "x86_64": "13.5"}
 MIN_MACOS_FALLBACK = "14.0"
 
 # ── Mach-O architecture detection ───────────────────────────────────────
@@ -506,7 +506,7 @@ def main(argv=None) -> int:
     b.add_argument("--min-macos", type=_min_macos_arg,
                    help="LSMinimumSystemVersion, e.g. 14.0; default: the floor "
                         "of the executable's architecture (arm64 14.0, "
-                        "x86_64 13.0)")
+                        "x86_64 13.5)")
     b.add_argument("--zip", help="also write a .zip of the built bundle here")
     b.set_defaults(func=_cmd_build)
 

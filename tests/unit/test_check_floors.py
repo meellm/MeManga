@@ -1,7 +1,7 @@
 """Compatibility floors of the desktop build (issue #320).
 
 The downloads must run on older systems: glibc 2.31 on Linux (built in
-Debian 11), macOS 14.0 on Apple silicon and 13.0 on Intel. These tests pin
+Debian 11), macOS 14.0 on Apple silicon and 13.5 on Intel. These tests pin
 packaging/check_floors.py, which holds the build to those floors, the
 Linux build base (packaging/linux/build_base.sh) and how the desktop
 workflow wires both in.
@@ -463,7 +463,8 @@ def test_every_leg_names_its_floor():
     assert cells["linux-x64"]["glibc_floor"] == "2.31"
     assert cells["linux-arm64"]["glibc_floor"] == "2.31"
     assert cells["macos-arm64"]["macos_min"] == "14.0"
-    assert cells["macos-x64"]["macos_min"] == "13.0"
+    # 13.5: the Node binary Playwright bundles needs it (#320).
+    assert cells["macos-x64"]["macos_min"] == "13.5"
     assert "glibc_floor" not in cells["windows-x64"]
     assert "macos_min" not in cells["windows-x64"]
 

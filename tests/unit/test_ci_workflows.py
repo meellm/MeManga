@@ -627,11 +627,30 @@ def test_audit_reports_without_blocking(audit):
     # carry continue-on-error too, so a calling workflow sees a passed job.
     job = audit["jobs"]["osv-scanner"]
     assert job["continue-on-error"] is True
-    for step in job["steps"]:
-        if "run" in step:
-            assert step.get("continue-on-error") is True, step.get("name")
+    steps = {step.get("id"): step for step in job["steps"]}
+    for step_id in ("install", "scan"):
+        assert steps[step_id].get("continue-on-error") is True, step_id
+    assert "scan source" in steps["scan"]["run"]
+    assert "curl" in steps["install"]["run"]
     header = (WORKFLOWS / "dependency-audit.yml").read_text(encoding="utf-8")
     assert "It reports and does not block" in header
+
+
+def test_audit_warns_on_findings_or_a_scanner_failure(audit):
+    # A step with continue-on-error shows as passed; the warning makes a
+    # finding or a broken scanner visible in the run's annotations.
+    steps = audit["jobs"]["osv-scanner"]["steps"]
+    (report,) = [s for s in steps if s.get("name") == "Report findings or a scanner failure"]
+    assert report["if"] == ("steps.install.outcome == 'failure' || "
+                            "steps.scan.outcome == 'failure'")
+    assert report["run"].strip() == (
+        'echo "::warning::Dependency audit: findings or a scanner failure; '
+        "see this job's log.\"")
+    assert "continue-on-error" not in report
+    # It is the last step, after both it reads.
+    ids = [s.get("id") for s in steps]
+    assert steps[-1] is report
+    assert ids.index("install") < ids.index("scan") < len(steps) - 1
 
 
 _LOCAL_CALL = re.compile(r"^\./\.github/workflows/([^/@]+\.ya?ml)$")

@@ -18,14 +18,14 @@ All notable changes are recorded here. Format loosely follows
 ### Changed
 - #320 The macOS download is a `.dmg` instead of a `.zip`. The desktop
   downloads run on Windows 10 version 1809 or later, macOS 14 or later on
-  Apple silicon and 13 or later on Intel, and, except the Flatpak, Linux
+  Apple silicon and 13.5 or later on Intel, and, except the Flatpak, Linux
   with glibc 2.31 or later (Debian 11, Ubuntu 20.04 and newer). They no
   longer come with `THIRD_PARTY_NOTICES.txt`: the release text links the
   license texts at the tag and the third-party licenses section of the
   install guide, which gives the LGPL source and replacement information.
   The Docker image keeps its notices file.
 - #320 Lower floors: Python 3.10 from source, glibc 2.31 Linux builds,
-  macOS 13/14, Windows 10 1809; relaxed dependency floors. The dependency
+  macOS 13.5/14, Windows 10 1809; relaxed dependency floors. The dependency
   audit reports only; releases and the Docker image no longer wait for it.
 
 ## [0.5.0] - 2026-11-22

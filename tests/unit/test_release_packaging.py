@@ -458,7 +458,7 @@ def test_build_app_bundle_without_icon_omits_icon_key(tmp_path):
 # ── issue #320: the bundle declares the leg's macOS floor ───────────────
 @pytest.mark.parametrize("header, floor", [
     (_fake_macho("arm64"), "14.0"),
-    (_fake_macho("x86_64"), "13.0"),
+    (_fake_macho("x86_64"), "13.5"),
     # Universal or not a Mach-O: the higher floor, never a lower claim.
     (b"\xca\xfe\xba\xbe" + b"\x00" * 8, "14.0"),
     (b"not a mach-o binary\n", "14.0"),

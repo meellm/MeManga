@@ -6,7 +6,7 @@ ones. A frozen app needs at least the system the build used and that every
 bundled wheel declares. So the build is held to fixed floors:
 
     Linux    glibc 2.31 (Debian 11, Ubuntu 20.04 and later)
-    macOS    14.0 on Apple silicon, 13.0 on Intel
+    macOS    14.0 on Apple silicon, 13.5 on Intel
 
 Three checks, all run by .github/workflows/desktop-build.yml:
 

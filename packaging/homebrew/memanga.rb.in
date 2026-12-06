@@ -26,10 +26,9 @@ cask "memanga" do
   ]
 
   caveats <<~EOS
-    A release built without Apple notarization is signed only ad hoc,
-    without an Apple Developer ID. If macOS blocks the first launch of
-    MeManga, close the warning, then open System Settings > Privacy &
-    Security and click "Open Anyway" next to the message about MeManga.
-    Later launches open normally.
+    If macOS blocks the first launch of MeManga, close the warning, open
+    System Settings > Privacy & Security and click "Open Anyway" next to
+    the message about MeManga. This happens with releases that Apple has
+    not notarized; later launches open normally.
   EOS
 end

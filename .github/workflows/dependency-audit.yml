@@ -58,6 +58,7 @@ jobs:
       - uses: actions/checkout@v6
       - name: Install OSV-Scanner
         # The release binary, checked against its published SHA-256.
+        id: install
         continue-on-error: true
         shell: bash
         run: |
@@ -66,6 +67,7 @@ jobs:
           echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  $RUNNER_TEMP/osv-scanner" | sha256sum --check --strict
           chmod +x "$RUNNER_TEMP/osv-scanner"
       - name: Scan the dependency locks
+        id: scan
         continue-on-error: true
         shell: bash
         run: |
@@ -76,3 +78,9 @@ jobs:
             --lockfile=requirements.txt:requirements/dev.txt \
             --lockfile=requirements.txt:requirements/build.txt \
             --lockfile=package-lock.json:docs/package-lock.json
+      - name: Report findings or a scanner failure
+        # The steps above pass either way; this warning is what shows in
+        # the run's annotations.
+        if: steps.install.outcome == 'failure' || steps.scan.outcome == 'failure'
+        run: |
+          echo "::warning::Dependency audit: findings or a scanner failure; see this job's log."

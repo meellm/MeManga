@@ -83,9 +83,11 @@ def test_rendered_cask_downloads_the_release_dmg_for_each_arch():
 
 
 def test_rendered_cask_requires_each_arch_floor():
-    """macOS 14 (Sonoma) on Apple silicon and 13 (Ventura) on Intel, the
-    LSMinimumSystemVersion of each build. Current Homebrew takes a bare
-    symbol as the minimum; the old ">= :name" string is flagged."""
+    """macOS 14 (Sonoma) on Apple silicon and 13.5 (Ventura) on Intel, the
+    LSMinimumSystemVersion of each build. depends_on names major releases
+    only, so Intel is :ventura; the app's own Info.plist holds 13.5.
+    Current Homebrew takes a bare symbol as the minimum; the old
+    ">= :name" string is flagged."""
     cask = _render()
     assert ("  on_arm do\n"
             "    depends_on macos: :sonoma\n"
@@ -128,18 +130,21 @@ def test_rendered_cask_zaps_only_memanga_files():
 
 
 def test_rendered_cask_explains_the_unsigned_first_launch():
-    """Homebrew no longer removes the quarantine flag, so an app signed only
-    ad hoc is blocked once; the caveat gives Apple's Open Anyway route. One
-    template serves both signing modes, so it must hold for a notarized
-    release too: the ad-hoc case is conditional and the route an "if"."""
+    """Homebrew no longer removes the quarantine flag, so an app Apple has
+    not notarized is blocked once; the caveat gives Apple's Open Anyway
+    route. One template serves both signing modes, so it must hold for a
+    notarized release too: the route is an "if", tied to releases Apple has
+    not notarized."""
     cask = _render()
     caveats = " ".join(cask.split("  caveats <<~EOS\n", 1)[1].split("  EOS\n", 1)[0].split())
-    assert ("A release built without Apple notarization is signed only ad hoc, "
-            "without an Apple Developer ID.") in caveats
-    assert "If macOS blocks the first launch of MeManga, close the warning" in caveats
-    # Never claimed for every release: a notarized one has a Developer ID
-    # signature, and every one is signed at least ad hoc.
-    for claim in ("not signed", "MeManga is signed only ad hoc", "is not notarized",
+    assert caveats == (
+        "If macOS blocks the first launch of MeManga, close the warning, open "
+        "System Settings > Privacy & Security and click \"Open Anyway\" next to "
+        "the message about MeManga. This happens with releases that Apple has "
+        "not notarized; later launches open normally.")
+    # Never a flat claim about every release: a notarized one has a
+    # Developer ID signature, and every one is signed at least ad hoc.
+    for claim in ("not signed", "is not notarized", "MeManga is not",
                   "macOS blocks its first launch"):
         assert claim not in caveats, claim
     assert "System Settings > Privacy & Security" in caveats

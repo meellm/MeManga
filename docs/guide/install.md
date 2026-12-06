@@ -87,7 +87,7 @@ above stays the one for {{ release.tag }}.
 |---|---|
 | Windows 10 version 1809 or later, x64 | `MeManga-windows-x64-setup.exe` (installer), `MeManga-windows-x64.zip` |
 | macOS 14 or later, Apple silicon | `MeManga-macos-arm64.dmg` |
-| macOS 13 or later, Intel | `MeManga-macos-x64.dmg` |
+| macOS 13.5 or later, Intel | `MeManga-macos-x64.dmg` |
 | Linux, x64 | `MeManga-linux-x64.tar.gz`, `MeManga-linux-x86_64.AppImage`, `MeManga-linux-amd64.deb`, `MeManga-linux-x86_64.flatpak` |
 | Linux, ARM 64-bit | `MeManga-linux-arm64.tar.gz`, `MeManga-linux-aarch64.AppImage`, `MeManga-linux-arm64.deb`, `MeManga-linux-aarch64.flatpak` |
 

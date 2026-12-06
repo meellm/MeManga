@@ -13,7 +13,7 @@ name: Desktop build
 #
 # Every leg is held to its compatibility floor (issue #320), so the
 # downloads run on older systems too: glibc 2.31 on Linux (built in
-# Debian 11, on x86_64 and aarch64), macOS 14.0 on Apple silicon and 13.0
+# Debian 11, on x86_64 and aarch64), macOS 14.0 on Apple silicon and 13.5
 # on Intel, Windows 10 1809 (the installer's MinVersion).
 # packaging/check_floors.py checks the installed wheels before the build
 # and the built Linux and macOS apps after it.
@@ -96,7 +96,7 @@ jobs:
             artifact_name: MeManga
             asset_name: MeManga-macos-x64.dmg
             target_arch: x86_64
-            macos_min: "13.0"
+            macos_min: "13.5"
           # Linux builds inside Debian 11 (bullseye, glibc 2.31): a frozen
           # app needs the glibc of the system it was built on. The image is
           # pinned by digest (a multi-architecture index, so both legs run
