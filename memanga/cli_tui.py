@@ -692,18 +692,26 @@ def _read(flow: _Flow) -> None:
         return
 
 
+def _email_off_reason() -> Optional[str]:
+    """Why email delivery is not set up, or None when it is."""
+    if cli.config.email_enabled:
+        return None
+    mode = cli.config.delivery_mode
+    if mode != "email":
+        return f"Email delivery is off: the delivery mode is {escape(str(mode))}."
+    return "Email delivery is off: no Kindle address is set."
+
+
 def _send_status(pending: Dict[str, Any]) -> bool:
     """Print whether email delivery is set up and what is waiting; return
     whether sending can be offered."""
-    enabled = cli.config.email_enabled
+    reason = _email_off_reason()
+    enabled = reason is None
     if enabled:
         cli.console.print(f"Email delivery is set up, to {_kindle_address()}. "
                           f"{_SMTP_NOTE}")
     else:
-        mode = cli.config.delivery_mode
-        cli.console.print(
-            f"Email delivery is off: the delivery mode is {escape(str(mode))}."
-            if mode != "email" else "Email delivery is off: no Kindle address is set.")
+        cli.console.print(reason)
         cli.console.print("Sending is unavailable. Set it up in Settings.")
     if pending:
         count = sum(len(c) for c in pending.values())
@@ -806,8 +814,148 @@ def _send(flow: _Flow) -> None:
 # Setup and backup
 # ---------------------------------------------------------------------------
 
+def _smtp_address() -> str:
+    """``server:port`` from the settings, escaped. Reads no password."""
+    email = cli.EmailSettings.from_config(cli.config, resolve_password=False)
+    return escape(f"{email.smtp_server}:{email.smtp_port}")
+
+
 def _settings(flow: _Flow) -> None:
-    flow.run("config")
+    reason = _email_off_reason()
+    if reason is None:
+        cli.console.print(f"Email delivery is set up, to {_kindle_address()}. "
+                          "Options 3 and 4 test the sender, server and password.")
+    else:
+        cli.console.print(reason)
+        cli.console.print("Email tests are not offered until email delivery "
+                          "is set up (option 2).")
+    cli.console.print("[dim]Other settings: 'memanga config set KEY VALUE'; "
+                      "'memanga config set --help' lists the keys.[/dim]")
+    options = [("1", "Show settings"), ("2", "Change settings (guided)")]
+    if reason is None:
+        options += [("3", "Test the email login"),
+                    ("4", "Send a test PDF to the Kindle address")]
+    key = _choose(options, default="1")
+    if key == "1":
+        flow.run("config", "show")
+    elif key == "2":
+        cli.console.print("The guided setup asks for each setting; Enter keeps "
+                          "the current value where one is shown. It saves at "
+                          "the end, also when nothing was changed.")
+        cli.console.print("Ctrl-C or Ctrl-D stops it and closes the menu. "
+                          "Answers so far are then not saved, except a new app "
+                          "password: it is stored at once and can save the "
+                          "answers given before it.")
+        flow.run("config")
+    elif key == "3":
+        server = _smtp_address()
+        cli.console.print(f"The login test connects to {server} and signs in "
+                          "with the sender address and the app password. No "
+                          "message is sent.")
+        if not _confirm(f"Log in to {server} now?"):
+            raise _Back
+        flow.run("config", "email", "--test")
+    else:
+        cli.console.print(f"MeManga tries to email a small test PDF to "
+                          f"{_kindle_address()} through {_smtp_address()}.")
+        cli.console.print("Acceptance by the mail server does not prove it "
+                          "reached the Kindle; the command says how to check.")
+        if not _confirm("Send the test PDF now?"):
+            raise _Back
+        flow.run("config", "email", "--send-test")
+
+
+def _diagnostics(flow: _Flow) -> None:
+    cli.console.print("Local checks contact no server, start no browser and "
+                      "change no setting. They test folders by creating and "
+                      "removing an empty file, read the scheduler entries, and "
+                      "look up the stored app password (in email mode) and "
+                      "where tracker sign-ins are kept.")
+    cli.console.print("The email login test is under Settings.")
+    key = _choose([
+        ("1", "Run local checks"),
+        ("2", "Run local checks and start the browsers"),
+        ("3", "First-run setup"),
+    ], default="1")
+    if key == "1":
+        flow.run("doctor")
+        return
+    if key == "2":
+        cli.console.print("Firefox and Chromium are started without a window on "
+                          "an empty local page; no site is contacted. This can "
+                          "take a minute.")
+        flow.run("doctor", "--launch-browsers")
+        return
+    cli.console.print("Setup creates the config file and the download folder if "
+                      "they are missing, then starts Firefox and Chromium once "
+                      "to check that they work. It installs no system packages.")
+    choice = _choose([
+        ("1", "Run setup, download nothing"),
+        ("2", "Run setup and download missing browsers"),
+    ])
+    if choice == "1":
+        flow.run("setup", "--no-install-browsers")
+        return
+    folder = escape(os.environ.get("PLAYWRIGHT_BROWSERS_PATH")
+                    or "Playwright's default browser folder")
+    cli.console.print("Missing Firefox or Chromium builds are downloaded from "
+                      f"the internet: several hundred MB, saved in {folder}. "
+                      "If none is missing, nothing is downloaded.")
+    cli.console.print("A download can take up to 30 minutes. Ctrl-C stops it "
+                      "and closes the menu.")
+    if not _confirm("Run setup and download missing browsers now?"):
+        raise _Back
+    flow.run("setup", "--install-browsers")
+
+
+def _sources(flow: _Flow) -> None:
+    while True:
+        query = _ask_text("Domain contains (Enter for all sources, b to go back)")
+        if query.startswith("-") or any(c.isspace() for c in query):
+            cli.console.print("[prompt.invalid]Enter part of a domain, such as "
+                              "mangadex.")
+            continue
+        break
+    key = _choose([
+        ("1", "All"),
+        ("2", "Included in search"),
+        ("3", "Not searched"),
+        ("4", "With a saved warning or error"),
+    ], default="1")
+    flags = {"1": [], "2": ["--search=included"], "3": ["--search=not-searched"],
+             "4": ["--health=warning", "--health=error"]}[key]
+    flow.run("sources", *flags, *([query] if query else []))
+
+
+def _trackers(flow: _Flow) -> None:
+    # A saved connection record, as `tracker sync` checks; whether its
+    # sign-in still works is known only when the tracker is contacted.
+    connected = [p for p in cli.PROVIDERS
+                 if cli.state.trackers.get_account(p) is not None]
+    if not connected:
+        cli.console.print("No tracker is connected, so a sync preview is not "
+                          "offered. Connecting, importing lists, linking series "
+                          "and sending progress are done on the command line; "
+                          "see 'memanga tracker --help'.")
+        flow.run("tracker", "status")
+        return
+    key = _choose([
+        ("1", "Show connections"),
+        ("2", "Preview a sync"),
+    ], default="1")
+    if key == "1":
+        flow.run("tracker", "status")
+        return
+    cli.console.print("The preview reads your lists on the connected trackers "
+                      "over the network, with the saved sign-in, which may "
+                      "need renewing. It sends no progress and changes no "
+                      "series.")
+    cli.console.print("It can renew a MyAnimeList sign-in and record that a "
+                      "sign-in or a tracker needs attention. Ctrl-C stops it "
+                      "and closes the menu.")
+    cli.console.print("To send progress, run 'memanga tracker sync' on the "
+                      "command line.")
+    flow.run("tracker", "sync", "--dry-run")
 
 
 def _schedule(flow: _Flow) -> None:
@@ -880,8 +1028,9 @@ def _help(flow: _Flow) -> None:
         "[bold]Help[/bold]",
         "Each entry runs a memanga command; 'memanga --help' lists every "
         "command and option.",
-        "Not in this menu: tracker, sources, doctor, setup, open, watch, "
-        "and list sorting. Run them as commands, for "
+        "Not in this menu: connecting trackers and sending progress to them, "
+        "single settings ('memanga config set'), open, watch, and list "
+        "sorting. Run them as commands, for "
         "example 'memanga open TITLE'.",
     ]
     if os.environ.get("MEMANGA_CLI_ONLY"):
@@ -925,6 +1074,9 @@ ENTRIES: List[_Entry] = [
     _Entry("7", "Setup", "Settings", _settings),
     _Entry("8", "Setup", "Schedule", _schedule),
     _Entry("9", "Setup", "Status", _status),
+    _Entry("d", "Setup", "Diagnostics and setup", _diagnostics),
+    _Entry("o", "Setup", "Sources", _sources),
+    _Entry("t", "Setup", "Trackers", _trackers),
     _Entry("e", "Backup", "Export library", _export),
     _Entry("i", "Backup", "Import library", _import),
     _Entry("?", None, "Help", _help),

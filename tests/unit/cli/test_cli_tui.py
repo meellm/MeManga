@@ -37,7 +37,8 @@ class _Tty(io.StringIO):
 
 RECORDED = ("cmd_add", "cmd_update", "cmd_remove", "cmd_check", "cmd_failed",
             "cmd_config", "cmd_cron", "cmd_status", "cmd_export", "cmd_import",
-            "cmd_search", "cmd_path", "cmd_read", "cmd_send")
+            "cmd_search", "cmd_path", "cmd_read", "cmd_send", "cmd_doctor",
+            "cmd_setup", "cmd_sources", "cmd_tracker")
 
 BACKED_UP = {
     "title": "Alpha", "status": "reading", "send_to_kindle": True,
@@ -85,6 +86,8 @@ def email_on(cfg_dir):
         config = Config(cfg_dir)
         config.set("delivery.mode", "email")
         config.set("email.kindle_email", "reader@kindle.invalid")
+        config.set("email.smtp_server", "127.0.0.1")
+        config.set("email.smtp_port", 1)
         config.set("delivery.delete_after_send", delete_after_send)
         config.save()
     return _on
@@ -145,7 +148,9 @@ def test_header_and_menu_have_no_kindle_or_emoji(drive, calls):
     assert out.isascii()
     for label in ("List manga", "Show download folder", "Check for new chapters",
                   "Mark chapters read or unread", "Send to Kindle",
-                  "Import library", "Help", "Quit"):
+                  "  7  Settings", "  9  Status", "  d  Diagnostics and setup",
+                  "  o  Sources", "  t  Trackers", "Import library", "Help",
+                  "Quit"):
         assert label in out
     assert calls == []
 
@@ -185,8 +190,9 @@ def test_help_names_desktop_reader_only_outside_cli_only(drive, calls,
     assert "memanga --gui" in out
     assert "cannot start" in out
     missing = out.split("Not in this menu:")[1].split(".")[0]
-    assert "search" not in missing and "send" not in missing
-    assert "failed" not in missing
+    for covered in ("search", "send,", "failed", "sources", "doctor", "setup"):
+        assert covered not in missing
+    assert "connecting trackers and sending progress to them" in missing
     monkeypatch.setenv("MEMANGA_CLI_ONLY", "1")
     _, out, _ = drive("?", "q")
     assert "--gui" not in out
@@ -210,8 +216,12 @@ def test_back_at_a_menu_question_changes_nothing(drive, calls, seed, lines):
     ("3", "#1", "b"), ("3", "#1", "5", "b"), ("p", "b"), ("r", "#1", "b"),
     ("r", "#1", "1"),  # Ctrl-D at the chapter question
     ("5", "#1", "3", "b"), ("5", "#1", "", "4", "^C"), ("s", "b"),
+    ("7", "b"), ("d", "^C"), ("d", "3", "b"), ("d", "3", "2", "^C"),
+    ("o", "b"), ("o", "", "b"),
 ], ids=["list", "add", "search", "search-source", "edit", "backup", "path",
-        "read", "chapters-eof", "check-start", "check-stop", "send"])
+        "read", "chapters-eof", "check-start", "check-stop", "send",
+        "settings", "diagnostics", "setup-choice", "setup-confirm",
+        "sources-query", "sources-filter"])
 def test_back_at_menu_flow_questions_changes_nothing(drive, calls, seed, lines):
     seed(BACKED_UP)
     code, out, _ = drive(*lines)
@@ -651,6 +661,92 @@ def test_edit_summary_marks_kindle_inactive_without_email(drive, calls, seed,
     email_on()
     _, out, _ = drive("3", "#1", "b", "q")
     assert "Kindle: on (follows email.kindle_scope)\n" in out
+
+
+# ── Settings, diagnostics, sources, trackers ───────────────────────────
+
+def test_enter_through_setup_menus_only_reads(drive, calls):
+    drive("7", "", "d", "", "o", "", "", "t", "q")
+    assert [(name, vars(args)) for name, args in calls] == [
+        ("cmd_config", parsed("config", "show")),
+        ("cmd_doctor", parsed("doctor")),
+        ("cmd_sources", parsed("sources")),
+        ("cmd_tracker", parsed("tracker", "status")),
+    ]
+
+
+def test_settings_without_email_offers_no_tests(drive, calls):
+    _, out, _ = drive("7", "3", "b", "7", "2", "q")
+    assert "Email delivery is off: the delivery mode is local." in out
+    assert ("Email tests are not offered until email delivery is set up "
+            "(option 2).") in out
+    assert "Test the email login" not in out
+    assert "Please select one of the available options" in out
+    assert "Enter keeps the current value where one is shown." in out
+    assert "except a new app password: it is stored at once" in out
+    assert only(calls, "cmd_config") == [parsed("config")]
+
+
+def test_email_tests_state_effects_and_need_yes(drive, calls, email_on):
+    email_on()
+    _, out, _ = drive("7", "3", "", "7", "4", "", "7", "3", "y",
+                      "7", "4", "y", "q")
+    assert "Email delivery is set up, to ***@kindle.invalid." in out
+    assert "reader@" not in out
+    assert ("The login test connects to 127.0.0.1:1 and signs in with the "
+            "sender address and the app password. No message is sent.") in out
+    assert "Log in to 127.0.0.1:1 now?" in out
+    assert ("MeManga tries to email a small test PDF to ***@kindle.invalid "
+            "through 127.0.0.1:1.") in out
+    assert "does not prove it reached the Kindle" in out
+    assert out.count("Cancelled. Nothing was changed.") == 2
+    assert only(calls, "cmd_config") == [
+        parsed("config", "email", "--test"),
+        parsed("config", "email", "--send-test"),
+    ]
+
+
+def test_diagnostics_and_setup_flags(drive, calls, monkeypatch):
+    monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", "/opt/[pw]")
+    _, out, _ = drive("d", "2", "d", "3", "", "1", "d", "3", "2", "",
+                      "d", "3", "2", "y", "q")
+    assert "creating and removing an empty file" in out
+    assert "no site is contacted" in out
+    assert "installs no system packages" in out
+    assert "saved in /opt/[pw]." in out
+    assert "Cancelled. Nothing was changed." in out
+    assert only(calls, "cmd_doctor") == [parsed("doctor", "--launch-browsers")]
+    setups = only(calls, "cmd_setup")
+    assert setups == [parsed("setup", "--no-install-browsers"),
+                      parsed("setup", "--install-browsers")]
+    assert [s["install_browsers"] for s in setups] == [False, True]
+    assert all(not d["smtp"] for d in only(calls, "cmd_doctor"))
+
+
+def test_sources_query_and_filters(drive, calls):
+    _, out, _ = drive("o", "-x", "a b", "manga", "2", "o", "", "4",
+                      "o", "dex", "3", "q")
+    assert out.count("Enter part of a domain, such as mangadex.") == 2
+    sources = only(calls, "cmd_sources")
+    assert sources == [
+        parsed("sources", "--search=included", "manga"),
+        parsed("sources", "--health=warning", "--health=error"),
+        parsed("sources", "--search=not-searched", "dex"),
+    ]
+    assert sources[1]["health"] == ["warning", "error"]
+
+
+def test_trackers_preview_only_with_a_saved_connection(drive, calls, records):
+    _, out, _ = drive("t", "q")
+    assert "No tracker is connected, so a sync preview is not offered." in out
+    assert "Preview a sync" not in out
+    assert only(calls, "cmd_tracker") == [parsed("tracker", "status")]
+    records.trackers.connect_account("anilist", 424242, "reader")
+    _, out, _ = drive("t", "", "t", "2", "q")
+    assert "may need renewing" in out
+    assert "To send progress, run 'memanga tracker sync'" in out
+    assert only(calls, "cmd_tracker")[1:] == [
+        parsed("tracker", "status"), parsed("tracker", "sync", "--dry-run")]
 
 
 def test_schedule_defaults_to_status_and_remove_asks(drive, calls):
