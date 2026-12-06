@@ -433,13 +433,81 @@ def test_flatpak_gate_checks_the_manifest_runtime_and_permissions():
     for arg in manifest["finish-args"]:
         key, value = arg[2:].split("=", 1)
         granted.setdefault(key, []).append(value)
-    for key, plural in (("share", "shared"), ("socket", "sockets"),
-                        ("device", "devices"), ("filesystem", "filesystems")):
+    for key, plural in (("share", "shared"), ("device", "devices"),
+                        ("filesystem", "filesystems")):
         expected = " ".join(sorted(granted.pop(key)))
-        assert f'[ "$(perm_set {plural})" = "{expected}" ]' in code, key
+        assert f'expect_perms {plural} "{expected}"' in code, key
+    # flatpak may list fallback-x11 as x11 too; x11 alone is never accepted.
+    sockets = " ".join(sorted(granted.pop("socket")))
+    assert sockets == "fallback-x11 wayland"
+    assert f'"{sockets}" | "{sockets} x11") ;;' in code
     (name,) = granted.pop("talk-name")
-    assert f"grep -qxF '{name}=talk'" in code
+    assert f'[ "$names" = "{name}=talk" ]' in code
     assert not granted
+    # No other kind of permission (features, persistent, ...).
+    assert '[ "$keys" = "devices filesystems shared sockets" ]' in code
+    assert 'echo "$perms"\ncheck_permissions\n' in code
+
+
+# What `flatpak info --user --show-permissions` printed for the bundle on
+# the ubuntu-24.04 runner (flatpak 1.14.6): fallback-x11 shows as x11 too.
+FLATPAK_1_14_PERMISSIONS = """\
+[Context]
+shared=network;ipc;
+sockets=x11;wayland;fallback-x11;
+devices=dri;
+filesystems=xdg-download;
+
+[Session Bus Policy]
+org.freedesktop.secrets=talk
+"""
+
+
+def _check_permissions(text):
+    return subprocess.run(["bash", str(CHECK_FLATPAK), "--permissions"], input=text,
+                          capture_output=True, text=True)
+
+
+@needs_bash
+@pytest.mark.parametrize("text", [
+    FLATPAK_1_14_PERMISSIONS,
+    FLATPAK_1_14_PERMISSIONS.replace("sockets=x11;wayland;fallback-x11;",
+                                     "sockets=wayland;fallback-x11;"),
+    FLATPAK_1_14_PERMISSIONS.replace("shared=network;ipc;", "shared=ipc;network"),
+], ids=["flatpak-1.14", "fallback-x11-alone", "other-order"])
+def test_flatpak_gate_accepts_the_manifest_permissions(text):
+    result = _check_permissions(text)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "OK: the permissions are the manifest's" in result.stdout
+
+
+@needs_bash
+@pytest.mark.parametrize("old, new, message", [
+    ("sockets=x11;wayland;fallback-x11;", "sockets=x11;wayland;fallback-x11;pulseaudio;",
+     "sockets is 'fallback-x11 pulseaudio wayland x11'"),
+    ("sockets=x11;wayland;fallback-x11;", "sockets=x11;wayland;fallback-x11;ssh-auth;",
+     "sockets is 'fallback-x11 ssh-auth wayland x11'"),
+    ("sockets=x11;wayland;fallback-x11;", "sockets=x11;wayland;", "sockets is 'wayland x11'"),
+    ("sockets=x11;wayland;fallback-x11;", "sockets=wayland;", "sockets is 'wayland'"),
+    ("shared=network;ipc;", "shared=network;", "shared is 'network'"),
+    ("devices=dri;", "devices=dri;all;", "devices is 'all dri'"),
+    ("filesystems=xdg-download;", "filesystems=xdg-download;home;",
+     "filesystems is 'home xdg-download'"),
+    ("filesystems=xdg-download;\n", "filesystems=xdg-download;\nfeatures=devel;\n",
+     "the [Context] permissions are 'devices features filesystems shared sockets'"),
+    ("org.freedesktop.secrets=talk", "org.freedesktop.secrets=own",
+     "the D-Bus policy is 'org.freedesktop.secrets=own'"),
+    ("org.freedesktop.secrets=talk",
+     "org.freedesktop.secrets=talk\norg.freedesktop.Notifications=talk", "the D-Bus policy"),
+    ("org.freedesktop.secrets=talk\n", "org.freedesktop.secrets=talk\n\n"
+     "[System Bus Policy]\norg.freedesktop.NetworkManager=talk\n", "the D-Bus policy"),
+    ("devices=dri;\n", "", "the [Context] permissions are 'filesystems shared sockets'"),
+])
+def test_flatpak_gate_rejects_other_permissions(old, new, message):
+    assert old in FLATPAK_1_14_PERMISSIONS
+    result = _check_permissions(FLATPAK_1_14_PERMISSIONS.replace(old, new))
+    assert result.returncode == 1, result.stdout
+    assert f"::error::{message}" in result.stderr
 
 
 def test_flatpak_gate_installs_runs_and_uninstalls():
@@ -456,10 +524,34 @@ def test_flatpak_gate_installs_runs_and_uninstalls():
     uninstall = 'flatpak uninstall --user -y --noninteractive --delete-data "$app_id"'
     assert code.index("--bundle") < code.index(verify) < code.index(launch) \
         < code.index(uninstall)
-    # The linter's Flathub rules do not apply to a bundle: it never gates.
+    # The linter's Flathub rules do not apply to a bundle: it never gates,
+    # and it runs after every check, with time limits.
     for target in ('manifest "$work/$app_id.yml"', 'repo "$work/repo"'):
         line = [ln for ln in code.splitlines() if target in ln]
         assert line and line[0].rstrip().endswith("|| true"), target
+        assert code.index(uninstall) < code.index(target)
+    assert "timeout 900 flatpak install --user -y --noninteractive flathub " \
+        "org.flatpak.Builder" in code
+
+
+def test_gates_print_diagnostics_on_failure():
+    for script, first_check in ((CHECK_FLATPAK, "\nflatpak --version\n"),
+                                (CHECK_SNAP, "\nsnap version\n")):
+        code = _code(script)
+        assert 'if [ "$status" -ne 0 ]; then\n    diagnose\n  fi' in code, script.name
+        assert "-name runtime.log" in code and "ldd" in code, script.name
+        # The trap is set before the first check that can fail.
+        assert code.index("\ntrap on_exit EXIT\n") < code.index(first_check), script.name
+    flatpak = _code(CHECK_FLATPAK)
+    for line in ('flatpak info --user --show-permissions "$app_id"',
+                 'flatpak run --user --command=sh "$app_id"',
+                 'flatpak run -v --user --command=true "$app_id"'):
+        assert line in flatpak
+    snap = _code(CHECK_SNAP)
+    for line in ("snap changes", "snap tasks --last=install", 'snap connections "$name"',
+                 "apparmor=\"DENIED\"|type=1326", "journalctl -u snapd",
+                 'snap run --shell "$name"'):
+        assert line in snap
 
 
 def test_snap_gate_connections_match_the_snap_plugs():
@@ -578,10 +670,14 @@ def test_sandbox_job_calls_the_scripts():
         'bash packaging/linux/check_flatpak.sh "${{ matrix.flatpak_name }}" '
         'notices/THIRD_PARTY_NOTICES.txt "$RUNNER_TEMP/memanga-flatpak"')
     assert _flat(_step("Build the snap")) == (
+        'status=0 '
         'sudo python3 packaging/linux/linux_package.py snap '
         '--app "app/MeManga-${{ matrix.platform }}" '
         '--arch "${{ matrix.snap_arch }}" --out "${{ matrix.snap_name }}" '
-        '--work "$RUNNER_TEMP/memanga-snap" '
+        '--work "$RUNNER_TEMP/memanga-snap" || status=$? '
+        'if [ "$status" -ne 0 ]; then '
+        "sudo find /root -path '*/snapcraft/log/*.log' -exec tail -n 300 {} + || true "
+        'exit "$status" fi '
         'sudo chown "$(id -u):$(id -g)" "${{ matrix.snap_name }}"')
     assert _flat(_step("Verify the snap")) == (
         'bash packaging/linux/check_snap.sh "${{ matrix.snap_name }}" '
@@ -589,6 +685,19 @@ def test_sandbox_job_calls_the_scripts():
     for name in ("Build the Flatpak bundle", "Verify the Flatpak bundle",
                  "Build the snap", "Verify the snap"):
         assert _step(name)["timeout-minutes"] <= 30, name
+
+
+def test_sandbox_job_checks_the_snap_when_the_flatpak_failed():
+    # One run reports both packages; the upload still needs every step.
+    assert _step("Unpack the checked Linux app")["id"] == "unpack"
+    build = _step("Build the snap")
+    assert build["id"] == "build-snap"
+    assert build["if"] == "${{ !cancelled() && steps.unpack.outcome == 'success' }}"
+    assert _step("Verify the snap")["if"] == (
+        "${{ !cancelled() && steps.build-snap.outcome == 'success' }}")
+    for name in ("Build the Flatpak bundle", "Verify the Flatpak bundle",
+                 "Upload the Flatpak bundle and snap"):
+        assert "if" not in _step(name), name
 
 
 def test_sandbox_job_uploads_both_files_as_release_assets():
