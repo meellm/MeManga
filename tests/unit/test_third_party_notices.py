@@ -1212,8 +1212,9 @@ def test_workflow_ships_windows_as_zipped_onedir_and_gates_it():
     _, playwright = _step("Verify Playwright works inside the built executable (Windows)")
     assert r'.\release\MeManga\${{ matrix.artifact_name }}' in playwright["run"]
     package_i, package = _step("Package artifact for upload")
-    assert 'mv release/MeManga "$base"' in package["run"]
-    assert "shutil.make_archive(sys.argv[1], 'zip', '.', sys.argv[1])" in package["run"]
+    # The folder inside the .zip is named after it (issue #320 script).
+    assert ('python packaging/windows/windows_package.py zip --app release/MeManga '
+            '--out "$asset"') in package["run"]
     gate_i, gate = _step("Verify Windows archive keeps LGPL files replaceable")
     assert gate["if"] == "runner.os == 'Windows'"
     assert "shutil.unpack_archive" in gate["run"]

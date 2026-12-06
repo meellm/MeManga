@@ -339,15 +339,15 @@ def test_workflow_validates_packaged_macos_app():
 
 def test_package_step_handles_macos_without_renaming():
     """The unified package step must leave the macOS .zip produced by the
-    app-packaging step in place while still renaming Windows/Linux binaries."""
+    app-packaging step in place while still renaming the Linux folder."""
     step = _step_named("Package artifact for upload")
     assert step is not None
     assert step.get("id") == "package"
     run = step.get("run", "")
     assert 'if [ "${{ runner.os }}" = "macOS" ]' in run
     assert 'echo "upload_path=$asset"' in run
-    # Windows / Linux: the one-folder app is renamed to the asset's base
-    # name before it is archived (issue #381).
+    # Linux: the one-folder app is renamed to the asset's base name before
+    # it is archived (issue #381). Windows: see test_windows_packaging.py.
     assert 'mv release/MeManga "$base"' in run
 
 # ── issue #163: packaging/macos_app.py behaviour (runs off macOS) ────────

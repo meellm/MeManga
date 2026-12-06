@@ -43,10 +43,13 @@ jobs:
           # under the asset's base name; artifact_name is the launcher inside
           # release/MeManga/. macOS ships the one-file executable in an .app.
           # platform names the leg's workflow artifacts.
+          # Windows also ships an installer, setup_name (issue #320),
+          # made by packaging/windows/memanga.iss.
           - os: windows-latest
             platform: windows-x64
             artifact_name: MeManga.exe
             asset_name: MeManga-windows-x64.zip
+            setup_name: MeManga-windows-x64-setup.exe
           # macos-latest is an Apple Silicon (arm64) runner. The built
           # binary ships wrapped in MeManga.app inside a .zip (issue #163)
           # so the download is a normal double-clickable app, not a raw
@@ -506,27 +509,43 @@ jobs:
             exit 1
           fi
 
+      - name: Build Windows installer
+        # Issue #320: Inno Setup (preinstalled on the runner) compiles
+        # packaging/windows/memanga.iss over the self-tested one-folder app
+        # into the per-user installer. The script requires Inno Setup 6.3
+        # or later; ISCC prints its version first.
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python packaging/windows/windows_package.py installer --app release/MeManga --out-dir .
+
       - name: Package artifact for upload
         id: package
         shell: bash
         # The Windows .zip and Linux tarball hold the one-folder app
         # (issue #381) under the asset's base name; macOS uploads the
-        # archived MeManga.app as it is.
+        # archived MeManga.app as it is. Windows uploads the installer
+        # with its .zip (one path per line).
         run: |
           asset="${{ matrix.asset_name }}"
           base="${asset%.zip}"
           if [ "${{ runner.os }}" = "macOS" ]; then
             echo "upload_path=$asset" >> "$GITHUB_OUTPUT"
-          else
+          elif [ "${{ runner.os }}" = "Windows" ]; then
+            python packaging/windows/windows_package.py zip --app release/MeManga --out "$asset"
+            {
+              echo "upload_path<<UPLOAD_PATHS"
+              echo "$asset"
+              echo "${{ matrix.setup_name }}"
+              echo "UPLOAD_PATHS"
+            } >> "$GITHUB_OUTPUT"
+          elif [ "${{ runner.os }}" = "Linux" ]; then
             mv release/MeManga "$base"
-            if [ "${{ runner.os }}" = "Linux" ]; then
-              chmod +x "$base/${{ matrix.artifact_name }}"
-              tar -czf "${base}.tar.gz" "$base"
-              echo "upload_path=${base}.tar.gz" >> "$GITHUB_OUTPUT"
-            else
-              python -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', '.', sys.argv[1])" "$base"
-              echo "upload_path=$asset" >> "$GITHUB_OUTPUT"
-            fi
+            chmod +x "$base/${{ matrix.artifact_name }}"
+            tar -czf "${base}.tar.gz" "$base"
+            echo "upload_path=${base}.tar.gz" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No packaging for ${{ runner.os }}"
+            exit 1
           fi
 
       - name: Verify Linux archive preserves the executable bit
@@ -569,6 +588,18 @@ jobs:
           python -c "import shutil, sys; shutil.unpack_archive(sys.argv[1], sys.argv[2])" "$asset" "$workdir"
           python packaging/third_party_notices.py check-bundle "$workdir/$base" \
             --notices release/THIRD_PARTY_NOTICES.txt
+
+      - name: Verify Windows installer installs, runs and uninstalls
+        # Issue #320 gate on the exact setup that gets uploaded: a silent
+        # per-user install, its uninstall entry and Start Menu shortcut,
+        # check-bundle on the installed folder, the installed MeManga.exe
+        # --verify-playwright, then a silent uninstall that removes the
+        # program folder and keeps the user's settings.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./packaging/windows/check_installer.ps1 -Setup ".\${{ matrix.setup_name }}" `
+            -Notices release/THIRD_PARTY_NOTICES.txt
 
       - name: Upload artifact
         # release.yml downloads every MeManga-* artifact of the run as the
