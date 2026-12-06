@@ -23,7 +23,11 @@ folder can be inside one of the other folders.
 | Config folder | See [where MeManga keeps its files](./install#where-memanga-keeps-its-files). | Settings and library (`config.yaml`), downloads and reading history (`state.json`), log files, the cover cache (`covers`) |
 | Download folder | Shown in **Settings → General → Download Directory**. It starts as `Downloads/MeManga` in your user folder, and it is that folder too when `config.yaml` has no `delivery.download_dir` setting. Only when the setting is there without a value (`download_dir:` or `null`) is it `downloads` inside the config folder. | The chapters you downloaded |
 | Browser components | Windows: `%LOCALAPPDATA%\ms-playwright`. macOS: `~/Library/Caches/ms-playwright`. Linux: `ms-playwright` in `$XDG_CACHE_HOME`, or `~/.cache/ms-playwright` | Firefox and Chromium for MeManga, and possibly for other programs that use Playwright |
-| The program | Where you saved or unpacked it | The desktop app, or the folder you installed the command line in |
+| The program | Where you saved or unpacked it, or where the installer or package put it | The desktop app, or the folder you installed the command line in |
+
+The Flatpak of the development version keeps its config folder and browser
+components in `~/.var/app/io.github.meellm.MeManga`; see
+[where MeManga keeps its files](./install#where-memanga-keeps-its-files).
 
 To open the config folder, choose **Settings → Advanced → Open logs folder**
 in the desktop app. On the command line, `memanga config path` prints where
@@ -34,22 +38,31 @@ lists everything in it.
 
 ### Windows says it protected your PC
 
-The Windows download is not signed, so Windows SmartScreen may stop it the
-first time. If you downloaded the file from the
+The Windows downloads are not signed, so Windows SmartScreen may stop them
+the first time, with **Windows protected your PC** and the publisher
+**Unknown publisher**. This applies to the `.zip` and, in the development
+version, to the installer. If you downloaded the file from the
 <a :href="release.url">release page</a>, choose **More info**, then
 **Run anyway**.
 
 ### macOS says the app cannot be opened
 
-macOS may refuse to open a build that is not signed or notarized, for example
-with the message **MeManga is damaged and can't be opened**. Apple describes
+macOS may refuse to open a build that is not signed with an Apple Developer
+ID or not notarized, for example with the message **Apple could not verify
+“MeManga” is free of malware that may harm your Mac or compromise your
+privacy.** or **MeManga is damaged and can't be opened**. This applies to
+the app from the `.zip` and, in the development version, to the app you
+copied from the `.dmg`, which without notarization has only an ad-hoc
+signature. Apple describes
 how to open such an app
 ([Apple Support](https://support.apple.com/en-us/102445)):
 
-1. Try to open **MeManga.app** once, and close the message.
-2. Open **System Settings → Privacy & Security**, scroll down and choose
-   **Open Anyway**.
-3. Choose **Open** in the message that follows.
+1. Try to open **MeManga.app** once, and close the message without moving
+   the app to the Trash, for example with **Done**.
+2. Open **System Settings → Privacy & Security**, scroll down to
+   **Security** and choose **Open Anyway** for MeManga.
+3. Confirm in the messages that follow, and enter your password when macOS
+   asks for it.
 
 If **Privacy & Security** does not offer **Open Anyway**, you can still use
 the [command line from source](./install#command-line-from-source) or, if you
@@ -66,13 +79,18 @@ have.
 
 ### There is no download for your system
 
-The desktop download exists for Windows on x64, macOS on Apple silicon and
-Intel, and Linux on x64. There is none for Linux on ARM, such as a Raspberry
-Pi, or for 32-bit systems.
+The {{ release.tag }} desktop download exists for Windows on x64, macOS on
+Apple silicon and Intel, and Linux on x64. There is none for Linux on ARM,
+such as a Raspberry Pi, or for 32-bit systems.
 
 On a Raspberry Pi or another 64-bit ARM Linux system, use the
 [command line from source](./install#command-line-from-source) or the
 [Docker image](./docker), which is published for `arm64`.
+
+The development version adds Linux downloads for 64-bit ARM; they need
+glibc 2.31 or later, except the Flatpak. See
+[Downloads in the development version](./install#development-version-downloads).
+There is still none for 32-bit systems.
 
 ### MeManga is already running
 
@@ -317,7 +335,17 @@ download folder is outside the folders you remove, so check that first.
    folder of the command line from source with its virtual environment. For
    a package install, run `pipx uninstall memanga` or
    `uv tool uninstall memanga`, or remove its virtual environment. For Docker,
-   see [Docker](./docker).
+   see [Docker](./docker). The downloads of the development version are
+   removed this way:
+   - Windows installer: in **Settings → Apps**, choose **MeManga**, then
+     **Uninstall**. It removes the program folder and keeps the config
+     folder and the browser components.
+   - macOS `.dmg`: move **MeManga** from **Applications** to the Trash.
+   - `.deb`: `sudo apt remove memanga`.
+   - Flatpak: `flatpak uninstall --user io.github.meellm.MeManga`. With
+     `--delete-data` it also deletes `~/.var/app/io.github.meellm.MeManga`,
+     which holds the Flatpak's config folder, so do step 3 first.
+   - AppImage, `.tar.gz` and `.zip`: delete the file or folder.
 5. **Rename the config folder**, for example to `memanga-removed`, and
    delete it once you are sure you do not need it, and only after step 3.
    It holds your settings, library, reading history and logs. If you might

@@ -163,7 +163,8 @@ the outputs on each system and how a version is released.
 Signing and notarization of the macOS downloads are optional and need a
 paid Apple Developer Program membership. The release workflow uses them
 only when all six repository secrets are set; without them it still
-publishes unsigned, unnotarized `MeManga.app` zips. The secrets and what
+publishes the `MeManga.app` disk images, signed only ad hoc, without a
+Developer ID, and not notarized. The secrets and what
 the workflow checks are listed under
 [macOS signing and notarization](https://meellm.github.io/MeManga/developer/build-release#macos-signing-and-notarization).
 

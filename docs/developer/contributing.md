@@ -7,7 +7,7 @@ start a translation. To use MeManga rather than work on it, see
 
 ## Install for development
 
-You need Git and Python 3.11.5 or newer. CI tests Python 3.11, 3.12 and
+You need Git and Python 3.10 or newer. CI tests Python 3.10, 3.12 and
 3.13.
 
 The development install uses the same two steps as CI: first the pinned
@@ -152,7 +152,7 @@ The workflows in `.github/workflows/` run on GitHub:
 - **tests:** the whole default run, on Linux with Python 3.12, in four
   shards: `core` (`tests/unit` without `tests/unit/gui`, and
   `tests/scrapers`), `gui-pages`, `gui` and `integration`.
-- **core tests:** `tests/unit` without `tests/unit/gui`, on Python 3.11 and
+- **core tests:** `tests/unit` without `tests/unit/gui`, on Python 3.10 and
   3.13 on Linux and on Python 3.12 on Windows. On macOS (Python 3.12) only
   for pushes to `main`, runs by hand and releases, not for pull requests.
 

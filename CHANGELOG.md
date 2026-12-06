@@ -6,6 +6,28 @@ All notable changes are recorded here. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- #320 More desktop downloads: a Windows installer
+  (`MeManga-windows-x64-setup.exe`, for the current user, without
+  administrator rights) next to the portable `.zip`; macOS disk images
+  (`MeManga-macos-arm64.dmg`, `MeManga-macos-x64.dmg`); and for Linux on x64
+  and arm64 the `.tar.gz`, an AppImage, a `.deb` and a Flatpak bundle. Each
+  release lists the SHA-256 of every download in `SHA256SUMS` and has a
+  build provenance attestation for them.
+
+### Changed
+- #320 The macOS download is a `.dmg` instead of a `.zip`. The desktop
+  downloads run on Windows 10 version 1809 or later, macOS 14 or later on
+  Apple silicon and 13 or later on Intel, and, except the Flatpak, Linux
+  with glibc 2.31 or later (Debian 11, Ubuntu 20.04 and newer). They no
+  longer come with `THIRD_PARTY_NOTICES.txt`: the release text links the
+  license texts at the tag and the third-party licenses section of the
+  install guide, which gives the LGPL source and replacement information.
+  The Docker image keeps its notices file.
+- Lower floors: Python 3.10 from source, glibc 2.31 Linux builds, macOS
+  13/14, Windows 10 1809; relaxed dependency floors; dependency audit
+  informational.
+
 ## [0.5.0] - 2026-11-22
 
 ### Added

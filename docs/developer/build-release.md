@@ -29,7 +29,7 @@ for building, not the one you develop in.
 | For | Trying a build, with a console window for tracebacks | The app as it is released, without a console |
 | Installs first | `requirements/build.txt` | `requirements/build.txt`, only with hashes, wheels only, every package reinstalled |
 | PyInstaller layout | One file | One folder on Windows and Linux; one file on macOS |
-| Output | `MeManga-Dev.exe` (Windows) or `MeManga-Dev` in the root of the clone | `release/MeManga/` with `MeManga.exe` or `MeManga` and `_internal/` (Windows, Linux), or the file `release/MeManga` (macOS), plus `release/THIRD_PARTY_NOTICES.txt` |
+| Output | `MeManga-Dev.exe` (Windows) or `MeManga-Dev` in the root of the clone | `release/MeManga/` with `MeManga.exe` or `MeManga` and `_internal/` (Windows, Linux), or the file `release/MeManga` (macOS), plus `release/THIRD_PARTY_NOTICES.txt`, a build record that is not shipped |
 | After the build | Moves the file to the root, deletes `build/` and `dist/` | Replaces `release/MeManga` and the notices file, deletes `build/` and `dist/`, and on Windows and Linux checks the folder with `packaging/third_party_notices.py check-bundle` |
 
 Both scripts check that the main modules import before PyInstaller runs.
@@ -114,7 +114,10 @@ the Build & Release workflow (`.github/workflows/release.yml`).
    `tests/unit/test_release_notes.py` checks these links against the
    section headings.
 3. Add a short announcement in `.github/release-announcements/v1.2.3.md`.
-   It becomes the text of the GitHub release.
+   It becomes the text of the GitHub release, followed by a generated line
+   that links the license texts in `packaging/licenses` at the tag and the
+   [third-party licenses](../guide/install#third-party-licenses), unless the
+   announcement already links those texts at the tag.
 4. Push the tag `v` plus that version, for example `v1.2.3`.
 
 The workflow then runs. Each publishing step needs the steps before it to
@@ -123,28 +126,46 @@ pass:
 - **Release notes:** `scripts/release_notes.py` fails when the tag is not
   `v<version>` or `CHANGELOG.md` has no section, or an empty one, for it.
   The announcement file must exist and not be blank.
-- **Checks of the tagged tree:** the CI workflow, the dependency audit, and
-  the full lock check.
-- **Builds:** Windows, macOS on Apple silicon and on Intel, and Linux. Each
-  build:
-  - checks that the tag matches `__version__`, because the notices point
-    to the source at that tag;
+- **Checks of the tagged tree:** the CI workflow and the full lock check.
+- **Builds** (`.github/workflows/desktop-build.yml`): Windows, macOS on
+  Apple silicon and on Intel, and Linux on x64 and arm64, the Linux builds
+  in a Debian 11 container. Each build:
+  - checks that the tag matches `__version__`, because the license
+    information points to the source at that tag;
   - installs `requirements/build.txt` with hashes, then checks it with
     `--check-installed build`;
   - builds with `python build_app.py --no-install`, then checks the
     third-party notices and, on Windows and macOS, that the browser
     components start from the built app;
-  - on macOS, wraps it in `MeManga.app`, signed and notarized only when the
-    signing secrets are set (below);
-  - packs the download: a `.zip` folder on Windows, a `.tar.gz` folder on
-    Linux, a zipped `MeManga.app` on macOS, each with its
-    `<download>-THIRD_PARTY_NOTICES.txt`.
+  - on macOS, wraps it in `MeManga.app`, signed with a Developer ID and
+    notarized only when the signing secrets are set (below), and otherwise
+    signed ad hoc;
+  - packs the download: a `.zip` folder and an installer on Windows, a
+    `.dmg` on macOS, a `.tar.gz` folder on Linux. Each is checked: the
+    installer installs, starts and uninstalls, and the `.dmg` holds a
+    launchable `MeManga.app`.
+
+  The notices file is a build record: it is kept as the
+  `third-party-notices-*` artifact of the run and is not part of any
+  download.
+- **Linux packages:** from each Linux folder, an AppImage and a `.deb`,
+  checked on the runner and in Debian 11 and Debian 13 containers, and a
+  Flatpak bundle, installed and checked in its sandbox. The Debian 13
+  check and the Flatpak check start the browser components from the app.
 - **PyPI check:** `scripts/pypi_release_gate.py` decides whether the tag
   goes to PyPI. Older and prerelease tags are left out, and their release
   continues. A stable tag from `v0.5.0` on must be on `main` and have the
   matching sdist and wheel from CI; otherwise no release is created.
-- **Publish:** a GitHub release for the tag, with the announcement as its
-  text, and all downloads.
+- **Publish:** `packaging/release_assets.py` collects the downloads and
+  fails unless they are exactly the expected 12 files, none empty. It
+  writes `SHA256SUMS`, which `sha256sum --check` then checks, and one build
+  provenance attestation covers every file it lists. The GitHub release for
+  the tag gets the text from step 3, the 12 downloads and `SHA256SUMS`.
+- **Homebrew cask:** before publishing, the workflow renders a cask for
+  the two `.dmg` files and keeps it as the `homebrew-cask` artifact of the
+  run. After the release, it pushes the cask to the tap repository only
+  when the `HOMEBREW_TAP_TOKEN` repository secret is set and the tag is a
+  stable `vX.Y.Z`; otherwise the artifact is the only copy.
 - **PyPI:** after the GitHub release, a tag that passed the PyPI check
   uploads the sdist and wheel CI checked, through trusted publishing in the
   `pypi` environment. There is no second build.
@@ -183,7 +204,8 @@ check fails.
 | `APPLE_APP_SPECIFIC_PASSWORD` | App-specific password for that Apple ID |
 
 If any secret is missing, the workflow logs a warning and still publishes
-unsigned, unnotarized `MeManga.app` zips. They pass the same bundle,
+the `MeManga.app` disk images, signed only ad hoc, without a Developer ID,
+and not notarized. They pass the same bundle,
 architecture and browser checks, but macOS may refuse to open them until
 the user allows it; see
 [Troubleshooting](../guide/troubleshooting#macos-says-the-app-cannot-be-opened).
