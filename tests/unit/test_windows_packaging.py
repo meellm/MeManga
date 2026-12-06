@@ -414,7 +414,9 @@ def test_installer_gate_covers_install_run_and_uninstall():
     # Its uninstall entry is per-user and Inno Setup's, with this version.
     assert "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall" in text
     assert "'*HKEY_CURRENT_USER*'" in text
-    assert "_is1$" in text and "DisplayVersion -ne $Version" in text
+    assert "_is1$" in text
+    assert "$displayVersion = Get-PropertyValue $entry 'DisplayVersion'" in text
+    assert '"$displayVersion" -ne $Version' in text
     assert "[Environment]::GetFolderPath('Programs')" in text
     # No notices in the payload, and the LGPL files are replaceable.
     assert "-Filter 'THIRD_PARTY_NOTICES*'" in text
@@ -425,10 +427,93 @@ def test_installer_gate_covers_install_run_and_uninstall():
     assert "-Redirect" not in text
     # Silent uninstall, waited for, and nothing of the program left.
     assert "Join-Path $app 'unins000.exe'" in text
-    assert flat.count("'/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'") == 2
-    assert "AddSeconds(60)" in text
+    # The gate's own uninstall and the cleanup after a failure.
+    assert flat.count("'/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'") == 3
+    assert "Wait-Removed $app 60" in text
     assert text.index("unins000.exe") < text.index("still there after the uninstall")
     assert "the uninstall entry is still there" in text
     assert "the Start Menu shortcut is still there" in text
     assert "$hadUserData -and -not (Test-Path -LiteralPath $userData)" in text
-    assert "function Fail" in text and "exit 1" in text
+    assert "function Fail" in text and "exit $gateExit" in text
+
+
+# The CI run of c92dadd died in this gate with "The property 'Count'
+# cannot be found on this object": `$notices = @(...)` assigned to the
+# [string] parameter $Notices (PowerShell names ignore case), which turned
+# the array into a string. These pin the patterns that keep the gate safe
+# under Set-StrictMode -Version Latest.
+
+def _gate_code():
+    """The script without its comment-based help and line comments."""
+    text = GATE.read_text(encoding="utf-8")
+    text = re.sub(r"<#.*?#>", "", text, flags=re.S)
+    return "\n".join(line for line in text.splitlines()
+                     if not line.lstrip().startswith("#"))
+
+
+def _gate_params():
+    block = re.search(r"param\((.*?)\n\)", _gate_code(), re.S).group(1)
+    return set(re.findall(r"\$(\w+)", block)) - {"true", "false"}
+
+
+def test_installer_gate_never_reuses_a_parameter_name():
+    params = {name.lower() for name in _gate_params()}
+    assert params == {"setup", "notices", "version"}
+    assigned = re.findall(r"^\s*\$(\w+)\s*=[^=]", _gate_code(), re.M)
+    clashes = {name for name in assigned if name.lower() in params}
+    # Only the documented default: the version read from the project.
+    assert clashes == {"Version"}, clashes
+    assert re.findall(r"^\s*\$Version\s*=\s*(.*)$", _gate_code(), re.M) == [
+        '"$(& python (Join-Path $PSScriptRoot \'windows_package.py\') version)".Trim()']
+
+
+def test_installer_gate_counts_results_with_measure_object_only():
+    code = _gate_code()
+    # .Count only inside the helper, on Measure-Object's result.
+    assert re.findall(r"[^\s]*\.Count\b", code) == ["Measure-Object).Count"]
+    assert "function Get-ItemCount($Items)" in code
+    assert "return ($Items | Measure-Object).Count" in code
+    assert "(Get-ItemCount (Get-UninstallEntries)) -ne 0" in code
+    assert code.count("(Get-ItemCount (Get-UninstallEntries)) -ne 0") == 2
+    assert "$entries = @(Get-UninstallEntries)" in code
+    assert "$payloadNotices = @(Get-ChildItem" in code
+
+
+def test_installer_gate_reads_registry_values_null_safely():
+    code = _gate_code()
+    assert "function Get-PropertyValue($Object, [string] $Name)" in code
+    assert "$Object.PSObject.Properties[$Name]" in code
+    for name in ("PSPath", "PSChildName", "DisplayVersion", "InstallLocation"):
+        assert f"Get-PropertyValue $entry '{name}'" in code, name
+        assert f"$entry.{name}" not in code, name
+    assert "(Get-PropertyValue $_ 'DisplayName') -eq 'MeManga'" in code
+    # No property of a pipeline item is read directly.
+    assert "$_.DisplayName" not in code and "$_.PSObject.Properties['DisplayName']" not in code
+
+
+def test_installer_gate_reports_where_it_failed_and_cleans_up():
+    code = _gate_code()
+    # Fail throws, so every failure reaches the one catch block.
+    assert re.search(r"function Fail\(\[string\] \$Message\) \{\s*throw \$Message\s*\}", code)
+    assert "exit 1" not in code
+    try_at = code.index("\ntry {")
+    catch_at = code.index("} catch {\n    $gateExit = 1")
+    finally_at = code.index("} finally {")
+    assert try_at < catch_at < finally_at < code.index("exit $gateExit")
+    catch = code[catch_at:finally_at]
+    assert "$_.InvocationInfo.PositionMessage" in catch
+    assert "$_.ScriptStackTrace" in catch
+    assert "::error::$($_.Exception.Message)" in catch
+    # Whatever this run installed is uninstalled, also after a failure, and
+    # never a MeManga that was there before (the check before the install
+    # fails first).
+    final = code[finally_at:code.index("exit $gateExit")]
+    assert "if ($installStarted -and -not $uninstalled) { Remove-Installed }" in final
+    assert (code.index("exists before the install") < code.index("$installStarted = $true")
+            < code.index("Start-Process -FilePath $Setup"))
+    assert code.index("$uninstalled = $true") > code.index("Wait-Removed $app 60")
+    cleanup = code[code.index("function Remove-Installed"):code.index("$app = Join-Path")]
+    assert "unins000.exe" in cleanup and "'/VERYSILENT'" in cleanup
+    assert "Wait-Removed $app 60" in cleanup
+    # Cleanup never masks the gate's own error.
+    assert "} catch {" in cleanup and "Cleanup failed" in cleanup
