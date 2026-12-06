@@ -10,13 +10,16 @@ two distinct macOS assets.
 #163: those assets shipped as raw extensionless Mach-O executables, which
 GitHub serves as application/octet-stream — a browser download opens them
 in TextEdit and drops the exec bit. The fix wraps the binary in a
-`MeManga.app` bundle inside a `.zip` via `packaging/macos_app.py`. The
-zipped app can still fail Gatekeeper ("MeManga is damaged") because it is
-not Developer ID signed or notarized. That needs paid Apple credentials, so
+`MeManga.app` bundle via `packaging/macos_app.py`; since #320 the app ships
+on a `.dmg` with a link to /Applications (it was a `.zip` before). A
+downloaded app that is not Developer ID signed and notarized can fail
+Gatekeeper ("MeManga is damaged"). That needs paid Apple credentials, so
 it is optional: when all signing secrets are set the macOS legs sign the
 build with a Developer ID identity + hardened runtime, notarize it with
 `notarytool`, staple the ticket and gate the upload on `spctl`; otherwise
-they warn and still ship a validated, unsigned app zip.
+they warn and ship an ad-hoc signed app, which the user can allow once
+with Open Anyway (#320). The disk image scripts are tested in
+`test_macos_dmg.py`.
 
 #167: a GitHub release asset is raw bytes with no Unix mode, and browsers
 save the download without the executable bit, so a bare Linux ELF lands as
@@ -110,16 +113,16 @@ def _build_matrix():
 
 def test_workflow_ships_both_macos_arch_assets():
     """Release must produce clearly named Intel and Apple Silicon assets,
-    each pinned to its own architecture and shipped as a .zip app package
-    (issue #163) rather than a raw extensionless Mach-O."""
+    each pinned to its own architecture and shipped as an app on a disk
+    image (issues #163 and #320) rather than a raw extensionless Mach-O."""
     include = _build_matrix()
     by_asset = {e["asset_name"]: e for e in include}
 
-    assert "MeManga-macos-arm64.zip" in by_asset, "Apple Silicon asset dropped"
-    assert "MeManga-macos-x64.zip" in by_asset, "Intel macOS asset missing"
+    assert "MeManga-macos-arm64.dmg" in by_asset, "Apple Silicon asset dropped"
+    assert "MeManga-macos-x64.dmg" in by_asset, "Intel macOS asset missing"
 
-    arm = by_asset["MeManga-macos-arm64.zip"]
-    intel = by_asset["MeManga-macos-x64.zip"]
+    arm = by_asset["MeManga-macos-arm64.dmg"]
+    intel = by_asset["MeManga-macos-x64.dmg"]
     assert arm["target_arch"] == "arm64"
     assert intel["target_arch"] == "x86_64"
     # Intel slice must be built natively on an Intel runner image
@@ -128,15 +131,34 @@ def test_workflow_ships_both_macos_arch_assets():
     assert intel["os"] == "macos-26-intel"
 
 
-def test_macos_assets_are_zip_app_packages():
-    """Every macOS asset must be a .zip (an app package), and no macOS asset
-    may ship as a bare extensionless binary — the #163 regression."""
+def test_macos_assets_are_dmg_app_packages():
+    """Every macOS asset must be a .dmg holding the app (issue #320): no
+    macOS asset may ship as a bare extensionless binary (the #163
+    regression) or as the old .zip."""
     macos = [e for e in _build_matrix()
              if str(e.get("os", "")).startswith("macos")]
     assert macos, "no macOS build legs found"
     for leg in macos:
-        assert leg["asset_name"].endswith(".zip"), \
-            f"macOS asset {leg['asset_name']} is not a .zip app package"
+        assert leg["asset_name"].endswith(".dmg"), \
+            f"macOS asset {leg['asset_name']} is not a .dmg"
+
+
+def test_release_assets_are_the_expected_set():
+    """The desktop downloads each leg uploads (issue #320): the release
+    publishes exactly these, so a renamed or dropped asset shows up here."""
+    assets = {}
+    for leg in _build_matrix():
+        names = [leg["asset_name"]]
+        if "setup_name" in leg:
+            names.append(leg["setup_name"])
+        assets[leg["platform"]] = names
+    assert assets == {
+        "windows-x64": ["MeManga-windows-x64.zip", "MeManga-windows-x64-setup.exe"],
+        "macos-arm64": ["MeManga-macos-arm64.dmg"],
+        "macos-x64": ["MeManga-macos-x64.dmg"],
+        # Packed as MeManga-linux-x64.tar.gz by the package step.
+        "linux-x64": ["MeManga-linux-x64"],
+    }
 
 
 def _step_named(fragment):
@@ -237,7 +259,8 @@ def test_linux_binary_is_packaged_as_targz():
 
 def test_upload_step_uses_packaged_path():
     """The upload must ship whatever the packaging step produced (the
-    tarball on Linux, the .zip elsewhere), not a hard-coded name, and
+    tarball on Linux, the .dmg on macOS, the .zip and installer on
+    Windows), not a hard-coded name, and
     nothing else: the third-party notices are not a download."""
     step = _step_named("Upload artifact")
     assert step is not None
@@ -331,33 +354,38 @@ def test_install_page_documents_linux_targz_launch_path():
 
 # ── issue #163: macOS assets ship as launchable .app packages ───────────
 def test_workflow_packages_macos_app_bundle():
-    """A macOS-gated step must build the .app via the helper. It is archived
-    only after signing + stapling (see the notarization tests below)."""
+    """A macOS-gated step must build the .app via the helper. It goes on
+    the disk image only after it is signed (see the signing tests below)."""
     step = _step_named("Package macOS app bundle")
     assert step is not None, "macOS .app packaging step missing"
     assert step.get("if") == "runner.os == 'macOS'"
     run = step.get("run", "")
     assert "packaging/macos_app.py build" in run
-    # Zipping here would ship the bundle before it is signed and stapled.
-    assert "ditto -c" not in run
+    # Packing here would ship the bundle before it is signed.
+    assert "ditto -c" not in run and "hdiutil" not in run and "make_dmg" not in run
 
 
-def test_workflow_validates_packaged_macos_app():
-    """A macOS-gated gate must validate the packaged .zip (launchable bundle
-    + expected arch) before it can be uploaded — on unsigned builds too, so
-    it must not demand a signature or ticket."""
-    step = _step_named("Validate packaged macOS app bundle")
-    assert step is not None, "macOS app validation gate missing"
-    assert step.get("if") == "runner.os == 'macOS'"
-    run = step.get("run", "")
-    assert "packaging/macos_app.py validate" in run
-    assert ARCH_EXPR in run
-    assert "--require-signed" not in run and "--require-stapled" not in run
+SIGNING_EXPR = ("${{ steps.notarization.outputs.macos_notarization == 'enabled' "
+                "&& 'developer-id' || 'adhoc' }}")
+
+
+def test_workflow_gates_the_macos_disk_image():
+    """A macOS-gated gate must check the exact .dmg that is uploaded, on
+    every build: the app inside must be launchable for the leg's arch and
+    signed the way the leg signed it (issue #320)."""
+    step = _step_named("Verify macOS disk image")
+    assert step is not None, "macOS disk image gate missing"
+    assert step.get("if") == MACOS_ONLY
+    assert step.get("run", "") == (
+        "bash packaging/macos/check_dmg.sh \\\n"
+        '  --dmg "${{ matrix.asset_name }}" \\\n'
+        f'  --arch "{ARCH_EXPR}" \\\n'
+        f'  --signing "{SIGNING_EXPR}"\n')
 
 
 def test_package_step_handles_macos_without_renaming():
-    """The unified package step must leave the macOS .zip produced by the
-    app-packaging step in place while still renaming the Linux folder."""
+    """The unified package step must leave the macOS .dmg produced by the
+    disk image step in place while still renaming the Linux folder."""
     step = _step_named("Package artifact for upload")
     assert step is not None
     assert step.get("id") == "package"
@@ -553,22 +581,24 @@ SIGNING_SECRETS = (
 )
 MACOS_ONLY = "runner.os == 'macOS'"
 NOTARIZED = "steps.notarization.outputs.macos_notarization == 'enabled'"
+UNSIGNED_MACOS = ("runner.os == 'macOS' && "
+                  "steps.notarization.outputs.macos_notarization != 'enabled'")
 SIGNED_ONLY_STEPS = (
     "Import Developer ID signing certificate",
     "Sign macOS app bundle",
     "Notarize and staple macOS app bundle",
     "Verify Gatekeeper accepts the macOS app",
     "Verify Playwright works inside the signed macOS app",
-    "Verify release zip is signed, stapled and notarized",
 )
-# The free, unsigned path must keep every one of these gates.
+# Every macOS build, signed or not, keeps all of these gates.
 UNSIGNED_PATH_STEPS = (
     "Verify macOS artifact architecture",
     "Verify Playwright works inside the built executable (macOS)",
     "Package macOS app bundle",
-    "Archive macOS app bundle",
-    "Validate packaged macOS app bundle",
+    "Build macOS disk image",
+    "Verify macOS disk image",
 )
+CHECK_DMG = REPO_ROOT / "packaging" / "macos" / "check_dmg.sh"
 
 
 def _secret_expr(name):
@@ -623,15 +653,30 @@ def test_signed_only_steps_are_gated_on_notarization_output():
 
 
 def test_unsigned_path_keeps_app_package_gates():
-    """Without credentials the leg still builds, self-tests, wraps, zips
-    and validates MeManga.app — only the paid-signing steps are skipped."""
+    """Without credentials the leg still builds, self-tests, wraps, packs
+    and checks MeManga.app; only the paid-signing steps are skipped."""
     for name in UNSIGNED_PATH_STEPS:
         step = _step_named(name)
         assert step is not None, name
         assert step.get("if") == MACOS_ONLY, name
-    validate = _step_named("Validate packaged macOS app bundle").get("run", "")
-    assert "packaging/macos_app.py validate" in validate
-    assert ARCH_EXPR in validate
+    gate = _step_named("Verify macOS disk image").get("run", "")
+    assert "packaging/macos/check_dmg.sh" in gate and ARCH_EXPR in gate
+    script = CHECK_DMG.read_text(encoding="utf-8")
+    assert '"$python" "$macos_app" validate "${validate_args[@]}"' in script
+
+
+def test_unsigned_path_ad_hoc_signs_the_app():
+    """Issue #320: without credentials the bundle is ad-hoc signed, so a
+    download is not reported as damaged; with them it is not, because the
+    Developer ID signature replaces it."""
+    step = _step_named("Ad-hoc sign macOS app bundle")
+    assert step is not None, "ad-hoc signing step missing"
+    assert step.get("if") == UNSIGNED_MACOS
+    assert step.get("run") == "bash packaging/macos/adhoc_sign.sh release/MeManga.app"
+    assert (_step_index("Package macOS app bundle")
+            < _step_index("Ad-hoc sign macOS app bundle")
+            < _step_index("Sign macOS app bundle")
+            < _step_index("Build macOS disk image"))
 
 
 def test_workflow_imports_developer_id_certificate():
@@ -750,7 +795,7 @@ def test_workflow_runs_gatekeeper_assessment():
 def test_workflow_launches_final_signed_app():
     """The bundle re-sign rewrites the launcher's signature, so the final
     stapled MeManga.app launcher must itself pass the Playwright self-test
-    under the hardened runtime before it is zipped."""
+    under the hardened runtime before it goes on the disk image."""
     step = _step_named("Verify Playwright works inside the signed macOS app")
     assert step is not None, "post-staple app self-test missing"
     assert step.get("if") == NOTARIZED
@@ -759,41 +804,42 @@ def test_workflow_launches_final_signed_app():
     assert "runtime.log" in run and "exit 1" in run
     assert (_step_index("Notarize and staple macOS app bundle")
             < _step_index("Verify Playwright works inside the signed macOS app")
-            < _step_index("Archive macOS app bundle"))
+            < _step_index("Build macOS disk image"))
     # The earlier raw-binary gate is kept as well.
     assert _step_named(
         "Verify Playwright works inside the built executable (macOS)") is not None
 
 
-def test_workflow_zips_stapled_app_for_release():
-    """The release .zip is built after stapling (when enabled) and on the
-    unsigned path alike."""
-    step = _step_named("Archive macOS app bundle")
-    assert step is not None, "post-staple archive step missing"
-    assert (_step_index("Notarize and staple macOS app bundle")
-            < _step_index("Archive macOS app bundle"))
+def test_workflow_builds_the_disk_image_from_the_final_app():
+    """The release .dmg is built after stapling (when enabled) or ad-hoc
+    signing, on both paths alike (issue #320), and the old zip is gone."""
+    step = _step_named("Build macOS disk image")
+    assert step is not None, "disk image step missing"
     assert step.get("if") == MACOS_ONLY
-    run = step.get("run", "")
-    assert "ditto -c -k --keepParent" in run
-    assert '"${{ matrix.asset_name }}"' in run
+    assert step.get("run") == (
+        'bash packaging/macos/make_dmg.sh release/MeManga.app "${{ matrix.asset_name }}"')
+    assert (_step_index("Notarize and staple macOS app bundle")
+            < _step_index("Build macOS disk image")
+            < _step_index("Verify macOS disk image"))
+    assert _step_named("Archive macOS app bundle") is None
+    assert _step_named("Validate packaged macOS app bundle") is None
+    assert "ditto -c -k --keepParent \"release/MeManga.app\" \"${{ matrix.asset_name }}\"" \
+        not in WORKFLOW.read_text(encoding="utf-8")
 
 
-def test_workflow_validates_signed_stapled_zip_after_notarization():
-    """When notarization is enabled the uploaded zip itself must pass the
-    signed/stapled shape check and, once extracted, codesign + stapler +
-    Gatekeeper."""
-    step = _step_named("Verify release zip is signed, stapled and notarized")
-    assert step is not None, "signed zip gate missing"
-    assert step.get("if") == NOTARIZED
-    run = step.get("run", "")
-    assert "packaging/macos_app.py validate" in run and ARCH_EXPR in run
-    assert "--require-signed" in run and "--require-stapled" in run
-    assert "ditto -x -k" in run
-    assert 'codesign --verify --deep --strict --verbose=2 "$extracted"' in run
-    assert 'xcrun stapler validate "$extracted"' in run
-    assert 'spctl --assess --type execute --verbose=4 "$extracted"' in run
-    assert "source=Notarized Developer ID" in run
-    _assert_gatekeeper_enabled_before_assess(run)
+def test_disk_image_gate_checks_notarization_when_enabled():
+    """When notarization is enabled the gate checks the app on the uploaded
+    .dmg for a Developer ID signature, a stapled ticket and Gatekeeper
+    acceptance, as a user's Mac would (this replaced the zip gate)."""
+    assert _step_named("Verify release zip is signed, stapled and notarized") is None
+    run = _step_named("Verify macOS disk image").get("run", "")
+    assert f'--signing "{SIGNING_EXPR}"' in run
+    script = CHECK_DMG.read_text(encoding="utf-8")
+    assert "validate_args+=(--require-stapled)" in script
+    assert 'xcrun stapler validate "$app"' in script
+    assert 'spctl --assess --type execute --verbose=4 "$app"' in script
+    assert "source=Notarized Developer ID" in script
+    _assert_gatekeeper_enabled_before_assess(script)
 
 
 def test_macos_signing_steps_are_ordered_before_upload():
@@ -804,13 +850,13 @@ def test_macos_signing_steps_are_ordered_before_upload():
         "Build release executable",
         "Verify Playwright works inside the built executable (macOS)",
         "Package macOS app bundle",
+        "Ad-hoc sign macOS app bundle",
         "Sign macOS app bundle",
         "Notarize and staple macOS app bundle",
         "Verify Gatekeeper accepts the macOS app",
         "Verify Playwright works inside the signed macOS app",
-        "Archive macOS app bundle",
-        "Validate packaged macOS app bundle",
-        "Verify release zip is signed, stapled and notarized",
+        "Build macOS disk image",
+        "Verify macOS disk image",
         "Package artifact for upload",
         "Upload artifact",
     ]

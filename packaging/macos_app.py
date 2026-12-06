@@ -10,7 +10,7 @@ binary into a normal, double-clickable macOS app:
 
     release/MeManga            (one-file exe from build_app.py)
       -> release/MeManga.app   (minimal bundle wrapping the exe)
-      -> MeManga-macos-<arch>.zip
+      -> MeManga-macos-<arch>.dmg (packaging/macos/make_dmg.sh, issue #320)
 
 The bundle is intentionally the smallest thing Launch Services accepts as
 an application:
@@ -31,9 +31,11 @@ macOS run could prove.
 Everything here is pure stdlib and platform-independent so the whole
 `build -> zip -> validate` pipeline is exercised by the unit tests on the
 Linux CI leg — the arch check reads the Mach-O header directly instead of
-shelling out to `lipo`. On the macOS release leg the workflow archives the
-bundle with Apple's `ditto` (bulletproof permission/layout fidelity) and
-then runs `validate` on the real `.zip` as a release gate.
+shelling out to `lipo`. On the macOS release leg the workflow puts the
+signed bundle on a disk image, and the disk image gate
+(`packaging/macos/check_dmg.sh`) runs `validate` on the MeManga.app inside
+the mounted image. The `.zip` support stays for local use and the tests;
+the release no longer ships a zip.
 
 Downloaded apps that are not Developer ID signed and notarized may be
 reported by Gatekeeper as "damaged". When the optional Apple credentials
@@ -44,8 +46,9 @@ assesses it with `spctl` — those Apple tools are the real trust check.
 shape check on top for those builds: the bundle must carry its code
 signature seal and stapled ticket, and the launcher must embed a Mach-O
 code signature, so a notarized build cannot upload an unsigned or
-unstapled zip. Without the credentials the zip is validated without the
-`--require-*` flags and ships unsigned.
+unstapled app. Without the credentials the bundle is ad-hoc signed
+(`packaging/macos/adhoc_sign.sh`) and validated with `--require-signed`
+only: an ad-hoc signature has the same shape.
 
 The bundle's LSMinimumSystemVersion is the leg's compatibility floor
 (issue #320): macOS 14.0 for the Apple silicon build and 13.0 for the
