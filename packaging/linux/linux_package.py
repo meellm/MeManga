@@ -13,7 +13,8 @@ that tarball and makes the other two Linux downloads from the same files:
         --app MeManga-linux-x64 --arch amd64 --out MeManga-linux-amd64.deb
     python3 packaging/linux/linux_package.py metainfo --out <file>
 
-Its sandbox-packages job makes the Flatpak bundle and the snap the same way:
+Its flatpak-packages and snap-packages jobs make the Flatpak bundle and
+the snap the same way:
 
     python3 packaging/linux/linux_package.py flatpak \\
         --app MeManga-linux-x64 --arch x86_64 --out MeManga-linux-x86_64.flatpak \\
@@ -42,8 +43,9 @@ then flatpak build-bundle. Nothing is built from source: the bundle holds
 the tarball's files, so it is shipped on the release page, not on
 Flathub. `snap` fills in snap/snapcraft.yaml.in (core24, strict), stages
 the app in lib/memanga and runs snapcraft pack --destructive-mode, which
-adds the system libraries the app and its browsers need; it is installed
-with snap install --dangerous, not from the Snap Store.
+adds the system libraries the app and its browsers need. snapcraft writes
+the package inside the work dir, from where it is moved to --out. The snap
+is installed with snap install --dangerous, not from the Snap Store.
 
 The version is __version__ from memanga/__init__.py, and the release date
 is its CHANGELOG.md entry ("## [<version>] - <YYYY-MM-DD>"). A version
@@ -631,10 +633,15 @@ def build_snap(app_dir, arch: str, out, *, work, version: str | None = None,
     work = Path(work).resolve()
     stage_snap(Path(app_dir), work, arch, version, date)
     out.unlink(missing_ok=True)
+    # snapcraft writes the package only inside its project (`work`); it
+    # is moved to `out` from there.
+    packed = work / out.name
     env = dict(os.environ, LANG="C.UTF-8", LC_ALL="C.UTF-8")
-    run(snapcraft_command(out), cwd=work, env=env, check=True)
-    if not out.is_file():
-        raise PackagingError(f"snapcraft wrote no {out}")
+    run(snapcraft_command(packed), cwd=work, env=env, check=True)
+    if not packed.is_file():
+        raise PackagingError(f"snapcraft wrote no {packed}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(packed), str(out))
     return out
 
 

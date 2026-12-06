@@ -153,12 +153,15 @@ def test_release_assets_are_the_expected_set():
             names.append(leg["setup_name"])
         assets[leg["platform"]] = names
     # The linux-packages job adds the AppImage and .deb of each Linux leg,
-    # the sandbox-packages job its Flatpak bundle and snap.
+    # the flatpak-packages job its Flatpak bundle and the snap-packages
+    # job its snap.
     jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
     for leg in jobs["linux-packages"]["strategy"]["matrix"]["include"]:
         assets[leg["platform"]] += [leg["appimage_name"], leg["deb_name"]]
-    for leg in jobs["sandbox-packages"]["strategy"]["matrix"]["include"]:
-        assets[leg["platform"]] += [leg["flatpak_name"], leg["snap_name"]]
+    for leg in jobs["flatpak-packages"]["strategy"]["matrix"]["include"]:
+        assets[leg["platform"]] += [leg["flatpak_name"]]
+    for leg in jobs["snap-packages"]["strategy"]["matrix"]["include"]:
+        assets[leg["platform"]] += [leg["snap_name"]]
     assert assets == {
         "windows-x64": ["MeManga-windows-x64.zip", "MeManga-windows-x64-setup.exe"],
         "macos-arm64": ["MeManga-macos-arm64.dmg"],

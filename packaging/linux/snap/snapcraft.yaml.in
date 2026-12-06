@@ -37,6 +37,11 @@ apps:
       # the browsers it starts get this path back. Fonts come from the
       # host's /etc/fonts, as for the tarball and the .deb.
       LD_LIBRARY_PATH: $SNAP/usr/lib/@TRIPLET@:$SNAP/lib/@TRIPLET@
+      # The browsers Playwright downloads (several hundred MB) go to the
+      # app's folder that every revision shares, ~/snap/memanga/common,
+      # rather than to the revision's own HOME, which snapd copies on
+      # every update.
+      XDG_CACHE_HOME: $SNAP_USER_COMMON/.cache
     plugs:
       - desktop
       - desktop-legacy

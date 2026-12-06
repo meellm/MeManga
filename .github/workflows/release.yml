@@ -118,7 +118,9 @@ jobs:
   release:
     # Issue #320: publishes exactly the desktop downloads, with SHA256SUMS
     # and a build provenance attestation for each of them, and renders the
-    # Homebrew cask from the published disk images.
+    # Homebrew cask from the published disk images. Every download is
+    # required but the snaps, which the build leaves out when their leg
+    # failed; the release then says which are missing.
     needs: [build, tests, pypi-check]
     runs-on: ubuntu-latest
     # The only job that writes: the release (contents), and the signed
@@ -142,9 +144,16 @@ jobs:
           path: artifacts/
 
       - name: Assemble the release files and SHA256SUMS
-        # Fails on a missing download, on any other file and on two
-        # artifacts with a file of the same name; see the script.
-        run: python3 packaging/release_assets.py assemble --artifacts artifacts --release release
+        # Fails on a missing required download, on any other file and on
+        # two artifacts with a file of the same name; see the script. A
+        # missing optional download (a snap) is listed and shown here.
+        run: |
+          python3 packaging/release_assets.py assemble --artifacts artifacts --release release \
+            --missing "$RUNNER_TEMP/missing-assets.txt"
+          while read -r name; do
+            echo "::warning::This release ships without the optional download $name."
+            echo "- Not in this release: $name" >> "$GITHUB_STEP_SUMMARY"
+          done < "$RUNNER_TEMP/missing-assets.txt"
 
       - name: Check SHA256SUMS with sha256sum
         working-directory: release
@@ -182,10 +191,12 @@ jobs:
       - name: Write the release text
         # The tag's announcement and a line linking the third-party
         # license texts at the tag and their documentation: the downloads
-        # carry no notices file.
+        # carry no notices file. A line names any missing optional
+        # download.
         run: |
           python3 scripts/release_notes.py "$RELEASE_TAG" \
             --announcement ".github/release-announcements/${RELEASE_TAG}.md" \
+            --missing-assets "$RUNNER_TEMP/missing-assets.txt" \
             --output "$RUNNER_TEMP/release-body.md"
           cat "$RUNNER_TEMP/release-body.md"
 

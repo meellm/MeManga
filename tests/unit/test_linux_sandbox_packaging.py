@@ -1,10 +1,12 @@
 """Linux downloads: the Flatpak bundle and the snap (issue #320).
 
-The sandbox-packages job of the desktop build makes both from the tarball
-each Linux leg checked (the Debian 11 build, glibc 2.31) with
-packaging/linux/linux_package.py, then gates them with check_flatpak.sh and
-check_snap.sh. Neither is built from source, so both ship on the release
-page rather than on Flathub or the Snap Store.
+The flatpak-packages and snap-packages jobs of the desktop build make them
+from the tarball each Linux leg checked (the Debian 11 build, glibc 2.31)
+with packaging/linux/linux_package.py, then gate them with check_flatpak.sh
+and check_snap.sh. Neither is built from source, so both ship on the
+release page rather than on Flathub or the Snap Store. The Flatpak bundle
+is a required download; the snap is optional, so a failed snap leg does
+not fail the build.
 
 flatpak-builder, snapcraft, flatpak and snapd run on the CI runners only.
 These tests pin the manifest and snapcraft.yaml (runtime, base, sandbox
@@ -258,7 +260,9 @@ def test_snap_is_built_on_and_for_one_architecture(arch, triplet):
     snap = _snapcraft(arch)
     assert snap["platforms"] == {arch: {"build-on": [arch], "build-for": [arch]}}
     env = snap["apps"]["memanga"]["environment"]
-    assert env == {"LD_LIBRARY_PATH": f"$SNAP/usr/lib/{triplet}:$SNAP/lib/{triplet}"}
+    assert env == {"LD_LIBRARY_PATH": f"$SNAP/usr/lib/{triplet}:$SNAP/lib/{triplet}",
+                   # The browsers go to the folder every revision shares.
+                   "XDG_CACHE_HOME": "$SNAP_USER_COMMON/.cache"}
 
 
 def test_snap_app_runs_the_launcher_with_the_designed_plugs():
@@ -359,16 +363,33 @@ def test_build_snap_packs_in_destructive_mode(tmp_path, app):
     def run(cmd, cwd, env, check):
         seen.update(cmd=cmd, cwd=cwd, env=env, check=check)
         seen["yaml"] = (Path(cwd) / "snap" / "snapcraft.yaml").read_text(encoding="utf-8")
-        Path(cmd[-1]).write_bytes(b"snap")
+        packed = Path(cmd[-1])
+        # snapcraft 9 refuses to write a package outside its project tree.
+        assert packed.resolve().is_relative_to(Path(cwd).resolve()), packed
+        packed.write_bytes(b"snap")
 
     work = tmp_path / "work"
-    out = lp.build_snap(app, "amd64", tmp_path / "MeManga-linux-amd64.snap",
+    # The output goes to another folder, as the checkout is in CI.
+    out = lp.build_snap(app, "amd64", tmp_path / "checkout" / "MeManga-linux-amd64.snap",
                         work=work, version="0.5.0", run=run)
-    assert seen["cmd"] == ["snapcraft", "pack", "--destructive-mode", "--output", str(out)]
+    packed = work.resolve() / "MeManga-linux-amd64.snap"
+    assert seen["cmd"] == ["snapcraft", "pack", "--destructive-mode", "--output", str(packed)]
     assert seen["cwd"] == work.resolve() and seen["check"] is True
     assert seen["env"]["LANG"] == seen["env"]["LC_ALL"] == "C.UTF-8"
     assert "version: '0.5.0'" in seen["yaml"]
+    assert out == (tmp_path / "checkout" / "MeManga-linux-amd64.snap").resolve()
     assert out.read_bytes() == b"snap"
+    # Moved, not copied: the work dir keeps no second package.
+    assert not packed.exists()
+
+
+@needs_posix
+def test_build_snap_fails_when_snapcraft_wrote_no_package(tmp_path, app):
+    out = tmp_path / "MeManga-linux-amd64.snap"
+    with pytest.raises(lp.PackagingError, match="snapcraft wrote no"):
+        lp.build_snap(app, "amd64", out, work=tmp_path / "w", version="0.5.0",
+                      run=lambda cmd, cwd, env, check: None)
+    assert not out.exists()
 
 
 @needs_posix
@@ -575,6 +596,12 @@ def test_snap_gate_installs_runs_and_removes():
     launch = 'timeout 20 snap run "$name"'
     remove = 'sudo snap remove --purge "$name"'
     assert code.index(install) < code.index(verify) < code.index(launch) < code.index(remove)
+    # The browsers went to the snap's XDG_CACHE_HOME, shared by its revisions.
+    browsers = '[ -d "$data/common/.cache/ms-playwright" ]'
+    assert code.index(verify) < code.index(browsers) < code.index(launch)
+    assert 'data="$HOME/snap/$name"' in code
+    assert _snapcraft()["apps"]["memanga"]["environment"]["XDG_CACHE_HOME"] == \
+        "$SNAP_USER_COMMON/.cache"
     assert ('third_party_notices.py" check-bundle "/snap/$name/current/lib/memanga"'
             in code)
     assert 'desktop-file-validate "$desktop"' in code
@@ -584,16 +611,19 @@ def test_snap_gate_installs_runs_and_removes():
 
 # ── Workflow wiring ─────────────────────────────────────────────────────
 
+FLATPAK_JOB, SNAP_JOB = "flatpak-packages", "snap-packages"
+
+
 def _workflow():
     return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
 
 
-def _job():
-    return _workflow()["jobs"]["sandbox-packages"]
+def _job(name):
+    return _workflow()["jobs"][name]
 
 
-def _step(name):
-    (found,) = [s for s in _job()["steps"] if s.get("name") == name]
+def _step(job, name):
+    (found,) = [s for s in _job(job)["steps"] if s.get("name") == name]
     return found
 
 
@@ -601,33 +631,50 @@ def _flat(step):
     return " ".join(step["run"].replace("\\\n", " ").split())
 
 
-def test_sandbox_job_takes_each_checked_tarball():
-    job = _job()
+@pytest.mark.parametrize("name, cells", [
+    (FLATPAK_JOB, [
+        {"os": "ubuntu-24.04", "platform": "linux-x64",
+         "flatpak_arch": "x86_64", "flatpak_name": "MeManga-linux-x86_64.flatpak"},
+        {"os": "ubuntu-24.04-arm", "platform": "linux-arm64",
+         "flatpak_arch": "aarch64", "flatpak_name": "MeManga-linux-aarch64.flatpak"}]),
+    (SNAP_JOB, [
+        {"os": "ubuntu-24.04", "platform": "linux-x64",
+         "snap_arch": "amd64", "snap_name": "MeManga-linux-amd64.snap"},
+        {"os": "ubuntu-24.04-arm", "platform": "linux-arm64",
+         "snap_arch": "arm64", "snap_name": "MeManga-linux-arm64.snap"}]),
+])
+def test_sandbox_jobs_take_each_checked_tarball(name, cells):
+    job = _job(name)
     assert job["needs"] == "build"
     assert job["if"] == "${{ !cancelled() }}"
     assert "container" not in job and "permissions" not in job
     assert job["runs-on"] == "${{ matrix.os }}"
     assert job["strategy"]["fail-fast"] is False
-    assert job["strategy"]["matrix"]["include"] == [
-        {"os": "ubuntu-24.04", "platform": "linux-x64",
-         "flatpak_arch": "x86_64", "flatpak_name": "MeManga-linux-x86_64.flatpak",
-         "snap_arch": "amd64", "snap_name": "MeManga-linux-amd64.snap"},
-        {"os": "ubuntu-24.04-arm", "platform": "linux-arm64",
-         "flatpak_arch": "aarch64", "flatpak_name": "MeManga-linux-aarch64.flatpak",
-         "snap_arch": "arm64", "snap_name": "MeManga-linux-arm64.snap"},
-    ]
+    assert job["strategy"]["matrix"]["include"] == cells
     build_cells = {c["platform"]: c for c in
                    _workflow()["jobs"]["build"]["strategy"]["matrix"]["include"]}
-    for cell in job["strategy"]["matrix"]["include"]:
+    for cell in cells:
         # The core24 snap builds in destructive mode on an Ubuntu 24.04 host.
         assert build_cells[cell["platform"]]["os"] == cell["os"]
         assert cell["os"].startswith("ubuntu-24.04")
-        assert cell["flatpak_arch"] in lp.FLATPAK_ARCHES
-        assert cell["snap_arch"] in lp.SNAP_ARCHES
+        assert cell.get("flatpak_arch", "x86_64") in lp.FLATPAK_ARCHES
+        assert cell.get("snap_arch", "amd64") in lp.SNAP_ARCHES
+    for step_name in ("Checkout", "Download the Linux app",
+                      "Download its third-party notices", "Unpack the checked Linux app"):
+        _step(name, step_name)
+    assert _step(name, "Checkout")["uses"] == "actions/checkout@v6"
+    app = _step(name, "Download the Linux app")
+    notices = _step(name, "Download its third-party notices")
+    assert app["uses"] == notices["uses"] == "actions/download-artifact@v8"
+    assert app["with"] == {"name": "MeManga-${{ matrix.platform }}", "path": "dist"}
+    assert notices["with"] == {"name": "third-party-notices-${{ matrix.platform }}",
+                               "path": "notices"}
+    unpack = _step(name, "Unpack the checked Linux app")["run"]
+    assert 'tar -xzf "dist/MeManga-${{ matrix.platform }}.tar.gz" -C app' in unpack
 
 
-def test_sandbox_job_builds_gates_and_uploads_in_order():
-    names = [s["name"] for s in _job()["steps"]]
+def test_flatpak_job_builds_gates_and_uploads_in_order():
+    names = [s["name"] for s in _job(FLATPAK_JOB)["steps"]]
     assert names == [
         "Checkout",
         "Download the Linux app",
@@ -636,40 +683,56 @@ def test_sandbox_job_builds_gates_and_uploads_in_order():
         "Unpack the checked Linux app",
         "Build the Flatpak bundle",
         "Verify the Flatpak bundle",
-        "Build the snap",
-        "Verify the snap",
-        "Upload the Flatpak bundle and snap",
+        "Upload the Flatpak bundle",
     ]
-    assert _step("Checkout")["uses"] == "actions/checkout@v6"
-    app, notices = _step("Download the Linux app"), _step("Download its third-party notices")
-    assert app["uses"] == notices["uses"] == "actions/download-artifact@v8"
-    assert app["with"] == {"name": "MeManga-${{ matrix.platform }}", "path": "dist"}
-    assert notices["with"] == {"name": "third-party-notices-${{ matrix.platform }}",
-                               "path": "notices"}
-    unpack = _step("Unpack the checked Linux app")["run"]
-    assert 'tar -xzf "dist/MeManga-${{ matrix.platform }}.tar.gz" -C app' in unpack
-
-
-def test_sandbox_job_installs_the_tools():
-    tools = _flat(_step("Install the packaging tools"))
+    # A required download: every step must pass, nothing is skipped.
+    for step in _job(FLATPAK_JOB)["steps"]:
+        assert "if" not in step and "continue-on-error" not in step, step["name"]
+    tools = _flat(_step(FLATPAK_JOB, "Install the packaging tools"))
     assert ("install -y --no-install-recommends flatpak flatpak-builder appstream "
-            "desktop-file-utils xvfb xauth squashfs-tools dbus-daemon snapd") in tools
-    assert "sudo snap install snapcraft --classic --channel=9.x/stable" in tools
+            "desktop-file-utils xvfb xauth dbus-daemon") in tools
+    assert "snap" not in tools
     assert "sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0" in tools
     assert 'sudo loginctl enable-linger "$(id -un)"' in tools
     assert 'echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"' in tools
-
-
-def test_sandbox_job_calls_the_scripts():
-    assert _flat(_step("Build the Flatpak bundle")) == (
+    assert _flat(_step(FLATPAK_JOB, "Build the Flatpak bundle")) == (
         'python3 packaging/linux/linux_package.py flatpak '
         '--app "app/MeManga-${{ matrix.platform }}" '
         '--arch "${{ matrix.flatpak_arch }}" --out "${{ matrix.flatpak_name }}" '
         '--work "$RUNNER_TEMP/memanga-flatpak"')
-    assert _flat(_step("Verify the Flatpak bundle")) == (
+    assert _flat(_step(FLATPAK_JOB, "Verify the Flatpak bundle")) == (
         'bash packaging/linux/check_flatpak.sh "${{ matrix.flatpak_name }}" '
         'notices/THIRD_PARTY_NOTICES.txt "$RUNNER_TEMP/memanga-flatpak"')
-    assert _flat(_step("Build the snap")) == (
+    for name in ("Build the Flatpak bundle", "Verify the Flatpak bundle"):
+        assert _step(FLATPAK_JOB, name)["timeout-minutes"] <= 30, name
+    upload = _step(FLATPAK_JOB, "Upload the Flatpak bundle")
+    assert upload["uses"] == "actions/upload-artifact@v7"
+    assert upload["with"] == {"name": "MeManga-${{ matrix.platform }}-flatpak",
+                              "path": "${{ matrix.flatpak_name }}",
+                              "if-no-files-found": "error", "retention-days": 7}
+
+
+def test_snap_job_builds_gates_and_uploads_in_order():
+    names = [s["name"] for s in _job(SNAP_JOB)["steps"]]
+    assert names == [
+        "Checkout",
+        "Download the Linux app",
+        "Download its third-party notices",
+        "Install the packaging tools",
+        "Unpack the checked Linux app",
+        "Build the snap",
+        "Verify the snap",
+        "Upload the snap",
+        "Record the snap result",
+    ]
+    tools = _flat(_step(SNAP_JOB, "Install the packaging tools"))
+    assert ("install -y --no-install-recommends desktop-file-utils xvfb xauth "
+            "squashfs-tools snapd") in tools
+    assert "sudo snap wait system seed.loaded" in tools
+    assert "sudo snap install snapcraft --classic --channel=9.x/stable" in tools
+    assert 'sudo loginctl enable-linger "$(id -un)"' in tools
+    assert 'echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"' in tools
+    assert _flat(_step(SNAP_JOB, "Build the snap")) == (
         'status=0 '
         'sudo python3 packaging/linux/linux_package.py snap '
         '--app "app/MeManga-${{ matrix.platform }}" '
@@ -679,32 +742,80 @@ def test_sandbox_job_calls_the_scripts():
         "sudo find /root -path '*/snapcraft/log/*.log' -exec tail -n 300 {} + || true "
         'exit "$status" fi '
         'sudo chown "$(id -u):$(id -g)" "${{ matrix.snap_name }}"')
-    assert _flat(_step("Verify the snap")) == (
+    assert _flat(_step(SNAP_JOB, "Verify the snap")) == (
         'bash packaging/linux/check_snap.sh "${{ matrix.snap_name }}" '
         'notices/THIRD_PARTY_NOTICES.txt')
-    for name in ("Build the Flatpak bundle", "Verify the Flatpak bundle",
-                 "Build the snap", "Verify the snap"):
-        assert _step(name)["timeout-minutes"] <= 30, name
-
-
-def test_sandbox_job_checks_the_snap_when_the_flatpak_failed():
-    # One run reports both packages; the upload still needs every step.
-    assert _step("Unpack the checked Linux app")["id"] == "unpack"
-    build = _step("Build the snap")
-    assert build["id"] == "build-snap"
-    assert build["if"] == "${{ !cancelled() && steps.unpack.outcome == 'success' }}"
-    assert _step("Verify the snap")["if"] == (
-        "${{ !cancelled() && steps.build-snap.outcome == 'success' }}")
-    for name in ("Build the Flatpak bundle", "Verify the Flatpak bundle",
-                 "Upload the Flatpak bundle and snap"):
-        assert "if" not in _step(name), name
-
-
-def test_sandbox_job_uploads_both_files_as_release_assets():
-    upload = _step("Upload the Flatpak bundle and snap")
+    for name in ("Build the snap", "Verify the snap"):
+        assert _step(SNAP_JOB, name)["timeout-minutes"] <= 30, name
+    upload = _step(SNAP_JOB, "Upload the snap")
     assert upload["uses"] == "actions/upload-artifact@v7"
-    assert upload["with"]["name"] == "MeManga-${{ matrix.platform }}-sandbox"
-    paths = [line.strip() for line in upload["with"]["path"].splitlines() if line.strip()]
-    assert paths == ["${{ matrix.flatpak_name }}", "${{ matrix.snap_name }}"]
-    assert upload["with"]["if-no-files-found"] == "error"
-    assert upload["with"]["retention-days"] == 7
+    assert upload["with"] == {"name": "MeManga-${{ matrix.platform }}-snap",
+                              "path": "${{ matrix.snap_name }}",
+                              "if-no-files-found": "error", "retention-days": 7}
+
+
+def test_a_failed_snap_step_does_not_fail_the_build_and_uploads_nothing():
+    # The snap is optional (#320): the release needs the whole desktop
+    # build, so a failed snap step must not fail the job. Each step runs
+    # only after the one before passed, so only a checked snap is uploaded.
+    job = _job(SNAP_JOB)
+    assert "continue-on-error" not in job
+    chain = [("Install the packaging tools", "tools", None),
+             ("Build the snap", "build", "${{ steps.tools.outcome == 'success' }}"),
+             ("Verify the snap", "verify", "${{ steps.build.outcome == 'success' }}"),
+             ("Upload the snap", "upload", "${{ steps.verify.outcome == 'success' }}")]
+    for name, step_id, condition in chain:
+        step = _step(SNAP_JOB, name)
+        assert step["id"] == step_id, name
+        assert step["continue-on-error"] is True, name
+        assert step.get("if") == condition, name
+    for step in job["steps"]:
+        if step["name"] not in [c[0] for c in chain]:
+            assert "continue-on-error" not in step, step["name"]
+
+
+def test_the_snap_result_is_recorded():
+    record = _step(SNAP_JOB, "Record the snap result")
+    assert record["if"] == "${{ !cancelled() }}"
+    assert record["env"] == {
+        "SNAP_NAME": "${{ matrix.snap_name }}",
+        "TOOLS": "${{ steps.tools.outcome }}",
+        "BUILD": "${{ steps.build.outcome }}",
+        "VERIFY": "${{ steps.verify.outcome }}",
+        "UPLOAD": "${{ steps.upload.outcome }}",
+    }
+    run = record["run"]
+    assert 'if [ "$UPLOAD" = success ]; then' in run
+    assert ("::warning::$SNAP_NAME was not uploaded ($result); "
+            "a release from this run ships without it.") in run
+    assert run.count('>> "$GITHUB_STEP_SUMMARY"') == 2
+
+
+@needs_bash
+@pytest.mark.parametrize("outcomes, uploaded", [
+    (("success", "success", "success", "success"), True),
+    (("success", "success", "failure", "skipped"), False),
+    (("success", "failure", "skipped", "skipped"), False),
+    (("failure", "skipped", "skipped", "skipped"), False),
+    (("success", "success", "success", "failure"), False),
+])
+def test_the_snap_result_step_reports_each_outcome(tmp_path, outcomes, uploaded):
+    record = _step(SNAP_JOB, "Record the snap result")
+    summary = tmp_path / "summary.md"
+    env = dict(os.environ, SNAP_NAME="MeManga-linux-amd64.snap",
+               GITHUB_STEP_SUMMARY=str(summary),
+               **dict(zip(("TOOLS", "BUILD", "VERIFY", "UPLOAD"), outcomes)))
+    result = subprocess.run(["bash", "-e", "-c", record["run"]], env=env,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    states = ("tools: {}, build: {}, checks: {}, upload: {}").format(*outcomes)
+    if uploaded:
+        assert "::warning::" not in result.stdout
+        assert summary.read_text(encoding="utf-8") == (
+            f"MeManga-linux-amd64.snap: uploaded ({states})\n")
+    else:
+        assert result.stdout == (
+            f"::warning::MeManga-linux-amd64.snap was not uploaded ({states}); "
+            "a release from this run ships without it.\n")
+        assert "**MeManga-linux-amd64.snap: not uploaded**" in summary.read_text(
+            encoding="utf-8")

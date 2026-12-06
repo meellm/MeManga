@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Release gate for the Linux Flatpak bundle (issue #320), on the exact file
-# that gets uploaded. The sandbox-packages job of desktop-build.yml runs it
+# that gets uploaded. The flatpak-packages job of desktop-build.yml runs it
 # after linux_package.py flatpak:
 #
 #   bash packaging/linux/check_flatpak.sh MeManga-linux-x86_64.flatpak \

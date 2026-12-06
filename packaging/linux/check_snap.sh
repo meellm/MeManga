@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Release gate for the Linux snap (issue #320), on the exact file that gets
-# uploaded. The sandbox-packages job of desktop-build.yml runs it after
+# uploaded. The snap-packages job of desktop-build.yml runs it after
 # linux_package.py snap, on a host with snapd where sudo needs no prompt:
 #
 #   bash packaging/linux/check_snap.sh MeManga-linux-amd64.snap \
@@ -11,9 +11,11 @@
 # installed with --dangerous (it is not from the Snap Store); the plugs that
 # connect on their own must be connected, and the installed app must keep
 # its LGPL components as separate files. Then the app's Playwright
-# self-test runs inside the snap and the app starts under Xvfb: it must
-# still be running after 20 seconds. Removing it (with --purge, which also
-# deletes the app's data in ~/snap/memanga) must remove it.
+# self-test runs inside the snap, downloading the browsers to
+# ~/snap/memanga/common/.cache (XDG_CACHE_HOME of the snap), and the app
+# starts under Xvfb: it must still be running after 20 seconds. Removing
+# it (with --purge, which also deletes the app's data in ~/snap/memanga)
+# must remove it.
 #
 # When a check fails, the gate prints what snapd reports (changes, the
 # plugs, its log), the AppArmor and seccomp denials of the kernel log, the
@@ -43,7 +45,7 @@ fail() {
 missing_libraries='
 echo "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}"
 for f in $(find "$SNAP/lib/memanga" -name "libqxcb.so*" 2>/dev/null) \
-         $(find "$HOME/.cache/ms-playwright" -maxdepth 4 -type f \
+         $(find "${XDG_CACHE_HOME:-$HOME/.cache}/ms-playwright" -maxdepth 4 -type f \
              \( -name firefox -o -name libxul.so -o -name chrome \
                 -o -name chrome-headless-shell -o -name headless_shell \) 2>/dev/null); do
   echo "$f:"
@@ -144,6 +146,8 @@ snap run "$name" --verify-playwright || status=$?
 if [ "$status" -ne 0 ]; then
   fail "the Playwright self-test failed in the snap (exit $status)"
 fi
+[ -d "$data/common/.cache/ms-playwright" ] \
+  || fail "the browsers are not in $data/common/.cache/ms-playwright"
 
 # The app starts and keeps running (timeout ends it: 124). The snap has a
 # /tmp of its own, so the X server takes connections without the
