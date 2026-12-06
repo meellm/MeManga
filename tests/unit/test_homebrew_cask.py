@@ -128,15 +128,20 @@ def test_rendered_cask_zaps_only_memanga_files():
 
 
 def test_rendered_cask_explains_the_unsigned_first_launch():
-    """Homebrew no longer removes the quarantine flag, so the app, signed
-    only ad hoc and not notarized, is blocked once; the caveat says so as
-    the docs do and gives Apple's Open Anyway route."""
+    """Homebrew no longer removes the quarantine flag, so an app signed only
+    ad hoc is blocked once; the caveat gives Apple's Open Anyway route. One
+    template serves both signing modes, so it must hold for a notarized
+    release too: the ad-hoc case is conditional and the route an "if"."""
     cask = _render()
     caveats = " ".join(cask.split("  caveats <<~EOS\n", 1)[1].split("  EOS\n", 1)[0].split())
-    assert ("MeManga is signed only ad hoc, without an Apple Developer ID, "
-            "and is not notarized, so macOS blocks its first launch.") in caveats
-    # The app carries an ad-hoc signature, so "not signed" would be wrong.
-    assert "not signed" not in caveats
+    assert ("A release built without Apple notarization is signed only ad hoc, "
+            "without an Apple Developer ID.") in caveats
+    assert "If macOS blocks the first launch of MeManga, close the warning" in caveats
+    # Never claimed for every release: a notarized one has a Developer ID
+    # signature, and every one is signed at least ad hoc.
+    for claim in ("not signed", "MeManga is signed only ad hoc", "is not notarized",
+                  "macOS blocks its first launch"):
+        assert claim not in caveats, claim
     assert "System Settings > Privacy & Security" in caveats
     assert '"Open Anyway"' in caveats
     assert "xattr" not in cask and "quarantine" not in cask

@@ -1,8 +1,8 @@
 """Static checks for the Docker image workflow audit and smoke gates.
 
-No job may build or publish unless the dependency audit passed. The
-built image must be loaded and run before any multi-platform build or
-publish step, for both tag pushes and manual dispatches.
+The dependency audit runs alongside and reports only; no image job waits
+for it. The built image must be loaded and run before any multi-platform
+build or publish step, for both tag pushes and manual dispatches.
 """
 from __future__ import annotations
 
@@ -118,13 +118,18 @@ def test_audit_is_the_read_only_reusable_workflow():
     assert "if" not in audit
 
 
-def test_every_image_job_waits_for_a_passing_audit():
+def test_the_audit_reports_and_no_image_job_waits_for_it():
+    # #320: the audit reports only, so it never holds back an image.
     jobs = _jobs()
     del jobs["audit"]
     assert jobs
     for name, job in jobs.items():
         needs = job.get("needs", [])
         needs = [needs] if isinstance(needs, str) else needs
-        assert "audit" in needs, name
-        # always() or failure() would run the job after a failed audit.
-        assert "if" not in job, name
+        assert "audit" not in needs, name
+    # The called workflow is reusable and informational.
+    called = yaml.safe_load((REPO_ROOT / ".github" / "workflows" /
+                             "dependency-audit.yml").read_text(encoding="utf-8"))
+    on = called.get("on", called.get(True))
+    assert "workflow_call" in on
+    assert called["jobs"]["osv-scanner"]["continue-on-error"] is True

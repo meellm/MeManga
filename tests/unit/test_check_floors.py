@@ -10,6 +10,7 @@ workflow wires both in.
 from __future__ import annotations
 
 import importlib.util
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -242,7 +243,156 @@ def test_check_elf_fails_closed(tmp_path):
     assert cf.check_elf(tmp_path / "missing", (2, 31))[1]
 
 
+# ── Mach-O minimum macOS ────────────────────────────────────────────────
+
+ARM64, X86_64 = cf.CPU_TYPES["arm64"], cf.CPU_TYPES["x86_64"]
+
+
+def _version(major, minor=0, patch=0):
+    return major << 16 | minor << 8 | patch
+
+
+def _macho(cputype=ARM64, *, build=None, version_min=None, platform=1, order="<"):
+    """A 64-bit Mach-O image with an LC_UUID-like filler command and the
+    given LC_BUILD_VERSION and/or LC_VERSION_MIN_MACOSX."""
+    commands = [struct.pack(order + "2I16s", 0x1B, 24, bytes(16))]
+    if build is not None:
+        commands.append(struct.pack(order + "6I", 0x32, 24, platform,
+                                    _version(*build), _version(15), 0))
+    if version_min is not None:
+        commands.append(struct.pack(order + "4I", 0x24, 16, _version(*version_min),
+                                    _version(15)))
+    body = b"".join(commands)
+    header = struct.pack(order + "8I", 0xFEEDFACF, cputype, 0, 6, len(commands),
+                         len(body), 0, 0)
+    return header + body
+
+
+def _fat(*slices, magic=0xCAFEBABE):
+    """A universal file of (cputype, image) slices."""
+    entry = 20 if magic == 0xCAFEBABE else 32
+    offset = 8 + entry * len(slices)
+    head, data = struct.pack(">2I", magic, len(slices)), b""
+    for cputype, image in slices:
+        if magic == 0xCAFEBABE:
+            head += struct.pack(">2I2I I", cputype, 0, offset + len(data), len(image), 0)
+        else:
+            head += struct.pack(">2I2Q2I", cputype, 0, offset + len(data), len(image), 0, 0)
+        data += image
+    return head + data
+
+
+@pytest.mark.parametrize("data, expected", [
+    (_macho(build=(14, 0)), (14, 0, 0)),
+    (_macho(build=(13, 5, 1)), (13, 5, 1)),
+    # Older binaries name LC_VERSION_MIN_MACOSX instead.
+    (_macho(version_min=(10, 13)), (10, 13, 0)),
+    (_macho(build=(12, 0), version_min=(10, 9)), (12, 0, 0)),
+    (_macho(build=(11, 0), order=">"), (11, 0, 0)),
+    # A build version for another platform (iOS) is not a macOS floor.
+    (_macho(build=(17, 0), platform=2), None),
+    (b"\x7fELF" + bytes(60), None),
+    (b"PK\x03\x04", None),
+    # A Java class file shares the universal magic.
+    (b"\xca\xfe\xba\xbe\x00\x00\x00\x34" + bytes(40), None),
+])
+def test_macos_min_reads_the_build_version(data, expected):
+    assert cf.macos_min(data) == expected
+
+
+@pytest.mark.parametrize("magic", [0xCAFEBABE, 0xCAFEBABF])
+def test_macos_min_of_a_universal_file_is_the_legs_slice(magic):
+    data = _fat((X86_64, _macho(X86_64, build=(10, 13))),
+                (ARM64, _macho(ARM64, build=(14, 2))), magic=magic)
+    assert cf.macos_min(data, "x86_64") == (10, 13, 0)
+    assert cf.macos_min(data, "arm64") == (14, 2, 0)
+    # Without the leg's architecture every slice must meet the floor.
+    assert cf.macos_min(data) == (14, 2, 0)
+
+
+def test_macos_min_fails_on_a_broken_load_command():
+    broken = _macho(build=(14, 0))[:40]
+    with pytest.raises(cf.FloorError, match="past the end"):
+        cf.macos_min(broken)
+
+
+def _one_file(tmp_path, exe=None):
+    path = tmp_path / "MeManga"
+    path.write_bytes(exe if exe is not None else _macho(build=(11, 0)))
+    return path
+
+
+def _packed(**files):
+    return lambda path: [(name.replace("__", "/"), data) for name, data in files.items()]
+
+
+def test_check_macho_reads_the_executable_and_every_packed_binary(tmp_path):
+    report, problems = cf.check_macho(
+        _one_file(tmp_path), (14, 0), "arm64",
+        members=_packed(Python=_macho(build=(11, 0)),
+                        PySide6__Qt__lib__QtCore=_fat(
+                            (X86_64, _macho(X86_64, build=(15, 0))),
+                            (ARM64, _macho(ARM64, build=(14, 0)))),
+                        base_library_zip=b"PK\x03\x04"))
+    assert problems == []
+    assert "macOS floor 14.0.0: 3 Mach-O files, highest need 14.0.0" in report[0]
+    assert "MeManga/PySide6/Qt/lib/QtCore" in report[0]
+
+
+def test_check_macho_fails_above_the_floor(tmp_path):
+    _, problems = cf.check_macho(
+        _one_file(tmp_path), (13, 0), "x86_64",
+        members=_packed(playwright__driver__node=_macho(X86_64, build=(13, 5))))
+    assert problems == ["MeManga/playwright/driver/node needs macOS 13.5.0, "
+                        "above the floor 13.0.0"]
+    # The floor's own version passes: 13.0 equals 13.0.0.
+    assert cf.check_macho(_one_file(tmp_path), (13, 0), "x86_64",
+                          members=_packed(lib=_macho(X86_64, build=(13, 0))))[1] == []
+
+
+def test_check_macho_fails_closed(tmp_path):
+    exe = _one_file(tmp_path)
+    # No packed files: the bootloader alone proves nothing.
+    assert "not a PyInstaller one-file executable" in cf.check_macho(
+        exe, (14, 0), "arm64", members=lambda path: None)[1][0]
+    assert "not a PyInstaller one-file executable" in cf.check_macho(
+        exe, (14, 0), "arm64", members=lambda path: [])[1][0]
+
+    def no_pyinstaller(path):
+        raise ImportError("No module named 'PyInstaller'")
+
+    assert "without PyInstaller" in cf.check_macho(
+        exe, (14, 0), "arm64", members=no_pyinstaller)[1][0]
+    # A Mach-O file that names no minimum macOS.
+    assert "names no minimum macOS" in cf.check_macho(
+        exe, (14, 0), "arm64", members=_packed(lib=_macho()))[1][0]
+    assert "is not a Mach-O executable" in cf.check_macho(
+        _one_file(tmp_path, b"#!/bin/sh\n"), (14, 0), "arm64",
+        members=_packed(lib=_macho(build=(11, 0))))[1][0]
+    assert cf.check_macho(tmp_path / "missing", (14, 0), "arm64")[1]
+    assert cf.check_macho(exe, (14, 0), "ppc", members=_packed())[1] == [
+        "no macOS architecture 'ppc'"]
+
+
+def test_archive_members_reads_a_one_file_executable_or_says_none(tmp_path):
+    # PyInstaller is in the build environment; elsewhere the test skips.
+    pytest.importorskip("PyInstaller.archive.readers")
+    assert cf.archive_members(_one_file(tmp_path)) is None
+
+
 # ── CLI ─────────────────────────────────────────────────────────────────
+
+def test_cli_checks_the_macos_app(tmp_path, monkeypatch, capsys):
+    seen = {}
+    monkeypatch.setattr(cf, "check_macho",
+                        lambda path, macos, arch: (seen.update(path=path, macos=macos,
+                                                               arch=arch), (["r"], []))[1])
+    assert cf.main(["macho", str(tmp_path / "MeManga"), "--macos", "13.0",
+                    "--arch", "x86_64"]) == 0
+    assert seen == {"path": tmp_path / "MeManga", "macos": (13, 0), "arch": "x86_64"}
+    with pytest.raises(SystemExit):
+        cf.main(["macho", str(tmp_path / "MeManga"), "--macos", "13.0"])  # --arch
+
 
 def test_cli_exit_codes(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cf, "check_wheels", lambda **kw: (["report"], []))
@@ -345,6 +495,24 @@ def test_linux_app_is_checked_against_the_glibc_floor_before_packaging():
     # On the built folder, before the package step renames it.
     assert (_index(steps, "Build release executable") < check
             < _index(steps, "Package artifact for upload"))
+
+
+def test_macos_app_is_checked_against_the_macos_floor_before_packaging():
+    steps = _job()["steps"]
+    check = _index(steps, "Check the macOS app needs no newer macOS than its floor")
+    step = steps[check]
+    assert step["if"] == "runner.os == 'macOS'"
+    assert step["env"] == {"MACOS_FLOOR": "${{ matrix.macos_min }}",
+                           "TARGET_ARCH": "${{ matrix.target_arch }}"}
+    run = " ".join(step["run"].replace("\\\n", " ").split())
+    assert run == ('python packaging/check_floors.py macho '
+                   '"release/${{ matrix.artifact_name }}" '
+                   '--macos "$MACOS_FLOOR" --arch "$TARGET_ARCH"')
+    # On the built one-file executable, before it goes into MeManga.app.
+    assert (_index(steps, "Verify macOS artifact architecture") < check
+            < _index(steps, "Package macOS app bundle (MeManga.app)"))
+    cells = [c for c in _job()["strategy"]["matrix"]["include"] if "macos_min" in c]
+    assert sorted(c["target_arch"] for c in cells) == sorted(cf.CPU_TYPES)
 
 
 def test_linux_system_libraries_come_from_the_build_base_script():

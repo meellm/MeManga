@@ -324,8 +324,6 @@ def test_release_job_checks_sums_and_attests_before_publishing(release):
         "Upload the Homebrew cask",
         "Write the release text",
         "Create GitHub Release",
-        "Check for the Homebrew tap credential",
-        "Push the cask to the Homebrew tap",
     ]
     by_name = {s["name"]: s for s in steps}
     assert by_name["Download the app artifacts"]["with"] == {
@@ -344,15 +342,32 @@ def test_release_job_checks_sums_and_attests_before_publishing(release):
 
 
 def test_release_renders_the_cask_and_pushes_it_only_when_configured(release):
-    steps = {s["name"]: s for s in release["jobs"]["release"]["steps"]}
-    render = " ".join(steps["Render the Homebrew cask"]["run"].replace("\\\n", " ").split())
+    release_steps = {s["name"]: s for s in release["jobs"]["release"]["steps"]}
+    render = " ".join(release_steps["Render the Homebrew cask"]["run"]
+                      .replace("\\\n", " ").split())
     assert ('python3 packaging/homebrew/render_cask.py --version "$RELEASE_TAG" '
             '--sums release/SHA256SUMS --out homebrew-cask/memanga.rb') in render
-    upload = steps["Upload the Homebrew cask"]
+    upload = release_steps["Upload the Homebrew cask"]
     assert upload["uses"] == "actions/upload-artifact@v7"
     # Not MeManga-*, so never a release file.
     assert upload["with"]["name"] == "homebrew-cask"
     assert upload["with"]["path"] == "homebrew-cask/memanga.rb"
+    # The release job holds no credential: the push is its own job.
+    assert "secrets." not in str(release["jobs"]["release"])
+    tap_job = release["jobs"]["homebrew-tap"]
+    assert tap_job["needs"] == "release"
+    assert tap_job["permissions"] == {"contents": "read"}
+    assert "if" not in tap_job and "continue-on-error" not in tap_job
+    assert [s["name"] for s in tap_job["steps"]] == [
+        "Checkout",
+        "Download the Homebrew cask",
+        "Check for the Homebrew tap credential",
+        "Push the cask to the Homebrew tap",
+    ]
+    steps = {s["name"]: s for s in tap_job["steps"]}
+    download = steps["Download the Homebrew cask"]
+    assert download["uses"] == "actions/download-artifact@v8"
+    assert download["with"] == {"name": "homebrew-cask", "path": "homebrew-cask"}
     detect = steps["Check for the Homebrew tap credential"]
     assert detect["id"] == "tap"
     assert detect["env"] == {"HOMEBREW_TAP_TOKEN": "${{ secrets.HOMEBREW_TAP_TOKEN }}"}
@@ -369,6 +384,21 @@ def test_release_renders_the_cask_and_pushes_it_only_when_configured(release):
     others = [s for name, s in steps.items() if name not in (
         "Check for the Homebrew tap credential", "Push the cask to the Homebrew tap")]
     assert not [s for s in others if "secrets." in str(s)]
+    assert [name for name, job in release["jobs"].items()
+            if "secrets." in str(job)] == ["homebrew-tap"]
+
+
+def test_a_failed_tap_push_cannot_hold_back_pypi(release):
+    # The tap is optional; the PyPI upload waits only for the release.
+    jobs = release["jobs"]
+
+    def upstream(name):
+        needs = jobs[name].get("needs", [])
+        needs = [needs] if isinstance(needs, str) else list(needs)
+        return set(needs).union(*(upstream(n) for n in needs)) if needs else set()
+
+    assert "homebrew-tap" not in upstream("publish-pypi")
+    assert not [name for name in jobs if "homebrew-tap" in upstream(name)]
 
 
 # ─── PyPI publishing ────────────────────────────────────────────────────
@@ -469,7 +499,11 @@ def test_desktop_build_runs_on_branches_that_change_the_packaging(desktop):
     assert "tags" not in on["push"]
     assert on["push"]["paths"] == [
         "packaging/**", "build_app.py", "requirements/build.txt",
+        "pyproject.toml", "memanga/gui/__main__.py",
         ".github/workflows/desktop-build.yml"]
+    # The frozen-only startup code (the browsers' library path) is proven
+    # on the branch, not first on a tag.
+    assert (ROOT / "memanga" / "gui" / "__main__.py").is_file()
 
 
 def test_desktop_build_only_reads_and_keeps_artifacts_per_leg(desktop):
@@ -582,18 +616,44 @@ def test_audit_runs_on_dependency_changes_weekly_and_by_hand(audit):
         assert "docs/package-lock.json" in on[event]["paths"]
     assert on["schedule"]
     assert "workflow_dispatch" in on
-    # No longer a release gate (#320): nothing calls it.
-    assert "workflow_call" not in on
+    # The Docker image workflow calls it (#385); the release does not.
+    assert "workflow_call" in on
     assert audit["permissions"] == {"contents": "read"}
 
 
 def test_audit_reports_without_blocking(audit):
     # #320: the locks keep versions that meet the compatibility floors, so
-    # a finding is reported, not a failed check.
+    # a finding is reported, not a failed check. The steps that can fail
+    # carry continue-on-error too, so a calling workflow sees a passed job.
     job = audit["jobs"]["osv-scanner"]
     assert job["continue-on-error"] is True
+    for step in job["steps"]:
+        if "run" in step:
+            assert step.get("continue-on-error") is True, step.get("name")
     header = (WORKFLOWS / "dependency-audit.yml").read_text(encoding="utf-8")
     assert "It reports and does not block" in header
+
+
+_LOCAL_CALL = re.compile(r"^\./\.github/workflows/([^/@]+\.ya?ml)$")
+
+
+def test_every_called_local_workflow_is_reusable():
+    # GitHub refuses to call a workflow without on.workflow_call, and the
+    # calling workflow then fails before any job runs.
+    calls = []
+    for path in sorted(WORKFLOWS.glob("*.y*ml")):
+        for name, job in (_load(path.name).get("jobs") or {}).items():
+            uses = str(job.get("uses", ""))
+            if uses.startswith("./"):
+                match = _LOCAL_CALL.match(uses)
+                assert match, (path.name, name, uses)
+                calls.append((path.name, name, match.group(1)))
+    assert ("docker-image.yml", "audit", "dependency-audit.yml") in calls
+    assert ("release.yml", "build", "desktop-build.yml") in calls
+    for caller, job, target in calls:
+        assert (WORKFLOWS / target).is_file(), (caller, job, target)
+        on = _triggers(_load(target))
+        assert isinstance(on, dict) and "workflow_call" in on, (caller, job, target)
 
 
 def test_dependabot_updates_the_workflow_actions():

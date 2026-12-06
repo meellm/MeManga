@@ -169,9 +169,53 @@ def test_floor_pins_are_read_at_their_own_time(locks):
     later = locks.load_policy(ROOT / "pyproject.toml")["resolve-package-at"]
     for name in FLOOR_PINS:
         assert name in later, name
-    # No vulnerability floor holds a package at a later release (#320).
-    for name in ("certifi", "pillow", "soupsieve", "urllib3"):
-        assert name not in later, name
+    # The releases with fixes for known vulnerabilities (#385) are read at
+    # their own time too; they raise no minimum (see below).
+    for name in FIXED_RELEASES:
+        assert name in later, name
+
+
+# #385/#320: the release with fixes for known vulnerabilities, on every
+# Python it supports, and the newest that installs on the older ones. The
+# floor (requires-python, the declared dependencies) does not move for it.
+FIXED_RELEASES = {
+    # name: (fixed release, its oldest Python, the release older Pythons
+    # get, an older release the declared floors must still admit)
+    "certifi": ("2026.10.23", None, None, "2026.5.20"),
+    "urllib3": ("2.8.0", None, None, "2.7.0"),
+    "pillow": ("13.0.0", "3.11", "12.3.0", "12.3.0"),
+    "soupsieve": ("4.1.1", "3.11.5", "2.10", "2.10"),
+}
+
+
+def _env(full_version):
+    version = ".".join(full_version.split(".")[:2])
+    return {**ENVIRONMENTS[0], "python_version": version,
+            "python_full_version": full_version}
+
+
+@pytest.mark.parametrize("name", sorted(FIXED_RELEASES))
+def test_locks_keep_the_fixed_releases_where_they_install(locks, project, name):
+    fixed, oldest, older, admitted = FIXED_RELEASES[name]
+    # The Docker image and the release builds run Python 3.12.
+    environments = {"3.12.0": fixed, "3.10.0": older or fixed}
+    if oldest:
+        environments[oldest + ("" if oldest.count(".") == 2 else ".0")] = fixed
+    for target in TARGETS:
+        rows = [req for req, _ in _rows(target) if canonicalize_name(req.name) == name]
+        if not rows:
+            continue
+        for full_version, expected in environments.items():
+            pins = {_pin(req) for req in rows
+                    if req.marker is None or req.marker.evaluate(_env(full_version))}
+            assert pins == {expected}, (target, full_version, pins)
+    # The declared dependencies raise no security minimum for these: an
+    # install that has an older release keeps working.
+    declared = [Requirement(line) for extras in locks.TARGETS.values()
+                for line in locks.target_requirements(project, extras)]
+    for req in declared:
+        if canonicalize_name(req.name) == name:
+            assert req.specifier.contains(admitted), str(req)
 
 
 def test_lock_policy_times_are_utc(locks):

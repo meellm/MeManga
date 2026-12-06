@@ -165,7 +165,8 @@ pass:
   the two `.dmg` files and keeps it as the `homebrew-cask` artifact of the
   run. After the release, it pushes the cask to the tap repository only
   when the `HOMEBREW_TAP_TOKEN` repository secret is set and the tag is a
-  stable `vX.Y.Z`; otherwise the artifact is the only copy.
+  stable `vX.Y.Z`; otherwise the artifact is the only copy. The push is a
+  job of its own, so a failed push does not hold back the PyPI upload.
 - **PyPI:** after the GitHub release, a tag that passed the PyPI check
   uploads the sdist and wheel CI checked, through trusted publishing in the
   `pypi` environment. There is no second build.
@@ -181,7 +182,8 @@ downloads:
 
 **The Docker image** has its own Docker Image workflow. The same tag
 starts it, but it does not wait for the release workflow or its checks. It
-runs its own dependency audit, builds the image, runs smoke tests of the
+runs its own dependency audit, which reports only and does not hold
+back the image, builds the image, runs smoke tests of the
 command line and of the browsers, and publishes it. It can also be run by
 hand, with or without publishing.
 

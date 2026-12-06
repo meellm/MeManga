@@ -8,7 +8,7 @@ bundled wheel declares. So the build is held to fixed floors:
     Linux    glibc 2.31 (Debian 11, Ubuntu 20.04 and later)
     macOS    14.0 on Apple silicon, 13.0 on Intel
 
-Two checks, both run by .github/workflows/desktop-build.yml:
+Three checks, all run by .github/workflows/desktop-build.yml:
 
     python packaging/check_floors.py wheels --glibc 2.31     (Linux)
     python packaging/check_floors.py wheels --macos 14.0     (macOS)
@@ -29,8 +29,15 @@ after the Linux build. It reads every ELF file in the one-folder app with
 `objdump -T` and fails if any needs a GLIBC_ symbol version above the
 floor, which is what the downloaded app asks of the user's system.
 
+    python packaging/check_floors.py macho release/MeManga --macos 14.0 --arch arm64
+
+after the macOS build. It reads the minimum macOS (LC_BUILD_VERSION, or
+LC_VERSION_MIN_MACOSX of older binaries) of the one-file executable and of
+every binary packed inside it, of a universal binary the leg's slice, and
+fails if any is above the floor.
+
 Exits 1 with the reasons on any problem. Pure stdlib, plus objdump for
-`elf`.
+`elf` and PyInstaller's archive reader for `macho`.
 """
 
 from __future__ import annotations
@@ -38,6 +45,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import struct
 import subprocess
 import sys
 import sysconfig
@@ -237,6 +245,133 @@ def check_elf(root, glibc, run=subprocess.run) -> tuple[list[str], list[str]]:
     return report, problems
 
 
+# ── Mach-O: the macOS each built binary asks for ────────────────────────
+
+_MH_MAGIC_64, _MH_MAGIC = 0xFEEDFACF, 0xFEEDFACE
+_FAT_MAGIC, _FAT_MAGIC_64 = 0xCAFEBABE, 0xCAFEBABF
+_LC_VERSION_MIN_MACOSX, _LC_BUILD_VERSION = 0x24, 0x32
+_PLATFORM_MACOS = 1
+# Java class files share the fat magic; a real fat file has a few slices.
+_MAX_FAT_ARCHES = 16
+# Mach-O CPU types of the two macOS legs.
+CPU_TYPES = {"x86_64": 0x01000007, "arm64": 0x0100000C}
+
+
+def _decode_version(packed: int) -> tuple[int, int, int]:
+    """X.Y.Z from the Mach-O encoding xxxx.yy.zz (one nibble pair each)."""
+    return packed >> 16, (packed >> 8) & 0xFF, packed & 0xFF
+
+
+def _three(version: tuple[int, ...]) -> tuple[int, ...]:
+    """`version` as X.Y.Z, so 14.0 and 14.0.0 compare equal."""
+    return (tuple(version) + (0, 0, 0))[:3] if len(version) < 3 else tuple(version)
+
+
+def _thin_macos_min(data: bytes, start: int = 0) -> tuple[int, ...] | None:
+    """The minimum macOS of the thin Mach-O image at `start`: its
+    LC_BUILD_VERSION (platform macOS) or LC_VERSION_MIN_MACOSX. None when
+    it is not a Mach-O image or names no macOS version."""
+    if len(data) < start + 28:
+        return None
+    for order in ("<", ">"):
+        (magic,) = struct.unpack_from(order + "I", data, start)
+        if magic in (_MH_MAGIC_64, _MH_MAGIC):
+            break
+    else:
+        return None
+    _, _, _, ncmds, _, _ = struct.unpack_from(order + "6I", data, start + 4)
+    offset = start + (32 if magic == _MH_MAGIC_64 else 28)
+    found = None
+    for _ in range(ncmds):
+        if len(data) < offset + 8:
+            raise FloorError("a Mach-O load command runs past the end of the file")
+        cmd, size = struct.unpack_from(order + "2I", data, offset)
+        if size < 8:
+            raise FloorError("a Mach-O load command has a bad size")
+        if cmd == _LC_BUILD_VERSION and len(data) >= offset + 12:
+            platform, minos = struct.unpack_from(order + "2I", data, offset + 8)
+            if platform == _PLATFORM_MACOS:
+                found = _decode_version(minos)
+        elif cmd == _LC_VERSION_MIN_MACOSX and len(data) >= offset + 12:
+            (version,) = struct.unpack_from(order + "I", data, offset + 8)
+            found = found or _decode_version(version)
+        offset += size
+    return found
+
+
+def macos_min(data: bytes, arch: str | None = None) -> tuple[int, ...] | None:
+    """The minimum macOS of a thin Mach-O file, or of a universal file's
+    `arch` slice (the one the leg runs; every slice when `arch` is None or
+    the file has no such slice); None for other files."""
+    if len(data) < 8:
+        return None
+    magic, count = struct.unpack_from(">2I", data, 0)
+    if magic in (_FAT_MAGIC, _FAT_MAGIC_64) and 0 < count <= _MAX_FAT_ARCHES:
+        entry, fmt = (20, ">2I2I") if magic == _FAT_MAGIC else (32, ">2I2Q")
+        slices = []
+        for i in range(count):
+            if len(data) < 8 + (i + 1) * entry:
+                raise FloorError("a universal Mach-O header runs past the end of the file")
+            cputype, _, offset, _ = struct.unpack_from(fmt, data, 8 + i * entry)
+            slices.append((cputype, offset))
+        wanted = [s for s in slices if arch and s[0] == CPU_TYPES.get(arch)] or slices
+        mins = [m for _, offset in wanted if (m := _thin_macos_min(data, offset))]
+        return max(mins) if mins else None
+    return _thin_macos_min(data)
+
+
+def archive_members(path: Path) -> list[tuple[str, bytes]] | None:
+    """(name, bytes) of every binary and data file a PyInstaller one-file
+    executable packs inside; None when `path` is no such executable."""
+    from PyInstaller.archive.readers import ArchiveReadError, CArchiveReader
+    try:
+        archive = CArchiveReader(str(path))
+    except (ArchiveReadError, OSError, struct.error):
+        return None
+    return [(name, archive.extract(name)) for name, entry in sorted(archive.toc.items())
+            if entry[-1] in ("b", "x")]
+
+
+def check_macho(root, macos, arch=None, members=None) -> tuple[list[str], list[str]]:
+    """(report lines, problems) for every Mach-O file of the built macOS
+    app, which is the PyInstaller one-file executable: the file itself and
+    every binary packed inside it (of a universal one, the `arch` slice).
+    `members` reads the packed files (archive_members by default, which
+    needs PyInstaller, as the build environment has)."""
+    root = Path(root)
+    if arch is not None and arch not in CPU_TYPES:
+        return [], [f"no macOS architecture {arch!r}"]
+    macos = _three(macos)
+    if not root.is_file():
+        return [], [f"{root} is not a file"]
+    try:
+        packed = (members or archive_members)(root)
+    except ImportError as exc:
+        return [], [f"cannot read the packed files without PyInstaller: {exc}"]
+    if not packed:
+        # Fail closed: the bootloader alone says nothing about the
+        # libraries the app unpacks and loads.
+        return [], [f"{root} is not a PyInstaller one-file executable with packed files"]
+    files = [(root.name, root.read_bytes())]
+    files += [(f"{root.name}/{name}", data) for name, data in packed]
+    highest = {}
+    for label, data in files:
+        found = macos_min(data, arch)
+        if found is not None:
+            highest[label] = _three(found)
+        elif data[:4] in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"):
+            return [], [f"{label} is a Mach-O file that names no minimum macOS"]
+    if root.name not in highest:
+        return [], [f"{root} is not a Mach-O executable that names its minimum macOS"]
+    count = len(highest)
+    problems = over_floor(highest, macos, "macOS")
+    top = max(highest.values())
+    setters = sorted(label for label, v in highest.items() if v == top)
+    report = [f"macOS floor {show(macos)}: {count} Mach-O files, highest need {show(top)}"
+              f" ({', '.join(setters[:5])}{', ...' if len(setters) > 5 else ''})"]
+    return report, problems
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="Check the desktop build against its compatibility floors.")
@@ -247,14 +382,21 @@ def main(argv=None) -> int:
     e = sub.add_parser("elf", help="every ELF file of the built Linux app")
     e.add_argument("path", type=Path, help="the one-folder app")
     e.add_argument("--glibc", required=True, help="the Linux floor, e.g. 2.31")
+    m = sub.add_parser("macho", help="every Mach-O file of the built macOS app")
+    m.add_argument("path", type=Path, help="the one-file executable or the .app")
+    m.add_argument("--macos", required=True, help="the macOS floor, e.g. 14.0")
+    m.add_argument("--arch", choices=tuple(CPU_TYPES), required=True,
+                   help="the leg's architecture (the slice of a universal binary)")
     args = parser.parse_args(argv)
     try:
         if args.cmd == "wheels":
             report, problems = check_wheels(
                 glibc=parse_version(args.glibc) if args.glibc else None,
                 macos=parse_version(args.macos) if args.macos else None)
-        else:
+        elif args.cmd == "elf":
             report, problems = check_elf(args.path, parse_version(args.glibc))
+        else:
+            report, problems = check_macho(args.path, parse_version(args.macos), args.arch)
     except FloorError as exc:
         report, problems = [], [str(exc)]
     for line in report:

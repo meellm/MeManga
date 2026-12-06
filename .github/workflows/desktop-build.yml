@@ -16,7 +16,7 @@ name: Desktop build
 # Debian 11, on x86_64 and aarch64), macOS 14.0 on Apple silicon and 13.0
 # on Intel, Windows 10 1809 (the installer's MinVersion).
 # packaging/check_floors.py checks the installed wheels before the build
-# and the built Linux app after it.
+# and the built Linux and macOS apps after it.
 #
 # The linux-packages job makes the Linux AppImage and .deb from the
 # tarball each Linux leg checked and uploaded (issue #320), and the
@@ -33,10 +33,15 @@ on:
     # Branches only: path filters do not apply to tag pushes, and a tag is
     # built through release.yml.
     branches: ["**"]
+    # The packaging, and the startup code only the frozen app runs. Other
+    # app changes are not built here on every push; run the workflow by
+    # hand before a tag.
     paths:
       - "packaging/**"
       - "build_app.py"
       - "requirements/build.txt"
+      - "pyproject.toml"
+      - "memanga/gui/__main__.py"
       - ".github/workflows/desktop-build.yml"
   workflow_dispatch:
 
@@ -334,6 +339,20 @@ jobs:
             echo "::error::Expected ${{ matrix.target_arch }} slice but built binary reports '$archs'"
             exit 1
           fi
+
+      - name: Check the macOS app needs no newer macOS than its floor
+        # Issue #320: what the download asks of the user's system. The
+        # minimum macOS (LC_BUILD_VERSION) of the executable and of every
+        # binary packed inside it, the leg's slice of a universal one; one
+        # above the floor fails the build.
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MACOS_FLOOR: ${{ matrix.macos_min }}
+          TARGET_ARCH: ${{ matrix.target_arch }}
+        run: |
+          python packaging/check_floors.py macho "release/${{ matrix.artifact_name }}" \
+            --macos "$MACOS_FLOOR" --arch "$TARGET_ARCH"
 
       - name: Verify Playwright works inside the built executable (Windows)
         # Release gate for issue #28: run the actual artifact on the

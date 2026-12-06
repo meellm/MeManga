@@ -138,7 +138,7 @@ The workflows in `.github/workflows/` run on GitHub:
 | CI (`ci.yml`) | Pushes and pull requests to `main`; by hand; from the release workflow | See below |
 | Source docs (`source-docs.yml`) | Pushes and pull requests to `main`; by hand | `--check` of `source_docs`, `cli_docs` and `config_docs` (see [Generated files](#generated-files)) |
 | Dependency locks (`dependency-locks.yml`) | Pushes and pull requests to `main`; by hand | `python scripts/lock_dependencies.py --check` |
-| Dependency audit (`dependency-audit.yml`) | Changes to `requirements/`, `pyproject.toml` or the audit settings on `main` and its pull requests; weekly; by hand; before a release | Known vulnerabilities in the pinned packages |
+| Dependency audit (`dependency-audit.yml`) | Changes to `requirements/`, `pyproject.toml` or the audit settings on `main` and its pull requests; weekly; by hand; from the Docker Image workflow | Known vulnerabilities in the pinned packages; it reports only and never fails the run |
 | Documentation site (`docs.yml`) | Pushes to `main` that change `docs/`, a file the site shows or the workflow itself ([full list](https://github.com/meellm/MeManga/blob/main/.github/workflows/docs.yml)) | Builds and publishes this site |
 | Scraper health (`scraper-health.yml`) | Weekly; by hand | The live probes; never on pushes or pull requests |
 | Build & Release, Docker Image | Version tags; the image also by hand | Release builds and the Docker image |

@@ -118,7 +118,8 @@ jobs:
   release:
     # Issue #320: publishes exactly the desktop downloads, with SHA256SUMS
     # and a build provenance attestation for each of them, and renders the
-    # Homebrew cask from the published disk images.
+    # Homebrew cask from the published disk images (pushed to the tap by
+    # the homebrew-tap job).
     needs: [build, tests, pypi-check]
     runs-on: ubuntu-latest
     # The only job that writes: the release (contents), and the signed
@@ -199,11 +200,29 @@ jobs:
           files: release/*
           fail_on_unmatched_files: true
 
+  homebrew-tap:
+    # The optional tap push (issue #320), after the GitHub Release. Its own
+    # job, which publish-pypi does not need, so a failed push cannot hold
+    # back the PyPI upload. It runs only when the repository has the
+    # HOMEBREW_TAP_TOKEN credential, and only for a stable version, so a
+    # prerelease never reaches brew users. Without it the cask stays the
+    # homebrew-cask artifact of the release job.
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download the Homebrew cask
+        uses: actions/download-artifact@v8
+        with:
+          name: homebrew-cask
+          path: homebrew-cask
+
       - name: Check for the Homebrew tap credential
-        # The tap push is optional (issue #320): it runs only when the
-        # repository has the HOMEBREW_TAP_TOKEN credential, and only for a
-        # stable version, so a prerelease never reaches brew users.
-        # Without it the cask stays the homebrew-cask artifact above.
         id: tap
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}

@@ -131,12 +131,19 @@ resolve-at = "2026-05-25T08:00:00Z"
 # macOS 13 on Intel and 14 on Apple silicon, Windows 10 1809. The desktop
 # build checks those floors (packaging/check_floors.py).
 #
+# certifi, Pillow, soupsieve and urllib3 are read at their releases with
+# fixes for known vulnerabilities (#385). Where such a release needs a
+# newer Python than requires-python, the lock pins it for those Pythons
+# and the newest release that still installs for the older ones (uv picks
+# the newest version per Python version), so the floor stays where it is.
+#
 # The Linux keyring backend of the Docker image, and the test, build and
 # code-quality tools with their own dependencies, are read at later
 # releases. ruff is read at the release the CI lint job installs.
 # pre-commit's virtualenv and filelock are read with what they require.
 [tool.lock-dependencies.resolve-package-at]
 ast-serialize = "2026-11-02T00:00:00Z"
+certifi = "2026-11-02T00:00:00Z"
 cffi = "2026-11-02T00:00:00Z"
 coverage = "2026-11-02T00:00:00Z"
 cryptography = "2026-11-02T00:00:00Z"
@@ -148,6 +155,7 @@ librt = "2026-11-02T00:00:00Z"
 mypy = "2026-11-02T00:00:00Z"
 packaging = "2026-11-02T00:00:00Z"
 pikepdf = "2025-10-20T00:00:00Z"
+pillow = "2026-11-02T00:00:00Z"
 pluggy = "2026-11-02T00:00:00Z"
 pycparser = "2026-11-02T00:00:00Z"
 pyinstaller = "2026-11-02T00:00:00Z"
@@ -163,6 +171,8 @@ python-dotenv = "2026-11-02T00:00:00Z"
 ruff = "2026-11-06T00:00:00Z"
 setuptools = "2026-11-02T00:00:00Z"
 shiboken6 = "2024-11-30T00:00:00Z"
+soupsieve = "2026-11-16T00:00:00Z"
+urllib3 = "2026-11-02T00:00:00Z"
 virtualenv = "2026-11-02T00:00:00Z"
 zipp = "2026-11-02T00:00:00Z"
 

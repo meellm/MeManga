@@ -16,7 +16,8 @@ name: Dependency audit
 # Releases do not wait for it.
 #
 # It runs when the dependencies change, every week for advisories
-# published since, and by hand.
+# published since, by hand, and from the Docker image workflow, which
+# calls it for each image it builds and does not wait for its result.
 
 on:
   push:
@@ -39,6 +40,7 @@ on:
       - ".github/workflows/dependency-audit.yml"
   schedule:
     - cron: "17 6 * * 1"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -48,12 +50,15 @@ jobs:
   osv-scanner:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Informational: findings show in the log, not as a failed run.
+    # Informational: findings show in the log, not as a failed run. The
+    # two steps that can fail carry it too, so a caller of this workflow
+    # also sees a passed job.
     continue-on-error: true
     steps:
       - uses: actions/checkout@v6
       - name: Install OSV-Scanner
         # The release binary, checked against its published SHA-256.
+        continue-on-error: true
         shell: bash
         run: |
           url="https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64"
@@ -61,6 +66,7 @@ jobs:
           echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  $RUNNER_TEMP/osv-scanner" | sha256sum --check --strict
           chmod +x "$RUNNER_TEMP/osv-scanner"
       - name: Scan the dependency locks
+        continue-on-error: true
         shell: bash
         run: |
           "$RUNNER_TEMP/osv-scanner" scan source \

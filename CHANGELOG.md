@@ -24,9 +24,9 @@ All notable changes are recorded here. Format loosely follows
   license texts at the tag and the third-party licenses section of the
   install guide, which gives the LGPL source and replacement information.
   The Docker image keeps its notices file.
-- Lower floors: Python 3.10 from source, glibc 2.31 Linux builds, macOS
-  13/14, Windows 10 1809; relaxed dependency floors; dependency audit
-  informational.
+- #320 Lower floors: Python 3.10 from source, glibc 2.31 Linux builds,
+  macOS 13/14, Windows 10 1809; relaxed dependency floors. The dependency
+  audit reports only; releases and the Docker image no longer wait for it.
 
 ## [0.5.0] - 2026-11-22
 
