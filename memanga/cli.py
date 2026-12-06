@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-MeManga - Automatic manga downloader for Kindle
-A friendly CLI for tracking and downloading manga chapters.
+MeManga command line: track manga, download new chapters and, optionally,
+send them to a Kindle address.
 """
 
 import argparse
@@ -76,10 +76,10 @@ from .output import (LOG_FILE_NAME, LOG_LEVEL_ENV, RICH_MARKUP,
 
 logger = logging.getLogger(__name__)
 
-console = Console()
+console = Console(emoji=False)
 # Issue #239: diagnostics (errors, refused or degraded work) go to stderr
 # so stdout carries only command results.
-err_console = Console(stderr=True)
+err_console = Console(stderr=True, emoji=False)
 
 # Issue #239: CLI exit codes.
 EXIT_OK = 0
@@ -94,6 +94,16 @@ def _esc(value) -> str:
     """Escape data (titles, statuses, paths, errors) for interpolation
     into Rich markup so brackets render literally (issue #375)."""
     return escape(str(value))
+
+
+def _question(markup: str) -> Text:
+    """A prompt question from Rich markup, for questions that contain data.
+
+    Rich prompts render a plain string with emoji codes on, whatever the
+    console says, so a title such as "a:x:b" would gain an emoji. The
+    markup (data already escaped with :func:`_esc`) keeps its styles.
+    """
+    return Text.from_markup(markup, style="prompt", emoji=False)
 
 
 def _panel(text: str, **kwargs):
@@ -618,7 +628,7 @@ def cmd_list(args):
         return
     
     table = _table(
-        title="📚 Tracked Manga",
+        title="Tracked Manga",
         box=box.ROUNDED,
         show_lines=True,
     )
@@ -657,7 +667,7 @@ def cmd_list(args):
 def _ask_fallback_days() -> int:
     """Prompt until the fallback delay is a whole number of days >= 0."""
     while True:
-        days = IntPrompt.ask("⏱️  Fallback delay (days)", default=DEFAULT_FALLBACK_DELAY_DAYS)
+        days = IntPrompt.ask("Fallback delay (days)", default=DEFAULT_FALLBACK_DELAY_DAYS)
         if days >= 0:
             return days
         console.print("[prompt.invalid]Please enter 0 or more days")
@@ -681,7 +691,7 @@ def cmd_add(args):
                 "add --interactive needs a terminal; pass --title and --url instead"
             )
         # Interactive mode
-        console.print("\n[bold green]➕ Add New Manga[/bold green]\n")
+        console.print("\n[bold green]Add New Manga[/bold green]\n")
         
         # Issue #347: hundreds of domains are unreadable here; point at
         # `sources` instead of dumping them all.
@@ -690,17 +700,17 @@ def cmd_add(args):
             f"run `memanga sources` to see them.[/dim]\n"
         )
         
-        title = Prompt.ask("📖 Manga title")
+        title = Prompt.ask("Manga title")
         if not title:
             return
         
-        url = Prompt.ask("🔗 Primary source URL")
+        url = Prompt.ask("Primary source URL")
         if not url:
             return
         
         # Ask for backup source
         if Confirm.ask("Add a backup source?", default=False):
-            backup_url = Prompt.ask("🔗 Backup source URL (e.g., MangaDex)")
+            backup_url = Prompt.ask("Backup source URL (e.g., MangaDex)")
             if backup_url:
                 fallback_days = _ask_fallback_days()
     else:
@@ -729,7 +739,7 @@ def cmd_add(args):
     supported = get_supported_sources()
     source_ok = any(source == s or source.endswith("." + s) for s in supported)
     if not source_ok:
-        err_console.print(f"[yellow]⚠️  Warning:[/yellow] '{_esc(source)}' might not be supported.")
+        err_console.print(f"[yellow]Warning:[/yellow] '{_esc(source)}' might not be supported.")
         err_console.print("[dim]Run `memanga sources` to see supported sources.[/dim]")
         if not force:
             if not can_prompt:
@@ -804,7 +814,7 @@ def cmd_add(args):
     for m in manga_list:
         existing_lower = m["title"].lower()
         if (new_lower in existing_lower or existing_lower in new_lower) and new_lower != existing_lower:
-            err_console.print(f"[yellow]⚠️  Similar manga already tracked: [cyan]{_esc(m['title'])}[/cyan][/yellow]")
+            err_console.print(f"[yellow]Similar manga already tracked: [cyan]{_esc(m['title'])}[/cyan][/yellow]")
             if not force:
                 if not can_prompt:
                     return _non_interactive_error(
@@ -820,11 +830,11 @@ def cmd_add(args):
     
     if backup_url:
         backup_source = urlparse(backup_url).netloc.replace("www.", "")
-        console.print(f"\n[green]✅ Added:[/green] {_esc(title)}")
+        console.print(f"\n[green]Added:[/green] {_esc(title)}")
         console.print(f"   [dim]Primary:[/dim] {_esc(source)}")
         console.print(f"   [dim]Backup:[/dim] {_esc(backup_source)} (after {fallback_days} days)")
     else:
-        console.print(f"\n[green]✅ Added:[/green] {_esc(title)} ({_esc(source)})")
+        console.print(f"\n[green]Added:[/green] {_esc(title)} ({_esc(source)})")
 
 
 def _is_ascii_number(text: str) -> bool:
@@ -913,7 +923,7 @@ def cmd_remove(args):
     from .downloader import (UnsafeDownloadPathError, delete_manga_downloads,
                              find_manga_downloads)
 
-    # getattr: the TUI builds its own Namespace without these flags.
+    # getattr: programmatic callers may pass a Namespace without these flags.
     purge_history = (getattr(args, "purge_history", False)
                      or getattr(args, "purge", False))
     keep_files = getattr(args, "keep_files", False)
@@ -957,7 +967,7 @@ def cmd_remove(args):
         prompt = f"Remove [cyan]{_esc(title)}[/cyan]"
         if files_dir is not None:
             prompt += f" and delete [yellow]{_esc(files_dir)}[/yellow]"
-        if not Confirm.ask(prompt + "?"):
+        if not Confirm.ask(_question(prompt + "?")):
             return None
         # Interactive runs may opt in to extra cleanup; both default to
         # no and are asked before anything is written (issues #237/#349).
@@ -969,7 +979,8 @@ def cmd_remove(args):
             except (UnsafeDownloadPathError, OSError):
                 candidate = None
             if candidate is not None and Confirm.ask(
-                    f"Also delete downloaded files in [yellow]{_esc(candidate)}[/yellow]?",
+                    _question(f"Also delete downloaded files in "
+                              f"[yellow]{_esc(candidate)}[/yellow]?"),
                     default=False):
                 delete_files, files_dir = True, candidate
 
@@ -985,7 +996,7 @@ def cmd_remove(args):
         # Issue #392: the Downloads History rows are history too.
         state.remove_download_history(title)
 
-    console.print(f"[red]🗑️  Removed:[/red] {_esc(title)}")
+    console.print(f"[red]Removed:[/red] {_esc(title)}")
     if purge_history:
         console.print("[dim]Download history removed.[/dim]")
 
@@ -1176,7 +1187,7 @@ def cmd_read(args):
     if changed:
         noun = "chapter" if len(changed) == 1 else "chapters"
         console.print(
-            f"[green]✅ Marked {len(changed)} {noun} of {_esc(title)} {verb}:[/green] "
+            f"[green]Marked {len(changed)} {noun} of {_esc(title)} {verb}:[/green] "
             f"{_chapter_list_text(changed)}"
         )
     if unchanged:
@@ -1313,7 +1324,7 @@ def cmd_open(args):
         err_console.print(f"[red]Could not open the folder:[/red] {_esc(problem)}")
         err_console.print(f"[dim]Folder: {_esc(folder)}[/dim]", soft_wrap=True)
         return EXIT_ERROR
-    console.print(f"[green]📂 Opened:[/green] {_esc(folder)}", soft_wrap=True)
+    console.print(f"[green]Opened:[/green] {_esc(folder)}", soft_wrap=True)
     return None
 
 
@@ -1565,19 +1576,19 @@ class _ConsoleChapterReporter(ChapterReporter):
         source_info = ""
         if isinstance(chapter, ChapterWithSource) and chapter.is_backup:
             source_info = f" [yellow](from backup: {_esc(chapter.source)})[/yellow]"
-        console.print(f"     [dim]⬇️  Downloading {_chapter_label(chapter)}...{source_info}[/dim]")
+        console.print(f"     [dim]Downloading {_chapter_label(chapter)}...{source_info}[/dim]")
 
     def trying_backup(self, error, backup_chapter):
         _diagnostic(
             logging.WARNING,
-            f"     [yellow]⚠️  Primary failed ({_esc(error)}), trying backup ({_esc(backup_chapter.source)})...[/yellow]",
+            f"     [yellow]Primary failed ({_esc(error)}), trying backup ({_esc(backup_chapter.source)})...[/yellow]",
             "Chapter %s: primary failed (%s), trying backup (%s)",
             backup_chapter.number, error, backup_chapter.source,
         )
 
     def backup_failed(self, error):
         _diagnostic(logging.ERROR,
-                    f"     [red]❌ Backup also failed: {_esc(error)}[/red]",
+                    f"     [red]Backup also failed: {_esc(error)}[/red]",
                     "Backup also failed: %s", error)
 
     def saved(self, outcome):
@@ -1589,46 +1600,46 @@ class _ConsoleChapterReporter(ChapterReporter):
             miss = outcome.missing_pages
             _diagnostic(
                 logging.WARNING,
-                f"     [yellow]⚠️  Saved partial{src}: {label} — "
+                f"     [yellow]Saved partial{src}: {label} — "
                 f"{len(miss)}/{outcome.total_pages} page(s) missing (pages {_esc(miss)})[/yellow]",
                 "Saved partial%s: %s — %d/%d page(s) missing (pages %s)",
                 src, name, len(miss), outcome.total_pages, miss,
             )
         else:
-            console.print(f"     [green]✅ Saved{src}: {label}[/green]")
+            console.print(f"     [green]Saved{src}: {label}[/green]")
 
     def email_skipped_format(self, path, reason):
-        console.print(f"     [dim]📧 Not sent to Kindle: {_esc(reason)}[/dim]")
+        console.print(f"     [dim]Not sent to Kindle: {_esc(reason)}[/dim]")
 
     def email_sending(self, path):
-        console.print("     [dim]📧 Sending to Kindle...[/dim]")
+        console.print("     [dim]Sending to Kindle...[/dim]")
 
     def email_part_sent(self, path, part, total):
         # Issue #364: the mail server took this part; it may still be on
         # its way to the Kindle.
-        console.print(f"     [dim]📧 Part {part}/{total} accepted by the mail server[/dim]")
+        console.print(f"     [dim]Part {part}/{total} accepted by the mail server[/dim]")
 
     def email_sent(self, path):
         console.print("     [green]Sent to Kindle.[/green]")
 
     def deleted_after_send(self, path):
-        console.print("     [dim]🗑️  Deleted local copy[/dim]")
+        console.print("     [dim]Deleted local copy[/dim]")
 
     def delete_failed(self, path, error):
         _diagnostic(
             logging.WARNING,
-            f"     [yellow]⚠️  Could not delete local copy: {_esc(error)}[/yellow]",
+            f"     [yellow]Could not delete local copy: {_esc(error)}[/yellow]",
             "Could not delete local copy %s: %s", path, error,
         )
 
     def email_failed(self, error):
         _diagnostic(logging.ERROR,
-                    f"     [red]📧 Email failed: {_esc(error)}[/red]",
+                    f"     [red]Email failed: {_esc(error)}[/red]",
                     "Email failed: %s", error)
 
     def failed(self, outcome):
         _diagnostic(logging.ERROR,
-                    f"     [red]❌ Failed: {_esc(outcome.error)}[/red]",
+                    f"     [red]Failed: {_esc(outcome.error)}[/red]",
                     "Chapter %s: Failed: %s", outcome.chapter, outcome.error)
 
 
@@ -1755,7 +1766,7 @@ def _warn_deferred(count: int, hosts) -> None:
         names = ", ".join(sorted(hosts)) or "a source"
         _diagnostic(
             logging.WARNING,
-            f"[yellow]⚠️  {count} chapter(s) deferred: {_esc(names)} asked to "
+            f"[yellow]{count} chapter(s) deferred: {_esc(names)} asked to "
             "wait. Run the same command again later.[/yellow]",
             "%d chapter(s) deferred: %s asked to wait. Run the same command "
             "again later.", count, names,
@@ -1767,7 +1778,7 @@ def _warn_undelivered(count: int) -> None:
     if count:
         _diagnostic(
             logging.WARNING,
-            f"[yellow]⚠️  {count} chapter(s) saved but not sent to Kindle — "
+            f"[yellow]{count} chapter(s) saved but not sent to Kindle — "
             "run 'memanga send --pending' to send them again.[/yellow]",
             "%d chapter(s) saved but not sent to Kindle — run "
             "'memanga send --pending' to send them again.", count,
@@ -1779,7 +1790,7 @@ def _warn_kindle_format(reason: str, hint: str) -> None:
     chapters are saved and kept, never emailed."""
     message = (f"{reason} Chapters are saved but not sent to Kindle; "
                f"{hint}.")
-    _diagnostic(logging.WARNING, f"[yellow]⚠️  {_esc(message)}[/yellow]",
+    _diagnostic(logging.WARNING, f"[yellow]{_esc(message)}[/yellow]",
                 "%s", message)
 
 
@@ -1846,7 +1857,7 @@ def cmd_check(args):
     to_chapter = getattr(args, 'to_chapter', None)
     dry_run = getattr(args, 'dry_run', False)
     # `--auto`/`--yes` are aliases of `--download`; programmatic callers
-    # (the TUI) may still pass the old attribute names.
+    # may still pass the old attribute names.
     download = (
         getattr(args, 'download', False)
         or getattr(args, 'auto', False)
@@ -1858,17 +1869,17 @@ def cmd_check(args):
     console.print(f"[dim]=== {datetime.now().strftime('%Y-%m-%d %H:%M')} ===[/dim]")
 
     if dry_run:
-        console.print(_panel("[bold]🔍 Dry Run — Check Only (nothing is downloaded or recorded)[/bold]", border_style="yellow"))
+        console.print(_panel("[bold]Dry Run — Check Only (nothing is downloaded or recorded)[/bold]", border_style="yellow"))
     elif to_chapter is not None and from_chapter is not None:
-        console.print(_panel(f"[bold]📥 Downloading Chapters {from_chapter:g} to {to_chapter:g}[/bold]", border_style="green"))
+        console.print(_panel(f"[bold]Downloading Chapters {from_chapter:g} to {to_chapter:g}[/bold]", border_style="green"))
     elif to_chapter is not None:
-        console.print(_panel(f"[bold]🔍 Checking for New Chapters up to {to_chapter:g}[/bold]", border_style="blue"))
+        console.print(_panel(f"[bold]Checking for New Chapters up to {to_chapter:g}[/bold]", border_style="blue"))
     elif from_chapter is not None and from_chapter == 0:
-        console.print(_panel("[bold]📥 Downloading All Chapters[/bold]", border_style="green"))
+        console.print(_panel("[bold]Downloading All Chapters[/bold]", border_style="green"))
     elif from_chapter is not None:
-        console.print(_panel(f"[bold]📥 Downloading from Chapter {from_chapter}[/bold]", border_style="green"))
+        console.print(_panel(f"[bold]Downloading from Chapter {from_chapter}[/bold]", border_style="green"))
     else:
-        console.print(_panel("[bold]🔍 Checking for New Chapters[/bold]", border_style="blue"))
+        console.print(_panel("[bold]Checking for New Chapters[/bold]", border_style="blue"))
     console.print()
     
     total_new = 0
@@ -2028,7 +2039,8 @@ def cmd_check(args):
                     total_unconfirmed += 1
                     continue
                 if not should_download:
-                    should_download = Confirm.ask(f"     Download {ch_label}?", default=True)
+                    should_download = Confirm.ask(
+                        _question(f"     Download {ch_label}?"), default=True)
 
                 if not should_download:
                     continue
@@ -2093,18 +2105,18 @@ def cmd_check(args):
             if not total_manual:
                 console.print("[dim]No new chapters found.[/dim]")
         elif dry_run:
-            console.print(f"[yellow]📊 Dry run: {total_new} chapter(s) available for download[/yellow]")
+            console.print(f"[yellow]Dry run: {total_new} chapter(s) available for download[/yellow]")
         else:
-            console.print(f"[green]📊 Summary: {total_downloaded}/{total_new} chapters downloaded[/green]")
+            console.print(f"[green]Summary: {total_downloaded}/{total_new} chapters downloaded[/green]")
             if delivery_mode == "local":
-                console.print(f"[dim]📁 Downloads: {_esc(download_dir)}[/dim]")
+                console.print(f"[dim]Downloads: {_esc(download_dir)}[/dim]")
         if total_manual:
-            console.print(f"[cyan]📋 {total_manual} chapter(s) of manual-mode manga "
+            console.print(f"[cyan]{total_manual} chapter(s) of manual-mode manga "
                           "not downloaded[/cyan]")
     if total_failed > 0:
         _diagnostic(
             logging.WARNING,
-            f"[yellow]⚠️  {total_failed} chapter(s) failed — run 'memanga failed' for details.[/yellow]",
+            f"[yellow]{total_failed} chapter(s) failed — run 'memanga failed' for details.[/yellow]",
             "%d chapter(s) failed — run 'memanga failed' for details.",
             total_failed,
         )
@@ -2113,7 +2125,7 @@ def cmd_check(args):
     if total_errored:
         _diagnostic(
             logging.WARNING,
-            f"[yellow]⚠️  {total_errored}/{total_checked} manga could not be checked.[/yellow]",
+            f"[yellow]{total_errored}/{total_checked} manga could not be checked.[/yellow]",
             "%d/%d manga could not be checked.", total_errored, total_checked,
         )
     # Queued tracker updates go after the summary. They never change the
@@ -2183,7 +2195,7 @@ def cmd_status(args):
         _print_json(_status_payload())
         return
 
-    console.print(_panel("[bold]📊 MeManga Status[/bold]", border_style="blue"))
+    console.print(_panel("[bold]MeManga Status[/bold]", border_style="blue"))
     console.print()
     
     # Configuration
@@ -2332,7 +2344,7 @@ def _report_app_password_storage(stored: str):
             messages.append(f"{override[0]} is set and is used instead of "
                             "the saved app password.")
     for message in messages:
-        _diagnostic(logging.WARNING, f"[yellow]⚠️  {_esc(message)}[/yellow]",
+        _diagnostic(logging.WARNING, f"[yellow]{_esc(message)}[/yellow]",
                     "%s", message)
 
 
@@ -2350,7 +2362,7 @@ def _config_set(args):
         if secret is None:
             return EXIT_ERROR
         stored = set_app_password(config, secret)
-        console.print(f"[green]✅ {_esc(args.key)} updated[/green]")
+        console.print(f"[green]{_esc(args.key)} updated[/green]")
         _report_app_password_storage(stored)
         return
 
@@ -2368,7 +2380,7 @@ def _config_set(args):
         # and say so, rather than sending the whole library.
         config.set("email.kindle_scope", "selected")
     config.save()
-    console.print(f"[green]✅ {_esc(args.key)} = {_esc(_config_value_text(value))}[/green]")
+    console.print(f"[green]{_esc(args.key)} = {_esc(_config_value_text(value))}[/green]")
     if turns_email_on:
         _print_kindle_scope_note()
     if args.key in ("delivery.mode", "delivery.output_format"):
@@ -2439,7 +2451,7 @@ def _config_edit(args):
             sys.stderr.write(f"error: {problem}\n")
         sys.stderr.write("Run `memanga config edit` again to fix it.\n")
         return EXIT_ERROR
-    console.print(f"[green]✅ {_esc(path)} is valid[/green]")
+    console.print(f"[green]{_esc(path)} is valid[/green]")
     if not was_email and edited.delivery_mode == "email":
         if edited.get("email.kindle_scope") is None:
             # Issue #345: turning email on by hand is still turning it
@@ -2483,9 +2495,9 @@ def _config_email(args):
     with console.status("[dim]Logging in to the SMTP server...[/dim]"):
         result = doctor.check_smtp(config, state, live=True)
     if result.status == doctor.OK:
-        console.print(f"[green]✅ {_esc(result.message)}[/green]")
+        console.print(f"[green]{_esc(result.message)}[/green]")
         return
-    return _error(f"[red]❌ {_esc(result.message)}[/red]")
+    return _error(f"[red]{_esc(result.message)}[/red]")
 
 
 _SMTP_TLS_NAMES = {"starttls": "STARTTLS", "implicit": "implicit TLS"}
@@ -2511,7 +2523,7 @@ def _send_test_document():
     try:
         app_password_override()
     except AppPasswordError as e:
-        return _error(f"[red]❌ App password from the environment is "
+        return _error(f"[red]App password from the environment is "
                       f"unusable: {_esc(e)}[/red]")
     settings = EmailSettings.from_config(config, resolve_password=False)
     try:
@@ -2526,11 +2538,11 @@ def _send_test_document():
                 smtp_tls=settings.smtp_tls,
             )
     except EmailError as e:
-        return _error(f"[red]❌ Test PDF not sent: {_esc(e)}[/red]")
+        return _error(f"[red]Test PDF not sent: {_esc(e)}[/red]")
     except (TypeError, ValueError) as e:
-        return _error(f"[red]❌ Test PDF not sent: invalid SMTP setting "
+        return _error(f"[red]Test PDF not sent: invalid SMTP setting "
                       f"({_esc(e)})[/red]")
-    console.print(f"[green]✅ Sent \"{_esc(subject)}\"[/green]")
+    console.print(f"[green]Sent \"{_esc(subject)}\"[/green]")
     console.print(f"[dim]{_esc(TEST_DELIVERY_NOTE)}[/dim]")
 
 
@@ -2584,14 +2596,14 @@ def cmd_config(args):
         if partial is not None or threshold is not None:
             state_str = "enabled" if config.partial_enabled else "disabled"
             console.print(
-                f"[green]✅ Partial-chapter tolerance {state_str}[/green] "
+                f"[green]Partial-chapter tolerance {state_str}[/green] "
                 f"[dim](threshold: {config.partial_threshold:g}%)[/dim]"
             )
         if mangadex_quality is not None:
-            console.print(f"[green]✅ MangaDex image quality: {mangadex_quality}[/green]")
+            console.print(f"[green]MangaDex image quality: {mangadex_quality}[/green]")
         if remove_group is not None:
             console.print(
-                f"[green]✅ MangaDex group {remove_group} removed[/green] "
+                f"[green]MangaDex group {remove_group} removed[/green] "
                 "[dim](delete its downloaded chapters too)[/dim]"
             )
         return
@@ -2602,7 +2614,7 @@ def cmd_config(args):
             "`config set KEY VALUE` or a config flag"
         )
 
-    console.print(_panel("[bold]⚙️  Configure MeManga[/bold]", border_style="yellow"))
+    console.print(_panel("[bold]Configure MeManga[/bold]", border_style="yellow"))
     console.print()
     
     # Delivery mode
@@ -2610,8 +2622,8 @@ def cmd_config(args):
     # Issue #345: read before the mode below changes what it proposes.
     current_scope = proposed_kindle_scope(config)
     console.print(f"[bold]Delivery Mode[/bold] (current: [cyan]{_esc(current_mode)}[/cyan])")
-    console.print("  [1] local  - Download PDFs to a directory")
-    console.print("  [2] email  - Send PDFs to Kindle via email")
+    console.print("  [1] local  - Save chapters to a folder")
+    console.print("  [2] email  - Save chapters and email them to a Kindle address")
     mode_choice = Prompt.ask("Select mode", choices=["1", "2", ""], default="")
     
     if mode_choice == "1":
@@ -2755,12 +2767,12 @@ def cmd_config(args):
         try:
             value = float(threshold)
         except (TypeError, ValueError):
-            console.print("[yellow]⚠️  Invalid number, keeping previous threshold.[/yellow]")
+            console.print("[yellow]Invalid number, keeping previous threshold.[/yellow]")
         else:
             clamped = max(0.0, min(100.0, value))
             if clamped != value:
                 console.print(
-                    f"[yellow]⚠️  Threshold must be 0-100; clamped to {clamped:g}%.[/yellow]"
+                    f"[yellow]Threshold must be 0-100; clamped to {clamped:g}%.[/yellow]"
                 )
             config.set("partial_chapters.threshold_percent", clamped)
     else:
@@ -2818,12 +2830,12 @@ def _cron_status():
     if result.status is ScheduleStatus.INSTALLED:
         installed = ("Scheduled task is installed" if result.windows
                      else "Cron job is installed")
-        console.print(f"[green]✅ {installed}[/green]")
+        console.print(f"[green]{installed}[/green]")
         for line in result.entries:
             console.print(f"[dim]{_esc(line)}[/dim]")
     else:
         missing = "No scheduled task found" if result.windows else "No cron job found"
-        console.print(f"[yellow]⚠️  {missing}[/yellow]")
+        console.print(f"[yellow]{missing}[/yellow]")
         console.print("[dim]Use 'memanga cron install' to set up automatic checking.[/dim]")
     _print_unmanaged_cron_lines(result.unmanaged)
 
@@ -2894,7 +2906,7 @@ def _cron_remove():
     config.set("cron.enabled", False)
     config.save()
     removed = "Scheduled task removed" if result.windows else "Cron job removed"
-    console.print(f"[green]✅ {removed}[/green]")
+    console.print(f"[green]{removed}[/green]")
 
 
 def _watch_interval_arg(value):
@@ -2931,7 +2943,7 @@ def _watch_report(event, code=None, elapsed=None, delay=None):
         else:
             _diagnostic(
                 logging.WARNING,
-                f"[yellow]⚠️  Check exited {code} after {took}; "
+                f"[yellow]Check exited {code} after {took}; "
                 "the schedule continues[/yellow]",
                 "Check exited %s after %s; the schedule continues", code, took)
     elif event == "waiting":
@@ -3045,7 +3057,7 @@ def cmd_sources(args):
                                  for s, h in rows]})
         return
 
-    console.print(_panel("[bold]🌐 Supported Sources[/bold]", border_style="cyan"))
+    console.print(_panel("[bold]Supported Sources[/bold]", border_style="cyan"))
     console.print()
 
     if not rows:
@@ -3320,9 +3332,9 @@ def cmd_search(args):
             return _error(f"[red]Invalid result number:[/red] {args.add} (valid: 1-{len(results)})")
         ok, message = _add_search_result(results[args.add - 1], args.status)
         if ok:
-            console.print(f"[green]✅ {_esc(message)}[/green]")
+            console.print(f"[green]{_esc(message)}[/green]")
             return 0
-        return _error(f"[yellow]⚠️  {_esc(message)}[/yellow]")
+        return _error(f"[yellow]{_esc(message)}[/yellow]")
 
     # Interactive prompt — only when someone is actually at the
     # terminal. Piped/cron invocations just get the table.
@@ -3330,7 +3342,7 @@ def cmd_search(args):
         return 0
 
     console.print()
-    choice = Prompt.ask("Add which? ([cyan]number[/cyan] to add, [cyan]q[/cyan] to quit)", default="q")
+    choice = Prompt.ask("Add which? ([cyan]number[/cyan] to add, [cyan]q[/cyan] to skip)", default="q")
     choice = choice.strip().lower()
     if choice in ("q", ""):
         return 0
@@ -3345,9 +3357,9 @@ def cmd_search(args):
         return _error(f"[red]Invalid result number:[/red] {n} (valid: 1-{len(results)})")
     ok, message = _add_search_result(results[n - 1], args.status)
     if ok:
-        console.print(f"[green]✅ {_esc(message)}[/green]")
+        console.print(f"[green]{_esc(message)}[/green]")
         return 0
-    return _error(f"[yellow]⚠️  {_esc(message)}[/yellow]")
+    return _error(f"[yellow]{_esc(message)}[/yellow]")
 
 
 # Issue #244: export runs without the config directory lock, so it must
@@ -3532,7 +3544,7 @@ def cmd_import(args):
     or an interactive confirmation. The whole payload is validated
     before config or state is touched.
     """
-    # getattr: the TUI builds its own Namespace without these flags.
+    # getattr: programmatic callers may pass a Namespace without these flags.
     dry_run = getattr(args, "dry_run", False)
     yes = getattr(args, "yes", False)
     from_stdin = args.file == "-"
@@ -3591,8 +3603,8 @@ def cmd_import(args):
                     "state without confirmation; pass --yes (or --dry-run to preview)"
                 )
             if not Confirm.ask(
-                    f"Replace all {current_count} manga and download state with "
-                    f"{len(imported_manga)} manga from [cyan]{_esc(source_label)}[/cyan]?",
+                    _question(f"Replace all {current_count} manga and download state with "
+                              f"{len(imported_manga)} manga from [cyan]{_esc(source_label)}[/cyan]?"),
                     default=False):
                 console.print("[yellow]Import cancelled; nothing was changed.[/yellow]")
                 return None
@@ -3818,7 +3830,7 @@ def cmd_failed(args):
         return
 
     table = _table(
-        title="⚠️  Retryable Chapter Downloads",
+        title="Retryable Chapter Downloads",
         box=box.ROUNDED,
         show_lines=True,
     )
@@ -3861,9 +3873,9 @@ def cmd_failed(args):
             for chapter_num in list(chapters):
                 state.clear_partial_chapter(manga_title, chapter_num)
         if title:
-            console.print(f"[green]✅ Cleared failure and partial records for {_esc(title)}.[/green]")
+            console.print(f"[green]Cleared failure and partial records for {_esc(title)}.[/green]")
         else:
-            console.print("[green]✅ Cleared all failure and partial records.[/green]")
+            console.print("[green]Cleared all failure and partial records.[/green]")
         return
 
     if action == "retry":
@@ -3884,7 +3896,7 @@ def cmd_failed(args):
             if not manga:
                 _diagnostic(
                     logging.WARNING,
-                    f"  [yellow]⚠️  Manga not found in config: {_esc(manga_title)}[/yellow]",
+                    f"  [yellow]Manga not found in config: {_esc(manga_title)}[/yellow]",
                     "Manga not found in config: %s", manga_title,
                 )
                 # Unretryable records still count as unrecovered (#239).
@@ -3903,7 +3915,7 @@ def cmd_failed(args):
                 deferred_hosts.add(refusal[0])
                 _diagnostic(
                     logging.WARNING,
-                    f"  [yellow]⚠️  {_esc(refusal[0])} asked to wait; "
+                    f"  [yellow]{_esc(refusal[0])} asked to wait; "
                     f"{len(chapters)} chapter(s) of {_esc(manga_title)} "
                     "left for a later retry[/yellow]",
                     "%s asked to wait; %d chapter(s) of %s left for a later retry",
@@ -3916,7 +3928,7 @@ def cmd_failed(args):
                 if not sources:
                     _diagnostic(
                         logging.WARNING,
-                        f"  [yellow]⚠️  No source to retry Chapter {_esc(chapter_num)} of {_esc(manga_title)}[/yellow]",
+                        f"  [yellow]No source to retry Chapter {_esc(chapter_num)} of {_esc(manga_title)}[/yellow]",
                         "No source to retry Chapter %s of %s",
                         chapter_num, manga_title,
                     )
@@ -3927,7 +3939,7 @@ def cmd_failed(args):
                 if not ch_obj:
                     _diagnostic(
                         logging.WARNING,
-                        f"  [yellow]⚠️  Could not find Chapter {_esc(chapter_num)} of {_esc(manga_title)} on primary source[/yellow]",
+                        f"  [yellow]Could not find Chapter {_esc(chapter_num)} of {_esc(manga_title)} on primary source[/yellow]",
                         "Could not find Chapter %s of %s on primary source",
                         chapter_num, manga_title,
                     )
@@ -3936,7 +3948,7 @@ def cmd_failed(args):
                     if not ch_obj:
                         _diagnostic(
                             logging.ERROR,
-                            f"  [red]❌ Chapter {_esc(chapter_num)} not found on any source[/red]",
+                            f"  [red]Chapter {_esc(chapter_num)} not found on any source[/red]",
                             "Chapter %s of %s not found on any source",
                             chapter_num, manga_title,
                         )
@@ -3945,7 +3957,7 @@ def cmd_failed(args):
                 else:
                     ch_obj = ChapterWithSource(ch_obj, src["source"], src["url"], is_backup=False)
 
-                console.print(f"  [dim]⬇️  Retrying {_esc(manga_title)} Chapter {_esc(chapter_num)}...[/dim]")
+                console.print(f"  [dim]Retrying {_esc(manga_title)} Chapter {_esc(chapter_num)}...[/dim]")
                 try:
                     outcome = _process_chapter(pipeline, manga, ch_obj)
                 except SourceUnavailableError as e:
@@ -3969,7 +3981,7 @@ def cmd_failed(args):
                     undelivered += 1
 
         console.print()
-        summary = f"📊 Retry summary: {succeeded}/{retried} chapters recovered"
+        summary = f"Retry summary: {succeeded}/{retried} chapters recovered"
         if deferred:
             summary += f", {deferred} deferred (source asked to wait)"
         console.print(f"[green]{summary}[/green]")
@@ -4150,7 +4162,7 @@ def _send_chapters(args):
         )
 
     table = _table(
-        title=f"📧 Send to Kindle: {_esc(title)}",
+        title=f"Send to Kindle: {_esc(title)}",
         box=box.ROUNDED,
         show_lines=True,
     )
@@ -4177,8 +4189,8 @@ def _send_chapters(args):
         )
         return EXIT_PARTIAL if problems else None
 
-    if ask and not Confirm.ask(
-            f"Send {len(to_send)} chapters of [cyan]{_esc(title)}[/cyan] to Kindle?"):
+    if ask and not Confirm.ask(_question(
+            f"Send {len(to_send)} chapters of [cyan]{_esc(title)}[/cyan] to Kindle?")):
         return None
 
     sent = 0
@@ -4187,7 +4199,7 @@ def _send_chapters(args):
         if item.problem and not item.record_title:
             _diagnostic(
                 logging.ERROR,
-                f"     [red]❌ Not sent: {_esc(item.problem)}[/red]",
+                f"     [red]Not sent: {_esc(item.problem)}[/red]",
                 "Chapter %s of %s not sent: %s", item.chapter, title, item.problem,
             )
             continue
@@ -4203,7 +4215,7 @@ def _send_chapters(args):
             sent += 1
 
     console.print()
-    console.print(f"[green]📊 Send summary: {sent}/{len(items)} chapters sent to Kindle[/green]")
+    console.print(f"[green]Send summary: {sent}/{len(items)} chapters sent to Kindle[/green]")
     if sent < len(items):
         return EXIT_PARTIAL
 
@@ -4235,7 +4247,7 @@ def cmd_send(args):
         return
 
     table = _table(
-        title="📧 Not Sent to Kindle",
+        title="Not Sent to Kindle",
         box=box.ROUNDED,
         show_lines=True,
     )
@@ -4266,7 +4278,7 @@ def cmd_send(args):
             for chapter_num in list(chapters):
                 state.failures.clear_undelivered(manga_title, chapter_num)
         target_text = f" for {_esc(title)}" if title else ""
-        console.print(f"[green]✅ Cleared the Kindle delivery records{target_text}; "
+        console.print(f"[green]Cleared the Kindle delivery records{target_text}; "
                       "the files stay on disk.[/green]")
         return
 
@@ -4326,7 +4338,7 @@ def cmd_send(args):
                 sent += 1
 
     console.print()
-    console.print(f"[green]📊 Send summary: {sent}/{attempted} chapters sent to Kindle[/green]")
+    console.print(f"[green]Send summary: {sent}/{attempted} chapters sent to Kindle[/green]")
     if opted_out:
         console.print(f"[dim]{opted_out} chapter(s) skipped: Kindle delivery is "
                       "not on for their manga[/dim]")
@@ -4334,19 +4346,13 @@ def cmd_send(args):
         return EXIT_PARTIAL
 
 
-_DOCTOR_ICONS = {
-    doctor.OK: "[green]✅[/green]",
-    doctor.WARNING: "[yellow]⚠️[/yellow]",
-    doctor.FAIL: "[red]❌[/red]",
-    doctor.SKIP: "[dim]➖[/dim]",
-}
-
-# Plain output drops the icons (issue #226), so it names the status.
+# Doctor and setup status: a word, so it never depends on colour alone;
+# the same in plain output (issue #226).
 _DOCTOR_LABELS = {
-    doctor.OK: "OK",
-    doctor.WARNING: "WARN",
-    doctor.FAIL: "FAIL",
-    doctor.SKIP: "SKIP",
+    doctor.OK: "[green]OK[/green]",
+    doctor.WARNING: "[yellow]WARN[/yellow]",
+    doctor.FAIL: "[red]FAIL[/red]",
+    doctor.SKIP: "[dim]SKIP[/dim]",
 }
 
 
@@ -4372,17 +4378,15 @@ def cmd_doctor(args):
     with console.status("[dim]Running checks...[/dim]"):
         results = run()
 
-    plain = is_plain_console(console)
-    table = _table(title="🩺 MeManga Doctor", box=box.SIMPLE, show_header=False)
-    table.add_column(width=None if plain else 2)
+    table = _table(title="MeManga Doctor", box=box.SIMPLE, show_header=False)
+    table.add_column()
     table.add_column(style="cyan")
     table.add_column(no_wrap=False)
-    status_cells = _DOCTOR_LABELS if plain else _DOCTOR_ICONS
     for r in results:
         message = _esc(r.message)
         if r.status == doctor.SKIP:
             message = f"[dim]{message}[/dim]"
-        table.add_row(status_cells[r.status], _esc(r.name), message)
+        table.add_row(_DOCTOR_LABELS[r.status], _esc(r.name), message)
     console.print(table)
 
     report = doctor.build_report(results)
@@ -4390,11 +4394,11 @@ def cmd_doctor(args):
     summary = (f"{counts['ok']} ok · {counts['warning']} warning · "
                f"{counts['fail']} failed · {counts['skip']} skipped")
     if report["status"] == doctor.FAIL:
-        console.print(f"[red]❌ Problems found[/red] [dim]({summary})[/dim]")
+        console.print(f"[red]Problems found[/red] [dim]({summary})[/dim]")
     elif report["status"] == doctor.WARNING:
-        console.print(f"[yellow]⚠️  Healthy with warnings[/yellow] [dim]({summary})[/dim]")
+        console.print(f"[yellow]Healthy with warnings[/yellow] [dim]({summary})[/dim]")
     else:
-        console.print(f"[green]✅ All checks passed[/green] [dim]({summary})[/dim]")
+        console.print(f"[green]All checks passed[/green] [dim]({summary})[/dim]")
     return doctor.exit_code(results, strict=args.strict)
 
 
@@ -4406,179 +4410,41 @@ def cmd_setup(args):
     """
     from . import first_run
 
-    plain = is_plain_console(console)
-    status_cells = _DOCTOR_LABELS if plain else _DOCTOR_ICONS
-
     def report(result):
-        console.print(f"{status_cells[result.status]} [cyan]{_esc(result.name)}[/cyan]: "
+        console.print(f"{_DOCTOR_LABELS[result.status]} [cyan]{_esc(result.name)}[/cyan]: "
                       f"{_esc(result.message)}")
 
     def confirm(question):
-        return Confirm.ask(_esc(question), default=True)
+        return Confirm.ask(_question(_esc(question)), default=True)
 
     def notify(text):
         console.print(f"[dim]{_esc(text)}[/dim]")
 
-    console.print("[bold]📖 MeManga setup[/bold]")
+    console.print("[bold]MeManga setup[/bold]")
     results = first_run.run_setup(
         config, report=report,
         install=args.install_browsers, can_prompt=_stdin_is_tty(),
         confirm=confirm, notify=notify,
     )
     if doctor.overall_status(results) == doctor.FAIL:
-        console.print("[red]❌ Setup is not complete.[/red] Fix the items above, "
+        console.print("[red]Setup is not complete.[/red] Fix the items above, "
                       "then run 'memanga setup' again.")
         return EXIT_ERROR
-    console.print("[green]✅ Setup complete.[/green] Next: 'memanga add -i' to track "
+    console.print("[green]Setup complete.[/green] Next: 'memanga add -i' to track "
                   "a manga, 'memanga check' for new chapters, 'memanga --help' for "
                   "every command.")
     return EXIT_OK
 
 
 def cmd_tui(args):
-    """Run interactive TUI."""
+    """The interactive menu (`memanga` or `memanga tui` on a terminal);
+    see cli_tui."""
     if not _stdin_is_tty():
         return _non_interactive_error(
             "the interactive menu needs a terminal; run a subcommand instead (see `memanga --help`)"
         )
-    while True:
-        console.clear()
-        console.print(Panel.fit(
-            "[bold magenta]MeManga[/bold magenta] 📖\n"
-            "[dim]Manga to Kindle automation[/dim]",
-            border_style="magenta"
-        ))
-        console.print()
-        
-        menu_items = [
-            ("1", "📚 List Manga", "Show tracked manga"),
-            ("2", "➕ Add Manga", "Track a new manga"),
-            ("3", "🗑️  Remove Manga", "Stop tracking a manga"),
-            ("4", "🔍 Check Now", "Check for new chapters"),
-            ("5", "⚠️  Failed Chapters", "View/retry failed downloads"),
-            ("6", "⚙️  Configure", "Change settings"),
-            ("7", "⏰ Cron", "Manage auto-check schedule"),
-            ("8", "📊 Status", "View status & config"),
-            ("9", "✏️  Update Manga", "Change URL, backup, or title"),
-            ("e", "📤 Export", "Export manga list to JSON"),
-            ("i", "📥 Import", "Import manga list from JSON"),
-            ("q", "🚪 Quit", "Exit"),
-        ]
-
-        table = Table(show_header=False, box=None, padding=(0, 2))
-        table.add_column(style="bold cyan", width=3)
-        table.add_column(style="bold white", width=18)
-        table.add_column(style="dim")
-
-        for key, title, desc in menu_items:
-            table.add_row(_esc(f"[{key}]"), title, desc)
-
-        console.print(table)
-        console.print()
-
-        choice = Prompt.ask("Select", choices=["1", "2", "3", "4", "5", "6", "7", "8", "9", "e", "i", "q"], default="4")
-        
-        if choice == "q":
-            console.print("[dim]Goodbye.[/dim]")
-            break
-        
-        console.print()
-        
-        if choice == "1":
-            cmd_list(argparse.Namespace())
-        elif choice == "2":
-            cmd_add(argparse.Namespace(interactive=True, title=None, url=None))
-        elif choice == "3":
-            cmd_list(argparse.Namespace())
-            target = Prompt.ask("\nEnter #N or title to remove (or 'b' to go back)")
-            if target != 'b':
-                cmd_remove(argparse.Namespace(target=target, yes=False, purge=False))
-        elif choice == "4":
-            cmd_list(argparse.Namespace())
-            console.print()
-            # Which manga?
-            target = Prompt.ask("Check which manga? ([cyan]a[/cyan]=all, or enter #N / title)", default="a")
-            title = None
-            if target.lower() != "a":
-                manga_list_ref = config.get("manga", [])
-                found, _, candidates = _find_manga(target, manga_list_ref)
-                if not found:
-                    _target_error(target, candidates)
-                else:
-                    title = found["title"]
-
-            if target.lower() == "a" or title:
-                # Auto-download?
-                auto = Confirm.ask("Auto-download new chapters?", default=True)
-
-                # Start from chapter?
-                from_input = Prompt.ask(
-                    "Start from chapter? (Enter for latest, 0 or 'all' for all chapters, or type a number)",
-                    default="",
-                )
-                from_chapter = None
-                if from_input.strip().lower() == "all":
-                    from_chapter = 0
-                elif from_input.strip():
-                    try:
-                        from_chapter = float(from_input)
-                    except ValueError:
-                        console.print("[red]Invalid chapter number, using latest.[/red]")
-
-                # Safe mode auto-enabled for bulk downloads
-                safe = from_chapter is not None
-
-                # Format override?
-                fmt_input = Prompt.ask(
-                    "Output format? (Enter for default, or type pdf/epub/cbz/zip/jpg/png/webp)",
-                    default="",
-                )
-                fmt = fmt_input.strip().lower() if fmt_input.strip().lower() in ("pdf", "epub", "cbz", "zip", "jpg", "png", "webp") else None
-
-                cmd_check(argparse.Namespace(
-                    title=title,
-                    auto=auto,
-                    yes=False,
-                    quiet=False,
-                    from_chapter=from_chapter,
-                    safe=safe,
-                    dry_run=False,
-                    format=fmt,
-                    retries=DEFAULT_PAGE_RETRIES,
-                ))
-        elif choice == "5":
-            retry = Confirm.ask("Retry all failed downloads?", default=False)
-            cmd_failed(argparse.Namespace(title=None, retry=retry, clear=False))
-        elif choice == "6":
-            cmd_config(argparse.Namespace(show=False))
-        elif choice == "7":
-            console.print("[1] Status  [2] Install  [3] Remove")
-            cron_choice = Prompt.ask("Select", choices=["1", "2", "3"], default="1")
-            action = {"1": "status", "2": "install", "3": "remove"}[cron_choice]
-            cmd_cron(argparse.Namespace(action=action, time=None))
-        elif choice == "8":
-            cmd_status(argparse.Namespace())
-        elif choice == "9":
-            cmd_list(argparse.Namespace())
-            target = Prompt.ask("\nEnter #N or title to update (or 'b' to go back)")
-            if target != 'b':
-                url = Prompt.ask("New primary URL (leave blank to skip)", default="") or None
-                backup = Prompt.ask("New backup URL (leave blank to skip)", default="") or None
-                new_title = Prompt.ask("New title (leave blank to skip)", default="") or None
-                cmd_update(argparse.Namespace(target=target, url=url, backup=backup, title=new_title))
-        elif choice == "e":
-            file_path = Prompt.ask("Export file", default=DEFAULT_EXPORT_FILE)
-            cmd_export(argparse.Namespace(file=file_path))
-        elif choice == "i":
-            file_path = Prompt.ask("Import file path")
-            if file_path:
-                replace = Confirm.ask("Replace all data? (No = merge)", default=False)
-                # Answering yes above is the explicit --replace confirmation.
-                cmd_import(argparse.Namespace(file=file_path, replace=replace,
-                                              yes=replace, dry_run=False))
-
-        console.print()
-        Prompt.ask("[dim]Press Enter to continue[/dim]")
+    from . import cli_tui
+    return cli_tui.run()
 
 
 def cmd_tracker(args):
@@ -4629,7 +4495,7 @@ def _run_main():
                    "results can't be recorded.")
         _diagnostic(
             logging.ERROR,
-            f"[red]❌ Could not save state: {_esc(e)}[/red]\n[red]{stopped}[/red]",
+            f"[red]Could not save state: {_esc(e)}[/red]\n[red]{stopped}[/red]",
             "Could not save state: %s. %s", e, stopped,
         )
         sys.exit(EXIT_ERROR)
@@ -4641,7 +4507,7 @@ def _run_main():
                   "disk space or check the folder's permissions, then retry.")
         _diagnostic(
             logging.ERROR,
-            f"[red]❌ Could not save {_esc(e.path.name)}: {_esc(reason)}[/red]\n"
+            f"[red]Could not save {_esc(e.path.name)}: {_esc(reason)}[/red]\n"
             f"[red]{_esc(e.path)} {advice}[/red]",
             "Could not save %s: %s. %s %s", e.path.name, reason, e.path, advice,
         )
@@ -4697,7 +4563,7 @@ def _flush_state_on_interrupt():
         state.flush()
     except Exception as e:
         _diagnostic(logging.WARNING,
-                    f"[yellow]⚠️  Could not save state: {_esc(e)}[/yellow]",
+                    f"[yellow]Could not save state: {_esc(e)}[/yellow]",
                     "Could not save state: %s", e)
 
 
@@ -4746,7 +4612,7 @@ Examples:
     # `memanga` script and `python -m memanga` (issue #248).
     parser = argparse.ArgumentParser(
         prog="memanga",
-        description="MeManga - Automatic manga downloader",
+        description="MeManga: track manga and download new chapters.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=_epilog,
     )
@@ -5693,7 +5559,9 @@ def _main():
             if not _stdin_is_tty():
                 parser.print_help(sys.stderr)
                 sys.exit(cmd_tui(args))
-            cmd_tui(args)
+            result = cmd_tui(args)
+            if result:
+                sys.exit(result)
         elif hasattr(args, 'func'):
             result = args.func(args)
             if result:

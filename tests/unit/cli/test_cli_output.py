@@ -403,7 +403,7 @@ class TestCommandDiagnostics:
         output.set_console_renderer(rendered.append)
         cli._ConsoleChapterReporter().failed(
             type("Outcome", (), {"chapter": "7", "error": "boom"})())
-        assert rendered == ["     [red]❌ Failed: boom[/red]"]
+        assert rendered == ["     [red]Failed: boom[/red]"]
         assert capsys.readouterr().err == ""
 
     def test_without_logging_setup_prints_as_before(self, capsys):

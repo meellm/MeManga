@@ -444,7 +444,7 @@ def make_console(stderr: bool = False, plain: bool = False):
     from rich.console import Console
 
     if not plain:
-        return Console(stderr=stderr)
+        return Console(stderr=stderr, emoji=False)
     target = (lambda: sys.stderr) if stderr else (lambda: sys.stdout)
     return Console(
         file=PlainStream(target),
