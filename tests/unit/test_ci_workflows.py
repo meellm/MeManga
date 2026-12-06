@@ -400,13 +400,16 @@ def test_desktop_build_runs_on_branches_that_change_the_packaging(desktop):
 
 def test_desktop_build_only_reads_and_keeps_artifacts_per_leg(desktop):
     assert desktop["permissions"] == {"contents": "read"}
-    assert list(desktop["jobs"]) == ["build"]
+    # linux-packages makes the AppImage and .deb from the Linux tarballs.
+    assert list(desktop["jobs"]) == ["build", "linux-packages"]
+    assert "permissions" not in desktop["jobs"]["linux-packages"]
     job = desktop["jobs"]["build"]
     assert "permissions" not in job
     assert job["strategy"]["fail-fast"] is False
     cells = job["strategy"]["matrix"]["include"]
     platforms = [cell["platform"] for cell in cells]
-    assert platforms == ["windows-x64", "macos-arm64", "macos-x64", "linux-x64"]
+    assert platforms == ["windows-x64", "macos-arm64", "macos-x64", "linux-x64",
+                         "linux-arm64"]
     names = [s["with"]["name"] for s in _steps_using(job, "actions/upload-artifact")]
     assert names == ["MeManga-${{ matrix.platform }}",
                      "third-party-notices-${{ matrix.platform }}"]
@@ -441,6 +444,8 @@ def test_github_release_assets_are_the_desktop_downloads_only(desktop):
     (upload, notices) = _steps_using(desktop["jobs"]["build"], "actions/upload-artifact")
     assert upload["with"]["name"].startswith("MeManga-")
     assert not notices["with"]["name"].startswith("MeManga-")
+    (packages,) = _steps_using(desktop["jobs"]["linux-packages"], "actions/upload-artifact")
+    assert packages["with"]["name"] == "MeManga-${{ matrix.platform }}-packages"
 
 
 # ─── Dependency audit ───────────────────────────────────────────────────

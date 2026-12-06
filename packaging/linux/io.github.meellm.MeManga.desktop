@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=MeManga
+GenericName=Manga Reader
+Comment=Track manga series, download new chapters and read them
+Exec=memanga-desktop
+Icon=io.github.meellm.MeManga
+Terminal=false
+Categories=Graphics;Viewer;
+Keywords=manga;comics;reader;
+StartupWMClass=MeManga

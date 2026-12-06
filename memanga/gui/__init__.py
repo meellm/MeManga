@@ -17,6 +17,11 @@ def _is_frozen():
 # check blocks Firefox. Both are installed and verified together.
 _REQUIRED_BROWSERS = ("firefox", "chromium")
 
+# The Linux desktop entry, packaging/linux/<id>.desktop (issue #320).
+# Wayland desktops match the window to the entry by this name for its
+# icon and taskbar entry.
+DESKTOP_FILE_ID = "io.github.meellm.MeManga"
+
 
 def _check_playwright_browsers():
     """True only when every required browser build matching the *bundled*
@@ -647,6 +652,7 @@ def launch_gui(config=None, state=None, explicit_config_dir=None):
 
     # Must run before QApplication() so the taskbar honours our icon.
     _set_windows_app_user_model_id()
+    QApplication.setDesktopFileName(DESKTOP_FILE_ID)
 
     qapp = QApplication(sys.argv)
     qapp.setStyle("Fusion")

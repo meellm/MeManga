@@ -299,13 +299,14 @@ def test_release_builds_in_a_new_environment():
     steps = _release_steps()
     (setup,) = [i for i, step in enumerate(steps)
                 if str(step.get("uses", "")).startswith("actions/setup-python@")]
-    # #320: the Linux leg builds in its Debian 11 container with the
+    # #320: the Linux legs build in their Debian 11 container with the
     # image's Python; setup-python serves the other legs.
     assert steps[setup]["if"] == "runner.os != 'Linux'"
     linux = [cell for cell in _workflow("desktop-build.yml")["jobs"]["build"]
              ["strategy"]["matrix"]["include"] if "container" in cell]
-    assert [cell["platform"] for cell in linux] == ["linux-x64"]
-    assert linux[0]["container"].startswith("python:3.12-bullseye@sha256:")
+    assert [cell["platform"] for cell in linux] == ["linux-x64", "linux-arm64"]
+    for cell in linux:
+        assert cell["container"].startswith("python:3.12-bullseye@sha256:")
     create, step = _release_step_running('python -m venv "$RUNNER_TEMP/build-env"')
     assert create == setup + 1
     assert "if" not in step and step["shell"] == "bash"

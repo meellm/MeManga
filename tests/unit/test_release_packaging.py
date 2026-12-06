@@ -152,12 +152,20 @@ def test_release_assets_are_the_expected_set():
         if "setup_name" in leg:
             names.append(leg["setup_name"])
         assets[leg["platform"]] = names
+    # The linux-packages job adds the AppImage and .deb of each Linux leg.
+    packages = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))[
+        "jobs"]["linux-packages"]["strategy"]["matrix"]["include"]
+    for leg in packages:
+        assets[leg["platform"]] += [leg["appimage_name"], leg["deb_name"]]
     assert assets == {
         "windows-x64": ["MeManga-windows-x64.zip", "MeManga-windows-x64-setup.exe"],
         "macos-arm64": ["MeManga-macos-arm64.dmg"],
         "macos-x64": ["MeManga-macos-x64.dmg"],
-        # Packed as MeManga-linux-x64.tar.gz by the package step.
-        "linux-x64": ["MeManga-linux-x64"],
+        # The tarballs are packed as <name>.tar.gz by the package step.
+        "linux-x64": ["MeManga-linux-x64", "MeManga-linux-x86_64.AppImage",
+                      "MeManga-linux-amd64.deb"],
+        "linux-arm64": ["MeManga-linux-arm64", "MeManga-linux-aarch64.AppImage",
+                        "MeManga-linux-arm64.deb"],
     }
 
 
@@ -216,21 +224,22 @@ LINUX_BUILD_IMAGE = ("python:3.12-bullseye@sha256:"
 
 
 def test_workflow_ships_linux_x64_from_the_debian_11_build_base():
-    """The Linux leg builds the x86_64 asset on an Ubuntu runner inside the
-    digest-pinned Debian 11 Python image (issue #320): the app needs the
-    build system's glibc, 2.31 there."""
+    """The Linux legs build the x86_64 and aarch64 assets on Ubuntu runners
+    inside the digest-pinned Debian 11 Python image (issue #320): the app
+    needs the build system's glibc, 2.31 there."""
     by_asset = {e["asset_name"]: e for e in _build_matrix()}
-    assert "MeManga-linux-x64" in by_asset, "Linux x64 asset dropped"
-    leg = by_asset["MeManga-linux-x64"]
-    assert leg["os"] == "ubuntu-24.04"
-    assert leg["container"] == LINUX_BUILD_IMAGE
-    assert leg["glibc_floor"] == "2.31"
+    for asset, runner in (("MeManga-linux-x64", "ubuntu-24.04"),
+                          ("MeManga-linux-arm64", "ubuntu-24.04-arm")):
+        assert asset in by_asset, f"{asset} dropped"
+        leg = by_asset[asset]
+        assert leg["os"] == runner
+        assert leg["container"] == LINUX_BUILD_IMAGE
+        assert leg["glibc_floor"] == "2.31"
     job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build"]
     assert job["container"] == "${{ matrix.container }}"
-    # Only the Linux leg runs in a container; the others run on the host.
-    # (_build_matrix() parses the workflow again, so compare by name.)
-    others = [c for c in _build_matrix() if c["asset_name"] != leg["asset_name"]]
-    assert len(others) == len(_build_matrix()) - 1
+    # Only the Linux legs run in a container; the others run on the host.
+    others = [c for c in _build_matrix() if not c["platform"].startswith("linux-")]
+    assert len(others) == len(_build_matrix()) - 2
     for cell in others:
         assert "container" not in cell, cell
         assert "glibc_floor" not in cell, cell

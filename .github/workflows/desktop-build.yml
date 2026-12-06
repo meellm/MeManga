@@ -13,9 +13,13 @@ name: Desktop build
 #
 # Every leg is held to its compatibility floor (issue #320), so the
 # downloads run on older systems too: glibc 2.31 on Linux (built in
-# Debian 11), macOS 14.0 on Apple silicon and 13.0 on Intel, Windows 10
-# 1809 (the installer's MinVersion). packaging/check_floors.py checks the
-# installed wheels before the build and the built Linux app after it.
+# Debian 11, on x86_64 and aarch64), macOS 14.0 on Apple silicon and 13.0
+# on Intel, Windows 10 1809 (the installer's MinVersion).
+# packaging/check_floors.py checks the installed wheels before the build
+# and the built Linux app after it.
+#
+# The linux-packages job makes the Linux AppImage and .deb from the
+# tarball each Linux leg checked and uploaded (issue #320).
 
 on:
   workflow_call:
@@ -89,12 +93,20 @@ jobs:
             macos_min: "13.0"
           # Linux builds inside Debian 11 (bullseye, glibc 2.31): a frozen
           # app needs the glibc of the system it was built on. The image is
-          # pinned by digest; its Python 3.12 builds the app.
+          # pinned by digest (a multi-architecture index, so both legs run
+          # the same image); its Python 3.12 builds the app. The aarch64
+          # leg runs on GitHub's arm64 Ubuntu runner.
           - os: ubuntu-24.04
             container: python:3.12-bullseye@sha256:7cc929040c5e8cf6036c5099d62a83708427c131fb7a7c965b5ba51e995eea1c
             platform: linux-x64
             artifact_name: MeManga
             asset_name: MeManga-linux-x64
+            glibc_floor: "2.31"
+          - os: ubuntu-24.04-arm
+            container: python:3.12-bullseye@sha256:7cc929040c5e8cf6036c5099d62a83708427c131fb7a7c965b5ba51e995eea1c
+            platform: linux-arm64
+            artifact_name: MeManga
+            asset_name: MeManga-linux-arm64
             glibc_floor: "2.31"
 
     runs-on: ${{ matrix.os }}
@@ -640,3 +652,123 @@ jobs:
         if: always() && steps.notarization.outputs.macos_notarization == 'enabled'
         shell: bash
         run: security delete-keychain "$RUNNER_TEMP/memanga-signing.keychain-db" || true
+
+  linux-packages:
+    # Issue #320: the AppImage and the .deb of each Linux leg, made from the
+    # exact tarball the build job checked and uploaded (the Debian 11 build,
+    # glibc 2.31), so all three Linux downloads hold the same app. This job
+    # runs on the Ubuntu host rather than in the build container: the
+    # desktop-entry and AppStream validators are current there, and apt
+    # resolves the package's Depends on a current system. A Debian 11
+    # container then installs the .deb with its Depends alone. Runs when
+    # another leg failed too, so each Linux leg gets its result.
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x64
+            appimage_arch: x86_64
+            appimage_name: MeManga-linux-x86_64.AppImage
+            deb_arch: amd64
+            deb_name: MeManga-linux-amd64.deb
+            glibc_floor: "2.31"
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+            appimage_arch: aarch64
+            appimage_name: MeManga-linux-aarch64.AppImage
+            deb_arch: arm64
+            deb_name: MeManga-linux-arm64.deb
+            glibc_floor: "2.31"
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download the Linux app
+        uses: actions/download-artifact@v8
+        with:
+          name: MeManga-${{ matrix.platform }}
+          path: dist
+
+      - name: Download its third-party notices
+        # The checks below compare the packaged app with the notices
+        # generated for its build.
+        uses: actions/download-artifact@v8
+        with:
+          name: third-party-notices-${{ matrix.platform }}
+          path: notices
+
+      - name: Install the packaging tools
+        # desktop-file-validate (appimagetool needs it too), appstreamcli,
+        # lintian and objdump (binutils, for check_floors.py). dpkg-deb,
+        # Docker and python3 are on the runner image.
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 \
+            install -y --no-install-recommends desktop-file-utils appstream lintian binutils
+
+      - name: Unpack the checked Linux app
+        shell: bash
+        run: |
+          mkdir app
+          tar -xzf "dist/MeManga-${{ matrix.platform }}.tar.gz" -C app
+          test -x "app/MeManga-${{ matrix.platform }}/MeManga"
+
+      - name: Build the AppImage
+        # appimagetool and the static runtime are downloaded and checked
+        # against their SHA256 in linux_package.py before they run.
+        shell: bash
+        run: |
+          python3 packaging/linux/linux_package.py appimage \
+            --app "app/MeManga-${{ matrix.platform }}" \
+            --arch "${{ matrix.appimage_arch }}" --out "${{ matrix.appimage_name }}"
+
+      - name: Verify the AppImage
+        shell: bash
+        run: |
+          bash packaging/linux/check_appimage.sh "${{ matrix.appimage_name }}" \
+            notices/THIRD_PARTY_NOTICES.txt "${{ matrix.glibc_floor }}"
+
+      - name: Build the .deb
+        shell: bash
+        run: |
+          python3 packaging/linux/linux_package.py deb \
+            --app "app/MeManga-${{ matrix.platform }}" \
+            --arch "${{ matrix.deb_arch }}" --out "${{ matrix.deb_name }}"
+
+      - name: Verify the .deb installs and removes cleanly
+        shell: bash
+        run: |
+          bash packaging/linux/check_deb.sh "${{ matrix.deb_name }}" \
+            notices/THIRD_PARTY_NOTICES.txt "${{ matrix.glibc_floor }}"
+
+      - name: Verify the .deb on Debian 11
+        # Its oldest target, a minimal system with the package's Depends
+        # only: the core files must find every library and the app must
+        # start (see the script). The image is pinned by digest and is a
+        # multi-architecture index.
+        timeout-minutes: 15
+        shell: bash
+        env:
+          DEBIAN_11_IMAGE: debian:bullseye-20250721-slim@sha256:c2c58af6e3ceeb3ed40adba85d24cfa62b7432091597ada9b76b56a51b62f4c6
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work "$DEBIAN_11_IMAGE" \
+            bash packaging/linux/check_deb_debian11.sh "${{ matrix.deb_name }}"
+
+      - name: Upload the AppImage and .deb
+        # release.yml downloads every MeManga-* artifact of the run as the
+        # release assets.
+        uses: actions/upload-artifact@v7
+        with:
+          name: MeManga-${{ matrix.platform }}-packages
+          path: |
+            ${{ matrix.appimage_name }}
+            ${{ matrix.deb_name }}
+          if-no-files-found: error
+          retention-days: 7

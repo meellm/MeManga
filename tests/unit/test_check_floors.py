@@ -311,6 +311,7 @@ def _index(steps, name):
 def test_every_leg_names_its_floor():
     cells = {c["platform"]: c for c in _job()["strategy"]["matrix"]["include"]}
     assert cells["linux-x64"]["glibc_floor"] == "2.31"
+    assert cells["linux-arm64"]["glibc_floor"] == "2.31"
     assert cells["macos-arm64"]["macos_min"] == "14.0"
     assert cells["macos-x64"]["macos_min"] == "13.0"
     assert "glibc_floor" not in cells["windows-x64"]
