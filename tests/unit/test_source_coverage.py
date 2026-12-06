@@ -7,8 +7,12 @@ import json
 import os
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10: the dev lock installs tomli there
+    import tomli as tomllib
 
 from memanga import source_docs
 from memanga.scrapers import coverage_data

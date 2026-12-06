@@ -18,9 +18,10 @@ tomllib = pytest.importorskip("tomllib")
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "lock_dependencies.py"
 TARGETS = ("cli", "gui", "dev", "build")
-# The platforms and Python versions the locks must agree on: the Docker
-# image (Linux 3.12), the release legs (3.12) and the source docs check
-# (Linux 3.11).
+# The platforms and Python versions the locks must agree on: the oldest
+# supported Python (3.10, the core tests' floor leg), the source docs
+# check (Linux 3.11), the Docker image (Linux 3.12) and the release legs
+# (3.12).
 ENVIRONMENTS = [
     {"sys_platform": plat, "platform_system": system, "os_name": os_name,
      "python_version": version, "python_full_version": f"{version}.0",
@@ -29,7 +30,7 @@ ENVIRONMENTS = [
     for plat, system, os_name in (("linux", "Linux", "posix"),
                                   ("win32", "Windows", "nt"),
                                   ("darwin", "Darwin", "posix"))
-    for version in ("3.11", "3.12")
+    for version in ("3.10", "3.11", "3.12")
 ]
 
 
@@ -134,14 +135,43 @@ def test_shared_packages_have_one_version_across_locks(env):
 
 
 def test_lock_python_floor_is_requires_python(locks, project):
-    assert project["requires-python"] == ">=3.11.5"
-    assert locks.python_floor(project) == "3.11.5"
-    # Python 3.11.0 to 3.11.4 are left out, so no lock keeps a row for
-    # them (soupsieve 2.10 had known vulnerabilities, #385).
-    for target in TARGETS:
-        text = (ROOT / "requirements" / f"{target}.txt").read_text(encoding="utf-8")
-        assert "python_full_version < '3.11.5'" not in text, target
-        assert "soupsieve==2." not in text, target
+    # #320: as low as the code allows, so source installs work on older
+    # systems.
+    assert project["requires-python"] == ">=3.10"
+    assert locks.python_floor(project) == "3.10"
+
+
+# #320: the releases whose wheels meet the desktop app's compatibility
+# floors (glibc 2.31 on Linux), read at their own time in pyproject.toml.
+FLOOR_PINS = {
+    "pyside6": ("6.8.0.2", ("gui", "dev", "build")),
+    "pyside6-essentials": ("6.8.0.2", ("gui", "dev", "build")),
+    "pyside6-addons": ("6.8.0.2", ("gui", "dev", "build")),
+    "shiboken6": ("6.8.0.2", ("gui", "dev", "build")),
+    "pikepdf": ("9.11.", TARGETS),
+}
+
+
+@pytest.mark.parametrize("name", sorted(FLOOR_PINS))
+def test_locks_pin_the_releases_that_meet_the_floors(name):
+    version, targets = FLOOR_PINS[name]
+    for target in targets:
+        pins = {_pin(req) for req, _ in _rows(target)
+                if canonicalize_name(req.name) == name}
+        assert pins, f"{target}.txt does not pin {name}"
+        if version.endswith("."):
+            assert all(pin.startswith(version) for pin in pins), (target, pins)
+        else:
+            assert pins == {version}, (target, pins)
+
+
+def test_floor_pins_are_read_at_their_own_time(locks):
+    later = locks.load_policy(ROOT / "pyproject.toml")["resolve-package-at"]
+    for name in FLOOR_PINS:
+        assert name in later, name
+    # No vulnerability floor holds a package at a later release (#320).
+    for name in ("certifi", "pillow", "soupsieve", "urllib3"):
+        assert name not in later, name
 
 
 def test_lock_policy_times_are_utc(locks):
@@ -269,6 +299,13 @@ def test_release_builds_in_a_new_environment():
     steps = _release_steps()
     (setup,) = [i for i, step in enumerate(steps)
                 if str(step.get("uses", "")).startswith("actions/setup-python@")]
+    # #320: the Linux leg builds in its Debian 11 container with the
+    # image's Python; setup-python serves the other legs.
+    assert steps[setup]["if"] == "runner.os != 'Linux'"
+    linux = [cell for cell in _workflow("desktop-build.yml")["jobs"]["build"]
+             ["strategy"]["matrix"]["include"] if "container" in cell]
+    assert [cell["platform"] for cell in linux] == ["linux-x64"]
+    assert linux[0]["container"].startswith("python:3.12-bullseye@sha256:")
     create, step = _release_step_running('python -m venv "$RUNNER_TEMP/build-env"')
     assert create == setup + 1
     assert "if" not in step and step["shell"] == "bash"

@@ -189,11 +189,29 @@ def _step_index(fragment):
     return -1
 
 
-def test_workflow_ships_linux_x64_from_ubuntu_runner():
-    """The Linux leg must build the x86_64 asset on the Ubuntu runner."""
+LINUX_BUILD_IMAGE = ("python:3.12-bullseye@sha256:"
+                     "7cc929040c5e8cf6036c5099d62a83708427c131fb7a7c965b5ba51e995eea1c")
+
+
+def test_workflow_ships_linux_x64_from_the_debian_11_build_base():
+    """The Linux leg builds the x86_64 asset on an Ubuntu runner inside the
+    digest-pinned Debian 11 Python image (issue #320): the app needs the
+    build system's glibc, 2.31 there."""
     by_asset = {e["asset_name"]: e for e in _build_matrix()}
     assert "MeManga-linux-x64" in by_asset, "Linux x64 asset dropped"
-    assert by_asset["MeManga-linux-x64"]["os"] == "ubuntu-latest"
+    leg = by_asset["MeManga-linux-x64"]
+    assert leg["os"] == "ubuntu-24.04"
+    assert leg["container"] == LINUX_BUILD_IMAGE
+    assert leg["glibc_floor"] == "2.31"
+    job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["build"]
+    assert job["container"] == "${{ matrix.container }}"
+    # Only the Linux leg runs in a container; the others run on the host.
+    # (_build_matrix() parses the workflow again, so compare by name.)
+    others = [c for c in _build_matrix() if c["asset_name"] != leg["asset_name"]]
+    assert len(others) == len(_build_matrix()) - 1
+    for cell in others:
+        assert "container" not in cell, cell
+        assert "glibc_floor" not in cell, cell
 
 
 def test_linux_binary_is_packaged_as_targz():
@@ -396,6 +414,54 @@ def test_build_app_bundle_without_icon_omits_icon_key(tmp_path):
     assert not (app / "Contents" / "Resources" / "icon.icns").exists()
     # Default version falls back to the source __version__ (non-empty).
     assert info["CFBundleShortVersionString"]
+
+
+# ── issue #320: the bundle declares the leg's macOS floor ───────────────
+@pytest.mark.parametrize("header, floor", [
+    (_fake_macho("arm64"), "14.0"),
+    (_fake_macho("x86_64"), "13.0"),
+    # Universal or not a Mach-O: the higher floor, never a lower claim.
+    (b"\xca\xfe\xba\xbe" + b"\x00" * 8, "14.0"),
+    (b"not a mach-o binary\n", "14.0"),
+], ids=["arm64", "x86_64", "universal", "unknown"])
+def test_build_app_bundle_defaults_the_minimum_macos_by_arch(tmp_path, header, floor):
+    exe = tmp_path / "MeManga"
+    exe.write_bytes(header)
+    app = macos_app.build_app_bundle(exe, tmp_path / "out")
+    info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
+    assert info["LSMinimumSystemVersion"] == floor
+
+
+def test_build_app_bundle_takes_the_minimum_macos(tmp_path):
+    exe = tmp_path / "MeManga"
+    exe.write_bytes(_fake_macho("x86_64"))
+    app = macos_app.build_app_bundle(exe, tmp_path / "out", min_macos="13.5")
+    info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
+    assert info["LSMinimumSystemVersion"] == "13.5"
+    with pytest.raises(ValueError):
+        macos_app.build_app_bundle(exe, tmp_path / "out", min_macos="latest")
+
+
+def test_build_cli_takes_the_minimum_macos(tmp_path, capsys):
+    exe = tmp_path / "MeManga"
+    exe.write_bytes(_fake_macho("arm64"))
+    assert macos_app.main(["build", "--exe", str(exe), "--dest", str(tmp_path / "out"),
+                           "--min-macos", "14.0"]) == 0
+    assert "LSMinimumSystemVersion 14.0" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        macos_app.main(["build", "--exe", str(exe), "--dest", str(tmp_path / "out"),
+                        "--min-macos", "14.x"])
+
+
+def test_workflow_passes_each_macos_leg_its_floor():
+    """Each macOS cell names its floor once: the bundle declares it and the
+    wheel check holds the build to it."""
+    macos = [e for e in _build_matrix() if str(e.get("os", "")).startswith("macos")]
+    assert macos
+    for leg in macos:
+        assert leg["macos_min"] == macos_app.MIN_MACOS[leg["target_arch"]], leg
+    run = _step_named("Package macOS app bundle")["run"]
+    assert '--min-macos "${{ matrix.macos_min }}"' in run
 
 
 def test_build_app_bundle_missing_exe_raises(tmp_path):

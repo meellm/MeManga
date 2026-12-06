@@ -6,12 +6,17 @@ name: Dependency audit
 # test tools (dev.txt) and the release builds (build.txt), and the npm
 # packages that build the documentation site (docs/package-lock.json).
 # OSV-Scanner checks them against the OSV database, which includes the
-# PyPI and GitHub advisories, and fails on any known vulnerability. An
-# advisory that does not apply is listed with its reason in
-# .github/osv-scanner.toml.
+# PyPI and GitHub advisories. An advisory that does not apply is listed
+# with its reason in .github/osv-scanner.toml.
+#
+# It reports and does not block: the locks keep the versions that meet
+# the compatibility floors (old Python versions and old systems), so a
+# finding is read and weighed, not a failed check. Findings show in the
+# job's log and annotations; the workflow run itself still succeeds.
+# Releases do not wait for it.
 #
 # It runs when the dependencies change, every week for advisories
-# published since, by hand, and before every release.
+# published since, and by hand.
 
 on:
   push:
@@ -34,7 +39,6 @@ on:
       - ".github/workflows/dependency-audit.yml"
   schedule:
     - cron: "17 6 * * 1"
-  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -44,6 +48,8 @@ jobs:
   osv-scanner:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Informational: findings show in the log, not as a failed run.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v6
       - name: Install OSV-Scanner

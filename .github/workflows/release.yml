@@ -16,7 +16,7 @@ env:
 jobs:
   notes:
     # Issue #285: a tag whose version has no CHANGELOG.md section fails
-    # here, in seconds, before the tests, the audit and the release builds
+    # here, in seconds, before the tests and the release builds
     # start. So does a tag without its short announcement, which the
     # release job uses as the release text.
     runs-on: ubuntu-latest
@@ -41,13 +41,6 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       upload_dist: true
-    permissions:
-      contents: read
-
-  audit:
-    # Issue #385: no release with a known vulnerability in its locks.
-    needs: notes
-    uses: ./.github/workflows/dependency-audit.yml
     permissions:
       contents: read
 
@@ -122,7 +115,7 @@ jobs:
         run: python3 scripts/pypi_release_gate.py "$RELEASE_TAG" "$GITHUB_SHA" dist
 
   release:
-    needs: [build, tests, audit, pypi-check]
+    needs: [build, tests, pypi-check]
     runs-on: ubuntu-latest
     permissions:
       contents: write

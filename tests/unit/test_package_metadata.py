@@ -103,8 +103,8 @@ def test_python_classifiers_match_requires_python(pyproject):
     (spec,) = supported
     assert spec.operator == ">="
     floor = Version(spec.version)
-    # Classifiers name minor versions: the floor's minor version (3.11 for
-    # a patch floor such as 3.11.5) is the lowest listed one.
+    # Classifiers name minor versions: the floor's minor version (3.10 for
+    # 3.10, and for a patch floor such as 3.10.4) is the lowest listed one.
     assert min(Version(v) for v in versions) == Version(f"{floor.major}.{floor.minor}")
     assert all(supported.contains(f"{v}.99") for v in versions)
     assert "Programming Language :: Python :: 3 :: Only" in project["classifiers"]

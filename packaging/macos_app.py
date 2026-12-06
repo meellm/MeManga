@@ -47,8 +47,15 @@ code signature, so a notarized build cannot upload an unsigned or
 unstapled zip. Without the credentials the zip is validated without the
 `--require-*` flags and ships unsigned.
 
+The bundle's LSMinimumSystemVersion is the leg's compatibility floor
+(issue #320): macOS 14.0 for the Apple silicon build and 13.0 for the
+Intel build. `build --min-macos` sets it; without it the floor is taken
+from the executable's own architecture, and a universal or unknown binary
+gets the higher one.
+
 CLI:
-    python packaging/macos_app.py build    --exe release/MeManga --dest release
+    python packaging/macos_app.py build    --exe release/MeManga --dest release \
+        [--min-macos 14.0]
     python packaging/macos_app.py zip      --app release/MeManga.app --out out.zip
     python packaging/macos_app.py validate --path out.zip --arch x86_64
     python packaging/macos_app.py validate --path out.zip --arch arm64 \
@@ -75,6 +82,12 @@ BUNDLE_IDENTIFIER = "com.memanga.MeManga"
 # Contents/), and by `stapler` when it attaches the notarization ticket.
 SIGNATURE_SEAL_REL = "Contents/_CodeSignature/CodeResources"
 STAPLED_TICKET_REL = "Contents/CodeResources"
+
+# The oldest macOS each release build supports (issue #320), by the
+# executable's architecture. Anything else (universal, unknown) gets the
+# higher floor, so the bundle never claims more than a slice supports.
+MIN_MACOS = {"arm64": "14.0", "x86_64": "13.0"}
+MIN_MACOS_FALLBACK = "14.0"
 
 # ── Mach-O architecture detection ───────────────────────────────────────
 # Parsing the header ourselves keeps the arch check identical on the Linux
@@ -165,7 +178,21 @@ def _source_version() -> str:
     return "0.0.0"
 
 
-def _info_plist(app_name: str, version: str, has_icon: bool) -> bytes:
+def default_min_macos(exe_header: bytes) -> str:
+    """The LSMinimumSystemVersion for an executable starting with
+    `exe_header`: its architecture's floor, else the higher one."""
+    return MIN_MACOS.get(read_macho_arch(exe_header) or "", MIN_MACOS_FALLBACK)
+
+
+def _check_min_macos(value: str) -> str:
+    parts = value.split(".")
+    if not (1 <= len(parts) <= 3 and all(p.isdigit() for p in parts)):
+        raise ValueError(f"not a macOS version such as 14.0: {value!r}")
+    return value
+
+
+def _info_plist(app_name: str, version: str, has_icon: bool,
+                min_macos: str = MIN_MACOS_FALLBACK) -> bytes:
     info = {
         "CFBundleName": app_name,
         "CFBundleDisplayName": app_name,
@@ -177,7 +204,7 @@ def _info_plist(app_name: str, version: str, has_icon: bool) -> bytes:
         "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleShortVersionString": version,
         "CFBundleVersion": version,
-        "LSMinimumSystemVersion": "10.13.0",
+        "LSMinimumSystemVersion": min_macos,
         "NSHighResolutionCapable": True,
         "LSApplicationCategoryType": "public.app-category.utilities",
     }
@@ -193,14 +220,21 @@ def build_app_bundle(
     icon_path=None,
     version: str | None = None,
     app_name: str = APP_NAME,
+    min_macos: str | None = None,
 ) -> Path:
     """Wrap the one-file executable `exe_path` in `<dest_dir>/<app_name>.app`
     and return the bundle path. The inner binary is written mode 0755 — that
-    executable bit is the whole point of #163."""
+    executable bit is the whole point of #163. `min_macos` is the
+    LSMinimumSystemVersion; by default the floor of the executable's
+    architecture (MIN_MACOS)."""
     exe_path = Path(exe_path)
     dest_dir = Path(dest_dir)
     if not exe_path.is_file():
         raise FileNotFoundError(f"executable not found: {exe_path}")
+    if min_macos is None:
+        with exe_path.open("rb") as fh:
+            min_macos = default_min_macos(fh.read(8))
+    min_macos = _check_min_macos(min_macos)
 
     app = dest_dir / f"{app_name}.app"
     contents = app / "Contents"
@@ -224,7 +258,7 @@ def build_app_bundle(
             has_icon = True
 
     (contents / "Info.plist").write_bytes(
-        _info_plist(app_name, version or _source_version(), has_icon)
+        _info_plist(app_name, version or _source_version(), has_icon, min_macos)
     )
     # Legacy 8-byte type/creator record. Modern macOS reads Info.plist, but
     # a well-formed bundle still carries it: 'APPL' type, '????' creator.
@@ -416,8 +450,9 @@ def validate_app_bundle(path, *, app_name: str = APP_NAME,
 # ── CLI ─────────────────────────────────────────────────────────────────
 def _cmd_build(args) -> int:
     app = build_app_bundle(args.exe, args.dest, icon_path=args.icon,
-                           version=args.version)
-    print(f"built {app}")
+                           version=args.version, min_macos=args.min_macos)
+    info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
+    print(f"built {app} (LSMinimumSystemVersion {info['LSMinimumSystemVersion']})")
     if args.zip:
         zip_app_bundle(app, args.zip)
         print(f"zipped {args.zip}")
@@ -448,6 +483,13 @@ def _cmd_validate(args) -> int:
     return 0
 
 
+def _min_macos_arg(value: str) -> str:
+    try:
+        return _check_min_macos(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="Package the MeManga release binary as a macOS .app.")
@@ -458,6 +500,10 @@ def main(argv=None) -> int:
     b.add_argument("--dest", required=True, help="dir to create the .app in")
     b.add_argument("--icon", help="optional .icns for Contents/Resources")
     b.add_argument("--version", help="override CFBundleShortVersionString")
+    b.add_argument("--min-macos", type=_min_macos_arg,
+                   help="LSMinimumSystemVersion, e.g. 14.0; default: the floor "
+                        "of the executable's architecture (arm64 14.0, "
+                        "x86_64 13.0)")
     b.add_argument("--zip", help="also write a .zip of the built bundle here")
     b.set_defaults(func=_cmd_build)
 

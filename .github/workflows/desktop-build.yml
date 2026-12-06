@@ -10,6 +10,12 @@ name: Desktop build
 # The third-party notices are generated and checked here as a build gate
 # (issue #380) and kept as their own artifact; they are not shipped inside
 # the downloads.
+#
+# Every leg is held to its compatibility floor (issue #320), so the
+# downloads run on older systems too: glibc 2.31 on Linux (built in
+# Debian 11), macOS 14.0 on Apple silicon and 13.0 on Intel, Windows 10
+# 1809 (the installer's MinVersion). packaging/check_floors.py checks the
+# installed wheels before the build and the built Linux app after it.
 
 on:
   workflow_call:
@@ -42,7 +48,8 @@ jobs:
           # Windows and Linux ship the one-folder app (issue #381) archived
           # under the asset's base name; artifact_name is the launcher inside
           # release/MeManga/. macOS ships the one-file executable in an .app.
-          # platform names the leg's workflow artifacts.
+          # platform names the leg's workflow artifacts. macos_min and
+          # glibc_floor are the leg's compatibility floor (issue #320).
           # Windows also ships an installer, setup_name (issue #320),
           # made by packaging/windows/memanga.iss.
           - os: windows-latest
@@ -67,6 +74,7 @@ jobs:
             artifact_name: MeManga
             asset_name: MeManga-macos-arm64.zip
             target_arch: arm64
+            macos_min: "14.0"
           # macos-26-intel is GitHub's current standard x64 macOS runner
           # image, so the x86_64 slice is built natively rather than
           # cross-compiled from Apple Silicon.
@@ -75,12 +83,20 @@ jobs:
             artifact_name: MeManga
             asset_name: MeManga-macos-x64.zip
             target_arch: x86_64
-          - os: ubuntu-latest
+            macos_min: "13.0"
+          # Linux builds inside Debian 11 (bullseye, glibc 2.31): a frozen
+          # app needs the glibc of the system it was built on. The image is
+          # pinned by digest; its Python 3.12 builds the app.
+          - os: ubuntu-24.04
+            container: python:3.12-bullseye@sha256:7cc929040c5e8cf6036c5099d62a83708427c131fb7a7c965b5ba51e995eea1c
             platform: linux-x64
             artifact_name: MeManga
             asset_name: MeManga-linux-x64
+            glibc_floor: "2.31"
 
     runs-on: ${{ matrix.os }}
+    # Empty, so on the host, for the legs without a container.
+    container: ${{ matrix.container }}
 
     steps:
       - name: Checkout
@@ -121,16 +137,19 @@ jobs:
           fi
 
       - name: Setup Python
+        # The Linux leg uses the Python 3.12 of its Debian 11 container.
+        if: runner.os != 'Linux'
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: Create the isolated build environment
         # setup-python selects the runner's shared Python, which can hold
-        # tools of its own (pipx and its dependencies on Windows). The build
-        # uses a new environment without access to them, so the check below
-        # can keep requiring exactly the lock. GITHUB_PATH puts its python
-        # first from the next step on.
+        # tools of its own (pipx and its dependencies on Windows); on Linux
+        # it is the container image's Python. The build uses a new
+        # environment without access to them, so the check below can keep
+        # requiring exactly the lock. GITHUB_PATH puts its python first from
+        # the next step on.
         shell: bash
         run: |
           python -m venv "$RUNNER_TEMP/build-env"
@@ -160,21 +179,15 @@ jobs:
 
       - name: Install Linux system libraries for Qt/XCB + image plugins
         # The Qt6 XCB platform plugin (libqxcb.so) and the imageformats
-        # plugins link against a set of XCB / xkbcommon / TIFF / JPEG
-        # system libs that the bare GitHub `ubuntu-latest` runner does
-        # not ship. Without them PyInstaller emits 20+ "Library not
-        # found" warnings and the frozen binary fails to launch on
-        # vanilla Ubuntu desktops with "qt.qpa.plugin: Could not load
-        # the Qt platform plugin 'xcb'".
+        # plugins link against XCB / xkbcommon / GL / fontconfig system
+        # libraries that PyInstaller bundles; without them the frozen app
+        # fails on a plain desktop with "qt.qpa.plugin: Could not load the
+        # Qt platform plugin 'xcb'". The script installs them, from a fixed
+        # Debian snapshot, as root in the Debian 11 container (issue #320).
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
-            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
-            libxcb-shape0 libxcb-sync1 libxcb-util1 \
-            libxcb-xfixes0 libxcb-xkb1 libxkbcommon-x11-0 \
-            libegl1 libgl1 libfontconfig1 libdbus-1-3
+        timeout-minutes: 15
+        shell: bash
+        run: bash packaging/linux/build_base.sh
 
       - name: Install dependencies
         # Issue #316: only the release pins (hashes, PyInstaller included),
@@ -196,6 +209,18 @@ jobs:
         # allowed besides. It compares names and versions; the file
         # contents are the ones the install step just hash-checked.
         run: python scripts/lock_dependencies.py --check-installed build
+
+      - name: Check the installed wheels meet the compatibility floors
+        # Issue #320: a frozen app needs what its wheels and its interpreter
+        # need. Fails before the build when a wheel's manylinux / macosx tag
+        # or the build Python asks for a newer system than the leg's floor.
+        shell: bash
+        env:
+          GLIBC_FLOOR: ${{ matrix.glibc_floor }}
+          MACOS_FLOOR: ${{ matrix.macos_min }}
+        run: |
+          python packaging/check_floors.py wheels \
+            ${GLIBC_FLOOR:+--glibc "$GLIBC_FLOOR"} ${MACOS_FLOOR:+--macos "$MACOS_FLOOR"}
 
       - name: Import Developer ID signing certificate
         # Decode the Developer ID Application .p12 into a throwaway
@@ -268,6 +293,16 @@ jobs:
             --require pyside6-essentials --require shiboken6 --require playwright \
             --require pyinstaller --require certifi --require pikepdf --require img2pdf
 
+      - name: Check the Linux app needs no newer glibc than its floor
+        # Issue #320: what the download asks of the user's system. Every
+        # bundled ELF file is read with objdump; a GLIBC_ symbol version
+        # above the floor fails the build.
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GLIBC_FLOOR: ${{ matrix.glibc_floor }}
+        run: python packaging/check_floors.py elf release/MeManga --glibc "$GLIBC_FLOOR"
+
       - name: Verify macOS artifact architecture
         # Guard against the release silently shipping the wrong slice
         # (issue #146). `lipo -archs` reports the Mach-O bootloader's
@@ -337,7 +372,8 @@ jobs:
           python packaging/macos_app.py build \
             --exe "release/${{ matrix.artifact_name }}" \
             --dest release \
-            --icon packaging/icon.icns
+            --icon packaging/icon.icns \
+            --min-macos "${{ matrix.macos_min }}"
 
       - name: Sign macOS app bundle
         # PyInstaller already signed the one-file executable and every

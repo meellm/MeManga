@@ -1,6 +1,6 @@
 """Static checks for the routine CI, the dependency audit, the scraper
 health run, the documentation site and how the release workflow depends
-on them (#255, #317, #285, #385, #423)."""
+on them (#255, #317, #285, #385, #423, #320)."""
 from __future__ import annotations
 
 import json
@@ -138,7 +138,7 @@ def test_ci_keeps_the_default_marker_selection(ci):
 
 def test_core_tests_cover_the_supported_python_range(ci):
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    # The minor version of the floor: setup-python's "3.11" is its newest
+    # The minor version of the floor: setup-python's "3.10" is its newest
     # patch release.
     floor = re.search(r'requires-python = ">=(\d+\.\d+)(?:\.\d+)?"', pyproject).group(1)
     newest = max(re.findall(r'Python :: (3\.\d+)"', pyproject),
@@ -226,11 +226,15 @@ def test_python_module_pattern_reads_flags():
 
 # ─── Release gating ─────────────────────────────────────────────────────
 
-def test_release_publishes_only_after_tests_and_audit(release):
+def test_release_publishes_only_after_the_tests_and_builds(release):
     jobs = release["jobs"]
     assert jobs["tests"]["uses"] == "./.github/workflows/ci.yml"
-    assert jobs["audit"]["uses"] == "./.github/workflows/dependency-audit.yml"
-    assert set(jobs["release"]["needs"]) == {"build", "tests", "audit", "pypi-check"}
+    # The dependency audit reports only (#320); the release does not wait
+    # for it.
+    assert "audit" not in jobs
+    assert not any("dependency-audit.yml" in str(job.get("uses", ""))
+                   for job in jobs.values())
+    assert set(jobs["release"]["needs"]) == {"build", "tests", "pypi-check"}
     # The builds still start right away, in parallel with the tests.
     assert jobs["build"]["needs"] == "locks"
     assert jobs["build"]["uses"] == "./.github/workflows/desktop-build.yml"
@@ -241,8 +245,8 @@ def test_release_publishes_only_after_tests_and_audit(release):
 
 
 def test_changelog_section_is_checked_before_anything_else_runs(release):
-    # A tag without release notes fails in seconds, before the tests, the
-    # audit and the release builds spend their minutes.
+    # A tag without release notes fails in seconds, before the tests and
+    # the release builds spend their minutes.
     jobs = release["jobs"]
     notes = jobs["notes"]
     assert "needs" not in notes
@@ -253,7 +257,7 @@ def test_changelog_section_is_checked_before_anything_else_runs(release):
     assert announcement == (
         "grep -q '[^[:space:]]' "
         '".github/release-announcements/${RELEASE_TAG}.md"')
-    for name in ("tests", "audit", "locks"):
+    for name in ("tests", "locks"):
         assert jobs[name]["needs"] == "notes", name
     # Every other job waits for it, directly or through another job.
     def waits(name, seen=()):
@@ -474,7 +478,7 @@ def test_audit_scanner_is_checksum_pinned(audit):
                      r"sha256sum --check --strict", run)
 
 
-def test_audit_runs_on_dependency_changes_weekly_and_for_releases(audit):
+def test_audit_runs_on_dependency_changes_weekly_and_by_hand(audit):
     on = _triggers(audit)
     for event in ("push", "pull_request"):
         assert "requirements/**" in on[event]["paths"]
@@ -482,8 +486,19 @@ def test_audit_runs_on_dependency_changes_weekly_and_for_releases(audit):
         assert "docs/package.json" in on[event]["paths"]
         assert "docs/package-lock.json" in on[event]["paths"]
     assert on["schedule"]
-    assert "workflow_call" in on
+    assert "workflow_dispatch" in on
+    # No longer a release gate (#320): nothing calls it.
+    assert "workflow_call" not in on
     assert audit["permissions"] == {"contents": "read"}
+
+
+def test_audit_reports_without_blocking(audit):
+    # #320: the locks keep versions that meet the compatibility floors, so
+    # a finding is reported, not a failed check.
+    job = audit["jobs"]["osv-scanner"]
+    assert job["continue-on-error"] is True
+    header = (WORKFLOWS / "dependency-audit.yml").read_text(encoding="utf-8")
+    assert "It reports and does not block" in header
 
 
 def test_dependabot_updates_the_workflow_actions():

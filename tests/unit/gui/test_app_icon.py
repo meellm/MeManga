@@ -117,7 +117,10 @@ def test_icns_shows_the_artwork():
 
 def test_built_packages_include_the_icon_set():
     """Without this entry a pip install has no window or sidebar icon."""
-    import tomllib
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # Python 3.10
+        import tomli as tomllib
     config = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
     package_data = config["tool"]["setuptools"]["package-data"]
     assert "assets/icon/*.png" in package_data["memanga.gui"]

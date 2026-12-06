@@ -392,11 +392,14 @@ def test_override_without_license_text_is_rejected(tmp_path, license_file):
 
 
 # ── Third-party code compiled into Qt PDF (issue #382) ──────────────────
-# As the README.chromium files at the pinned commit give them.
-QT_PDF_PARTS = {"PDFium", "The Chromium Project", "Abseil 56945519b5d1",
-                "FreeType 2.13.3-307-g27c1cb10a", "fast_float 7.0.0",
-                "ICU 74.2", "libjpeg-turbo 3.1.0", "libpng 1.6.58",
-                "zlib 1.3.1"}
+# The Qt release of the locked PySide6 (6.8.0.2), and the components as
+# the README.chromium files at the commit qtwebengine v6.8.0 pins give
+# them.
+QT_PDF_QT = "6.8.0"
+QT_PDF_PARTS = {"PDFium", "The Chromium Project", "Abseil 10f3e6117b11",
+                "FreeType 2.13.2-100-g576177824", "harfbuzz-ng 8.3.0-53",
+                "ICU 73.1", "libjpeg-turbo 2.1.5.1", "libpng 1.6.37",
+                "zlib 1.3.0.1"}
 
 
 def test_qt_pdf_entry_covers_every_component_qt_lists():
@@ -410,7 +413,7 @@ def test_qt_pdf_entry_covers_every_component_qt_lists():
     # A PySide6 update must refresh the texts from the matching Qt release.
     assert entry.qt == notices.qt_version(pyside)
     assert {c.title for c in entry.components} == {
-        f"{part} (in Qt PDF 6.11.1)" for part in QT_PDF_PARTS}
+        f"{part} (in Qt PDF {QT_PDF_QT})" for part in QT_PDF_PARTS}
     texts = {c.title.split(" ")[0]: "\n".join(t for _, t in c.files)
              for c in entry.components}
     assert "The PDFium Authors" in texts["PDFium"]
@@ -419,9 +422,12 @@ def test_qt_pdf_entry_covers_every_component_qt_lists():
     assert "The FreeType Project LICENSE" in texts["FreeType"]
     assert "Independent JPEG Group" in texts["libjpeg-turbo"]
     assert "Jean-loup Gailly" in texts["zlib"]
+    assert '"Old MIT" license' in texts["harfbuzz-ng"]
+    assert "UNICODE, INC. LICENSE AGREEMENT" in texts["ICU"]
+    assert "PNG Reference Library License version 2" in texts["libpng"]
     for comp in entry.components:
         assert comp.files and all(text.strip() for _, text in comp.files)
-        assert "qtwebengine-chromium/blob/58c11ad" in comp.note
+        assert "qtwebengine-chromium/blob/f8edd3c" in comp.note
 
 
 def test_embedded_entry_without_license_text_is_rejected(tmp_path):
@@ -439,7 +445,7 @@ def test_embedded_entry_without_license_text_is_rejected(tmp_path):
 def _qt_pdf_bundle(tmp_path):
     """The Qt PDF library as the PySide6-Addons wheel ships it."""
     site = tmp_path / "site"
-    addons = _dist(site, "PySide6_Addons", "6.11.1",
+    addons = _dist(site, "PySide6_Addons", "6.8.0.2",
                    license_expr="LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
                    files={"PySide6/Qt/lib/libQt6Pdf.so.6": b"\x7fELF"})
     return addons, site / "PySide6" / "Qt" / "lib" / "libQt6Pdf.so.6"
@@ -451,7 +457,7 @@ def test_bundle_with_qt_pdf_reproduces_its_third_party_licenses(
     out = tmp_path / "dist" / "THIRD_PARTY_NOTICES.txt"
     notices.write_bundle_notices([str(lib)], out, label="Linux desktop app",
                                  project_root=project, extra=(), dists=[addons],
-                                 qt="6.11.1")
+                                 qt=QT_PDF_QT)
     text = out.read_text(encoding="utf-8")
     sections = notices._sections(text)
     (entry,) = notices.load_embedded()
@@ -481,7 +487,7 @@ def test_qt_pdf_texts_for_another_qt_release_fail_closed(
         tmp_path, project, psf, qt):
     addons, lib = _qt_pdf_bundle(tmp_path)
     out = tmp_path / "dist" / "THIRD_PARTY_NOTICES.txt"
-    with pytest.raises(notices.NoticesError, match=r"Qt PDF.*Qt 6\.11\.1"):
+    with pytest.raises(notices.NoticesError, match=r"Qt PDF.*Qt 6\.8\.0"):
         notices.write_bundle_notices([str(lib)], out, label="Linux desktop app",
                                      project_root=project, extra=(),
                                      dists=[addons], qt=qt)
@@ -713,6 +719,26 @@ def test_cli_generate_reports_incomplete_notices(tmp_path, project, monkeypatch,
      "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"),
     ("LIBFFI-LICENSE.txt",
      "2c9c2acb9743e6b007b91350475308aee44691d96aa20eacef8e199988c8c388"),
+    # Qt PDF's components, byte for byte from the qtwebengine-chromium
+    # commit qtwebengine v6.8.0 pins (third_party_embedded.json "source").
+    ("qtpdf/ABSEIL-LICENSE.txt",
+     "c79a7fea0e3cac04cd43f20e7b648e5a0ff8fa5344e644b0ee09ca1162b62747"),
+    ("qtpdf/FREETYPE-FTL.txt",
+     "08c135755dd589039470f1fdbb400daaabaaa50d0b366d19cebff4d22986baa1"),
+    ("qtpdf/HARFBUZZ-COPYING.txt",
+     "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64"),
+    ("qtpdf/ICU-LICENSE.txt",
+     "f3005e195ff74d8812cc1f182a1c446fab678d70a10e3dada497585befee5416"),
+    ("qtpdf/LIBJPEG-TURBO-LICENSE.md",
+     "60c756742db3ad1913304e8b13f0e86e22e51adb50cc0b3333c163f7e45ceec1"),
+    ("qtpdf/LIBJPEG-TURBO-README.ijg",
+     "4b7b9f8c03bb8d60270dfd12684e70ab21e4abfd27e73905cd1a7c4cae6f5cdb"),
+    ("qtpdf/LIBPNG-LICENSE.txt",
+     "bf5e22b9dce8464064ae17a48ea1133c3369ac9e1d80ef9e320e5219aa14ea9b"),
+    ("qtpdf/PDFIUM-LICENSE.txt",
+     "1fe9dea718fbd75cf149adaf4d8a22a4335604d964ddb76d1b45383dec8668c9"),
+    ("qtpdf/ZLIB-LICENSE.txt",
+     "e1cfcc55c325b3f78cf55df9664abaa066e2271dffe8213347d9fccdfbac8f2c"),
 ])
 def test_vendored_license_texts_are_unmodified(name, sha256):
     assert hashlib.sha256((LICENSES / name).read_bytes()).hexdigest() == sha256
