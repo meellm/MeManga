@@ -140,7 +140,23 @@ LGPL_HEADING = "LGPL components: source code and replacement"
 _QT_FOR_PYTHON_DISTS = _QT_DISTS | {"shiboken6"}
 _QT_FOR_PYTHON_SOURCE = ("https://download.qt.io/official_releases/QtForPython/"
                          "pyside6/PySide6-{version}-src/")
-_QT_RUNTIME_SOURCE = "https://download.qt.io/official_releases/qt/{minor}/{version}/single/"
+# Qt's download folder for a fix release such as 6.8.0.2 can hold the
+# archive of the release it fixes (6.8.0), so the release tag in Qt's own
+# repository is named as well: it is the exact source of the wheels.
+_QT_FOR_PYTHON_TAG = "https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v{version}"
+# Qt moves older releases from official_releases to archive; the archive
+# holds every release, the current ones included.
+_QT_RUNTIME_SOURCE = "https://download.qt.io/archive/qt/{minor}/{version}/single/"
+# Qt for Python releases up to at least 6.8 declare only an unversioned
+# "LGPL" in their wheel metadata (pyside-setup build_scripts/config.py),
+# while their sources are licensed LicenseRef-Qt-Commercial OR
+# LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (pyside-setup LICENSES/ and
+# the SPDX headers). Exactly this declaration, on exactly these
+# distributions, is read as that license; any other unversioned LGPL still
+# fails, as the version of its text is unknown.
+_QT_FOR_PYTHON_UNVERSIONED = ("LGPL; GNU Library or Lesser General Public "
+                              "License (LGPL); Other/Proprietary License")
+_QT_FOR_PYTHON_LICENSE = "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
 _PYPI_SOURCE = "https://pypi.org/project/{name}/{version}/#files"
 
 # How a user replaces the LGPL components in each kind of distribution.
@@ -281,6 +297,17 @@ def dist_component(dist: metadata.Distribution) -> Component:
                      _dedupe(files))
     if comp.files:
         return comp
+    metadata_note = ""
+    if (canonical(name) in _QT_FOR_PYTHON_DISTS
+            and comp.license == _QT_FOR_PYTHON_UNVERSIONED):
+        metadata_note = "\n".join([
+            "Its package metadata declares only \"LGPL\" (with the classifiers",
+            "\"GNU Library or Lesser General Public License (LGPL)\" and",
+            "\"Other/Proprietary License\"). The Qt for Python sources of this",
+            "release are licensed " + _QT_FOR_PYTHON_LICENSE,
+            "(or under a commercial Qt license); it is used here under the LGPL-3.0.",
+        ])
+        comp.license = _QT_FOR_PYTHON_LICENSE
     comp.appendix = appendix_keys(comp.license)
     long_license = (dist.metadata.get("License") or "").strip()
     if comp.appendix:
@@ -305,6 +332,8 @@ def dist_component(dist: metadata.Distribution) -> Component:
             "are not reproduced here; Qt lists them at",
             "  " + _QT_ATTRIBUTIONS.format(minor=minor),
         ])
+    if metadata_note:
+        comp.note += "\n" + metadata_note
     return comp
 
 
@@ -769,7 +798,10 @@ def lgpl_sources(comp: Component, qt: str = "") -> list[tuple[str, str]]:
     shipped version."""
     if canonical(comp.name) in _QT_FOR_PYTHON_DISTS:
         out = [(f"Qt for Python {comp.version} source (PySide6 and Shiboken6)",
-                _QT_FOR_PYTHON_SOURCE.format(version=comp.version))]
+                _QT_FOR_PYTHON_SOURCE.format(version=comp.version)),
+               (f"Qt for Python {comp.version} source at its release tag "
+                f"v{comp.version}",
+                _QT_FOR_PYTHON_TAG.format(version=comp.version))]
         if canonical(comp.name) in _QT_DISTS:
             qt = qt or qt_version(comp.version)
             minor = ".".join(qt.split(".")[:2])

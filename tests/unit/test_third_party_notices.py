@@ -178,6 +178,76 @@ def test_pyside6_wheel_without_license_file_gets_lgpl_and_gpl_texts(tmp_path):
     assert "not reproduced" in comp.note
 
 
+# Qt for Python 6.8 wheels (PySide6, PySide6_Essentials, PySide6_Addons,
+# shiboken6 6.8.0.2) declare an unversioned "LGPL" with these two
+# classifiers, as their wheels' METADATA on PyPI shows; the Windows wheels
+# also carry LicenseRef-Qt-Commercial.txt in the dist-info. Their sources
+# are LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR
+# GPL-3.0-only.
+QT_68_CLASSIFIERS = (
+    "License :: OSI Approved :: GNU Library or Lesser General Public License (LGPL)",
+    "License :: Other/Proprietary License",
+)
+QT_FOR_PYTHON_SPDX = "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+
+
+def _qt68_dist(site, name, *, windows=False, license="LGPL",
+               classifiers=QT_68_CLASSIFIERS):
+    files = {f"{name}/__init__.py": ""}
+    if windows:
+        files[f"{name}-6.8.0.2.dist-info/LicenseRef-Qt-Commercial.txt"] = (
+            "Qt commercial license agreement\n")
+    return _dist(site, name, "6.8.0.2", license=license,
+                 classifiers=classifiers, homepage="https://pyside.org",
+                 files=files)
+
+
+@pytest.mark.parametrize("windows", [False, True], ids=["linux-macos", "windows"])
+@pytest.mark.parametrize("name", ["PySide6", "PySide6_Essentials", "PySide6_Addons",
+                                  "shiboken6"])
+def test_qt_for_python_68_unversioned_lgpl_is_its_lgpl_3(tmp_path, name, windows):
+    """The pinned Qt for Python 6.8.0.2 wheels name no LGPL version; they
+    are listed under the license of their sources with the LGPL-3.0 and
+    GPL-3.0 texts, and the note says what the metadata declared. The
+    commercial license file in the Windows wheels is not a notice."""
+    comp = notices.dist_component(_qt68_dist(tmp_path / "site", name, windows=windows))
+
+    assert comp.license == QT_FOR_PYTHON_SPDX
+    assert comp.appendix == ("LGPL-3.0", "GPL-3.0")
+    assert comp.files == []
+    note = " ".join(comp.note.split())
+    assert 'declares only "LGPL"' in note
+    assert "GNU Library or Lesser General Public License (LGPL)" in note
+    assert "Other/Proprietary License" in note
+    assert f"licensed {QT_FOR_PYTHON_SPDX}" in note
+    assert "used here under the LGPL-3.0" in note
+    assert notices.is_lgpl(comp)
+    if name == "shiboken6":
+        assert "ships no license file" in note
+        assert "licenses-used-in-qt" not in note
+    else:
+        assert "https://doc.qt.io/qt-6.8/licenses-used-in-qt.html" in note
+
+
+@pytest.mark.parametrize("name, license, classifiers", [
+    # The same declaration on anything but Qt for Python: version unknown.
+    ("somelib", "LGPL", QT_68_CLASSIFIERS),
+    # Qt for Python declaring less, or something else.
+    ("PySide6_Essentials", "LGPL", ()),
+    ("PySide6_Essentials", "LGPL", QT_68_CLASSIFIERS[:1]),
+    ("PySide6_Essentials", None, ()),
+    ("shiboken6", "GPL",
+     ("License :: OSI Approved :: GNU General Public License (GPL)",)),
+    ("PySide6", "Other/Proprietary License", QT_68_CLASSIFIERS[1:]),
+], ids=["other-dist", "no-classifiers", "no-proprietary", "undeclared", "gpl-only",
+        "proprietary-only"])
+def test_unversioned_or_gpl_only_declarations_still_fail_closed(tmp_path, name, license,
+                                                               classifiers):
+    dist = _qt68_dist(tmp_path / "site", name, license=license, classifiers=classifiers)
+    with pytest.raises(notices.NoticesError, match=f"{name} 6.8.0.2 ships no license"):
+        notices.dist_component(dist)
+
+
 def test_mpl_distribution_without_file_points_to_mpl_text(tmp_path):
     dist = _dist(tmp_path / "site", "bar", "2.0", license="MPL 2.0")
     assert notices.dist_component(dist).appendix == ("MPL-2.0",)
@@ -917,7 +987,9 @@ def test_lgpl_section_gives_exact_sources_and_project_source(tmp_path, project, 
     assert "foo 1.0" not in section
     assert ("https://download.qt.io/official_releases/QtForPython/pyside6/"
             "PySide6-6.11.1-src/") in section
-    assert "https://download.qt.io/official_releases/qt/6.11/6.11.1/single/" in section
+    assert "https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.11.1" in section
+    assert "https://download.qt.io/archive/qt/6.11/6.11.1/single/" in section
+    assert "/official_releases/qt/" not in section
     assert "https://pypi.org/project/img2pdf/0.6.3/#files" in section
     # Shiboken6 has no Qt runtime of its own.
     shiboken = section.split("  shiboken6 6.11.1 (", 1)[1].split("\n\n", 1)[0]
@@ -936,8 +1008,33 @@ def test_lgpl_section_gives_exact_sources_and_project_source(tmp_path, project, 
 
 def test_lgpl_section_qt_version_defaults_to_the_wheel_version(tmp_path, project, python):
     text = _render(project, python, _lgpl_components(tmp_path), layout="onedir")
-    assert "/official_releases/qt/6.11/6.11.1/single/" in _lgpl_text(text)
+    assert "/archive/qt/6.11/6.11.1/single/" in _lgpl_text(text)
     assert notices.qt_version("6.4.0.1") == "6.4.0"
+
+
+def test_lgpl_section_for_the_qt_for_python_68_fix_release(tmp_path, project, python):
+    """PySide6 6.8.0.2 is a fix release of Qt for Python on Qt 6.8.0. Qt's
+    6.8.0.2 download folder holds the 6.8.0 source archive, so the release
+    tag is named too; the Qt 6.8.0 runtime source is in Qt's archive, where
+    older releases move."""
+    site = tmp_path / "site"
+    comps = [notices.dist_component(_qt68_dist(site, name))
+             for name in ("PySide6_Essentials", "shiboken6")]
+    text = _render(project, python, comps, layout="onefile")
+
+    section = _lgpl_text(text)
+    assert f"  PySide6_Essentials 6.8.0.2 ({QT_FOR_PYTHON_SPDX})" in section
+    assert f"  shiboken6 6.8.0.2 ({QT_FOR_PYTHON_SPDX})" in section
+    assert ("https://download.qt.io/official_releases/QtForPython/pyside6/"
+            "PySide6-6.8.0.2-src/") in section
+    assert "Qt for Python 6.8.0.2 source at its release tag v6.8.0.2:" in section
+    assert "https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.8.0.2" in section
+    assert "Qt 6.8.0 source (the Qt runtime in this wheel):" in section
+    assert "https://download.qt.io/archive/qt/6.8/6.8.0/single/" in section
+    shiboken = section.split("  shiboken6 6.8.0.2 (", 1)[1].split("\n\n", 1)[0]
+    assert "Qt 6.8.0 source" not in shiboken
+    assert "----- LGPL-3.0.txt -----" in text and "----- GPL-3.0.txt -----" in text
+    assert notices.check_text(text, ["pyside6-essentials", "shiboken6"]) == []
 
 
 @pytest.mark.parametrize("layout, phrase", [
