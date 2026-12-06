@@ -75,13 +75,13 @@ def cmd_tracker(args) -> int:
 def _fail(message: str, *, nothing_changed: bool = False) -> int:
     if nothing_changed:
         message = f"{message} {_NOTHING_CHANGED}"
-    cli.err_console.print(f"[red]❌ {cli._esc(message)}[/red]")
+    cli.err_console.print(f"[red]{cli._esc(message)}[/red]")
     return cli.EXIT_ERROR
 
 
 def _warn(message: str) -> None:
     cli._diagnostic(
-        logging.WARNING, f"[yellow]⚠️  {cli._esc(message)}[/yellow]", "%s", message
+        logging.WARNING, f"[yellow]{cli._esc(message)}[/yellow]", "%s", message
     )
 
 
@@ -508,7 +508,7 @@ def _connect(args) -> int:
 
     verb = "Reconnected to" if result.kind == accounts.SAME else "Connected to"
     cli.console.print(
-        f"[green]✅ {verb} {cli._esc(label)} as {cli._esc(verified.account.name)}.[/green]"
+        f"[green]{verb} {cli._esc(label)} as {cli._esc(verified.account.name)}.[/green]"
     )
     cli.console.print(
         f"Finished chapters will be sent to {label} and may appear in your "
@@ -569,7 +569,7 @@ def _disconnect(args) -> int:
     )
     if result.connected:
         cli.console.print(
-            f"[green]✅ Disconnected from {cli._esc(label)}.[/green] Removed sync "
+            f"[green]Disconnected from {cli._esc(label)}.[/green] Removed sync "
             f"details for {result.snapshots} series. {links_text}"
         )
         if result.pending:
@@ -826,7 +826,7 @@ def _apply(plan: importer.Plan) -> int:
             nothing_changed=True,
         )
     cli.console.print(
-        f"[green]✅ Added {len(result.added)} · linked {len(result.linked)} · "
+        f"[green]Added {len(result.added)} · linked {len(result.linked)} · "
         f"auto-download {len(result.auto_download)} · refreshed "
         f"{result.refreshed}.[/green]"
     )
@@ -984,7 +984,7 @@ def _link(args) -> int:
         return cli.EXIT_OK
     replaced = f" (was {result.replaced})" if result.replaced is not None else ""
     cli.console.print(
-        f"[green]✅ Linked '{esc(title)}' to {label} {media_id}{replaced}.[/green]"
+        f"[green]Linked '{esc(title)}' to {label} {media_id}{replaced}.[/green]"
     )
     cli.console.print(f"Nothing was sent to {label}, and the id was not checked there.")
     return cli.EXIT_OK
@@ -1009,7 +1009,7 @@ def _unlink(args) -> int:
     if not removed:
         cli.console.print(f"'{esc(title)}' is not linked to {label}.")
         return cli.EXIT_OK
-    cli.console.print(f"[green]✅ Unlinked '{esc(title)}' from {label}.[/green]")
+    cli.console.print(f"[green]Unlinked '{esc(title)}' from {label}.[/green]")
     cli.console.print(f"Nothing was sent; the entry stays on your {label} list.")
     return cli.EXIT_OK
 
@@ -1253,7 +1253,7 @@ def _print_pair(pair: sync.PairResult, *, auto: bool = False) -> None:
                 "have changed the volumes read there."
             )
         else:
-            cli.console.print(f"[green]✅ {esc(head)} {did}{esc(words)}[/green]")
+            cli.console.print(f"[green]{esc(head)} {did}{esc(words)}[/green]")
     elif pair.outcome == sync.HELD_LAST:
         if pair.reason == sync.LAST_CHAPTER_CHANGED:
             _warn(
@@ -1296,7 +1296,7 @@ def _print_sync_result(result: sync.SyncResult) -> None:
     esc = cli._esc
     for row in result.pulled:
         cli.console.print(
-            f"[green]✅ {esc(row.title)}: progress here raised to {row.send}.[/green]"
+            f"[green]{esc(row.title)}: progress here raised to {row.send}.[/green]"
         )
     for pair in result.drained.pairs:
         _print_pair(pair)

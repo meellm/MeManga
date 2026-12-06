@@ -417,6 +417,27 @@ class TestPlainOutput:
         for icon in sorted(icons):
             assert output.strip_decoration(icon) == "", repr(icon)
 
+    def test_cli_messages_carry_no_icons(self):
+        # Messages say their status in words. Icons and emoji appear only
+        # in user data (titles, URLs), never in the CLI's own text.
+        from pathlib import Path
+
+        package = Path(output.__file__).parent
+        for name in ("cli.py", "cli_trackers.py", "cli_tui.py"):
+            src = (package / name).read_text(encoding="utf-8")
+            found = {ch for ch in src
+                     if ch in output.APP_DECORATION or ch == "️"
+                     or ord(ch) >= 0x1F000}
+            assert not found, (name, sorted(found))
+
+    def test_rich_console_prints_emoji_codes_literally(self):
+        # A title such as "a:x:b" is data: Rich must not turn ":x:" into
+        # an emoji, and symbols typed by the user stay as they are.
+        console = output.make_console(plain=False)
+        with console.capture() as capture:
+            console.print("a:x:b :100: Love♥Live ★ 🔥")
+        assert capture.get() == "a:x:b :100: Love♥Live ★ 🔥\n"
+
     def test_stream_is_plain(self):
         assert output.stream_is_plain(_Stream(tty=False), environ={})
         assert not output.stream_is_plain(_Stream(tty=True), environ={})
