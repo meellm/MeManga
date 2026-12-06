@@ -294,7 +294,6 @@ def test_release_body_is_the_tag_announcement_with_the_licenses_line(release):
     assert " ".join(write["run"].replace("\\\n", " ").split()).startswith(
         'python3 scripts/release_notes.py "$RELEASE_TAG" '
         '--announcement ".github/release-announcements/${RELEASE_TAG}.md" '
-        '--missing-assets "$RUNNER_TEMP/missing-assets.txt" '
         '--output "$RUNNER_TEMP/release-body.md"')
     (publish,) = [s for s in steps
                   if str(s.get("uses", "")).startswith("softprops/action-gh-release@")]
@@ -331,14 +330,8 @@ def test_release_job_checks_sums_and_attests_before_publishing(release):
     by_name = {s["name"]: s for s in steps}
     assert by_name["Download the app artifacts"]["with"] == {
         "pattern": "MeManga-*", "path": "artifacts/"}
-    assemble = by_name["Assemble the release files and SHA256SUMS"]["run"]
-    assert " ".join(assemble.replace("\\\n", " ").split()).startswith(
-        "python3 packaging/release_assets.py assemble --artifacts artifacts --release release "
-        '--missing "$RUNNER_TEMP/missing-assets.txt" ')
-    # Each missing optional download is a warning and a line of the summary.
-    assert 'done < "$RUNNER_TEMP/missing-assets.txt"' in assemble
-    assert "::warning::This release ships without the optional download $name." in assemble
-    assert '>> "$GITHUB_STEP_SUMMARY"' in assemble
+    assert by_name["Assemble the release files and SHA256SUMS"]["run"].strip() == (
+        "python3 packaging/release_assets.py assemble --artifacts artifacts --release release")
     check = by_name["Check SHA256SUMS with sha256sum"]
     assert check["working-directory"] == "release"
     assert "LC_ALL=C sha256sum --check --strict SHA256SUMS" in check["run"]
@@ -482,11 +475,10 @@ def test_desktop_build_runs_on_branches_that_change_the_packaging(desktop):
 def test_desktop_build_only_reads_and_keeps_artifacts_per_leg(desktop):
     assert desktop["permissions"] == {"contents": "read"}
     # linux-packages makes the AppImage and .deb from the Linux tarballs,
-    # flatpak-packages the Flatpak bundle and snap-packages the snap.
-    assert list(desktop["jobs"]) == ["build", "linux-packages", "flatpak-packages",
-                                     "snap-packages"]
-    for name in ("linux-packages", "flatpak-packages", "snap-packages"):
-        assert "permissions" not in desktop["jobs"][name], name
+    # flatpak-packages the Flatpak bundle.
+    assert list(desktop["jobs"]) == ["build", "linux-packages", "flatpak-packages"]
+    assert "permissions" not in desktop["jobs"]["linux-packages"]
+    assert "permissions" not in desktop["jobs"]["flatpak-packages"]
     job = desktop["jobs"]["build"]
     assert "permissions" not in job
     assert job["strategy"]["fail-fast"] is False
@@ -534,22 +526,16 @@ def test_github_release_assets_are_the_desktop_downloads_only(desktop):
     assert packages["with"]["name"] == "MeManga-${{ matrix.platform }}-packages"
     (flatpak,) = _steps_using(desktop["jobs"]["flatpak-packages"], "actions/upload-artifact")
     assert flatpak["with"]["name"] == "MeManga-${{ matrix.platform }}-flatpak"
-    (snap,) = _steps_using(desktop["jobs"]["snap-packages"], "actions/upload-artifact")
-    assert snap["with"]["name"] == "MeManga-${{ matrix.platform }}-snap"
 
 
-def test_only_the_snap_may_fail_without_failing_the_desktop_build(desktop):
-    # The release needs the whole desktop build (#320). The snap is the one
-    # optional download: its job keeps going past a failed step and
-    # records the result; every other job fails on any failed step.
+def test_no_desktop_build_step_may_fail_unnoticed(desktop):
+    # The release needs the whole desktop build, and every download it
+    # publishes is required (#320): no job or step may continue past a
+    # failure.
     for name, job in desktop["jobs"].items():
         assert "continue-on-error" not in job, name
         for step in job["steps"]:
-            if name == "snap-packages" and step.get("id") in (
-                    "tools", "build", "verify", "upload"):
-                assert step["continue-on-error"] is True, step["name"]
-            else:
-                assert "continue-on-error" not in step, (name, step["name"])
+            assert "continue-on-error" not in step, (name, step.get("name"))
 
 
 # ─── Dependency audit ───────────────────────────────────────────────────

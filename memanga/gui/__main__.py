@@ -87,8 +87,8 @@ def _restore_child_library_path(environ=None, platform=None) -> None:
     Every child process inherits the variable, so the browsers Playwright
     downloads would load the app's own GLib, Cairo and Pango, from the
     Debian 11 system the app is built on, in front of the newer GTK and
-    accessibility libraries of the system, Flatpak runtime or snap they
-    were built for. Firefox then fails with "Couldn't load XPCOM" on any
+    accessibility libraries of the system or Flatpak runtime they were
+    built for. Firefox then fails with "Couldn't load XPCOM" on any
     newer distribution (issue #320).
 
     This puts the original value back for every child: the Playwright

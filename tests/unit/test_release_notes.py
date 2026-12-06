@@ -182,54 +182,6 @@ def test_cli_writes_the_release_text(notes, tmp_path):
     assert out.read_text(encoding="utf-8") == f"Out now.\n\n{LICENSES_LINE}\n"
 
 
-MISSING_LINE = ("Not available in this release: `MeManga-linux-amd64.snap`, "
-                "`MeManga-linux-arm64.snap`.")
-
-
-def test_release_body_names_the_missing_optional_downloads(notes, tmp_path):
-    announcement = tmp_path / "v1.2.3.md"
-    announcement.write_text("Out now.\n", encoding="utf-8")
-    missing = ["MeManga-linux-amd64.snap", "MeManga-linux-arm64.snap"]
-    body, problem = notes.release_body("v1.2.3", announcement, missing)
-    assert problem is None
-    assert body == f"Out now.\n\n{LICENSES_LINE}\n\n{MISSING_LINE}"
-    # Also after an announcement that links the texts itself.
-    text = ("Out now. [Licenses](https://github.com/meellm/MeManga/tree/v1.2.3/"
-            "packaging/licenses)")
-    announcement.write_text(text + "\n", encoding="utf-8")
-    assert notes.release_body("v1.2.3", announcement, missing[1:]) == (
-        f"{text}\n\nNot available in this release: `MeManga-linux-arm64.snap`.", None)
-
-
-def test_cli_adds_the_missing_downloads_line(notes, tmp_path):
-    announcement = tmp_path / "v1.2.3.md"
-    announcement.write_text("Out now.\n", encoding="utf-8")
-    out = tmp_path / "body.md"
-    missing = tmp_path / "missing.txt"
-    # As packaging/release_assets.py writes it: one name per line.
-    missing.write_text("MeManga-linux-amd64.snap\nMeManga-linux-arm64.snap\n",
-                       encoding="utf-8")
-    assert notes.main(["v1.2.3", "--announcement", str(announcement),
-                       "--missing-assets", str(missing), "--output", str(out)]) == 0
-    assert out.read_text(encoding="utf-8") == (
-        f"Out now.\n\n{LICENSES_LINE}\n\n{MISSING_LINE}\n")
-    # Nothing missing: an empty file adds nothing.
-    missing.write_text("", encoding="utf-8")
-    assert notes.main(["v1.2.3", "--announcement", str(announcement),
-                       "--missing-assets", str(missing), "--output", str(out)]) == 0
-    assert out.read_text(encoding="utf-8") == f"Out now.\n\n{LICENSES_LINE}\n"
-
-
-def test_cli_missing_assets_problems(notes, tmp_path, capsys):
-    announcement = tmp_path / "v1.2.3.md"
-    announcement.write_text("Out now.\n", encoding="utf-8")
-    assert notes.main(["v1.2.3", "--missing-assets", str(tmp_path / "m.txt")]) == 1
-    assert "--missing-assets needs --announcement" in capsys.readouterr().err
-    assert notes.main(["v1.2.3", "--announcement", str(announcement),
-                       "--missing-assets", str(tmp_path / "none.txt")]) == 1
-    assert "cannot read" in capsys.readouterr().err
-
-
 def test_repository_announcements_give_a_release_text(notes):
     folder = ROOT / ".github" / "release-announcements"
     announcements = sorted(folder.glob("v*.md"))

@@ -19,12 +19,6 @@ that tag and the third-party licenses section of the documentation
 (#320). The downloads no longer carry a notices file, so the release text
 is where their licenses are reached from. An announcement that already
 links the license texts at its tag is used as it is.
-
-  ... --missing-assets missing.txt
-
-adds a line naming the optional downloads this release does not have (the
-file lists one per line, as packaging/release_assets.py writes it; an
-empty file adds nothing).
 """
 
 from __future__ import annotations
@@ -89,16 +83,9 @@ def licenses_line(tag: str) -> str:
             f" · [third-party licenses]({THIRD_PARTY_DOCS})")
 
 
-def missing_assets_line(names) -> str:
-    """The release text's line naming the downloads a release lacks."""
-    return "Not available in this release: " + ", ".join(f"`{n}`" for n in names) + "."
-
-
-def release_body(tag: str, announcement: Path,
-                 missing=()) -> tuple[str | None, str | None]:
+def release_body(tag: str, announcement: Path) -> tuple[str | None, str | None]:
     """(the GitHub release text, None) for `tag`, or (None, the problem):
-    the announcement with the licenses line after it, and the line naming
-    the `missing` optional downloads when there are any."""
+    the announcement with the licenses line after it."""
     try:
         line = licenses_line(tag)
     except ValueError as exc:
@@ -109,11 +96,9 @@ def release_body(tag: str, announcement: Path,
         return None, f"cannot read {announcement}: {exc}"
     if not text:
         return None, f"{announcement} is empty"
-    if f"{REPOSITORY}/tree/{tag}/packaging/licenses" not in text:
-        text = f"{text}\n\n{line}"
-    if missing:
-        text = f"{text}\n\n{missing_assets_line(missing)}"
-    return text, None
+    if f"{REPOSITORY}/tree/{tag}/packaging/licenses" in text:
+        return text, None
+    return f"{text}\n\n{line}", None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -126,24 +111,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--announcement", type=Path,
                         help="give the release text instead: this announcement and "
                              "the third-party licenses line")
-    parser.add_argument("--missing-assets", type=Path,
-                        help="with --announcement: the optional downloads this "
-                             "release lacks, one per line")
     args = parser.parse_args(argv)
-    if args.missing_assets and not args.announcement:
-        print("error: --missing-assets needs --announcement", file=sys.stderr)
-        return 1
     if args.announcement:
-        missing = []
-        if args.missing_assets:
-            try:
-                missing = [line.strip() for line in
-                           args.missing_assets.read_text(encoding="utf-8").splitlines()
-                           if line.strip()]
-            except OSError as exc:
-                print(f"error: cannot read {args.missing_assets}: {exc}", file=sys.stderr)
-                return 1
-        notes, problem = release_body(args.tag, args.announcement, missing)
+        notes, problem = release_body(args.tag, args.announcement)
     else:
         notes, problem = release_notes(args.tag, args.changelog)
     if problem:

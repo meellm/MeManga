@@ -153,26 +153,21 @@ def test_release_assets_are_the_expected_set():
             names.append(leg["setup_name"])
         assets[leg["platform"]] = names
     # The linux-packages job adds the AppImage and .deb of each Linux leg,
-    # the flatpak-packages job its Flatpak bundle and the snap-packages
-    # job its snap.
+    # the flatpak-packages job its Flatpak bundle.
     jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
     for leg in jobs["linux-packages"]["strategy"]["matrix"]["include"]:
         assets[leg["platform"]] += [leg["appimage_name"], leg["deb_name"]]
     for leg in jobs["flatpak-packages"]["strategy"]["matrix"]["include"]:
         assets[leg["platform"]] += [leg["flatpak_name"]]
-    for leg in jobs["snap-packages"]["strategy"]["matrix"]["include"]:
-        assets[leg["platform"]] += [leg["snap_name"]]
     assert assets == {
         "windows-x64": ["MeManga-windows-x64.zip", "MeManga-windows-x64-setup.exe"],
         "macos-arm64": ["MeManga-macos-arm64.dmg"],
         "macos-x64": ["MeManga-macos-x64.dmg"],
         # The tarballs are packed as <name>.tar.gz by the package step.
         "linux-x64": ["MeManga-linux-x64", "MeManga-linux-x86_64.AppImage",
-                      "MeManga-linux-amd64.deb", "MeManga-linux-x86_64.flatpak",
-                      "MeManga-linux-amd64.snap"],
+                      "MeManga-linux-amd64.deb", "MeManga-linux-x86_64.flatpak"],
         "linux-arm64": ["MeManga-linux-arm64", "MeManga-linux-aarch64.AppImage",
-                        "MeManga-linux-arm64.deb", "MeManga-linux-aarch64.flatpak",
-                        "MeManga-linux-arm64.snap"],
+                        "MeManga-linux-arm64.deb", "MeManga-linux-aarch64.flatpak"],
     }
 
 
@@ -916,7 +911,8 @@ def test_docs_describe_unsigned_mac_app_and_apples_route():
     readme = README.read_text(encoding="utf-8")
     assert "without Apple signing or notarization" in install
     assert "./troubleshooting#macos-says-the-app-cannot-be-opened" in install
-    assert "not signed or notarized" in trouble
+    assert "not signed with an Apple Developer ID or not notarized" in trouble
+    assert "has only an ad-hoc signature" in trouble
     assert "Open Anyway" in trouble
     assert "https://support.apple.com/en-us/102445" in trouble
     for text in (install, trouble, readme):
@@ -959,12 +955,14 @@ def test_docs_document_optional_notarization():
     assert "optional" in guide and "paid Apple Developer" in guide
     for name in SIGNING_SECRETS:
         assert f"`{name}`" in guide
-    assert "still publishes unsigned" in guide
+    assert ("still publishes the `MeManga.app` disk images, signed only ad hoc, "
+            "without a Developer ID, and not notarized") in guide
     assert "fails if any of these repository secrets is missing" not in guide
 
     contributing = section("CONTRIBUTING.md", "### macOS signing and notarization")
     assert "optional" in contributing and "paid Apple Developer" in contributing
-    assert "still publishes unsigned" in contributing
+    assert ("still publishes the `MeManga.app` disk images, signed only ad hoc, "
+            "without a Developer ID, and not notarized") in contributing
     assert "developer/build-release#macos-signing-and-notarization" in contributing
 
 

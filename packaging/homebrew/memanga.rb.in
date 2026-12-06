@@ -26,9 +26,10 @@ cask "memanga" do
   ]
 
   caveats <<~EOS
-    MeManga is not signed or notarized by Apple, so macOS blocks its first
-    launch. Open MeManga once and close the warning, then open
-    System Settings > Privacy & Security and click "Open Anyway" next to
-    the message about MeManga. Later launches open normally.
+    MeManga is signed only ad hoc, without an Apple Developer ID, and is
+    not notarized, so macOS blocks its first launch. Open MeManga once and
+    close the warning, then open System Settings > Privacy & Security and
+    click "Open Anyway" next to the message about MeManga. Later launches
+    open normally.
   EOS
 end

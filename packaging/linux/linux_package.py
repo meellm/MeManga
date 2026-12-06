@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Linux AppImage, .deb, Flatpak and snap downloads for the MeManga release
-build (issue #320).
+"""Linux AppImage, .deb and Flatpak downloads for the MeManga release build
+(issue #320).
 
 The build job of .github/workflows/desktop-build.yml makes the one-folder
 app (MeManga and _internal/) in Debian 11, so it needs glibc 2.31 or later,
@@ -13,14 +13,10 @@ that tarball and makes the other two Linux downloads from the same files:
         --app MeManga-linux-x64 --arch amd64 --out MeManga-linux-amd64.deb
     python3 packaging/linux/linux_package.py metainfo --out <file>
 
-Its flatpak-packages and snap-packages jobs make the Flatpak bundle and
-the snap the same way:
+Its flatpak-packages job makes the Flatpak bundle the same way:
 
     python3 packaging/linux/linux_package.py flatpak \\
         --app MeManga-linux-x64 --arch x86_64 --out MeManga-linux-x86_64.flatpak \\
-        --work <new dir>
-    sudo python3 packaging/linux/linux_package.py snap \\
-        --app MeManga-linux-x64 --arch amd64 --out MeManga-linux-amd64.snap \\
         --work <new dir>
 
 `appimage` stages an AppDir (AppRun, the desktop entry and icon at its
@@ -41,11 +37,7 @@ the menu and icon caches.
 flatpak-builder with the org.freedesktop.Platform runtime from Flathub,
 then flatpak build-bundle. Nothing is built from source: the bundle holds
 the tarball's files, so it is shipped on the release page, not on
-Flathub. `snap` fills in snap/snapcraft.yaml.in (core24, strict), stages
-the app in lib/memanga and runs snapcraft pack --destructive-mode, which
-adds the system libraries the app and its browsers need. snapcraft writes
-the package inside the work dir, from where it is moved to --out. The snap
-is installed with snap install --dangerous, not from the Snap Store.
+Flathub.
 
 The version is __version__ from memanga/__init__.py, and the release date
 is its CHANGELOG.md entry ("## [<version>] - <YYYY-MM-DD>"). A version
@@ -53,10 +45,9 @@ without a dated entry fails. The app's launcher must be built for the
 architecture asked for.
 
 Pure stdlib. Staging, the control file and the metadata are unit tested;
-appimagetool, dpkg-deb, flatpak-builder and snapcraft run on Linux, and
-the workflow checks their output (check_appimage.sh, check_deb.sh,
-check_deb_debian11.sh, check_deb_debian13.sh, check_flatpak.sh,
-check_snap.sh).
+appimagetool, dpkg-deb and flatpak-builder run on Linux, and the
+workflow checks their output (check_appimage.sh, check_deb.sh,
+check_deb_debian11.sh, check_deb_debian13.sh, check_flatpak.sh).
 """
 
 from __future__ import annotations
@@ -106,8 +97,6 @@ ELF_MACHINES = {"x86_64": 62, "aarch64": 183, "amd64": 62, "arm64": 183}
 APPIMAGE_ARCHES = ("x86_64", "aarch64")
 DEB_ARCHES = ("amd64", "arm64")
 FLATPAK_ARCHES = ("x86_64", "aarch64")
-# Each snap architecture and its multiarch library folder.
-SNAP_ARCHES = {"amd64": "x86_64-linux-gnu", "arm64": "aarch64-linux-gnu"}
 
 FLATPAK_MANIFEST = HERE / "flatpak" / f"{APP_ID}.yml"
 # The runtime comes from Flathub; the bundle names it so installing the
@@ -116,9 +105,6 @@ FLATPAK_REMOTE = "flathub"
 FLATPAK_REMOTE_URL = "https://dl.flathub.org/repo/flathub.flatpakrepo"
 FLATPAK_BRANCH = "master"
 FLATPAK_APP_DIR = "app/lib/memanga"
-SNAP_TEMPLATE = HERE / "snap" / "snapcraft.yaml.in"
-SNAP_APP_DIR = "lib/memanga"
-SNAP_ICON_SIZE = 512
 
 # The system libraries the bundle does not carry: the Qt XCB platform
 # plugin's XCB / xkbcommon libraries, OpenGL / EGL, fontconfig and D-Bus.
@@ -201,8 +187,6 @@ exec /{FLATPAK_APP_DIR}/{LAUNCHER} "$@"
 """
 
 _VERSION = re.compile(r"^[0-9][0-9A-Za-z.+~-]*$")
-# snapcraft's rule for a snap version: at most 32 characters.
-_SNAP_VERSION = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9:.+~-]{0,30}[a-zA-Z0-9+~])?$")
 
 
 class PackagingError(Exception):
@@ -518,7 +502,7 @@ def build_deb(app_dir, arch: str, out, *, version: str | None = None,
     return out
 
 
-# ── Flatpak and snap ────────────────────────────────────────────────────
+# ── Flatpak ─────────────────────────────────────────────────────────────
 
 def _new_dir(path: Path) -> Path:
     """`path` as a new or empty directory: what the build leaves in it is
@@ -586,65 +570,6 @@ def build_flatpak(app_dir, arch: str, out, *, work, version: str | None = None,
     return out
 
 
-def render_snapcraft(version: str, arch: str, template: Path = SNAP_TEMPLATE) -> str:
-    """snapcraft.yaml for `arch`, with the version filled in."""
-    if arch not in SNAP_ARCHES:
-        raise PackagingError(f"no snap architecture {arch!r}")
-    if not _VERSION.match(version) or not _SNAP_VERSION.match(version):
-        raise PackagingError(f"{version!r} is not a snap version")
-    text = Path(template).read_text(encoding="utf-8")
-    for placeholder, value in (("@VERSION@", version), ("@ARCH@", arch),
-                               ("@TRIPLET@", SNAP_ARCHES[arch])):
-        if placeholder not in text:
-            raise PackagingError(f"{template}: {placeholder} is missing")
-        text = text.replace(placeholder, value)
-    left = re.findall(r"@[A-Z_]+@", text)
-    if left:
-        raise PackagingError(f"{template}: left unfilled: {', '.join(left)}")
-    return text
-
-
-def stage_snap(app_dir: Path, work: Path, arch: str, version: str, date: str) -> None:
-    """snap/snapcraft.yaml, the icon and payload/ (the app in lib/memanga,
-    the desktop entry, icons and metadata in usr/share) in `work`."""
-    work = _new_dir(work)
-    _write(work / "snap" / "snapcraft.yaml", render_snapcraft(version, arch))
-    _copy(ICON_DIR / f"icon-{SNAP_ICON_SIZE}.png", work / "icon.png")
-    payload = work / "payload"
-    _copy_app(Path(app_dir), payload / SNAP_APP_DIR)
-    stage_shared(payload, version, date)
-
-
-def snapcraft_command(out: Path) -> list[str]:
-    # On the Ubuntu 24.04 host of the core24 base: no LXD or Multipass.
-    return ["snapcraft", "pack", "--destructive-mode", "--output", str(out)]
-
-
-def build_snap(app_dir, arch: str, out, *, work, version: str | None = None,
-               run=subprocess.run) -> Path:
-    """The .snap of the one-folder app, built in `work` (new or empty).
-    snapcraft's destructive mode installs packages, so this runs as root."""
-    if arch not in SNAP_ARCHES:
-        raise PackagingError(f"no snap architecture {arch!r}")
-    check_app(Path(app_dir), arch)
-    version = version or source_version()
-    date = release_date(version)
-    out = Path(out).resolve()
-    work = Path(work).resolve()
-    stage_snap(Path(app_dir), work, arch, version, date)
-    out.unlink(missing_ok=True)
-    # snapcraft writes the package only inside its project (`work`); it
-    # is moved to `out` from there.
-    packed = work / out.name
-    env = dict(os.environ, LANG="C.UTF-8", LC_ALL="C.UTF-8")
-    run(snapcraft_command(packed), cwd=work, env=env, check=True)
-    if not packed.is_file():
-        raise PackagingError(f"snapcraft wrote no {packed}")
-    out.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(packed), str(out))
-    return out
-
-
 # ── CLI ─────────────────────────────────────────────────────────────────
 
 def main(argv=None) -> int:
@@ -668,12 +593,6 @@ def main(argv=None) -> int:
     f.add_argument("--out", type=Path, required=True)
     f.add_argument("--work", type=Path, required=True,
                    help="a new or empty directory for the build and its repository")
-    s = sub.add_parser("snap", help="pack the one-folder app as a .snap (as root)")
-    s.add_argument("--app", type=Path, required=True, help="the unpacked one-folder app")
-    s.add_argument("--arch", choices=tuple(SNAP_ARCHES), required=True)
-    s.add_argument("--out", type=Path, required=True)
-    s.add_argument("--work", type=Path, required=True,
-                   help="a new or empty directory for the snapcraft project")
     m = sub.add_parser("metainfo", help="write the filled AppStream metadata")
     m.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -684,8 +603,6 @@ def main(argv=None) -> int:
             out = build_deb(args.app, args.arch, args.out)
         elif args.cmd == "flatpak":
             out = build_flatpak(args.app, args.arch, args.out, work=args.work)
-        elif args.cmd == "snap":
-            out = build_snap(args.app, args.arch, args.out, work=args.work)
         else:
             version = source_version()
             out = args.out
