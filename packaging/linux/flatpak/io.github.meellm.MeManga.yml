@@ -1,0 +1,46 @@
+# Flatpak of the MeManga desktop app (issue #320), shipped as a bundle on
+# the release page. It repackages the one-folder app of the Linux release
+# tarball (built in Debian 11, glibc 2.31) and builds nothing from source,
+# so it is not a Flathub manifest. packaging/linux/linux_package.py flatpak
+# stages the app and its metadata next to this file as payload/ and runs
+# flatpak-builder.
+id: io.github.meellm.MeManga
+# The freedesktop runtime has the system libraries the app and the
+# browsers it downloads need (XCB, OpenGL, fontconfig, D-Bus, GTK 3,
+# NSS, ALSA). 26.08 is the current branch on Flathub; 24.08 is end of
+# life there.
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: memanga-desktop
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Saved chapters can go to the Downloads folder.
+  - --filesystem=xdg-download
+  # Stored logins go to the desktop's keyring.
+  - --talk-name=org.freedesktop.secrets
+modules:
+  - name: memanga
+    buildsystem: simple
+    # The files go in exactly as the tarball ships them: no stripping and
+    # no debug info split (the launcher keeps the app's archive in an ELF
+    # section of its own).
+    build-options:
+      strip: false
+      no-debuginfo: true
+    # payload/ holds the one-folder app (app/), the command (memanga-desktop)
+    # and usr/share/ with the desktop entry, the hicolor icons and the
+    # AppStream metadata, as the AppImage and .deb have them.
+    build-commands:
+      - mkdir -p /app/lib /app/share
+      - cp -a app /app/lib/memanga
+      - install -Dm755 memanga-desktop /app/bin/memanga-desktop
+      - cp -a usr/share/. /app/share/
+      - install -Dm644 LICENSE /app/share/licenses/io.github.meellm.MeManga/LICENSE
+    sources:
+      - type: dir
+        path: payload

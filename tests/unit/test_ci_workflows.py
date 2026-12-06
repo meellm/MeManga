@@ -400,9 +400,11 @@ def test_desktop_build_runs_on_branches_that_change_the_packaging(desktop):
 
 def test_desktop_build_only_reads_and_keeps_artifacts_per_leg(desktop):
     assert desktop["permissions"] == {"contents": "read"}
-    # linux-packages makes the AppImage and .deb from the Linux tarballs.
-    assert list(desktop["jobs"]) == ["build", "linux-packages"]
+    # linux-packages makes the AppImage and .deb from the Linux tarballs,
+    # sandbox-packages the Flatpak bundle and the snap.
+    assert list(desktop["jobs"]) == ["build", "linux-packages", "sandbox-packages"]
     assert "permissions" not in desktop["jobs"]["linux-packages"]
+    assert "permissions" not in desktop["jobs"]["sandbox-packages"]
     job = desktop["jobs"]["build"]
     assert "permissions" not in job
     assert job["strategy"]["fail-fast"] is False
@@ -446,6 +448,8 @@ def test_github_release_assets_are_the_desktop_downloads_only(desktop):
     assert not notices["with"]["name"].startswith("MeManga-")
     (packages,) = _steps_using(desktop["jobs"]["linux-packages"], "actions/upload-artifact")
     assert packages["with"]["name"] == "MeManga-${{ matrix.platform }}-packages"
+    (sandbox,) = _steps_using(desktop["jobs"]["sandbox-packages"], "actions/upload-artifact")
+    assert sandbox["with"]["name"] == "MeManga-${{ matrix.platform }}-sandbox"
 
 
 # ─── Dependency audit ───────────────────────────────────────────────────

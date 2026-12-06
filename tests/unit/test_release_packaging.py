@@ -152,20 +152,24 @@ def test_release_assets_are_the_expected_set():
         if "setup_name" in leg:
             names.append(leg["setup_name"])
         assets[leg["platform"]] = names
-    # The linux-packages job adds the AppImage and .deb of each Linux leg.
-    packages = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))[
-        "jobs"]["linux-packages"]["strategy"]["matrix"]["include"]
-    for leg in packages:
+    # The linux-packages job adds the AppImage and .deb of each Linux leg,
+    # the sandbox-packages job its Flatpak bundle and snap.
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    for leg in jobs["linux-packages"]["strategy"]["matrix"]["include"]:
         assets[leg["platform"]] += [leg["appimage_name"], leg["deb_name"]]
+    for leg in jobs["sandbox-packages"]["strategy"]["matrix"]["include"]:
+        assets[leg["platform"]] += [leg["flatpak_name"], leg["snap_name"]]
     assert assets == {
         "windows-x64": ["MeManga-windows-x64.zip", "MeManga-windows-x64-setup.exe"],
         "macos-arm64": ["MeManga-macos-arm64.dmg"],
         "macos-x64": ["MeManga-macos-x64.dmg"],
         # The tarballs are packed as <name>.tar.gz by the package step.
         "linux-x64": ["MeManga-linux-x64", "MeManga-linux-x86_64.AppImage",
-                      "MeManga-linux-amd64.deb"],
+                      "MeManga-linux-amd64.deb", "MeManga-linux-x86_64.flatpak",
+                      "MeManga-linux-amd64.snap"],
         "linux-arm64": ["MeManga-linux-arm64", "MeManga-linux-aarch64.AppImage",
-                        "MeManga-linux-arm64.deb"],
+                        "MeManga-linux-arm64.deb", "MeManga-linux-aarch64.flatpak",
+                        "MeManga-linux-arm64.snap"],
     }
 
 

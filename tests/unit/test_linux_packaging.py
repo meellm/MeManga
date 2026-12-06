@@ -4,7 +4,8 @@ Each Linux leg of the desktop build (x86_64 and aarch64, both built in
 Debian 11 for glibc 2.31) ships its one-folder app as a tarball. The
 linux-packages job makes an AppImage and a .deb from that tarball with
 packaging/linux/linux_package.py, then gates them with check_appimage.sh,
-check_deb.sh and check_deb_debian11.sh. The packages share the desktop entry
+check_deb.sh, check_deb_debian11.sh and check_deb_debian13.sh (the app's
+Playwright self-test on a current system). The packages share the desktop entry
 and the AppStream metadata in packaging/linux.
 
 appimagetool, dpkg-deb, apt and Docker run on the CI runners only. These
@@ -38,6 +39,7 @@ SCRIPT = LINUX / "linux_package.py"
 CHECK_APPIMAGE = LINUX / "check_appimage.sh"
 CHECK_DEB = LINUX / "check_deb.sh"
 CHECK_DEB_DEBIAN11 = LINUX / "check_deb_debian11.sh"
+CHECK_DEB_DEBIAN13 = LINUX / "check_deb_debian13.sh"
 BUILD_BASE = LINUX / "build_base.sh"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "desktop-build.yml"
 APP_ID = "io.github.meellm.MeManga"
@@ -443,7 +445,7 @@ def test_control_names_the_package_and_its_libraries():
                    "libxcb-sync1, libxcb-xfixes0, libxcb-xkb1, libxkbcommon-x11-0, "
                    "libegl1, libgl1, libfontconfig1, libdbus-1-3",
         "Recommends": "libgtk-3-0t64 | libgtk-3-0, libasound2t64 | libasound2, "
-                      "libx11-xcb1, gnome-keyring | kwalletmanager",
+                      "libx11-xcb1, libnss3, libgbm1, gnome-keyring | kwalletmanager",
         "Section": "graphics",
         "Priority": "optional",
         "Homepage": "https://github.com/meellm/MeManga",
@@ -592,7 +594,7 @@ def test_cli_writes_the_metainfo(tmp_path, capsys):
 
 # ── The gate scripts ────────────────────────────────────────────────────
 
-GATES = (CHECK_APPIMAGE, CHECK_DEB, CHECK_DEB_DEBIAN11)
+GATES = (CHECK_APPIMAGE, CHECK_DEB, CHECK_DEB_DEBIAN11, CHECK_DEB_DEBIAN13)
 
 
 @pytest.mark.parametrize("script", GATES, ids=lambda p: p.name)
@@ -840,6 +842,7 @@ def test_packages_job_builds_gates_and_uploads_in_order():
         "Build the .deb",
         "Verify the .deb installs and removes cleanly",
         "Verify the .deb on Debian 11",
+        "Verify the .deb on Debian 13",
         "Upload the AppImage and .deb",
     ]
     assert _step("Checkout")["uses"] == "actions/checkout@v6"
@@ -882,6 +885,40 @@ def test_packages_job_calls_the_scripts():
         'docker run --rm -v "$PWD:/work" -w /work "$DEBIAN_11_IMAGE" '
         'bash packaging/linux/check_deb_debian11.sh "${{ matrix.deb_name }}"')
     assert debian11["timeout-minutes"] <= 15
+    debian13 = _step("Verify the .deb on Debian 13")
+    assert debian13["env"] == {"DEBIAN_13_IMAGE": (
+        "debian:trixie-20261104-slim@sha256:"
+        "a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2")}
+    assert _flat(debian13) == (
+        'docker run --rm -v "$PWD:/work" -w /work "$DEBIAN_13_IMAGE" '
+        'bash packaging/linux/check_deb_debian13.sh "${{ matrix.deb_name }}"')
+    assert debian13["timeout-minutes"] <= 25
+
+
+def test_debian_13_gate_runs_the_browsers_from_the_installed_app():
+    """Issue #320: the app carries Debian 11's GLib; on a current system
+    the browsers Playwright downloads must still start from the app (they
+    once got the app's library path and Firefox could not load XPCOM)."""
+    code = _code(CHECK_DEB_DEBIAN13)
+    assert '[ "${VERSION_CODENAME:-}" != "trixie" ]' in code
+    # Installed as a user installs it: the Recommends are the browsers'
+    # libraries.
+    install = [line for line in code.splitlines() if '"$deb"' in line
+               and "apt-get" in line]
+    assert install and all("--no-install-recommends" not in line for line in install)
+    assert 'runuser -u "$USER_NAME" -- env HOME="$USER_HOME" "$@"' in code
+    verify = 'as_user memanga-desktop --verify-playwright 2>&1'
+    launch = "as_user xvfb-run -a timeout 20 memanga-desktop"
+    assert verify in code and launch in code
+    assert code.index(verify) < code.index(launch)
+    assert "grep -q '^\\[Verify\\] PASS'" in code
+    assert '[ "$status" -eq 124 ]' in code
+
+
+def test_deb_recommends_the_libraries_of_both_browsers():
+    recommends = ", ".join(lp.RECOMMENDS)
+    for name in ("libgtk-3-0", "libasound2", "libx11-xcb1", "libnss3", "libgbm1"):
+        assert name in recommends, name
 
 
 def test_packages_job_uploads_both_packages_as_release_assets():

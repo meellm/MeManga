@@ -19,7 +19,8 @@ name: Desktop build
 # and the built Linux app after it.
 #
 # The linux-packages job makes the Linux AppImage and .deb from the
-# tarball each Linux leg checked and uploaded (issue #320).
+# tarball each Linux leg checked and uploaded (issue #320), and the
+# sandbox-packages job makes the Flatpak bundle and the snap from it.
 
 on:
   workflow_call:
@@ -660,7 +661,9 @@ jobs:
     # runs on the Ubuntu host rather than in the build container: the
     # desktop-entry and AppStream validators are current there, and apt
     # resolves the package's Depends on a current system. A Debian 11
-    # container then installs the .deb with its Depends alone. Runs when
+    # container then installs the .deb with its Depends alone, and a
+    # Debian 13 container installs it as a user would and runs the app's
+    # Playwright self-test against real browser downloads. Runs when
     # another leg failed too, so each Linux leg gets its result.
     needs: build
     if: ${{ !cancelled() }}
@@ -761,6 +764,22 @@ jobs:
           docker run --rm -v "$PWD:/work" -w /work "$DEBIAN_11_IMAGE" \
             bash packaging/linux/check_deb_debian11.sh "${{ matrix.deb_name }}"
 
+      - name: Verify the .deb on Debian 13
+        # A current system, whose GLib and GTK are newer than the ones the
+        # app carries from its Debian 11 build base. Installed as a user
+        # installs it (with its Recommends), the app's Playwright self-test
+        # must download Firefox and Chromium, start each and load a page,
+        # and the app must start (see the script). The browsers must get
+        # the system's libraries, not the app's. The image is pinned by
+        # digest and is a multi-architecture index.
+        timeout-minutes: 25
+        shell: bash
+        env:
+          DEBIAN_13_IMAGE: debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work "$DEBIAN_13_IMAGE" \
+            bash packaging/linux/check_deb_debian13.sh "${{ matrix.deb_name }}"
+
       - name: Upload the AppImage and .deb
         # release.yml downloads every MeManga-* artifact of the run as the
         # release assets.
@@ -770,5 +789,136 @@ jobs:
           path: |
             ${{ matrix.appimage_name }}
             ${{ matrix.deb_name }}
+          if-no-files-found: error
+          retention-days: 7
+
+  sandbox-packages:
+    # Issue #320: the Flatpak bundle and the snap of each Linux leg, made
+    # from the exact tarball the build job checked and uploaded (the
+    # Debian 11 build, glibc 2.31), so they carry the same app as the other
+    # Linux downloads, with the libraries of their runtime or base around
+    # it. Neither is built from source, so neither goes to Flathub or the
+    # Snap Store: both are release-page files. Each is installed here and
+    # must run the app's Playwright self-test inside its sandbox and start
+    # (see check_flatpak.sh and check_snap.sh). Runs when another leg
+    # failed too, so each Linux leg gets its result.
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x64
+            flatpak_arch: x86_64
+            flatpak_name: MeManga-linux-x86_64.flatpak
+            snap_arch: amd64
+            snap_name: MeManga-linux-amd64.snap
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+            flatpak_arch: aarch64
+            flatpak_name: MeManga-linux-aarch64.flatpak
+            snap_arch: arm64
+            snap_name: MeManga-linux-arm64.snap
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download the Linux app
+        uses: actions/download-artifact@v8
+        with:
+          name: MeManga-${{ matrix.platform }}
+          path: dist
+
+      - name: Download its third-party notices
+        # The checks below compare the packaged app with the notices
+        # generated for its build.
+        uses: actions/download-artifact@v8
+        with:
+          name: third-party-notices-${{ matrix.platform }}
+          path: notices
+
+      - name: Install the packaging tools
+        # flatpak and flatpak-builder, the validators, Xvfb, unsquashfs
+        # and dbus-run-session; snapcraft from its 9.x stable channel (the
+        # core24 base). Ubuntu 24.04 limits unprivileged user namespaces,
+        # which flatpak-builder's sandbox needs. A lingering user session
+        # gives the runner user the /run/user directory flatpak and snap
+        # run in.
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 \
+            install -y --no-install-recommends flatpak flatpak-builder appstream \
+            desktop-file-utils xvfb xauth squashfs-tools dbus-daemon snapd
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          sudo snap wait system seed.loaded
+          sudo snap install snapcraft --classic --channel=9.x/stable
+          snapcraft --version
+          sudo loginctl enable-linger "$(id -un)"
+          for _ in $(seq 30); do
+            [ -d "/run/user/$(id -u)" ] && break
+            sleep 1
+          done
+          test -d "/run/user/$(id -u)"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+
+      - name: Unpack the checked Linux app
+        shell: bash
+        run: |
+          mkdir app
+          tar -xzf "dist/MeManga-${{ matrix.platform }}.tar.gz" -C app
+          test -x "app/MeManga-${{ matrix.platform }}/MeManga"
+
+      - name: Build the Flatpak bundle
+        # The org.freedesktop.Platform runtime and SDK come from Flathub.
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          python3 packaging/linux/linux_package.py flatpak \
+            --app "app/MeManga-${{ matrix.platform }}" \
+            --arch "${{ matrix.flatpak_arch }}" --out "${{ matrix.flatpak_name }}" \
+            --work "$RUNNER_TEMP/memanga-flatpak"
+
+      - name: Verify the Flatpak bundle
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          bash packaging/linux/check_flatpak.sh "${{ matrix.flatpak_name }}" \
+            notices/THIRD_PARTY_NOTICES.txt "$RUNNER_TEMP/memanga-flatpak"
+
+      - name: Build the snap
+        # snapcraft's destructive mode builds on this Ubuntu 24.04 host and
+        # installs packages, so it runs as root.
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          sudo python3 packaging/linux/linux_package.py snap \
+            --app "app/MeManga-${{ matrix.platform }}" \
+            --arch "${{ matrix.snap_arch }}" --out "${{ matrix.snap_name }}" \
+            --work "$RUNNER_TEMP/memanga-snap"
+          sudo chown "$(id -u):$(id -g)" "${{ matrix.snap_name }}"
+
+      - name: Verify the snap
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          bash packaging/linux/check_snap.sh "${{ matrix.snap_name }}" \
+            notices/THIRD_PARTY_NOTICES.txt
+
+      - name: Upload the Flatpak bundle and snap
+        # release.yml downloads every MeManga-* artifact of the run as the
+        # release assets.
+        uses: actions/upload-artifact@v7
+        with:
+          name: MeManga-${{ matrix.platform }}-sandbox
+          path: |
+            ${{ matrix.flatpak_name }}
+            ${{ matrix.snap_name }}
           if-no-files-found: error
           retention-days: 7
