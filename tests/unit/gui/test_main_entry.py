@@ -15,8 +15,11 @@ source for the entire first session on a fresh machine.
 from __future__ import annotations
 
 import ast
+import json
 import os
+import re
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,6 +34,76 @@ def _entry_helpers() -> dict:
     ns: dict = {}
     exec(header, ns)
     return ns
+
+
+class TestRestoreChildLibraryPath:
+    """Issue #320: children of the frozen Linux app (the Playwright driver
+    and browsers) get the system's library path, not the bundle's."""
+
+    def test_original_value_is_restored(self):
+        env = {"LD_LIBRARY_PATH": "/opt/MeManga/_internal:/usr/local/lib",
+               "LD_LIBRARY_PATH_ORIG": "/usr/local/lib", "HOME": "/h"}
+        _entry_helpers()["_restore_child_library_path"](env, "linux")
+        assert env == {"LD_LIBRARY_PATH": "/usr/local/lib", "HOME": "/h"}
+
+    def test_variable_is_dropped_when_there_was_none(self):
+        env = {"LD_LIBRARY_PATH": "/opt/MeManga/_internal", "HOME": "/h"}
+        _entry_helpers()["_restore_child_library_path"](env, "linux")
+        assert env == {"HOME": "/h"}
+
+    def test_an_empty_original_value_leaves_it_unset(self):
+        env = {"LD_LIBRARY_PATH": "/opt/MeManga/_internal", "LD_LIBRARY_PATH_ORIG": ""}
+        _entry_helpers()["_restore_child_library_path"](env, "linux")
+        assert env == {}
+
+    def test_without_the_launcher_variables_nothing_is_added(self):
+        env = {"HOME": "/h"}
+        _entry_helpers()["_restore_child_library_path"](env, "linux")
+        assert env == {"HOME": "/h"}
+
+    @pytest.mark.parametrize("original, expected", [
+        ("/usr/local/lib", "/usr/local/lib"),
+        (None, None),
+        ("", None),
+    ])
+    def test_a_real_child_process_inherits_the_restored_path(
+            self, monkeypatch, original, expected):
+        # What the bootloader leaves in the app's environment.
+        monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/MeManga/_internal")
+        if original is None:
+            monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+        else:
+            monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", original)
+        _entry_helpers()["_restore_child_library_path"](None, "linux")
+        child = subprocess.run(
+            [sys.executable, "-c",
+             "import os, json; print(json.dumps([os.environ.get('LD_LIBRARY_PATH'),"
+             " os.environ.get('LD_LIBRARY_PATH_ORIG')]))"],
+            capture_output=True, text=True, check=True)
+        assert json.loads(child.stdout) == [expected, None]
+
+    @pytest.mark.parametrize("platform", ["win32", "darwin"])
+    def test_other_platforms_are_untouched(self, platform):
+        env = {"LD_LIBRARY_PATH": "/x", "LD_LIBRARY_PATH_ORIG": "/y"}
+        _entry_helpers()["_restore_child_library_path"](env, platform)
+        assert env == {"LD_LIBRARY_PATH": "/x", "LD_LIBRARY_PATH_ORIG": "/y"}
+
+    def test_frozen_entry_restores_it_before_playwright_runs(self):
+        src = (Path(memanga.__file__).parent / "gui" / "__main__.py").read_text()
+        frozen = src.split("if getattr(sys, 'frozen', False):", 1)[1]
+        call = frozen.index("_restore_child_library_path()")
+        assert call < frozen.index("_configure_playwright_browsers()")
+        assert call < frozen.index('if "--verify-playwright" in sys.argv:')
+        # In the frozen branch only, never for a source run.
+        assert call < frozen.index("\nelse:\n")
+        # Before the GUI (and with it every scraper) is imported.
+        assert call < frozen.index("from memanga.gui import launch_gui")
+        # Right after the logging setup, the first thing that may start a
+        # child process; nothing before it imports Playwright.
+        before = frozen[:call]
+        assert before.rstrip().splitlines()[-2].strip() == "_configure_logging()"
+        assert not re.search(r"^\s*(from|import)\s+\S*(playwright|memanga)",
+                             before, re.MULTILINE)
 
 
 def test_playwright_verifier_uses_absolute_required_browsers_import():

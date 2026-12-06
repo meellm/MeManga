@@ -78,6 +78,38 @@ def _configure_playwright_browsers() -> Path:
     return pw_browsers
 
 
+def _restore_child_library_path(environ=None, platform=None) -> None:
+    """Give child processes the system's library search path (Linux).
+
+    The frozen app's launcher (PyInstaller's bootloader) puts the app's
+    ``_internal`` folder first on ``LD_LIBRARY_PATH`` and keeps the value
+    it found in ``LD_LIBRARY_PATH_ORIG`` (unset when there was none).
+    Every child process inherits the variable, so the browsers Playwright
+    downloads would load the app's own GLib, Cairo and Pango, from the
+    Debian 11 system the app is built on, in front of the newer GTK and
+    accessibility libraries of the system, Flatpak runtime or snap they
+    were built for. Firefox then fails with "Couldn't load XPCOM" on any
+    newer distribution (issue #320).
+
+    This puts the original value back for every child: the Playwright
+    driver and browsers, the first-run browser install, and any other
+    program the app starts (all of them copy ``os.environ`` when they
+    start). An empty or missing original leaves the variable unset. The
+    app itself keeps its libraries: the dynamic loader reads the variable
+    only when a process starts, and its own libraries are already found.
+    Nothing changes on Windows and macOS.
+    """
+    environ = os.environ if environ is None else environ
+    platform = sys.platform if platform is None else platform
+    if not platform.startswith("linux"):
+        return
+    original = environ.pop("LD_LIBRARY_PATH_ORIG", None)
+    if original:
+        environ["LD_LIBRARY_PATH"] = original
+    else:
+        environ.pop("LD_LIBRARY_PATH", None)
+
+
 def _configure_ca_bundle(bundle_dir: str) -> str | None:
     """Point ``SSL_CERT_FILE`` and ``REQUESTS_CA_BUNDLE`` at a CA bundle.
 
@@ -460,6 +492,8 @@ if getattr(sys, 'frozen', False):
         # the Playwright Node driver, which otherwise fails to start.
         _install_windowed_subprocess_defaults()
     _configure_logging()
+    # Before any child process starts (the Playwright driver and browsers).
+    _restore_child_library_path()
 
     bundle_dir = getattr(sys, '_MEIPASS', os.path.dirname(os.path.abspath(sys.executable)))
 
