@@ -230,6 +230,33 @@ def test_back_at_menu_flow_questions_changes_nothing(drive, calls, seed, lines):
     assert calls == []
 
 
+@pytest.mark.parametrize("back", ["b", "B", " b "])
+def test_b_at_a_menu_yes_no_question_goes_back(drive, calls, seed, records,
+                                               email_on, tmp_path, back):
+    seed("Alpha")
+    email_on()
+    records.add_failed_chapter("Alpha", "3", "mangadex.org", "HTTP 503")
+    records.failures.add_undelivered("Alpha", "4", "/nowhere/a.pdf", "SMTP down")
+    target = tmp_path / "backup.json"
+    target.write_text("{}", encoding="utf-8")
+    code, out, _ = drive("8", "3", back,          # remove the schedule
+                         "d", "3", "2", back,     # download browsers
+                         "e", str(target), back,  # overwrite the export file
+                         "6", "1", back,          # retry failed downloads
+                         "6", "2", back,          # clear failed records
+                         "s", "3", back,          # send waiting chapters
+                         "q")
+    assert code == 0
+    assert out.count("Cancelled. Nothing was changed.") == 6
+    assert "Please enter Y or N" not in out
+    # Only the listings the flows show before asking; nothing that writes.
+    assert [(name, vars(args)) for name, args in calls] == [
+        ("cmd_failed", parsed("failed", "list")),
+        ("cmd_failed", parsed("failed", "list")),
+        ("cmd_send", parsed("send", "--pending", "--list")),
+    ]
+
+
 def test_eof_inside_a_command_ends_the_session(drive, cfg_dir, seed):
     seed("Alpha")
     code, out, err = drive("2", "2", "q")  # `add -i` reads "q" as the title

@@ -113,11 +113,21 @@ def _ask_text(prompt: str) -> str:
     return value
 
 
+class _MenuConfirm(Confirm):
+    """Rich's yes/no question, where ``b`` (any case) also goes back, as at
+    every other menu question. Everything else is Rich's own check."""
+
+    def process_response(self, value: str) -> bool:
+        if value.strip().lower() == "b":
+            raise _Back
+        return super().process_response(value)
+
+
 def _confirm(prompt: str) -> bool:
-    """A yes/no question that defaults to No."""
+    """A yes/no question that defaults to No; ``b`` goes back."""
     try:
-        return Confirm.ask(cli._question(prompt), console=cli.console,
-                           default=False)
+        return _MenuConfirm.ask(cli._question(prompt), console=cli.console,
+                                default=False)
     except (EOFError, KeyboardInterrupt):
         cli.console.print()
         raise _Back from None

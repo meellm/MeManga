@@ -97,8 +97,18 @@ unless you tell it otherwise.
 
 ### The interactive menu
 
-Running `memanga` with no command opens a menu in the terminal. It needs a
-real terminal, so use the commands above in scripts.
+Running `memanga` with no command, or `memanga tui`, opens a menu in the
+terminal. It groups everyday tasks under Library, Chapters, Setup and
+Backup: type the number or letter of an entry. Enter alone only shows the
+menu again. Each entry asks its questions, then runs the matching `memanga`
+command. In **Check for new chapters** and **Import library**, the default
+choice is a preview, which downloads or changes nothing. At a question the menu asks, `b`
+goes back. At the main menu, `?` shows help and `q` quits.
+
+While the menu is open, scheduled checks, the desktop app and most other
+`memanga` commands cannot start; read-only commands such as `memanga list`
+still work. The menu needs a real terminal, so use the commands above in
+scripts.
 
 ## Where your files are {#where-things-went}
 
