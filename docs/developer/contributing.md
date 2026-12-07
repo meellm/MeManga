@@ -142,6 +142,7 @@ The workflows in `.github/workflows/` run on GitHub:
 | Documentation site (`docs.yml`) | Pushes to `main` that change `docs/`, a file the site shows or the workflow itself ([full list](https://github.com/meellm/MeManga/blob/main/.github/workflows/docs.yml)) | Builds and publishes this site |
 | Scraper health (`scraper-health.yml`) | Weekly; by hand | The live probes; never on pushes or pull requests |
 | Build & Release, Docker Image | Version tags; the image also by hand | Release builds and the Docker image |
+| Re-run unstarted jobs (`rerun-unstarted.yml`) | After a failed Build & Release or CI run | Re-runs the failed jobs, up to the 12th attempt, when none of them got a runner |
 
 **The CI workflow:**
 
@@ -153,8 +154,7 @@ The workflows in `.github/workflows/` run on GitHub:
   shards: `core` (`tests/unit` without `tests/unit/gui`, and
   `tests/scrapers`), `gui-pages`, `gui` and `integration`.
 - **core tests:** `tests/unit` without `tests/unit/gui`, on Python 3.10 and
-  3.13 on Linux and on Python 3.12 on Windows. On macOS (Python 3.12) only
-  for pushes to `main`, runs by hand and releases, not for pull requests.
+  3.13 on Linux and on Python 3.12 on Windows and on Intel macOS.
 
 ## Local quality checks
 

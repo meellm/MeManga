@@ -9,9 +9,9 @@ name: CI
 # path shards that each run in parallel with pytest-xdist. The other
 # Python versions and operating systems run the non-GUI unit tests, which
 # is where version and platform differences show up, instead of the whole
-# suite on every cell. macOS runners are the most expensive and the
-# scarcest, so macOS runs on pushes to main, manual runs and releases,
-# not on every pull request update.
+# suite on every cell. The macOS cell runs on an Intel runner (see the
+# compat-macos job). rerun-unstarted.yml re-runs a failed run whose failed
+# jobs never got a runner.
 
 on:
   push:
@@ -203,10 +203,14 @@ jobs:
         run: python -m pytest -n auto --dist loadfile tests/unit --ignore=tests/unit/gui
 
   compat-macos:
-    # The same tests on macOS (Apple Silicon), skipped for pull requests.
-    name: core tests (macos-latest, 3.12)
-    if: github.event_name != 'pull_request'
-    runs-on: macos-latest
+    # The same tests on macOS, for pull requests too. On Intel: GitHub's
+    # Apple silicon runners are short, and a job that never gets one is
+    # cancelled after about 15 minutes without running
+    # (https://github.com/actions/runner-images/issues/15291). The Intel
+    # runner has the same BSD tools; the arm64 desktop build still runs on
+    # Apple silicon.
+    name: core tests (macos-26-intel, 3.12)
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
