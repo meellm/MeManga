@@ -316,8 +316,6 @@ Delete a chapter's downloaded file after you have read it in the built-in reader
 
 ### reader.direction
 
-<Badge type="info" text="Not in v0.5.0" />
-
 Reading direction of the single-page and two-page layouts: `rtl` (right to left, as manga) or `ltr`. In a spread the lower page number is on the right with `rtl`, and the left arrow key goes forward. A manga's own choice wins over this.
 
 - **Type:** one of `rtl`, `ltr`
@@ -325,8 +323,6 @@ Reading direction of the single-page and two-page layouts: `rtl` (right to left,
 - **Change it:** in the desktop app, View options in the reader; `memanga config set reader.direction VALUE`.
 
 ### reader.fit
-
-<Badge type="info" text="Not in v0.5.0" />
 
 How a page fits the window in the single-page and two-page layouts: the whole page, the width, the height, or the original size. A manga's own choice wins over this.
 
@@ -336,8 +332,6 @@ How a page fits the window in the single-page and two-page layouts: the whole pa
 
 ### reader.cover_alone
 
-<Badge type="info" text="Not in v0.5.0" />
-
 Show the first page alone in the two-page layout, so spreads pair as printed. A manga's own choice wins over this.
 
 - **Type:** `true` or `false`
@@ -345,8 +339,6 @@ Show the first page alone in the two-page layout, so spreads pair as printed. A 
 - **Change it:** in the desktop app, View options in the reader; `memanga config set reader.cover_alone VALUE`.
 
 ### reader.strip_width
-
-<Badge type="info" text="Not in v0.5.0" />
 
 Width of the continuous strip: `narrow`, `medium`, `wide` or `window` (as wide as the window). A manga's own choice wins over this.
 
@@ -356,8 +348,6 @@ Width of the continuous strip: `narrow`, `medium`, `wide` or `window` (as wide a
 
 ### reader.page_gap
 
-<Badge type="info" text="Not in v0.5.0" />
-
 Space between pages in the continuous strip: `none` or `small`. A manga's own choice wins over this.
 
 - **Type:** one of `none`, `small`
@@ -365,8 +355,6 @@ Space between pages in the continuous strip: `none` or `small`. A manga's own ch
 - **Change it:** in the desktop app, View options in the reader; `memanga config set reader.page_gap VALUE`.
 
 ### reader.click_zones
-
-<Badge type="info" text="Not in v0.5.0" />
 
 In the single-page and two-page layouts of the built-in reader, clicking the left or right third of the reading area, margins beside the page included, turns the page.
 
@@ -420,8 +408,6 @@ Connections to AniList and MyAnimeList. Sign-in tokens are never stored in this 
 
 ### trackers.auto_sync
 
-<Badge type="info" text="Not in v0.5.0" />
-
 Send your progress to the connected trackers by itself when you finish a chapter of a linked series. Finished chapters are sent to each tracker the series is linked to and may appear in your public activity there.
 
 - **Type:** `true` or `false`
@@ -429,8 +415,6 @@ Send your progress to the connected trackers by itself when you finish a chapter
 - **Change it:** `memanga config set trackers.auto_sync VALUE`.
 
 ### trackers.anilist.client_id
-
-<Badge type="info" text="Not in v0.5.0" />
 
 The client ID of your own AniList API client. Only the ID: MeManga never needs the client secret. Empty uses the client ID built into MeManga, when it has one.
 
@@ -440,8 +424,6 @@ The client ID of your own AniList API client. Only the ID: MeManga never needs t
 
 ### trackers.mal.client_id
 
-<Badge type="info" text="Not in v0.5.0" />
-
 The client ID of your own MyAnimeList API client. Empty uses the client ID built into MeManga, when it has one.
 
 - **Type:** letters, digits, `.`, `_`, `~` and `-`, or empty
@@ -449,8 +431,6 @@ The client ID of your own MyAnimeList API client. Empty uses the client ID built
 - **Change it:** `memanga config set trackers.mal.client_id VALUE`.
 
 ### trackers.mal.redirect_uri
-
-<Badge type="info" text="Not in v0.5.0" />
 
 The redirect address registered for that MyAnimeList client, when it is not `http://localhost:38917/oauth/callback`. MeManga listens on it, on this computer only, while you sign in. Empty means that address.
 

@@ -5,11 +5,6 @@ lists into the library, and keep your reading progress there in step with
 the chapters you finish here. Both work in the desktop app and on the
 command line.
 
-::: info Development version
-Trackers are in the development version only. They are not in v0.5.0. See
-[release and development versions](/guide/#release-and-development-versions).
-:::
-
 ## Get a client ID of your own
 
 MeManga has no built-in client ID. You register a client with each tracker

@@ -4,10 +4,8 @@ MeManga has a built-in reader for the chapters you have downloaded. Open a
 series from the **Library** and choose **Read** on a downloaded chapter, or
 use **Continue reading** at the top of the Library.
 
-::: info Development version
-This page describes the reader of the development version. In v0.5.0,
-**F** switches fit to width and zoom goes up to 250%. See
-[release and development versions](/guide/#release-and-development-versions).
+::: info Changed in v0.6.0
+In v0.5.0, **F** switched fit to width and zoom went up to 250%.
 :::
 
 ## Page layouts
@@ -177,9 +175,9 @@ wheel down finishes it.
 
 After that it opens from the first page again.
 
-In the development version, a chapter that counts as read can be sent to
-the trackers its series is linked to. Your place in a chapter is never
-sent. See [how progress is sent](../guide/trackers#how-progress-is-sent).
+A chapter that counts as read can be sent to the trackers its series is
+linked to. Your place in a chapter is never sent. See
+[how progress is sent](../guide/trackers#how-progress-is-sent).
 
 ## Pages that do not load
 

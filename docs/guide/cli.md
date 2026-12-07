@@ -240,8 +240,8 @@ undoes it. Files are not touched:
 memanga read "TITLE" 12
 ```
 
-In the development version, a chapter marked read this way can be sent to
-the trackers the series is linked to. See
+A chapter marked read this way can be sent to the trackers the series is
+linked to. See
 [Sync with AniList or MyAnimeList](./trackers).
 
 Remove a series from your library. MeManga asks first, and downloaded files

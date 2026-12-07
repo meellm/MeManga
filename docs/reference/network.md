@@ -133,8 +133,6 @@ Playwright's servers.
 
 ## Trackers
 
-<Badge type="warning" text="Development version" />
-
 Only when you have connected AniList or MyAnimeList. See
 [Sync with AniList or MyAnimeList](../guide/trackers).
 

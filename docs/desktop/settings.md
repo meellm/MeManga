@@ -69,8 +69,6 @@ Sending chapters to a Kindle is set up under **Settings → Kindle / Email**.
 
 ## Trackers
 
-<Badge type="warning" text="Development version" />
-
 **Settings → Trackers** connects AniList and MyAnimeList with a client ID of
 your own, and has **Send finished chapters to connected trackers**,
 **Import from trackers…** and **Sync now…**.

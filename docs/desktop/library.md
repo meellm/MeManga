@@ -72,8 +72,6 @@ Leave the field empty to start from the beginning.
 
 ## Trackers on a series' page
 
-<Badge type="warning" text="Development version" />
-
 The **Trackers** block shows what MeManga last read from AniList and
 MyAnimeList for the series, and has **Link…**, **Unlink…** and **Open page**.
 Linking works offline and sends nothing. A series imported without a source

@@ -28,15 +28,15 @@ The same image is published in two places:
 
 | Tag | What it is |
 |---|---|
-| `0.5.0` | Release {{ release.tag }}. Does not change. |
-| `0.5` | The newest 0.5 release. Today the same as `0.5.0`. |
-| `latest` | The newest release. Today the same as `0.5.0`. |
+| `0.6.0` | Release {{ release.tag }}. Does not change. |
+| `0.6` | The newest 0.6 release. Today the same as `0.6.0`. |
+| `latest` | The newest release. Today the same as `0.6.0`. |
 
-For a setup that runs unattended, use a full version such as `0.5.0`, so
+For a setup that runs unattended, use a full version such as `0.6.0`, so
 that an update happens when you decide.
 
 ```sh
-docker pull meellm/memanga:0.5.0
+docker pull meellm/memanga:0.6.0
 ```
 
 **Systems:** Linux on `amd64` (most PCs and servers) and `arm64` (for
@@ -73,7 +73,7 @@ first use and keeps them until you remove them:
 docker run --rm --init \
   -v memanga-config:/home/memanga/.config/memanga \
   -v memanga-downloads:/home/memanga/Downloads/MeManga \
-  meellm/memanga:0.5.0 list
+  meellm/memanga:0.6.0 list
 ```
 
 Everything on this page uses this command. Only the last part changes:
@@ -126,7 +126,7 @@ folder or your home folder.
    docker run --rm --init \
      -v "CONFIG-DIR:/home/memanga/.config/memanga" \
      -v "DOWNLOADS-DIR:/home/memanga/Downloads/MeManga" \
-     meellm/memanga:0.5.0 list
+     meellm/memanga:0.6.0 list
    ```
 
 Things to know:
@@ -154,7 +154,7 @@ terminal, which Docker only provides with `-it`:
 docker run --rm --init -it \
   -v memanga-config:/home/memanga/.config/memanga \
   -v memanga-downloads:/home/memanga/Downloads/MeManga \
-  meellm/memanga:0.5.0 config
+  meellm/memanga:0.6.0 config
 ```
 
 Without `-it` such a command cannot ask and does not do its work.
@@ -198,7 +198,7 @@ you do not need the source code.
 
 What the file does:
 
-- It runs the published image `meellm/memanga:0.5.0` and starts it with an
+- It runs the published image `meellm/memanga:0.6.0` and starts it with an
   init process, so `--init` is not needed here.
 - `docker compose run` connects the command to your terminal, so commands
   that ask questions work without `-it`.
@@ -220,7 +220,7 @@ MEMANGA_IMAGE=meellm/memanga:NEW-VERSION
 - `TZ` sets the [time zone](#time-zone) in the container. Without it the
   file uses UTC.
 - `MEMANGA_IMAGE` runs another image, for example a newer release. Without
-  it the file uses `0.5.0`.
+  it the file uses `0.6.0`.
 
 ## Send to a Kindle
 
@@ -332,7 +332,7 @@ Let the scheduler of your machine start a container when it is time. With
 cron on Linux, a line like this checks every day at 06:00:
 
 ```sh
-0 6 * * * docker run --rm --init -v memanga-config:/home/memanga/.config/memanga -v memanga-downloads:/home/memanga/Downloads/MeManga meellm/memanga:0.5.0 check --auto --quiet
+0 6 * * * docker run --rm --init -v memanga-config:/home/memanga/.config/memanga -v memanga-downloads:/home/memanga/Downloads/MeManga meellm/memanga:0.6.0 check --auto --quiet
 ```
 
 The time is the time of your machine, because your machine starts the run.
@@ -462,7 +462,7 @@ start the container. Replace `Europe/Berlin` with your zone:
 docker run --rm --init -e TZ=Europe/Berlin \
   -v memanga-config:/home/memanga/.config/memanga \
   -v memanga-downloads:/home/memanga/Downloads/MeManga \
-  meellm/memanga:0.5.0 status
+  meellm/memanga:0.6.0 status
 ```
 
 What this does and does not change:

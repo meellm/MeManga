@@ -25,7 +25,7 @@ folder can be inside one of the other folders.
 | Browser components | Windows: `%LOCALAPPDATA%\ms-playwright`. macOS: `~/Library/Caches/ms-playwright`. Linux: `ms-playwright` in `$XDG_CACHE_HOME`, or `~/.cache/ms-playwright` | Firefox and Chromium for MeManga, and possibly for other programs that use Playwright |
 | The program | Where you saved or unpacked it, or where the installer or package put it | The desktop app, or the folder you installed the command line in |
 
-The Flatpak of the development version keeps its config folder and browser
+The Flatpak keeps its config folder and browser
 components in `~/.var/app/io.github.meellm.MeManga`; see
 [where MeManga keeps its files](./install#where-memanga-keeps-its-files).
 
@@ -40,8 +40,8 @@ lists everything in it.
 
 The Windows downloads are not signed, so Windows SmartScreen may stop them
 the first time, with **Windows protected your PC** and the publisher
-**Unknown publisher**. This applies to the `.zip` and, in the development
-version, to the installer. If you downloaded the file from the
+**Unknown publisher**. This applies to the installer and the `.zip`. If you
+downloaded the file from the
 <a :href="release.url">release page</a>, choose **More info**, then
 **Run anyway**.
 
@@ -51,9 +51,8 @@ macOS may refuse to open a build that is not signed with an Apple Developer
 ID or not notarized, for example with the message **Apple could not verify
 “MeManga” is free of malware that may harm your Mac or compromise your
 privacy.** or **MeManga is damaged and can't be opened**. This applies to
-the app from the `.zip` and, in the development version, to the app you
-copied from the `.dmg`, which without notarization has only an ad-hoc
-signature. Apple describes
+the app you copied from the `.dmg` or installed with Homebrew, which has
+only an ad-hoc signature, and to the app from an older `.zip`. Apple describes
 how to open such an app
 ([Apple Support](https://support.apple.com/en-us/102445)):
 
@@ -79,18 +78,15 @@ have.
 
 ### There is no download for your system
 
-The {{ release.tag }} desktop download exists for Windows on x64, macOS on
-Apple silicon and Intel, and Linux on x64. There is none for Linux on ARM,
-such as a Raspberry Pi, or for 32-bit systems.
+The {{ release.tag }} desktop downloads exist for Windows on x64, macOS on
+Apple silicon and Intel, and Linux on x64 and 64-bit ARM; the Linux ones
+need glibc 2.31 or later, except the Flatpak. See
+[Download and install](./install#desktop-app). There is none for 32-bit
+systems.
 
-On a Raspberry Pi or another 64-bit ARM Linux system, use the
+On a 64-bit ARM Linux system with an older glibc, use the
 [command line from source](./install#command-line-from-source) or the
 [Docker image](./docker), which is published for `arm64`.
-
-The development version adds Linux downloads for 64-bit ARM; they need
-glibc 2.31 or later, except the Flatpak. See
-[Downloads in the development version](./install#development-version-downloads).
-There is still none for 32-bit systems.
 
 ### MeManga is already running
 
@@ -335,12 +331,12 @@ download folder is outside the folders you remove, so check that first.
    folder of the command line from source with its virtual environment. For
    a package install, run `pipx uninstall memanga` or
    `uv tool uninstall memanga`, or remove its virtual environment. For Docker,
-   see [Docker](./docker). The downloads of the development version are
-   removed this way:
+   see [Docker](./docker). The desktop downloads are removed this way:
    - Windows installer: in **Settings → Apps**, choose **MeManga**, then
      **Uninstall**. It removes the program folder and keeps the config
      folder and the browser components.
    - macOS `.dmg`: move **MeManga** from **Applications** to the Trash.
+     With Homebrew: `brew uninstall --cask memanga`.
    - `.deb`: `sudo apt remove memanga`.
    - Flatpak: `flatpak uninstall --user io.github.meellm.MeManga`. With
      `--delete-data` it also deletes `~/.var/app/io.github.meellm.MeManga`,
