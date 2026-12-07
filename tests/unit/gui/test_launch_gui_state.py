@@ -35,14 +35,19 @@ def fake_qt(qapp, monkeypatch):
     import memanga.gui as gui
     import memanga.gui.app as app_mod
 
-    calls = {"critical": [], "warning": [], "windows": [], "explicit": []}
+    calls = {"critical": [], "warning": [], "windows": [], "explicit": [],
+             "startup": []}
     real_app = PySide6.QtWidgets.QApplication
 
     class FakeApplication(metaclass=_forwarding(real_app)):
         # launch_gui() builds its own QApplication; the session already
         # has one (``qapp``), so the constructor must not create another.
         def __init__(self, argv):
-            pass
+            calls["startup"].append("application")
+
+        @staticmethod
+        def setDesktopFileName(name):
+            calls["startup"].append(("desktop file name", name))
 
         def setStyle(self, style):
             pass
@@ -136,6 +141,30 @@ def test_healthy_files_show_no_dialog(cfg_dir, fake_qt):
     assert _launch() == 0
     assert fake_qt["critical"] == [] and fake_qt["warning"] == []
     assert len(fake_qt["windows"]) == 1
+
+
+def test_desktop_file_name_is_set_before_the_application(cfg_dir, fake_qt):
+    """Issue #320: Wayland desktops match the window to the Linux desktop
+    entry (packaging/linux/io.github.meellm.MeManga.desktop) by this name,
+    for its icon and taskbar entry. It is set before the application and
+    its window exist."""
+    from memanga.gui import DESKTOP_FILE_ID
+    assert DESKTOP_FILE_ID == "io.github.meellm.MeManga"
+    assert _launch() == 0
+    assert fake_qt["startup"] == [("desktop file name", DESKTOP_FILE_ID), "application"]
+
+
+def test_desktop_file_name_reaches_qt(qapp):
+    """The real call: a class-level setter, readable back from Qt."""
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtWidgets import QApplication
+    from memanga.gui import DESKTOP_FILE_ID
+    before = QGuiApplication.desktopFileName()
+    try:
+        QApplication.setDesktopFileName(DESKTOP_FILE_ID)
+        assert QGuiApplication.desktopFileName() == DESKTOP_FILE_ID
+    finally:
+        QApplication.setDesktopFileName(before)
 
 
 def test_passed_objects_reach_the_window(cfg_dir, fake_qt):

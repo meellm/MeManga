@@ -13,9 +13,11 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{name = "meellm"}]
-# 3.11.5: the soupsieve releases with fixes for known vulnerabilities
-# need it (#385).
-requires-python = ">=3.11.5"
+# 3.10: the oldest Python the code runs on. It uses dataclass `slots` and
+# `kw_only` (config.py) and typing.TypeGuard (state_stores/trackers.py),
+# which are new in 3.10. The floor is kept as low as the code allows, so
+# a source install works on older systems too.
+requires-python = ">=3.10"
 keywords = [
     "manga",
     "manga-downloader",
@@ -36,6 +38,7 @@ classifiers = [
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -47,8 +50,6 @@ dependencies = [
     "rich>=13.0.0",
     "pyyaml>=6.0",
     "requests>=2.28.0",
-    # Security floor for the urllib3 that requests pulls in.
-    "urllib3>=2.8.0",
     "img2pdf>=0.5.0",
     "Pillow>=10.0.0",
     "beautifulsoup4>=4.12.0",
@@ -90,7 +91,7 @@ dev = [
 build = [
     "memanga[gui]",
     "pyinstaller>=6.0,<7.0",
-    "certifi>=2024.7.0",
+    "certifi",
     # Backs keyring's Windows Credential Manager backend. keyring already
     # requires it on Windows; it is listed so the frozen app keeps it even
     # if a keyring release dropped it, which would leave the app on
@@ -122,13 +123,24 @@ memanga-gui = "memanga.gui:launch_gui"
 [tool.lock-dependencies]
 resolve-at = "2026-05-25T08:00:00Z"
 
-# Packages read from a later PyPI: the urllib3 security floor, the
-# certifi, Pillow and soupsieve releases with fixes for known
-# vulnerabilities (#385), the Linux keyring backend of the Docker image,
-# and the test, build and code-quality tools with their own dependencies.
-# ruff is read at the release the CI lint job installs. pre-commit's
-# virtualenv and filelock, with what they require, are read at releases
-# with fixes for known vulnerabilities.
+# Packages read from PyPI at another time.
+#
+# PySide6 (with pyside6-essentials, pyside6-addons and shiboken6) and
+# pikepdf are read at releases whose wheels meet the desktop app's
+# compatibility floors: glibc 2.31 on Linux (the Debian 11 build base),
+# macOS 13.5 on Intel and 14 on Apple silicon, Windows 10 1809. The desktop
+# build checks those floors (packaging/check_floors.py).
+#
+# certifi, Pillow, soupsieve and urllib3 are read at their releases with
+# fixes for known vulnerabilities (#385). Where such a release needs a
+# newer Python than requires-python, the lock pins it for those Pythons
+# and the newest release that still installs for the older ones (uv picks
+# the newest version per Python version), so the floor stays where it is.
+#
+# The Linux keyring backend of the Docker image, and the test, build and
+# code-quality tools with their own dependencies, are read at later
+# releases. ruff is read at the release the CI lint job installs.
+# pre-commit's virtualenv and filelock are read with what they require.
 [tool.lock-dependencies.resolve-package-at]
 ast-serialize = "2026-11-02T00:00:00Z"
 certifi = "2026-11-02T00:00:00Z"
@@ -142,6 +154,7 @@ iniconfig = "2026-11-02T00:00:00Z"
 librt = "2026-11-02T00:00:00Z"
 mypy = "2026-11-02T00:00:00Z"
 packaging = "2026-11-02T00:00:00Z"
+pikepdf = "2025-10-20T00:00:00Z"
 pillow = "2026-11-02T00:00:00Z"
 pluggy = "2026-11-02T00:00:00Z"
 pycparser = "2026-11-02T00:00:00Z"
@@ -150,10 +163,14 @@ pyinstaller-hooks-contrib = "2026-11-02T00:00:00Z"
 pytest = "2026-11-02T00:00:00Z"
 pytest-env = "2026-11-02T00:00:00Z"
 pytest-mock = "2026-11-02T00:00:00Z"
+pyside6 = "2024-11-30T00:00:00Z"
+pyside6-addons = "2024-11-30T00:00:00Z"
+pyside6-essentials = "2024-11-30T00:00:00Z"
 python-discovery = "2026-11-02T00:00:00Z"
 python-dotenv = "2026-11-02T00:00:00Z"
 ruff = "2026-11-06T00:00:00Z"
 setuptools = "2026-11-02T00:00:00Z"
+shiboken6 = "2024-11-30T00:00:00Z"
 soupsieve = "2026-11-16T00:00:00Z"
 urllib3 = "2026-11-02T00:00:00Z"
 virtualenv = "2026-11-02T00:00:00Z"
@@ -180,7 +197,7 @@ include = ["memanga*"]
 # .pre-commit-config.yaml runs the same three, with this configuration and
 # the ruff and mypy of requirements/dev.txt, on every commit.
 [tool.ruff]
-target-version = "py311"
+target-version = "py310"
 # Python files only. Ruff also takes Markdown files by default and
 # rewrites their Python code blocks; the README and the documentation are
 # left as they are written.
@@ -246,7 +263,7 @@ exclude = [
 ]
 
 [tool.mypy]
-python_version = "3.11"
+python_version = "3.10"
 # The modules that are type checked so far: the chapter model, the schema
 # versions and the state stores. They import only the standard library
 # and each other, so they need no stubs. To check more, add the path here

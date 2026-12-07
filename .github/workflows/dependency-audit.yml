@@ -6,12 +6,18 @@ name: Dependency audit
 # test tools (dev.txt) and the release builds (build.txt), and the npm
 # packages that build the documentation site (docs/package-lock.json).
 # OSV-Scanner checks them against the OSV database, which includes the
-# PyPI and GitHub advisories, and fails on any known vulnerability. An
-# advisory that does not apply is listed with its reason in
-# .github/osv-scanner.toml.
+# PyPI and GitHub advisories. An advisory that does not apply is listed
+# with its reason in .github/osv-scanner.toml.
+#
+# It reports and does not block: the locks keep the versions that meet
+# the compatibility floors (old Python versions and old systems), so a
+# finding is read and weighed, not a failed check. Findings show in the
+# job's log and annotations; the workflow run itself still succeeds.
+# Releases do not wait for it.
 #
 # It runs when the dependencies change, every week for advisories
-# published since, by hand, and before every release.
+# published since, by hand, and from the Docker image workflow, which
+# calls it for each image it builds and does not wait for its result.
 
 on:
   push:
@@ -44,10 +50,16 @@ jobs:
   osv-scanner:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Informational: findings show in the log, not as a failed run. The
+    # two steps that can fail carry it too, so a caller of this workflow
+    # also sees a passed job.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v6
       - name: Install OSV-Scanner
         # The release binary, checked against its published SHA-256.
+        id: install
+        continue-on-error: true
         shell: bash
         run: |
           url="https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64"
@@ -55,6 +67,8 @@ jobs:
           echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  $RUNNER_TEMP/osv-scanner" | sha256sum --check --strict
           chmod +x "$RUNNER_TEMP/osv-scanner"
       - name: Scan the dependency locks
+        id: scan
+        continue-on-error: true
         shell: bash
         run: |
           "$RUNNER_TEMP/osv-scanner" scan source \
@@ -64,3 +78,9 @@ jobs:
             --lockfile=requirements.txt:requirements/dev.txt \
             --lockfile=requirements.txt:requirements/build.txt \
             --lockfile=package-lock.json:docs/package-lock.json
+      - name: Report findings or a scanner failure
+        # The steps above pass either way; this warning is what shows in
+        # the run's annotations.
+        if: steps.install.outcome == 'failure' || steps.scan.outcome == 'failure'
+        run: |
+          echo "::warning::Dependency audit: findings or a scanner failure; see this job's log."

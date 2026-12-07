@@ -57,7 +57,15 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10
+    try:
+        import tomli as tomllib
+    except ModuleNotFoundError:
+        raise SystemExit("scripts/lock_dependencies.py needs Python 3.11 or later, "
+                         "or on Python 3.10 the dev install (requirements/dev.txt), "
+                         "which has tomli")
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK_DIR = "requirements"
@@ -146,7 +154,7 @@ def target_requirements(project: dict, extras) -> list[str]:
 def python_floor(project: dict) -> str:
     match = re.fullmatch(r">=\s*(\d+\.\d+(?:\.\d+)?)", project["requires-python"].strip())
     if not match:
-        raise SystemExit("requires-python must be a plain floor such as >=3.11.5, "
+        raise SystemExit("requires-python must be a plain floor such as >=3.10, "
                          f"got {project['requires-python']!r}")
     return match.group(1)
 

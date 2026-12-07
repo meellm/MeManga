@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- packaging/linux/linux_package.py fills in the release: the project
+     version and its date in CHANGELOG.md. -->
+<component type="desktop-application">
+  <id>io.github.meellm.MeManga</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>MeManga</name>
+  <summary>Keep up with the manga you follow</summary>
+  <description>
+    <p>
+      MeManga tracks the manga series you follow, downloads new chapters
+      and lets you read them in the app.
+    </p>
+    <ul>
+      <li>Search for a series on many sites at once</li>
+      <li>Save chapters as PDF, EPUB, CBZ, ZIP or image folders</li>
+      <li>Read downloaded chapters in the app's own reader</li>
+      <li>Import AniList or MyAnimeList lists and sync your reading progress</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.meellm.MeManga.desktop</launchable>
+  <url type="homepage">https://github.com/meellm/MeManga</url>
+  <url type="bugtracker">https://github.com/meellm/MeManga/issues</url>
+  <url type="help">https://meellm.github.io/MeManga/</url>
+  <url type="vcs-browser">https://github.com/meellm/MeManga</url>
+  <developer id="io.github.meellm">
+    <name>meellm</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <provides>
+    <binary>memanga-desktop</binary>
+  </provides>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The library with the tracked series</caption>
+      <image>https://meellm.github.io/MeManga/media/app-library.png</image>
+    </screenshot>
+  </screenshots>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

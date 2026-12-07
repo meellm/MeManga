@@ -32,8 +32,10 @@ Download the file for your system from the
   </tbody>
 </table>
 
-There is no desktop download for Linux on ARM, such as a Raspberry Pi. Use
-the [command line](#command-line-from-source) or [Docker](#docker) there.
+{{ release.tag }} has no desktop download for Linux on ARM, such as a
+Raspberry Pi. Use the [command line](#command-line-from-source) or
+[Docker](#docker) there. The development version adds Linux downloads for
+ARM; see [Downloads in the development version](#development-version-downloads).
 
 ### Start the app {#start-it}
 
@@ -73,6 +75,111 @@ time. [Troubleshooting](./troubleshooting#macos-says-the-app-cannot-be-opened)
 shows how to open it.
 :::
 
+### Downloads in the development version {#development-version-downloads}
+
+<Badge type="warning" text="Development version" />
+
+These downloads are not in {{ release.tag }}. The development version builds
+them, and they are on the release page from the next release on. The table
+above stays the one for {{ release.tag }}.
+
+| System | Files |
+|---|---|
+| Windows 10 version 1809 or later, x64 | `MeManga-windows-x64-setup.exe` (installer), `MeManga-windows-x64.zip` |
+| macOS 14 or later, Apple silicon | `MeManga-macos-arm64.dmg` |
+| macOS 13.5 or later, Intel | `MeManga-macos-x64.dmg` |
+| Linux, x64 | `MeManga-linux-x64.tar.gz`, `MeManga-linux-x86_64.AppImage`, `MeManga-linux-amd64.deb`, `MeManga-linux-x86_64.flatpak` |
+| Linux, ARM 64-bit | `MeManga-linux-arm64.tar.gz`, `MeManga-linux-aarch64.AppImage`, `MeManga-linux-arm64.deb`, `MeManga-linux-aarch64.flatpak` |
+
+The `.tar.gz`, the AppImage and the `.deb` need glibc 2.31 or later, as in
+Debian 11, Ubuntu 20.04 and newer. The Flatpak uses its own runtime. The
+release page also has `SHA256SUMS`; see
+[Check your download](#check-your-download).
+
+Compared with {{ release.tag }}, the macOS download is a `.dmg` instead of a
+`.zip`, and no download comes with a `THIRD_PARTY_NOTICES.txt`; see
+[Third-party licenses](#third-party-licenses). The Windows downloads are not
+signed. Without Apple notarization, the macOS app has only an ad-hoc
+signature, not one with an Apple Developer ID. Windows and macOS may
+therefore stop them the first time; see
+[Troubleshooting](./troubleshooting#memanga-does-not-start).
+
+- **Windows installer:** run `MeManga-windows-x64-setup.exe`. It installs
+  MeManga for your user only, without administrator rights, in
+  `%LOCALAPPDATA%\Programs\MeManga`, and adds it to the Start menu. A
+  desktop shortcut is an option in the installer, off by default. A newer
+  installer installs over the old version and keeps your settings.
+- **Windows `.zip`:** unzip it and run `MeManga-windows-x64\MeManga.exe`, as
+  for {{ release.tag }}.
+- **macOS:** open the `.dmg` and drag **MeManga** to **Applications**.
+- **Linux:** the commands below use the x64 file names. On ARM, use the
+  `arm64` and `aarch64` files from the table.
+
+::: code-group
+
+```sh [.tar.gz]
+tar -xzf MeManga-linux-x64.tar.gz
+./MeManga-linux-x64/MeManga
+```
+
+```sh [AppImage]
+chmod +x MeManga-linux-x86_64.AppImage
+./MeManga-linux-x86_64.AppImage
+```
+
+```sh [.deb]
+sudo apt install ./MeManga-linux-amd64.deb
+memanga-desktop
+```
+
+```sh [Flatpak]
+flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user --bundle MeManga-linux-x86_64.flatpak
+flatpak run io.github.meellm.MeManga
+```
+
+:::
+
+- The AppImage needs no `libfuse2`.
+- The `.deb` installs the app in `/opt/MeManga`, the `memanga-desktop`
+  command and an entry in the applications menu.
+- The Flatpak takes its runtime, `org.freedesktop.Platform` 26.08, from
+  Flathub; MeManga itself is not on Flathub, so it is not updated
+  automatically. Install the file of a newer release the same way. The
+  Flatpak is allowed to use the network, the display, the desktop's keyring
+  for stored logins and, of your files, the Downloads folder, so keep the
+  download folder inside it.
+
+#### Check your download {#check-your-download}
+
+`SHA256SUMS` lists the SHA-256 checksum of each download. Put it in the
+folder with the files you downloaded, then:
+
+::: code-group
+
+```sh [Linux]
+# Each file you downloaded must show OK.
+sha256sum -c --ignore-missing SHA256SUMS
+```
+
+```sh [macOS]
+# Compare the result with the line for this file in SHA256SUMS.
+shasum -a 256 MeManga-macos-arm64.dmg
+```
+
+```powershell [Windows]
+# Compare the result with the line for this file in SHA256SUMS;
+# upper and lower case do not matter.
+Get-FileHash .\MeManga-windows-x64-setup.exe -Algorithm SHA256
+```
+
+:::
+
+Each download also has a build provenance attestation: a signed record of
+the workflow run and the commit that built it. With the
+[GitHub CLI](https://cli.github.com/), check it with
+`gh attestation verify FILE -R meellm/MeManga`.
+
 ### First start: browser components
 
 Some sources only work through a real browser, so MeManga uses its own
@@ -104,7 +211,7 @@ If you are moving from v0.4.4, these things work differently:
 This installs the current development version from the repository. It can be
 ahead of {{ release.tag }}.
 
-You need Python 3.11.5 or newer and Git.
+You need Python 3.10 or newer and Git.
 
 ::: code-group
 
@@ -185,8 +292,10 @@ image, where your data is kept, and how to check on a schedule.
 
 ## Package installs
 
-MeManga is on [PyPI](https://pypi.org/project/memanga/) as `memanga`. It needs
-Python 3.11.5 or newer. The default install is the command line only.
+MeManga is on [PyPI](https://pypi.org/project/memanga/) as `memanga`. The
+{{ release.tag }} package needs Python 3.11.5 or newer; the development
+version needs Python 3.10 or newer. The default install is the command line
+only.
 
 ::: code-group
 
@@ -219,19 +328,51 @@ MeManga's own code is under the MIT license. The desktop downloads and the
 Docker image also contain third-party software under its own licenses.
 Among them, Qt, PySide6, Shiboken6 and img2pdf are used under the GNU LGPL.
 
-The downloads and the Docker image come with a `THIRD_PARTY_NOTICES.txt`
-that reproduces those licenses, links the source code of the LGPL
-components, and explains how to use a modified version of them:
+The {{ release.tag }} downloads and the Docker image come with a
+`THIRD_PARTY_NOTICES.txt` that reproduces those licenses, links the source
+code of the LGPL components, and explains how to use a modified version of
+them:
 
-- on the release page, next to each download;
-- inside the download: at the top of the Windows and Linux folders, and in
-  `MeManga.app/Contents/Resources` on macOS;
+- on the release page, next to each {{ release.tag }} download;
+- inside the {{ release.tag }} download: at the top of the Windows and
+  Linux folders, and in `MeManga.app/Contents/Resources` on macOS;
 - in the Docker image, in `/usr/share/doc/memanga/`.
 
+<Badge type="warning" text="Development version" /> The [downloads of the development version](#development-version-downloads)
+come with no notices file. For them, this section gives the same
+information:
+
+- **License texts:** the `packaging/licenses` folder of the
+  [source](https://github.com/meellm/MeManga) at the release tag. The text
+  of each release links it.
+- **Source of the LGPL components**, for the versions pinned in
+  `requirements/build.txt` at the release tag:
+  - PySide6 and Shiboken6: the Qt for Python source archive of that version
+    in <https://download.qt.io/official_releases/QtForPython/pyside6/>, and
+    the tag `v` plus that version in
+    <https://code.qt.io/cgit/pyside/pyside-setup.git>, which is its exact
+    source;
+  - Qt: the source of the Qt release in <https://download.qt.io/archive/qt/>
+    that matches that version;
+  - img2pdf: the release files of that version on
+    [PyPI](https://pypi.org/project/img2pdf/).
+- **MeManga's own source**, including the files the downloads are built from
+  (`packaging/memanga-release.spec`, `build_app.py` and
+  `requirements/build.txt`), at the release tag.
+
 On Windows and Linux the app is a folder, so the LGPL components are
-separate files under `_internal` that you can replace. On macOS the app is
-a single program file; to use a modified component you build the app from
-source, as the notices file describes.
+separate files under `_internal` that you can replace. In the development
+version this holds for the Windows installer and `.zip`, the `.tar.gz` and
+the `.deb`, which installs the folder in `/opt/MeManga`. The AppImage and
+the Flatpak hold the same folder in a read-only image, so use the `.tar.gz`
+of the same release to replace components.
+
+On macOS the app is a single program file. To use a modified component,
+build the app from the source at the release tag: install the pinned
+packages with `pip install --no-deps -r requirements/build.txt`, install
+the modified component in their place, then run
+`python build_app.py --no-install`, which builds from the packages already
+installed, and `python packaging/macos_app.py build --exe release/MeManga --dest release`.
 
 Firefox and Chromium, which some sources need, are also third-party software
 under their own licenses: the Docker image includes them, and the desktop app
@@ -275,3 +416,10 @@ You can also:
 If your settings are still in `~/.config/memanga`, MeManga moves that folder
 to the new location once, when it can do so safely.
 Otherwise it keeps using the old folder.
+
+<Badge type="warning" text="Development version" /> The Flatpak keeps its config folder in
+`~/.var/app/io.github.meellm.MeManga/config/memanga` and its browser
+components in `~/.var/app/io.github.meellm.MeManga/cache/ms-playwright`. It
+has no access to `~/.config/memanga`, so it neither moves nor uses settings
+from there. To keep them, close MeManga and copy the contents of that folder
+into the Flatpak's config folder.

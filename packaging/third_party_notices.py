@@ -42,11 +42,14 @@ CLI:
         --project-license LICENSE --output THIRD_PARTY_NOTICES.txt
     python packaging/third_party_notices.py check THIRD_PARTY_NOTICES.txt \\
         --require pyside6 --require playwright --require-browser firefox
-    python packaging/third_party_notices.py check-bundle release/MeManga
+    python packaging/third_party_notices.py check-bundle release/MeManga \\
+        --notices release/THIRD_PARTY_NOTICES.txt
     python packaging/third_party_notices.py check-tag v1.2.3
 
 The release spec calls `write_bundle_notices()` directly with the paths
-PyInstaller collected.
+PyInstaller collected. For the desktop apps the file is a build gate and a
+record kept with the repository's release builds; it is not shipped inside
+the downloads, and `check-bundle` fails if a one-folder app carries it.
 
 LGPL components (issue #381): when anything listed is LGPL-licensed, the
 file opens with a section naming those components, the exact source
@@ -137,7 +140,23 @@ LGPL_HEADING = "LGPL components: source code and replacement"
 _QT_FOR_PYTHON_DISTS = _QT_DISTS | {"shiboken6"}
 _QT_FOR_PYTHON_SOURCE = ("https://download.qt.io/official_releases/QtForPython/"
                          "pyside6/PySide6-{version}-src/")
-_QT_RUNTIME_SOURCE = "https://download.qt.io/official_releases/qt/{minor}/{version}/single/"
+# Qt's download folder for a fix release such as 6.8.0.2 can hold the
+# archive of the release it fixes (6.8.0), so the release tag in Qt's own
+# repository is named as well: it is the exact source of the wheels.
+_QT_FOR_PYTHON_TAG = "https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v{version}"
+# Qt moves older releases from official_releases to archive; the archive
+# holds every release, the current ones included.
+_QT_RUNTIME_SOURCE = "https://download.qt.io/archive/qt/{minor}/{version}/single/"
+# Qt for Python releases up to at least 6.8 declare only an unversioned
+# "LGPL" in their wheel metadata (pyside-setup build_scripts/config.py),
+# while their sources are licensed LicenseRef-Qt-Commercial OR
+# LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (pyside-setup LICENSES/ and
+# the SPDX headers). Exactly this declaration, on exactly these
+# distributions, is read as that license; any other unversioned LGPL still
+# fails, as the version of its text is unknown.
+_QT_FOR_PYTHON_UNVERSIONED = ("LGPL; GNU Library or Lesser General Public "
+                              "License (LGPL); Other/Proprietary License")
+_QT_FOR_PYTHON_LICENSE = "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
 _PYPI_SOURCE = "https://pypi.org/project/{name}/{version}/#files"
 
 # How a user replaces the LGPL components in each kind of distribution.
@@ -278,6 +297,17 @@ def dist_component(dist: metadata.Distribution) -> Component:
                      _dedupe(files))
     if comp.files:
         return comp
+    metadata_note = ""
+    if (canonical(name) in _QT_FOR_PYTHON_DISTS
+            and comp.license == _QT_FOR_PYTHON_UNVERSIONED):
+        metadata_note = "\n".join([
+            "Its package metadata declares only \"LGPL\" (with the classifiers",
+            "\"GNU Library or Lesser General Public License (LGPL)\" and",
+            "\"Other/Proprietary License\"). The Qt for Python sources of this",
+            "release are licensed " + _QT_FOR_PYTHON_LICENSE,
+            "(or under a commercial Qt license); it is used here under the LGPL-3.0.",
+        ])
+        comp.license = _QT_FOR_PYTHON_LICENSE
     comp.appendix = appendix_keys(comp.license)
     long_license = (dist.metadata.get("License") or "").strip()
     if comp.appendix:
@@ -302,6 +332,8 @@ def dist_component(dist: metadata.Distribution) -> Component:
             "are not reproduced here; Qt lists them at",
             "  " + _QT_ATTRIBUTIONS.format(minor=minor),
         ])
+    if metadata_note:
+        comp.note += "\n" + metadata_note
     return comp
 
 
@@ -766,7 +798,10 @@ def lgpl_sources(comp: Component, qt: str = "") -> list[tuple[str, str]]:
     shipped version."""
     if canonical(comp.name) in _QT_FOR_PYTHON_DISTS:
         out = [(f"Qt for Python {comp.version} source (PySide6 and Shiboken6)",
-                _QT_FOR_PYTHON_SOURCE.format(version=comp.version))]
+                _QT_FOR_PYTHON_SOURCE.format(version=comp.version)),
+               (f"Qt for Python {comp.version} source at its release tag "
+                f"v{comp.version}",
+                _QT_FOR_PYTHON_TAG.format(version=comp.version))]
         if canonical(comp.name) in _QT_DISTS:
             qt = qt or qt_version(comp.version)
             minor = ".".join(qt.split(".")[:2])
@@ -1081,11 +1116,14 @@ def _upx_packed(path: Path, scan: int = 4096) -> bool:
     return any(marker in head for marker in _UPX_MARKERS)
 
 
-def bundle_problems(root: Path, embedded=None) -> list[str]:
+def bundle_problems(root: Path, notices: Path, embedded=None) -> list[str]:
     """Problems with a one-folder desktop app at `root`; empty when the
-    LGPL components are separate, unpacked files next to valid notices
-    that list the third-party code compiled into the bundled libraries."""
+    LGPL components are separate, unpacked files, the valid `notices`
+    generated for the build list the third-party code compiled into the
+    bundled libraries, and the folder itself carries no notices file (it
+    is not part of the download)."""
     root = Path(root)
+    notices = Path(notices)
     internal = root / CONTENTS_DIR
     if not internal.is_dir():
         return [f"{root} has no {CONTENTS_DIR} folder (not a one-folder build)"]
@@ -1094,14 +1132,16 @@ def bundle_problems(root: Path, embedded=None) -> list[str]:
     launcher = next((p for p in launchers if p.is_file()), None)
     if launcher is None:
         problems.append(f"{root} has no {PROJECT_SECTION} launcher")
-    problems += check(root / FILENAME)
+    problems += check(notices)
+    for path in sorted(root.rglob(FILENAME)):
+        problems.append(f"{root}: ships {path.relative_to(root).as_posix()}, "
+                        "but the third-party notices stay out of the download")
     files = [p for p in internal.rglob("*") if p.is_file()]
     rels = [p.relative_to(internal).as_posix() for p in files]
     for what, patterns in REPLACEABLE:
         if not any(fnmatch.fnmatchcase(rel, p) or fnmatch.fnmatchcase(rel, "*/" + p)
                    for rel in rels for p in patterns):
             problems.append(f"{root}: {what} is not a separate file in {CONTENTS_DIR}")
-    notices = root / FILENAME
     sections = (_sections(notices.read_text(encoding="utf-8", errors="replace"))
                 if notices.is_file() else {})
     for entry in load_embedded() if embedded is None else embedded:
@@ -1143,8 +1183,11 @@ def main(argv: list[str] | None = None) -> int:
                           % ", ".join(BROWSER_PREFIXES))
 
     bundle = sub.add_parser("check-bundle", help="validate a one-folder desktop app: "
-                                                 "notices, separate LGPL files, no UPX")
+                                                 "separate LGPL files, no UPX, no "
+                                                 "notices file inside")
     bundle.add_argument("path", type=Path)
+    bundle.add_argument("--notices", type=Path, required=True,
+                        help=f"the {FILENAME} generated for this build")
 
     tag = sub.add_parser("check-tag", help="fail unless the release tag is "
                                            "v<__version__ from memanga/__init__.py>")
@@ -1153,7 +1196,7 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
     if args.cmd in ("check-bundle", "check-tag"):
-        problems = (bundle_problems(args.path) if args.cmd == "check-bundle"
+        problems = (bundle_problems(args.path, args.notices) if args.cmd == "check-bundle"
                     else release_tag_problems(args.tag, args.project_root))
         for problem in problems:
             print(f"error: {problem}", file=sys.stderr)

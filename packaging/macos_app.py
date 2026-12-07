@@ -10,7 +10,7 @@ binary into a normal, double-clickable macOS app:
 
     release/MeManga            (one-file exe from build_app.py)
       -> release/MeManga.app   (minimal bundle wrapping the exe)
-      -> MeManga-macos-<arch>.zip
+      -> MeManga-macos-<arch>.dmg (packaging/macos/make_dmg.sh, issue #320)
 
 The bundle is intentionally the smallest thing Launch Services accepts as
 an application:
@@ -21,7 +21,6 @@ an application:
         PkgInfo                 ("APPL????")
         MacOS/MeManga           (the one-file exe, mode 0755)
         Resources/icon.icns     (optional app icon)
-        Resources/THIRD_PARTY_NOTICES.txt  (license notices, issue #380)
 
 We wrap the already-built binary rather than switching the PyInstaller
 spec to a BUNDLE target: the one-file exe is the artifact the release
@@ -32,9 +31,11 @@ macOS run could prove.
 Everything here is pure stdlib and platform-independent so the whole
 `build -> zip -> validate` pipeline is exercised by the unit tests on the
 Linux CI leg — the arch check reads the Mach-O header directly instead of
-shelling out to `lipo`. On the macOS release leg the workflow archives the
-bundle with Apple's `ditto` (bulletproof permission/layout fidelity) and
-then runs `validate` on the real `.zip` as a release gate.
+shelling out to `lipo`. On the macOS release leg the workflow puts the
+signed bundle on a disk image, and the disk image gate
+(`packaging/macos/check_dmg.sh`) runs `validate` on the MeManga.app inside
+the mounted image. The `.zip` support stays for local use and the tests;
+the release no longer ships a zip.
 
 Downloaded apps that are not Developer ID signed and notarized may be
 reported by Gatekeeper as "damaged". When the optional Apple credentials
@@ -45,15 +46,21 @@ assesses it with `spctl` — those Apple tools are the real trust check.
 shape check on top for those builds: the bundle must carry its code
 signature seal and stapled ticket, and the launcher must embed a Mach-O
 code signature, so a notarized build cannot upload an unsigned or
-unstapled zip. Without the credentials the zip is validated without the
-`--require-*` flags and ships unsigned.
+unstapled app. Without the credentials the bundle is ad-hoc signed
+(`packaging/macos/adhoc_sign.sh`) and validated with `--require-signed`
+only: an ad-hoc signature has the same shape.
+
+The bundle's LSMinimumSystemVersion is the leg's compatibility floor
+(issue #320): macOS 14.0 for the Apple silicon build and 13.5 for the
+Intel build. `build --min-macos` sets it; without it the floor is taken
+from the executable's own architecture, and a universal or unknown binary
+gets the higher one.
 
 CLI:
     python packaging/macos_app.py build    --exe release/MeManga --dest release \
-        --resource release/THIRD_PARTY_NOTICES.txt
+        [--min-macos 14.0]
     python packaging/macos_app.py zip      --app release/MeManga.app --out out.zip
-    python packaging/macos_app.py validate --path out.zip --arch x86_64 \
-        --require-resource THIRD_PARTY_NOTICES.txt
+    python packaging/macos_app.py validate --path out.zip --arch x86_64
     python packaging/macos_app.py validate --path out.zip --arch arm64 \
         --require-signed --require-stapled
 """
@@ -78,6 +85,12 @@ BUNDLE_IDENTIFIER = "com.memanga.MeManga"
 # Contents/), and by `stapler` when it attaches the notarization ticket.
 SIGNATURE_SEAL_REL = "Contents/_CodeSignature/CodeResources"
 STAPLED_TICKET_REL = "Contents/CodeResources"
+
+# The oldest macOS each release build supports (issue #320), by the
+# executable's architecture. Anything else (universal, unknown) gets the
+# higher floor, so the bundle never claims more than a slice supports.
+MIN_MACOS = {"arm64": "14.0", "x86_64": "13.5"}
+MIN_MACOS_FALLBACK = "14.0"
 
 # ── Mach-O architecture detection ───────────────────────────────────────
 # Parsing the header ourselves keeps the arch check identical on the Linux
@@ -168,7 +181,21 @@ def _source_version() -> str:
     return "0.0.0"
 
 
-def _info_plist(app_name: str, version: str, has_icon: bool) -> bytes:
+def default_min_macos(exe_header: bytes) -> str:
+    """The LSMinimumSystemVersion for an executable starting with
+    `exe_header`: its architecture's floor, else the higher one."""
+    return MIN_MACOS.get(read_macho_arch(exe_header) or "", MIN_MACOS_FALLBACK)
+
+
+def _check_min_macos(value: str) -> str:
+    parts = value.split(".")
+    if not (1 <= len(parts) <= 3 and all(p.isdigit() for p in parts)):
+        raise ValueError(f"not a macOS version such as 14.0: {value!r}")
+    return value
+
+
+def _info_plist(app_name: str, version: str, has_icon: bool,
+                min_macos: str = MIN_MACOS_FALLBACK) -> bytes:
     info = {
         "CFBundleName": app_name,
         "CFBundleDisplayName": app_name,
@@ -180,7 +207,7 @@ def _info_plist(app_name: str, version: str, has_icon: bool) -> bytes:
         "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleShortVersionString": version,
         "CFBundleVersion": version,
-        "LSMinimumSystemVersion": "10.13.0",
+        "LSMinimumSystemVersion": min_macos,
         "NSHighResolutionCapable": True,
         "LSApplicationCategoryType": "public.app-category.utilities",
     }
@@ -196,23 +223,21 @@ def build_app_bundle(
     icon_path=None,
     version: str | None = None,
     app_name: str = APP_NAME,
-    resources=(),
+    min_macos: str | None = None,
 ) -> Path:
     """Wrap the one-file executable `exe_path` in `<dest_dir>/<app_name>.app`
     and return the bundle path. The inner binary is written mode 0755 — that
-    executable bit is the whole point of #163.
-
-    Each file in `resources` (e.g. the third-party notices, issue #380) is
-    copied into Contents/Resources under its own name. The bundle is built
-    before it is signed, so the code signature seal covers them."""
+    executable bit is the whole point of #163. `min_macos` is the
+    LSMinimumSystemVersion; by default the floor of the executable's
+    architecture (MIN_MACOS)."""
     exe_path = Path(exe_path)
     dest_dir = Path(dest_dir)
     if not exe_path.is_file():
         raise FileNotFoundError(f"executable not found: {exe_path}")
-    resources = [Path(r) for r in resources]
-    for resource in resources:
-        if not resource.is_file():
-            raise FileNotFoundError(f"resource not found: {resource}")
+    if min_macos is None:
+        with exe_path.open("rb") as fh:
+            min_macos = default_min_macos(fh.read(8))
+    min_macos = _check_min_macos(min_macos)
 
     app = dest_dir / f"{app_name}.app"
     contents = app / "Contents"
@@ -234,12 +259,9 @@ def build_app_bundle(
         if icon_path.is_file():
             shutil.copyfile(icon_path, resources_dir / "icon.icns")
             has_icon = True
-    for resource in resources:
-        shutil.copyfile(resource, resources_dir / resource.name)
-        (resources_dir / resource.name).chmod(0o644)
 
     (contents / "Info.plist").write_bytes(
-        _info_plist(app_name, version or _source_version(), has_icon)
+        _info_plist(app_name, version or _source_version(), has_icon, min_macos)
     )
     # Legacy 8-byte type/creator record. Modern macOS reads Info.plist, but
     # a well-formed bundle still carries it: 'APPL' type, '????' creator.
@@ -345,15 +367,8 @@ def _check_signed_shape(exe_data: bytes | None, present, app_name: str, *,
     return problems
 
 
-def _check_resources(present, names, app_name: str) -> list[str]:
-    """`present(rel)` reports whether `<app_name>.app/<rel>` exists."""
-    return [f"missing {app_name}.app/Contents/Resources/{name}"
-            for name in names if not present(f"Contents/Resources/{name}")]
-
-
 def _validate_dir(app: Path, app_name: str, expected_arch, *,
-                  require_signed=False, require_stapled=False,
-                  require_resources=()) -> list[str]:
+                  require_signed=False, require_stapled=False) -> list[str]:
     problems: list[str] = []
     exe = app / "Contents" / "MacOS" / app_name
     plist = app / "Contents" / "Info.plist"
@@ -373,14 +388,11 @@ def _validate_dir(app: Path, app_name: str, expected_arch, *,
     problems += _check_signed_shape(
         exe_data, lambda rel: (app / rel).is_file(), app_name,
         require_signed=require_signed, require_stapled=require_stapled)
-    problems += _check_resources(lambda rel: (app / rel).is_file(),
-                                 require_resources, app_name)
     return problems
 
 
 def _validate_zip(zip_path: Path, app_name: str, expected_arch, *,
-                  require_signed=False, require_stapled=False,
-                  require_resources=()) -> list[str]:
+                  require_signed=False, require_stapled=False) -> list[str]:
     exe_rel = f"{app_name}.app/Contents/MacOS/{app_name}"
     plist_rel = f"{app_name}.app/Contents/Info.plist"
     problems: list[str] = []
@@ -408,16 +420,13 @@ def _validate_zip(zip_path: Path, app_name: str, expected_arch, *,
     problems += _check_signed_shape(
         exe_data, lambda rel: f"{app_name}.app/{rel}" in by_name, app_name,
         require_signed=require_signed, require_stapled=require_stapled)
-    problems += _check_resources(lambda rel: f"{app_name}.app/{rel}" in by_name,
-                                 require_resources, app_name)
     return problems
 
 
 def validate_app_bundle(path, *, app_name: str = APP_NAME,
                         expected_arch: str | None = None,
                         require_signed: bool = False,
-                        require_stapled: bool = False,
-                        require_resources=()) -> list[str]:
+                        require_stapled: bool = False) -> list[str]:
     """Return a list of problems (empty == a launchable app package) for a
     `.app` directory or a `.zip` archive of one. Checks the launcher binary
     exists with its exec bit, the Info.plist names it, and — when
@@ -427,12 +436,10 @@ def validate_app_bundle(path, *, app_name: str = APP_NAME,
     embedded Mach-O signature on the launcher; `require_stapled` demands a
     stapled notarization ticket. These are shape checks only: whether
     Gatekeeper accepts the signature is proven by `codesign`/`spctl` on
-    macOS. `require_resources` names files that must be present in
-    Contents/Resources (the third-party notices, issue #380)."""
+    macOS."""
     path = Path(path)
     opts = dict(require_signed=require_signed,
-                require_stapled=require_stapled,
-                require_resources=tuple(require_resources))
+                require_stapled=require_stapled)
     if path.is_dir():
         app = path if path.suffix == ".app" else path / f"{app_name}.app"
         if not app.is_dir():
@@ -446,8 +453,9 @@ def validate_app_bundle(path, *, app_name: str = APP_NAME,
 # ── CLI ─────────────────────────────────────────────────────────────────
 def _cmd_build(args) -> int:
     app = build_app_bundle(args.exe, args.dest, icon_path=args.icon,
-                           version=args.version, resources=args.resource)
-    print(f"built {app}")
+                           version=args.version, min_macos=args.min_macos)
+    info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
+    print(f"built {app} (LSMinimumSystemVersion {info['LSMinimumSystemVersion']})")
     if args.zip:
         zip_app_bundle(app, args.zip)
         print(f"zipped {args.zip}")
@@ -463,8 +471,7 @@ def _cmd_zip(args) -> int:
 def _cmd_validate(args) -> int:
     problems = validate_app_bundle(args.path, expected_arch=args.arch,
                                    require_signed=args.require_signed,
-                                   require_stapled=args.require_stapled,
-                                   require_resources=args.require_resource)
+                                   require_stapled=args.require_stapled)
     if problems:
         print(f"INVALID macOS app package: {args.path}")
         for p in problems:
@@ -479,6 +486,13 @@ def _cmd_validate(args) -> int:
     return 0
 
 
+def _min_macos_arg(value: str) -> str:
+    try:
+        return _check_min_macos(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="Package the MeManga release binary as a macOS .app.")
@@ -489,9 +503,11 @@ def main(argv=None) -> int:
     b.add_argument("--dest", required=True, help="dir to create the .app in")
     b.add_argument("--icon", help="optional .icns for Contents/Resources")
     b.add_argument("--version", help="override CFBundleShortVersionString")
+    b.add_argument("--min-macos", type=_min_macos_arg,
+                   help="LSMinimumSystemVersion, e.g. 14.0; default: the floor "
+                        "of the executable's architecture (arm64 14.0, "
+                        "x86_64 13.5)")
     b.add_argument("--zip", help="also write a .zip of the built bundle here")
-    b.add_argument("--resource", action="append", default=[],
-                   help="file to copy into Contents/Resources; repeatable")
     b.set_defaults(func=_cmd_build)
 
     z = sub.add_parser("zip", help="zip an existing .app, preserving exec bits")
@@ -506,8 +522,6 @@ def main(argv=None) -> int:
                    help="require a code signature seal + embedded signature")
     v.add_argument("--require-stapled", action="store_true",
                    help="require a stapled notarization ticket")
-    v.add_argument("--require-resource", action="append", default=[],
-                   help="file name required in Contents/Resources; repeatable")
     v.set_defaults(func=_cmd_validate)
 
     args = parser.parse_args(argv)

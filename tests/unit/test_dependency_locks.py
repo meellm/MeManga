@@ -18,9 +18,10 @@ tomllib = pytest.importorskip("tomllib")
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "lock_dependencies.py"
 TARGETS = ("cli", "gui", "dev", "build")
-# The platforms and Python versions the locks must agree on: the Docker
-# image (Linux 3.12), the release legs (3.12) and the source docs check
-# (Linux 3.11).
+# The platforms and Python versions the locks must agree on: the oldest
+# supported Python (3.10, the core tests' floor leg), the source docs
+# check (Linux 3.11), the Docker image (Linux 3.12) and the release legs
+# (3.12).
 ENVIRONMENTS = [
     {"sys_platform": plat, "platform_system": system, "os_name": os_name,
      "python_version": version, "python_full_version": f"{version}.0",
@@ -29,7 +30,7 @@ ENVIRONMENTS = [
     for plat, system, os_name in (("linux", "Linux", "posix"),
                                   ("win32", "Windows", "nt"),
                                   ("darwin", "Darwin", "posix"))
-    for version in ("3.11", "3.12")
+    for version in ("3.10", "3.11", "3.12")
 ]
 
 
@@ -134,14 +135,87 @@ def test_shared_packages_have_one_version_across_locks(env):
 
 
 def test_lock_python_floor_is_requires_python(locks, project):
-    assert project["requires-python"] == ">=3.11.5"
-    assert locks.python_floor(project) == "3.11.5"
-    # Python 3.11.0 to 3.11.4 are left out, so no lock keeps a row for
-    # them (soupsieve 2.10 had known vulnerabilities, #385).
+    # #320: as low as the code allows, so source installs work on older
+    # systems.
+    assert project["requires-python"] == ">=3.10"
+    assert locks.python_floor(project) == "3.10"
+
+
+# #320: the releases whose wheels meet the desktop app's compatibility
+# floors (glibc 2.31 on Linux), read at their own time in pyproject.toml.
+FLOOR_PINS = {
+    "pyside6": ("6.8.0.2", ("gui", "dev", "build")),
+    "pyside6-essentials": ("6.8.0.2", ("gui", "dev", "build")),
+    "pyside6-addons": ("6.8.0.2", ("gui", "dev", "build")),
+    "shiboken6": ("6.8.0.2", ("gui", "dev", "build")),
+    "pikepdf": ("9.11.", TARGETS),
+}
+
+
+@pytest.mark.parametrize("name", sorted(FLOOR_PINS))
+def test_locks_pin_the_releases_that_meet_the_floors(name):
+    version, targets = FLOOR_PINS[name]
+    for target in targets:
+        pins = {_pin(req) for req, _ in _rows(target)
+                if canonicalize_name(req.name) == name}
+        assert pins, f"{target}.txt does not pin {name}"
+        if version.endswith("."):
+            assert all(pin.startswith(version) for pin in pins), (target, pins)
+        else:
+            assert pins == {version}, (target, pins)
+
+
+def test_floor_pins_are_read_at_their_own_time(locks):
+    later = locks.load_policy(ROOT / "pyproject.toml")["resolve-package-at"]
+    for name in FLOOR_PINS:
+        assert name in later, name
+    # The releases with fixes for known vulnerabilities (#385) are read at
+    # their own time too; they raise no minimum (see below).
+    for name in FIXED_RELEASES:
+        assert name in later, name
+
+
+# #385/#320: the release with fixes for known vulnerabilities, on every
+# Python it supports, and the newest that installs on the older ones. The
+# floor (requires-python, the declared dependencies) does not move for it.
+FIXED_RELEASES = {
+    # name: (fixed release, its oldest Python, the release older Pythons
+    # get, an older release the declared floors must still admit)
+    "certifi": ("2026.10.23", None, None, "2026.5.20"),
+    "urllib3": ("2.8.0", None, None, "2.7.0"),
+    "pillow": ("13.0.0", "3.11", "12.3.0", "12.3.0"),
+    "soupsieve": ("4.1.1", "3.11.5", "2.10", "2.10"),
+}
+
+
+def _env(full_version):
+    version = ".".join(full_version.split(".")[:2])
+    return {**ENVIRONMENTS[0], "python_version": version,
+            "python_full_version": full_version}
+
+
+@pytest.mark.parametrize("name", sorted(FIXED_RELEASES))
+def test_locks_keep_the_fixed_releases_where_they_install(locks, project, name):
+    fixed, oldest, older, admitted = FIXED_RELEASES[name]
+    # The Docker image and the release builds run Python 3.12.
+    environments = {"3.12.0": fixed, "3.10.0": older or fixed}
+    if oldest:
+        environments[oldest + ("" if oldest.count(".") == 2 else ".0")] = fixed
     for target in TARGETS:
-        text = (ROOT / "requirements" / f"{target}.txt").read_text(encoding="utf-8")
-        assert "python_full_version < '3.11.5'" not in text, target
-        assert "soupsieve==2." not in text, target
+        rows = [req for req, _ in _rows(target) if canonicalize_name(req.name) == name]
+        if not rows:
+            continue
+        for full_version, expected in environments.items():
+            pins = {_pin(req) for req in rows
+                    if req.marker is None or req.marker.evaluate(_env(full_version))}
+            assert pins == {expected}, (target, full_version, pins)
+    # The declared dependencies raise no security minimum for these: an
+    # install that has an older release keeps working.
+    declared = [Requirement(line) for extras in locks.TARGETS.values()
+                for line in locks.target_requirements(project, extras)]
+    for req in declared:
+        if canonicalize_name(req.name) == name:
+            assert req.specifier.contains(admitted), str(req)
 
 
 def test_lock_policy_times_are_utc(locks):
@@ -173,12 +247,23 @@ RELEASE_ENV_CHECK = "python scripts/lock_dependencies.py --check-installed build
 RELEASE_BUILD = "python build_app.py --no-install"
 
 
-def _release_workflow():
-    return yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text(
+# The release workflow; its desktop build job is the reusable
+# desktop-build.yml it calls on a tag.
+RELEASE_WORKFLOWS = ("release.yml", "desktop-build.yml")
+
+
+def _workflow(name):
+    return yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(
         encoding="utf-8"))
 
 
+def _release_workflow():
+    return _workflow("release.yml")
+
+
 def _release_steps(job="build"):
+    if job == "build":
+        return _workflow("desktop-build.yml")["jobs"]["build"]["steps"]
     return _release_workflow()["jobs"][job]["steps"]
 
 
@@ -186,12 +271,16 @@ def _release_step_running(command):
     steps = _release_steps()
     found = [i for i, step in enumerate(steps)
              if command in step.get("run", "").splitlines()]
-    assert len(found) == 1, f"{command!r} runs {len(found)} times in release.yml"
+    assert len(found) == 1, f"{command!r} runs {len(found)} times in desktop-build.yml"
     return found[0], steps[found[0]]
 
 
+def _release_runs():
+    return [run for name in RELEASE_WORKFLOWS for run in _workflow_runs(name)]
+
+
 def test_release_workflow_installs_the_build_lock():
-    runs = "\n".join(_workflow_runs("release.yml"))
+    runs = "\n".join(_release_runs())
     assert RELEASE_INSTALL in runs
     assert "pip install pyinstaller" not in runs
 
@@ -204,7 +293,7 @@ def test_release_workflow_installs_nothing_unpinned():
         for line in step.get("run", "").splitlines():
             if "pip install" in line:
                 assert line.strip() == RELEASE_INSTALL, line
-    for run in _workflow_runs("release.yml"):
+    for run in _release_runs():
         for line in run.splitlines():
             if "pip install" in line:
                 assert "--require-hashes --only-binary :all:" in line, line
@@ -216,8 +305,10 @@ def test_release_builds_only_after_the_full_lock_check(locks):
     # #316: the tag's locks must be what its pyproject.toml generates, row
     # for row; the recorded input digest alone does not show that.
     workflow = _release_workflow()
-    assert "locks" in workflow["jobs"]["build"]["needs"]
-    assert "needs.locks.result == 'success'" in workflow["jobs"]["build"]["if"]
+    # Without an `if`, the build runs only when the locks job succeeded.
+    assert workflow["jobs"]["build"]["needs"] == "locks"
+    assert "if" not in workflow["jobs"]["build"]
+    assert workflow["jobs"]["build"]["uses"] == "./.github/workflows/desktop-build.yml"
     (step,) = [s for s in _release_steps("locks") if "run" in s]
     lines = step["run"].splitlines()
     # uv comes from its hashed wheel, at the release the locks are made with.
@@ -252,6 +343,14 @@ def test_release_builds_in_a_new_environment():
     steps = _release_steps()
     (setup,) = [i for i, step in enumerate(steps)
                 if str(step.get("uses", "")).startswith("actions/setup-python@")]
+    # #320: the Linux legs build in their Debian 11 container with the
+    # image's Python; setup-python serves the other legs.
+    assert steps[setup]["if"] == "runner.os != 'Linux'"
+    linux = [cell for cell in _workflow("desktop-build.yml")["jobs"]["build"]
+             ["strategy"]["matrix"]["include"] if "container" in cell]
+    assert [cell["platform"] for cell in linux] == ["linux-x64", "linux-arm64"]
+    for cell in linux:
+        assert cell["container"].startswith("python:3.12-bullseye@sha256:")
     create, step = _release_step_running('python -m venv "$RUNNER_TEMP/build-env"')
     assert create == setup + 1
     assert "if" not in step and step["shell"] == "bash"

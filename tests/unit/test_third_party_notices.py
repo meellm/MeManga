@@ -11,8 +11,10 @@ the installed distributions and Playwright browser builds in the image),
 and fails when a component - native libraries included - has no license
 text; there is no warning-only path. These tests drive it with
 real `importlib.metadata` distributions built in a temp dir, plus static
-guards that the release spec, workflow and Dockerfile generate, check and
-ship the file. The real PyInstaller and Docker builds only run on CI.
+guards that the release spec, workflow and Dockerfile generate and check
+the file. The Docker image ships it; the desktop downloads do not carry
+it (it is kept as a build record). The real PyInstaller and Docker builds
+only run on CI.
 """
 
 from __future__ import annotations
@@ -35,7 +37,9 @@ NOTICES_PY = REPO_ROOT / "packaging" / "third_party_notices.py"
 LICENSES = REPO_ROOT / "packaging" / "licenses"
 SPEC = REPO_ROOT / "packaging" / "memanga-release.spec"
 BUILD_APP = REPO_ROOT / "build_app.py"
-WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
+# The desktop build job; release.yml calls it on a tag.
+WORKFLOW = REPO_ROOT / ".github" / "workflows" / "desktop-build.yml"
+RELEASE_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
 DOCKERFILE = REPO_ROOT / "Dockerfile"
 DOCKERIGNORE = REPO_ROOT / ".dockerignore"
 
@@ -172,6 +176,76 @@ def test_pyside6_wheel_without_license_file_gets_lgpl_and_gpl_texts(tmp_path):
     assert comp.appendix == ("LGPL-3.0", "GPL-3.0")
     assert "https://doc.qt.io/qt-6.11/licenses-used-in-qt.html" in comp.note
     assert "not reproduced" in comp.note
+
+
+# Qt for Python 6.8 wheels (PySide6, PySide6_Essentials, PySide6_Addons,
+# shiboken6 6.8.0.2) declare an unversioned "LGPL" with these two
+# classifiers, as their wheels' METADATA on PyPI shows; the Windows wheels
+# also carry LicenseRef-Qt-Commercial.txt in the dist-info. Their sources
+# are LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR
+# GPL-3.0-only.
+QT_68_CLASSIFIERS = (
+    "License :: OSI Approved :: GNU Library or Lesser General Public License (LGPL)",
+    "License :: Other/Proprietary License",
+)
+QT_FOR_PYTHON_SPDX = "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
+
+
+def _qt68_dist(site, name, *, windows=False, license="LGPL",
+               classifiers=QT_68_CLASSIFIERS):
+    files = {f"{name}/__init__.py": ""}
+    if windows:
+        files[f"{name}-6.8.0.2.dist-info/LicenseRef-Qt-Commercial.txt"] = (
+            "Qt commercial license agreement\n")
+    return _dist(site, name, "6.8.0.2", license=license,
+                 classifiers=classifiers, homepage="https://pyside.org",
+                 files=files)
+
+
+@pytest.mark.parametrize("windows", [False, True], ids=["linux-macos", "windows"])
+@pytest.mark.parametrize("name", ["PySide6", "PySide6_Essentials", "PySide6_Addons",
+                                  "shiboken6"])
+def test_qt_for_python_68_unversioned_lgpl_is_its_lgpl_3(tmp_path, name, windows):
+    """The pinned Qt for Python 6.8.0.2 wheels name no LGPL version; they
+    are listed under the license of their sources with the LGPL-3.0 and
+    GPL-3.0 texts, and the note says what the metadata declared. The
+    commercial license file in the Windows wheels is not a notice."""
+    comp = notices.dist_component(_qt68_dist(tmp_path / "site", name, windows=windows))
+
+    assert comp.license == QT_FOR_PYTHON_SPDX
+    assert comp.appendix == ("LGPL-3.0", "GPL-3.0")
+    assert comp.files == []
+    note = " ".join(comp.note.split())
+    assert 'declares only "LGPL"' in note
+    assert "GNU Library or Lesser General Public License (LGPL)" in note
+    assert "Other/Proprietary License" in note
+    assert f"licensed {QT_FOR_PYTHON_SPDX}" in note
+    assert "used here under the LGPL-3.0" in note
+    assert notices.is_lgpl(comp)
+    if name == "shiboken6":
+        assert "ships no license file" in note
+        assert "licenses-used-in-qt" not in note
+    else:
+        assert "https://doc.qt.io/qt-6.8/licenses-used-in-qt.html" in note
+
+
+@pytest.mark.parametrize("name, license, classifiers", [
+    # The same declaration on anything but Qt for Python: version unknown.
+    ("somelib", "LGPL", QT_68_CLASSIFIERS),
+    # Qt for Python declaring less, or something else.
+    ("PySide6_Essentials", "LGPL", ()),
+    ("PySide6_Essentials", "LGPL", QT_68_CLASSIFIERS[:1]),
+    ("PySide6_Essentials", None, ()),
+    ("shiboken6", "GPL",
+     ("License :: OSI Approved :: GNU General Public License (GPL)",)),
+    ("PySide6", "Other/Proprietary License", QT_68_CLASSIFIERS[1:]),
+], ids=["other-dist", "no-classifiers", "no-proprietary", "undeclared", "gpl-only",
+        "proprietary-only"])
+def test_unversioned_or_gpl_only_declarations_still_fail_closed(tmp_path, name, license,
+                                                               classifiers):
+    dist = _qt68_dist(tmp_path / "site", name, license=license, classifiers=classifiers)
+    with pytest.raises(notices.NoticesError, match=f"{name} 6.8.0.2 ships no license"):
+        notices.dist_component(dist)
 
 
 def test_mpl_distribution_without_file_points_to_mpl_text(tmp_path):
@@ -388,11 +462,14 @@ def test_override_without_license_text_is_rejected(tmp_path, license_file):
 
 
 # ── Third-party code compiled into Qt PDF (issue #382) ──────────────────
-# As the README.chromium files at the pinned commit give them.
-QT_PDF_PARTS = {"PDFium", "The Chromium Project", "Abseil 56945519b5d1",
-                "FreeType 2.13.3-307-g27c1cb10a", "fast_float 7.0.0",
-                "ICU 74.2", "libjpeg-turbo 3.1.0", "libpng 1.6.58",
-                "zlib 1.3.1"}
+# The Qt release of the locked PySide6 (6.8.0.2), and the components as
+# the README.chromium files at the commit qtwebengine v6.8.0 pins give
+# them.
+QT_PDF_QT = "6.8.0"
+QT_PDF_PARTS = {"PDFium", "The Chromium Project", "Abseil 10f3e6117b11",
+                "FreeType 2.13.2-100-g576177824", "harfbuzz-ng 8.3.0-53",
+                "ICU 73.1", "libjpeg-turbo 2.1.5.1", "libpng 1.6.37",
+                "zlib 1.3.0.1"}
 
 
 def test_qt_pdf_entry_covers_every_component_qt_lists():
@@ -406,7 +483,7 @@ def test_qt_pdf_entry_covers_every_component_qt_lists():
     # A PySide6 update must refresh the texts from the matching Qt release.
     assert entry.qt == notices.qt_version(pyside)
     assert {c.title for c in entry.components} == {
-        f"{part} (in Qt PDF 6.11.1)" for part in QT_PDF_PARTS}
+        f"{part} (in Qt PDF {QT_PDF_QT})" for part in QT_PDF_PARTS}
     texts = {c.title.split(" ")[0]: "\n".join(t for _, t in c.files)
              for c in entry.components}
     assert "The PDFium Authors" in texts["PDFium"]
@@ -415,9 +492,12 @@ def test_qt_pdf_entry_covers_every_component_qt_lists():
     assert "The FreeType Project LICENSE" in texts["FreeType"]
     assert "Independent JPEG Group" in texts["libjpeg-turbo"]
     assert "Jean-loup Gailly" in texts["zlib"]
+    assert '"Old MIT" license' in texts["harfbuzz-ng"]
+    assert "UNICODE, INC. LICENSE AGREEMENT" in texts["ICU"]
+    assert "PNG Reference Library License version 2" in texts["libpng"]
     for comp in entry.components:
         assert comp.files and all(text.strip() for _, text in comp.files)
-        assert "qtwebengine-chromium/blob/58c11ad" in comp.note
+        assert "qtwebengine-chromium/blob/f8edd3c" in comp.note
 
 
 def test_embedded_entry_without_license_text_is_rejected(tmp_path):
@@ -435,7 +515,7 @@ def test_embedded_entry_without_license_text_is_rejected(tmp_path):
 def _qt_pdf_bundle(tmp_path):
     """The Qt PDF library as the PySide6-Addons wheel ships it."""
     site = tmp_path / "site"
-    addons = _dist(site, "PySide6_Addons", "6.11.1",
+    addons = _dist(site, "PySide6_Addons", "6.8.0.2",
                    license_expr="LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
                    files={"PySide6/Qt/lib/libQt6Pdf.so.6": b"\x7fELF"})
     return addons, site / "PySide6" / "Qt" / "lib" / "libQt6Pdf.so.6"
@@ -447,7 +527,7 @@ def test_bundle_with_qt_pdf_reproduces_its_third_party_licenses(
     out = tmp_path / "dist" / "THIRD_PARTY_NOTICES.txt"
     notices.write_bundle_notices([str(lib)], out, label="Linux desktop app",
                                  project_root=project, extra=(), dists=[addons],
-                                 qt="6.11.1")
+                                 qt=QT_PDF_QT)
     text = out.read_text(encoding="utf-8")
     sections = notices._sections(text)
     (entry,) = notices.load_embedded()
@@ -477,7 +557,7 @@ def test_qt_pdf_texts_for_another_qt_release_fail_closed(
         tmp_path, project, psf, qt):
     addons, lib = _qt_pdf_bundle(tmp_path)
     out = tmp_path / "dist" / "THIRD_PARTY_NOTICES.txt"
-    with pytest.raises(notices.NoticesError, match=r"Qt PDF.*Qt 6\.11\.1"):
+    with pytest.raises(notices.NoticesError, match=r"Qt PDF.*Qt 6\.8\.0"):
         notices.write_bundle_notices([str(lib)], out, label="Linux desktop app",
                                      project_root=project, extra=(),
                                      dists=[addons], qt=qt)
@@ -709,6 +789,26 @@ def test_cli_generate_reports_incomplete_notices(tmp_path, project, monkeypatch,
      "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"),
     ("LIBFFI-LICENSE.txt",
      "2c9c2acb9743e6b007b91350475308aee44691d96aa20eacef8e199988c8c388"),
+    # Qt PDF's components, byte for byte from the qtwebengine-chromium
+    # commit qtwebengine v6.8.0 pins (third_party_embedded.json "source").
+    ("qtpdf/ABSEIL-LICENSE.txt",
+     "c79a7fea0e3cac04cd43f20e7b648e5a0ff8fa5344e644b0ee09ca1162b62747"),
+    ("qtpdf/FREETYPE-FTL.txt",
+     "08c135755dd589039470f1fdbb400daaabaaa50d0b366d19cebff4d22986baa1"),
+    ("qtpdf/HARFBUZZ-COPYING.txt",
+     "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64"),
+    ("qtpdf/ICU-LICENSE.txt",
+     "f3005e195ff74d8812cc1f182a1c446fab678d70a10e3dada497585befee5416"),
+    ("qtpdf/LIBJPEG-TURBO-LICENSE.md",
+     "60c756742db3ad1913304e8b13f0e86e22e51adb50cc0b3333c163f7e45ceec1"),
+    ("qtpdf/LIBJPEG-TURBO-README.ijg",
+     "4b7b9f8c03bb8d60270dfd12684e70ab21e4abfd27e73905cd1a7c4cae6f5cdb"),
+    ("qtpdf/LIBPNG-LICENSE.txt",
+     "bf5e22b9dce8464064ae17a48ea1133c3369ac9e1d80ef9e320e5219aa14ea9b"),
+    ("qtpdf/PDFIUM-LICENSE.txt",
+     "1fe9dea718fbd75cf149adaf4d8a22a4335604d964ddb76d1b45383dec8668c9"),
+    ("qtpdf/ZLIB-LICENSE.txt",
+     "e1cfcc55c325b3f78cf55df9664abaa066e2271dffe8213347d9fccdfbac8f2c"),
 ])
 def test_vendored_license_texts_are_unmodified(name, sha256):
     assert hashlib.sha256((LICENSES / name).read_bytes()).hexdigest() == sha256
@@ -727,7 +827,7 @@ def _step(name):
     raise AssertionError(f"workflow step missing: {name}")
 
 
-def test_release_spec_generates_and_embeds_notices():
+def test_release_spec_generates_notices():
     text = SPEC.read_text(encoding="utf-8")
     assert "third_party_notices.py" in text
     # Anchor on the call itself; comments may mention the function by name.
@@ -739,14 +839,49 @@ def test_release_spec_generates_and_embeds_notices():
         assert toc in args
     assert "generated_dirs=(workpath,)" in text
     assert "os.path.join(DISTPATH, _notices.FILENAME)" in text
-    assert 'a.datas.append((_notices.FILENAME, _notices_path, "DATA"))' in text
-    assert text.index("a.datas.append((_notices.FILENAME") < text.index("exe = EXE(")
 
 
 def test_build_app_moves_notices_into_release_dir():
     text = BUILD_APP.read_text(encoding="utf-8")
     assert 'NOTICES = "THIRD_PARTY_NOTICES.txt"' in text
     assert "DIST_TMP / NOTICES" in text and "RELEASE_DIR / NOTICES" in text
+
+
+@pytest.mark.parametrize("onedir", [True, False])
+def test_notices_stay_out_of_every_payload(tmp_path, monkeypatch, onedir):
+    """The notices are generated and checked for every desktop build, but no
+    download carries them: the spec adds nothing to what PyInstaller packs
+    once they are written, and build_app.py leaves them beside the app in
+    release/, not inside it."""
+    text = SPEC.read_text(encoding="utf-8")
+    assert "a.datas.append(" not in text
+    after_notices = text.split("except _notices.NoticesError", 1)[1]
+    assert "_notices_path" not in after_notices
+    assert "_notices.FILENAME" not in after_notices
+
+    build_app = _load_build_app()
+    dist, build, release = tmp_path / "dist", tmp_path / "build", tmp_path / "release"
+    monkeypatch.setattr(build_app, "DIST_TMP", dist)
+    monkeypatch.setattr(build_app, "BUILD_TMP", build)
+    monkeypatch.setattr(build_app, "RELEASE_DIR", release)
+    monkeypatch.setattr(build_app, "ONEDIR", onedir)
+    exe = build_app._exe_name()
+    if onedir:
+        (dist / "MeManga" / "_internal").mkdir(parents=True)
+        (dist / "MeManga" / exe).write_bytes(b"launcher")
+    else:
+        dist.mkdir()
+        (dist / exe).write_bytes(b"launcher")
+    build.mkdir()
+    (dist / build_app.NOTICES).write_text("notices\n", encoding="utf-8")
+
+    app = build_app.collect_artifact()
+
+    assert app == release / ("MeManga" if onedir else exe)
+    assert (release / build_app.NOTICES).read_text(encoding="utf-8") == "notices\n"
+    shipped = list(app.rglob("*")) if onedir else [app]
+    assert shipped and not [p for p in shipped if "THIRD_PARTY_NOTICES" in p.name]
+    assert not dist.exists() and not build.exists()
 
 
 def test_workflow_checks_notices_before_packaging():
@@ -761,28 +896,34 @@ def test_workflow_checks_notices_before_packaging():
     assert "if" not in check, "every platform must run the notices check"
 
 
-def test_workflow_ships_notices_with_every_asset():
+def test_workflow_keeps_notices_as_a_build_record_only():
+    """Every leg uploads its notices as their own workflow artifact, for
+    audit; the release takes only the MeManga-* artifacts, and nothing puts
+    the notices into an archive or the macOS app."""
+    text = WORKFLOW.read_text(encoding="utf-8")
     _, package = _step("Package artifact for upload")
-    run = package["run"]
-    assert 'notices="${base}-THIRD_PARTY_NOTICES.txt"' in run
-    assert "notices_path=$notices" in run
-    # The Linux tarball holds the one-folder app, whose notices sit at its
-    # top level (issue #381).
-    assert 'tar -czf "${base}.tar.gz" "$base"' in run
-    _, gate = _step("Verify Linux archive preserves the executable bit")
-    assert 'third_party_notices.py check \\\n' in gate["run"]
-    assert '"$workdir/$asset/THIRD_PARTY_NOTICES.txt"' in gate["run"]
-
-
-def test_workflow_bundles_notices_in_macos_app():
-    _, build = _step("Package macOS app bundle")
-    assert "--resource release/THIRD_PARTY_NOTICES.txt" in build["run"]
-    for name in ("Validate packaged macOS app bundle",
-                 "Verify release zip is signed, stapled and notarized"):
-        _, step = _step(name)
-        assert "--require-resource THIRD_PARTY_NOTICES.txt" in step["run"]
-    # Resources are added before signing so the bundle seal covers them.
-    assert _step("Package macOS app bundle")[0] < _step("Sign macOS app bundle")[0]
+    assert "NOTICES" not in package["run"]
+    _, upload = _step("Upload artifact")
+    assert upload["with"]["name"] == "MeManga-${{ matrix.platform }}"
+    assert "NOTICES" not in upload["with"]["path"]
+    upload_i, _ = _step("Upload artifact")
+    record_i, record = _step("Upload third-party notices")
+    assert upload_i < record_i
+    assert str(record["uses"]).startswith("actions/upload-artifact@")
+    assert "if" not in record, "every leg keeps its notices"
+    assert record["with"] == {
+        "name": "third-party-notices-${{ matrix.platform }}",
+        "path": "release/THIRD_PARTY_NOTICES.txt",
+        "if-no-files-found": "error",
+        "retention-days": 90,
+    }
+    for gone in ("notices_path", "--resource", "--require-resource",
+                 "$workdir/$asset/THIRD_PARTY_NOTICES.txt"):
+        assert gone not in text, gone
+    release = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+    (download,) = [s for s in release["jobs"]["release"]["steps"]
+                   if str(s.get("uses", "")).startswith("actions/download-artifact@")]
+    assert download["with"]["pattern"] == "MeManga-*"
 
 
 def test_dockerfile_generates_and_checks_notices():
@@ -846,7 +987,9 @@ def test_lgpl_section_gives_exact_sources_and_project_source(tmp_path, project, 
     assert "foo 1.0" not in section
     assert ("https://download.qt.io/official_releases/QtForPython/pyside6/"
             "PySide6-6.11.1-src/") in section
-    assert "https://download.qt.io/official_releases/qt/6.11/6.11.1/single/" in section
+    assert "https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.11.1" in section
+    assert "https://download.qt.io/archive/qt/6.11/6.11.1/single/" in section
+    assert "/official_releases/qt/" not in section
     assert "https://pypi.org/project/img2pdf/0.6.3/#files" in section
     # Shiboken6 has no Qt runtime of its own.
     shiboken = section.split("  shiboken6 6.11.1 (", 1)[1].split("\n\n", 1)[0]
@@ -865,8 +1008,33 @@ def test_lgpl_section_gives_exact_sources_and_project_source(tmp_path, project, 
 
 def test_lgpl_section_qt_version_defaults_to_the_wheel_version(tmp_path, project, python):
     text = _render(project, python, _lgpl_components(tmp_path), layout="onedir")
-    assert "/official_releases/qt/6.11/6.11.1/single/" in _lgpl_text(text)
+    assert "/archive/qt/6.11/6.11.1/single/" in _lgpl_text(text)
     assert notices.qt_version("6.4.0.1") == "6.4.0"
+
+
+def test_lgpl_section_for_the_qt_for_python_68_fix_release(tmp_path, project, python):
+    """PySide6 6.8.0.2 is a fix release of Qt for Python on Qt 6.8.0. Qt's
+    6.8.0.2 download folder holds the 6.8.0 source archive, so the release
+    tag is named too; the Qt 6.8.0 runtime source is in Qt's archive, where
+    older releases move."""
+    site = tmp_path / "site"
+    comps = [notices.dist_component(_qt68_dist(site, name))
+             for name in ("PySide6_Essentials", "shiboken6")]
+    text = _render(project, python, comps, layout="onefile")
+
+    section = _lgpl_text(text)
+    assert f"  PySide6_Essentials 6.8.0.2 ({QT_FOR_PYTHON_SPDX})" in section
+    assert f"  shiboken6 6.8.0.2 ({QT_FOR_PYTHON_SPDX})" in section
+    assert ("https://download.qt.io/official_releases/QtForPython/pyside6/"
+            "PySide6-6.8.0.2-src/") in section
+    assert "Qt for Python 6.8.0.2 source at its release tag v6.8.0.2:" in section
+    assert "https://code.qt.io/cgit/pyside/pyside-setup.git/tag/?h=v6.8.0.2" in section
+    assert "Qt 6.8.0 source (the Qt runtime in this wheel):" in section
+    assert "https://download.qt.io/archive/qt/6.8/6.8.0/single/" in section
+    shiboken = section.split("  shiboken6 6.8.0.2 (", 1)[1].split("\n\n", 1)[0]
+    assert "Qt 6.8.0 source" not in shiboken
+    assert "----- LGPL-3.0.txt -----" in text and "----- GPL-3.0.txt -----" in text
+    assert notices.check_text(text, ["pyside6-essentials", "shiboken6"]) == []
 
 
 @pytest.mark.parametrize("layout, phrase", [
@@ -942,9 +1110,15 @@ def test_bundle_notices_fail_on_gpl_only_file(tmp_path, project):
     assert not out.exists()
 
 
+def _notices_of(root):
+    # Where _onedir_app writes the build's notices: beside the folder, as
+    # build_app.py leaves them in release/.
+    return root.parent / notices.FILENAME
+
+
 def _onedir_app(tmp_path, project, python, *, windows=False):
-    """A one-folder app as build_app.py leaves it: launcher, _internal/ with
-    the LGPL files, notices at the top."""
+    """A one-folder app as build_app.py leaves it: launcher and _internal/
+    with the LGPL files; the notices beside the folder, not inside it."""
     root = tmp_path / "MeManga"
     internal = root / notices.CONTENTS_DIR
     files = {
@@ -965,7 +1139,7 @@ def _onedir_app(tmp_path, project, python, *, windows=False):
     (root / ("MeManga.exe" if windows else "MeManga")).write_bytes(
         b"MZ" if windows else b"\x7fELF")
     text = _render(project, python, _lgpl_components(tmp_path), layout="onedir")
-    (root / notices.FILENAME).write_text(text, encoding="utf-8")
+    _notices_of(root).write_text(text, encoding="utf-8")
     return root
 
 
@@ -974,26 +1148,26 @@ def test_check_bundle_requires_qt_pdf_entries_when_it_ships_qt_pdf(
     root = _onedir_app(tmp_path, project, python)
     lib = root / notices.CONTENTS_DIR / "PySide6" / "Qt" / "lib" / "libQt6Pdf.so.6"
     lib.write_bytes(b"\x7fELF")
-    problems = notices.bundle_problems(root)
+    problems = notices.bundle_problems(root, _notices_of(root))
     assert any("ships Qt PDF but THIRD_PARTY_NOTICES.txt has no entry for PDFium"
                in p for p in problems), problems
     # Notices that carry the entries pass. _onedir_app already built the
     # components' distributions under tmp_path.
     text = _render(project, python, _lgpl_components(tmp_path / "entries")
                    + notices.load_embedded()[0].components, layout="onedir")
-    (root / notices.FILENAME).write_text(text, encoding="utf-8")
-    assert notices.bundle_problems(root) == []
+    _notices_of(root).write_text(text, encoding="utf-8")
+    assert notices.bundle_problems(root, _notices_of(root)) == []
 
 
 @pytest.mark.parametrize("windows", [False, True])
 def test_check_bundle_accepts_replaceable_onedir_app(tmp_path, project, python, windows):
-    assert notices.bundle_problems(_onedir_app(tmp_path, project, python,
-                                               windows=windows)) == []
+    root = _onedir_app(tmp_path, project, python, windows=windows)
+    assert notices.bundle_problems(root, _notices_of(root)) == []
 
 
 def test_check_bundle_flags_onefile_build(tmp_path):
     (tmp_path / "MeManga").write_bytes(b"\x7fELF")
-    assert notices.bundle_problems(tmp_path) == [
+    assert notices.bundle_problems(tmp_path, tmp_path / notices.FILENAME) == [
         f"{tmp_path} has no _internal folder (not a one-folder build)"]
 
 
@@ -1005,7 +1179,12 @@ def test_check_bundle_flags_onefile_build(tmp_path):
     (lambda r: (r / "_internal" / "shiboken6" / "__init__.py").unlink(),
      "Shiboken6 Python package source is not a separate file"),
     (lambda r: (r / "MeManga").unlink(), "has no MeManga launcher"),
-    (lambda r: (r / notices.FILENAME).unlink(), "is missing or empty"),
+    (lambda r: _notices_of(r).unlink(), "is missing or empty"),
+    # The notices stay out of the download (the folder users get).
+    (lambda r: (r / notices.FILENAME).write_text("x", encoding="utf-8"),
+     "ships THIRD_PARTY_NOTICES.txt, but the third-party notices stay out"),
+    (lambda r: (r / "_internal" / notices.FILENAME).write_text("x", encoding="utf-8"),
+     "ships _internal/THIRD_PARTY_NOTICES.txt, but the third-party notices stay out"),
     (lambda r: (r / "_internal" / "libQt6VirtualKeyboard.so.6").write_bytes(b"\x7fELF"),
      "ships libQt6VirtualKeyboard.so.6, which is not available under the LGPL"),
     (lambda r: (r / "_internal" / "shiboken6" / "libshiboken6.abi3.so.6.11")
@@ -1017,17 +1196,21 @@ def test_check_bundle_flags_onefile_build(tmp_path):
 def test_check_bundle_flags_problems(tmp_path, project, python, mutate, problem):
     root = _onedir_app(tmp_path, project, python)
     mutate(root)
-    problems = notices.bundle_problems(root)
+    problems = notices.bundle_problems(root, _notices_of(root))
     assert any(problem in p for p in problems), problems
 
 
 def test_check_bundle_cli(tmp_path, project, python, capsys):
     root = _onedir_app(tmp_path, project, python)
-    assert notices.main(["check-bundle", str(root)]) == 0
+    args = ["check-bundle", str(root), "--notices", str(_notices_of(root))]
+    assert notices.main(args) == 0
     assert f"OK: {root}" in capsys.readouterr().out
     (root / "_internal" / "img2pdf.py").unlink()
-    assert notices.main(["check-bundle", str(root)]) == 1
+    assert notices.main(args) == 1
     assert "img2pdf module source" in capsys.readouterr().err
+    # The build's notices must be named; the folder does not hold them.
+    with pytest.raises(SystemExit):
+        notices.main(["check-bundle", str(root)])
 
 
 def test_release_spec_builds_replaceable_onedir_without_upx():
@@ -1074,15 +1257,6 @@ def test_release_spec_leaves_out_unused_tcl_tk():
     tk_import = re.compile(r"^\s*(?:from|import)\s+_?tkinter\b", re.M)
     for path in (REPO_ROOT / "memanga").rglob("*.py"):
         assert not tk_import.search(path.read_text(encoding="utf-8")), path
-
-
-@pytest.mark.parametrize("layout", ["onedir", "onefile"])
-def test_recovery_build_note_has_its_place_in_the_notices(
-        tmp_path, project, python, layout):
-    anchor = "MeManga's own source code, including the files"
-    assert f'_anchor = "{anchor}"' in SPEC.read_text(encoding="utf-8")
-    text = _render(project, python, _lgpl_components(tmp_path), layout=layout)
-    assert text.count(anchor) == 1
 
 
 def _notices_input(collected, platform, base_prefix):
@@ -1148,8 +1322,9 @@ def test_build_app_collects_onedir_and_checks_it():
     text = BUILD_APP.read_text(encoding="utf-8")
     assert 'ONEDIR = platform.system() != "Darwin"' in text
     assert 'DIST_TMP / "MeManga" if ONEDIR' in text
-    assert "shutil.copy2(notices_src, dest / NOTICES)" in text
+    assert "dest / NOTICES" not in text
     assert '"check-bundle"' in text
+    assert '"--notices", str(RELEASE_DIR / NOTICES)' in text
     assert "if ONEDIR and not check_bundle(artifact):" in text
 
 
@@ -1160,12 +1335,14 @@ def test_workflow_ships_windows_as_zipped_onedir_and_gates_it():
     _, playwright = _step("Verify Playwright works inside the built executable (Windows)")
     assert r'.\release\MeManga\${{ matrix.artifact_name }}' in playwright["run"]
     package_i, package = _step("Package artifact for upload")
-    assert 'mv release/MeManga "$base"' in package["run"]
-    assert "shutil.make_archive(sys.argv[1], 'zip', '.', sys.argv[1])" in package["run"]
+    # The folder inside the .zip is named after it (issue #320 script).
+    assert ('python packaging/windows/windows_package.py zip --app release/MeManga '
+            '--out "$asset"') in package["run"]
     gate_i, gate = _step("Verify Windows archive keeps LGPL files replaceable")
     assert gate["if"] == "runner.os == 'Windows'"
     assert "shutil.unpack_archive" in gate["run"]
-    assert 'third_party_notices.py check-bundle "$workdir/$base"' in gate["run"]
+    assert ('third_party_notices.py check-bundle "$workdir/$base" \\\n'
+            "  --notices release/THIRD_PARTY_NOTICES.txt") in gate["run"]
     upload_i, _ = _step("Upload artifact")
     assert package_i < gate_i < upload_i
 
@@ -1173,7 +1350,8 @@ def test_workflow_ships_windows_as_zipped_onedir_and_gates_it():
 def test_workflow_checks_linux_archive_keeps_lgpl_files_replaceable():
     _, gate = _step("Verify Linux archive preserves the executable bit")
     assert 'extracted="$workdir/$asset/${{ matrix.artifact_name }}"' in gate["run"]
-    assert 'third_party_notices.py check-bundle "$workdir/$asset"' in gate["run"]
+    assert ('third_party_notices.py check-bundle "$workdir/$asset" \\\n'
+            "  --notices release/THIRD_PARTY_NOTICES.txt") in gate["run"]
     _, check = _step("Check third-party notices")
     assert "--require img2pdf" in check["run"]
 
@@ -1186,7 +1364,7 @@ def test_docs_document_onedir_downloads_and_lgpl_replacement():
         return " ".join((REPO_ROOT / path).read_text(encoding="utf-8").split())
 
     assets = (REPO_ROOT / "docs/.vitepress/release.ts").read_text(encoding="utf-8")
-    workflow = (REPO_ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    workflow = WORKFLOW.read_text(encoding="utf-8")
     install = flat("docs/guide/install.md")
     readme = flat("README.md")
     # Released: a .zip holding the folder.
@@ -1256,9 +1434,15 @@ def test_workflow_checks_release_tag_before_building():
     tag_i, tag = _step("Check release tag matches the project version")
     build_i, _ = _step("Build release executable")
     assert tag_i < build_i
-    assert "if" not in tag, "every leg must check the tag"
+    # Every leg of a release checks the tag release.yml passes; a branch
+    # build has none.
+    assert tag["if"] == "inputs.release_tag != ''"
+    assert tag["env"] == {"RELEASE_TAG": "${{ inputs.release_tag }}"}
     assert tag["run"].strip() == (
         'python packaging/third_party_notices.py check-tag "$RELEASE_TAG"')
+    release = yaml.safe_load(RELEASE_WORKFLOW.read_text(encoding="utf-8"))
+    assert release["jobs"]["build"]["with"] == {
+        "release_tag": "${{ github.ref_name }}"}
 
 
 def test_onefile_rebuild_route_keeps_the_modified_component(tmp_path, project, python):

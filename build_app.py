@@ -9,15 +9,15 @@ Output:
     release/MeManga/MeManga       (Linux; plus _internal/)
     release/MeManga               (macOS; one file, wrapped into
                                    MeManga.app by packaging/macos_app.py)
-    release/THIRD_PARTY_NOTICES.txt
+    release/THIRD_PARTY_NOTICES.txt  (build record; not part of the app)
 
 This produces the app that ships on the GitHub release page:
     - No console window (clean double-click on Windows)
     - GUI only — no separate CLI .exe
     - Windows / Linux: one folder, not UPX-compressed, so the LGPL
       components (Qt, PySide6, Shiboken6, img2pdf) stay separate files
-      users can replace (issue #381). The notices sit at the top of the
-      folder and the release workflow archives it as .zip / .tar.gz.
+      users can replace (issue #381). The release workflow archives the
+      folder as .zip / .tar.gz.
     - On first launch the app downloads Playwright's Firefox driver
       under the user's local %APPDATA% (~80 MB, one-time) so we
       don't have to bundle 200 MB of browser into every download.
@@ -69,7 +69,8 @@ DIST_TMP = ROOT / "dist"
 # trying to remove what is actually a directory.
 RELEASE_DIR = ROOT / "release"
 # Written by the release spec next to the binary; see
-# packaging/third_party_notices.py.
+# packaging/third_party_notices.py. It is a build gate and record, kept out
+# of the app itself.
 NOTICES = "THIRD_PARTY_NOTICES.txt"
 NOTICES_TOOL = PACKAGING / "third_party_notices.py"
 # Windows / Linux builds are one folder (issue #381); macOS stays one file
@@ -182,17 +183,13 @@ def collect_artifact() -> Path | None:
     except Exception:
         pass
     # The release spec writes the third-party notices next to the binary
-    # (issue #380); every release asset ships them, so a build without
-    # them is incomplete.
+    # (issue #380) and fails the build when a bundled component has no
+    # license text, so a build without them is incomplete. They stay
+    # beside the app in release/, never inside it.
     notices_src = DIST_TMP / NOTICES
     if not notices_src.is_file():
         print(f"\n! Third-party notices not found: {notices_src}")
         return None
-    if ONEDIR:
-        # Also at the top of the folder, next to the launcher, where users
-        # see them first (issue #381); the copy in _internal/ is the one
-        # the app itself carries.
-        shutil.copy2(notices_src, dest / NOTICES)
     notices_dest = RELEASE_DIR / NOTICES
     _remove(notices_dest)
     shutil.move(str(notices_src), str(notices_dest))
@@ -204,11 +201,13 @@ def collect_artifact() -> Path | None:
 
 
 def check_bundle(folder: Path) -> bool:
-    """The LGPL components must stay separate, unpacked files next to
-    valid notices (issue #381)."""
+    """The LGPL components must stay separate, unpacked files, the notices
+    must list the third-party code inside the bundled libraries, and the
+    folder must not carry the notices file (issue #381)."""
     print("\n=== Checking notices and replaceable LGPL files ===")
     r = subprocess.run(
-        [sys.executable, str(NOTICES_TOOL), "check-bundle", str(folder)])
+        [sys.executable, str(NOTICES_TOOL), "check-bundle", str(folder),
+         "--notices", str(RELEASE_DIR / NOTICES)])
     return r.returncode == 0
 
 
@@ -239,8 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     size_mb = sum(f.stat().st_size for f in files) / (1024 * 1024)
     print(f"\n=== Release build complete ===")
     print(f"Output: {artifact}  ({size_mb:.1f} MB)")
-    print(f"Notices: {RELEASE_DIR / NOTICES}")
-    print("Ship the notices file with the app on the GitHub release page.")
+    print(f"Notices: {RELEASE_DIR / NOTICES}  (build record, not shipped)")
     return 0
 
 

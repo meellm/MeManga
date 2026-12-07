@@ -1,0 +1,914 @@
+name: Desktop build
+
+# Builds the desktop apps for Windows, macOS and Linux and checks each one
+# before it is uploaded as a workflow artifact. The Build & Release
+# workflow (release.yml) calls this workflow on a version tag and publishes
+# the MeManga-* artifacts. A push that changes the packaging runs the same
+# builds on its branch, so they are proven before a tag; nothing is
+# published from such a run.
+#
+# The third-party notices are generated and checked here as a build gate
+# (issue #380) and kept as their own artifact; they are not shipped inside
+# the downloads.
+#
+# Every leg is held to its compatibility floor (issue #320), so the
+# downloads run on older systems too: glibc 2.31 on Linux (built in
+# Debian 11, on x86_64 and aarch64), macOS 14.0 on Apple silicon and 13.5
+# on Intel, Windows 10 1809 (the installer's MinVersion).
+# packaging/check_floors.py checks the installed wheels before the build
+# and the built Linux and macOS apps after it.
+#
+# The linux-packages job makes the Linux AppImage and .deb from the
+# tarball each Linux leg checked and uploaded (issue #320), and the
+# flatpak-packages job the Flatpak bundle.
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        description: "The release tag, checked against the project version; empty for a branch build"
+        type: string
+        default: ""
+  push:
+    # Branches only: path filters do not apply to tag pushes, and a tag is
+    # built through release.yml.
+    branches: ["**"]
+    # The packaging, and the startup code only the frozen app runs. Other
+    # app changes are not built here on every push; run the workflow by
+    # hand before a tag.
+    paths:
+      - "packaging/**"
+      - "build_app.py"
+      - "requirements/build.txt"
+      - "pyproject.toml"
+      - "memanga/gui/__main__.py"
+      - ".github/workflows/desktop-build.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      # Every leg reports its own result.
+      fail-fast: false
+      matrix:
+        include:
+          # Windows and Linux ship the one-folder app (issue #381) archived
+          # under the asset's base name; artifact_name is the launcher inside
+          # release/MeManga/. macOS ships the one-file executable in an .app
+          # inside a .dmg (issue #320).
+          # platform names the leg's workflow artifacts. macos_min and
+          # glibc_floor are the leg's compatibility floor (issue #320).
+          # Windows also ships an installer, setup_name (issue #320),
+          # made by packaging/windows/memanga.iss.
+          - os: windows-latest
+            platform: windows-x64
+            artifact_name: MeManga.exe
+            asset_name: MeManga-windows-x64.zip
+            setup_name: MeManga-windows-x64-setup.exe
+          # macos-latest is an Apple Silicon (arm64) runner. The built
+          # binary ships wrapped in MeManga.app (issue #163), so the
+          # download is a normal double-clickable app, not a raw
+          # extensionless Mach-O that opens in TextEdit, on a disk image
+          # with a link to /Applications to drag it onto (issue #320).
+          # Developer ID signing and notarization are optional: both macOS
+          # legs are signed, notarized and stapled only when all of these
+          # repository secrets are set: MACOS_CERTIFICATE_BASE64 (base64 of the
+          # Developer ID Application .p12), MACOS_CERTIFICATE_PASSWORD,
+          # MACOS_CODESIGN_IDENTITY ("Developer ID Application: Name
+          # (TEAMID)"), APPLE_ID, APPLE_TEAM_ID and
+          # APPLE_APP_SPECIFIC_PASSWORD. Without them the legs ship an
+          # ad-hoc signed MeManga.app, which Gatekeeper lets the user allow
+          # once with Open Anyway.
+          - os: macos-latest
+            platform: macos-arm64
+            artifact_name: MeManga
+            asset_name: MeManga-macos-arm64.dmg
+            target_arch: arm64
+            macos_min: "14.0"
+          # macos-26-intel is GitHub's current standard x64 macOS runner
+          # image, so the x86_64 slice is built natively rather than
+          # cross-compiled from Apple Silicon.
+          - os: macos-26-intel
+            platform: macos-x64
+            artifact_name: MeManga
+            asset_name: MeManga-macos-x64.dmg
+            target_arch: x86_64
+            macos_min: "13.5"
+          # Linux builds inside Debian 11 (bullseye, glibc 2.31): a frozen
+          # app needs the glibc of the system it was built on. The image is
+          # pinned by digest (a multi-architecture index, so both legs run
+          # the same image); its Python 3.12 builds the app. The aarch64
+          # leg runs on GitHub's arm64 Ubuntu runner.
+          - os: ubuntu-24.04
+            container: python:3.12-bullseye@sha256:7cc929040c5e8cf6036c5099d62a83708427c131fb7a7c965b5ba51e995eea1c
+            platform: linux-x64
+            artifact_name: MeManga
+            asset_name: MeManga-linux-x64
+            glibc_floor: "2.31"
+          - os: ubuntu-24.04-arm
+            container: python:3.12-bullseye@sha256:7cc929040c5e8cf6036c5099d62a83708427c131fb7a7c965b5ba51e995eea1c
+            platform: linux-arm64
+            artifact_name: MeManga
+            asset_name: MeManga-linux-arm64
+            glibc_floor: "2.31"
+
+    runs-on: ${{ matrix.os }}
+    # Empty, so on the host, for the legs without a container.
+    container: ${{ matrix.container }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Detect macOS notarization credentials
+        # Issue #163: Developer ID signing and notarization need a paid
+        # Apple Developer Program membership, so they are optional. With
+        # all six secrets set this exposes macos_notarization=enabled and
+        # the signing, notarization and Gatekeeper steps below run;
+        # otherwise it exposes disabled, warns, and the leg still ships an
+        # unsigned (ad-hoc signed), unnotarized MeManga.app disk image.
+        id: notarization
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          missing=""
+          for name in MACOS_CERTIFICATE_BASE64 MACOS_CERTIFICATE_PASSWORD \
+                      MACOS_CODESIGN_IDENTITY APPLE_ID APPLE_TEAM_ID \
+                      APPLE_APP_SPECIFIC_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              missing="$missing $name"
+            fi
+          done
+          if [ -z "$missing" ]; then
+            echo "macOS notarization enabled: signing with Developer ID and notarizing"
+            echo "macos_notarization=enabled" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::macOS notarization disabled (missing secrets:$missing). Building an unsigned (ad-hoc signed), unnotarized MeManga.app disk image; macOS Gatekeeper blocks its first launch until the user allows it with Open Anyway."
+            echo "macos_notarization=disabled" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Python
+        # The Linux leg uses the Python 3.12 of its Debian 11 container.
+        if: runner.os != 'Linux'
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Create the isolated build environment
+        # setup-python selects the runner's shared Python, which can hold
+        # tools of its own (pipx and its dependencies on Windows); on Linux
+        # it is the container image's Python. The build uses a new
+        # environment without access to them, so the check below can keep
+        # requiring exactly the lock. GITHUB_PATH puts its python first from
+        # the next step on.
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/build-env"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cygpath -w "$RUNNER_TEMP/build-env/Scripts" >> "$GITHUB_PATH"
+          else
+            echo "$RUNNER_TEMP/build-env/bin" >> "$GITHUB_PATH"
+          fi
+
+      - name: Confirm the build Python is isolated
+        # In the default shell of each leg, the one the install step uses,
+        # and before anything is installed.
+        run: |
+          python -c "import os, sys; env = os.path.join(os.environ['RUNNER_TEMP'], 'build-env'); sys.exit(None if os.path.samefile(sys.prefix, env) else f'{sys.prefix} is not the build environment')"
+
+      - name: Check release tag matches the project version
+        # Issue #381: the notices direct users to tag v<project version>
+        # for the source and build files of their download. A tag that
+        # differs (a typo, or a version bump that was not tagged) would
+        # point them at a different tree, so it fails before any build.
+        # Only release.yml passes a tag; a branch build has none to check.
+        if: inputs.release_tag != ''
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: python packaging/third_party_notices.py check-tag "$RELEASE_TAG"
+
+      - name: Install Linux system libraries for Qt/XCB + image plugins
+        # The Qt6 XCB platform plugin (libqxcb.so) and the imageformats
+        # plugins link against XCB / xkbcommon / GL / fontconfig system
+        # libraries that PyInstaller bundles; without them the frozen app
+        # fails on a plain desktop with "qt.qpa.plugin: Could not load the
+        # Qt platform plugin 'xcb'". The script installs them, from a fixed
+        # Debian snapshot, as root in the Debian 11 container (issue #320).
+        if: runner.os == 'Linux'
+        timeout-minutes: 15
+        shell: bash
+        run: bash packaging/linux/build_base.sh
+
+      - name: Install dependencies
+        # Issue #316: only the release pins (hashes, PyInstaller included),
+        # which the locks job checked. --require-hashes fails on any row
+        # without a hash; --only-binary installs wheels only, because
+        # building an sdist would fetch its build tools unpinned and
+        # unchecked; --force-reinstall downloads and hash-checks every row
+        # even when the environment already has that version. pip stays the
+        # one the new environment started with: upgrading it would be an
+        # unpinned download.
+        run: |
+          python -m pip install --require-hashes --only-binary :all: --force-reinstall -r requirements/build.txt
+
+      - name: Check the build environment holds only the lock
+        # Fails the release before it builds when the build Python has a
+        # package requirements/build.txt does not pin, another version of
+        # one it does, more than one copy of one, one installed from a URL
+        # or path, or misses one of its rows for this platform. Only pip is
+        # allowed besides. It compares names and versions; the file
+        # contents are the ones the install step just hash-checked.
+        run: python scripts/lock_dependencies.py --check-installed build
+
+      - name: Check the installed wheels meet the compatibility floors
+        # Issue #320: a frozen app needs what its wheels and its interpreter
+        # need. Fails before the build when a wheel's manylinux / macosx tag
+        # or the build Python asks for a newer system than the leg's floor.
+        shell: bash
+        env:
+          GLIBC_FLOOR: ${{ matrix.glibc_floor }}
+          MACOS_FLOOR: ${{ matrix.macos_min }}
+        run: |
+          python packaging/check_floors.py wheels \
+            ${GLIBC_FLOOR:+--glibc "$GLIBC_FLOOR"} ${MACOS_FLOOR:+--macos "$MACOS_FLOOR"}
+
+      - name: Import Developer ID signing certificate
+        # Decode the Developer ID Application .p12 into a throwaway
+        # keychain on the runner so PyInstaller and codesign can use it.
+        # The keychain password is random per run; nothing is persisted.
+        if: steps.notarization.outputs.macos_notarization == 'enabled'
+        shell: bash
+        env:
+          MACOS_CERTIFICATE_BASE64: ${{ secrets.MACOS_CERTIFICATE_BASE64 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+        run: |
+          keychain="$RUNNER_TEMP/memanga-signing.keychain-db"
+          keychain_password="$(openssl rand -base64 32)"
+          cert="$RUNNER_TEMP/developer-id.p12"
+          echo "$MACOS_CERTIFICATE_BASE64" | base64 --decode > "$cert"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$cert" -k "$keychain" -f pkcs12 \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" \
+            $(security list-keychains -d user | tr -d '"')
+          rm -f "$cert"
+          if ! security find-identity -v -p codesigning "$keychain" \
+               | grep -F "$MACOS_CODESIGN_IDENTITY" \
+               | grep -q "Developer ID Application"; then
+            echo "::error::MACOS_CODESIGN_IDENTITY does not name a Developer ID Application identity in the imported certificate"
+            exit 1
+          fi
+
+      - name: Build release executable
+        # build_app.py produces the app under `release/` (the one-folder
+        # release/MeManga/ on Windows / Linux, which it checks with
+        # `third_party_notices.py check-bundle`; the one-file
+        # release/MeManga on macOS) and sweeps the build/ + dist/ scratch
+        # dirs afterwards.
+        #
+        # MEMANGA_TARGET_ARCH pins the macOS CPU slice (see
+        # packaging/memanga-release.spec). It is empty on Windows/Linux,
+        # where the spec ignores it and follows the build host.
+        #
+        # With macOS notarization enabled, MEMANGA_CODESIGN_IDENTITY /
+        # MEMANGA_ENTITLEMENTS_FILE make PyInstaller sign every embedded
+        # binary and the executable with the Developer ID identity and
+        # hardened runtime (issue #163). The identity is empty on unsigned
+        # macOS builds and on Windows/Linux, where the spec ignores both.
+        #
+        # --no-install: it builds from the environment installed and
+        # checked above rather than installing into it again.
+        env:
+          MEMANGA_TARGET_ARCH: ${{ matrix.target_arch }}
+          MEMANGA_CODESIGN_IDENTITY: ${{ steps.notarization.outputs.macos_notarization == 'enabled' && secrets.MACOS_CODESIGN_IDENTITY || '' }}
+          MEMANGA_ENTITLEMENTS_FILE: ${{ runner.os == 'macOS' && 'packaging/macos-entitlements.plist' || '' }}
+        run: python build_app.py --no-install
+
+      - name: Check third-party notices
+        # Release gate for issue #380. The release spec writes
+        # release/THIRD_PARTY_NOTICES.txt from the files PyInstaller actually
+        # bundled and fails if a component has no license text. Re-check the
+        # written file: the MeManga and Python runtime license texts, the
+        # key bundled components and every referenced Appendix text. The
+        # file stays out of the download; it is kept as a build artifact
+        # (see the last upload step).
+        shell: bash
+        run: |
+          python packaging/third_party_notices.py check release/THIRD_PARTY_NOTICES.txt \
+            --require pyside6-essentials --require shiboken6 --require playwright \
+            --require pyinstaller --require certifi --require pikepdf --require img2pdf
+
+      - name: Check the Linux app needs no newer glibc than its floor
+        # Issue #320: what the download asks of the user's system. Every
+        # bundled ELF file is read with objdump; a GLIBC_ symbol version
+        # above the floor fails the build.
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GLIBC_FLOOR: ${{ matrix.glibc_floor }}
+        run: python packaging/check_floors.py elf release/MeManga --glibc "$GLIBC_FLOOR"
+
+      - name: Verify macOS artifact architecture
+        # Guard against the release silently shipping the wrong slice
+        # (issue #146). `lipo -archs` reports the Mach-O bootloader's
+        # architecture; it must equal the arch this matrix leg targets
+        # before the binary is renamed and uploaded.
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          bin="release/${{ matrix.artifact_name }}"
+          archs=$(lipo -archs "$bin")
+          echo "lipo -archs $bin -> $archs"
+          if [ "$archs" != "${{ matrix.target_arch }}" ]; then
+            echo "::error::Expected ${{ matrix.target_arch }} slice but built binary reports '$archs'"
+            exit 1
+          fi
+
+      - name: Check the macOS app needs no newer macOS than its floor
+        # Issue #320: what the download asks of the user's system. The
+        # minimum macOS (LC_BUILD_VERSION) of the executable and of every
+        # binary packed inside it, the leg's slice of a universal one; one
+        # above the floor fails the build.
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MACOS_FLOOR: ${{ matrix.macos_min }}
+          TARGET_ARCH: ${{ matrix.target_arch }}
+        run: |
+          python packaging/check_floors.py macho "release/${{ matrix.artifact_name }}" \
+            --macos "$MACOS_FLOOR" --arch "$TARGET_ARCH"
+
+      - name: Verify Playwright works inside the built executable (Windows)
+        # Release gate for issue #28: run the actual artifact on the
+        # pristine runner — the same "fresh machine, first session"
+        # conditions the bug reproduced under. The flag installs Firefox
+        # through the bundled driver and launches it through the normal
+        # Playwright transport; a non-zero exit fails the release.
+        #
+        # Start-Process WITHOUT stream redirection is deliberate: it
+        # detaches the windowed exe from the runner's console so it gets
+        # null standard handles, exactly like a user double-click. A
+        # plain shell invocation would pipe valid handles in and mask
+        # the very environment this gate exists to prove.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ".\release\MeManga\${{ matrix.artifact_name }}" `
+                 -ArgumentList "--verify-playwright" -PassThru -Wait
+          Write-Host "----- runtime.log -----"
+          Get-Content "$env:USERPROFILE\.config\memanga\runtime.log" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) {
+            Write-Error "Playwright self-test failed in the built executable (exit $($p.ExitCode))"
+            exit 1
+          }
+
+      - name: Verify Playwright works inside the built executable (macOS)
+        # Same gate for the macOS artifact (it had its own variant of the
+        # browsers-path bug). Skipped on Linux: the bare runner lacks
+        # Firefox's system libraries and the issue is specific to the
+        # windowed Windows/macOS artifacts.
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          "./release/${{ matrix.artifact_name }}" --verify-playwright || {
+            echo "::error::Playwright self-test failed in the built executable"
+            echo "----- runtime.log -----"
+            cat "$HOME/.config/memanga/runtime.log" 2>/dev/null || true
+            exit 1
+          }
+
+      - name: Package macOS app bundle (MeManga.app)
+        # Root-cause fix for issue #163. GitHub serves the raw one-file
+        # Mach-O as application/octet-stream, so a browser download lands
+        # as an extensionless document (opens in TextEdit) and loses its
+        # executable bit (mode 0644). Wrap the just-verified binary in a
+        # minimal MeManga.app so users get a normal app to double-click.
+        # It is then signed below: ad-hoc without the Apple credentials,
+        # or with the Developer ID, notarized and stapled when they are
+        # set, before it goes on the release disk image.
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          python packaging/macos_app.py build \
+            --exe "release/${{ matrix.artifact_name }}" \
+            --dest release \
+            --icon packaging/icon.icns \
+            --min-macos "${{ matrix.macos_min }}"
+
+      - name: Ad-hoc sign macOS app bundle
+        # Unsigned path (issue #320): seal the bundle with an ad-hoc
+        # signature so a downloaded copy is not reported as "damaged" and
+        # the user can allow it once with Open Anyway. It adds no trust;
+        # the notarized path signs with the Developer ID instead.
+        if: runner.os == 'macOS' && steps.notarization.outputs.macos_notarization != 'enabled'
+        shell: bash
+        run: bash packaging/macos/adhoc_sign.sh release/MeManga.app
+
+      - name: Sign macOS app bundle
+        # PyInstaller already signed the one-file executable and every
+        # binary embedded in it. The hand-built MeManga.app wrapper still
+        # needs its own seal over Info.plist and Resources, so the bundle
+        # is signed with the same Developer ID identity, hardened runtime,
+        # secure timestamp and entitlements, then verified strictly.
+        if: steps.notarization.outputs.macos_notarization == 'enabled'
+        shell: bash
+        env:
+          MACOS_CODESIGN_IDENTITY: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          app="release/MeManga.app"
+          codesign --force --options runtime --timestamp \
+            --entitlements packaging/macos-entitlements.plist \
+            --sign "$MACOS_CODESIGN_IDENTITY" "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          details="$(codesign --display --verbose=4 "$app" 2>&1)"
+          echo "$details"
+          if ! echo "$details" | grep -q "^Authority=Developer ID Application"; then
+            echo "::error::MeManga.app is not signed with a Developer ID Application certificate"
+            exit 1
+          fi
+          if ! echo "$details" | grep -q "^TeamIdentifier=$APPLE_TEAM_ID$"; then
+            echo "::error::MeManga.app signature Team ID does not match APPLE_TEAM_ID"
+            exit 1
+          fi
+          if ! echo "$details" | grep -Eq "^CodeDirectory .*flags=.*runtime"; then
+            echo "::error::MeManga.app signature does not enable the hardened runtime"
+            exit 1
+          fi
+
+      - name: Notarize and staple macOS app bundle
+        # Apple notarizes a container, so the signed bundle is zipped with
+        # `ditto` just for submission. `notarytool --wait` blocks until
+        # Apple's verdict; anything but Accepted prints the notary log and
+        # fails the release. The ticket is then stapled to MeManga.app so
+        # Gatekeeper can verify it offline on first launch.
+        if: steps.notarization.outputs.macos_notarization == 'enabled'
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: |
+          submission="$RUNNER_TEMP/MeManga-notarize.zip"
+          result="$RUNNER_TEMP/notarization.json"
+          read_field='import json, sys; print(json.load(open(sys.argv[1])).get(sys.argv[2], ""))'
+          ditto -c -k --keepParent "release/MeManga.app" "$submission"
+          xcrun notarytool submit "$submission" \
+            --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+            --wait --timeout 1h --output-format json > "$result" || true
+          cat "$result"
+          status="$(python -c "$read_field" "$result" status 2>/dev/null || true)"
+          if [ "$status" != "Accepted" ]; then
+            submission_id="$(python -c "$read_field" "$result" id 2>/dev/null || true)"
+            if [ -n "$submission_id" ]; then
+              xcrun notarytool log "$submission_id" \
+                --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
+                --password "$APPLE_APP_SPECIFIC_PASSWORD" || true
+            fi
+            echo "::error::Apple notarization did not accept MeManga.app (status: '$status')"
+            exit 1
+          fi
+          xcrun stapler staple "release/MeManga.app"
+          xcrun stapler validate "release/MeManga.app"
+
+      - name: Verify Gatekeeper accepts the macOS app
+        # The check a user's Mac runs on first launch: `spctl` must accept
+        # the stapled bundle as notarized Developer ID software. A
+        # rejection here is the "MeManga is damaged" dialog from #163.
+        if: steps.notarization.outputs.macos_notarization == 'enabled'
+        shell: bash
+        run: |
+          # GitHub macOS runners may ship with Gatekeeper disabled, in which
+          # case spctl reports "accepted (override=security disabled)"
+          # instead of judging the notarization. Turn it on and prove it.
+          echo "spctl --status before: $(spctl --status 2>&1 || true)"
+          sudo spctl --global-enable 2>/dev/null || sudo spctl --master-enable
+          gk_status="$(spctl --status 2>&1 || true)"
+          echo "spctl --status after: $gk_status"
+          if ! echo "$gk_status" | grep -q "assessments enabled"; then
+            echo "::error::Could not enable Gatekeeper assessments on the runner"
+            exit 1
+          fi
+          if ! assessment="$(spctl --assess --type execute --verbose=4 "release/MeManga.app" 2>&1)"; then
+            echo "$assessment"
+            echo "::error::Gatekeeper rejected MeManga.app"
+            exit 1
+          fi
+          echo "$assessment"
+          if ! echo "$assessment" | grep -q "source=Notarized Developer ID"; then
+            echo "::error::Gatekeeper did not assess MeManga.app as notarized Developer ID software"
+            exit 1
+          fi
+
+      - name: Verify Playwright works inside the signed macOS app
+        # The bundle re-sign above rewrites the launcher's signature, so
+        # run the final stapled MeManga.app launcher itself under the
+        # hardened runtime and entitlements before it goes on the disk
+        # image. A missing entitlement shows up here as a launch failure.
+        if: steps.notarization.outputs.macos_notarization == 'enabled'
+        shell: bash
+        run: |
+          "release/MeManga.app/Contents/MacOS/MeManga" --verify-playwright || {
+            echo "::error::Playwright self-test failed in the signed MeManga.app"
+            echo "----- runtime.log -----"
+            cat "$HOME/.config/memanga/runtime.log" 2>/dev/null || true
+            exit 1
+          }
+
+      - name: Build macOS disk image (.dmg)
+        # Issue #320: the release ships MeManga.app (stapled when
+        # notarization is enabled, ad-hoc signed otherwise) on a
+        # compressed disk image next to a link to /Applications. The
+        # image itself is not signed or notarized.
+        if: runner.os == 'macOS'
+        shell: bash
+        run: bash packaging/macos/make_dmg.sh release/MeManga.app "${{ matrix.asset_name }}"
+
+      - name: Verify macOS disk image
+        # Release gate on the exact .dmg that gets uploaded: it is mounted
+        # read-only as a user would open it and must hold MeManga.app and
+        # the Applications link only. The app must be launchable for this
+        # leg's CPU, signed (ad-hoc, or Developer ID with a stapled ticket
+        # that Gatekeeper accepts when notarization is enabled) and pass
+        # the Playwright self-test from the mounted image.
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          bash packaging/macos/check_dmg.sh \
+            --dmg "${{ matrix.asset_name }}" \
+            --arch "${{ matrix.target_arch }}" \
+            --signing "${{ steps.notarization.outputs.macos_notarization == 'enabled' && 'developer-id' || 'adhoc' }}"
+
+      - name: Build Windows installer
+        # Issue #320: Inno Setup (preinstalled on the runner) compiles
+        # packaging/windows/memanga.iss over the self-tested one-folder app
+        # into the per-user installer. The script requires Inno Setup 6.3
+        # or later; ISCC prints its version first.
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python packaging/windows/windows_package.py installer --app release/MeManga --out-dir .
+
+      - name: Package artifact for upload
+        id: package
+        shell: bash
+        # The Windows .zip and Linux tarball hold the one-folder app
+        # (issue #381) under the asset's base name; macOS uploads the
+        # checked .dmg as it is. Windows uploads the installer with its
+        # .zip (one path per line).
+        run: |
+          asset="${{ matrix.asset_name }}"
+          base="${asset%.zip}"
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            echo "upload_path=$asset" >> "$GITHUB_OUTPUT"
+          elif [ "${{ runner.os }}" = "Windows" ]; then
+            python packaging/windows/windows_package.py zip --app release/MeManga --out "$asset"
+            {
+              echo "upload_path<<UPLOAD_PATHS"
+              echo "$asset"
+              echo "${{ matrix.setup_name }}"
+              echo "UPLOAD_PATHS"
+            } >> "$GITHUB_OUTPUT"
+          elif [ "${{ runner.os }}" = "Linux" ]; then
+            mv release/MeManga "$base"
+            chmod +x "$base/${{ matrix.artifact_name }}"
+            tar -czf "${base}.tar.gz" "$base"
+            echo "upload_path=${base}.tar.gz" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::No packaging for ${{ runner.os }}"
+            exit 1
+          fi
+
+      - name: Verify Linux archive preserves the executable bit
+        # Release gate for issue #167: prove the tarball actually restores
+        # a runnable binary before it can reach the release page. Extract
+        # into a scratch dir and assert the extracted file is executable;
+        # a dropped +x bit fails the build instead of shipping a download
+        # users cannot launch.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          asset="${{ matrix.asset_name }}"
+          workdir="$(mktemp -d)"
+          tar -xzf "${asset}.tar.gz" -C "$workdir"
+          extracted="$workdir/$asset/${{ matrix.artifact_name }}"
+          ls -l "$extracted"
+          if [ ! -x "$extracted" ]; then
+            echo "::error::Extracted Linux binary is not executable — release would ship an unlaunchable file"
+            exit 1
+          fi
+          echo "OK: extracted binary is executable"
+          # Issue #381: the LGPL components must still be separate,
+          # unpacked files in the extracted folder, and the folder must not
+          # carry the notices file.
+          python packaging/third_party_notices.py check-bundle "$workdir/$asset" \
+            --notices release/THIRD_PARTY_NOTICES.txt
+
+      - name: Verify Windows archive keeps LGPL files replaceable
+        # Issue #381 gate on the exact .zip that gets uploaded: extract it
+        # as a user would and check the folder holds the launcher and the
+        # LGPL components as separate, unpacked files, and no notices file.
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          asset="${{ matrix.asset_name }}"
+          base="${asset%.zip}"
+          # A native Windows path for the native Python below.
+          workdir="$RUNNER_TEMP/memanga-zip-check"
+          rm -rf "$workdir"
+          python -c "import shutil, sys; shutil.unpack_archive(sys.argv[1], sys.argv[2])" "$asset" "$workdir"
+          python packaging/third_party_notices.py check-bundle "$workdir/$base" \
+            --notices release/THIRD_PARTY_NOTICES.txt
+
+      - name: Verify Windows installer installs, runs and uninstalls
+        # Issue #320 gate on the exact setup that gets uploaded: a silent
+        # per-user install, its uninstall entry and Start Menu shortcut,
+        # check-bundle on the installed folder, the installed MeManga.exe
+        # --verify-playwright, then a silent uninstall that removes the
+        # program folder and keeps the user's settings.
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./packaging/windows/check_installer.ps1 -Setup ".\${{ matrix.setup_name }}" `
+            -Notices release/THIRD_PARTY_NOTICES.txt
+
+      - name: Upload artifact
+        # release.yml downloads every MeManga-* artifact of the run as the
+        # release assets.
+        uses: actions/upload-artifact@v7
+        with:
+          name: MeManga-${{ matrix.platform }}
+          path: ${{ steps.package.outputs.upload_path }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload third-party notices
+        # Issue #380: the notices generated for this build, kept for audit
+        # and never part of a release (the release job takes MeManga-* only).
+        uses: actions/upload-artifact@v7
+        with:
+          name: third-party-notices-${{ matrix.platform }}
+          path: release/THIRD_PARTY_NOTICES.txt
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Remove macOS signing keychain
+        if: always() && steps.notarization.outputs.macos_notarization == 'enabled'
+        shell: bash
+        run: security delete-keychain "$RUNNER_TEMP/memanga-signing.keychain-db" || true
+
+  linux-packages:
+    # Issue #320: the AppImage and the .deb of each Linux leg, made from the
+    # exact tarball the build job checked and uploaded (the Debian 11 build,
+    # glibc 2.31), so all three Linux downloads hold the same app. This job
+    # runs on the Ubuntu host rather than in the build container: the
+    # desktop-entry and AppStream validators are current there, and apt
+    # resolves the package's Depends on a current system. A Debian 11
+    # container then installs the .deb with its Depends alone, and a
+    # Debian 13 container installs it as a user would and runs the app's
+    # Playwright self-test against real browser downloads. Runs when
+    # another leg failed too, so each Linux leg gets its result.
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x64
+            appimage_arch: x86_64
+            appimage_name: MeManga-linux-x86_64.AppImage
+            deb_arch: amd64
+            deb_name: MeManga-linux-amd64.deb
+            glibc_floor: "2.31"
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+            appimage_arch: aarch64
+            appimage_name: MeManga-linux-aarch64.AppImage
+            deb_arch: arm64
+            deb_name: MeManga-linux-arm64.deb
+            glibc_floor: "2.31"
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download the Linux app
+        uses: actions/download-artifact@v8
+        with:
+          name: MeManga-${{ matrix.platform }}
+          path: dist
+
+      - name: Download its third-party notices
+        # The checks below compare the packaged app with the notices
+        # generated for its build.
+        uses: actions/download-artifact@v8
+        with:
+          name: third-party-notices-${{ matrix.platform }}
+          path: notices
+
+      - name: Install the packaging tools
+        # desktop-file-validate (appimagetool needs it too), appstreamcli,
+        # lintian and objdump (binutils, for check_floors.py). dpkg-deb,
+        # Docker and python3 are on the runner image.
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 \
+            install -y --no-install-recommends desktop-file-utils appstream lintian binutils
+
+      - name: Unpack the checked Linux app
+        shell: bash
+        run: |
+          mkdir app
+          tar -xzf "dist/MeManga-${{ matrix.platform }}.tar.gz" -C app
+          test -x "app/MeManga-${{ matrix.platform }}/MeManga"
+
+      - name: Build the AppImage
+        # appimagetool and the static runtime are downloaded and checked
+        # against their SHA256 in linux_package.py before they run.
+        shell: bash
+        run: |
+          python3 packaging/linux/linux_package.py appimage \
+            --app "app/MeManga-${{ matrix.platform }}" \
+            --arch "${{ matrix.appimage_arch }}" --out "${{ matrix.appimage_name }}"
+
+      - name: Verify the AppImage
+        shell: bash
+        run: |
+          bash packaging/linux/check_appimage.sh "${{ matrix.appimage_name }}" \
+            notices/THIRD_PARTY_NOTICES.txt "${{ matrix.glibc_floor }}"
+
+      - name: Build the .deb
+        shell: bash
+        run: |
+          python3 packaging/linux/linux_package.py deb \
+            --app "app/MeManga-${{ matrix.platform }}" \
+            --arch "${{ matrix.deb_arch }}" --out "${{ matrix.deb_name }}"
+
+      - name: Verify the .deb installs and removes cleanly
+        shell: bash
+        run: |
+          bash packaging/linux/check_deb.sh "${{ matrix.deb_name }}" \
+            notices/THIRD_PARTY_NOTICES.txt "${{ matrix.glibc_floor }}"
+
+      - name: Verify the .deb on Debian 11
+        # Its oldest target, a minimal system with the package's Depends
+        # only: the core files must find every library and the app must
+        # start (see the script). The image is pinned by digest and is a
+        # multi-architecture index.
+        timeout-minutes: 15
+        shell: bash
+        env:
+          DEBIAN_11_IMAGE: debian:bullseye-20250721-slim@sha256:c2c58af6e3ceeb3ed40adba85d24cfa62b7432091597ada9b76b56a51b62f4c6
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work "$DEBIAN_11_IMAGE" \
+            bash packaging/linux/check_deb_debian11.sh "${{ matrix.deb_name }}"
+
+      - name: Verify the .deb on Debian 13
+        # A current system, whose GLib and GTK are newer than the ones the
+        # app carries from its Debian 11 build base. Installed as a user
+        # installs it (with its Recommends), the app's Playwright self-test
+        # must download Firefox and Chromium, start each and load a page,
+        # and the app must start (see the script). The browsers must get
+        # the system's libraries, not the app's. The image is pinned by
+        # digest and is a multi-architecture index.
+        timeout-minutes: 25
+        shell: bash
+        env:
+          DEBIAN_13_IMAGE: debian:trixie-20261104-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work "$DEBIAN_13_IMAGE" \
+            bash packaging/linux/check_deb_debian13.sh "${{ matrix.deb_name }}"
+
+      - name: Upload the AppImage and .deb
+        # release.yml downloads every MeManga-* artifact of the run as the
+        # release assets.
+        uses: actions/upload-artifact@v7
+        with:
+          name: MeManga-${{ matrix.platform }}-packages
+          path: |
+            ${{ matrix.appimage_name }}
+            ${{ matrix.deb_name }}
+          if-no-files-found: error
+          retention-days: 7
+
+  flatpak-packages:
+    # Issue #320: the Flatpak bundle of each Linux leg, made from the exact
+    # tarball the build job checked and uploaded (the Debian 11 build,
+    # glibc 2.31), so it carries the same app as the other Linux
+    # downloads, with the libraries of the freedesktop runtime around it.
+    # It is not built from source, so it does not go to Flathub: it is a
+    # release-page file. It is installed here and must run the app's
+    # Playwright self-test inside its sandbox and start (see
+    # check_flatpak.sh). Runs when another leg failed too, so each Linux
+    # leg gets its result.
+    needs: build
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux-x64
+            flatpak_arch: x86_64
+            flatpak_name: MeManga-linux-x86_64.flatpak
+          - os: ubuntu-24.04-arm
+            platform: linux-arm64
+            flatpak_arch: aarch64
+            flatpak_name: MeManga-linux-aarch64.flatpak
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download the Linux app
+        uses: actions/download-artifact@v8
+        with:
+          name: MeManga-${{ matrix.platform }}
+          path: dist
+
+      - name: Download its third-party notices
+        # The checks below compare the packaged app with the notices
+        # generated for its build.
+        uses: actions/download-artifact@v8
+        with:
+          name: third-party-notices-${{ matrix.platform }}
+          path: notices
+
+      - name: Install the packaging tools
+        # flatpak and flatpak-builder, the validators, Xvfb and
+        # dbus-run-session. Ubuntu 24.04 limits unprivileged user
+        # namespaces, which flatpak-builder's sandbox needs. A lingering
+        # user session gives the runner user the /run/user directory
+        # flatpak runs in.
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 \
+            install -y --no-install-recommends flatpak flatpak-builder appstream \
+            desktop-file-utils xvfb xauth dbus-daemon
+          if sysctl -n kernel.apparmor_restrict_unprivileged_userns >/dev/null 2>&1; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+          sudo loginctl enable-linger "$(id -un)"
+          for _ in $(seq 30); do
+            [ -d "/run/user/$(id -u)" ] && break
+            sleep 1
+          done
+          test -d "/run/user/$(id -u)"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+
+      - name: Unpack the checked Linux app
+        shell: bash
+        run: |
+          mkdir app
+          tar -xzf "dist/MeManga-${{ matrix.platform }}.tar.gz" -C app
+          test -x "app/MeManga-${{ matrix.platform }}/MeManga"
+
+      - name: Build the Flatpak bundle
+        # The org.freedesktop.Platform runtime and SDK come from Flathub.
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          python3 packaging/linux/linux_package.py flatpak \
+            --app "app/MeManga-${{ matrix.platform }}" \
+            --arch "${{ matrix.flatpak_arch }}" --out "${{ matrix.flatpak_name }}" \
+            --work "$RUNNER_TEMP/memanga-flatpak"
+
+      - name: Verify the Flatpak bundle
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          bash packaging/linux/check_flatpak.sh "${{ matrix.flatpak_name }}" \
+            notices/THIRD_PARTY_NOTICES.txt "$RUNNER_TEMP/memanga-flatpak"
+
+      - name: Upload the Flatpak bundle
+        # release.yml downloads every MeManga-* artifact of the run as the
+        # release assets.
+        uses: actions/upload-artifact@v7
+        with:
+          name: MeManga-${{ matrix.platform }}-flatpak
+          path: ${{ matrix.flatpak_name }}
+          if-no-files-found: error
+          retention-days: 7

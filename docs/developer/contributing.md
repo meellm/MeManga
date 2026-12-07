@@ -7,7 +7,7 @@ start a translation. To use MeManga rather than work on it, see
 
 ## Install for development
 
-You need Git and Python 3.11.5 or newer. CI tests Python 3.11, 3.12 and
+You need Git and Python 3.10 or newer. CI tests Python 3.10, 3.12 and
 3.13.
 
 The development install uses the same two steps as CI: first the pinned
@@ -138,7 +138,7 @@ The workflows in `.github/workflows/` run on GitHub:
 | CI (`ci.yml`) | Pushes and pull requests to `main`; by hand; from the release workflow | See below |
 | Source docs (`source-docs.yml`) | Pushes and pull requests to `main`; by hand | `--check` of `source_docs`, `cli_docs` and `config_docs` (see [Generated files](#generated-files)) |
 | Dependency locks (`dependency-locks.yml`) | Pushes and pull requests to `main`; by hand | `python scripts/lock_dependencies.py --check` |
-| Dependency audit (`dependency-audit.yml`) | Changes to `requirements/`, `pyproject.toml` or the audit settings on `main` and its pull requests; weekly; by hand; before a release | Known vulnerabilities in the pinned packages |
+| Dependency audit (`dependency-audit.yml`) | Changes to `requirements/`, `pyproject.toml` or the audit settings on `main` and its pull requests; weekly; by hand; from the Docker Image workflow | Known vulnerabilities in the pinned packages; it reports only and never fails the run |
 | Documentation site (`docs.yml`) | Pushes to `main` that change `docs/`, a file the site shows or the workflow itself ([full list](https://github.com/meellm/MeManga/blob/main/.github/workflows/docs.yml)) | Builds and publishes this site |
 | Scraper health (`scraper-health.yml`) | Weekly; by hand | The live probes; never on pushes or pull requests |
 | Build & Release, Docker Image | Version tags; the image also by hand | Release builds and the Docker image |
@@ -152,7 +152,7 @@ The workflows in `.github/workflows/` run on GitHub:
 - **tests:** the whole default run, on Linux with Python 3.12, in four
   shards: `core` (`tests/unit` without `tests/unit/gui`, and
   `tests/scrapers`), `gui-pages`, `gui` and `integration`.
-- **core tests:** `tests/unit` without `tests/unit/gui`, on Python 3.11 and
+- **core tests:** `tests/unit` without `tests/unit/gui`, on Python 3.10 and
   3.13 on Linux and on Python 3.12 on Windows. On macOS (Python 3.12) only
   for pushes to `main`, runs by hand and releases, not for pull requests.
 
