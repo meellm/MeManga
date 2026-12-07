@@ -6,6 +6,10 @@ All notable changes are recorded here. Format loosely follows
 
 ## [Unreleased]
 
+### Changed
+- CI runs the macOS core tests on Intel, pull requests included, and
+  re-runs a failed release or CI run whose failed jobs never got a runner.
+
 ## [0.6.0] - 2026-12-07
 
 ### Added

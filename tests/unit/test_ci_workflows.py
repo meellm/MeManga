@@ -149,11 +149,56 @@ def test_core_tests_cover_the_supported_python_range(ci):
     assert {"os": "windows-latest", "python": "3.12"} in cells
 
 
-def test_macos_core_tests_skip_pull_requests(ci):
+def test_macos_core_tests_run_on_intel_for_every_event(ci):
+    # GitHub's Apple silicon runners can cancel a queued job unstarted; the
+    # Intel runner gets one and runs the same BSD tools, pull requests too.
     job = ci["jobs"]["compat-macos"]
-    assert job["runs-on"] == "macos-latest"
-    assert job["if"] == "github.event_name != 'pull_request'"
+    assert job["runs-on"] == "macos-26-intel"
+    assert job["name"] == "core tests (macos-26-intel, 3.12)"
+    assert "if" not in job
     assert _pytest_runs(job) == _pytest_runs(ci["jobs"]["compat"])
+
+
+@pytest.fixture(scope="module")
+def rerun():
+    return _load("rerun-unstarted.yml")
+
+
+def test_rerun_follows_failed_release_and_ci_runs_up_to_attempt_12(rerun, ci, release):
+    assert _triggers(rerun) == {"workflow_run": {
+        "workflows": [release["name"], ci["name"]], "types": ["completed"]}}
+    (job,) = rerun["jobs"].values()
+    condition = " ".join(job["if"].split())
+    for part in ("github.event.workflow_run.conclusion == 'failure'",
+                 "github.event.workflow_run.head_repository.full_name"
+                 " == github.repository",
+                 "github.event.workflow_run.run_attempt < 12"):
+        assert part in condition, part
+
+
+def test_rerun_only_reads_and_reruns_runs(rerun):
+    # No checkout, no action, no secret: nothing of the repository runs
+    # with the token that can re-run workflows.
+    assert rerun["permissions"] == {"actions": "write", "contents": "read"}
+    (job,) = rerun["jobs"].values()
+    assert "permissions" not in job
+    assert all("uses" not in step for step in job["steps"])
+    text = (WORKFLOWS / "rerun-unstarted.yml").read_text(encoding="utf-8")
+    assert "secrets." not in text and "checkout" not in text
+    assert job["env"]["GH_TOKEN"] == "${{ github.token }}"
+
+
+def test_rerun_only_when_no_failed_job_got_a_runner(rerun):
+    (job,) = rerun["jobs"].values()
+    check, again = job["steps"]
+    # A job that did not pass and got a runner or ran a step stops it.
+    assert ('select(.conclusion != "success" and .conclusion != "skipped")'
+            in check["run"])
+    assert (r'select(.conclusion != \"cancelled\" or (.runner_id // 0) != 0'
+            r' or (.steps | length) > 0)' in check["run"])
+    assert "/attempts/$RUN_ATTEMPT/jobs" in check["run"]
+    assert again["if"] == f"steps.{check['id']}.outputs.rerun == 'true'"
+    assert again["run"].splitlines()[-1] == 'gh run rerun "$RUN_ID" --failed'
 
 
 def test_test_jobs_install_the_hashed_dev_lock(ci):
