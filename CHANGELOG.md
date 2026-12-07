@@ -6,6 +6,8 @@ All notable changes are recorded here. Format loosely follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-07
+
 ### Added
 - #320 More desktop downloads: a Windows installer
   (`MeManga-windows-x64-setup.exe`, for the current user, without
@@ -14,6 +16,51 @@ All notable changes are recorded here. Format loosely follows
   and arm64 the `.tar.gz`, an AppImage, a `.deb` and a Flatpak bundle. Each
   release lists the SHA-256 of every download in `SHA256SUMS` and has a
   build provenance attestation for them.
+- AniList and MyAnimeList sync, in the desktop app (Settings → Trackers and
+  a series' tracker details) and with the new `memanga tracker` command
+  (`status`, `connect`, `disconnect`, `import`, `link`, `unlink`, `sync`).
+  You register a client of your own and give MeManga only its client ID;
+  tokens are kept in the system keyring or a private file. `tracker
+  import` shows a plan of your lists before adding them to the library.
+  Progress of finished chapters is sent after reading and after `check`
+  (`trackers.auto_sync`), and `tracker sync` previews first; held updates
+  are sent only after an explicit yes. A tracker failure does not change a
+  command's exit code. Backups keep reading progress and leave out the
+  account snapshots.
+- The `plan` status, for series you plan to read. A series can be in the
+  library without a source, for example one imported from a tracker: it
+  shows **No source** and **Choose source…**, and update checks skip it.
+- `check --to N` stops at chapter N, inclusive, decimal chapters included.
+  With `--from` or `--all` it downloads that range; alone it caps the new
+  chapters. A stop below the start exits 2 without changing anything.
+- The desktop reader has fit modes, two-page spreads, a reading direction
+  and per-series view options with shared defaults (the `reader` config
+  keys), zoom anchored at the cursor, a seek slider and a go-to-page field
+  (**G**), click zones, fullscreen, automatic position saves and resume.
+  Moving into the next or previous chapter takes a second key press. A
+  page that did not load has a **Retry** button, and **R** retries every
+  such page on screen. Chapters open in the background, long chapters are
+  built in batches, and vector PDF pages are rendered by Qt.
+- The terminal menu (`memanga` with no command, or `memanga tui`) groups
+  its entries and runs each action through the command-line parser. Enter
+  never starts a download, previews and No are the defaults, and `b`,
+  Ctrl-D or Ctrl-C at a question return to the menu. New entries show a
+  manga's folder, mark chapters read or unread, filter the list by status,
+  search under Add, edit one group of settings at a time, ask start and
+  stop chapters for a check, retry or clear failed downloads, show, forget
+  or send chapters waiting for Kindle, and open Settings, Diagnostics and
+  setup, Sources and Trackers. Setup downloads browsers only after a yes,
+  and the Trackers entry only previews a sync.
+- 20 more sources: Blue Solo, ChaosTrad (one series), FMTEAM, Furyo
+  Society, InManga, Inventario Oculto, Lagoon Scans, LanorTrad, Legion
+  Scans, Magical Translators, Manga-Corporation, Manga Trend, Nora no
+  Fansub, Nyanu Kafe, Punk Records, Ragnarok Scanlation, Rakuen
+  Translations, Tritinia Scans, Writer Scans and Yuri-Online, in French,
+  Spanish and English. Several are labelled adult as a precaution. The
+  source lists count 246 scrapers across 311 domains.
+- The desktop Library has **Retry failed (N)** while chapters are recorded
+  as failed; it keeps saved copies and the records of chapters the source
+  no longer lists. Each bulk download ends with a summary of its counts.
 
 ### Changed
 - #320 The macOS download is a `.dmg` instead of a `.zip`. The desktop
@@ -27,6 +74,34 @@ All notable changes are recorded here. Format loosely follows
 - #320 Lower floors: Python 3.10 from source, glibc 2.31 Linux builds,
   macOS 13.5/14, Windows 10 1809; relaxed dependency floors. The dependency
   audit reports only; releases and the Docker image no longer wait for it.
+- The reader's default direction is right to left, as manga are read: the
+  lower page number of a spread is on the right, and **Left** goes forward.
+  View options change it.
+- Desktop downloads run apart from update checks, within the Concurrent
+  Downloads limit, with at most 2 chapters from the same source. When a
+  source asks MeManga to wait, the app keeps its chapters queued, and
+  `check` and `failed retry` leave them for a later run and count them as
+  deferred; waiting adds no failed records. Download rows tell waiting,
+  held, running, saved and failed apart.
+- Closing the app with downloads queued asks first: **Keep downloading**
+  is the default, **Stop and close** drops the waiting ones. MeManga waits
+  for running downloads and background jobs before its final save.
+  Periodic state saves run in the background.
+- Command messages have no decorative icons; `doctor` and `setup` show
+  OK, WARN, FAIL and SKIP as coloured words. Emoji codes such as `:x:` in
+  titles and URLs are printed as typed. MeManga describes itself as
+  tracking manga and downloading new chapters, and the delivery mode
+  choices and the search add prompt are reworded.
+
+### Fixed
+- Bulk downloads keep the requested range, including chapter 0 and
+  extras, without changing saved progress, and a redownload keeps the
+  saved copy.
+- Page retries no longer multiply request attempts, and cancelling stops
+  retry and request-spacing waits.
+- Browser processes started by the Linux desktop app get the system
+  library path back, so a downloaded Firefox or Chromium starts on newer
+  systems.
 
 ## [0.5.0] - 2026-11-22
 
@@ -1291,7 +1366,8 @@ The oldest tagged and published release is v0.2.0, so this changelog
 starts there. Earlier work, including the untagged version 0.1.0, is in
 the git history.
 
-[Unreleased]: https://github.com/meellm/MeManga/compare/v0.5.0...main
+[Unreleased]: https://github.com/meellm/MeManga/compare/v0.6.0...main
+[0.6.0]: https://github.com/meellm/MeManga/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/meellm/MeManga/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/meellm/MeManga/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/meellm/MeManga/compare/v0.4.2...v0.4.3
