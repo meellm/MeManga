@@ -779,6 +779,27 @@ def test_appimage_gate_needs_an_executable_appimage_and_three_arguments(appimage
     assert result.returncode == 2 and "usage:" in result.stderr
 
 
+_WC = re.compile(r"\bwc\s+-[a-z]+")
+_TRIMMED = re.compile(r"\bwc\s+-[a-z]+[^|]*\|\s*tr -d '\[:space:\]'")
+
+
+def test_gate_counts_are_trimmed_on_every_system():
+    # BSD wc (macOS) pads its count with spaces ("       1"), GNU wc does
+    # not. A count that goes into a message or a comparison is trimmed
+    # first, so a gate says the same on every system its tests run on.
+    found = []
+    for script in sorted((REPO_ROOT / "packaging").rglob("*.sh")):
+        for number, line in enumerate(script.read_text(encoding="utf-8").splitlines(), 1):
+            if line.lstrip().startswith("#") or not _WC.search(line):
+                continue
+            where = f"{script.relative_to(REPO_ROOT).as_posix()}:{number}"
+            found.append(where)
+            assert _TRIMMED.search(line), f"{where} uses a wc count without tr -d '[:space:]'"
+    # The two notices counts, at least; the scan must not pass by finding none.
+    assert any(w.startswith("packaging/linux/check_appimage.sh:") for w in found), found
+    assert any(w.startswith("packaging/macos/check_dmg.sh:") for w in found), found
+
+
 # ── Workflow wiring ─────────────────────────────────────────────────────
 
 def _workflow():

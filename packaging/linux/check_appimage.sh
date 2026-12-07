@@ -61,7 +61,7 @@ desktop-file-validate "$root/$app_id.desktop"
 desktop-file-validate "$root/usr/share/applications/$app_id.desktop"
 appstreamcli validate --no-net "$root/usr/share/metainfo/$app_id.metainfo.xml"
 
-notices_found="$(find "$root" -iname 'THIRD_PARTY_NOTICES*' | wc -l)"
+notices_found="$(find "$root" -iname 'THIRD_PARTY_NOTICES*' | wc -l | tr -d '[:space:]')"
 [ "$notices_found" -eq 0 ] || fail "the AppImage carries $notices_found notices file(s)"
 python3 "$repo/packaging/third_party_notices.py" check-bundle "$root/usr/lib/memanga" \
   --notices "$notices"
