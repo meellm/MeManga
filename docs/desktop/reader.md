@@ -25,9 +25,9 @@ In a two-page spread, every wide page (a page wider than it is tall) is
 shown alone, and by default so is the first page, so the pages pair as
 printed.
 
-![The reader showing page 1 of Blue Lock chapter 368, with the layout and zoom controls in the toolbar](/media/app-reader.png)
+![The reader showing page 1 of Blue Lock chapter 369, with the layout and zoom controls in the toolbar](/media/app-reader.png)
 
-<small>The reader. Desktop app, version label v0.5.0; the development version may look different. The page shown is from Blue Lock, which belongs to its owners and appears only to demonstrate the reader. See [Using sources responsibly](../reference/sources#using-sources-responsibly).</small>
+<small>The reader. Desktop app v0.6.0. The page shown is from Blue Lock, which belongs to its owners and appears only to demonstrate the reader. See [Using sources responsibly](../reference/sources#using-sources-responsibly).</small>
 
 ## View options
 

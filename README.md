@@ -45,8 +45,8 @@ for new chapters. It knows
   in Docker.
 
 <p align="center">
-  <img src="docs/public/media/app-detail.png" alt="Series page for Blue Lock with its source, status, download options and chapter list" width="49%">
-  <img src="docs/public/media/app-reader.png" alt="MeManga reader showing page 1 of Blue Lock chapter 368" width="49%">
+  <img src="docs/public/media/app-detail.png" alt="Series page for Blue Lock with its source, status, download options, trackers and chapter list" width="49%">
+  <img src="docs/public/media/app-reader.png" alt="MeManga reader showing page 1 of Blue Lock chapter 369" width="49%">
   <br>
   <sub>Series titles and artwork
   belong to their owners and appear here only to demonstrate the app. See
@@ -68,7 +68,7 @@ for new chapters. It knows
   and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <p align="center">
-  <img src="docs/public/media/cli-demo.gif" alt="Terminal recording: memanga search adds Blue Lock from weebcentral.com, memanga check downloads chapters 368 and 369 as PDF files, and memanga list shows the tracked series" width="760">
+  <img src="docs/public/media/cli-demo.gif" alt="Terminal recording: memanga search adds Blue Lock from weebcentral.com, memanga check downloads chapters 369 and 370 as PDF files, and memanga list shows the tracked series" width="760">
 </p>
 
 Installing with `pip`, `pipx` or `uv` from PyPI is
@@ -80,6 +80,17 @@ The documentation follows the development version on the `main` branch,
 while the release badge shows the latest download. Pages mark what is not
 in the [latest release](https://github.com/meellm/MeManga/releases/latest)
 yet, so check those notes before you expect a feature in a download.
+
+## Terminal menu
+
+Run `memanga` or `memanga tui` for a menu of everyday tasks, from adding
+series to checking for new chapters. See
+[the interactive menu](https://meellm.github.io/MeManga/guide/first-steps#the-interactive-menu)
+for details.
+
+<p align="center">
+  <img src="docs/public/media/tui-demo.gif" alt="Terminal recording: memanga tui adds Dandadan from weebcentral.com through Add manga, then lists the library with Blue Lock and Dandadan" width="760">
+</p>
 
 ## Sources
 

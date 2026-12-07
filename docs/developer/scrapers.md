@@ -7,8 +7,7 @@ and against the live site, and what to do when a site is down or blocked.
 MeManga.
 
 ::: info Which code this page describes
-The page follows the `main` branch. The source catalog, the coverage data
-and the live probe stages described here are not in the latest release.
+The page follows the `main` branch.
 :::
 
 ## Before you start

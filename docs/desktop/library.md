@@ -16,7 +16,7 @@ There are two ways to add a series to your library.
 
 ![The Library with tracked series, their reading status and new-chapter counts](/media/app-library.png)
 
-<small>The Library. Desktop app, version label v0.5.0; the development version may look different. Series titles and artwork on this page belong to their owners and appear only to demonstrate the app. See [Using sources responsibly](../reference/sources#using-sources-responsibly).</small>
+<small>The Library. Desktop app v0.6.0. Series titles and artwork on this page belong to their owners and appear only to demonstrate the app. See [Using sources responsibly](../reference/sources#using-sources-responsibly).</small>
 
 The add dialog asks for:
 
@@ -57,9 +57,9 @@ A series' page also has **Download all** and **Download from…**:
   chapters are downloaded again unless you tick **Skip chapters already
   downloaded**. If downloading one again fails, the copy you had is kept.
 
-![A series page with its source, status, mode, reader layout, download buttons and chapter list](/media/app-detail.png)
+![A series page with its source, status, mode, reader layout, download buttons, trackers and chapter list](/media/app-detail.png)
 
-<small>A series page with its controls and chapter list. Desktop app, version label v0.5.0; the development version may look different.</small>
+<small>A series page with its controls and chapter list. Desktop app v0.6.0.</small>
 
 ## Chapters you read elsewhere
 
