@@ -4,10 +4,8 @@ MeManga has a built-in reader for the chapters you have downloaded. Open a
 series from the **Library** and choose **Read** on a downloaded chapter, or
 use **Continue reading** at the top of the Library.
 
-::: info Development version
-This page describes the reader of the development version. In v0.5.0,
-**F** switches fit to width and zoom goes up to 250%. See
-[release and development versions](/guide/#release-and-development-versions).
+::: info Changed in v0.6.0
+In v0.5.0, **F** switched fit to width and zoom went up to 250%.
 :::
 
 ## Page layouts
@@ -27,9 +25,9 @@ In a two-page spread, every wide page (a page wider than it is tall) is
 shown alone, and by default so is the first page, so the pages pair as
 printed.
 
-![The reader showing page 1 of Blue Lock chapter 368, with the layout and zoom controls in the toolbar](/media/app-reader.png)
+![The reader showing page 1 of Blue Lock chapter 369, with the layout and zoom controls in the toolbar](/media/app-reader.png)
 
-<small>The reader. Desktop app, version label v0.5.0; the development version may look different. The page shown is from Blue Lock, which belongs to its owners and appears only to demonstrate the reader. See [Using sources responsibly](../reference/sources#using-sources-responsibly).</small>
+<small>The reader. Desktop app v0.6.0. The page shown is from Blue Lock, which belongs to its owners and appears only to demonstrate the reader. See [Using sources responsibly](../reference/sources#using-sources-responsibly).</small>
 
 ## View options
 
@@ -177,9 +175,9 @@ wheel down finishes it.
 
 After that it opens from the first page again.
 
-In the development version, a chapter that counts as read can be sent to
-the trackers its series is linked to. Your place in a chapter is never
-sent. See [how progress is sent](../guide/trackers#how-progress-is-sent).
+A chapter that counts as read can be sent to the trackers its series is
+linked to. Your place in a chapter is never sent. See
+[how progress is sent](../guide/trackers#how-progress-is-sent).
 
 ## Pages that do not load
 

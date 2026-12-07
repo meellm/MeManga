@@ -32,86 +32,30 @@ Download the file for your system from the
   </tbody>
 </table>
 
-{{ release.tag }} has no desktop download for Linux on ARM, such as a
-Raspberry Pi. Use the [command line](#command-line-from-source) or
-[Docker](#docker) there. The development version adds Linux downloads for
-ARM; see [Downloads in the development version](#development-version-downloads).
-
-### Start the app {#start-it}
-
-None of these files is an installer: you run the program straight from where
-you unpacked it.
-
-::: code-group
-
-```text [Windows]
-Unzip the download. It contains a folder. Run the program in it:
-
-MeManga-windows-x64\MeManga.exe
-```
-
-```sh [macOS]
-# Unzip the download. It contains MeManga.app.
-unzip MeManga-macos-arm64.zip      # or MeManga-macos-x64.zip
-open MeManga.app
-```
-
-```sh [Linux]
-# The archive contains a folder with the program.
-tar -xzf MeManga-linux-x64.tar.gz
-./MeManga-linux-x64/MeManga
-```
-
-:::
-
-On Linux, if the program does not start because the tool you extracted it
-with dropped its permission to run, restore it with
-`chmod +x MeManga-linux-x64/MeManga`.
-
-::: warning macOS: the builds may not be signed
-MeManga's macOS builds can be published without Apple signing or
-notarization, so macOS may warn about the app or refuse to open it the first
-time. [Troubleshooting](./troubleshooting#macos-says-the-app-cannot-be-opened)
-shows how to open it.
-:::
-
-### Downloads in the development version {#development-version-downloads}
-
-<Badge type="warning" text="Development version" />
-
-These downloads are not in {{ release.tag }}. The development version builds
-them, and they are on the release page from the next release on. The table
-above stays the one for {{ release.tag }}.
-
-| System | Files |
-|---|---|
-| Windows 10 version 1809 or later, x64 | `MeManga-windows-x64-setup.exe` (installer), `MeManga-windows-x64.zip` |
-| macOS 14 or later, Apple silicon | `MeManga-macos-arm64.dmg` |
-| macOS 13.5 or later, Intel | `MeManga-macos-x64.dmg` |
-| Linux, x64 | `MeManga-linux-x64.tar.gz`, `MeManga-linux-x86_64.AppImage`, `MeManga-linux-amd64.deb`, `MeManga-linux-x86_64.flatpak` |
-| Linux, ARM 64-bit | `MeManga-linux-arm64.tar.gz`, `MeManga-linux-aarch64.AppImage`, `MeManga-linux-arm64.deb`, `MeManga-linux-aarch64.flatpak` |
-
-The `.tar.gz`, the AppImage and the `.deb` need glibc 2.31 or later, as in
-Debian 11, Ubuntu 20.04 and newer. The Flatpak uses its own runtime. The
-release page also has `SHA256SUMS`; see
+The downloads need Windows 10 version 1809 or later, or macOS 14 or later
+on Apple silicon and macOS 13.5 or later on Intel. On Linux, the `.tar.gz`,
+the AppImage and the `.deb` need glibc 2.31 or later, as in Debian 11,
+Ubuntu 20.04 and newer; the Flatpak uses its own runtime. There is no
+download for 32-bit systems. The release page also has `SHA256SUMS`; see
 [Check your download](#check-your-download).
 
-Compared with {{ release.tag }}, the macOS download is a `.dmg` instead of a
-`.zip`, and no download comes with a `THIRD_PARTY_NOTICES.txt`; see
-[Third-party licenses](#third-party-licenses). The Windows downloads are not
-signed. Without Apple notarization, the macOS app has only an ad-hoc
-signature, not one with an Apple Developer ID. Windows and macOS may
-therefore stop them the first time; see
+The Windows downloads are not signed. The macOS app has only an ad-hoc
+signature, without an Apple Developer ID or notarization. Windows and macOS
+may therefore stop them the first time; see
 [Troubleshooting](./troubleshooting#memanga-does-not-start).
+
+### Start the app {#start-it}
 
 - **Windows installer:** run `MeManga-windows-x64-setup.exe`. It installs
   MeManga for your user only, without administrator rights, in
   `%LOCALAPPDATA%\Programs\MeManga`, and adds it to the Start menu. A
   desktop shortcut is an option in the installer, off by default. A newer
   installer installs over the old version and keeps your settings.
-- **Windows `.zip`:** unzip it and run `MeManga-windows-x64\MeManga.exe`, as
-  for {{ release.tag }}.
-- **macOS:** open the `.dmg` and drag **MeManga** to **Applications**.
+- **Windows portable:** The Windows download is a `.zip` if you choose the
+  portable version. It contains `MeManga-windows-x64` with `MeManga.exe`;
+  unzip it and run that program.
+- **macOS:** open the `.dmg` and drag **MeManga** to **Applications**, or
+  install it with [Homebrew](#homebrew).
 - **Linux:** the commands below use the x64 file names. On ARM, use the
   `arm64` and `aarch64` files from the table.
 
@@ -150,7 +94,32 @@ flatpak run io.github.meellm.MeManga
   for stored logins and, of your files, the Downloads folder, so keep the
   download folder inside it.
 
-#### Check your download {#check-your-download}
+On Linux, if the program from the `.tar.gz` does not start because the tool
+you extracted it with dropped its permission to run, restore it with
+`chmod +x MeManga-linux-x64/MeManga`.
+
+::: warning macOS: the builds may not be signed
+MeManga's macOS builds can be published without Apple signing or
+notarization, so macOS may warn about the app or refuse to open it the first
+time. [Troubleshooting](./troubleshooting#macos-says-the-app-cannot-be-opened)
+shows how to open it.
+:::
+
+### Homebrew {#homebrew}
+
+On macOS, Homebrew can install the same app from MeManga's own tap,
+`meellm/homebrew-memanga`:
+
+```sh
+brew tap meellm/memanga
+brew trust --cask meellm/memanga/memanga
+brew install --cask memanga
+```
+
+The app is the one from the `.dmg`, so macOS may block its first start in
+the same way.
+
+### Check your download {#check-your-download}
 
 `SHA256SUMS` lists the SHA-256 checksum of each download. Put it in the
 folder with the files you downloaded, then:
@@ -189,6 +158,19 @@ at about 250 MB.
 
 If you skip it, MeManga opens right away. Sources that need a browser fail
 until you install the components from **Settings → Advanced**.
+
+### What changes after v0.5.0 {#development-version-downloads}
+
+If you are moving from v0.5.0, these things work differently:
+
+- The macOS download is a `.dmg` instead of a `.zip`, and Windows also has
+  an installer.
+- Linux also has an AppImage, a `.deb` and a Flatpak, and downloads for ARM
+  64-bit.
+- No download comes with a `THIRD_PARTY_NOTICES.txt`; see
+  [Third-party licenses](#third-party-licenses).
+- The Flatpak keeps its own config folder; see
+  [where MeManga keeps its files](#where-memanga-keeps-its-files).
 
 ### What changes after v0.4.4
 
@@ -292,10 +274,8 @@ image, where your data is kept, and how to check on a schedule.
 
 ## Package installs
 
-MeManga is on [PyPI](https://pypi.org/project/memanga/) as `memanga`. The
-{{ release.tag }} package needs Python 3.11.5 or newer; the development
-version needs Python 3.10 or newer. The default install is the command line
-only.
+MeManga is on [PyPI](https://pypi.org/project/memanga/) as `memanga`. It needs
+Python 3.10 or newer. The default install is the command line only.
 
 ::: code-group
 
@@ -328,19 +308,14 @@ MeManga's own code is under the MIT license. The desktop downloads and the
 Docker image also contain third-party software under its own licenses.
 Among them, Qt, PySide6, Shiboken6 and img2pdf are used under the GNU LGPL.
 
-The {{ release.tag }} downloads and the Docker image come with a
-`THIRD_PARTY_NOTICES.txt` that reproduces those licenses, links the source
-code of the LGPL components, and explains how to use a modified version of
-them:
+The Docker image comes with a `THIRD_PARTY_NOTICES.txt` that reproduces
+those licenses, links the source code of the LGPL components, and explains
+how to use a modified version of them, in `/usr/share/doc/memanga/`. The
+v0.5.0 desktop downloads had the same file next to each download on the
+release page and inside the download.
 
-- on the release page, next to each {{ release.tag }} download;
-- inside the {{ release.tag }} download: at the top of the Windows and
-  Linux folders, and in `MeManga.app/Contents/Resources` on macOS;
-- in the Docker image, in `/usr/share/doc/memanga/`.
-
-<Badge type="warning" text="Development version" /> The [downloads of the development version](#development-version-downloads)
-come with no notices file. For them, this section gives the same
-information:
+From v0.6.0 on, the desktop downloads come with no notices file. For them,
+this section gives the same information:
 
 - **License texts:** the `packaging/licenses` folder of the
   [source](https://github.com/meellm/MeManga) at the release tag. The text
@@ -361,8 +336,8 @@ information:
   `requirements/build.txt`), at the release tag.
 
 On Windows and Linux the app is a folder, so the LGPL components are
-separate files under `_internal` that you can replace. In the development
-version this holds for the Windows installer and `.zip`, the `.tar.gz` and
+separate files under `_internal` that you can replace. This holds for the
+Windows installer and `.zip`, the `.tar.gz` and
 the `.deb`, which installs the folder in `/opt/MeManga`. The AppImage and
 the Flatpak hold the same folder in a read-only image, so use the `.tar.gz`
 of the same release to replace components.
@@ -417,7 +392,7 @@ If your settings are still in `~/.config/memanga`, MeManga moves that folder
 to the new location once, when it can do so safely.
 Otherwise it keeps using the old folder.
 
-<Badge type="warning" text="Development version" /> The Flatpak keeps its config folder in
+The Flatpak keeps its config folder in
 `~/.var/app/io.github.meellm.MeManga/config/memanga` and its browser
 components in `~/.var/app/io.github.meellm.MeManga/cache/ms-playwright`. It
 has no access to `~/.config/memanga`, so it neither moves nor uses settings

@@ -33,7 +33,7 @@ HEADER = (
 # The latest published release and the keys its code reads. A published
 # release does not change; update both when a new release is published,
 # together with docs/.vitepress/release.ts.
-RELEASE_TAG = "v0.5.0"
+RELEASE_TAG = "v0.6.0"
 RELEASE_KEYS = frozenset({
     "schema_version",
     "manga",
@@ -52,7 +52,11 @@ RELEASE_KEYS = frozenset({
     "gui.mangadex_cover_fallback", "gui.search_chapter_counts",
     "gui.cover_cache_max_mb", "gui.browser_install_skipped",
     "gui.download_dir_confirmed",
-    "reader.remove_after_read",
+    "reader.remove_after_read", "reader.direction", "reader.fit",
+    "reader.cover_alone", "reader.strip_width", "reader.page_gap",
+    "reader.click_zones",
+    "trackers.auto_sync", "trackers.anilist.client_id",
+    "trackers.mal.client_id", "trackers.mal.redirect_uri",
     "partial_chapters.enabled", "partial_chapters.threshold_percent",
     "mangadex.data_saver", "mangadex.removed_group_ids",
     "sources.disabled", "sources.first_run_seeded",
