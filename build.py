@@ -30,14 +30,19 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Shared with the release build: run a tool, show its output's end on failure.
+from build_app import print_tail, run_logged
+
 
 # Force UTF-8 on stdout/stderr so the unicode glyphs we print (✓ ✗ —)
 # don't crash on Windows CI runners, whose default stdout encoding is
 # cp1252 and explodes with UnicodeEncodeError on those characters.
 # Safe to call on any platform — reconfigure exists since Python 3.7
 # and a no-op when the stream is already UTF-8 (macOS, Linux).
+# Line buffering keeps our own lines in order with the output of the
+# tools we run, which goes straight to the same log.
 try:
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     sys.stderr.reconfigure(encoding="utf-8")
 except (AttributeError, ValueError):
     pass
@@ -118,8 +123,10 @@ def run_pyinstaller() -> bool:
         "--distpath", str(DIST_TMP),
         "--workpath", str(BUILD_TMP),
     ]
-    r = subprocess.run(cmd)
-    return r.returncode == 0
+    code, tail = run_logged(cmd)
+    if code != 0:
+        print_tail("PyInstaller", code, tail)
+    return code == 0
 
 
 def _exe_name() -> str:

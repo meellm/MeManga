@@ -40,6 +40,7 @@ import platform
 import shutil
 import subprocess
 import sys
+from collections import deque
 from pathlib import Path
 
 
@@ -48,8 +49,10 @@ from pathlib import Path
 # cp1252 and explodes with UnicodeEncodeError on those characters.
 # Safe to call on any platform — reconfigure exists since Python 3.7
 # and a no-op when the stream is already UTF-8 (macOS, Linux).
+# Line buffering keeps our own lines in order with the output of the
+# tools we run, which goes straight to the same log.
 try:
-    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     sys.stderr.reconfigure(encoding="utf-8")
 except (AttributeError, ValueError):
     # Stream isn't a TextIOWrapper (rare; some test runners) — skip.
@@ -76,6 +79,9 @@ NOTICES_TOOL = PACKAGING / "third_party_notices.py"
 # Windows / Linux builds are one folder (issue #381); macOS stays one file
 # for the .app wrapper and its signing.
 ONEDIR = platform.system() != "Darwin"
+# Lines of a failed tool's output printed again under the failure, so the
+# cause stands next to it at the end of a long CI log.
+TAIL_LINES = 40
 
 
 def install_dependencies() -> bool:
@@ -146,8 +152,33 @@ def run_pyinstaller() -> bool:
         "--distpath", str(DIST_TMP),
         "--workpath", str(BUILD_TMP),
     ]
-    r = subprocess.run(cmd)
-    return r.returncode == 0
+    code, tail = run_logged(cmd)
+    if code != 0:
+        print_tail("PyInstaller", code, tail)
+    return code == 0
+
+
+def run_logged(cmd: list[str], tail_lines: int = TAIL_LINES) -> tuple[int, list[str]]:
+    """Run ``cmd`` with its output passed through as it comes (stderr
+    merged into stdout) and return its exit code and last ``tail_lines``
+    lines."""
+    sys.stdout.flush()
+    sys.stderr.flush()
+    tail: deque[str] = deque(maxlen=tail_lines)
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", errors="replace") as proc:
+        for line in proc.stdout or ():
+            sys.stdout.write(line)
+            tail.append(line.rstrip("\r\n"))
+    sys.stdout.flush()
+    return proc.returncode, list(tail)
+
+
+def print_tail(tool: str, code: int, tail: list[str]) -> None:
+    """Print the last lines of a failed tool's output under a heading."""
+    print(f"\n! {tool} exited with code {code}; the end of its output:")
+    for line in tail:
+        print(f"  | {line}")
 
 
 def _exe_name() -> str:
