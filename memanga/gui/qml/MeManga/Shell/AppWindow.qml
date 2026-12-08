@@ -1,6 +1,6 @@
-// The main window: title bar on top, the page host below it, dialogs and
-// toasts above both, and the global shortcuts (off while a dialog is open;
-// Ctrl is Command on macOS).
+// The main window: title bar on top (not in the reader, which has its own
+// bar), the page host below it, dialogs and toasts above both, and the
+// global shortcuts (off while a dialog is open; Ctrl is Command on macOS).
 import QtQuick
 import MeManga.Backend
 import MeManga.Theme
@@ -29,6 +29,9 @@ Window {
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
+        // The reader's own bar takes the top of the window.
+        visible: App.nav.page !== "reader"
+        height: visible ? implicitHeight : 0
         pal: root.pal
         chrome: App.chrome
         nav: App.nav

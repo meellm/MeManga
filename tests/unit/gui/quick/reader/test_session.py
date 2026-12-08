@@ -1,0 +1,346 @@
+"""Opening a chapter (the widget reader's test_reader_open: opening, only
+the last asked, leaving while opening, failures, the enter grace and the
+index thread). Slow opens hold the index at a gate; timer slots are called
+directly; nothing sleeps."""
+
+from __future__ import annotations
+
+import logging
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from memanga.gui.quick.reader import session as session_module
+from memanga.gui.quick.reader.session import (FAILED, IDLE, NOT_IN_LIBRARY, OPEN, OPENING,
+                                              UNAVAILABLE, ReaderSession)
+
+TITLE = "Test Manga"
+MANGA = {"title": TITLE, "url": "https://mock.test/m/1", "source": "mock.test",
+         "status": "reading", "mode": "manual"}
+GROUP_A = "0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"
+INDEX_LOG = "memanga.gui.pages.reader_pages"
+
+
+class Held:
+    """Chapter-file index jobs wait at a gate of their own (one per file)
+    until it is released, then index the real file."""
+
+    def __init__(self, monkeypatch):
+        from memanga.gui.pages import reader_pages
+
+        self._real = reader_pages.index_chapter_file
+        self._lock = threading.Lock()
+        self._events: dict[tuple[str, str], threading.Event] = {}
+        self._open = False
+        self.threads: list[str] = []
+        monkeypatch.setattr(reader_pages, "index_chapter_file", self._index)
+
+    def _event(self, kind: str, path: Path) -> threading.Event:
+        with self._lock:
+            event = self._events.setdefault((kind, path.name), threading.Event())
+            if kind == "gate" and self._open:
+                event.set()
+            return event
+
+    def _index(self, path, cancelled=None):
+        self.threads.append(threading.current_thread().name)
+        self._event("started", path).set()
+        try:
+            self._event("gate", path).wait(30)
+            return self._real(path, cancelled=cancelled)
+        finally:
+            self._event("finished", path).set()
+
+    def release(self, path: Path) -> None:
+        self._event("gate", path).set()
+
+    def started(self, path: Path) -> bool:
+        return self._event("started", path).wait(5)
+
+    def finished(self, path: Path) -> bool:
+        return self._event("finished", path).wait(5)
+
+    def release_all(self) -> None:
+        with self._lock:
+            self._open = True
+            gates = [e for (kind, _name), e in self._events.items() if kind == "gate"]
+        for gate in gates:
+            gate.set()
+
+
+@pytest.fixture
+def held(monkeypatch):
+    index = Held(monkeypatch)
+    yield index
+    index.release_all()  # no worker is left waiting
+
+
+@pytest.fixture
+def library(config, state, make_cbz):
+    """A download folder with chapters 1 (2 pages), 2 (3 pages) and 3
+    (4 pages) of TITLE, and the controller the session reads."""
+    folder = Path(config.download_dir) / TITLE
+    folder.mkdir(parents=True, exist_ok=True)
+    files = {}
+    for chapter, pages in (("1", 2), ("2", 3), ("3", 4)):
+        source = make_cbz(pages=pages, name=f"source{chapter}.cbz")
+        path = folder / f"{TITLE} - Chapter {chapter}.cbz"
+        path.write_bytes(source.read_bytes())
+        files[chapter] = path
+    return SimpleNamespace(controller=SimpleNamespace(config=config, state=state),
+                           files=files, folder=folder)
+
+
+@pytest.fixture
+def make_session(qapp, library):
+    made = []
+
+    def make(**kwargs):
+        session = ReaderSession(library.controller, **kwargs)
+        made.append(session)
+        return session
+
+    yield make
+    for session in made:
+        session.shutdown()
+
+
+def _count(session):
+    seen = []
+    session.changed.connect(lambda: seen.append(session.state))
+    return seen
+
+
+def _settle(qapp, held, path):
+    """The held job for ``path`` is done and its queued result delivered."""
+    assert held.finished(path)
+    qapp.processEvents()
+
+
+def test_the_constants_are_the_widget_readers():
+    assert (session_module.OPEN_GRACE_MS, session_module.OPENING_NOTICE_MS,
+            session_module.ENTER_GRACE_MS) == (50, 150, 0)
+
+
+# 12
+def test_a_quick_chapter_is_open_when_open_returns(make_session, library, monkeypatch):
+    monkeypatch.setattr(session_module, "OPEN_GRACE_MS", 30_000)
+    session = make_session()
+    session.open(MANGA, TITLE, "1", entering=False)
+    assert session.state == OPEN
+    assert len(session.pages) == 2
+    assert session.artifact_path == library.files["1"]
+    assert (session.title, session.chapter, session.notice) == (TITLE, "1", False)
+    assert session.serial == 1
+
+
+# 13
+def test_a_slow_chapter_says_so_and_opens_when_indexed(make_session, library, held, qtbot):
+    session = make_session()
+    session.open(MANGA, TITLE, "2", entering=True)
+    assert session.state == OPENING
+    assert session.notice is False
+    assert session._notice_timer.isActive()
+    assert session._notice_timer.interval() == 150
+    session._on_notice_timeout()
+    assert session.notice is True
+    held.release(library.files["2"])
+    qtbot.waitUntil(lambda: session.state == OPEN, timeout=10_000)
+    assert len(session.pages) == 3
+    assert session.notice is False
+    assert not session._notice_timer.isActive()
+
+
+# 14
+def test_the_index_runs_off_the_interface_thread(make_session, library, held, qtbot,
+                                                 monkeypatch):
+    seen = []
+    real = ReaderSession._on_indexed
+
+    def spy(self, token):
+        seen.append(threading.current_thread() is threading.main_thread())
+        real(self, token)
+
+    monkeypatch.setattr(ReaderSession, "_on_indexed", spy)
+    session = make_session()
+    session.open(MANGA, TITLE, "1", entering=True)
+    held.release(library.files["1"])
+    qtbot.waitUntil(lambda: session.state == OPEN, timeout=10_000)
+    assert held.threads and all(name.startswith("memanga-index") for name in held.threads)
+    assert seen == [True]
+
+
+# 15
+def test_a_then_b_opens_only_b(make_session, library, held, qapp, qtbot):
+    session = make_session()
+    session.open(MANGA, TITLE, "1", entering=True)
+    held.started(library.files["1"])
+    session.open(MANGA, TITLE, "2", entering=False)
+    held.release(library.files["1"])
+    _settle(qapp, held, library.files["1"])
+    assert (session.state, session.chapter, session.pages) == (OPENING, "2", [])
+    held.release(library.files["2"])
+    qtbot.waitUntil(lambda: session.state == OPEN, timeout=10_000)
+    assert (session.chapter, len(session.pages)) == ("2", 3)
+    assert session.artifact_path == library.files["2"]
+
+
+def test_three_in_a_row_open_the_last(make_session, library, held, qapp, qtbot):
+    session = make_session()
+    for chapter in ("1", "2", "3"):
+        session.open(MANGA, TITLE, chapter, entering=chapter == "1")
+    held.release(library.files["1"])
+    held.release(library.files["2"])
+    held.release(library.files["3"])
+    qtbot.waitUntil(lambda: session.state == OPEN, timeout=10_000)
+    assert (session.chapter, len(session.pages), session.serial) == ("3", 4, 3)
+
+
+# 16
+def test_leaving_while_opening_changes_nothing_later(make_session, library, held, qapp):
+    session = make_session()
+    session.open(MANGA, TITLE, "1", entering=True)
+    held.started(library.files["1"])
+    session.leave()
+    assert (session.state, session.pages, session.notice) == (IDLE, [], False)
+    assert not session._notice_timer.isActive()
+    held.release(library.files["1"])
+    _settle(qapp, held, library.files["1"])
+    assert (session.state, session.pages) == (IDLE, [])
+
+
+# 17
+def test_a_missing_file_fails_at_once(make_session, library, config):
+    session = make_session()
+    session.open(MANGA, TITLE, "9", entering=True)
+    assert session.state == FAILED
+    folder = Path(config.download_dir) / TITLE
+    assert session.failure == (
+        f"Could not load chapter 9 images.\n\nLooked in: {folder}\n"
+        "The file may not have been downloaded yet.")
+    assert session.artifact_path is None
+
+
+def test_a_removed_groups_chapter_fails_without_an_index(make_session, library, config,
+                                                         state, monkeypatch):
+    manga = dict(MANGA, source="mangadex.org", url="https://mangadex.org/title/abc")
+    config.set("mangadex.removed_group_ids", [GROUP_A])
+    state.set_available_chapters(TITLE, [{"number": "1", "source": "mangadex.org",
+                                          "group_ids": [GROUP_A],
+                                          "group_names": ["Group A"]}])
+    session = make_session()
+    asked = []
+    monkeypatch.setattr(session._indexer, "request", lambda *a: asked.append(a))
+    session.open(manga, TITLE, "1", entering=True)
+    assert (session.state, session.failure, asked) == (FAILED, UNAVAILABLE, [])
+    assert session.credit == "MangaDex · Group A"
+
+
+def test_a_corrupt_archive_fails_with_one_warning(make_session, library, qtbot, caplog):
+    library.files["1"].write_bytes(b"not a zip file")
+    session = make_session()
+    with caplog.at_level(logging.WARNING, logger=INDEX_LOG):
+        session.open(MANGA, TITLE, "1", entering=True)
+        qtbot.waitUntil(lambda: session.state == FAILED, timeout=10_000)
+    warnings = [r for r in caplog.records
+                if r.name == INDEX_LOG and r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert session.failure.startswith("Could not load chapter 1 images.")
+
+
+def test_an_index_error_fails_and_a_later_open_works(make_session, library, qtbot,
+                                                     monkeypatch):
+    from memanga.gui.pages import reader_pages
+
+    real = reader_pages.index_chapter_file
+
+    def broken(path, cancelled=None):
+        raise RuntimeError("broken archive reader")
+
+    monkeypatch.setattr(reader_pages, "index_chapter_file", broken)
+    session = make_session()
+    session.open(MANGA, TITLE, "1", entering=True)
+    qtbot.waitUntil(lambda: session.state == FAILED, timeout=10_000)
+    monkeypatch.setattr(reader_pages, "index_chapter_file", real)
+    session.open(MANGA, TITLE, "2", entering=False)
+    qtbot.waitUntil(lambda: session.state == OPEN, timeout=10_000)
+    assert len(session.pages) == 3
+
+
+# 18
+def test_a_refused_job_opens_in_place(make_session, library, monkeypatch, caplog):
+    session = make_session()
+
+    def refuse(path, is_folder):
+        raise RuntimeError("cannot schedule new futures after shutdown")
+
+    monkeypatch.setattr(session._indexer, "request", refuse)
+    with caplog.at_level(logging.WARNING, logger="memanga.gui.quick"):
+        session.open(MANGA, TITLE, "1", entering=True)
+    assert (session.state, len(session.pages)) == (OPEN, 2)
+    assert any("indexing it in place" in r.getMessage() for r in caplog.records)
+
+
+# 19
+def test_entering_waits_for_nothing_a_chapter_change_still_does(make_session, library,
+                                                                 held, monkeypatch):
+    session = make_session()
+    session.open(MANGA, TITLE, "1", entering=True)
+    assert session.state == OPENING
+    # A chapter change waits for the index (a long grace, so the ordering
+    # is what is checked, not the clock): released 10 ms later, it opens in
+    # the same call.
+    monkeypatch.setattr(session_module, "OPEN_GRACE_MS", 30_000)
+    timer = threading.Timer(0.01, held.release, args=(library.files["2"],))
+    timer.start()
+    try:
+        session.open(MANGA, TITLE, "2", entering=False)
+    finally:
+        timer.join()
+    assert (session.state, session.chapter, len(session.pages)) == (OPEN, "2", 3)
+
+
+# 20
+def test_shutdown_while_opening(make_session, library, held, qapp):
+    session = make_session()
+    session.open(MANGA, TITLE, "1", entering=True)
+    held.started(library.files["1"])
+    session.shutdown()
+    assert session.state == IDLE
+    held.release(library.files["1"])
+    _settle(qapp, held, library.files["1"])
+    assert (session.state, session.pages) == (IDLE, [])
+    serial = session.serial
+    session.open(MANGA, TITLE, "2", entering=True)
+    assert (session.state, session.serial) == (IDLE, serial)
+
+
+# 21
+def test_an_unknown_series_fails_without_an_index(make_session, library, monkeypatch):
+    session = make_session()
+    asked = []
+    monkeypatch.setattr(session._indexer, "request", lambda *a: asked.append(a))
+    session.open(None, "Gone", "1", entering=True)
+    assert (session.state, session.failure, asked) == (FAILED, NOT_IN_LIBRARY, [])
+    assert (session.title, session.chapter) == ("Gone", "1")
+
+
+# 22
+def test_changed_once_per_transition(make_session, library, held, qtbot):
+    session = make_session()
+    seen = _count(session)
+    session.open(MANGA, TITLE, "1", entering=True)
+    assert seen == [OPENING]
+    session._on_notice_timeout()
+    session._on_notice_timeout()
+    assert seen == [OPENING, OPENING]
+    held.release(library.files["1"])
+    qtbot.waitUntil(lambda: session.state == OPEN, timeout=10_000)
+    assert seen == [OPENING, OPENING, OPEN]
+    session.leave()
+    session.leave()
+    assert seen == [OPENING, OPENING, OPEN, IDLE]
+    session.open(MANGA, TITLE, "9", entering=False)
+    assert seen[-1:] == [FAILED] and len(seen) == 5

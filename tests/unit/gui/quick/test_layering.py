@@ -123,7 +123,10 @@ def test_quick_modules_import_only_their_layers_qt(path):
 
 
 def _is_widget_module(module: str) -> bool:
-    if module in ALLOWED_WIDGET_MODULES:
+    # A name imported from an allowed module ("reader_pages.ChapterIndexer")
+    # is part of that module.
+    if any(module == allowed or module.startswith(f"{allowed}.")
+           for allowed in ALLOWED_WIDGET_MODULES):
         return False
     return any(module == f"memanga.gui.{name}" or module.startswith(f"memanga.gui.{name}.")
                for name in WIDGET_MODULES)
@@ -139,6 +142,8 @@ def test_widget_module_check_reads_relative_and_allowed_imports():
     assert _is_widget_module("memanga.gui.app")
     assert _is_widget_module("memanga.gui.pages.reader")
     assert not _is_widget_module("memanga.gui.pages.reader_layout")
+    assert not _is_widget_module("memanga.gui.pages.reader_pages.ChapterIndexer")
+    assert _is_widget_module("memanga.gui.pages.reader_pages_extra")
     assert not _is_widget_module("memanga.gui.workers")
     assert not _is_widget_module("memanga.gui.themes")
 

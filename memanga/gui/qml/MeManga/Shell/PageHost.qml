@@ -1,10 +1,12 @@
 // The pages below the title bar, one slot each; the slot of `nav.page`
 // is shown. When keyboard focus was inside the page being left (a card
-// opened with Enter, a Back button), it follows into the new page. The
-// reader is built again for each visit.
+// opened with Enter, a Back button), it follows into the new page; the
+// reader always takes it (it is the page that takes the reading keys).
+// The reader is built again for each visit.
 import QtQuick
 import MeManga.Backend
 import MeManga.Pages
+import MeManga.Reader
 import MeManga.Theme
 
 FocusScope {
@@ -103,7 +105,8 @@ FocusScope {
         function onChanged() {
             const left = root.shownPage
             root.shownPage = root.nav.page
-            if (left !== root.nav.page && root.focusPage === left && left !== "") {
+            if (left !== root.nav.page && (root.nav.page === "reader"
+                                           || (root.focusPage === left && left !== ""))) {
                 root.handoverPending = true
                 Qt.callLater(root.handOver)
             }
@@ -196,6 +199,6 @@ FocusScope {
         page: "reader"
         current: root.nav.page
         keep: false
-        sourceComponent: ReaderPage { pal: root.pal }
+        sourceComponent: ReaderPage { }
     }
 }

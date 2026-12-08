@@ -35,6 +35,7 @@ from .providers.icon import IconProvider
 from .providers.shadow import ShadowProvider
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.library import LibraryViewModel
+from .viewmodels.reader import ReaderViewModel
 from .viewmodels.shell import ShellViewModel
 
 logger = logging.getLogger("memanga.gui.quick")
@@ -156,6 +157,7 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
     services.library = LibraryViewModel(services.controller, services.nav)
     services.detail = DetailViewModel(services.controller, services.nav,
                                       dialogs=services.dialogs)
+    services.reader = ReaderViewModel(services.controller, services.nav)
     return services
 
 
@@ -213,6 +215,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.shell.close()
         services.library.close()
         services.detail.close()
+        services.reader.close()
         services.controller.shutdown()
         _dispose(engine)
         del engine
@@ -229,6 +232,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.shell.close()
         services.library.close()
         services.detail.close()
+        services.reader.close()
         services.controller.shutdown()
         _dispose(engine)
         del engine
@@ -246,6 +250,7 @@ import MeManga.Theme
 import MeManga.Controls
 import MeManga.Shell
 import MeManga.Pages
+import MeManga.Reader
 import MeManga.Dialogs
 Item {
     PillButton { text: "x" }
@@ -388,6 +393,7 @@ def _verify_cleanup(services, installed: bool, engine) -> None:
         step(services.shell.close)
         step(services.library.close)
         step(services.detail.close)
+        step(services.reader.close)
     if engine is not None:
         step(close_windows)
         step(lambda: _dispose(engine))

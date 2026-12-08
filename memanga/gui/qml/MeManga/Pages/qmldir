@@ -7,7 +7,6 @@ DownloadsPage 1.0 DownloadsPage.qml
 SourcesPage 1.0 SourcesPage.qml
 SettingsPage 1.0 SettingsPage.qml
 NotificationsPage 1.0 NotificationsPage.qml
-ReaderPage 1.0 ReaderPage.qml
 FirstLaunch 1.0 FirstLaunch.qml
 ShelfHeader 1.0 library/ShelfHeader.qml
 ShelfGrid 1.0 library/ShelfGrid.qml

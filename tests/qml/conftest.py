@@ -47,6 +47,7 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.platform.chrome import WindowChrome
     from memanga.gui.quick.viewmodels.detail import DetailViewModel
     from memanga.gui.quick.viewmodels.library import LibraryViewModel
+    from memanga.gui.quick.viewmodels.reader import ReaderViewModel
     from memanga.gui.quick.viewmodels.shell import ShellViewModel
 
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
@@ -65,12 +66,14 @@ def quick_services(qapp, tmp_path):
         covers=Covers(),
         library=LibraryViewModel(None, nav),
         detail=DetailViewModel(None, nav),
+        reader=ReaderViewModel(None, nav),
     )
     runtime.uninstall()
     runtime.install(services)
     yield services
     services.library.close()
     services.detail.close()
+    services.reader.close()
     runtime.uninstall()
 
 

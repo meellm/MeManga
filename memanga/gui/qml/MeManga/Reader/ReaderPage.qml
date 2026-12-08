@@ -1,0 +1,91 @@
+// The reader (App.reader): its own top bar at the top of the window, the
+// MangaDex credit line when there is one, and the body. Built again for
+// each visit; every state lives in the view-model. The page takes the
+// keys (Esc goes back to the series) and comes first in the tab order,
+// then Back. Its colours come from `pal`, never from Theme.palette.
+import QtQuick
+import MeManga.Backend
+import MeManga.Controls
+import MeManga.Theme
+
+FocusScope {
+    id: root
+
+    readonly property ReaderViewModel vm: App.reader
+    readonly property Scheme pal: vm.forceDark ? Theme.darkPalette : Theme.palette
+    readonly property Item initialFocusItem: keyTarget
+
+    objectName: "page_reader"
+
+    Rectangle {
+        objectName: "readerBackground"
+        anchors.fill: parent
+        color: root.pal.readerBg
+    }
+
+    // Takes the keys; first in the tab order.
+    Item {
+        id: keyTarget
+
+        objectName: "readerKeys"
+        anchors.fill: parent
+        focus: true
+        activeFocusOnTab: true
+        Keys.onPressed: event => {
+            event.accepted = root.vm.key(event.key, event.modifiers, event.isAutoRepeat)
+        }
+        Accessible.role: Accessible.Pane
+        Accessible.name: root.vm.pageName
+        Accessible.focusable: true
+    }
+
+    ReaderTopBar {
+        id: topBar
+
+        width: parent.width
+        height: implicitHeight
+        vm: root.vm
+        pal: root.pal
+    }
+
+    Item {
+        id: credit
+
+        objectName: "readerCredit"
+        y: topBar.height
+        width: parent.width
+        height: visible ? 28 : 0
+        visible: root.vm.creditText !== ""
+
+        Label {
+            objectName: "readerCreditText"
+            anchors.fill: parent
+            leftPadding: 22
+            rightPadding: 22
+            verticalAlignment: Text.AlignVCenter
+            pal: root.pal
+            text: root.vm.creditText
+            font: Theme.sans(12)
+            tone: "ink3"
+        }
+    }
+
+    Item {
+        id: body
+
+        objectName: "readerBody"
+        y: credit.y + credit.height
+        width: parent.width
+        height: Math.max(0, parent.height - y)
+
+        TapHandler {
+            onTapped: keyTarget.forceActiveFocus(Qt.MouseFocusReason)
+        }
+
+        ReaderMessage {
+            visible: text !== ""
+            pal: root.pal
+            text: root.vm.messageText
+        }
+    }
+}

@@ -604,3 +604,48 @@ widget test is replaced.
   `--verify-qml`: `tests/unit/test_ci_workflows.py`.
 - The packaged apps themselves are proven by the desktop build (the
   self-test's PASS line in every leg's log), not by these tests.
+
+## S50
+
+The reader opens a chapter (file, index, credit, top bar, message body).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_reader_open.py::TestOpening::test_a_slow_chapter_says_so_and_opens_when_indexed` | `reader/test_session.py::test_a_slow_chapter_says_so_and_opens_when_indexed` |
+| `pages/test_reader_open.py::TestOpening::test_a_quick_chapter_opens_in_the_same_call` | `reader/test_session.py::test_a_quick_chapter_is_open_when_open_returns` |
+| `pages/test_reader_open.py::TestOnlyTheLastAsked::test_a_then_b_opens_only_b` | `reader/test_session.py::test_a_then_b_opens_only_b` |
+| `pages/test_reader_open.py::TestOnlyTheLastAsked::test_three_in_a_row_open_the_last` | `reader/test_session.py::test_three_in_a_row_open_the_last` |
+| `pages/test_reader_open.py::TestLeavingWhileOpening::test_leaving_changes_nothing` | `reader/test_session.py::test_leaving_while_opening_changes_nothing_later` (the saved position and read mark: S52, S57) |
+| `pages/test_reader_open.py::TestLeavingWhileOpening::test_next_while_opening_moves_on` | the session part: `reader/test_session.py::test_a_then_b_opens_only_b`; the Next control: S58 |
+| `pages/test_reader_open.py::TestFailures::test_a_missing_file_fails_at_once` | `reader/test_session.py::test_a_missing_file_fails_at_once`, `tests/qml/test_reader_open.py::test_a_missing_chapter_says_so_centred` |
+| `pages/test_reader_open.py::TestFailures::test_a_removed_group_chapter_fails_at_once` | `reader/test_session.py::test_a_removed_groups_chapter_fails_without_an_index` |
+| `pages/test_reader_open.py::TestFailures::test_a_corrupt_archive_fails_with_one_warning` | `reader/test_session.py::test_a_corrupt_archive_fails_with_one_warning` |
+| `pages/test_reader_open.py::TestFailures::test_an_index_error_fails_and_the_reader_stays_usable` | `reader/test_session.py::test_an_index_error_fails_and_a_later_open_works` |
+| `pages/test_reader_open.py::TestFailures::test_a_refused_job_opens_in_place` | `reader/test_session.py::test_a_refused_job_opens_in_place` |
+| `pages/test_reader_open.py::TestFilesInUse::test_closing_while_opening_waits_for_nothing` | `reader/test_session.py::test_shutdown_while_opening` |
+| `pages/test_reader_open.py::TestEnterGrace::test_entering_waits_for_nothing_a_chapter_change_still_does` | `reader/test_session.py::test_entering_waits_for_nothing_a_chapter_change_still_does` |
+| `pages/test_reader_open.py::TestEnterGrace::test_a_short_chapter_entered_opens_from_the_result` | `reader/test_session.py::test_a_slow_chapter_says_so_and_opens_when_indexed` (entered, opened from the indexer's result); its restored position: S52 |
+| `pages/test_reader_open.py::TestThreads::test_index_off_the_gui_thread_and_pixmaps_on_it` | the index part: `reader/test_session.py::test_the_index_runs_off_the_interface_thread`; the pixmap part: S51 |
+| `pages/test_pages.py::TestReaderPage::test_constructs` | `tests/qml/test_navigation.py::test_reader_is_built_for_each_visit` |
+| `pages/test_pages.py::TestReaderPage::test_legacy_title_folder_stays_contained` | `reader/test_artifact.py::test_containment`, `test_a_series_link_leaving_the_download_directory_is_ignored` |
+| `pages/test_pages.py::TestReaderPage::test_invalid_chapter_label_folder_is_ignored` | `reader/test_artifact.py::test_an_invalid_chapter_label_folder_is_ignored` |
+| `pages/test_pages.py::TestReaderPage::test_image_folder_chapter_still_loads` | `reader/test_artifact.py::test_the_chapter_image_folder_is_a_folder` |
+| `pages/test_mangadex_attribution.py::TestReaderPage::test_shows_mangadex_and_group_credit` | `reader/test_credit.py::test_mangadex_and_its_groups`, `tests/qml/test_reader_open.py::test_the_credit_strip` |
+| `pages/test_mangadex_attribution.py::TestReaderPage::test_removed_group_chapter_is_not_shown` | `reader/test_credit.py::test_a_removed_groups_chapter_is_unavailable`, `reader/test_session.py::test_a_removed_groups_chapter_fails_without_an_index` |
+| `pages/test_mangadex_attribution.py::TestReaderPage::test_saved_chapter_keeps_its_credit_after_refresh` | `reader/test_credit.py::test_the_saved_chapter_keeps_its_credit_after_a_refresh` |
+| `pages/test_mangadex_attribution.py::TestReaderPage::test_saved_chapter_stays_removed_after_refresh` | `reader/test_credit.py::test_the_saved_chapter_stays_removed_after_a_refresh` |
+| `pages/test_mangadex_attribution.py::TestReaderPage::test_saved_record_from_download_blocks_after_feed_drops_group` | `reader/test_credit.py::test_the_saved_record_stays_removed_after_the_feed_drops_it` (the series page's row: S16) |
+| `pages/test_mangadex_attribution.py::TestReaderPage::test_other_sources_show_no_mangadex_credit` | `reader/test_credit.py::test_other_sources_have_no_credit`, `tests/qml/test_reader_open.py::test_the_credit_strip` |
+
+Left for later slices:
+- `TestFilesInUse` (the other two tests: a finished chapter's removal
+  before the next index, a reopened chapter kept while indexed): S59.
+- `TestZoomWhileOpening`: S55.
+- `TestTabOrderWithoutPages`: S58 (the bar's other controls).
+- `TestAfterASlowOpen`: S52 (restore) and S53 (paged direction).
+- The rest of `pages/test_pages.py::TestReaderPage` (zoom, positions):
+  S52, S55.
+- `TestBodyDisposal` and `TestChromePrebuild`: not needed. They exist
+  because widget page bodies and the chrome are slow to build and delete;
+  the QML reader builds its page from a model (S51) and its bar once per
+  visit.

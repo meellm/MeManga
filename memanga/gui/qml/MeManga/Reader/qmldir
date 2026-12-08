@@ -1,0 +1,5 @@
+module MeManga.Reader
+ReaderPage 1.0 ReaderPage.qml
+ReaderTopBar 1.0 ReaderTopBar.qml
+ReaderMessage 1.0 ReaderMessage.qml
+ReaderBarButton 1.0 ReaderBarButton.qml

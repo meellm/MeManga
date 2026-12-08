@@ -207,3 +207,24 @@ def test_build_services_gives_a_detail_view_model(qapp, config, state, qsettings
         services.library.close()
         services.detail.close()
         services.controller.shutdown()
+
+
+def test_build_services_gives_a_reader_view_model(qapp, config, state, qsettings, no_threads):
+    from memanga.gui.quick.viewmodels.reader import ReaderViewModel
+
+    config.set("manga", [{"title": "Alpha", "status": "reading"}])
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        assert isinstance(services.reader, ReaderViewModel)
+        assert services.reader._controller is services.controller
+        assert services.reader._nav is services.nav
+        services.nav.openReader("Alpha", "1")
+        assert services.reader.property("state") == "failed"
+        assert services.reader.property("chapterText") == "Chapter 1"
+        assert state.get_reading_progress("Alpha")["last_chapter"] == "1"
+    finally:
+        services.shell.close()
+        services.library.close()
+        services.detail.close()
+        services.reader.close()
+        services.controller.shutdown()

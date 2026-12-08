@@ -63,3 +63,7 @@ def test_library_defaults_to_none():
 
 def test_detail_defaults_to_none():
     assert _services().detail is None
+
+
+def test_reader_defaults_to_none():
+    assert _services().reader is None

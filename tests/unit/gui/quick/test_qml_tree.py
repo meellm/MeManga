@@ -65,7 +65,7 @@ def test_every_qml_module_lists_all_its_files(folder):
 
 def test_module_folders_cover_the_known_modules():
     names = {folder.relative_to(MODULES).as_posix() for folder in _module_folders()}
-    assert {"Controls", "Dialogs", "Pages", "Shell", "Theme"} <= names
+    assert {"Controls", "Dialogs", "Pages", "Reader", "Shell", "Theme"} <= names
 
 
 @pytest.mark.parametrize("path", _qml_files(), ids=lambda p: p.relative_to(QML).as_posix())

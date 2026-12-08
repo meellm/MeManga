@@ -142,17 +142,17 @@ def test_each_destination_shows_its_page(qtbot, quick_window, find, page, assert
     assert_quiet(quick_window)
 
 
-def test_reader_shows_its_placeholder_built_for_each_visit(qtbot, quick_window, find,
-                                                          assert_quiet):
+def test_reader_is_built_for_each_visit(qtbot, quick_window, find, assert_quiet):
     nav = quick_window.services.nav
     nav.openReader("berserk", "12")
     assert [p for p in SLOTS if _slot(quick_window, find, p).property("visible")] == []
     reader = _slot(quick_window, find, "reader")
     assert reader.property("visible") is True
     assert reader.property("item").objectName() == "page_reader"
-    title = _in_slot(reader, "pageTitle")
-    assert title.property("text") == "Reader"
-    _laid_out(qtbot, title)
+    # No series behind the services: the reader says so.
+    message = _in_slot(reader, "readerMessage")
+    assert message.property("text") == "This series is not in the library."
+    _laid_out(qtbot, message)
     nav.go("library")
     assert reader.property("visible") is False
     assert reader.property("item") is None

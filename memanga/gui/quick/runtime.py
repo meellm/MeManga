@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from .platform.chrome import WindowChrome
     from .viewmodels.detail import DetailViewModel
     from .viewmodels.library import LibraryViewModel
+    from .viewmodels.reader import ReaderViewModel
     from .viewmodels.shell import ShellViewModel
 
 
@@ -52,6 +53,8 @@ class Services:
     library: LibraryViewModel | None = None
     # The series page.
     detail: DetailViewModel | None = None
+    # The reader.
+    reader: ReaderViewModel | None = None
 
 
 _installed: Services | None = None

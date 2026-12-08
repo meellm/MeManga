@@ -22,6 +22,7 @@ from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.library import LibraryViewModel
+from .viewmodels.reader import ReaderViewModel
 from .viewmodels.shell import ShellViewModel
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -97,6 +98,9 @@ class App(QObject):
     def _get_detail(self) -> DetailViewModel:
         return self._services.detail
 
+    def _get_reader(self) -> ReaderViewModel:
+        return self._services.reader
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -117,5 +121,6 @@ class App(QObject):
     covers = Property(Covers, _get_covers, constant=True)
     library = Property(LibraryViewModel, _get_library, constant=True)
     detail = Property(DetailViewModel, _get_detail, constant=True)
+    reader = Property(ReaderViewModel, _get_reader, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)
