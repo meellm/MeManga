@@ -31,6 +31,7 @@ from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
 from .providers.icon import IconProvider
 from .providers.shadow import ShadowProvider
+from .viewmodels.shell import ShellViewModel
 
 logger = logging.getLogger("memanga.gui.quick")
 
@@ -141,6 +142,8 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
         services.trackers = controller.trackers
         services.tasks = controller.tasks
         services.controller = controller
+    # Without a backend the view model shows its static values.
+    services.shell = ShellViewModel(services.controller)
     return services
 
 
@@ -195,6 +198,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     if not roots:
         logger.error("The Qt Quick interface did not load:\n%s", "\n".join(warnings))
         # No thread outlives the fallback to the widget interface.
+        services.shell.close()
         services.controller.shutdown()
         _dispose(engine)
         del engine
@@ -207,7 +211,8 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         code = qapp.exec()
     finally:
         # The background side ends first, while the QML it feeds still
-        # exists.
+        # exists. The frame stops following it first.
+        services.shell.close()
         services.controller.shutdown()
         _dispose(engine)
         del engine

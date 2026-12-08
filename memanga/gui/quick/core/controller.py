@@ -19,6 +19,7 @@ from ... import tracker_service
 from ...events import EventBus
 from ...workers import check_failed_outright, source_hold_message
 from ....perf import timed
+from .auto_check import AutoCheck
 from .batches import DownloadBatches
 from .new_chapters import NewChapters
 from .notifier import Notifier
@@ -116,6 +117,12 @@ class AppController(QObject):
         self._subscribe("source_hold", self.on_source_hold)
         self._subscribe("source_resumed", self.on_source_resumed)
         self._subscribe("check_complete", self.on_check_complete)
+        # After the row above: the controller writes last_check first.
+        self.auto_check = AutoCheck(self, self)
+        self._subscribe("check_complete", self.auto_check.on_check_complete)
+        self._subscribe("check_progress", self.auto_check.on_check_progress)
+        self._on_recovered = self.auto_check.on_network_recovered
+        self.networkRecovered.connect(self._on_recovered)
         self._subscribe("check_error", self.on_check_error)
         self._subscribe("kindle_sent", self.on_kindle_sent)
         self._subscribe("kindle_skipped", self.on_kindle_skipped)
@@ -352,10 +359,10 @@ class AppController(QObject):
         """Connectivity came back: say so, send the tracker updates that
         waited, and emit ``networkRecovered``.
 
-        The widget interface also re-runs the cover backfill (after
-        500 ms) and the auto-check (after 800 ms, when ``gui.auto_check``
-        is on) here. S07 (auto-check) and S08 (covers) connect to
-        ``networkRecovered`` with those delays.
+        The automatic check is connected to ``networkRecovered`` (it runs
+        800 ms later, when ``gui.auto_check`` is on). The widget interface
+        also re-runs the cover backfill (after 500 ms) here; S08 (covers)
+        connects to ``networkRecovered`` for it.
         """
         if self.closing:
             return
@@ -393,8 +400,9 @@ class AppController(QObject):
     # ── the run ─────────────────────────────────────────────────────
 
     def start(self) -> None:
-        """Start the pump, the network checks, the tracker start timer and
-        the periodic save. A second call does nothing."""
+        """Start the pump, the network checks, the tracker start timer, the
+        periodic save and the automatic checks. A second call does
+        nothing."""
         if self._started:
             return
         self._started = True
@@ -404,6 +412,7 @@ class AppController(QObject):
         # Queued tracker updates that are due go out shortly after start.
         self._tracker_start_timer.start(tracker_service.START_DELAY_MS)
         self._flush_timer.start()
+        self.auto_check.start()
 
     def shutdown(self) -> None:
         """End the run: save, stop downloads, wait for owned work, stop
@@ -471,6 +480,7 @@ class AppController(QObject):
         for timer in (self._tracker_timer, self._tracker_start_timer,
                       self._tracker_online_timer, self._flush_timer):
             timer.stop()
+        self.auto_check.stop()
 
     def _stop_trackers(self) -> None:
         if self.trackers is not None:

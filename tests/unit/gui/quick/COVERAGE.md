@@ -163,3 +163,24 @@ before the final save, and a failing tick.
 
 Left for later: `test_app_state_flush.py::TestReload` (S39), the `TestClose*`
 classes and `TestRemoveAfterReadAtClose` (S44).
+
+## S07
+
+Automatic checks and the window frame's view model (`test_auto_check.py`,
+`test_shell_vm.py`).
+
+| Widget behaviour or test | Qt Quick counterpart |
+|---|---|
+| `MeMangaApp._auto_check` 3 s after start and 800 ms after the network returns (no widget test) | `test_auto_check.py` items 1-8, `test_network_recovery_through_the_controller_arms_the_check` |
+| `components/test_components.py::TestSidebar::test_set_count_zero_clears_badge_text` | `test_shell_vm.py::test_badge_text` (0 gives no badge) |
+| `test_accessibility_names.py::TestSidebar::test_badge_count_is_described` | `test_shell_vm.py::test_unread_and_bell_label_follow_notifications` |
+| `test_accessibility_names.py::test_sync_progress_is_named`, `test_qt_fixtures.py::test_the_sync_bar_resets_after_its_delay_and_never_on_a_deleted_window` | the progress bar is replaced by the status text: `test_shell_vm.py::test_status_texts`, `test_status_follows_the_automatic_check` |
+| `test_network_status.py::TestOfflineBanner::test_shows_on_offline_event`, `test_hides_on_online_event` | `test_shell_vm.py::test_offline_follows_the_bus` |
+
+Additions: the check repeats at the time the status line names (the widget
+interface checked only at start and after the network returned), a failed
+check retries after five minutes, a 30 s tick catches a check missed while
+the system slept, and "Check now" on the status line.
+
+Not carried, by decision: the widget's "Checking…" toast and the Library and
+Sources counts in the side bar.

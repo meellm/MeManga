@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from .core.tasks import Tasks
     from .core.toasts import Toasts
     from .platform.chrome import WindowChrome
+    from .viewmodels.shell import ShellViewModel
 
 
 @dataclass
@@ -40,6 +41,8 @@ class Services:
     trackers: Any = None  # TrackerService
     tasks: Tasks | None = None
     controller: AppController | None = None
+    # What the window frame shows (status, badges, offline).
+    shell: ShellViewModel | None = None
 
 
 _installed: Services | None = None

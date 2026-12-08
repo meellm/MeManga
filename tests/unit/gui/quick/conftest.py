@@ -32,7 +32,9 @@ class FakeWorker:
     """``submit_task`` runs the job at once while ``inline`` (else keeps it
     in ``jobs_submitted``) and returns a token, or None once ``stopped``.
     ``owned_jobs()`` pops the next tuple of ``jobs``; the last one repeats.
-    ``stop_downloads`` and ``shutdown`` are recorded in ``calls``."""
+    ``stop_downloads`` and ``shutdown`` are recorded in ``calls``;
+    ``check_updates`` in ``checks``; ``download_counts()`` returns
+    ``counts``."""
 
     def __init__(self, calls=None):
         self.calls = calls if calls is not None else []
@@ -40,6 +42,9 @@ class FakeWorker:
         self.stopped = False
         self.jobs = [(0, 0)]
         self.jobs_submitted = []
+        self.checks = []
+        self.counts = {"running": 0, "waiting": 0, "held": 0, "paused": False,
+                       "listing": 0, "stopped": False}
 
     def submit_task(self, fn):
         if self.stopped:
@@ -49,6 +54,12 @@ class FakeWorker:
         else:
             self.jobs_submitted.append(fn)
         return object()
+
+    def check_updates(self, manga, state, config, **kwargs):
+        self.checks.append((manga, state, config, kwargs))
+
+    def download_counts(self):
+        return dict(self.counts)
 
     def owned_jobs(self):
         return self.jobs.pop(0) if len(self.jobs) > 1 else self.jobs[0]
@@ -70,6 +81,9 @@ class FakeNetwork:
 
     def stop(self):
         self.calls.append("network.stop")
+
+    def force_recheck(self):
+        self.calls.append("network.force_recheck")
 
 
 class FakeTrackers:

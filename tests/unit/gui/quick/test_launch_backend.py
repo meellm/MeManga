@@ -86,3 +86,25 @@ def test_build_services_with_backend_fills_them(qapp, config, state, qsettings, 
         assert controller.toasts is services.toasts
     finally:
         services.controller.shutdown()
+
+
+def test_build_services_gives_a_shell_view_model_without_a_backend(qapp, config, state,
+                                                                    qsettings):
+    from memanga.gui.quick.viewmodels.shell import ShellViewModel
+
+    services = launch.build_services(config, state, qsettings)
+    assert isinstance(services.shell, ShellViewModel)
+    assert services.shell.property("statusText") == "Caught up · auto-check off"
+
+
+def test_build_services_gives_a_shell_view_model_on_the_backend(qapp, config, state,
+                                                                 qsettings, no_threads):
+    from memanga.gui.quick.viewmodels.shell import ShellViewModel
+
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        assert isinstance(services.shell, ShellViewModel)
+        assert services.shell._controller is services.controller
+    finally:
+        services.shell.close()
+        services.controller.shutdown()
