@@ -188,10 +188,118 @@ def test_hook_uses_the_filter_for_both_lists():
     assert not re.search(r"\+=\s*qml_(binaries|datas)\b", source)
 
 
-def test_no_spec_uses_the_hook_yet():
-    # Inverted when a spec switches to the filtered hook.
-    for spec in SPECS:
-        text = spec.read_text(encoding="utf-8")
-        assert "packaging/hooks" not in text, spec.name
-        assert "hookspath=[os.path" not in text, spec.name
-        assert "hookspath=[]" in text, spec.name
+@pytest.mark.parametrize("name", ["Qt6QmlCompiler.dll", "libQt6Grpc.so.6", "Qt6Mqtt.dll",
+                                  "libQt6Coap.so.6", "PySide6/Qt/lib/libQt6QmlCompiler.so.6"])
+def test_modules_without_an_lgpl_option_are_forbidden(name):
+    assert qf.forbidden_libraries([name]) == [name.replace("\\", "/").rsplit("/", 1)[-1]]
+
+
+@pytest.mark.parametrize("name", ["Qt6Qml.dll", "Qt6QmlMeta.dll", "Qt6QmlModels.dll",
+                                  "Qt6QmlWorkerScript.dll", "libQt6Qml.so.6",
+                                  "libQt6QmlModels.so.6", "QtQml.abi3.so"])
+def test_the_qml_libraries_the_interface_needs_are_not_forbidden(name):
+    assert qf.forbidden_libraries([name]) == []
+
+
+def _qmldirs(modules, root="PySide6/Qt/qml", sep="/"):
+    return [f"{root}/{module}/qmldir".replace("/", sep) for module in modules]
+
+
+@pytest.mark.parametrize("root", ROOTS)
+@pytest.mark.parametrize("sep", ["/", "\\"])
+def test_required_modules_present_under_either_root(root, sep):
+    names = _qmldirs(qf.REQUIRED_QML_MODULES, root, sep) + [
+        f"{root}/QtQuick/libqtquick2plugin.so".replace("/", sep),
+        "PySide6/Qt/lib/libQt6Quick.so.6"]
+    assert qf.required_missing(names) == []
+
+
+def test_required_modules_missing_are_named_in_order():
+    assert qf.REQUIRED_QML_MODULES == (
+        "QtQml", "QtQml/Models", "QtQml/WorkerScript", "QtQuick", "QtQuick/Window",
+        "QtQuick/Layouts", "QtQuick/Templates")
+    without = [m for m in qf.REQUIRED_QML_MODULES if m != "QtQuick/Templates"]
+    assert qf.required_missing(_qmldirs(without)) == ["QtQuick/Templates"]
+    assert qf.required_missing([]) == list(qf.REQUIRED_QML_MODULES)
+    # A module counts by its qmldir only, not by other files in its folder
+    # or a qmldir outside Qt's QML folder.
+    assert qf.required_missing(
+        ["PySide6/Qt/qml/QtQuick/Templates/libqtquicktemplates2plugin.so",
+         "memanga/gui/qml/QtQuick/Templates/qmldir"]
+        + _qmldirs(without)) == ["QtQuick/Templates"]
+
+
+@pytest.mark.parametrize("dest", [
+    "PySide6/Qt/plugins/qmltooling/libqmldbg_server.so",
+    "PySide6\\plugins\\qmltooling\\qmldbg_tcp.dll",
+    "PySide6/plugins/qmltooling/qmldbg_profiler.dll",
+])
+def test_qml_debugging_plugins_are_dropped(dest):
+    assert qf.keep_plugin(dest) is False
+    assert qf.filter_toc([(dest, "/src/x", "BINARY")]) == []
+
+
+@pytest.mark.parametrize("dest", [
+    "PySide6/Qt/plugins/platforms/libqxcb.so",
+    "PySide6/Qt/plugins/platforms/libqoffscreen.so",
+    "PySide6/Qt/plugins/scenegraph/libqsgd3d12backend.so",
+    "PySide6\\plugins\\imageformats\\qjpeg.dll",
+    "PySide6/Qt/plugins/qmltoolingx/lib.so",
+    "PySide6/Qt/lib/qmltooling.so",
+    "memanga/gui/qml/qmltooling/Main.qml",
+])
+def test_other_plugins_and_paths_are_kept(dest):
+    assert qf.keep_plugin(dest) is True
+    entry = (dest, "/src/x", "BINARY")
+    assert qf.filter_toc([entry]) == [entry]
+
+
+# Excluded in both specs although the interface now uses Qt Quick: modules
+# outside the LGPL, or ones the app never imports.
+STILL_EXCLUDED = ("PySide6.QtQuickControls2", "PySide6.QtQuick3D", "PySide6.QtCharts",
+                  "PySide6.QtGraphs", "PySide6.QtDataVisualization", "PySide6.QtHttpServer",
+                  "PySide6.QtNetworkAuth", "PySide6.QtQuickWidgets")
+NOW_BUNDLED = ("PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtNetwork", "PySide6.QtOpenGL")
+
+
+def _excludes(text):
+    block = text.split("excludes=[", 1)[1].split("]", 1)[0]
+    return set(re.findall(r'"([^"]+)"', block))
+
+
+@pytest.mark.parametrize("spec", SPECS, ids=lambda p: p.name)
+def test_both_specs_use_the_hook_and_the_gates(spec):
+    text = spec.read_text(encoding="utf-8")
+    compile(text, str(spec), "exec")
+    assert 'hookspath=[os.path.join(project_root, "packaging", "hooks")]' in text
+    assert '"packaging", "qml_filter.py"' in text
+    excludes = _excludes(text)
+    assert not excludes & set(NOW_BUNDLED)
+    assert set(STILL_EXCLUDED) <= excludes
+    for name in ('"PySide6.QtQml"', '"PySide6.QtQuick"', '"memanga.gui.quick.launch"'):
+        assert name in text.split("\nhidden_imports += [", 1)[1].split("]", 1)[0], name
+    for folder in ('os.path.join(project_root, "memanga", "gui", "qml")',
+                   'os.path.join(project_root, "memanga", "gui", "assets", "fonts")',
+                   'os.path.join("memanga", "gui", "qml")',
+                   'os.path.join("memanga", "gui", "assets", "fonts")'):
+        assert folder in text, folder
+    # Both lists filtered, then both gates, fatal, after Analysis.
+    analysis = text.index("a = Analysis(")
+    steps = ["a.binaries = _qml_filter.filter_toc(a.binaries)",
+             "a.datas = _qml_filter.filter_toc(a.datas)",
+             "_qml_filter.forbidden_libraries(_collected)",
+             "raise SystemExit(\"Qt libraries that must not ship: \"",
+             "_qml_filter.required_missing(_collected)",
+             "raise SystemExit(\"Qt QML modules the interface needs are not collected: \""]
+    positions = [text.index(step) for step in steps]
+    assert analysis < positions[0] and positions == sorted(positions)
+    assert "_collected = [e[0] for toc in (a.binaries, a.datas) for e in toc]" in text
+    assert text.index("_qml_filter.filter_toc") < text.index("pyz = PYZ(")
+
+
+def test_release_spec_gates_before_the_notices_are_written():
+    text = SPECS[0].read_text(encoding="utf-8")
+    gpl = text.index("a.datas = [e for e in a.datas if not _notices.gpl_only(e[0])]")
+    gates = text.index("_qml_filter.required_missing(_collected)")
+    assert gpl < text.index("a.binaries = _qml_filter.filter_toc(a.binaries)") < gates
+    assert gates < text.index("_notices.write_bundle_notices(")

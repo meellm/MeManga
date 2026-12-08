@@ -3,8 +3,8 @@
 PyInstaller's own hook bundles every QML module of the Qt installation,
 including ones that are not available under the LGPL. This one applies
 packaging/qml_filter.py before the collected plugins are scanned for the
-libraries they need. It replaces the stock hook of the same name once a
-spec lists packaging/hooks in its hookspath; otherwise it mirrors that
+libraries they need. Both specs list packaging/hooks in their hookspath,
+so it replaces the stock hook of the same name; otherwise it mirrors that
 hook (PyInstaller 6.22) line for line.
 """
 

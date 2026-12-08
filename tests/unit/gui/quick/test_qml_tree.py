@@ -4,6 +4,7 @@ ships every QML and font file."""
 
 from __future__ import annotations
 
+import importlib.util
 import re
 from pathlib import Path
 
@@ -75,6 +76,40 @@ def test_qml_imports_stay_inside_the_allowed_set(path):
         assert module in ALLOWED_IMPORTS, (
             f"{path.relative_to(QML)} imports {module}; the interface uses its own "
             f"controls ({', '.join(FORBIDDEN_IMPORTS)} are never imported)")
+
+
+def _bundled_qml_modules() -> set[str]:
+    """The Qt QML module folders the desktop apps bundle, from
+    packaging/qml_filter.py (loaded by path, as the specs load it)."""
+    path = ROOT / "packaging" / "qml_filter.py"
+    spec = importlib.util.spec_from_file_location("qml_filter_for_tree_test", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return set(module.ALLOWED_QML_MODULES)
+
+
+_QT_IMPORT = re.compile(r"^\s*import\s+(Qt[\w.]*)(?:\s+[\d.]+)?(?:\s+as\s+\w+)?\s*;?\s*$",
+                        re.M)
+
+
+@pytest.mark.parametrize("path", _qml_files(), ids=lambda p: p.relative_to(QML).as_posix())
+def test_qt_imports_are_bundled_modules(path):
+    # A Qt module the desktop apps do not bundle would load from source
+    # and fail in every download.
+    bundled = _bundled_qml_modules()
+    for module in _QT_IMPORT.findall(path.read_text(encoding="utf-8")):
+        folder = module.replace(".", "/")
+        assert folder in bundled, (
+            f"{path.relative_to(QML)} imports {module}, which the desktop apps do not "
+            "bundle. Add it to ALLOWED_QML_MODULES in packaging/qml_filter.py only "
+            "after checking it against the Qt licensing page (LGPL modules only), "
+            "and run the desktop build")
+
+
+def test_qt_import_pattern_strips_versions_and_aliases():
+    text = ("import QtQuick\nimport QtQuick.Templates as T\nimport QtQuick.Layouts 1.15\n"
+            "import MeManga.Theme\nimport \"Helpers.js\" as H\n")
+    assert _QT_IMPORT.findall(text) == ["QtQuick", "QtQuick.Templates", "QtQuick.Layouts"]
 
 
 @pytest.mark.parametrize("path", _qml_files(), ids=lambda p: p.relative_to(QML).as_posix())

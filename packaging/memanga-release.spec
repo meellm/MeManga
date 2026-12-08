@@ -24,6 +24,10 @@ Differences from the dev spec:
   - Same bundled deps as dev (cert chain, playwright driver,
     scrapers).
 
+The Qt Quick interface is bundled too: its QML files, its fonts with
+their licence texts, and the Qt QML modules listed in
+packaging/qml_filter.py.
+
 Playwright Firefox itself is NOT bundled — it'd add ~200 MB. The
 GUI's `_ensure_playwright_browser_installed()` hook downloads it on
 first launch (~80 MB, one-time, behind a progress toast).
@@ -85,6 +89,11 @@ hidden_imports += [
     "PySide6.QtSvg",
     # Reader: whole-page PDF rendering (issue #382). Imported lazily.
     "PySide6.QtPdf",
+    # The Qt Quick interface (MEMANGA_UI=qml and --verify-qml). Imported
+    # lazily.
+    "PySide6.QtQml",
+    "PySide6.QtQuick",
+    "memanga.gui.quick.launch",
 ]
 
 # Windows Credential Manager backend + its ctypes shim. PyInstaller
@@ -112,6 +121,16 @@ datas = [
         os.path.join(project_root, "memanga", "gui", "assets", "icon"),
         os.path.join("memanga", "gui", "assets", "icon"),
     ),
+    # The Qt Quick interface: its QML files, and its fonts with their
+    # licence texts (the whole folder, so the OFL texts travel with them).
+    (
+        os.path.join(project_root, "memanga", "gui", "qml"),
+        os.path.join("memanga", "gui", "qml"),
+    ),
+    (
+        os.path.join(project_root, "memanga", "gui", "assets", "fonts"),
+        os.path.join("memanga", "gui", "assets", "fonts"),
+    ),
 ]
 datas += collect_data_files("playwright", include_py_files=False)
 
@@ -122,7 +141,9 @@ a = Analysis(
     binaries=[],
     datas=datas,
     hiddenimports=hidden_imports,
-    hookspath=[],
+    # This hook replaces PyInstaller's own for PySide6.QtQml and collects
+    # only the QML modules listed in packaging/qml_filter.py.
+    hookspath=[os.path.join(project_root, "packaging", "hooks")],
     hooksconfig={},
     runtime_hooks=[],
     # LGPL Python code is collected as plain .py files instead of bytecode
@@ -152,9 +173,10 @@ a = Analysis(
 
         # ── PySide6 modules we don't import ────────────────────────
         # PyInstaller defaults to bundling every Qt6.dll PySide6 ships,
-        # which on Windows adds 80-100 MB of unused code (Qt6Quick,
-        # Qt6WebEngine, Qt6Multimedia, …). We only use QtCore /
-        # QtGui / QtWidgets / QtSvg / QtPdf — see the grep audit in
+        # which on Windows adds 80-100 MB of unused code (Qt6WebEngine,
+        # Qt6Multimedia, Qt6Quick3D, …). The interface uses QtCore /
+        # QtGui / QtWidgets / QtSvg / QtPdf / QtQml / QtQuick (the Qml
+        # and Quick modules load QtNetwork and QtOpenGL) — see the
         # `from PySide6.X import …` lines under memanga/.
         "PySide6.Qt3DAnimation", "PySide6.Qt3DCore",
         "PySide6.Qt3DExtras", "PySide6.Qt3DInput",
@@ -164,12 +186,11 @@ a = Analysis(
         "PySide6.QtDesigner", "PySide6.QtGraphs",
         "PySide6.QtHelp", "PySide6.QtHttpServer",
         "PySide6.QtLocation", "PySide6.QtMultimedia",
-        "PySide6.QtMultimediaWidgets", "PySide6.QtNetwork",
+        "PySide6.QtMultimediaWidgets",
         "PySide6.QtNetworkAuth", "PySide6.QtNfc",
-        "PySide6.QtOpenGL", "PySide6.QtOpenGLWidgets",
+        "PySide6.QtOpenGLWidgets",
         "PySide6.QtPdfWidgets",
         "PySide6.QtPositioning", "PySide6.QtPrintSupport",
-        "PySide6.QtQml", "PySide6.QtQuick",
         "PySide6.QtQuick3D", "PySide6.QtQuickControls2",
         "PySide6.QtQuickWidgets", "PySide6.QtRemoteObjects",
         "PySide6.QtScxml", "PySide6.QtSensors",
@@ -210,6 +231,26 @@ _notices_spec.loader.exec_module(_notices)
 # write_bundle_notices() fails the build if one is still collected.
 a.binaries = [e for e in a.binaries if not _notices.gpl_only(e[0])]
 a.datas = [e for e in a.datas if not _notices.gpl_only(e[0])]
+
+# The Qt Quick interface: keep only the QML modules
+# packaging/qml_filter.py allows, drop Qt's QML debugging plugins, and stop
+# the build when a forbidden Qt library is still collected or a QML module
+# the interface needs is missing. No warning-only path.
+_qml_filter_spec = _ilu.spec_from_file_location(
+    "memanga_qml_filter", os.path.join(project_root, "packaging", "qml_filter.py"))
+_qml_filter = _ilu.module_from_spec(_qml_filter_spec)
+_qml_filter_spec.loader.exec_module(_qml_filter)
+a.binaries = _qml_filter.filter_toc(a.binaries)
+a.datas = _qml_filter.filter_toc(a.datas)
+_collected = [e[0] for toc in (a.binaries, a.datas) for e in toc]
+_forbidden = _qml_filter.forbidden_libraries(_collected)
+if _forbidden:
+    raise SystemExit("Qt libraries that must not ship: " + ", ".join(_forbidden)
+                     + "; drop the module that needs them in packaging/qml_filter.py")
+_missing = _qml_filter.required_missing(_collected)
+if _missing:
+    raise SystemExit("Qt QML modules the interface needs are not collected: "
+                     + ", ".join(_missing))
 
 # Windows 10 and later always load the Universal CRT from the system, even
 # when an app carries its own copy, and the api-ms-win names are API sets

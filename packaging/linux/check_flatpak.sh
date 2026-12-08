@@ -217,6 +217,14 @@ if [ "$status" -ne 0 ]; then
   fail "the Playwright self-test failed in the Flatpak (exit $status)"
 fi
 
+# The Qt Quick interface loads inside the sandbox (no display here: the
+# self-test selects Qt's offscreen platform itself).
+status=0
+with_session_bus flatpak run --user "$app_id" --verify-qml || status=$?
+if [ "$status" -ne 0 ]; then
+  fail "the Qt Quick self-test failed in the Flatpak (exit $status)"
+fi
+
 # The app starts and keeps running (timeout ends it: 124). Its window must
 # open on Xvfb, not on the Wayland desktop of a host that has one: without
 # the Wayland socket, fallback-x11 gives the sandbox the X11 display.

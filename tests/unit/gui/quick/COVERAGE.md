@@ -476,3 +476,24 @@ Packaging preparation: the rule for Qt's own QML files in the bundle
 (not used by a spec yet) and the `--verify-qml` start-up check
 (`tests/qml/test_verify_qml.py`, `tests/unit/gui/test_main_entry.py`). No
 widget test is replaced.
+
+## S49
+
+The desktop apps carry the Qt Quick interface. Engine-free tests only; no
+widget test is replaced.
+
+- Fonts in the notices: `tests/unit/test_third_party_notices.py` (the
+  asset entries, the notices gate for an uncovered font or a missing licence
+  text, the `--require` names, `check-bundle` on a folder with fonts).
+- Licence metadata: `tests/unit/test_package_metadata.py`
+  (`MIT AND OFL-1.1`, the OFL texts as licence files, the Docker build
+  context).
+- The bundle: `tests/unit/test_qml_filter.py` (forbidden libraries, the
+  required QML modules, the QML debugging plugins, both specs use the hook
+  and the gates).
+- Every Qt import in the QML tree is a bundled module:
+  `test_qml_tree.py::test_qt_imports_are_bundled_modules`.
+- Every build leg, the signed macOS app and the four package checks run
+  `--verify-qml`: `tests/unit/test_ci_workflows.py`.
+- The packaged apps themselves are proven by the desktop build (the
+  self-test's PASS line in every leg's log), not by these tests.

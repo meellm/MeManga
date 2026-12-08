@@ -33,7 +33,9 @@ on:
     # Branches only: path filters do not apply to tag pushes, and a tag is
     # built through release.yml.
     branches: ["**"]
-    # The packaging, and the startup code only the frozen app runs. Other
+    # The packaging, the startup code only the frozen app runs, and the
+    # start-up self-tests that run inside every built app (--verify-qml
+    # lives in the Qt Quick launcher, and loads the bundled fonts). Other
     # app changes are not built here on every push; run the workflow by
     # hand before a tag.
     paths:
@@ -42,6 +44,8 @@ on:
       - "requirements/build.txt"
       - "pyproject.toml"
       - "memanga/gui/__main__.py"
+      - "memanga/gui/quick/launch.py"
+      - "memanga/gui/assets/fonts/**"
       - ".github/workflows/desktop-build.yml"
   workflow_dispatch:
 
@@ -312,7 +316,19 @@ jobs:
         run: |
           python packaging/third_party_notices.py check release/THIRD_PARTY_NOTICES.txt \
             --require pyside6-essentials --require shiboken6 --require playwright \
-            --require pyinstaller --require certifi --require pikepdf --require img2pdf
+            --require pyinstaller --require certifi --require pikepdf --require img2pdf \
+            --require geist --require instrument-serif
+
+      - name: Report the app size
+        # What this leg's build weighs (disk usage of release/), in the log
+        # and the run summary, so builds can be compared. Information only:
+        # no size fails the build.
+        shell: bash
+        run: |
+          kb=$(du -sk release | cut -f1)
+          line="App size, ${{ matrix.platform }}: $((kb * 1024)) bytes ($((kb / 1024)) MB) in release/"
+          echo "$line"
+          echo "$line" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the Linux app needs no newer glibc than its floor
         # Issue #320: what the download asks of the user's system. Every
@@ -390,6 +406,55 @@ jobs:
             echo "::error::Playwright self-test failed in the built executable"
             echo "----- runtime.log -----"
             cat "$HOME/.config/memanga/runtime.log" 2>/dev/null || true
+            exit 1
+          }
+
+      - name: Verify the Qt Quick interface in the built executable (Windows)
+        # The QML files, the fonts and the Qt QML modules the interface
+        # needs are in this build and Main.qml loads (--verify-qml). Started
+        # detached like the Playwright self-test, so the windowed exe gets
+        # null standard handles and reports to runtime.log, as a
+        # double-click would.
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath ".\release\MeManga\${{ matrix.artifact_name }}" `
+                 -ArgumentList "--verify-qml" -PassThru -Wait
+          Write-Host "----- runtime.log -----"
+          Get-Content "$env:APPDATA\memanga\runtime.log" -ErrorAction SilentlyContinue
+          Get-Content "$env:USERPROFILE\.config\memanga\runtime.log" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) {
+            Write-Error "the Qt Quick self-test failed in the built executable (exit $($p.ExitCode))"
+            exit 1
+          }
+
+      - name: Verify the Qt Quick interface in the built executable (macOS)
+        # The same self-test on the one-file macOS executable.
+        if: runner.os == 'macOS'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          "./release/${{ matrix.artifact_name }}" --verify-qml || {
+            echo "::error::the Qt Quick self-test failed in the built executable"
+            for log in "$HOME/Library/Application Support/memanga/runtime.log" \
+                       "$HOME/.config/memanga/runtime.log"; do
+              if [ -f "$log" ]; then echo "----- $log -----"; cat "$log"; fi
+            done
+            exit 1
+          }
+
+      - name: Verify the Qt Quick interface in the built executable (Linux)
+        # The same self-test in the Debian 11 build container, which has no
+        # display: the self-test selects Qt's offscreen platform itself.
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          "./release/MeManga/${{ matrix.artifact_name }}" --verify-qml || {
+            echo "::error::the Qt Quick self-test failed in the built executable"
+            log="${XDG_CONFIG_HOME:-$HOME/.config}/memanga/runtime.log"
+            if [ -f "$log" ]; then echo "----- $log -----"; cat "$log"; fi
             exit 1
           }
 
@@ -532,6 +597,22 @@ jobs:
             exit 1
           }
 
+      - name: Verify the Qt Quick interface in the signed macOS app
+        # The QML plugins are libraries too: the final stapled launcher must
+        # load them under the hardened runtime.
+        if: steps.notarization.outputs.macos_notarization == 'enabled'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          "release/MeManga.app/Contents/MacOS/MeManga" --verify-qml || {
+            echo "::error::the Qt Quick self-test failed in the signed MeManga.app"
+            for log in "$HOME/Library/Application Support/memanga/runtime.log" \
+                       "$HOME/.config/memanga/runtime.log"; do
+              if [ -f "$log" ]; then echo "----- $log -----"; cat "$log"; fi
+            done
+            exit 1
+          }
+
       - name: Build macOS disk image (.dmg)
         # Issue #320: the release ships MeManga.app (stapled when
         # notarization is enabled, ad-hoc signed otherwise) on a
@@ -547,7 +628,7 @@ jobs:
         # the Applications link only. The app must be launchable for this
         # leg's CPU, signed (ad-hoc, or Developer ID with a stapled ticket
         # that Gatekeeper accepts when notarization is enabled) and pass
-        # the Playwright self-test from the mounted image.
+        # the Playwright and Qt Quick self-tests from the mounted image.
         if: runner.os == 'macOS'
         shell: bash
         run: |
@@ -640,8 +721,8 @@ jobs:
         # Issue #320 gate on the exact setup that gets uploaded: a silent
         # per-user install, its uninstall entry and Start Menu shortcut,
         # check-bundle on the installed folder, the installed MeManga.exe
-        # --verify-playwright, then a silent uninstall that removes the
-        # program folder and keeps the user's settings.
+        # --verify-playwright and --verify-qml, then a silent uninstall that
+        # removes the program folder and keeps the user's settings.
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -788,7 +869,8 @@ jobs:
         # app carries from its Debian 11 build base. Installed as a user
         # installs it (with its Recommends), the app's Playwright self-test
         # must download Firefox and Chromium, start each and load a page,
-        # and the app must start (see the script). The browsers must get
+        # its Qt Quick self-test must pass without a display, and the app
+        # must start (see the script). The browsers must get
         # the system's libraries, not the app's. The image is pinned by
         # digest and is a multi-architecture index.
         timeout-minutes: 25
@@ -818,7 +900,7 @@ jobs:
     # downloads, with the libraries of the freedesktop runtime around it.
     # It is not built from source, so it does not go to Flathub: it is a
     # release-page file. It is installed here and must run the app's
-    # Playwright self-test inside its sandbox and start (see
+    # Playwright and Qt Quick self-tests inside its sandbox and start (see
     # check_flatpak.sh). Runs when another leg failed too, so each Linux
     # leg gets its result.
     needs: build

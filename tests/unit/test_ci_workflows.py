@@ -636,10 +636,13 @@ def test_desktop_build_runs_on_branches_that_change_the_packaging(desktop):
     assert on["push"]["paths"] == [
         "packaging/**", "build_app.py", "requirements/build.txt",
         "pyproject.toml", "memanga/gui/__main__.py",
+        "memanga/gui/quick/launch.py", "memanga/gui/assets/fonts/**",
         ".github/workflows/desktop-build.yml"]
-    # The frozen-only startup code (the browsers' library path) is proven
-    # on the branch, not first on a tag.
-    assert (ROOT / "memanga" / "gui" / "__main__.py").is_file()
+    # The frozen-only startup code (the browsers' library path) and the
+    # self-tests every built app runs are proven on the branch, not first
+    # on a tag.
+    for path in ("__main__.py", "quick/launch.py", "assets/fonts"):
+        assert (ROOT / "memanga" / "gui" / path).exists(), path
 
 
 def test_desktop_build_only_reads_and_keeps_artifacts_per_leg(desktop):
@@ -696,6 +699,72 @@ def test_github_release_assets_are_the_desktop_downloads_only(desktop):
     assert packages["with"]["name"] == "MeManga-${{ matrix.platform }}-packages"
     (flatpak,) = _steps_using(desktop["jobs"]["flatpak-packages"], "actions/upload-artifact")
     assert flatpak["with"]["name"] == "MeManga-${{ matrix.platform }}-flatpak"
+
+
+NOTARIZED = "steps.notarization.outputs.macos_notarization == 'enabled'"
+# Each package check's command for the two self-tests.
+CHECK_SCRIPTS = {
+    "packaging/windows/check_installer.ps1": "Start-Process -FilePath $exe -ArgumentList '{}'",
+    "packaging/macos/check_dmg.sh": '"$app/Contents/MacOS/MeManga" {}',
+    "packaging/linux/check_deb_debian13.sh": "as_user memanga-desktop {} 2>&1",
+    "packaging/linux/check_flatpak.sh": 'with_session_bus flatpak run --user "$app_id" {}',
+}
+
+
+def test_every_leg_verifies_the_qt_quick_interface(desktop):
+    steps = desktop["jobs"]["build"]["steps"]
+    names = [step.get("name", "") for step in steps]
+    verify = {step["if"]: (i, step) for i, step in enumerate(steps)
+              if "--verify-qml" in step.get("run", "")}
+    assert set(verify) == {"runner.os == 'Windows'", "runner.os == 'macOS'",
+                           "runner.os == 'Linux'", NOTARIZED}
+    for i, step in verify.values():
+        assert step["timeout-minutes"] == 5, step["name"]
+        assert "|| true" not in step["run"].split("--verify-qml", 1)[1].split("\n", 1)[0]
+    windows = verify["runner.os == 'Windows'"][1]
+    assert windows["shell"] == "pwsh"
+    assert '-ArgumentList "--verify-qml" -PassThru -Wait' in windows["run"]
+    assert "runtime.log" in windows["run"] and "exit 1" in windows["run"]
+    assert '"./release/${{ matrix.artifact_name }}" --verify-qml ||' in (
+        verify["runner.os == 'macOS'"][1]["run"])
+    assert '"./release/MeManga/${{ matrix.artifact_name }}" --verify-qml ||' in (
+        verify["runner.os == 'Linux'"][1]["run"])
+    assert '"release/MeManga.app/Contents/MacOS/MeManga" --verify-qml ||' in (
+        verify[NOTARIZED][1]["run"])
+    # Right after the Playwright self-tests, before anything is packaged.
+    playwright = max(names.index(f"Verify Playwright works inside the built executable ({system})")
+                     for system in ("Windows", "macOS"))
+    size = names.index("Report the app size")
+    for key in ("runner.os == 'Windows'", "runner.os == 'macOS'", "runner.os == 'Linux'"):
+        assert playwright < verify[key][0] < names.index("Package macOS app bundle (MeManga.app)")
+        assert size < verify[key][0]
+    signed = names.index("Verify Playwright works inside the signed macOS app")
+    assert signed < verify[NOTARIZED][0] < names.index("Build macOS disk image (.dmg)")
+    # And in the checks of the installer, the disk image, the Debian 13
+    # package and the Flatpak, after their Playwright self-test.
+    for script, command in CHECK_SCRIPTS.items():
+        text = (ROOT / script).read_text(encoding="utf-8")
+        qml, playwright = command.format("--verify-qml"), command.format("--verify-playwright")
+        assert text.count(qml) == 1, script
+        assert text.index(playwright) < text.index(qml), script
+        assert "--verify-qml || true" not in text, script
+
+
+def test_desktop_build_reports_the_app_size(desktop):
+    steps = desktop["jobs"]["build"]["steps"]
+    (size,) = [s for s in steps if s.get("name") == "Report the app size"]
+    assert "if" not in size and size["shell"] == "bash"
+    assert "du -sk release" in size["run"]
+    assert '>> "$GITHUB_STEP_SUMMARY"' in size["run"]
+    names = [s.get("name") for s in steps]
+    assert names.index("Check third-party notices") < names.index("Report the app size")
+
+
+def test_notices_check_requires_the_interface_fonts(desktop):
+    (check,) = [s for s in desktop["jobs"]["build"]["steps"]
+                if s.get("name") == "Check third-party notices"]
+    for name in ("geist", "instrument-serif"):
+        assert f"--require {name}" in check["run"], name
 
 
 def test_no_desktop_build_step_may_fail_unnoticed(desktop):

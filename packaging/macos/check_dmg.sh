@@ -148,4 +148,18 @@ if ! "$app/Contents/MacOS/MeManga" --verify-playwright; then
   fail "Playwright self-test failed in MeManga.app from $dmg"
 fi
 
+# The Qt Quick interface: its QML files, fonts and Qt modules load from
+# the read-only image.
+if ! "$app/Contents/MacOS/MeManga" --verify-qml; then
+  echo "----- runtime.log -----"
+  for log in "$HOME/Library/Application Support/memanga/runtime.log" \
+             "$HOME/.config/memanga/runtime.log"; do
+    if [ -f "$log" ]; then
+      echo "$log:"
+      cat "$log"
+    fi
+  done
+  fail "the Qt Quick self-test failed in MeManga.app from $dmg"
+fi
+
 echo "OK: $dmg holds a launchable $arch MeManga.app ($signing signature) and an Applications link"
