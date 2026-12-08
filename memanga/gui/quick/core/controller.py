@@ -30,6 +30,7 @@ POLL_MS = 100
 SHUTDOWN_WAIT_S = 10.0
 SHUTDOWN_STEP_S = 0.05
 DRAIN_ROUNDS = 20
+FLUSH_MS = 5000
 
 
 class EventPump(QObject):
@@ -128,6 +129,10 @@ class AppController(QObject):
         self._tracker_timer = self._single_shot(self._drain_timer)
         self._tracker_start_timer = self._single_shot(self._drain_startup)
         self._tracker_online_timer = self._single_shot(self._drain_online)
+        # The periodic state save, on a background writer.
+        self._flush_timer = QTimer(self)
+        self._flush_timer.setInterval(FLUSH_MS)
+        self._flush_timer.timeout.connect(self.flush_tick)
 
     def _single_shot(self, slot: Callable[[], None]) -> QTimer:
         timer = QTimer(self)
@@ -377,11 +382,19 @@ class AppController(QObject):
     def _drain_online(self) -> None:
         self._drain("online")
 
+    def flush_tick(self) -> None:
+        """Write the changes of the state in use on a background thread;
+        returns at once."""
+        try:
+            self.state.flush_later()
+        except Exception:
+            logger.exception("Starting the periodic state save failed")
+
     # ── the run ─────────────────────────────────────────────────────
 
     def start(self) -> None:
-        """Start the pump and the network checks. A second call does
-        nothing."""
+        """Start the pump, the network checks, the tracker start timer and
+        the periodic save. A second call does nothing."""
         if self._started:
             return
         self._started = True
@@ -390,6 +403,7 @@ class AppController(QObject):
             self.network.start()
         # Queued tracker updates that are due go out shortly after start.
         self._tracker_start_timer.start(tracker_service.START_DELAY_MS)
+        self._flush_timer.start()
 
     def shutdown(self) -> None:
         """End the run: save, stop downloads, wait for owned work, stop
@@ -452,9 +466,10 @@ class AppController(QObject):
             self._sleep(SHUTDOWN_STEP_S)
 
     def _stop_timers(self) -> None:
-        """The controller's own timers; tracker work stops between series."""
+        """The controller's own timers. Tracker work stops between series;
+        no periodic writer starts after the final save."""
         for timer in (self._tracker_timer, self._tracker_start_timer,
-                      self._tracker_online_timer):
+                      self._tracker_online_timer, self._flush_timer):
             timer.stop()
 
     def _stop_trackers(self) -> None:

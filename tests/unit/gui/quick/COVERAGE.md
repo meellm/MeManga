@@ -144,3 +144,22 @@ closing, correlated, failed or `queue_all` checks, the chapter cache keys, the
 threshold saved to disk, the network coming back (toast, drain, signal), the
 retry timer, tracker notices and toast, account changes, drain slots while
 closing or failing, and the timers stopped before the tracker service.
+
+## S06c
+
+Periodic save and source defaults (`test_controller_flush.py`,
+`test_source_defaults.py`).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `test_app_source_recuration.py`: `TestRecurateFixedSources`, `TestFreshInstallUnaffected` (all tests) | `test_source_defaults.py`, same names and assertions |
+| `test_app_state_flush.py::TestPeriodicSave::test_a_tick_writes_on_the_background_thread` | `test_controller_flush.py`, same name |
+| `test_app_state_flush.py::TestPeriodicSave::test_a_tick_after_a_reload_saves_the_new_state` | `test_a_tick_saves_the_current_state_object` (the state object replaced directly; the reload half comes with S39) |
+
+Added without a widget counterpart: the constants match the widget
+interface's (removed with it), the launcher repairs before it seeds and both
+run before the event bus exists, the save timer's interval, the timer stopped
+before the final save, and a failing tick.
+
+Left for later: `test_app_state_flush.py::TestReload` (S39), the `TestClose*`
+classes and `TestRemoveAfterReadAtClose` (S44).

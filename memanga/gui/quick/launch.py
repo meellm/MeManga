@@ -25,6 +25,8 @@ from .core.appearance import Appearance
 from .core.controller import AppController
 from .core.dialogs import Dialogs
 from .core.nav import Nav
+from .core.source_defaults import (recurate_fixed_sources,
+                                   seed_default_sources_if_first_launch)
 from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
 from .providers.icon import IconProvider
@@ -84,6 +86,10 @@ def build_backend(config, state, toasts) -> AppController:
     """The background side of a run, as the widget interface builds it:
     event bus, worker, network monitor, tracker service and the controller
     that ties them together. Nothing is started here."""
+    # Before anything reads the source list: the one-time repair first,
+    # then the first-launch seeding (the widget interface's order).
+    recurate_fixed_sources(config)
+    seed_default_sources_if_first_launch(config)
     events = EventBus()
     worker = BackgroundWorker(events)
     # The persisted concurrency setting applies from the start.
