@@ -30,6 +30,7 @@ from .core.source_defaults import (recurate_fixed_sources,
                                    seed_default_sources_if_first_launch)
 from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
+from .providers.cover import CoverProvider
 from .providers.icon import IconProvider
 from .providers.shadow import ShadowProvider
 from .viewmodels.shell import ShellViewModel
@@ -174,6 +175,10 @@ def build_engine() -> tuple[QQmlApplicationEngine, list[str]]:
     # The engine takes ownership of the providers.
     engine.addImageProvider("shadow", ShadowProvider())
     engine.addImageProvider("icon", IconProvider())
+    # Without a cache (QML-only tests) every cover is the placeholder.
+    cache = runtime.services().cover_cache
+    engine.addImageProvider(
+        "cover", CoverProvider(cache.path_for_key if cache is not None else None))
     engine.load(QUrl.fromLocalFile(str(folder / "Main.qml")))
     return engine, warnings
 

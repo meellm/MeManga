@@ -5,6 +5,7 @@ Mono 1.0 Mono.qml
 Hairline 1.0 Hairline.qml
 Shadow 1.0 Shadow.qml
 Card 1.0 Card.qml
+Cover 1.0 Cover.qml
 Icon 1.0 Icon.qml
 IconButton 1.0 IconButton.qml
 StatusDot 1.0 StatusDot.qml

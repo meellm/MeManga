@@ -35,6 +35,7 @@ def quick_services(qapp, tmp_path):
 
     from memanga.gui.quick import runtime
     from memanga.gui.quick.core.appearance import Appearance
+    from memanga.gui.quick.core.covers import Covers
     from memanga.gui.quick.core.dialogs import Dialogs
     from memanga.gui.quick.core.nav import Nav
     from memanga.gui.quick.core.toasts import Toasts
@@ -53,6 +54,7 @@ def quick_services(qapp, tmp_path):
         nav=Nav(),
         version="9.9.9",
         shell=ShellViewModel(None),
+        covers=Covers(),
     )
     runtime.uninstall()
     runtime.install(services)
