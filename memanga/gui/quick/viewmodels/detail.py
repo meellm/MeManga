@@ -1,11 +1,14 @@
 """The series page (``App.detail``): the series ``Nav.mangaKey`` names,
 followed while the page is shown.
 
-Texts and numbers come from ``detail_facts``. Every per-series write goes
-through ``core.entries.write_entry``: a failed save changes nothing and
-says so. Events that name another series are ignored; the ones about this
-series, arriving together, cause one refresh 300 ms after the first.
-Events that arrive while another page is shown only mark the page stale.
+Texts and numbers come from ``detail_facts``. Every per-series write
+(status, mode, Kindle, reader layout) goes through
+``core.entries.write_entry``: a failed save changes nothing and says so.
+The mode's rules and texts are the widget series page's
+(``tracker_detail``, ``tracker_texts``). Events that name another series
+are ignored; the ones about this series, arriving together, cause one
+refresh 300 ms after the first. Events that arrive while another page is
+shown only mark the page stale.
 """
 
 from __future__ import annotations
@@ -17,10 +20,14 @@ from typing import Any, Callable
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
+from ....email_settings import kindle_scope, manga_sends_to_kindle
+from ... import tracker_texts
+from ...tracker_detail import is_auto, progress_facts
 from ..core import strings
 from ..core.entries import write_entry
 from ..core.guard import guarded
 from . import detail_facts, library_home
+from .library import OFFLINE_TOAST
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -31,15 +38,38 @@ PAGE = "detail"
 REFRESH_MS = 300
 REFRESH_EVENTS = ("check_complete", "check_complete_silent", "download_complete",
                   "chapter_read", "chapter_removed", "library_updated",
-                  "kindle_resend_done")
+                  "kindle_resend_done", "sources_health_updated", "check_error")
 NOTHING_TO_READ = "Nothing downloaded yet. Download a chapter to start reading."
+CHECKING = "Checking for updates..."
+MODE_CHOICES = ({"value": "auto", "label": "Auto"}, {"value": "manual", "label": "Manual"})
 
 
 def _empty(key: str) -> dict:
     """The values shown without a series."""
     return {"key": key, "found": False, "title": "", "author": "", "coverUrl": "",
             "readLabel": detail_facts.READ_START, "status": "", "statusPills": [],
-            "progress": detail_facts.progress(0, 0, 0), "facts": []}
+            "progress": detail_facts.progress(0, 0, 0), "facts": [],
+            "sources": detail_facts.sources({}, lambda _domain: {}, datetime.now()),
+            "mode": "", "modeHint": "", "kindle": {"available": False, "on": False},
+            "layout": "", "checking": False}
+
+
+def stored_layout(manga: dict, config: Any) -> str:
+    """The series' reader layout, with the widget page's (and the
+    reader's) fallbacks: the global layout, then the older two-page
+    switch."""
+    for value in (manga.get("reader_mode"), config.get("gui.reader_view_mode")):
+        if value in strings.LAYOUTS:
+            return value
+    return "double" if config.get("gui.reader_dual_page", False) else "continuous"
+
+
+def kindle_state(manga: dict, config: Any) -> dict:
+    """Whether Kindle delivery is set up, and whether this series takes
+    part in it."""
+    available = config.delivery_mode == "email" and bool(config.email_enabled)
+    return {"available": available,
+            "on": available and manga_sends_to_kindle(manga, kindle_scope(config))}
 
 
 def _value(name: str) -> Callable[[Any], Any]:
@@ -66,6 +96,8 @@ class DetailViewModel(QObject):
         self._stale = False
         # The key the page last returned from because it was missing.
         self._left = ""
+        # A check asked from this page for this series is running.
+        self._checking = False
         self._now: Callable[[], datetime] = datetime.now
         self._values = _empty("")
         self._refresh_timer = QTimer(self)
@@ -74,8 +106,10 @@ class DetailViewModel(QObject):
         self._refresh_timer.timeout.connect(self._on_refresh_timeout)
         self._auto_check = None
         if controller is not None:
+            special = {"check_complete": self._on_check_complete,
+                       "check_error": self._on_check_error}
             for event in REFRESH_EVENTS:
-                self._subscribe(event, self._on_event)
+                self._subscribe(event, special.get(event, self._on_event))
             auto_check = getattr(controller, "auto_check", None)
             if auto_check is not None and hasattr(auto_check, "changed"):
                 auto_check.changed.connect(self._on_auto_check)
@@ -101,6 +135,24 @@ class DetailViewModel(QObject):
     progress = Property("QVariantMap", _value("progress"), notify=changed)
     # Three maps: value, label.
     facts = Property("QVariantList", _value("facts"), notify=changed)
+    # primary, primaryHealth, primaryTone, hasPrimary, backup, backupLine,
+    # hasBackup.
+    sources = Property("QVariantMap", _value("sources"), notify=changed)
+    mode = Property(str, _value("mode"), notify=changed)
+    modeHint = Property(str, _value("modeHint"), notify=changed)
+    # available, on.
+    kindle = Property("QVariantMap", _value("kindle"), notify=changed)
+    layout = Property(str, _value("layout"), notify=changed)
+    checking = Property(bool, _value("checking"), notify=changed)
+
+    def _get_layout_choices(self) -> list:
+        return [{"value": key, "label": label} for key, label in detail_facts.LAYOUT_LABELS]
+
+    def _get_mode_choices(self) -> list:
+        return [dict(choice) for choice in MODE_CHOICES]
+
+    layoutChoices = Property("QVariantList", _get_layout_choices, constant=True)
+    modeChoices = Property("QVariantList", _get_mode_choices, constant=True)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -140,6 +192,100 @@ class DetailViewModel(QObject):
                                                       "action": "status"})
         controller.toast(f"Status: {strings.status_label(status)}", "info")
         self.refresh()
+
+    @Slot(str)
+    @guarded
+    def setMode(self, mode: str) -> None:
+        """Auto or Manual, as the widget series page sets it: switching to
+        Auto first records where automatic downloads start."""
+        manga = self._entry()
+        if manga is None:
+            return
+        new = "manual" if str(mode or "").strip().lower() == "manual" else "auto"
+        if new == ("auto" if is_auto(manga) else "manual"):
+            return
+        controller = self._controller
+        state = controller.state
+        title = manga["title"]
+        if new == "auto" and progress_facts(manga, state).baseline:
+            try:
+                state.library.ensure_download_baseline(title)
+            except Exception as error:
+                self._not_changed(tracker_texts.mode_not_changed(type(error).__name__))
+                return
+        error = write_entry(controller.config, title, {"mode": new})
+        if error is not None:
+            self._not_changed(tracker_texts.mode_not_changed(type(error).__name__))
+            return
+        controller.toast(tracker_texts.mode_toast(progress_facts(self._entry() or manga, state)),
+                         "info")
+        self.refresh(force=True)
+
+    @Slot(bool)
+    @guarded
+    def setKindle(self, on: bool) -> None:
+        """Send this series' downloads to Kindle, or stop; only while
+        Kindle delivery is set up."""
+        manga = self._entry()
+        if manga is None:
+            return
+        controller = self._controller
+        if not kindle_state(manga, controller.config)["available"]:
+            return
+        on = bool(on)
+        error = write_entry(controller.config, manga["title"], {"send_to_kindle": on})
+        if error is not None:
+            self._not_changed(f"Kindle delivery was not changed ({type(error).__name__}).")
+            return
+        if on:
+            controller.toast("Kindle delivery enabled", "info")
+        else:
+            controller.toast("Kindle delivery disabled", "warning")
+        self.refresh(force=True)
+
+    @Slot(str)
+    @guarded
+    def setLayout(self, key: str) -> None:
+        """The reader layout of this series (one of ``strings.LAYOUTS``)."""
+        manga = self._entry()
+        if manga is None or key not in strings.LAYOUTS:
+            return
+        controller = self._controller
+        error = write_entry(controller.config, manga["title"], {"reader_mode": key})
+        if error is not None:
+            self._not_changed(f"The reader layout was not changed ({type(error).__name__}).")
+            return
+        controller.toast(f"Reader layout: {detail_facts.LAYOUT_NAMES[key]}", "info")
+        self.refresh(force=True)
+
+    @Slot()
+    @guarded
+    def openKindleSettings(self) -> None:
+        if self._nav is not None:
+            self._nav.openSettings("kindle")
+
+    @Slot()
+    @guarded
+    def checkNow(self) -> None:
+        """Check this series for new chapters; an Auto series then shows
+        the downloads. Offline: a warning and nothing else."""
+        if self._checking:
+            return
+        manga = self._entry()
+        if manga is None:
+            return
+        controller = self._controller
+        network = getattr(controller, "network", None)
+        if network is not None and not network.is_online:
+            controller.toast(OFFLINE_TOAST, "warning")
+            return
+        controller.worker.check_updates([manga], controller.state, controller.config,
+                                        force=True)
+        self._checking = True
+        controller.toast(CHECKING, "info")
+        self.refresh()
+        if is_auto(manga) and self._nav is not None:
+            self._nav.go("downloads")
 
     @Slot()
     @guarded
@@ -190,6 +336,12 @@ class DetailViewModel(QObject):
         return next((m for m in manga_list
                      if isinstance(m, dict) and m.get("title") == self._key), None)
 
+    def _not_changed(self, text: str) -> None:
+        """A write failed: say so, and announce the saved values again so
+        controls that showed the new value go back."""
+        self._controller.toast(text, "error")
+        self.refresh(force=True)
+
     def _next_due(self) -> datetime | None:
         auto_check = getattr(self._controller, "auto_check", None)
         if auto_check is None:
@@ -216,12 +368,18 @@ class DetailViewModel(QObject):
             downloaded=len(state.get_downloaded_chapters(title) or []),
             output_format=getattr(controller.config, "output_format", "") or "",
             last_check=state.get("last_check"), next_due=self._next_due(), now=now)
+        config = controller.config
         return {"key": self._key, "found": True, "title": title,
                 "author": str(manga.get("author") or ""),
                 "coverUrl": str(manga.get("cover_url") or ""),
                 "readLabel": detail_facts.read_label(reading), "status": status,
                 "statusPills": detail_facts.status_pills(status),
-                "progress": detail_facts.progress(read, total, new), "facts": facts}
+                "progress": detail_facts.progress(read, total, new), "facts": facts,
+                "sources": detail_facts.sources(manga, state.get_source_health, now),
+                "mode": "auto" if is_auto(manga) else "manual",
+                "modeHint": tracker_texts.mode_hint(progress_facts(manga, state)),
+                "kindle": kindle_state(manga, config), "layout": stored_layout(manga, config),
+                "checking": self._checking}
 
     def _about_this_series(self, data: Any) -> bool:
         """Whether an event's payload may concern the shown series: one
@@ -240,6 +398,7 @@ class DetailViewModel(QObject):
         if key != self._key:
             self._key = key
             self._left = ""
+            self._checking = False
         self.refresh()
 
     def _deactivate(self) -> None:
@@ -250,6 +409,23 @@ class DetailViewModel(QObject):
 
     def _on_event(self, data=None) -> None:
         if self._about_this_series(data):
+            self._schedule()
+
+    def _on_check_complete(self, data=None) -> None:
+        if (self._checking and not (isinstance(data, dict)
+                                    and data.get("request_id") is not None)
+                and self._about_this_series(data)):
+            self._checking = False
+        if self._about_this_series(data):
+            self._schedule()
+
+    def _on_check_error(self, data=None) -> None:
+        if self._checking and not (isinstance(data, dict)
+                                   and data.get("request_id") is not None):
+            # A failed check ends it, whichever series it names.
+            self._checking = False
+            self._schedule()
+        elif self._about_this_series(data):
             self._schedule()
 
     def _on_auto_check(self) -> None:

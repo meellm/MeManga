@@ -435,3 +435,36 @@ status pills keeping their widths, the series page's initial focus on the
 read button, the title size at 1100 and 900, the back link's metrics, and
 the link button's icon, weight and hover tone
 (`test_buttons.py::test_link_button_glyph_weight_and_hover_tone`).
+
+## S13
+
+Covers: the series page's sources card and option cards (new chapters,
+Kindle, reader layout) with "Check now" (`test_detail_cards.py`, unit and
+`tests/qml`), and the segment paddings of `Segmented`
+(`test_selection_controls.py::test_segment_paddings`).
+
+| Widget behaviour or test | Qt Quick counterpart |
+|---|---|
+| `pages/test_detail_trackers.py::test_auto_records_its_start_before_the_mode` (the start recorded before the mode; a failing state save changes nothing) | `test_detail_cards.py::test_auto_records_the_start_before_the_mode`, `test_a_failing_start_changes_nothing` |
+| Mode change with a failed config save (`DetailPage._write_entry`) | `test_detail_cards.py::test_set_mode_failing_save`; `tests/qml/test_detail_cards.py::test_mode_segmented_follows_the_view_model` |
+| Mode toasts and hints (`tracker_texts.mode_toast`, `mode_hint`) | `test_detail_cards.py::test_set_mode`, `test_auto_records_the_start_before_the_mode` |
+| `pages/test_pages.py::TestDetailPage::test_kindle_toggle_follows_scope` | `test_detail_cards.py::test_kindle_follows_the_scope_without_a_choice`, `test_set_kindle`; `tests/qml/test_detail_cards.py::test_kindle_toggle` |
+| Kindle toggle without email delivery | `test_set_kindle_without_delivery_is_ignored`; `tests/qml/test_detail_cards.py::test_kindle_without_delivery_links_to_settings` |
+| Reader layout (`DetailPage._on_layout_change` and its fallback chain) | `test_detail_cards.py::test_set_layout`, `test_default_layout`; `tests/qml/test_detail_cards.py::test_layout_segmented` |
+| Source and backup display (`DetailPage._get_source_display`) | `test_detail_cards.py::test_source_pair`, `test_sources_map`; `tests/qml/test_detail_cards.py::test_sources_card` |
+| Check of one series from its page | `test_detail_cards.py::test_check_now_offline`, `test_check_now_on_an_auto_series`, `test_checking_ends_with_its_check`; `tests/qml/test_detail_cards.py::test_check_now` |
+
+Changed by decision (design S13): Kindle, the reader layout and the
+mode are saved through the same guarded write as the status (the widget
+page saved Kindle and the layout without a guard). Without Kindle
+delivery the switch is disabled and "Set up Kindle delivery" opens
+Settings → Kindle. Each source shows its health ("Working", "Slow or
+failing", "Failing", "Not checked yet") and the backup its takeover rule.
+
+Interim limits: no "Change", "Add one" (S21) or "Make primary" (S23)
+links on the sources card; without a backup it says "No backup source.".
+
+Additions: the option cards' columns at 1100 and 900 with shared row
+heights, the long domain elided in the sources card, "Check now" while a
+check runs ("Checking…", disabled), and the page's tab order
+(`tests/qml/test_detail_cards.py::test_tab_order`).

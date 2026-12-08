@@ -1,5 +1,6 @@
 """What the series page says: the read button, the progress card, the
-facts under it and the status pills.
+facts under it, the status pills, and the sources card with each source's
+health and the backup rule.
 
 Pure functions of plain values; no Qt beyond the status labels'
 translation lookup (``core.strings``). The view-model reads the config and
@@ -9,8 +10,9 @@ the state and passes what they hold.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
+from ....downloader.updates import DEFAULT_FALLBACK_DELAY_DAYS
 from ..core import strings
 from . import library_home
 
@@ -20,6 +22,13 @@ CAUGHT_UP = "Caught up"
 NOTHING_DOWNLOADED = "Nothing downloaded yet"
 AUTO_OFF = "Auto-check is off"
 NO_CHAPTERS = "No chapters yet"
+HEALTH = {"ok": ("Working", "ink3"), "warning": ("Slow or failing", "amber"),
+          "error": ("Failing", "red")}
+NOT_CHECKED = "Not checked yet"
+NO_SOURCE = "No source"
+CHOOSE_SOURCE = "Choose a source to check for chapters."
+LAYOUT_LABELS = (("continuous", "Scroll"), ("single", "Single"), ("double", "Spread"))
+LAYOUT_NAMES = {"continuous": "Continuous", "single": "Single page", "double": "Two-up"}
 
 
 def chapter_text(value: Any) -> str:
@@ -134,3 +143,55 @@ def status_pills(current: Any) -> list[dict]:
     return [{"key": key, "label": strings.status_label(key), "tone": strings.status_tone(key),
              "selected": key == selected}
             for key in strings.STATUS_ORDER]
+
+
+def source_pair(manga: dict) -> tuple[str, str]:
+    """(primary, backup) source domains, as the widget series page reads
+    them: the first source (its URL when it names no domain), the second;
+    without a list, the entry's single source."""
+    sources = manga.get("sources")
+    if isinstance(sources, list) and sources:
+        first = sources[0] if isinstance(sources[0], dict) else {}
+        second = sources[1] if len(sources) > 1 and isinstance(sources[1], dict) else {}
+        primary = first.get("source", first.get("url", ""))
+        return str(primary or ""), str(second.get("source", "") or "")
+    return str(manga.get("source", "") or ""), ""
+
+
+def health_line(health: dict, now: datetime) -> tuple[str, str]:
+    """(text, tone) of a source's health: "Working · checked 2 h ago";
+    "Not checked yet" without a known status."""
+    status = health.get("status") if isinstance(health, dict) else None
+    if status not in HEALTH:
+        return NOT_CHECKED, "ink3"
+    text, tone = HEALTH[status]
+    times = [t for t in (parse_time(health.get("last_success")),
+                         parse_time(health.get("last_error"))) if t is not None]
+    if times:
+        age = relative(max(times, key=_local), now)
+        if age:
+            text += f"{SEP}checked {age}"
+    return text, tone
+
+
+def backup_line(days: Any) -> str:
+    """When the backup takes over (``fallback_delay_days``; the default
+    for a missing or invalid value)."""
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+        days = DEFAULT_FALLBACK_DELAY_DAYS
+    span = "1 day" if days == 1 else f"{days} days"
+    return f"Takes over if the primary fails for {span} in a row."
+
+
+def sources(manga: dict, health_of: Callable[[str], dict], now: datetime) -> dict:
+    """The sources card: the primary with its health, the backup with its
+    rule."""
+    primary, backup = source_pair(manga)
+    if primary:
+        health, tone = health_line(health_of(primary) or {}, now)
+    else:
+        health, tone = CHOOSE_SOURCE, "ink3"
+    return {"primary": primary or NO_SOURCE, "primaryHealth": health, "primaryTone": tone,
+            "hasPrimary": bool(primary), "backup": backup,
+            "backupLine": backup_line(manga.get("fallback_delay_days")) if backup else "",
+            "hasBackup": bool(backup)}

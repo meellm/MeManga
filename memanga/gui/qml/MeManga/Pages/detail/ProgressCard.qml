@@ -1,5 +1,5 @@
 // The series' progress: the chapters read in large type over the count and
-// the percentage, the read bar, then the facts.
+// the percentage, the read bar, then the facts with "Check now".
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -78,6 +78,9 @@ Card {
             width: content.width
             pal: root.pal
             facts: root.vm.facts
+            checkable: true
+            checking: root.vm.checking
+            onCheckRequested: root.vm.checkNow()
         }
     }
 }

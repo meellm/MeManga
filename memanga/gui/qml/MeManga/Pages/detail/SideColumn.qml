@@ -1,5 +1,5 @@
 // The series page's left column: the cover (decorative: the title is
-// beside it) and the read button.
+// beside it), the read button and the sources card.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -45,5 +45,11 @@ Column {
         sidePadding: Math.max(12, (width - contentItem.implicitWidth) / 2)
         text: root.vm.readLabel
         onClicked: root.vm.read()
+    }
+
+    SourcesCard {
+        width: root.width
+        pal: root.pal
+        sources: root.vm.sources
     }
 }

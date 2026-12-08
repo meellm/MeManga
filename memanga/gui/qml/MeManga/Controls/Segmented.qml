@@ -20,6 +20,8 @@ T.Control {
     property bool pill: false
     property string track: "sunk" // "sunk" or "sunk2"
     property string currentDescription: "" // accessible description of the selected segment
+    property real segmentPadH: -1 // a segment's left and right padding; -1 = the size's
+    property real segmentPadV: -1 // a segment's top and bottom padding; -1 = the size's
 
     readonly property font segmentFont: compact ? Theme.sans(12.5, Font.Medium)
                                                 : Theme.sans(13.5, Font.Medium)
@@ -117,9 +119,9 @@ T.Control {
 
                     objectName: "segment"
                     width: root.fill ? row.segmentWidth : implicitWidth
-                    topPadding: root.compact ? 6 : 9
+                    topPadding: root.segmentPadV >= 0 ? root.segmentPadV : root.compact ? 6 : 9
                     bottomPadding: topPadding
-                    leftPadding: root.compact ? 12 : 14
+                    leftPadding: root.segmentPadH >= 0 ? root.segmentPadH : root.compact ? 12 : 14
                     rightPadding: leftPadding
                     implicitWidth: segmentContent.implicitWidth + leftPadding + rightPadding
                     implicitHeight: segmentContent.implicitHeight + topPadding + bottomPadding

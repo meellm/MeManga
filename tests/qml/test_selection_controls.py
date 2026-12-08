@@ -387,6 +387,23 @@ def test_text_segments_have_no_glyph(quick_window, make_item, named_items, asser
     assert_quiet(quick_window)
 
 
+@pytest.mark.parametrize("extra, side, top", [
+    ("", 14, 9),
+    ("compact: true", 12, 6),
+    ("segmentPadH: 13; segmentPadV: 5", 13, 5),
+    ("compact: true; segmentPadH: 6; segmentPadV: 5", 6, 5),
+])
+def test_segment_paddings(quick_window, make_item, named_items, assert_quiet, extra, side, top):
+    control = _segmented(make_item, extra)
+    for segment in _segments(named_items, control):
+        assert (segment.property("leftPadding"), segment.property("rightPadding")) == (side, side)
+        assert (segment.property("topPadding"), segment.property("bottomPadding")) == (top, top)
+        text = _one(named_items, segment, "segmentText")
+        assert segment.property("implicitWidth") == pytest.approx(
+            text.property("implicitWidth") + 2 * side)
+    assert_quiet(quick_window)
+
+
 # ── Chip ────────────────────────────────────────────────────────────
 
 def _chip(make_item, extra=""):
