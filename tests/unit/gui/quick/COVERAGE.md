@@ -400,3 +400,38 @@ tests (`test_header_on_one_row_at_1100`,
 `test_header_one_row_when_everything_fits`,
 `test_header_moves_tools_and_filter_together`,
 `test_header_at_1100_follows_the_fit_rule`.
+
+## S12
+
+Covers: the series page's view model (`test_detail_vm.py`), its texts and
+numbers (`test_detail_facts.py`), the guarded config write
+(`test_entries.py`) and the page (`tests/qml/test_detail_page.py`): the
+columns, the cover and read button, the title, the status pills, the
+progress card with its read bar and facts, and the way back.
+
+| Widget behaviour or test | Qt Quick counterpart |
+|---|---|
+| `pages/test_pages.py::TestDetailPage::test_renders_with_manga` | `tests/qml/test_detail_page.py::test_two_columns_at_1100`, `test_title_size_follows_the_window`, `test_read_button`; `test_detail_vm.py::test_activation_reads_the_key_and_announces_once` |
+| `pages/test_pages.py::TestDetailPage::test_status_dropdown_persists` | `test_detail_vm.py::test_set_status`, `test_set_status_failing_save`; `tests/qml/test_detail_page.py::test_status_pills` |
+| `_write_entry`'s roll-back on a failed save (mode change) | `test_entries.py::test_a_failed_save_puts_the_old_values_back`, `test_an_unknown_title_is_a_lookup_error` |
+| Stats line (`DetailPage._stats_text`: downloaded, last chapter, updated; no widget test of its own) | `test_detail_facts.py::test_facts`, `test_facts_edges` |
+| Back button and Alt+Left | `tests/qml/test_detail_page.py::test_back_link_and_shortcut`; `test_navigation.py::test_back_link_on_detail_returns_to_the_library` |
+| The page refreshing after downloads, reads and checks of its series | `test_detail_vm.py::test_an_event_for_this_series_schedules_one_refresh`, `test_check_results_name_the_series`, `test_events_on_another_page_only_mark_it_stale` |
+
+Changed by decision (design S12): the status is a row of pills (the
+widget page had a dropdown); its save is guarded like the mode's (a
+failed save changes nothing and says so). The stats line becomes three
+facts; the size on disk is not shown until the chapter list (S14). A
+series that disappears while shown returns to the library once
+(`test_a_missing_series_returns_once`).
+
+Interim limits: the read button opens the reader only for a downloaded
+chapter (a toast says so otherwise) and the reader is still the
+placeholder; no chapter list (S14-S16), Edit (S21), Remove (S22), Make
+primary or Mark all read (S23) or trackers card (S36) yet.
+
+Additions: the read bar's segments and edges, the facts' columns, the
+status pills keeping their widths, the series page's initial focus on the
+read button, the title size at 1100 and 900, the back link's metrics, and
+the link button's icon, weight and hover tone
+(`test_buttons.py::test_link_button_glyph_weight_and_hover_tone`).

@@ -59,3 +59,7 @@ def test_shell_defaults_to_none():
 
 def test_library_defaults_to_none():
     assert _services().library is None
+
+
+def test_detail_defaults_to_none():
+    assert _services().detail is None

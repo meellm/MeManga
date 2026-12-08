@@ -476,7 +476,7 @@ def test_focus_following_into_the_library_lands_on_the_hero(qtbot, page, quick_w
     nav.openDetail("Akira")
     detail = find(quick_window.window, "slot_detail")
     qtbot.waitUntil(lambda: detail.property("item") is not None, timeout=2000)
-    back = detail.findChild(QObject, "backButton")
+    back = detail.findChild(QObject, "backLink")
     qtbot.waitUntil(lambda: back.property("width") > 0, timeout=2000)
     back.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     QTest.keyClick(quick_window.window, Qt.Key.Key_Return)

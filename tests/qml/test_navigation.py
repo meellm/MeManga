@@ -6,9 +6,9 @@ from __future__ import annotations
 import pytest
 
 SLOTS = ("library", "detail", "search", "downloads", "sources", "settings", "notifications")
-TITLES = {"detail": "Series", "search": "Search", "downloads": "Downloads",
-          "sources": "Sources", "settings": "Settings", "notifications": "Notifications"}
-# Pages not rebuilt yet (the library is the shelf).
+TITLES = {"search": "Search", "downloads": "Downloads", "sources": "Sources",
+          "settings": "Settings", "notifications": "Notifications"}
+# Pages not rebuilt yet (the library is the shelf, detail the series page).
 PLACEHOLDERS = tuple(TITLES)
 
 ADD_COUNTER = """import QtQuick
@@ -129,6 +129,11 @@ def test_each_destination_shows_its_page(qtbot, quick_window, find, page, assert
         assert title.property("text") == TITLES[page]
         _laid_out(qtbot, title)
         assert _in_slot(slot, "pagePending").property("text") == "This page is being rebuilt."
+    elif page == "detail":
+        # No series behind the services: the page without data.
+        button = _in_slot(slot, "readButton")
+        assert button.property("text") == "Start reading"
+        _laid_out(qtbot, button)
     else:
         # The services' library is empty: the first-launch screen.
         title = _in_slot(slot, "firstLaunchTitle")
@@ -161,12 +166,12 @@ def test_detail_keeps_the_library_tab_selected(quick_window, named_items, find, 
     assert_quiet(quick_window)
 
 
-def test_back_button_on_detail_returns_to_the_library(qtbot, quick_window, find,
-                                                      assert_quiet):
+def test_back_link_on_detail_returns_to_the_library(qtbot, quick_window, find,
+                                                    assert_quiet):
     nav = quick_window.services.nav
     nav.openDetail("berserk")
     slot = _slot(quick_window, find, "detail")
-    back = _in_slot(slot, "backButton")
+    back = _in_slot(slot, "backLink")
     _laid_out(qtbot, back)
     assert back.property("text") == "Library"
     _click(quick_window, back)
@@ -239,7 +244,7 @@ def test_focus_follows_into_the_new_page_when_it_was_in_the_old_one(
     nav = quick_window.services.nav
     nav.openDetail("berserk")
     detail = _slot(quick_window, find, "detail")
-    back = _in_slot(detail, "backButton")
+    back = _in_slot(detail, "backLink")
     _laid_out(qtbot, back)
     back.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Return)
@@ -256,11 +261,13 @@ def test_focus_follows_into_the_new_page_when_it_was_in_the_old_one(
                     timeout=2000)
     assert _in_slot(notifications, "backButton").property("visualFocus") is True
 
+    # The series page's first stop is its read button.
     nav.openDetail("berserk")
-    qtbot.waitUntil(lambda: _focus_in(quick_window, "slot_detail", "backButton"),
+    qtbot.waitUntil(lambda: _focus_in(quick_window, "slot_detail", "readButton"),
                     timeout=2000)
-    assert back.property("visualFocus") is True
-    ring = _in_slot(detail, "focusRing")
+    read = _in_slot(detail, "readButton")
+    assert read.property("visualFocus") is True
+    ring = _in_slot(read, "focusRing")
     assert ring.property("visible") is True
     assert_quiet(quick_window)
 
@@ -283,7 +290,7 @@ def test_pointer_driven_change_gives_no_ring(qtbot, quick_window, find, assert_q
     _activate(qtbot, quick_window)
     nav = quick_window.services.nav
     nav.openDetail("berserk")
-    back = _in_slot(_slot(quick_window, find, "detail"), "backButton")
+    back = _in_slot(_slot(quick_window, find, "detail"), "backLink")
     _laid_out(qtbot, back)
     _click(quick_window, back)
     assert nav.page == "library"

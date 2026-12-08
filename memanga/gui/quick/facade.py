@@ -20,6 +20,7 @@ from .core.dialogs import Dialogs
 from .core.nav import Nav
 from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
+from .viewmodels.detail import DetailViewModel
 from .viewmodels.library import LibraryViewModel
 from .viewmodels.shell import ShellViewModel
 
@@ -93,6 +94,9 @@ class App(QObject):
     def _get_library(self) -> LibraryViewModel:
         return self._services.library
 
+    def _get_detail(self) -> DetailViewModel:
+        return self._services.detail
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -112,5 +116,6 @@ class App(QObject):
     shell = Property(ShellViewModel, _get_shell, constant=True)
     covers = Property(Covers, _get_covers, constant=True)
     library = Property(LibraryViewModel, _get_library, constant=True)
+    detail = Property(DetailViewModel, _get_detail, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

@@ -1,0 +1,77 @@
+"""A small controller for the series page tests: a real State and event
+bus, a config that records saves and can fail them, a worker that records
+checks."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+
+class Config:
+    """The config calls the series page makes. ``fail`` makes saves raise."""
+
+    def __init__(self, values, delivery_mode="folder", kindle_email=""):
+        self.values = values
+        self.saves = 0
+        self.fail = False
+        self.output_format = "epub"
+        self.delivery_mode = delivery_mode
+        self.kindle_email = kindle_email
+
+    @property
+    def email_enabled(self):
+        return self.delivery_mode == "email" and bool(self.kindle_email)
+
+    def get(self, key, default=None):
+        return self.values.get(key, default)
+
+    def set(self, key, value):
+        self.values[key] = value
+
+    def save(self):
+        if self.fail:
+            raise OSError("disk full")
+        self.saves += 1
+
+    def update_manga(self, title, mutator):
+        for entry in self.values.get("manga", []):
+            if entry.get("title") == title:
+                result = mutator(entry)
+                if result is None or result:
+                    self.save()
+                return True
+        return False
+
+    def entry(self, title):
+        return next(m for m in self.values["manga"] if m["title"] == title)
+
+
+class Worker:
+    def __init__(self):
+        self.checks = []
+
+    def check_updates(self, manga, state, config, **options):
+        self.checks.append(([m["title"] for m in manga], options))
+
+
+def chapters(*numbers):
+    return [{"number": str(n), "title": "", "source": "mangadex.org", "source_url": "",
+             "url": f"https://mangadex.org/chapter/{n}"} for n in numbers]
+
+
+def install(quick_services, state, library, **config_options):
+    """A DetailViewModel over a fake controller, in place of the services'
+    one (before the window loads)."""
+    from memanga.gui.events import EventBus
+    from memanga.gui.quick.viewmodels.detail import DetailViewModel
+
+    toasts = []
+    controller = SimpleNamespace(
+        config=Config({"manga": [dict(m) for m in library]}, **config_options), state=state,
+        events=EventBus(), worker=Worker(), network=SimpleNamespace(is_online=True),
+        closing=False, toast=lambda text, kind="info": toasts.append((text, kind)))
+    quick_services.detail.close()
+    vm = DetailViewModel(controller, quick_services.nav)
+    quick_services.detail = vm
+    return SimpleNamespace(vm=vm, controller=controller, toasts=toasts,
+                           nav=quick_services.nav)

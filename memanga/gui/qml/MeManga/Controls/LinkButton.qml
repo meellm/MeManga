@@ -1,4 +1,6 @@
-// A text-only button in a tone colour ("Check now", "Show all").
+// A text-only button in a tone colour ("Check now", "Show all"), with an
+// optional 12 px icon before the text. With `hoverTone` the text takes that
+// tone while hovered instead of fading.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Theme
@@ -9,6 +11,9 @@ T.AbstractButton {
     property Scheme pal: Theme.palette
     property string tone: "accent" // accent, ink2, red, amber
     property real px: 13
+    property int weight: Font.DemiBold
+    property string glyph: ""
+    property string hoverTone: ""
     property string toolTip: ""
 
     hoverEnabled: true
@@ -30,9 +35,21 @@ T.AbstractButton {
         objectName: "buttonText"
         text: root.text
         pal: root.pal
-        font: Theme.sans(root.px, Font.DemiBold)
-        color: root.pal.tone(root.tone)
-        opacity: root.down ? Theme.pressedOpacity : root.hovered ? Theme.hoverOpacity : 1
+        leftPadding: root.glyph !== "" ? 12 + 6 : 0
+        font: Theme.sans(root.px, root.weight)
+        color: root.pal.tone(root.hoverTone !== "" && root.hovered ? root.hoverTone : root.tone)
+        opacity: root.down ? Theme.pressedOpacity
+               : root.hovered && root.hoverTone === "" ? Theme.hoverOpacity : 1
+
+        Icon {
+            objectName: "buttonGlyph"
+            anchors.verticalCenter: parent.verticalCenter
+            visible: root.glyph !== ""
+            pal: root.pal
+            name: root.glyph
+            size: 12
+            color: parent.color
+        }
     }
 
     HoverHandler {

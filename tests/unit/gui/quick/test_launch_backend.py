@@ -108,6 +108,7 @@ def test_build_services_gives_a_shell_view_model_on_the_backend(qapp, config, st
     finally:
         services.shell.close()
         services.library.close()
+        services.detail.close()
         services.controller.shutdown()
 
 
@@ -154,6 +155,7 @@ def test_build_services_passes_the_backend_covers(qapp, config, state, qsettings
     finally:
         services.shell.close()
         services.library.close()
+        services.detail.close()
         services.controller.shutdown()
 
 
@@ -167,6 +169,7 @@ def test_build_services_gives_a_library_view_model_without_a_backend(qapp, confi
     assert services.library._nav is services.nav
     assert services.library.property("total") == 0
     services.library.close()
+    services.detail.close()
 
 
 def test_build_services_gives_a_library_view_model_on_the_backend(qapp, config, state,
@@ -184,4 +187,23 @@ def test_build_services_gives_a_library_view_model_on_the_backend(qapp, config, 
     finally:
         services.shell.close()
         services.library.close()
+        services.detail.close()
+        services.controller.shutdown()
+
+
+def test_build_services_gives_a_detail_view_model(qapp, config, state, qsettings, no_threads):
+    from memanga.gui.quick.viewmodels.detail import DetailViewModel
+
+    config.set("manga", [{"title": "Alpha", "status": "reading"}])
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        assert isinstance(services.detail, DetailViewModel)
+        assert services.detail._controller is services.controller
+        assert services.detail._nav is services.nav
+        services.nav.openDetail("Alpha")
+        assert services.detail.property("title") == "Alpha"
+    finally:
+        services.shell.close()
+        services.library.close()
+        services.detail.close()
         services.controller.shutdown()

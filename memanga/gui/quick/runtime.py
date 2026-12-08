@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from .core.tasks import Tasks
     from .core.toasts import Toasts
     from .platform.chrome import WindowChrome
+    from .viewmodels.detail import DetailViewModel
     from .viewmodels.library import LibraryViewModel
     from .viewmodels.shell import ShellViewModel
 
@@ -49,6 +50,8 @@ class Services:
     covers: Any = None  # core.covers.Covers
     # The Library page's shelf.
     library: LibraryViewModel | None = None
+    # The series page.
+    detail: DetailViewModel | None = None
 
 
 _installed: Services | None = None

@@ -1,24 +1,139 @@
-// The series page (placeholder until it is rebuilt).
+// The series page (App.detail): a link back to the library above two
+// columns, the cover and the read button at the left, the title, the
+// status pills and the progress card at the right. The columns never stack:
+// the smallest window leaves more than the 726 px they need side by side.
+// Alt+Left / Ctrl+[ (the window's back shortcut) return to the library.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
+import MeManga.Theme
 
-PagePlaceholder {
+Item {
     id: root
 
-    objectName: "page_detail"
-    title: qsTr("Series")
-    maxWidth: 1280
-    initialFocusItem: backButton
-    lead: PillButton {
-        id: backButton
+    required property Scheme pal
+    property alias scroller: scroller
+    readonly property DetailViewModel vm: App.detail
+    readonly property Item initialFocusItem: side.readButton
+    // The window's width, for the fluid title size.
+    readonly property real windowWidth: Window.width > 0 ? Window.width : Metrics.windowWidth
+    readonly property real titlePx: Math.max(40, Math.min(64, 0.056 * windowWidth))
 
-        objectName: "backButton"
+    objectName: "page_detail"
+
+    PageScroller {
+        id: scroller
+
+        objectName: "pageScroller"
+        anchors.fill: parent
         pal: root.pal
-        variant: "quiet"
-        size: "s"
-        glyph: "chevron-left"
-        text: qsTr("Library")
-        onClicked: App.nav.back()
+        maxWidth: Metrics.pageMaxWidth
+        spacing: 0
+
+        Item {
+            objectName: "backRow"
+            width: parent ? parent.width : 0
+            height: backLink.height + 22
+
+            LinkButton {
+                id: backLink
+
+                objectName: "backLink"
+                y: 4
+                pal: root.pal
+                text: qsTr("Library")
+                glyph: "chevron-left"
+                tone: "ink2"
+                hoverTone: "ink"
+                px: 13
+                weight: Font.Medium
+                Accessible.name: qsTr("Back to Library")
+                onClicked: App.nav.back()
+            }
+        }
+
+        Item {
+            id: columns
+
+            // The prototype's flex shares: 1 part of the free space to the
+            // left column, 999 to the right one.
+            readonly property real leftWidth: Math.round(Math.min(300, Math.max(250, 250 + (width - 726) / 1000)))
+
+            objectName: "detailColumns"
+            width: parent ? parent.width : 0
+            height: Math.max(side.height, main.height)
+
+            SideColumn {
+                id: side
+
+                objectName: "detailSide"
+                width: columns.leftWidth
+                pal: root.pal
+                vm: root.vm
+            }
+
+            Column {
+                id: main
+
+                objectName: "detailMain"
+                x: columns.leftWidth + 36
+                width: Math.max(0, columns.width - x)
+
+                Heading {
+                    objectName: "detailTitle"
+                    width: parent.width
+                    pal: root.pal
+                    px: root.titlePx
+                    spacing: -1.2
+                    lineHeightMode: Text.FixedHeight
+                    lineHeight: Math.round(root.titlePx)
+                    wrapMode: Text.WordWrap
+                    maximumLineCount: 3
+                    elide: Text.ElideRight
+                    text: root.vm.title
+                }
+
+                Item {
+                    width: 1
+                    height: 8
+                    visible: author.visible
+                }
+
+                Label {
+                    id: author
+
+                    objectName: "detailAuthor"
+                    width: parent.width
+                    visible: root.vm.author !== ""
+                    pal: root.pal
+                    tone: "ink2"
+                    font: Theme.sans(14)
+                    text: qsTr("By %1").arg(root.vm.author)
+                }
+
+                Item {
+                    width: 1
+                    height: 18
+                }
+
+                StatusPills {
+                    width: parent.width
+                    pal: root.pal
+                    pills: root.vm.statusPills
+                    onPicked: key => root.vm.setStatus(key)
+                }
+
+                Item {
+                    width: 1
+                    height: 22
+                }
+
+                ProgressCard {
+                    width: parent.width
+                    pal: root.pal
+                    vm: root.vm
+                }
+            }
+        }
     }
 }

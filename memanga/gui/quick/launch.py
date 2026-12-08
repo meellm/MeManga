@@ -32,6 +32,7 @@ from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
 from .providers.icon import IconProvider
 from .providers.shadow import ShadowProvider
+from .viewmodels.detail import DetailViewModel
 from .viewmodels.library import LibraryViewModel
 from .viewmodels.shell import ShellViewModel
 
@@ -152,6 +153,7 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
     # Without a backend the view model shows its static values.
     services.shell = ShellViewModel(services.controller)
     services.library = LibraryViewModel(services.controller, services.nav)
+    services.detail = DetailViewModel(services.controller, services.nav)
     return services
 
 
@@ -208,6 +210,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         # No thread outlives the fallback to the widget interface.
         services.shell.close()
         services.library.close()
+        services.detail.close()
         services.controller.shutdown()
         _dispose(engine)
         del engine
@@ -223,6 +226,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         # exists. The frame stops following it first.
         services.shell.close()
         services.library.close()
+        services.detail.close()
         services.controller.shutdown()
         _dispose(engine)
         del engine

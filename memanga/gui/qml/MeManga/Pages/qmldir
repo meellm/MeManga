@@ -19,3 +19,8 @@ ShelfTools 1.0 library/ShelfTools.qml
 ShelfList 1.0 library/ShelfList.qml
 ShelfRow 1.0 library/ShelfRow.qml
 CardMenu 1.0 library/CardMenu.qml
+SideColumn 1.0 detail/SideColumn.qml
+StatusPills 1.0 detail/StatusPills.qml
+ProgressCard 1.0 detail/ProgressCard.qml
+ReadBar 1.0 detail/ReadBar.qml
+FactsGrid 1.0 detail/FactsGrid.qml

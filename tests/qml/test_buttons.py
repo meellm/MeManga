@@ -302,3 +302,35 @@ def test_pill_trailing_glyph(quick_window, make_item, named_items, assert_quiet)
     (none,) = named_items(plain, "buttonTrailingGlyph")
     assert none.property("visible") is False
     assert_quiet(quick_window)
+
+
+def test_link_button_glyph_weight_and_hover_tone(qtbot, quick_window, make_item, named_items,
+                                                 assert_quiet):
+    from PySide6.QtTest import QTest
+
+    plain = _make(make_item, 'LinkButton { text: "Library"; px: 13; weight: Font.Medium }')
+    link = _make(make_item, """LinkButton {
+        x: 300; y: 300
+        text: "Library"; px: 13; glyph: "chevron-left"; weight: Font.Medium
+        tone: "ink2"; hoverTone: "ink"
+        property color ink: contentItem.color
+        property real textOpacity: contentItem.opacity
+        property color ink2Color: pal.ink2
+        property color inkColor: pal.ink
+    }""")
+    (glyph,) = named_items(link, "buttonGlyph")
+    (text,) = named_items(link, "buttonText")
+    assert glyph.property("visible") is True
+    assert (glyph.property("width"), glyph.property("height")) == (12, 12)
+    assert text.property("leftPadding") == 12 + 6
+    assert text.property("font").weight() == 500
+    assert link.property("width") == pytest.approx(plain.property("width") + 18, abs=1)
+    assert _hex(link.property("ink")) == _hex(link.property("ink2Color"))
+    QTest.mouseMove(quick_window.window, _centre(link))
+    qtbot.waitUntil(lambda: link.property("hovered") is True, timeout=2000)
+    # The hover tone replaces the fade.
+    assert _hex(link.property("ink")) == _hex(link.property("inkColor"))
+    assert link.property("textOpacity") == 1
+    (none,) = named_items(plain, "buttonGlyph")
+    assert none.property("visible") is False
+    assert_quiet(quick_window)

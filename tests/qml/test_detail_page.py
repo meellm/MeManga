@@ -1,0 +1,268 @@
+"""The series page: the two columns, the cover and the read button, the
+title, the status pills, the progress card with its read bar and facts,
+and the way back to the library."""
+
+from __future__ import annotations
+
+import pytest
+
+from .series_fakes import chapters, install
+
+LIBRARY = [
+    {"title": "Berserk", "status": "reading", "author": "Kentaro Miura",
+     "sources": [{"source": "mangadex.org", "url": "https://mangadex.org/berserk"}]},
+]
+
+
+@pytest.fixture
+def series(quick_services, tmp_path):
+    from memanga.state import State
+
+    state = State(config_dir=tmp_path / "state")
+    state.set_available_chapters("Berserk", chapters(*range(1, 87)))
+    for n in range(1, 13):
+        state.mark_chapter_read("Berserk", str(n))
+    state.set_new_chapters("Berserk", 3)
+    state.set_reading_progress("Berserk", "12")
+    state.add_downloaded_chapter("Berserk", "12")
+    made = install(quick_services, state, LIBRARY)
+    yield made
+    made.vm.close()
+
+
+@pytest.fixture
+def page(qtbot, series, quick_window, find):
+    """The series page of Berserk, shown and laid out."""
+    series.nav.openDetail("Berserk")
+    slot = find(quick_window.window, "slot_detail")
+    qtbot.waitUntil(lambda: slot.property("item") is not None, timeout=2000)
+    found = find(quick_window.window, "page_detail")
+    main = find(found, "detailMain")
+    qtbot.waitUntil(lambda: main.property("width") > 0, timeout=2000)
+    return found
+
+
+def _scene_x(item):
+    from PySide6.QtCore import QPointF
+
+    return item.mapToScene(QPointF(0, 0)).x()
+
+
+def _click(quick_window, item):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+
+    centre = item.mapToScene(QPointF(item.property("width") / 2, item.property("height") / 2))
+    QTest.mouseClick(quick_window.window, Qt.MouseButton.LeftButton,
+                     Qt.KeyboardModifier.NoModifier, centre.toPoint())
+
+
+def _activate(qtbot, quick_window):
+    window = quick_window.window
+    window.requestActivate()
+    qtbot.waitUntil(window.isActive, timeout=2000)
+
+
+def _resize(qtbot, quick_window, width, height=750):
+    window = quick_window.window
+    window.resize(width, height)
+    qtbot.waitUntil(lambda: window.contentItem().width() == pytest.approx(width), timeout=2000)
+
+
+def _one(named_items, item, name):
+    (found,) = named_items(item, name)
+    return found
+
+
+def _pills(named_items, page):
+    keys = ("reading", "plan", "on-hold", "completed", "dropped")
+    return {key: _one(named_items, page, "statusPill_" + key) for key in keys}
+
+
+# 25
+def test_two_columns_at_1100(page, quick_window, find, assert_quiet):
+    cover = find(page, "detailCover")
+    main = find(page, "detailMain")
+    assert _scene_x(cover) == pytest.approx(33, abs=1)
+    assert cover.property("width") == pytest.approx(250, abs=1)
+    assert _scene_x(main) == pytest.approx(319, abs=1)
+    assert main.property("width") == pytest.approx(748, abs=1)
+    assert_quiet(quick_window)
+
+
+def test_two_columns_at_900(qtbot, page, quick_window, find, assert_quiet):
+    _resize(qtbot, quick_window, 900)
+    main = find(page, "detailMain")
+    qtbot.waitUntil(lambda: main.property("width") == pytest.approx(548, abs=1), timeout=2000)
+    assert find(page, "detailCover").property("width") == pytest.approx(250, abs=1)
+    assert _scene_x(main) == pytest.approx(319, abs=1)
+    assert_quiet(quick_window)
+
+
+# 26
+def test_cover_is_two_by_three(page, quick_window, find, assert_quiet):
+    cover = find(page, "detailCover")
+    assert (cover.property("width"), cover.property("height")) == (250, 375)
+    assert cover.property("radius") == 18
+    assert_quiet(quick_window)
+
+
+# 27
+def test_read_button(page, quick_window, series, find, assert_quiet):
+    button = find(page, "readButton")
+    assert button.property("text") == "Resume Ch. 12"
+    assert button.property("width") == find(page, "detailCover").property("width")
+    _click(quick_window, button)
+    nav = series.nav
+    assert (nav.page, nav.mangaKey, nav.chapter) == ("reader", "Berserk", "12")
+    assert_quiet(quick_window)
+
+
+# 28
+def test_title_size_follows_the_window(qtbot, page, quick_window, find, assert_quiet):
+    title = find(page, "detailTitle")
+    assert title.property("text") == "Berserk"
+    font = title.property("font")
+    # 61.6 px with a letter spacing: the nearest whole size (S08).
+    # QFont keeps the spacing in 1/64 steps.
+    assert (font.pixelSize(), font.letterSpacing()) == (62, pytest.approx(-1.2, abs=1 / 64))
+    assert title.property("lineHeight") == 62
+    _resize(qtbot, quick_window, 900)
+    qtbot.waitUntil(lambda: title.property("font").pixelSize() == 50, timeout=2000)
+    assert find(page, "detailAuthor").property("text") == "By Kentaro Miura"
+    assert_quiet(quick_window)
+
+
+# 29
+def test_status_pills(page, quick_window, series, named_items, assert_quiet):
+    pills = _pills(named_items, page)
+    assert [p.property("selected") for p in pills.values()] == [True, False, False, False,
+                                                                 False]
+    assert [p.property("text") for p in pills.values()] == [
+        "Reading", "Plan to read", "On hold", "Completed", "Dropped"]
+    widths = [p.property("width") for p in pills.values()]
+    assert pills["reading"].property("height") == pytest.approx(31, abs=2)
+    _click(quick_window, pills["completed"])
+    assert series.controller.config.entry("Berserk")["status"] == "completed"
+    assert series.toasts == [("Status: Completed", "info")]
+    assert [p.property("selected") for p in pills.values()] == [False, False, False, True,
+                                                                 False]
+    assert [p.property("width") for p in pills.values()] == widths
+    assert_quiet(quick_window)
+
+
+# 30
+def test_read_bar_segments(page, quick_window, find, named_items, assert_quiet):
+    bar = find(page, "readBar")
+    assert (bar.property("width"), bar.property("height")) == (704, 8)
+    read = _one(named_items, bar, "readSegment")
+    new = _one(named_items, bar, "newSegment")
+    assert read.property("width") == 98
+    assert (new.property("x"), new.property("width")) == (100, 25)
+    assert new.property("visible") is True
+    assert find(page, "readPercent").property("text") == "14%"
+    assert find(page, "readCount").property("text") == "of 86 chapters read"
+    assert find(page, "readNumber").property("text") == "12"
+    assert_quiet(quick_window)
+
+
+@pytest.mark.parametrize("read, new, widths", [
+    (0.5, 0, (352, 0)),
+    (0.5, 1 / 704, (352, 6)),
+    (1.0, 0, (704, 0)),
+])
+def test_read_bar_edges(quick_window, make_item, named_items, assert_quiet, read, new, widths):
+    bar = make_item(f"""import QtQuick
+import MeManga.Pages
+ReadBar {{ width: 704; readFraction: {read}; newFraction: {new} }}""")
+    segment = _one(named_items, bar, "readSegment")
+    extra = _one(named_items, bar, "newSegment")
+    assert (segment.property("width"), extra.property("width")) == widths
+    assert extra.property("visible") is (widths[1] > 0)
+    if read == 1.0:
+        # A full bar is rounded at both ends: nothing is cut off.
+        (fill,) = segment.childItems()
+        assert fill.property("width") == 704
+    assert_quiet(quick_window)
+
+
+# 31
+def test_facts_in_three_cells(page, quick_window, find, named_items, assert_quiet):
+    grid = find(page, "factsGrid")
+    cells = [_one(named_items, grid, f"fact_{i}") for i in range(3)]
+    assert [c.property("width") for c in cells] == [pytest.approx(220)] * 3
+    assert [_scene_x(c) for c in cells] == [pytest.approx(x, abs=1) for x in (341, 583, 825)]
+    values = [_one(named_items, c, "factValue").property("text") for c in cells]
+    assert values == ["74 unread", "1 on this device", "Not checked yet"]
+    assert _one(named_items, cells[1], "factLabel").property("text") == "EPUB"
+    assert_quiet(quick_window)
+
+
+def test_facts_in_two_columns_when_narrow(quick_window, make_item, named_items, assert_quiet):
+    grid = make_item("""import QtQuick
+import MeManga.Pages
+import MeManga.Theme
+FactsGrid {
+    width: 330
+    pal: Theme.palette
+    facts: [{ value: "a", label: "b" }, { value: "c", label: "" }, { value: "e", label: "f" }]
+}""")
+    cells = [_one(named_items, grid, f"fact_{i}") for i in range(3)]
+    assert grid.property("columns") == 2
+    assert [c.property("x") for c in cells] == [0, pytest.approx(176), 0]
+    assert cells[2].property("y") == pytest.approx(cells[0].property("height") + 12)
+    # An empty label keeps its line.
+    assert cells[1].property("height") == cells[0].property("height")
+    assert_quiet(quick_window)
+
+
+# 32
+def test_back_link_and_shortcut(qtbot, page, quick_window, series, find, assert_quiet):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    nav = series.nav
+    link = find(page, "backLink")
+    assert link.property("text") == "Library"
+    serial = nav.serial
+    _click(quick_window, link)
+    assert (nav.page, nav.serial) == ("library", serial + 1)
+    nav.openDetail("Berserk")
+    _activate(qtbot, quick_window)
+    serial = nav.serial
+    QTest.keyClick(quick_window.window, Qt.Key.Key_Left, Qt.KeyboardModifier.AltModifier)
+    assert (nav.page, nav.serial) == ("library", serial + 1)
+    assert_quiet(quick_window)
+
+
+def test_back_link_metrics(page, quick_window, find, named_items, assert_quiet):
+    link = find(page, "backLink")
+    text = _one(named_items, link, "buttonText")
+    assert link.property("y") == 4
+    assert text.property("leftPadding") == 18
+    assert _scene_x(link) + 18 == pytest.approx(33 + 12 + 6, abs=1)
+    assert find(page, "backRow").property("height") == link.property("height") + 22
+    assert_quiet(quick_window)
+
+
+# 33
+def test_keyboard_opening_focuses_the_read_button(qtbot, series, quick_window, find,
+                                                  assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    start = find(quick_window.window, "firstLaunchButton")
+    qtbot.waitUntil(lambda: start.property("width") > 0, timeout=2000)
+    start.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    series.nav.openDetail("Berserk")
+    qtbot.waitUntil(
+        lambda: quick_window.window.activeFocusItem().objectName() == "readButton",
+        timeout=2000)
+    assert quick_window.window.activeFocusItem().property("visualFocus") is True
+    assert_quiet(quick_window)
+
+
+def test_a_missing_series_returns_to_the_library(qtbot, series, quick_window, assert_quiet):
+    series.nav.openDetail("Nobody")
+    assert series.nav.page == "library"
+    assert_quiet(quick_window)

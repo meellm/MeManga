@@ -103,6 +103,48 @@ class FakeTrackers:
         self.calls.append("trackers.shutdown")
 
 
+class FakeNav:
+    """The page hooks of ``Nav`` and its requests, recorded in ``calls``."""
+
+    def __init__(self):
+        self.page = "library"
+        self.mangaKey = ""
+        self.hooks = {}
+        self.calls = []
+
+    def register(self, page, activate=None, deactivate=None):
+        self.hooks[page] = (activate, deactivate)
+
+    def _hook(self, page, which):
+        return self.hooks.get(page, (None, None))[which]
+
+    def open(self, key):
+        """As ``Nav.openDetail``: leave the page, then activate the series."""
+        if self.page != "detail" and self._hook(self.page, 1):
+            self._hook(self.page, 1)()
+        self.page, self.mangaKey = "detail", key
+        if self._hook("detail", 0):
+            self._hook("detail", 0)({"mangaKey": key})
+
+    def leave(self, page="library"):
+        if self._hook(self.page, 1):
+            self._hook(self.page, 1)()
+        self.page, self.mangaKey = page, ""
+
+    def back(self):
+        self.calls.append(("back",))
+        self.leave()
+
+    def openReader(self, key, chapter):
+        self.calls.append(("openReader", key, chapter))
+
+    def go(self, page):
+        self.calls.append(("go", page))
+
+    def openSettings(self, tab):
+        self.calls.append(("openSettings", tab))
+
+
 @pytest.fixture
 def qsettings(tmp_path):
     """Interface settings in a file of the test's own folder."""
