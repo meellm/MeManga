@@ -65,6 +65,27 @@ jobs:
           python -m pip install --require-hashes --only-binary :all: -r "$RUNNER_TEMP/ruff.txt"
           ruff check --select E9,F63,F7,F82 --target-version py310 --output-format github .
 
+  qmllint:
+    # Advisory: the Python-registered MeManga.Backend module has no type
+    # information for the linter yet, so its findings are reported, not
+    # enforced. qmllint needs no system Qt libraries.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements/dev.txt
+      - name: Install dependencies
+        run: python -m pip install --require-hashes -r requirements/dev.txt
+      - name: Lint QML
+        run: |
+          git ls-files -z 'memanga/gui/qml/*.qml' \
+            | xargs -0 pyside6-qmllint -I memanga/gui/qml
+
   package:
     # The sdist and wheel build and pass twine's metadata check, and the
     # wheel installs over the pinned CLI dependencies and starts.

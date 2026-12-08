@@ -6,6 +6,9 @@ QtObject {
     readonly property int titleBarHeight: 54
     readonly property int titleBarPadLeft: 20
     readonly property int titleBarGap: 22
+    readonly property int titleBarPadRight: 20
+    readonly property int tabGap: 22
+    readonly property int tabLineHeight: 2
 
     readonly property int windowWidth: 1100
     readonly property int windowHeight: 750

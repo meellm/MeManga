@@ -1,0 +1,9 @@
+module MeManga.Pages
+PagePlaceholder 1.0 PagePlaceholder.qml
+LibraryPage 1.0 LibraryPage.qml
+DetailPage 1.0 DetailPage.qml
+SearchPage 1.0 SearchPage.qml
+DownloadsPage 1.0 DownloadsPage.qml
+SourcesPage 1.0 SourcesPage.qml
+SettingsPage 1.0 SettingsPage.qml
+NotificationsPage 1.0 NotificationsPage.qml

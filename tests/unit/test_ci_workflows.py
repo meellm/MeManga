@@ -298,6 +298,21 @@ def test_qt_packages_cover_what_the_offscreen_platform_loads(ci):
         assert lib in run, lib
 
 
+
+def test_qml_lint_is_advisory(ci):
+    # The Python-registered QML types have no type information for qmllint
+    # yet; its findings are reported without failing the run.
+    job = ci["jobs"]["qmllint"]
+    assert job["continue-on-error"] is True
+    assert isinstance(job["timeout-minutes"], int)
+    runs = "\n".join(_runs(job))
+    assert "python -m pip install --require-hashes -r requirements/dev.txt" in runs
+    assert "pyside6-qmllint -I memanga/gui/qml" in runs
+    assert "git ls-files -z 'memanga/gui/qml/*.qml'" in runs
+    others = [name for name, other in ci["jobs"].items()
+              if name != "qmllint" and "continue-on-error" in other]
+    assert others == []
+
 def test_lint_installs_ruff_from_its_hashed_wheel(ci):
     (run,) = [r for r in _runs(ci["jobs"]["lint"]) if "ruff" in r]
     assert re.search(r'"ruff==[\d.]+ --hash=sha256:[0-9a-f]{64}"', run)

@@ -1,5 +1,6 @@
 // The main window: title bar on top, the page host below it, dialogs and
-// toasts above both.
+// toasts above both, and the global shortcuts (off while a dialog is open;
+// Ctrl is Command on macOS).
 import QtQuick
 import MeManga.Backend
 import MeManga.Theme
@@ -8,6 +9,10 @@ Window {
     id: root
 
     readonly property Scheme pal: Theme.palette
+    readonly property bool shortcutsOn: App.dialogs.depth === 0
+
+    // "Add manga" and Ctrl+N; the add dialog connects to it.
+    signal addRequested()
 
     objectName: "appWindow"
     visible: true
@@ -26,14 +31,73 @@ Window {
         anchors.right: parent.right
         pal: root.pal
         chrome: App.chrome
+        nav: App.nav
+        onScrollKeyPressed: key => pageHost.scrollKey(key)
+        onAddRequested: root.addRequested()
     }
 
-    Item {
+    PageHost {
+        id: pageHost
+
         objectName: "pageHost"
         anchors.top: titleBar.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
+        pal: root.pal
+        nav: App.nav
+        focus: true
+    }
+
+    Shortcut {
+        sequences: ["Ctrl+1"]
+        enabled: root.shortcutsOn
+        onActivated: App.nav.go("library")
+    }
+    Shortcut {
+        sequences: ["Ctrl+2"]
+        enabled: root.shortcutsOn
+        onActivated: App.nav.go("search")
+    }
+    Shortcut {
+        sequences: ["Ctrl+3"]
+        enabled: root.shortcutsOn
+        onActivated: App.nav.go("downloads")
+    }
+    Shortcut {
+        sequences: ["Ctrl+4"]
+        enabled: root.shortcutsOn
+        onActivated: App.nav.go("sources")
+    }
+    Shortcut {
+        sequences: ["Ctrl+5"]
+        enabled: root.shortcutsOn
+        onActivated: App.nav.go("settings")
+    }
+    Shortcut {
+        // Focusing the query field comes with the search page.
+        sequences: ["Ctrl+K"]
+        enabled: root.shortcutsOn
+        onActivated: App.nav.go("search")
+    }
+    Shortcut {
+        sequences: ["Ctrl+,"]
+        enabled: root.shortcutsOn
+        onActivated: App.nav.openSettings("")
+    }
+    Shortcut {
+        sequences: ["Ctrl+N"]
+        enabled: root.shortcutsOn
+        onActivated: root.addRequested()
+    }
+    Shortcut {
+        // Not StandardKey.Back: it repeats Alt+Left on Windows and Linux
+        // (two equal sequences make the press ambiguous, and Shortcut then
+        // never emits activated), adds Backspace on Windows and takes
+        // Command+Left, the line start in text fields, on macOS.
+        sequences: ["Alt+Left", "Ctrl+["]
+        enabled: root.shortcutsOn && App.nav.canGoBack
+        onActivated: App.nav.back()
     }
 
     DialogHost {

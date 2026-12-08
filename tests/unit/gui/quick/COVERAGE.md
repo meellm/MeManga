@@ -62,3 +62,19 @@ Text and number fields, slider, scroll bar, menu, page scroller
 | `test_keyboard_navigation.py`: keyboard focus marks visible | `test_text_field_ring_shows_for_any_focus_reason` (fields show the ring for every focus) |
 
 Widget files stay until the widget interface is removed.
+
+## S04
+
+Navigation state, title bar tabs, page host, global shortcuts
+(`tests/unit/gui/quick/test_nav.py`, `tests/qml/test_navigation.py`, `test_title_bar.py`).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| sidebar active item (`test_keyboard_navigation.py::test_sidebar_navigation_keeps_focus_in_sidebar`) | `test_focus_stays_on_the_tab_after_a_tab_click`, `test_library_tab_is_selected_at_start` |
+| Detail keeps Library active | `test_open_detail_keeps_the_library_tab`, `test_detail_keeps_the_library_tab_selected` |
+| focus hand-over, issue #396 (`test_quick_second_page_change_still_gets_focus`, `test_card_opened_from_keyboard_takes_focus_to_detail`, `test_card_opened_with_the_mouse_gets_focus_but_no_ring`, `test_back_from_detail_lands_on_library_not_sidebar`) | `test_focus_follows_into_the_new_page_when_it_was_in_the_old_one`, `test_two_quick_changes_hand_focus_to_the_last_page`, `test_pointer_driven_change_gives_no_ring` |
+| page keys from outside the scroll area (`test_page_down_scrolls_from_a_control_outside_the_scroll_area`) | `test_page_keys_on_the_title_bar_scroll_the_page` |
+| global shortcuts (`TestShortcuts`: Ctrl+K, Ctrl+, , back on detail) | `test_shortcuts_change_pages`, `test_back_shortcut_only_where_back_exists`, `test_shortcuts_are_off_while_a_dialog_is_open` |
+
+Card, reader and zoom shortcuts come with their pages. Widget files stay until
+the widget interface is removed.

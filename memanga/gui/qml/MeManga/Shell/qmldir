@@ -3,3 +3,6 @@ AppWindow 1.0 AppWindow.qml
 TitleBar 1.0 TitleBar.qml
 ToastHost 1.0 ToastHost.qml
 DialogHost 1.0 DialogHost.qml
+TabBar 1.0 TabBar.qml
+PageHost 1.0 PageHost.qml
+PageSlot 1.0 PageSlot.qml

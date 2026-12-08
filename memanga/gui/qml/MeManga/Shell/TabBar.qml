@@ -1,0 +1,136 @@
+pragma ComponentBehavior: Bound
+// The page tabs of the title bar: one tab stop, entered at the selected
+// tab; Left / Right move the focus, Space / Return / Enter open the
+// focused tab. The owner applies `picked`; the bar never navigates.
+import QtQuick
+import QtQuick.Templates as T
+import MeManga.Controls
+import MeManga.Theme
+
+Item {
+    id: root
+
+    required property Scheme pal
+    property string current: "" // the highlighted page; "" for none
+    property string downloadsBadge: "" // empty = no badge
+
+    readonly property var tabs: [
+        { page: "library", label: qsTr("Library") },
+        { page: "search", label: qsTr("Search") },
+        { page: "downloads", label: qsTr("Downloads") },
+        { page: "sources", label: qsTr("Sources") },
+        { page: "settings", label: qsTr("Settings") }
+    ]
+
+    signal picked(string page)
+
+    // Focus the tab `delta` away from `index` (no wrap, no page change).
+    function moveFocus(index, delta) {
+        const tab = repeater.itemAt(Math.max(0, Math.min(repeater.count - 1, index + delta)))
+        if (tab)
+            tab.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    implicitHeight: Metrics.titleBarHeight
+    implicitWidth: row.implicitWidth
+
+    Accessible.role: Accessible.PageTabList
+    Accessible.name: qsTr("Pages")
+
+    Row {
+        id: row
+
+        height: parent.height
+        spacing: Metrics.tabGap
+
+        Repeater {
+            id: repeater
+
+            model: root.tabs
+
+            T.AbstractButton {
+                id: tab
+
+                required property var modelData
+                required property int index
+                readonly property bool selected: modelData.page === root.current
+                readonly property string page: modelData.page
+
+                objectName: "tab"
+                height: row.height
+                padding: 0
+                hoverEnabled: true
+                focusPolicy: selected || (root.current === "" && index === 0)
+                             ? Qt.StrongFocus : Qt.ClickFocus
+                implicitWidth: content.implicitWidth
+                implicitHeight: content.implicitHeight
+
+                Accessible.role: Accessible.PageTab
+                Accessible.name: modelData.label
+                Accessible.checkable: true
+                Accessible.checked: selected
+
+                Keys.onLeftPressed: root.moveFocus(index, -1)
+                Keys.onRightPressed: root.moveFocus(index, 1)
+                Keys.onReturnPressed: tab.clicked()
+                Keys.onEnterPressed: tab.clicked()
+
+                onClicked: root.picked(page)
+
+                contentItem: Item {
+                    id: content
+
+                    implicitWidth: labelRow.implicitWidth
+                    implicitHeight: labelRow.implicitHeight
+
+                    Row {
+                        id: labelRow
+
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 7
+
+                        Label {
+                            objectName: "tabLabel"
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: tab.modelData.label
+                            pal: root.pal
+                            font: Theme.tab
+                            color: tab.selected || tab.hovered || tab.visualFocus
+                                   ? root.pal.ink : root.pal.ink2
+                            elide: Text.ElideNone
+                            Accessible.ignored: true
+                        }
+
+                        Badge {
+                            anchors.verticalCenter: parent.verticalCenter
+                            pal: root.pal
+                            text: tab.page === "downloads" ? root.downloadsBadge : ""
+                        }
+                    }
+                }
+
+                Rectangle {
+                    objectName: "tabLine"
+                    anchors.bottom: parent.bottom
+                    width: parent.width
+                    height: Metrics.tabLineHeight
+                    color: root.pal.ink
+                    visible: tab.selected
+                }
+
+                HoverHandler {
+                    cursorShape: Qt.PointingHandCursor
+                }
+
+                // Hugs the label, not the full bar height.
+                FocusRing {
+                    pal: root.pal
+                    active: tab.visualFocus
+                    cornerRadius: 6
+                    anchors.topMargin: 10
+                    anchors.bottomMargin: 10
+                }
+            }
+        }
+    }
+}
