@@ -120,6 +120,7 @@ def _find(window, name):
 
 def _load_snippet(engine, source: str):
     from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QWindow
     from PySide6.QtQml import QQmlComponent
 
     from memanga.gui.quick import launch
@@ -129,7 +130,8 @@ def _load_snippet(engine, source: str):
                       QUrl.fromLocalFile(str(launch.qml_dir() / "Snippet.qml")))
     obj = component.create()
     assert obj is not None, [e.toString() for e in component.errors()]
-    obj.setParent(engine)  # deleted with the engine
+    if not isinstance(obj, QWindow):  # a window cannot be the engine's child
+        obj.setParent(engine)  # deleted with the engine
     return obj
 
 
@@ -141,8 +143,26 @@ def find():
 
 @pytest.fixture
 def snippet():
-    """snippet(engine, source): a QML object created from ``source``."""
-    return _load_snippet
+    """snippet(engine, source): a QML object created from ``source``. A
+    window is closed and deleted after the test; ask for this fixture after
+    the engine's so that this happens before the engine goes."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtGui import QWindow
+
+    windows = []
+
+    def load(engine, source: str):
+        obj = _load_snippet(engine, source)
+        if isinstance(obj, QWindow):
+            windows.append(obj)
+        return obj
+
+    yield load
+    for window in windows:
+        window.close()
+        window.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    QCoreApplication.processEvents()
 
 
 @pytest.fixture

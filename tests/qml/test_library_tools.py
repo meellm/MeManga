@@ -168,13 +168,33 @@ class Menu:
     def rows(self, named_items, name):
         return sorted(named_items(self.list, name), key=lambda r: r.property("y"))
 
-    def shown(self):
-        """Every row's object name, top to bottom, hidden rows left out
-        (the separator and the section have none)."""
+    def _shown_rows(self):
         content = self.list.property("contentItem")
         rows = [c for c in content.childItems()
                 if c.property("visible") and c.property("height") > 0]
-        return [r.objectName() for r in sorted(rows, key=lambda r: r.property("y"))]
+        return sorted(rows, key=lambda r: r.property("y"))
+
+    def _laid_out(self):
+        """Every row placed, one below the other, and the whole list shown."""
+        bottom = 0.0
+        for row in self._shown_rows():
+            if abs(row.property("y") - bottom) > 0.5:
+                return False
+            bottom += row.property("height")
+        return (bottom > 0
+                and abs(self.list.property("contentHeight") - bottom) <= 0.5
+                and self.list.property("height") >= bottom - 0.5)
+
+    def wait_open(self, qtbot):
+        """Waits until the menu is open and its list has placed its rows:
+        the list lays them out on the next frame, not when the menu opens,
+        and a click before that lands on the wrong row."""
+        qtbot.waitUntil(lambda: self.opened and self._laid_out(), timeout=2000)
+
+    def shown(self):
+        """Every row's object name, top to bottom, hidden rows left out
+        (the separator and the section have none)."""
+        return [r.objectName() for r in self._shown_rows()]
 
 
 def _wait_closed(qtbot, menu):
@@ -199,7 +219,9 @@ def test_header_one_row_when_everything_fits(page, quick_window, find, assert_qu
     assert header.property("oneRow") is True
     assert heading.property("x") < chips.property("x") < tools.property("x") < field.property("x")
     assert chips.property("x") == pytest.approx(heading.property("width") + 22, abs=0.51)
-    assert tools.property("x") >= _right(chips) + 22 - 0.51
+    # The rule counts the chips' own width; the row is that rounded up.
+    assert tools.property("x") == pytest.approx(
+        chips.property("x") + header.property("chipsWidth") + 22, abs=0.51)
     assert field.property("x") - _right(tools) == pytest.approx(12)
     assert _right(field) == pytest.approx(width)
     assert _centre_y(tools) == pytest.approx(_centre_y(field), abs=0.51)
@@ -254,7 +276,7 @@ def test_sort_pill_and_menu(qtbot, page, quick_window, tools, find, named_items,
 
     _click(quick_window, pill)
     menu = Menu(page, "sortMenu")
-    qtbot.waitUntil(lambda: menu.opened, timeout=2000)
+    menu.wait_open(qtbot)
     assert menu.menu.property("parent") == pill
     assert menu.menu.property("y") == pytest.approx(pill.property("height") + 4, abs=0.51)
     rows = menu.rows(named_items, "sortChoice")
@@ -282,7 +304,7 @@ def test_sort_menu_from_the_keyboard(qtbot, page, quick_window, tools, find, nam
     menu = Menu(page, "sortMenu")
     pill.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Down)
-    qtbot.waitUntil(lambda: menu.opened, timeout=2000)
+    menu.wait_open(qtbot)
     assert menu.menu.property("currentIndex") == 0
     _key(quick_window, Qt.Key.Key_Escape)
     _wait_closed(qtbot, menu)
@@ -291,7 +313,7 @@ def test_sort_menu_from_the_keyboard(qtbot, page, quick_window, tools, find, nam
     assert pill.property("visualFocus") is True
 
     _key(quick_window, Qt.Key.Key_Down)
-    qtbot.waitUntil(lambda: menu.opened, timeout=2000)
+    menu.wait_open(qtbot)
     _key(quick_window, Qt.Key.Key_Down)
     assert menu.menu.property("currentIndex") == 1
     _key(quick_window, Qt.Key.Key_Return)
@@ -426,7 +448,7 @@ def test_list_row_space_and_menu_key(qtbot, page, quick_window, tools, named_ite
     _activate(qtbot, quick_window)
     rows[1].forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Menu)
-    qtbot.waitUntil(lambda: menu.opened, timeout=2000)
+    menu.wait_open(qtbot)
     assert menu.menu.property("parent") == rows[1]
     assert menu.shown()[0] == "menuContinue"
     _key(quick_window, Qt.Key.Key_Escape)
@@ -446,7 +468,7 @@ def test_right_click_opens_the_card_menu_at_the_pointer(qtbot, page, quick_windo
     menu = Menu(page, "cardMenu")
     card = _cards(named_items, page)[1]  # Berserk: reading, at chapter 3
     _click(quick_window, card, 40, 50, Qt.MouseButton.RightButton)
-    qtbot.waitUntil(lambda: menu.opened, timeout=2000)
+    menu.wait_open(qtbot)
     assert nav.page == "library"
     assert menu.menu.property("parent") == card
     assert menu.menu.property("x") == pytest.approx(40, abs=0.51)
@@ -477,7 +499,7 @@ def test_keys_open_the_card_menu(qtbot, page, quick_window, named_items, assert_
         _key(quick_window, Qt.Key.Key_Menu)
     else:
         _key(quick_window, Qt.Key.Key_F10, Qt.KeyboardModifier.ShiftModifier)
-    qtbot.waitUntil(lambda: menu.opened, timeout=2000)
+    menu.wait_open(qtbot)
     assert menu.menu.property("parent") == card
     assert "menuContinue" not in menu.shown()
     assert _focused(quick_window).objectName() == "menuCheck"
@@ -502,7 +524,7 @@ def test_menu_requests(qtbot, page, quick_window, tools, named_items, assert_qui
     nav = quick_window.services.nav
     menu = Menu(page, "cardMenu")
     _click(quick_window, _cards(named_items, page)[1], 40, 50, Qt.MouseButton.RightButton)
-    qtbot.waitUntil(lambda: menu.opened, timeout=2000)
+    menu.wait_open(qtbot)
     _click(quick_window, _one(named_items, menu.list, name))
     assert tools.controller.worker.checks == [(["Berserk"], options)]
     assert nav.page == "downloads"
@@ -516,7 +538,7 @@ def test_menu_continue_opens_the_series_without_the_chapter(qtbot, page, quick_w
     nav = quick_window.services.nav
     menu = Menu(page, "cardMenu")
     _click(quick_window, _cards(named_items, page)[1], 40, 50, Qt.MouseButton.RightButton)
-    qtbot.waitUntil(lambda: menu.opened, timeout=2000)
+    menu.wait_open(qtbot)
     _click(quick_window, _one(named_items, menu.list, "menuContinue"))
     # Chapter 3 is not on disk: the series page.
     assert (nav.page, nav.mangaKey) == ("detail", "Berserk")
@@ -532,7 +554,7 @@ def test_set_status_keeps_focus_on_the_card(qtbot, page, quick_window, tools, na
     cards = _cards(named_items, page)
     cards[0].forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Menu)
-    qtbot.waitUntil(lambda: menu.opened, timeout=2000)
+    menu.wait_open(qtbot)
     _click(quick_window, menu.rows(named_items, "menuStatus")[3])  # Completed
     _wait_closed(qtbot, menu)
     assert tools.controller.config.values["manga"][0]["status"] == "completed"
@@ -556,7 +578,7 @@ def test_set_status_out_of_the_filter_moves_focus_to_the_first_card(
     menu = Menu(page, "cardMenu")
     _cards(named_items, page)[1].forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Menu)
-    qtbot.waitUntil(lambda: menu.opened, timeout=2000)
+    menu.wait_open(qtbot)
     _click(quick_window, menu.rows(named_items, "menuStatus")[4])  # Dropped
     _wait_closed(qtbot, menu)
     qtbot.waitUntil(lambda: [c.property("key") for c in _cards(named_items, page)] == [
@@ -576,7 +598,7 @@ def test_set_status_of_the_last_shown_card_moves_focus_to_the_all_chip(
     menu = Menu(page, "cardMenu")
     _cards(named_items, page)[0].forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Menu)
-    qtbot.waitUntil(lambda: menu.opened, timeout=2000)
+    menu.wait_open(qtbot)
     _click(quick_window, menu.rows(named_items, "menuStatus")[0])  # Reading
     _wait_closed(qtbot, menu)
     qtbot.waitUntil(lambda: _focused(quick_window).objectName() == "shelfChip", timeout=2000)

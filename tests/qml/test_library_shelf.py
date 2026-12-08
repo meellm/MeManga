@@ -224,7 +224,8 @@ def test_card_texts_use_the_fractional_size(page, quick_window, make_item, named
     font = _one(named_items, _cards(named_items, page)[0], name).property("font")
     low, mid, _high = sizes
     assert font.pixelSize() == low
-    assert font.letterSpacing() == pytest.approx(100 * mid / low)
+    # QFont keeps the spacing in 1/64 steps.
+    assert font.letterSpacing() == pytest.approx(100 * mid / low, abs=1 / 64)
     assert_quiet(quick_window)
 
 
@@ -248,10 +249,10 @@ def test_card_layout(page, quick_window, named_items, assert_quiet):
     title_font = title.property("font")
     assert title_font.pixelSize() == 13
     assert title_font.weight() == QFont.Weight.DemiBold
-    assert title_font.letterSpacing() == pytest.approx(100 * 13.5 / 13)
+    assert title_font.letterSpacing() == pytest.approx(100 * 13.5 / 13, abs=1 / 64)
     sub_font = sub.property("font")
     assert sub_font.pixelSize() == 11
-    assert sub_font.letterSpacing() == pytest.approx(100 * 11.5 / 11)
+    assert sub_font.letterSpacing() == pytest.approx(100 * 11.5 / 11, abs=1 / 64)
     progress = _one(named_items, card, "shelfProgress")
     fill = _one(named_items, card, "shelfProgressFill")
     assert progress.property("visible") is True
@@ -424,8 +425,14 @@ def test_scrolling_builds_more_cards_and_keeps_them(qtbot, page, quick_window, f
     qtbot.waitUntil(lambda: any(_loaded(named_items, c) for c in cards), timeout=2000)
     first_unloaded = next(i for i, c in enumerate(cards) if not _loaded(named_items, c))
 
+    # The first card at the top of the viewport after the jump (the jump
+    # passes over the rows just below the band, which stay unbuilt).
+    top = grid.property("viewTop") + 3000
+    target = next(i for i, c in enumerate(cards) if c.property("y") >= top)
+    assert target > first_unloaded
+    assert not _loaded(named_items, cards[target])
     scroller.setProperty("contentY", 3000)
-    qtbot.waitUntil(lambda: _loaded(named_items, cards[first_unloaded]), timeout=2000)
+    qtbot.waitUntil(lambda: _loaded(named_items, cards[target]), timeout=2000)
     now_loaded = [i for i, c in enumerate(cards) if _loaded(named_items, c)]
     assert not any(_loaded(named_items, c) for c in cards if _beyond_band(grid, c))
     assert not _loaded(named_items, cards[-1])

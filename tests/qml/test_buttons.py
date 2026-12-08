@@ -8,7 +8,7 @@ HEADER = "import QtQuick\nimport MeManga.Controls\n"
 
 # Probes read inside the control: Python only reads primitives.
 PILL_PROBES = """
-    property color fill: background.color
+    property color fillColor: background.color
     property color ink: contentItem.children[1].color
     property real h: height
     property real w: width
@@ -69,7 +69,7 @@ def _ring(named_items, item):
 ])
 def test_pill_variants_use_their_tokens(quick_window, make_item, assert_quiet, variant, fill, ink):
     pill = _pill(make_item, f'text: "Save"; variant: "{variant}"')
-    assert _hex(pill.property("fill"), alpha=True) == fill
+    assert _hex(pill.property("fillColor"), alpha=True) == fill
     assert _hex(pill.property("ink")) == ink
     assert_quiet(quick_window)
 
@@ -77,7 +77,7 @@ def test_pill_variants_use_their_tokens(quick_window, make_item, assert_quiet, v
 def test_primary_pill_follows_the_theme(quick_window, make_item, assert_quiet):
     pill = _pill(make_item, 'text: "Save"; variant: "primary"')
     quick_window.services.appearance.setTheme("light")
-    assert _hex(pill.property("fill")) == "#3e6a2e"
+    assert _hex(pill.property("fillColor")) == "#3e6a2e"
     assert _hex(pill.property("ink")) == "#ffffff"
     assert_quiet(quick_window)
 
@@ -252,7 +252,7 @@ def _pill_more(make_item, attributes: str):
                                          ("surface", "surfaceColor")])
 def test_pill_fill_override(quick_window, make_item, assert_quiet, fill, probe):
     pill = _pill_more(make_item, f'text: "Sort"; variant: "quiet"; fill: "{fill}"')
-    assert _hex(pill.property("fill"), alpha=True) == _hex(pill.property(probe), alpha=True)
+    assert _hex(pill.property("fillColor"), alpha=True) == _hex(pill.property(probe), alpha=True)
     assert_quiet(quick_window)
 
 
@@ -269,7 +269,8 @@ def test_pill_padding_and_font_overrides(quick_window, make_item, assert_quiet):
     third = _pill_more(make_item, 'text: "Add manga"; px: 13.5; vertPadding: 9; '
                                   'sidePadding: 18')
     assert third.property("textPx") == 13
-    assert third.property("textSpacing") == pytest.approx(100 * 13.5 / 13)
+    # QFont keeps the spacing in 1/64 steps.
+    assert third.property("textSpacing") == pytest.approx(100 * 13.5 / 13, abs=1 / 64)
     assert third.property("textWeight") == 600
     assert third.property("h") == pytest.approx(9 + third.property("contentHeight") + 9)
     assert_quiet(quick_window)
@@ -280,10 +281,10 @@ def test_pill_hover_variant(qtbot, quick_window, make_item, assert_quiet):
 
     pill = _pill_more(make_item, 'x: 300; y: 300; text: "Get"; variant: "surface"; '
                                  'hoverVariant: "primary"')
-    assert _hex(pill.property("fill")) == _hex(pill.property("surfaceColor"))
+    assert _hex(pill.property("fillColor")) == _hex(pill.property("surfaceColor"))
     QTest.mouseMove(quick_window.window, _centre(pill))
     qtbot.waitUntil(lambda: pill.property("hovered") is True, timeout=2000)
-    assert _hex(pill.property("fill")) == _hex(pill.property("accentColor"))
+    assert _hex(pill.property("fillColor")) == _hex(pill.property("accentColor"))
     assert _hex(pill.property("ink")) == _hex(pill.property("accentInkColor"))
     assert pill.property("fillOpacity") == 1
     assert_quiet(quick_window)

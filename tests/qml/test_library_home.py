@@ -421,7 +421,8 @@ def test_first_launch_at_900_keeps_three_cards(qtbot, page, quick_window, find, 
                                                assert_quiet):
     _resize(qtbot, quick_window, 900)
     first = find(page, "firstLaunch")
-    qtbot.waitUntil(lambda: first.property("columnWidth") == pytest.approx(834), timeout=2000)
+    # 900 less twice the 27 px page padding (3 %).
+    qtbot.waitUntil(lambda: first.property("columnWidth") == pytest.approx(846), timeout=2000)
     assert first.property("cardColumns") == 3
     assert find(page, "firstLaunchTitle").property("font").pixelSize() == 63  # 0.07 x 900
     assert_quiet(quick_window)
