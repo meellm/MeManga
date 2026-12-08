@@ -1,0 +1,118 @@
+"""The Theme singleton: both colour sets hold the designed tokens, the
+window follows the theme choice, and the metrics and motion values are
+the designed ones."""
+
+from __future__ import annotations
+
+import pytest
+
+# token: (light, dark), as #RRGGBB or #AARRGGBB.
+TOKENS = {
+    "bg": ("#F4F0E5", "#15130F"),
+    "surface": ("#FFFEFA", "#231F19"),
+    "sunk": ("#EAE5D6", "#1C1915"),
+    "sunk2": ("#EEEADD", "#2C2720"),
+    "line": ("#D8D1BE", "#39332A"),
+    "off": ("#C6BFAB", "#4B4438"),
+    "ink": ("#1A1810", "#F1ECDF"),
+    "ink2": ("#514E45", "#C2BCAB"),
+    "ink3": ("#67635A", "#A59E8B"),
+    "accent": ("#3E6A2E", "#A3C985"),
+    "onAccent": ("#FFFFFF", "#12170B"),
+    "accentSoft": ("#1F3E6A2E", "#24A3C985"),
+    "lilac": ("#62548F", "#BDAEE0"),
+    "lilacSoft": ("#1F62548F", "#24BDAEE0"),
+    "teal": ("#246876", "#91C8D6"),
+    "amber": ("#7A4E12", "#E0AD68"),
+    "red": ("#A23F35", "#E08377"),
+    "redSoft": ("#1AA23F35", "#21E08377"),
+    "pg1": ("#DDD6C4", "#2B261F"),
+    "pg2": ("#D6CEBB", "#262119"),
+    "readerBg": ("#E6E0D0", "#0E0C09"),
+    "scrim": ("#8018170F", "#8018170F"),
+    "closeHover": ("#C42B1C", "#C42B1C"),
+    "thumb": ("#FFFFFF", "#FFFFFF"),
+}
+
+THEME_SNIPPET = """
+import QtQuick
+import MeManga.Theme
+QtObject { property QtObject t: Theme }
+"""
+
+METRICS_SNIPPET = """
+import QtQuick
+import MeManga.Theme
+QtObject {
+    property QtObject m: Metrics
+    property real pad400: Metrics.pagePadX(400)
+    property real pad1000: Metrics.pagePadX(1000)
+    property real pad2000: Metrics.pagePadX(2000)
+    property real hairline15: Metrics.hairline(1.5)
+    property real clamped: Metrics.clamp(1, 5, 3)
+}
+"""
+
+METRICS = {
+    "titleBarHeight": 54, "titleBarPadLeft": 20, "titleBarGap": 22,
+    "windowWidth": 1100, "windowHeight": 750,
+    "windowMinWidth": 900, "windowMinHeight": 600,
+    "pageMaxWidth": 1280, "pagePadTop": 14, "pagePadBottom": 56,
+    "radiusCardL": 24, "radiusCardM": 20, "radiusCardS": 16,
+    "radiusField": 14, "radiusCover": 12, "radiusDialog": 28, "radiusPill": 999,
+}
+
+
+def _argb(value: str) -> str:
+    value = value.lower()
+    return "#ff" + value[1:] if len(value) == 7 else value
+
+
+def _theme(quick_window, snippet):
+    return snippet(quick_window.engine, THEME_SNIPPET).property("t")
+
+
+def _check_scheme(quick_window, snippet, dark: bool) -> None:
+    from PySide6.QtGui import QColor
+
+    scheme = _theme(quick_window, snippet).property("darkPalette" if dark else "lightPalette")
+    for token, values in TOKENS.items():
+        color = scheme.property(token)
+        assert color.name(QColor.NameFormat.HexArgb).lower() == _argb(values[dark]), token
+
+
+def test_scheme_values_light(quick_window, snippet):
+    _check_scheme(quick_window, snippet, dark=False)
+
+
+def test_scheme_values_dark(quick_window, snippet):
+    _check_scheme(quick_window, snippet, dark=True)
+
+
+def test_palette_follows_the_theme(quick_window):
+    appearance = quick_window.services.appearance
+    appearance.setTheme("light")
+    assert quick_window.window.color().name().lower() == "#f4f0e5"
+    appearance.setTheme("dark")
+    assert quick_window.window.color().name().lower() == "#15130f"
+
+
+def test_theme_choice_is_stored(quick_window):
+    quick_window.services.appearance.setTheme("light")
+    assert quick_window.services.settings.value("theme") == "light"
+
+
+def test_metrics_values(quick_window, snippet):
+    obj = snippet(quick_window.engine, METRICS_SNIPPET)
+    metrics = obj.property("m")
+    for name, value in METRICS.items():
+        assert metrics.property(name) == value, name
+    assert obj.property("pad400") == 16
+    assert obj.property("pad1000") == 30
+    assert obj.property("pad2000") == 36
+    assert abs(obj.property("hairline15") - 2 / 1.5) < 1e-9
+    assert obj.property("clamped") == 3
+
+
+def test_motion_off_sets_zero_durations(quick_window, snippet):
+    assert _theme(quick_window, snippet).property("durFast") == 0

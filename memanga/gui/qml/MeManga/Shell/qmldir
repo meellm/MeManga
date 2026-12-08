@@ -1,0 +1,3 @@
+module MeManga.Shell
+AppWindow 1.0 AppWindow.qml
+TitleBar 1.0 TitleBar.qml

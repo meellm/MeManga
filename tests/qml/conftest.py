@@ -1,0 +1,122 @@
+"""Fixtures for the tests that load QML in a Qt Quick engine.
+
+These tests run only with MEMANGA_QML_TESTS=1 (CI sets it); elsewhere they
+are collected and skipped. Qt is imported inside the fixtures, never at
+module level.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+HERE = Path(__file__).resolve().parent
+
+
+def pytest_collection_modifyitems(config, items):
+    enabled = os.environ.get("MEMANGA_QML_TESTS") == "1"
+    skip = pytest.mark.skip(reason="QML engine tests run when MEMANGA_QML_TESTS=1")
+    for item in items:
+        if not Path(item.path).resolve().is_relative_to(HERE):
+            continue
+        item.add_marker(pytest.mark.qml)
+        if not enabled:
+            item.add_marker(skip)
+
+
+@pytest.fixture
+def quick_services(qapp, tmp_path):
+    """Services with settings in a temporary INI file, installed for the
+    test."""
+    from PySide6.QtCore import QSettings
+
+    from memanga.gui.quick import runtime
+    from memanga.gui.quick.core.appearance import Appearance
+    from memanga.gui.quick.platform.chrome import WindowChrome
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    services = runtime.Services(
+        config=None,
+        state=None,
+        settings=settings,
+        appearance=Appearance(settings, 0.75, motion=False),
+        chrome=WindowChrome(),
+        version="9.9.9",
+    )
+    runtime.uninstall()
+    runtime.install(services)
+    yield services
+    runtime.uninstall()
+
+
+def _dispose(engine):
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    engine.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    QCoreApplication.processEvents()
+
+
+@pytest.fixture
+def quick_window(quick_services):
+    """Main.qml loaded in a fresh engine (the App singleton binds to the
+    services of its engine)."""
+    from memanga.gui.quick import launch
+
+    launch.load_fonts()
+    engine, warnings = launch.build_engine()
+    roots = engine.rootObjects()
+    assert len(roots) == 1, warnings
+    window = roots[0]
+    quick_services.chrome.attach(window)
+    yield SimpleNamespace(window=window, engine=engine, warnings=warnings,
+                          services=quick_services)
+    window.close()
+    _dispose(engine)
+
+
+@pytest.fixture
+def dispose_engine():
+    """Deletes the engines a test hands to it, after the test."""
+    engines = []
+    yield engines.append
+    for engine in engines:
+        _dispose(engine)
+
+
+def _find(window, name):
+    from PySide6.QtCore import QObject
+
+    found = window.findChild(QObject, name)
+    assert found is not None, f"no object named {name!r}"
+    return found
+
+
+def _load_snippet(engine, source: str):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtQml import QQmlComponent
+
+    from memanga.gui.quick import launch
+
+    component = QQmlComponent(engine)
+    component.setData(source.encode("utf-8"),
+                      QUrl.fromLocalFile(str(launch.qml_dir() / "Snippet.qml")))
+    obj = component.create()
+    assert obj is not None, [e.toString() for e in component.errors()]
+    obj.setParent(engine)  # deleted with the engine
+    return obj
+
+
+@pytest.fixture
+def find():
+    """find(window, name): the object called ``name`` under ``window``."""
+    return _find
+
+
+@pytest.fixture
+def snippet():
+    """snippet(engine, source): a QML object created from ``source``."""
+    return _load_snippet

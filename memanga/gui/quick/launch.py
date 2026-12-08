@@ -1,0 +1,150 @@
+"""Starts the Qt Quick interface: registers the fonts, builds the services,
+loads the QML and runs the event loop.
+
+The widget interface stays the default; :func:`memanga.gui.launch_gui` calls
+:func:`run` only when ``MEMANGA_UI=qml``.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+
+from PySide6.QtCore import QCoreApplication, QEvent, QSettings, QUrl
+from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtQml import QQmlApplicationEngine
+from PySide6.QtQuick import QQuickWindow
+
+from . import runtime
+from .core.appearance import Appearance
+from .platform.chrome import WindowChrome
+
+logger = logging.getLogger("memanga.gui.quick")
+
+FONT_FILES = (
+    "Geist-Regular.ttf",
+    "Geist-Medium.ttf",
+    "Geist-SemiBold.ttf",
+    "Geist-Bold.ttf",
+    "GeistMono-Regular.ttf",
+    "GeistMono-Medium.ttf",
+    "InstrumentSerif-Regular.ttf",
+)
+FONT_FAMILIES = ("Geist", "Geist Mono", "Instrument Serif")
+
+# Settings shared with the widget interface (theme key included).
+SETTINGS_ORGANIZATION = "MeManga"
+SETTINGS_APPLICATION = "desktop"
+
+
+def qml_dir() -> Path:
+    """The folder that holds Main.qml and the MeManga.* QML modules."""
+    return Path(__file__).resolve().parent.parent / "qml"
+
+
+def fonts_dir() -> Path:
+    """The folder of the bundled font files."""
+    return Path(__file__).resolve().parent.parent / "assets" / "fonts"
+
+
+def load_fonts() -> list[str]:
+    """Register the bundled fonts with Qt. Returns the names of the files
+    that are missing or that Qt rejected; never raises."""
+    failed = []
+    folder = fonts_dir()
+    for name in FONT_FILES:
+        path = folder / name
+        font_id = QFontDatabase.addApplicationFont(str(path)) if path.is_file() else -1
+        if font_id == -1:
+            logger.warning("Could not load the font %s", path)
+            failed.append(name)
+    return failed
+
+
+def pt_per_px(screen) -> float:
+    """Points per logical pixel on ``screen`` (0.75 at 96 dpi)."""
+    if screen is None:
+        return 0.75
+    dpi = screen.logicalDotsPerInch()
+    return 72.0 / dpi if dpi > 0 else 0.75
+
+
+def build_services(config, state, settings=None) -> runtime.Services:
+    """The services of one run of the interface."""
+    from ... import __version__
+
+    if settings is None:
+        settings = QSettings(SETTINGS_ORGANIZATION, SETTINGS_APPLICATION)
+    motion = os.environ.get("MEMANGA_REDUCED_MOTION") != "1"
+    appearance = Appearance(settings, pt_per_px(QGuiApplication.primaryScreen()), motion)
+    return runtime.Services(
+        config=config,
+        state=state,
+        settings=settings,
+        appearance=appearance,
+        chrome=WindowChrome(),
+        version=__version__,
+    )
+
+
+def build_engine() -> tuple[QQmlApplicationEngine, list[str]]:
+    """A QML engine with Main.qml loaded, and the warnings it reported.
+
+    The services must be installed first (:func:`runtime.install`): the
+    ``App`` singleton reads them when the QML creates it.
+    """
+    from . import facade  # noqa: F401  (registers the MeManga.Backend types)
+
+    warnings: list[str] = []
+
+    def collect(errors) -> None:
+        for error in errors:
+            text = str(error.toString())
+            warnings.append(text)
+            logger.warning("%s", text)
+
+    engine = QQmlApplicationEngine()
+    engine.warnings.connect(collect)
+    folder = qml_dir()
+    engine.addImportPath(str(folder))
+    engine.load(QUrl.fromLocalFile(str(folder / "Main.qml")))
+    return engine, warnings
+
+
+def _dispose(engine: QQmlApplicationEngine) -> None:
+    # The engine goes before the services its QML objects point at.
+    engine.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    QCoreApplication.processEvents()
+
+
+def run(qapp, config, state, explicit_config_dir=None) -> int | None:
+    """Run the Qt Quick interface until its window closes.
+
+    Returns the event loop's exit code, or None when the QML could not be
+    loaded (the caller then starts the widget interface).
+    ``explicit_config_dir`` is accepted for the later settings pages.
+    """
+    # Before any window: sharp text at small sizes on low-dpi screens.
+    QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
+    load_fonts()
+    services = build_services(config, state)
+    runtime.install(services)
+    engine, warnings = build_engine()
+    roots = engine.rootObjects()
+    if not roots:
+        logger.error("The Qt Quick interface did not load:\n%s", "\n".join(warnings))
+        _dispose(engine)
+        del engine
+        runtime.uninstall()
+        return None
+    services.chrome.attach(roots[0])
+    del roots
+    try:
+        code = qapp.exec()
+    finally:
+        _dispose(engine)
+        del engine
+        runtime.uninstall()
+    return code

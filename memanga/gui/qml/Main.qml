@@ -1,0 +1,3 @@
+import MeManga.Shell
+
+AppWindow {}

@@ -623,6 +623,12 @@ def _require_desktop_build():
     sys.exit(1)
 
 
+def _ui_choice() -> str:
+    """Which interface to start: "qml" when MEMANGA_UI=qml, else "widgets"."""
+    import os
+    return "qml" if os.environ.get("MEMANGA_UI", "").strip().lower() == "qml" else "widgets"
+
+
 def launch_gui(config=None, state=None, explicit_config_dir=None):
     """Launch the MeManga GUI application.
 
@@ -716,6 +722,13 @@ def launch_gui(config=None, state=None, explicit_config_dir=None):
         sys.exit(1)
 
     browsers_installed = _ensure_browsers(config)
+
+    if _ui_choice() == "qml":
+        from .quick.launch import run as _run_quick
+        code = _run_quick(qapp, config, state, explicit_config_dir)
+        if code is not None:
+            sys.exit(code)
+        # The Qt Quick interface could not start; the log says why.
 
     window = MeMangaApp(config=config, app_state=state,
                         explicit_config_dir=explicit_config_dir)

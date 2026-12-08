@@ -1,0 +1,52 @@
+"""The composition root of the Qt Quick interface.
+
+The launcher builds one :class:`Services` and installs it before QML loads;
+the QML-facing singleton reads it once when an engine creates it. Later
+parts of the interface add their services as fields here.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .core.appearance import Appearance
+    from .platform.chrome import WindowChrome
+
+
+@dataclass
+class Services:
+    """The objects the interface runs on, owned here for the whole run."""
+
+    config: Any  # memanga Config, or None in tests
+    state: Any  # memanga State, or None in tests
+    settings: Any  # QSettings
+    appearance: Appearance
+    chrome: WindowChrome
+    version: str
+
+
+_installed: Services | None = None
+
+
+def install(services: Services) -> None:
+    """Make ``services`` the current set. Raises RuntimeError when a set is
+    already installed."""
+    global _installed
+    if _installed is not None:
+        raise RuntimeError("MeManga services are already installed")
+    _installed = services
+
+
+def services() -> Services:
+    """The installed set. Raises RuntimeError when none is installed."""
+    if _installed is None:
+        raise RuntimeError("MeManga services are not installed")
+    return _installed
+
+
+def uninstall() -> None:
+    """Drop the installed set, if any."""
+    global _installed
+    _installed = None

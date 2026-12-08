@@ -114,10 +114,36 @@ def test_setup_heavy_shards_hand_out_single_tests(ci):
     # one file per worker the largest file alone sets the shard's time.
     for cell in ci["jobs"]["tests"]["strategy"]["matrix"]["include"]:
         selected, _ = _shards(ci)[cell["shard"]]
-        if any(_under(p, ["tests/unit/gui", "tests/integration"]) for p in selected):
+        if any(_under(p, ["tests/unit/gui", "tests/integration", "tests/qml"])
+               for p in selected):
             assert cell["dist"] == "worksteal", cell["shard"]
     (line,) = _pytest_runs(ci["jobs"]["tests"])
     assert "--dist ${{ matrix.dist }} ${{ matrix.paths }}" in line
+
+
+def test_qml_engine_tests_run_only_where_they_are_enabled(ci):
+    # The QML engine tests skip themselves unless MEMANGA_QML_TESTS=1: one
+    # Linux shard and the Windows and macOS qml-compat cells enable them.
+    cells = ci["jobs"]["tests"]["strategy"]["matrix"]["include"]
+    enabled = [c for c in cells if c.get("qml") == "1"]
+    assert len(enabled) == 1
+    assert enabled[0]["paths"] == "tests/qml"
+    (run,) = [s for s in ci["jobs"]["tests"]["steps"] if s.get("name") == "Run tests"]
+    assert run["env"]["MEMANGA_QML_TESTS"] == "${{ matrix.qml || '0' }}"
+    assert run["env"]["QT_QUICK_BACKEND"] == "software"
+    job = ci["jobs"]["qml-compat"]
+    assert job["runs-on"] == "${{ matrix.os }}"
+    assert job["strategy"]["matrix"]["os"] == ["windows-latest", "macos-26-intel"]
+    assert job["env"]["MEMANGA_QML_TESTS"] == "1"
+    (line,) = _pytest_runs(job)
+    selected = [a for a in shlex.split(line) if a.startswith("tests/")]
+    assert selected == ["tests/qml"]
+
+
+def test_quick_tests_are_left_out_of_the_widget_shard(ci):
+    shards = _shards(ci)
+    assert "tests/unit/gui/quick" in shards["gui"][1]
+    assert shards["quick"] == (["tests/unit/gui/quick"], [])
 
 
 def test_linux_shards_run_the_release_python(ci):

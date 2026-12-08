@@ -6,11 +6,12 @@ name: CI
 # pass on its tree (issue #317).
 #
 # The full default suite (everything but the `live`/`health` probes) runs
-# once, on the release platform (Linux, Python 3.12), split into four
-# path shards that each run in parallel with pytest-xdist. The other
-# Python versions and operating systems run the non-GUI unit tests, which
-# is where version and platform differences show up, instead of the whole
-# suite on every cell. The macOS cell runs on an Intel runner (see the
+# once, on the release platform (Linux, Python 3.12), split into path
+# shards that each run in parallel with pytest-xdist. The other Python
+# versions and operating systems run the non-GUI unit tests, which is
+# where version and platform differences show up, instead of the whole
+# suite on every cell; Windows and macOS also run the QML engine tests
+# (qml-compat). The macOS cells run on an Intel runner (see the
 # compat-macos job). rerun-unstarted.yml re-runs a failed run whose failed
 # jobs never got a runner.
 
@@ -110,7 +111,9 @@ jobs:
     # those shards hand out single tests (worksteal) instead of whole
     # files: with whole files, the largest file alone sets the shard's
     # time. The fast unit and mocked scraper tests keep one file per
-    # worker.
+    # worker. The quick shard tests the Qt Quick interface's Python side
+    # without a QML engine; the qml shard loads QML with the offscreen
+    # platform and the software scene graph.
     name: tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
     # gui-pages took 21 to 53 minutes in November 2026 runs; the other
@@ -128,7 +131,14 @@ jobs:
             paths: tests/unit/gui/pages
           - shard: gui
             dist: worksteal
-            paths: tests/unit/gui --ignore=tests/unit/gui/pages
+            paths: tests/unit/gui --ignore=tests/unit/gui/pages --ignore=tests/unit/gui/quick
+          - shard: quick
+            dist: worksteal
+            paths: tests/unit/gui/quick
+          - shard: qml
+            dist: worksteal
+            paths: tests/qml
+            qml: "1"
           - shard: integration
             dist: worksteal
             paths: tests/integration
@@ -159,6 +169,9 @@ jobs:
           python -m pip install --require-hashes -r requirements/dev.txt
           python -m pip install --no-deps -e .
       - name: Run tests
+        env:
+          MEMANGA_QML_TESTS: ${{ matrix.qml || '0' }}
+          QT_QUICK_BACKEND: software
         run: python -m pytest -n auto --dist ${{ matrix.dist }} ${{ matrix.paths }}
 
   compat:
@@ -226,3 +239,31 @@ jobs:
           python -m pip install --no-deps -e .
       - name: Run tests
         run: python -m pytest -n auto --dist loadfile tests/unit --ignore=tests/unit/gui
+
+  qml-compat:
+    # The QML engine tests on Windows and macOS: fonts, paths and platform
+    # differences. Linux runs them in the qml shard.
+    name: qml tests (${{ matrix.os }}, 3.12)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-26-intel]
+    env:
+      MEMANGA_QML_TESTS: "1"
+      QT_QPA_PLATFORM: offscreen
+      QT_QUICK_BACKEND: software
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements/dev.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --require-hashes -r requirements/dev.txt
+          python -m pip install --no-deps -e .
+      - name: Run tests
+        run: python -m pytest -n auto --dist worksteal tests/qml

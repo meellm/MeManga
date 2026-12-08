@@ -1,0 +1,152 @@
+"""The Qt Quick interface's Python side keeps its layers: each part imports
+only the Qt modules its layer allows, nothing of the widget interface, and
+only the GUI entry points import it."""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[4]
+GUI = ROOT / "memanga" / "gui"
+QUICK = GUI / "quick"
+
+DECORATORS = {"QmlElement", "QmlUncreatable", "QmlSingleton", "QmlAnonymous"}
+ANY = None  # every name of the module
+
+# Layer -> PySide6 module -> allowed names (ANY or a set). A layer is the
+# first path part under quick/ (a sub-package folder or a top-level file).
+_ENGINE_FREE = {"QtCore": ANY, "QtQml": DECORATORS}
+_PRESENTATION = {"QtCore": ANY, "QtGui": ANY, "QtQml": DECORATORS}
+_PLATFORM = {"QtCore": ANY, "QtGui": ANY, "QtQml": ANY, "QtQuick": ANY, "QtSvg": ANY}
+LAYERS = {
+    "core": _ENGINE_FREE,
+    "seams": _ENGINE_FREE,
+    "reader": {**_ENGINE_FREE, "QtGui": ANY},
+    "viewmodels": _PRESENTATION,
+    "models": _PRESENTATION,
+    "facade.py": _PRESENTATION,
+    "runtime.py": {},
+    "__init__.py": {},
+    "providers": _PLATFORM,
+    "platform": _PLATFORM,
+    "launch.py": "any",
+}
+# Single files that may import more than their layer.
+EXTRA = {"platform/pickers.py": {"QtWidgets": ANY}}
+
+WIDGET_MODULES = ("app", "pages", "components", "theme", "focus")
+ALLOWED_WIDGET_MODULES = {"memanga.gui.pages.reader_layout", "memanga.gui.pages.reader_pages"}
+BLOCKING = {"requests", "subprocess"}
+
+
+def _module_name(path: Path) -> str:
+    parts = list(path.relative_to(ROOT).with_suffix("").parts)
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def _package(path: Path) -> str:
+    name = _module_name(path)
+    return name if path.name == "__init__.py" else name.rpartition(".")[0]
+
+
+def _imports(path: Path):
+    """(absolute module, imported names or None) for every import in path."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.name, None
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = _package(path).split(".")
+                base = base[: len(base) - (node.level - 1)]
+                module = ".".join(base + ([node.module] if node.module else []))
+            else:
+                module = node.module or ""
+            yield module, [alias.name for alias in node.names]
+
+
+def _imported_modules(path: Path):
+    """Every module path imports, with `from X import y` counted as X.y too."""
+    for module, names in _imports(path):
+        yield module
+        for name in names or ():
+            yield f"{module}.{name}"
+
+
+def _quick_files():
+    return sorted(QUICK.rglob("*.py"))
+
+
+def _layer(path: Path) -> str:
+    return path.relative_to(QUICK).parts[0]
+
+
+@pytest.mark.parametrize("path", _quick_files(), ids=lambda p: p.relative_to(QUICK).as_posix())
+def test_quick_modules_import_only_their_layers_qt(path):
+    layer = _layer(path)
+    assert layer in LAYERS, f"{layer} has no row in LAYERS"
+    rules = LAYERS[layer]
+    if rules == "any":
+        return
+    rules = {**rules, **EXTRA.get(path.relative_to(QUICK).as_posix(), {})}
+    for module, names in _imports(path):
+        parts = module.split(".")
+        if parts[0] != "PySide6":
+            continue
+        if len(parts) == 1:  # from PySide6 import QtCore, ...
+            qt_names = [(name, None) for name in names or ()]
+        else:
+            qt_names = [(parts[1], names)]
+        for qt, imported in qt_names:
+            assert qt in rules, f"{path.name} imports PySide6.{qt}, not allowed in {layer}"
+            allowed = rules[qt]
+            if allowed is ANY:
+                continue
+            assert imported is not None, f"{path.name}: import only {sorted(allowed)} from {qt}"
+            assert set(imported) <= allowed, (
+                f"{path.name} imports {sorted(set(imported) - allowed)} from {qt}"
+            )
+
+
+def _is_widget_module(module: str) -> bool:
+    if module in ALLOWED_WIDGET_MODULES:
+        return False
+    return any(module == f"memanga.gui.{name}" or module.startswith(f"memanga.gui.{name}.")
+               for name in WIDGET_MODULES)
+
+
+@pytest.mark.parametrize("path", _quick_files(), ids=lambda p: p.relative_to(QUICK).as_posix())
+def test_quick_never_imports_the_widget_interface(path):
+    used = [m for m in _imported_modules(path) if _is_widget_module(m)]
+    assert not used, f"{path.name} imports the widget interface: {used}"
+
+
+def test_widget_module_check_reads_relative_and_allowed_imports():
+    assert _is_widget_module("memanga.gui.app")
+    assert _is_widget_module("memanga.gui.pages.reader")
+    assert not _is_widget_module("memanga.gui.pages.reader_layout")
+    assert not _is_widget_module("memanga.gui.workers")
+    assert not _is_widget_module("memanga.gui.themes")
+
+
+def test_only_the_entry_points_import_quick():
+    entry_points = {GUI / "__init__.py", GUI / "__main__.py"}
+    for path in sorted(GUI.rglob("*.py")):
+        if path.is_relative_to(QUICK) or path in entry_points:
+            continue
+        used = [m for m in _imported_modules(path)
+                if m == "memanga.gui.quick" or m.startswith("memanga.gui.quick.")]
+        assert not used, f"{path.relative_to(ROOT)} imports {used}"
+
+
+def test_view_models_do_not_import_blocking_libraries():
+    for folder in ("viewmodels", "models"):
+        for path in sorted((QUICK / folder).rglob("*.py")):
+            used = {m.split(".")[0] for m, _ in _imports(path)} & BLOCKING
+            assert not used, f"{path.relative_to(ROOT)} imports {sorted(used)}"
