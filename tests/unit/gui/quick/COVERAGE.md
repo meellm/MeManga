@@ -97,3 +97,27 @@ stopped worker), and the launcher's wiring.
 
 Left for later: the close questions and the close with running downloads
 (`test_app_close_downloads.py`) need the window and come with S44.
+
+## S06
+
+Download batches and new-chapter badges (`test_batches.py`,
+`test_new_chapters.py`).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `test_app_download_batches.py`: all 16 tests | `test_batches.py`, same names and assertions |
+| `pages/test_pages.py::TestDownloadsQueueing::test_manual_badge_unchanged_after_download_error`, `..._after_download_cancelled`, `test_auto_batch_cancelled_uses_task_id_title_fallback` | `test_new_chapters.py`, same names |
+
+Added without a widget counterpart: the summary toast kinds, silence while
+closing, delivery through the event bus, the count of chapters saved while
+closing, the badge rules of each `NewChapters` method and the "I'm on chapter
+N" threshold.
+
+Left for S19 (Downloads page): the `TestDownloadsQueueing` badge tests that
+go through the page's check handling (`test_auto_badge_clears_after_batch_finishes`,
+`test_auto_badge_keeps_failed_batch_count`,
+`test_auto_badge_accounts_for_skipped_downloaded_chapters`,
+`test_overlapping_duplicate_check_waits_for_original_terminal_event`,
+`test_immediate_terminal_event_settles_pre_registered_task`,
+`test_unrelated_same_title_completion_does_not_consume_batch` and the
+redownload tests).

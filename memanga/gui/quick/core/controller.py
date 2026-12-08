@@ -16,6 +16,8 @@ from typing import Any, Callable
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from ...events import EventBus
+from .batches import DownloadBatches
+from .new_chapters import NewChapters
 from .notifier import Notifier
 from .tasks import Tasks
 
@@ -97,6 +99,16 @@ class AppController(QObject):
         self.pump = EventPump(events, self)
         self.tasks = Tasks(events, worker)
         self.notifier = Notifier(lambda: self.state, events)
+        self.new_chapters = NewChapters(config_of=lambda: self.config,
+                                        state_of=lambda: self.state)
+        self.batches = DownloadBatches(notifier=self.notifier, toast=self.toast,
+                                       is_closing=self.is_closing,
+                                       settle=self.new_chapters.settle_new_chapter_download)
+        self._subscribe("download_queued", self.batches.note_attempt)
+        self._subscribe("download_started", self.batches.note_attempt)
+        self._subscribe("download_complete", self.batches.on_download_complete)
+        self._subscribe("download_error", self.batches.on_download_error)
+        self._subscribe("download_cancelled", self.batches.on_download_cancelled)
 
     def _subscribe(self, event: str, handler: Callable) -> None:
         self._subscriptions.append((event, handler))
@@ -194,6 +206,11 @@ class AppController(QObject):
         state = self.state
         if not state.load_error and not state.flush_pending():
             logger.error("The last changes could not be saved to %s", state.state_path.name)
+            late = len(self.batches.saved_while_closing)
+            if late:
+                # Their records were in the changes that were not saved.
+                logger.error("%d chapter(s) finished downloading while closing; their "
+                             "files are saved but that was not recorded", late)
 
     def _stop_worker(self) -> None:
         if self.worker is not None:

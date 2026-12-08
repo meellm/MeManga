@@ -1,0 +1,157 @@
+"""New-chapter badges and the "I'm on chapter N" threshold.
+
+Ported from the widget interface's window (same bodies), so both
+interfaces settle badges alike. Runs on the GUI thread only.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Callable
+
+from ....chapters import format_chapter_value
+
+
+class NewChapters:
+    """Badge bookkeeping of auto-mode batches, on the current config and
+    state (``config_of()``, ``state_of()``; both objects can be replaced)."""
+
+    def __init__(self, *, config_of: Callable[[], Any], state_of: Callable[[], Any]) -> None:
+        self._config_of = config_of
+        self._state_of = state_of
+        self._new_chapter_batches: dict[str, dict[str, set[str]]] = {}
+
+    def register_new_chapter_batch(
+        self,
+        title: str,
+        task_ids,
+        already_resolved: int = 0,
+    ) -> None:
+        """Track an auto-mode batch so badges clear only after it settles."""
+        if not title or self.manga_mode(title) != "auto":
+            return
+
+        state = self._state_of()
+        if already_resolved > 0:
+            current = state.get_new_chapters(title)
+            remaining = max(0, current - int(already_resolved))
+            if remaining:
+                state.set_new_chapters(title, remaining)
+            else:
+                state.clear_new_chapters(title)
+
+        accepted = set(task_ids)
+        if not accepted:
+            return
+
+        batch = self._new_chapter_batches.setdefault(
+            title, {"pending": set(), "failed": set()}
+        )
+        batch["pending"].update(accepted)
+
+    def settle_new_chapter_download(
+        self, title: str, task_id: str | None, failed: bool
+    ) -> None:
+        """Update new-chapter badges when a queued chapter reaches terminal state."""
+        if not title:
+            return
+
+        state = self._state_of()
+        batch = self._new_chapter_batches.get(title)
+        if batch:
+            if not task_id or task_id not in batch["pending"]:
+                return
+            batch["pending"].remove(task_id)
+            if failed:
+                batch["failed"].add(task_id)
+            else:
+                state.decrement_new_chapters(title)
+            if batch["pending"]:
+                return
+
+            self._new_chapter_batches.pop(title, None)
+            if not state.get_new_chapters(title):
+                state.clear_new_chapters(title)
+            return
+
+        # Non-batch fallback: manual downloads are one-offs; auto paths
+        # that bypass a registered batch keep the clear-on-success behavior.
+        if self.manga_mode(title) == "manual" and not failed:
+            state.decrement_new_chapters(title)
+        elif not failed:
+            state.clear_new_chapters(title)
+
+    def resolve_external_threshold(self, manga, threshold_raw, all_chapters) -> bool:
+        """Walk cached chapters and mark anything below the user's stated
+        "I'm on chapter N" as external (read elsewhere). Bumps last_chapter
+        so future check_for_updates calls don't surface the same chapters as
+        new. Returns True if config was mutated (sentinel popped).
+        """
+        title = manga.get("title", "")
+        try:
+            threshold = float(str(threshold_raw))
+        except (ValueError, TypeError):
+            # Unparseable sentinel — drop it so we don't keep retrying.
+            self.pop_external_threshold(title)
+            return True
+
+        state = self._state_of()
+        marked_max = None
+        for c in all_chapters:
+            try:
+                num_f = float(c.number)
+            except (ValueError, TypeError):
+                continue
+            if num_f < threshold:
+                state.mark_external_chapter(title, c.number)
+                if marked_max is None or num_f > marked_max:
+                    marked_max = num_f
+
+        # Bump last_chapter so subsequent checks treat these as already-seen.
+        # Format as int when whole-numbered ("47" not "47.0") to match how
+        # chapter numbers come back from scrapers.
+        if marked_max is not None:
+            state.set_last_chapter(title, format_chapter_value(marked_max))
+
+        # One-shot: pop the sentinel from config so we don't redo this on
+        # every subsequent check.
+        return self.pop_external_threshold(title)
+
+    def pop_external_threshold(self, title: str) -> bool:
+        manga_list = self._config_of().get("manga", [])
+        mutated = False
+        for entry in manga_list:
+            if entry.get("title") == title and "external_threshold" in entry:
+                entry.pop("external_threshold", None)
+                entry.pop("external_threshold_attempts", None)
+                mutated = True
+        return mutated
+
+    def increment_threshold_attempts(self, title: str) -> bool:
+        """Bump the attempt counter for the external_threshold sentinel.
+
+        Returns True if the config was mutated (caller should save).
+        After 2 failed attempts (i.e. checks where the scraper returned
+        no chapters), pops the sentinel so we don't keep retrying a
+        permanently-broken source.
+        """
+        if not title:
+            return False
+        manga_list = self._config_of().get("manga", [])
+        for entry in manga_list:
+            if entry.get("title") != title or "external_threshold" not in entry:
+                continue
+            attempts = int(entry.get("external_threshold_attempts", 0)) + 1
+            if attempts >= 2:
+                entry.pop("external_threshold", None)
+                entry.pop("external_threshold_attempts", None)
+            else:
+                entry["external_threshold_attempts"] = attempts
+            return True
+        return False
+
+    def manga_mode(self, title: str) -> str:
+        """Look up a manga's mode from config. Defaults to 'auto' for legacy entries."""
+        for m in self._config_of().get("manga", []):
+            if m.get("title") == title:
+                return m.get("mode", "auto")
+        return "auto"
