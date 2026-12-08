@@ -28,7 +28,7 @@ def _clean():
 def _install(toasts):
     runtime.install(runtime.Services(
         config=None, state=None, settings=object(), appearance=object(), chrome=object(),
-        toasts=toasts, dialogs=object(), version="1.0.0"))
+        toasts=toasts, dialogs=object(), nav=object(), version="1.0.0"))
 
 
 def _boom():

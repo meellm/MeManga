@@ -13,6 +13,7 @@ from PySide6.QtQml import QmlElement, QmlSingleton
 from . import runtime
 from .core.appearance import Appearance
 from .core.dialogs import Dialogs
+from .core.nav import Nav
 from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
 
@@ -42,6 +43,9 @@ class App(QObject):
     def _get_dialogs(self) -> Dialogs:
         return self._services.dialogs
 
+    def _get_nav(self) -> Nav:
+        return self._services.nav
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -52,5 +56,6 @@ class App(QObject):
     chrome = Property(WindowChrome, _get_chrome, constant=True)
     toasts = Property(Toasts, _get_toasts, constant=True)
     dialogs = Property(Dialogs, _get_dialogs, constant=True)
+    nav = Property(Nav, _get_nav, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

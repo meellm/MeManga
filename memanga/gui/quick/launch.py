@@ -19,6 +19,7 @@ from PySide6.QtQuick import QQuickWindow
 from . import runtime
 from .core.appearance import Appearance
 from .core.dialogs import Dialogs
+from .core.nav import Nav
 from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
 from .providers.icon import IconProvider
@@ -90,6 +91,7 @@ def build_services(config, state, settings=None) -> runtime.Services:
         chrome=WindowChrome(),
         toasts=Toasts(),
         dialogs=Dialogs(),
+        nav=Nav(),
         version=__version__,
     )
 

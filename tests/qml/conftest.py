@@ -36,6 +36,7 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick import runtime
     from memanga.gui.quick.core.appearance import Appearance
     from memanga.gui.quick.core.dialogs import Dialogs
+    from memanga.gui.quick.core.nav import Nav
     from memanga.gui.quick.core.toasts import Toasts
     from memanga.gui.quick.platform.chrome import WindowChrome
 
@@ -48,6 +49,7 @@ def quick_services(qapp, tmp_path):
         chrome=WindowChrome(),
         toasts=Toasts(),
         dialogs=Dialogs(),
+        nav=Nav(),
         version="9.9.9",
     )
     runtime.uninstall()

@@ -17,7 +17,7 @@ def _clean():
 def _services(version="1.0.0"):
     return runtime.Services(config=None, state=None, settings=object(),
                             appearance=object(), chrome=object(), toasts=object(),
-                            dialogs=object(), version=version)
+                            dialogs=object(), nav=object(), version=version)
 
 
 def test_services_before_install_is_an_error():
