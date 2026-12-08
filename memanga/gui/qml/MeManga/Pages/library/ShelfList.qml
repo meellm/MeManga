@@ -172,11 +172,11 @@ Item {
 
             TapHandler {
                 acceptedButtons: Qt.RightButton
-                onPressedChanged: {
-                    if (pressed)
-                        root.menuRequested(row.key, row, point.position.x, point.position.y,
-                                           false)
-                }
+                // On release: no pointer event follows the opening, so
+                // nothing takes focus back from the menu.
+                onTapped: (eventPoint, button) => root.menuRequested(
+                              row.key, row, eventPoint.position.x, eventPoint.position.y,
+                              false)
             }
         }
     }

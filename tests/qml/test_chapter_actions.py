@@ -199,7 +199,13 @@ def test_keyboard_reaches_the_current_rows_buttons(qtbot, page, series, quick_wi
     # The button turns into "Queued": focus goes back to the list there.
     _key(quick_window, Qt.Key.Key_Return)
     assert series.controller.worker.downloads == [("Berserk", "34"), ("Berserk", "33")]
-    qtbot.waitUntil(lambda: button.property("activeFocus") is False, timeout=2000)
+    try:
+        qtbot.waitUntil(lambda: button.property("activeFocus") is False, timeout=2000)
+    except qtbot.TimeoutError:
+        focus = quick_window.window.activeFocusItem()
+        raise AssertionError(
+            f"focusItem={focus.objectName() if focus else None} "
+            f"button={button.objectName()} visible={button.property('visible')}") from None
     assert view.property("activeFocus") is True
     assert view.property("currentIndex") == 7
     frame = find(page, "chapterList")

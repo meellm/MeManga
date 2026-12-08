@@ -172,3 +172,23 @@ def test_handler_like_property_check_matches_the_bad_shape():
     assert _HANDLER_LIKE_PROPERTY.search("readonly property color onAccent: x")
     assert not _HANDLER_LIKE_PROPERTY.search("property color accentInk: x")
     assert not _HANDLER_LIKE_PROPERTY.search("property bool online: x")
+
+
+# A menu is opened only through Menu.openAt(), which sizes it from its rows
+# before a row is made current.
+_POPUP_CALL = re.compile(r"\.popup\(")
+MENU_QML = MODULES / "Controls" / "Menu.qml"
+
+
+@pytest.mark.parametrize("path", _qml_files(), ids=lambda p: p.relative_to(QML).as_posix())
+def test_menus_are_opened_through_open_at(path):
+    if path == MENU_QML:
+        return
+    found = _POPUP_CALL.findall(path.read_text(encoding="utf-8"))
+    assert not found, f"{path.relative_to(QML)} calls popup(); use Menu.openAt()"
+
+
+def test_menu_opens_through_one_function():
+    text = MENU_QML.read_text(encoding="utf-8")
+    assert len(_POPUP_CALL.findall(text)) == 1
+    assert "function openAt(anchor, x, y, index)" in text

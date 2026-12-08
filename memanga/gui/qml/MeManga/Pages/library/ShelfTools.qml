@@ -25,14 +25,9 @@ Item {
 
     function openMenu(byKey) {
         openedByKey = byKey
-        menu.popup(pill, 0, pill.height + 4)
-        if (byKey) {
-            const index = sortChoices.findIndex(choice => choice.key === sortBy)
-            menu.currentIndex = Math.max(0, index)
-            const item = menu.itemAt(menu.currentIndex)
-            if (item)
-                item.forceActiveFocus(Qt.TabFocusReason)
-        }
+        const index = byKey ? Math.max(0, sortChoices.findIndex(choice => choice.key === sortBy))
+                            : -1
+        menu.openAt(pill, 0, pill.height + 4, index)
     }
 
     implicitWidth: pill.implicitWidth + 10 + view.implicitWidth

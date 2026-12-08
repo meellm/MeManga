@@ -1,7 +1,9 @@
 pragma ComponentBehavior: Bound
 // A popup menu: rounded surface panel with a shadow, kept inside the
 // window. Up / Down come from the base type (it skips disabled rows and
-// sections); Home / End are added here.
+// sections); Home / End are added here. Open it with openAt() only: the
+// menu's height comes from its rows, so it has its final size when
+// popup() returns, and a row made current then scrolls nothing.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Theme
@@ -21,6 +23,28 @@ T.Menu {
         }
         return -1
     }
+    // Height of the rows, from the rows themselves (not the list's estimate).
+    readonly property real rowsHeight: {
+        let total = 0
+        for (let i = 0; i < root.count; ++i) {
+            const item = root.itemAt(i)
+            if (item && item.visible)
+                total += item.implicitHeight
+        }
+        return total
+    }
+
+    // The only way a menu is opened. `index` is the row to make current
+    // (an opening from the keyboard), or -1.
+    function openAt(anchor, x, y, index) {
+        root.popup(anchor, x, y)
+        list.forceLayout()
+        root.forceActiveFocus(Qt.PopupFocusReason)
+        if (index >= 0 && root.itemAt(index)) {
+            root.currentIndex = index
+            root.itemAt(index).forceActiveFocus(Qt.TabFocusReason)
+        }
+    }
     function highlightEdge(step) {
         const index = edgeIndex(step)
         if (index < 0)
@@ -32,7 +56,7 @@ T.Menu {
     popupType: T.Popup.Item
     implicitWidth: 264
     // At most the window height less 32; longer menus scroll.
-    implicitHeight: Math.min(contentItem.implicitHeight + topPadding + bottomPadding,
+    implicitHeight: Math.min(rowsHeight + topPadding + bottomPadding,
                              T.Overlay.overlay ? T.Overlay.overlay.height - 32 : Infinity)
     padding: 8
     margins: 8
@@ -82,25 +106,25 @@ T.Menu {
     }
 
     contentItem: ListView {
+        id: list
+
         objectName: "menuList"
-        implicitHeight: contentHeight
+        implicitHeight: root.rowsHeight
         model: root.contentModel
         currentIndex: root.currentIndex
-        interactive: contentHeight > height
+        // No automatic scroll: only a menu taller than the window scrolls,
+        // and it jumps to the current row.
+        highlightFollowsCurrentItem: false
+        highlightMoveDuration: 0
+        interactive: root.rowsHeight > height + 0.5
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         keyNavigationEnabled: false
 
-        // A menu that fits is never scrolled. A row made current right after
-        // popup() (an opening from the keyboard) scrolls the list to it
-        // before the list's first layout, while it is still short; without
-        // this the menu would open with its first rows scrolled away.
-        function settle() {
-            if (contentHeight <= height && contentY !== originY)
-                contentY = originY
+        onCurrentIndexChanged: {
+            if (interactive && currentIndex >= 0)
+                positionViewAtIndex(currentIndex, ListView.Contain)
         }
-        onHeightChanged: settle()
-        onContentHeightChanged: settle()
 
         Keys.onPressed: event => {
             if (event.key === Qt.Key_Home)

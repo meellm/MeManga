@@ -3,9 +3,9 @@ pragma ComponentBehavior: Bound
 // - Send to Kindle again, first;
 // - then Continue, Download, Retry or the queued / percentage text;
 // - then the chevron of a chapter on disk.
-// Only the list's current row has tab stops. If an action hides the
-// focused button (Download becoming "Queued"), focusLost() asks the list
-// to take focus back.
+// Only the list's current row has tab stops. A focused Download or Retry
+// hands focus back to the list as soon as its request is made
+// (focusLost()); Send does so when the action hides or disables it.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -34,6 +34,15 @@ Row {
         const focused = button.activeFocus
         act()
         if (focused && (!button.visible || !button.enabled))
+            focusLost()
+    }
+
+    // Runs `act` for `button`; a focused button hands focus back right
+    // away, whenever the row's new action arrives.
+    function request(button, act) {
+        const focused = button.activeFocus
+        act()
+        if (focused)
             focusLost()
     }
 
@@ -91,7 +100,7 @@ Row {
         Accessible.name: qsTr("Download %1").arg(root.title)
         Keys.onReturnPressed: downloadButton.clicked()
         Keys.onEnterPressed: downloadButton.clicked()
-        onClicked: root.run(downloadButton, () => root.chapters.download(root.key))
+        onClicked: root.request(downloadButton, () => root.chapters.download(root.key))
 
         background: Rectangle {
             objectName: "chapterDownloadFill"
@@ -145,7 +154,7 @@ Row {
         focusPolicy: root.tabPolicy
         text: qsTr("Retry")
         Accessible.name: qsTr("Retry %1").arg(root.title)
-        onClicked: root.run(retryButton, () => root.chapters.retry(root.key))
+        onClicked: root.request(retryButton, () => root.chapters.retry(root.key))
     }
 
     Label {

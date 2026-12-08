@@ -28,14 +28,10 @@ Column {
 
     function openMenu(byKey) {
         openedByKey = byKey
-        menu.popup(pill, 0, pill.height + 4)
-        if (byKey) {
-            const index = chapters.sortChoices.findIndex(choice => choice.value === chapters.sort)
-            menu.currentIndex = Math.max(0, index)
-            const item = menu.itemAt(menu.currentIndex)
-            if (item)
-                item.forceActiveFocus(Qt.TabFocusReason)
-        }
+        const index = byKey ? Math.max(0, chapters.sortChoices.findIndex(
+                                  choice => choice.value === chapters.sort))
+                            : -1
+        menu.openAt(pill, 0, pill.height + 4, index)
     }
 
     objectName: "chaptersSection"

@@ -31,14 +31,7 @@ Menu {
         continueChapter = row.continueChapter || ""
         status = row.status || ""
         byKey = fromKeyboard
-        popup(anchor, x, y)
-        if (fromKeyboard) {
-            const first = edgeIndex(1)
-            if (first >= 0) {
-                currentIndex = first
-                itemAt(first).forceActiveFocus(Qt.TabFocusReason)
-            }
-        }
+        openAt(anchor, x, y, fromKeyboard ? edgeIndex(1) : -1)
     }
 
     objectName: "cardMenu"

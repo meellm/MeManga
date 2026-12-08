@@ -316,11 +316,11 @@ def test_sort_menu(qtbot, page, series, quick_window, find, named_items, assert_
     menu = Menu(page, "chapterSortMenu")
     pill.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Down)
-    menu.wait_open(qtbot)
+    menu.wait_open(qtbot, quick_window.window)
     assert len(menu.rows(named_items, "chapterSortChoice")) == 2
     _key(quick_window, Qt.Key.Key_Down)
     _key(quick_window, Qt.Key.Key_Return)
-    _wait_closed(qtbot, menu)
+    _wait_closed(qtbot, menu, quick_window.window)
     chapters_vm = series.vm._chapters
     assert chapters_vm.property("sort") == "oldest"
     assert pill.property("text") == "Oldest first"

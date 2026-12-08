@@ -25,19 +25,35 @@ Item {
 
     // Python opens the menu by setting `request` (1: below the holder,
     // 2: at atX, atY, 3: below the holder with the last row made current
-    // and focused at once, as an opening from the keyboard does).
+    // and focused, as an opening from the keyboard does, 4: as 3 with the
+    // "auto" row, the list measured in the same call into `measured`).
     property int request: 0
     property real atX: 0
     property real atY: 0
+    property var measured: ({})
     onRequestChanged: {
         if (request === 1) {
-            m.popup(holder, 0, holder.height)
+            m.openAt(holder, 0, holder.height, -1)
         } else if (request === 2) {
             m.popup(atX, atY)
         } else if (request === 3) {
-            m.popup(holder, 0, holder.height)
-            m.currentIndex = m.count - 1
-            m.itemAt(m.currentIndex).forceActiveFocus(Qt.TabFocusReason)
+            m.openAt(holder, 0, holder.height, m.count - 1)
+        } else if (request === 4) {
+            m.openAt(holder, 0, holder.height, 5)
+            const list = m.contentItem
+            let sum = 0
+            let firstY = -1
+            for (let i = 0; i < m.count; ++i) {
+                const row = m.itemAt(i)
+                if (row && row.visible) {
+                    sum += row.height
+                    if (firstY < 0)
+                        firstY = row.y
+                }
+            }
+            measured = {listH: list.height, rowsSum: sum, contentY: list.contentY,
+                        originY: list.originY, firstY: firstY,
+                        focused: m.itemAt(5).activeFocus}
         }
         request = 0
     }
@@ -179,12 +195,102 @@ def test_a_row_made_current_on_opening_leaves_the_menu_at_its_top(qtbot, quick_w
                 and rows.property("height") >= rows.property("contentHeight") - 0.5)
 
     # The whole menu fits, so its list is not scrolled to the current row.
-    qtbot.waitUntil(laid_out, timeout=2000)
+    try:
+        qtbot.waitUntil(laid_out, timeout=2000)
+    except qtbot.TimeoutError:
+        focus = quick_window.window.activeFocusItem()
+        raise AssertionError(
+            f"listH={rows.property('height')} contentH={rows.property('contentHeight')} "
+            f"contentY={rows.property('contentY')} originY={rows.property('originY')} "
+            f"current={menu.property('currentIndex')} "
+            f"focusItem={focus.objectName() if focus else None}") from None
     assert rows.property("contentY") == pytest.approx(rows.property("originY"))
     assert menu.property("currentIndex") == 6
     assert _child(holder, "remove").property("activeFocus") is True
     assert_quiet(quick_window)
 
+
+
+def test_a_keyboard_opening_is_laid_out_when_it_returns(qtbot, quick_window, make_item,
+                                                        assert_quiet):
+    holder = make_item(MENU)
+    _activate(qtbot, quick_window)
+    holder.setProperty("request", 4)
+    # Read in the call that opened the menu, before any event was processed.
+    measured = holder.property("measured")
+    assert measured["listH"] == pytest.approx(measured["rowsSum"], abs=0.5)
+    assert measured["rowsSum"] > 0
+    assert measured["contentY"] == pytest.approx(measured["originY"])
+    assert measured["firstY"] == pytest.approx(0)
+    assert measured["focused"] is True
+    menu = holder.property("menu")
+    qtbot.waitUntil(lambda: menu.property("opened") is True, timeout=2000)
+    assert menu.property("currentIndex") == 5
+    assert_quiet(quick_window)
+
+
+TALL_MENU = """
+import QtQuick
+import MeManga.Controls
+
+Item {
+    id: holder
+
+    width: 10; height: 10
+    property QtObject menu: m
+    property int request: 0
+    onRequestChanged: {
+        if (request === 1)
+            m.openAt(holder, 0, holder.height, 0)
+        request = 0
+    }
+
+    Menu {
+        id: m
+
+        objectName: "tallMenu"
+    }
+
+    Instantiator {
+        model: 40
+
+        delegate: MenuItem {
+            required property int index
+
+            objectName: "row" + index
+            text: "Row " + index
+        }
+
+        onObjectAdded: (index, object) => m.insertItem(index, object)
+    }
+}
+"""
+
+
+def test_a_menu_taller_than_the_window_scrolls_to_the_current_row(qtbot, quick_window,
+                                                                  make_item, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    # The window cannot be made shorter than 600 px; 40 rows are taller
+    # than the window as it is.
+    window = quick_window.window
+    holder = make_item(TALL_MENU)
+    _activate(qtbot, quick_window)
+    menu = holder.property("menu")
+    holder.setProperty("request", 1)
+    qtbot.waitUntil(lambda: menu.property("opened") is True, timeout=2000)
+    rows = menu.property("contentItem")
+    assert menu.property("height") <= window.height() - 32 + 0.5
+    assert menu.property("rowsHeight") > window.height()
+    assert rows.property("interactive") is True
+    assert rows.property("contentY") == pytest.approx(rows.property("originY"))
+    _key(quick_window, Qt.Key.Key_End)
+    assert menu.property("currentIndex") == 39
+    last = _child(holder, "row39")
+    top = last.property("y") - rows.property("contentY")
+    assert top >= -0.5
+    assert top + last.property("height") <= rows.property("height") + 0.5
+    assert_quiet(quick_window)
 
 def test_down_up_move_the_highlight_and_skip_sections(qtbot, quick_window, make_item,
                                                       assert_quiet):

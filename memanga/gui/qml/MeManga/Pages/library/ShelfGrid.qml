@@ -193,11 +193,11 @@ Item {
 
             TapHandler {
                 acceptedButtons: Qt.RightButton
-                onPressedChanged: {
-                    if (pressed)
-                        root.menuRequested(card.key, card, point.position.x, point.position.y,
-                                           false)
-                }
+                // On release: no pointer event follows the opening, so
+                // nothing takes focus back from the menu.
+                onTapped: (eventPoint, button) => root.menuRequested(
+                              card.key, card, eventPoint.position.x, eventPoint.position.y,
+                              false)
             }
 
             // Around the cover only.
