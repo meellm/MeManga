@@ -193,6 +193,39 @@ def test_grid_at_1100_matches_the_reference(page, find):
 
 
 # 5
+FONT_PROBE = """
+import QtQuick
+import MeManga.Theme
+Item {
+    readonly property string sample: "The Ancient Magus Bride Vol 12"
+    readonly property real narrow: low.implicitWidth
+    readonly property real middle: mid.implicitWidth
+    readonly property real wide: high.implicitWidth
+    Text { id: low; text: parent.sample; font: Theme.sans(%s, %s) }
+    Text { id: mid; text: parent.sample; font: Theme.sans(%s, %s) }
+    Text { id: high; text: parent.sample; font: Theme.sans(%s, %s) }
+}
+"""
+
+
+@pytest.mark.parametrize(("sizes", "weight", "name"), [
+    ((13, 13.5, 14), "Font.DemiBold", "shelfTitle"),
+    ((11, 11.5, 12), "Font.Normal", "shelfSubLine"),
+])
+def test_card_texts_use_the_fractional_size(page, quick_window, make_item, named_items,
+                                            assert_quiet, sizes, weight, name):
+    probe = make_item(FONT_PROBE % tuple(v for size in sizes for v in (size, weight)))
+    narrow, middle, wide = (probe.property(p) for p in ("narrow", "middle", "wide"))
+    assert narrow < middle < wide
+    # The card's label carries the fractional size: the whole pixel size
+    # below it, its advances stretched by the fraction.
+    font = _one(named_items, _cards(named_items, page)[0], name).property("font")
+    low, mid, _high = sizes
+    assert font.pixelSize() == low
+    assert font.letterSpacing() == pytest.approx(100 * mid / low)
+    assert_quiet(quick_window)
+
+
 def test_card_layout(page, quick_window, named_items, assert_quiet):
     from PySide6.QtGui import QFont
 
@@ -356,36 +389,60 @@ def test_hover_lifts_the_card(qtbot, page, quick_window, named_items, assert_qui
 
 
 # 11
+def _loaded(named_items, card):
+    return _one(named_items, card, "shelfCardLoader").property("active")
+
+
+def _beyond_band(grid, card):
+    """The card's top is more than 600 px below the viewport."""
+    bottom = grid.property("viewTop") + grid.property("viewHeight")
+    return card.property("y") > bottom + 600
+
+
 @pytest.mark.parametrize("library_data", [LONG])
-def test_card_content_is_created_near_the_viewport_and_kept(qtbot, page, quick_window, find,
-                                                            named_items, assert_quiet):
+def test_first_show_builds_only_cards_near_the_viewport(qtbot, page, quick_window, find,
+                                                        named_items, assert_quiet):
+    grid = find(page, "shelfGrid")
+    cards = _cards(named_items, page)
+    assert len(cards) == 200
+    qtbot.waitUntil(lambda: any(_loaded(named_items, c) for c in cards), timeout=2000)
+    qtbot.wait(50)
+    active = sum(_loaded(named_items, c) for c in cards)
+    assert 18 <= active <= 36
+    assert not any(_loaded(named_items, c) for c in cards if _beyond_band(grid, c))
+    assert_quiet(quick_window)
+
+
+@pytest.mark.parametrize("library_data", [LONG])
+def test_scrolling_builds_more_cards_and_keeps_them(qtbot, page, quick_window, find,
+                                                    named_items, assert_quiet):
     grid = find(page, "shelfGrid")
     scroller = find(page, "pageScroller")
     cards = _cards(named_items, page)
-    assert len(cards) == 200
-
-    def band(card):
-        top = grid.property("viewTop")
-        bottom = top + grid.property("viewHeight")
-        y = card.property("y")
-        return y + card.property("height") > top - 600 and y < bottom + 600
-
-    def loaded(card):
-        return _one(named_items, card, "shelfCardLoader").property("active")
-
-    assert [loaded(c) for c in cards] == [band(c) for c in cards]
-    first_unloaded = next(i for i, c in enumerate(cards) if not loaded(c))
-    assert first_unloaded > 0
-    assert not loaded(cards[-1])
+    qtbot.waitUntil(lambda: any(_loaded(named_items, c) for c in cards), timeout=2000)
+    first_unloaded = next(i for i, c in enumerate(cards) if not _loaded(named_items, c))
 
     scroller.setProperty("contentY", 3000)
-    qtbot.waitUntil(lambda: loaded(cards[first_unloaded]), timeout=2000)
-    now_loaded = [i for i, c in enumerate(cards) if loaded(c)]
-    assert all(loaded(c) for c in cards if band(c))
+    qtbot.waitUntil(lambda: _loaded(named_items, cards[first_unloaded]), timeout=2000)
+    now_loaded = [i for i, c in enumerate(cards) if _loaded(named_items, c)]
+    assert not any(_loaded(named_items, c) for c in cards if _beyond_band(grid, c))
+    assert not _loaded(named_items, cards[-1])
+
     scroller.setProperty("contentY", 0)
-    qtbot.wait(0)
-    assert [i for i, c in enumerate(cards) if loaded(c)] == now_loaded
-    assert not loaded(cards[-1])
+    qtbot.wait(20)
+    assert [i for i, c in enumerate(cards) if _loaded(named_items, c)] == now_loaded
+    assert_quiet(quick_window)
+
+
+@pytest.mark.parametrize("library_data", [LONG])
+def test_resize_does_not_build_everything(qtbot, page, quick_window, named_items,
+                                          assert_quiet):
+    cards = _cards(named_items, page)
+    qtbot.waitUntil(lambda: any(_loaded(named_items, c) for c in cards), timeout=2000)
+    for width in (900, 1100):
+        _resize(qtbot, quick_window, width)
+        qtbot.wait(50)
+        assert sum(_loaded(named_items, c) for c in cards) < 60
     assert_quiet(quick_window)
 
 

@@ -164,6 +164,41 @@ def test_text_field_placeholder_and_text_colours(quick_window, make_item, assert
     assert_quiet(quick_window)
 
 
+def test_text_field_draws_its_placeholder(qtbot, quick_window, make_item, named_items,
+                                          assert_quiet):
+    from PySide6.QtCore import Qt
+
+    field = _field(make_item, 'placeholderText: "Filter library…"; width: 200')
+    placeholder = _one(named_items, field, "fieldPlaceholder")
+    assert placeholder.property("text") == "Filter library…"
+    assert placeholder.property("visible") is True
+    assert placeholder.property("x") == pytest.approx(field.property("leftPadding"))
+    assert placeholder.property("x") == pytest.approx(14)
+    assert _hex(placeholder.property("color")) == INK3
+    assert placeholder.property("font").pixelSize() == pytest.approx(
+        field.property("font").pixelSize(), abs=0.51)
+    _activate(qtbot, quick_window)
+    _focus(field)
+    assert placeholder.property("visible") is True  # also while focused and empty
+    _type(quick_window, "ab")
+    assert placeholder.property("visible") is False
+    _key(quick_window, Qt.Key.Key_Backspace)
+    _key(quick_window, Qt.Key.Key_Backspace)
+    assert field.property("text") == ""
+    assert placeholder.property("visible") is True
+    assert_quiet(quick_window)
+
+
+def test_text_field_placeholder_starts_after_a_glyph(quick_window, make_item, named_items,
+                                                     assert_quiet):
+    field = _field(make_item, 'placeholderText: "Search"; glyph: "search"')
+    placeholder = _one(named_items, field, "fieldPlaceholder")
+    glyph = _one(named_items, field, "fieldGlyph")
+    assert placeholder.property("x") == pytest.approx(field.property("leftPadding"))
+    assert placeholder.property("x") >= glyph.property("x") + glyph.property("width")
+    assert_quiet(quick_window)
+
+
 def test_text_field_ring_shows_for_any_focus_reason(qtbot, quick_window, make_item, named_items,
                                                     assert_quiet):
     from PySide6.QtCore import Qt

@@ -2,7 +2,9 @@ pragma ComponentBehavior: Bound
 // The shelf's cards in columns of at least 148 px, inside the page's own
 // scroller (no nested scrolling view). Every row gets a light card button;
 // its drawn content is created once the card comes within 600 px of the
-// viewport and kept afterwards. Arrow keys, Home and End move between
+// viewport and kept afterwards. The grid decides which cards are near, and
+// only once the layout has settled (while the page is still being laid
+// out every card would seem near). Arrow keys, Home and End move between
 // cards without wrapping.
 import QtQuick
 import QtQuick.Templates as T
@@ -45,14 +47,48 @@ Item {
         if (card)
             card.forceActiveFocus(Qt.TabFocusReason)
     }
+    // Gives content to the cards of the rows within `band` of the viewport.
+    function latchVisible() {
+        if (!visible || width <= 0 || viewHeight <= 0 || count === 0)
+            return
+        const pitch = cardHeight + gapY
+        const first = Math.max(0, Math.floor((viewTop - band) / pitch))
+        const last = Math.min(rows - 1, Math.floor((viewTop + viewHeight + band) / pitch))
+        for (let row = first; row <= last; ++row) {
+            for (let column = 0; column < columns; ++column) {
+                const card = repeater.itemAt(row * columns + column)
+                if (card)
+                    card.near = true
+            }
+        }
+    }
 
     implicitHeight: rows > 0 ? rows * cardHeight + (rows - 1) * gapY : 0
     height: implicitHeight
+
+    onWidthChanged: settle.restart()
+    onViewHeightChanged: settle.restart()
+    onCountChanged: settle.restart()
+    onColumnsChanged: settle.restart()
+    onVisibleChanged: settle.restart()
+    onViewTopChanged: {
+        if (!settle.running)
+            latchVisible()
+    }
+
+    // Runs once the current layout pass is over.
+    Timer {
+        id: settle
+
+        interval: 0
+        onTriggered: root.latchVisible()
+    }
 
     Repeater {
         id: repeater
 
         model: root.model
+        onItemAdded: settle.restart()
 
         delegate: T.AbstractButton {
             id: card
@@ -69,9 +105,7 @@ Item {
             required property real progress
             required property string a11yName
 
-            readonly property bool inBand: y + height > root.viewTop - root.band
-                                           && y < root.viewTop + root.viewHeight + root.band
-            // Latched: content once created stays.
+            // Set by the grid (latchVisible); content once created stays.
             property bool near: false
 
             function move(event) {
@@ -103,8 +137,6 @@ Item {
             Accessible.name: a11yName
             Accessible.description: qsTr("Opens the series")
 
-            onInBandChanged: if (inBand) near = true
-            Component.onCompleted: if (inBand) near = true
             onClicked: root.opened(key)
             Keys.onReturnPressed: card.clicked()
             Keys.onEnterPressed: card.clicked()

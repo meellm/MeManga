@@ -82,6 +82,22 @@ T.TextField {
         }
     }
 
+    // The Templates field draws no placeholder of its own. It stays while
+    // the empty field has focus.
+    Label {
+        objectName: "fieldPlaceholder"
+        x: root.leftPadding
+        width: root.width - root.leftPadding - root.rightPadding
+        anchors.verticalCenter: parent.verticalCenter
+        text: root.placeholderText
+        visible: root.length === 0 && root.preeditText === ""
+        pal: root.pal
+        font: root.font
+        color: root.placeholderTextColor
+        elide: Text.ElideRight
+        Accessible.ignored: true
+    }
+
     Icon {
         objectName: "fieldGlyph"
         x: root.padH
