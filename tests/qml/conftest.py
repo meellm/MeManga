@@ -35,6 +35,8 @@ def quick_services(qapp, tmp_path):
 
     from memanga.gui.quick import runtime
     from memanga.gui.quick.core.appearance import Appearance
+    from memanga.gui.quick.core.dialogs import Dialogs
+    from memanga.gui.quick.core.toasts import Toasts
     from memanga.gui.quick.platform.chrome import WindowChrome
 
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
@@ -44,6 +46,8 @@ def quick_services(qapp, tmp_path):
         settings=settings,
         appearance=Appearance(settings, 0.75, motion=False),
         chrome=WindowChrome(),
+        toasts=Toasts(),
+        dialogs=Dialogs(),
         version="9.9.9",
     )
     runtime.uninstall()

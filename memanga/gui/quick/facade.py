@@ -12,6 +12,8 @@ from PySide6.QtQml import QmlElement, QmlSingleton
 
 from . import runtime
 from .core.appearance import Appearance
+from .core.dialogs import Dialogs
+from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -34,6 +36,12 @@ class App(QObject):
     def _get_chrome(self) -> WindowChrome:
         return self._services.chrome
 
+    def _get_toasts(self) -> Toasts:
+        return self._services.toasts
+
+    def _get_dialogs(self) -> Dialogs:
+        return self._services.dialogs
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -42,5 +50,7 @@ class App(QObject):
 
     appearance = Property(Appearance, _get_appearance, constant=True)
     chrome = Property(WindowChrome, _get_chrome, constant=True)
+    toasts = Property(Toasts, _get_toasts, constant=True)
+    dialogs = Property(Dialogs, _get_dialogs, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .core.appearance import Appearance
+    from .core.dialogs import Dialogs
+    from .core.toasts import Toasts
     from .platform.chrome import WindowChrome
 
 
@@ -24,6 +26,8 @@ class Services:
     settings: Any  # QSettings
     appearance: Appearance
     chrome: WindowChrome
+    toasts: Toasts
+    dialogs: Dialogs
     version: str
 
 

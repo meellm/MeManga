@@ -1,3 +1,5 @@
 module MeManga.Shell
 AppWindow 1.0 AppWindow.qml
 TitleBar 1.0 TitleBar.qml
+ToastHost 1.0 ToastHost.qml
+DialogHost 1.0 DialogHost.qml
