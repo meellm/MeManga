@@ -60,6 +60,7 @@ Window {
         pal: root.pal
         nav: App.nav
         focus: true
+        onAddRequested: root.addRequested()
     }
 
     Shortcut {

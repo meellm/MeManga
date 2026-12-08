@@ -130,15 +130,27 @@ def test_each_destination_shows_its_page(qtbot, quick_window, find, page, assert
         _laid_out(qtbot, title)
         assert _in_slot(slot, "pagePending").property("text") == "This page is being rebuilt."
     else:
-        title = _in_slot(slot, "shelfHeading")
-        assert title.property("text") == "Shelf"
+        # The services' library is empty: the first-launch screen.
+        title = _in_slot(slot, "firstLaunchTitle")
+        assert title.property("text") == "Your shelf is empty."
         _laid_out(qtbot, title)
     assert_quiet(quick_window)
 
 
-def test_reader_shows_no_page_yet(quick_window, find, assert_quiet):
-    quick_window.services.nav.openReader("berserk", "12")
+def test_reader_shows_its_placeholder_built_for_each_visit(qtbot, quick_window, find,
+                                                          assert_quiet):
+    nav = quick_window.services.nav
+    nav.openReader("berserk", "12")
     assert [p for p in SLOTS if _slot(quick_window, find, p).property("visible")] == []
+    reader = _slot(quick_window, find, "reader")
+    assert reader.property("visible") is True
+    assert reader.property("item").objectName() == "page_reader"
+    title = _in_slot(reader, "pageTitle")
+    assert title.property("text") == "Reader"
+    _laid_out(qtbot, title)
+    nav.go("library")
+    assert reader.property("visible") is False
+    assert reader.property("item") is None
     assert_quiet(quick_window)
 
 
@@ -232,10 +244,10 @@ def test_focus_follows_into_the_new_page_when_it_was_in_the_old_one(
     back.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Return)
     assert nav.page == "library"
-    # The library's first control: the "All" chip.
-    qtbot.waitUntil(lambda: _focus_in(quick_window, "slot_library", "shelfChip"),
+    # The empty library's first control: the first-launch "Add manga".
+    qtbot.waitUntil(lambda: _focus_in(quick_window, "slot_library", "firstLaunchButton"),
                     timeout=2000)
-    assert quick_window.window.activeFocusItem().property("text") == "All"
+    assert quick_window.window.activeFocusItem().property("text") == "Add manga"
     assert quick_window.window.activeFocusItem().property("visualFocus") is True
 
     nav.go("notifications")
@@ -275,7 +287,7 @@ def test_pointer_driven_change_gives_no_ring(qtbot, quick_window, find, assert_q
     _laid_out(qtbot, back)
     _click(quick_window, back)
     assert nav.page == "library"
-    qtbot.waitUntil(lambda: _focus_in(quick_window, "slot_library", "shelfChip"),
+    qtbot.waitUntil(lambda: _focus_in(quick_window, "slot_library", "firstLaunchButton"),
                     timeout=2000)
     assert quick_window.window.activeFocusItem().property("visualFocus") is False
     nav.go("notifications")

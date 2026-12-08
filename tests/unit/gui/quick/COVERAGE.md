@@ -292,7 +292,7 @@ folder) in S10; the sort control, the list view and the context menu
 | `pages/test_library_improvements.py::TestStatusSet::test_a_chip_for_every_status` (the chips shown) | `test_chips_filter_the_grid` |
 | `pages/test_library_improvements.py::TestStatusSet::test_dropped_manga_can_be_filtered` (the grid) | `test_chips_filter_the_grid` |
 | `pages/test_library_improvements.py::TestEmptyStates::test_filter_without_matches_says_so` | `test_filter_field_no_matches_and_clear` |
-| `pages/test_library_improvements.py::TestEmptyStates::test_new_library_says_how_to_start_and_where_downloads_go` (interim text; the download folder is S10) | `test_an_empty_library_shows_the_interim_text` |
+| `pages/test_library_improvements.py::TestEmptyStates::test_new_library_says_how_to_start_and_where_downloads_go` (an interim text in S09) | replaced in S10 by `test_library_home.py::test_first_launch` |
 | `pages/test_library_improvements.py::TestCovers::test_list_rows_and_the_rail_take_the_cover_too` (grid cards) | `test_card_layout` (the card's `Cover`); list rows and the rail are S11 and S10 |
 
 The menu keys of `TestCardsAnswerKeys::test_manga_card` (Shift+F10, Menu)
@@ -301,3 +301,47 @@ widths, the badge and progress line placement, arrow keys between cards,
 the hover lift, lazy card content, the header's wrapping, Ctrl+F, and the
 flat chip (`test_selection_controls.py`). `test_navigation.py` now finds
 the library's first chip where it found the placeholder's page scroller.
+
+## S10
+
+Covers: the hero card, the new-chapters card and the first-launch screen
+(`test_library_home.py`), and the view model's actions on them.
+
+| Widget behaviour or test | Qt Quick counterpart |
+|---|---|
+| `pages/test_library_improvements.py::TestContinueReading::test_hidden_for_manga_never_opened_in_the_reader` | `test_library_home.py::test_a_downloaded_chapter_is_not_a_reading_position` |
+| `pages/test_library_improvements.py::TestContinueReading::test_shows_the_chapter_last_opened_with_real_progress` | `test_hero_is_the_series_read_last`, `test_hero_line_without_a_page_position_uses_the_read_chapters` |
+| `pages/test_library_improvements.py::TestContinueReading::test_unknown_total_shows_an_empty_bar` | `test_hero_progress_with_an_unknown_total_is_empty` |
+| `pages/test_library_improvements.py::TestContinueReading::test_completed_and_dropped_are_left_out` | `test_hero_skips_finished_series` |
+| `pages/test_library_improvements.py::TestContinueReading::test_opens_the_reader_when_the_chapter_is_on_disk` | `test_resume_target`, `test_resume_opens_the_reader_or_the_series` |
+| `pages/test_pages.py::TestLibraryPage::test_continue_rail_hidden_when_nothing_to_continue` | `test_without_a_reading_position_the_series_added_last` ("Just added" instead of no card), `test_empty_library_has_no_hero` |
+| `pages/test_library_improvements.py::TestEmptyStates::test_new_library_says_how_to_start_and_where_downloads_go` (the state and the folder sentence) | `test_first_launch_facts`, `test_view_model_values_follow_a_refresh` |
+| `test_keyboard_navigation.py::TestCardsAnswerKeys::test_continue_card` | `tests/qml/test_library_home.py::test_tab_order` (the hero's buttons and cover are tab stops; Return and Space are the buttons') |
+| `pages/test_library_improvements.py::TestCovers::test_list_rows_and_the_rail_take_the_cover_too` (the rail) | `tests/qml/test_library_home.py::test_hero_layout` (`heroCover`), `test_new_chapters_card` (`newRowCover`) |
+| Library "Check now" link (status line, no widget test) | `tests/qml/test_library_home.py::test_caught_up` |
+
+Changed by decision (design S10): the continue rail becomes one hero card
+(the series read last; without one, the series added last as "Just
+added"); the new-chapters card lists counts ("N new chapters"), not
+chapter ranges; an empty library shows the first-launch screen, whose
+last line names the download folder.
+
+Interim limits: "Get" and "Download all N" make today's download request
+(`check_updates(..., force=True, queue_all=True)`) and open Downloads;
+queueing what it finds is done by the downloads slice (S19). "Paste a
+link" opens the add dialog of S20 (`addRequested`) and "Import…" opens
+Settings → Trackers until S37. "Resume reading" opens a placeholder reader
+page until the reader slices.
+
+### S10 window (`tests/qml/test_library_home.py`)
+
+Hero and new-chapters metrics at 1100 and 900 wide, the hero's buttons
+(reader placeholder, series page), "Get" and "Download all" (the fake
+worker's calls and Downloads), the caught-up state and "Check now" (the
+fake automatic check), the first-launch screen (texts, column, three equal
+cards, the first with the card shadow, the add signal and Settings), its
+cards at 900 and at 600 wide, the tab order and the focus following into
+the page. `test_buttons.py` adds the PillButton overrides (fill, paddings,
+size and weight, the hover variant, the trailing icon).
+`test_navigation.py` now expects the first-launch screen in the empty
+library of the shared services, and the reader's placeholder page.

@@ -1,5 +1,6 @@
 """The library shelf: header chips and filter, the card grid's maths, the
-cards, keys, lazy card content and the empty states."""
+cards, keys, lazy card content and the no-match state. (An empty library
+shows the first-launch screen: test_library_home.py.)"""
 
 from __future__ import annotations
 
@@ -485,20 +486,6 @@ def test_header_wraps_the_filter_then_the_chips(page, quick_window, find, assert
 
 
 # 13
-@pytest.mark.parametrize("library_data", [[]])
-def test_an_empty_library_shows_the_interim_text(page, quick_window, find, named_items,
-                                                 assert_quiet):
-    empty = find(page, "shelfEmpty")
-    assert empty.property("visible") is True
-    assert empty.property("text") == "Your shelf is empty. Use Add manga to start."
-    assert empty.property("topPadding") == 48
-    assert find(page, "shelfGrid").property("visible") is False
-    assert find(page, "shelfNoMatches").property("visible") is False
-    assert _cards(named_items, page) == []
-    assert_quiet(quick_window)
-
-
-# 14
 def test_accessible_names(page, quick_window, shelf, named_items, assert_quiet):
     chips = _chips(named_items, page)
     assert _accessible(chips[1]).property("name") == "Reading, 3 series"

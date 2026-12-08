@@ -329,8 +329,9 @@ def test_a_count_change_updates_one_row_in_place(make_vm, controller):
     assert seen.data == [(2, 2, sorted([BADGE, A11Y]))]
     assert seen.resets == 0
     assert vm.model.get(2)["badge"] == "New"
-    # Chips, totals and flags did not change.
-    assert seen.changed == 0
+    # Chips, totals and flags did not change; the new-chapters card did.
+    assert seen.changed == 1
+    assert vm.property("newTotal") == 4
 
 
 def test_a_status_change_out_of_the_filter_resets(make_vm, controller):

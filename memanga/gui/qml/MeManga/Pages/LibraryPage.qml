@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
-// The library page: the shelf of series with its status chips and text
-// filter (App.library). Ctrl+F goes to the filter.
+// The library page (App.library): the hero and new-chapter cards above the
+// shelf of series with its status chips and text filter; the first-launch
+// screen while the library is empty. Ctrl+F goes to the filter.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -11,8 +12,13 @@ Item {
 
     required property Scheme pal
     property alias scroller: scroller
-    property Item initialFocusItem: null // focus then goes to the first chip
+    // The hero's button; without the hero, focus goes to the first control.
+    readonly property Item initialFocusItem: homeCards.visible ? homeCards.primaryButton : null
     readonly property LibraryViewModel library: App.library
+    readonly property bool filled: !library.empty
+
+    // "Add manga" from the first-launch screen.
+    signal addRequested()
 
     function focusFilter() {
         const field = header.filterField
@@ -24,7 +30,7 @@ Item {
 
     Shortcut {
         sequences: ["Ctrl+F"]
-        enabled: root.visible && App.dialogs.depth === 0
+        enabled: root.visible && root.filled && App.dialogs.depth === 0
         onActivated: root.focusFilter()
     }
 
@@ -37,11 +43,39 @@ Item {
         maxWidth: 1280
         spacing: 0
 
-        // The hero card's place (filled later, with its own bottom margin).
-        Item {
-            objectName: "heroSlot"
+        FirstLaunch {
+            objectName: "firstLaunch"
             width: parent ? parent.width : 0
-            height: 0
+            visible: !root.filled
+            pal: root.pal
+            facts: root.library.facts
+            onAddClicked: root.addRequested()
+            onLinkClicked: root.addRequested()
+            onImportClicked: App.nav.openSettings("trackers")
+        }
+
+        HomeCards {
+            id: homeCards
+
+            objectName: "homeCards"
+            width: parent ? parent.width : 0
+            visible: root.filled
+            pal: root.pal
+            hero: root.library.hero
+            rows: root.library.newRows
+            total: root.library.newTotal
+            caughtUpText: root.library.caughtUpText
+            onResumeClicked: root.library.resume()
+            onOpenClicked: key => root.library.open(key)
+            onGetClicked: key => root.library.getNew(key)
+            onGetAllClicked: root.library.getAllNew()
+            onCheckClicked: App.shell.checkNow()
+        }
+
+        Item {
+            width: 1
+            height: 34
+            visible: root.filled
         }
 
         ShelfHeader {
@@ -49,6 +83,7 @@ Item {
 
             objectName: "shelfHeader"
             width: parent ? parent.width : 0
+            visible: root.filled
             pal: root.pal
             chips: root.library.chips
             query: root.library.query
@@ -59,6 +94,7 @@ Item {
         Item {
             width: 1
             height: 18
+            visible: root.filled
         }
 
         ShelfGrid {
@@ -68,7 +104,7 @@ Item {
             width: parent ? parent.width : 0
             pal: root.pal
             model: root.library.model
-            visible: !root.library.empty && !root.library.noMatches
+            visible: root.filled && !root.library.noMatches
             // The grid's top in the scroller's content is the column's
             // offset plus its own place in the column.
             viewTop: scroller.contentY - (parent ? parent.y : 0) - y
@@ -108,19 +144,6 @@ Item {
                     onClicked: root.library.clearFilters()
                 }
             }
-        }
-
-        Label {
-            objectName: "shelfEmpty"
-            width: parent ? parent.width : 0
-            topPadding: 48
-            bottomPadding: 48
-            horizontalAlignment: Text.AlignHCenter
-            visible: root.library.empty
-            pal: root.pal
-            tone: "ink3"
-            font: Theme.sans(14)
-            text: qsTr("Your shelf is empty. Use Add manga to start.")
         }
     }
 }

@@ -1,6 +1,7 @@
 // The pages below the title bar, one slot each; the slot of `nav.page`
 // is shown. When keyboard focus was inside the page being left (a card
-// opened with Enter, a Back button), it follows into the new page.
+// opened with Enter, a Back button), it follows into the new page. The
+// reader is built again for each visit.
 import QtQuick
 import MeManga.Backend
 import MeManga.Pages
@@ -21,6 +22,9 @@ FocusScope {
     property string shownPage: ""
     property bool handoverPending: false
 
+    // A page asked for the add dialog.
+    signal addRequested()
+
     readonly property Item currentPage: {
         const slot = slotFor(nav.page)
         return slot ? slot.item : null
@@ -35,6 +39,7 @@ FocusScope {
         case "sources": return sourcesPage
         case "settings": return settingsPage
         case "notifications": return notificationsPage
+        case "reader": return readerPage
         default: return null
         }
     }
@@ -127,6 +132,15 @@ FocusScope {
 
     Component.onCompleted: shownPage = nav.page
 
+    Connections {
+        target: libraryPage.item
+        ignoreUnknownSignals: true
+
+        function onAddRequested() {
+            root.addRequested()
+        }
+    }
+
     PageSlot {
         id: libraryPage
         objectName: "slot_library"
@@ -175,5 +189,13 @@ FocusScope {
         page: "notifications"
         current: root.nav.page
         sourceComponent: NotificationsPage { pal: root.pal }
+    }
+    PageSlot {
+        id: readerPage
+        objectName: "slot_reader"
+        page: "reader"
+        current: root.nav.page
+        keep: false
+        sourceComponent: ReaderPage { pal: root.pal }
     }
 }

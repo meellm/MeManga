@@ -1,4 +1,5 @@
-// A pill-shaped text button with an optional leading icon.
+// A pill-shaped text button with an optional leading icon and an optional
+// trailing one. The size sets paddings and font; each can be overridden.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Theme
@@ -8,30 +9,42 @@ T.Button {
 
     property Scheme pal: Theme.palette
     property string variant: "quiet" // primary, ink, quiet, surface, danger, dangerSoft
+    property string hoverVariant: "" // the variant's colours while hovered; "" keeps them
+    property string fill: "" // "sunk", "sunk2" or "surface" in place of the variant's fill
     property string size: "m" // s, m, l
+    property real px: 0 // text size; 0 = the size's
+    property int weight: -1 // text weight; -1 = the size's
+    property real sidePadding: -1 // left and right; -1 = the size's
+    property real vertPadding: -1 // top and bottom; -1 = the size's
     property string glyph: ""
+    property string trailingGlyph: "" // 12 px, ink2, after the text
     property string toolTip: ""
 
-    readonly property color fillColor: variant === "primary" ? pal.accent
-                                     : variant === "ink" ? pal.ink
-                                     : variant === "surface" ? pal.surface
-                                     : variant === "danger" ? pal.red
-                                     : variant === "dangerSoft" ? pal.redSoft
+    readonly property string shownVariant: hoverVariant !== "" && hovered ? hoverVariant : variant
+    readonly property color fillColor: shownVariant === variant && fill === "sunk" ? pal.sunk
+                                     : shownVariant === variant && fill === "sunk2" ? pal.sunk2
+                                     : shownVariant === variant && fill === "surface" ? pal.surface
+                                     : shownVariant === "primary" ? pal.accent
+                                     : shownVariant === "ink" ? pal.ink
+                                     : shownVariant === "surface" ? pal.surface
+                                     : shownVariant === "danger" ? pal.red
+                                     : shownVariant === "dangerSoft" ? pal.redSoft
                                      : pal.sunk2
-    readonly property color textColor: variant === "primary" || variant === "danger" ? pal.accentInk
-                                     : variant === "ink" ? pal.bg
-                                     : variant === "dangerSoft" ? pal.red
+    readonly property color textColor: shownVariant === "primary" || shownVariant === "danger"
+                                       ? pal.accentInk
+                                     : shownVariant === "ink" ? pal.bg
+                                     : shownVariant === "dangerSoft" ? pal.red
                                      : pal.ink
+    readonly property real sizePx: size === "s" ? 12.5 : size === "l" ? 14 : 13
+    readonly property int sizeWeight: Font.DemiBold
 
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
-    topPadding: size === "s" ? 5 : size === "l" ? 11 : 8
+    topPadding: vertPadding >= 0 ? vertPadding : size === "s" ? 5 : size === "l" ? 11 : 8
     bottomPadding: topPadding
-    leftPadding: size === "s" ? 12 : size === "l" ? 24 : 16
+    leftPadding: sidePadding >= 0 ? sidePadding : size === "s" ? 12 : size === "l" ? 24 : 16
     rightPadding: leftPadding
-    font: size === "s" ? Theme.sans(12.5, Font.DemiBold)
-        : size === "l" ? Theme.sans(14, Font.DemiBold)
-        : Theme.button
+    font: Theme.sans(px > 0 ? px : sizePx, weight >= 0 ? weight : sizeWeight)
     implicitWidth: contentItem.implicitWidth + leftPadding + rightPadding
     implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
     opacity: enabled ? 1 : Theme.disabledOpacity
@@ -46,7 +59,9 @@ T.Button {
         objectName: "buttonFill"
         radius: height / 2
         color: root.fillColor
-        opacity: root.down ? Theme.pressedOpacity : root.hovered ? Theme.hoverOpacity : 1
+        // A hover variant is the hover feedback itself.
+        opacity: root.down ? Theme.pressedOpacity
+               : root.hovered && root.hoverVariant === "" ? Theme.hoverOpacity : 1
 
         Behavior on opacity {
             NumberAnimation { duration: Theme.durFast }
@@ -73,6 +88,16 @@ T.Button {
             font: root.font
             color: root.textColor
             elide: Text.ElideRight
+        }
+
+        Icon {
+            objectName: "buttonTrailingGlyph"
+            anchors.verticalCenter: parent.verticalCenter
+            name: root.trailingGlyph
+            visible: root.trailingGlyph !== ""
+            pal: root.pal
+            size: 12
+            tone: "ink2"
         }
     }
 

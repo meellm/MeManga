@@ -225,3 +225,79 @@ def test_buttons_are_named_for_assistive_tech(quick_window, make_item, assert_qu
         assert control.property("accessibleName") == "Save settings"
         assert control.property("isButton") is True
     assert_quiet(quick_window)
+
+
+# ── PillButton overrides (the library's cards and tools) ────────────
+
+PILL_MORE_PROBES = """
+    property color sunkColor: pal.sunk
+    property color sunk2Color: pal.sunk2
+    property color surfaceColor: pal.surface
+    property color accentColor: pal.accent
+    property color accentInkColor: pal.accentInk
+    property int textPx: contentItem.children[1].font.pixelSize
+    property real textSpacing: contentItem.children[1].font.letterSpacing
+    property int textWeight: contentItem.children[1].font.weight
+    property real contentHeight: contentItem.implicitHeight
+    property real fillOpacity: background.opacity
+"""
+
+
+def _pill_more(make_item, attributes: str):
+    return _make(make_item, "PillButton { " + attributes + "\n" + PILL_PROBES
+                 + PILL_MORE_PROBES + "}")
+
+
+@pytest.mark.parametrize("fill, probe", [("sunk", "sunkColor"), ("sunk2", "sunk2Color"),
+                                         ("surface", "surfaceColor")])
+def test_pill_fill_override(quick_window, make_item, assert_quiet, fill, probe):
+    pill = _pill_more(make_item, f'text: "Sort"; variant: "quiet"; fill: "{fill}"')
+    assert _hex(pill.property("fill"), alpha=True) == _hex(pill.property(probe), alpha=True)
+    assert_quiet(quick_window)
+
+
+def test_pill_padding_and_font_overrides(quick_window, make_item, assert_quiet):
+    pill = _pill_more(make_item, 'text: "Get"; size: "s"; vertPadding: 6; sidePadding: 13')
+    assert (pill.property("topPadding"), pill.property("bottomPadding")) == (6, 6)
+    assert (pill.property("leftPadding"), pill.property("rightPadding")) == (13, 13)
+    assert pill.property("textPx") == 12  # 12.5: 12 px stretched
+    second = _pill_more(make_item, 'text: "Chapters"; size: "l"; sidePadding: 18; '
+                                   'weight: Font.Medium')
+    assert (second.property("topPadding"), second.property("leftPadding")) == (11, 18)
+    assert second.property("textWeight") == 500
+    assert second.property("textPx") == 14
+    third = _pill_more(make_item, 'text: "Add manga"; px: 13.5; vertPadding: 9; '
+                                  'sidePadding: 18')
+    assert third.property("textPx") == 13
+    assert third.property("textSpacing") == pytest.approx(100 * 13.5 / 13)
+    assert third.property("textWeight") == 600
+    assert third.property("h") == pytest.approx(9 + third.property("contentHeight") + 9)
+    assert_quiet(quick_window)
+
+
+def test_pill_hover_variant(qtbot, quick_window, make_item, assert_quiet):
+    from PySide6.QtTest import QTest
+
+    pill = _pill_more(make_item, 'x: 300; y: 300; text: "Get"; variant: "surface"; '
+                                 'hoverVariant: "primary"')
+    assert _hex(pill.property("fill")) == _hex(pill.property("surfaceColor"))
+    QTest.mouseMove(quick_window.window, _centre(pill))
+    qtbot.waitUntil(lambda: pill.property("hovered") is True, timeout=2000)
+    assert _hex(pill.property("fill")) == _hex(pill.property("accentColor"))
+    assert _hex(pill.property("ink")) == _hex(pill.property("accentInkColor"))
+    assert pill.property("fillOpacity") == 1
+    assert_quiet(quick_window)
+
+
+def test_pill_trailing_glyph(quick_window, make_item, named_items, assert_quiet):
+    plain = _pill(make_item, 'text: "Sort: Title"')
+    pill = _pill(make_item, 'text: "Sort: Title"; trailingGlyph: "chevron-down"')
+    (glyph,) = named_items(pill, "buttonTrailingGlyph")
+    (text,) = named_items(pill, "buttonText")
+    assert glyph.property("visible") is True
+    assert (glyph.property("width"), glyph.property("height")) == (12, 12)
+    assert glyph.property("x") == pytest.approx(text.property("x") + text.property("width") + 6)
+    assert pill.property("w") == pytest.approx(plain.property("w") + 6 + 12)
+    (none,) = named_items(plain, "buttonTrailingGlyph")
+    assert none.property("visible") is False
+    assert_quiet(quick_window)
