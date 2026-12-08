@@ -107,6 +107,7 @@ def test_build_services_gives_a_shell_view_model_on_the_backend(qapp, config, st
         assert services.shell._controller is services.controller
     finally:
         services.shell.close()
+        services.library.close()
         services.controller.shutdown()
 
 
@@ -147,4 +148,35 @@ def test_build_services_passes_the_backend_covers(qapp, config, state, qsettings
         assert services.covers is services.controller.covers
     finally:
         services.shell.close()
+        services.library.close()
+        services.controller.shutdown()
+
+
+def test_build_services_gives_a_library_view_model_without_a_backend(qapp, config, state,
+                                                                      qsettings):
+    from memanga.gui.quick.viewmodels.library import LibraryViewModel
+
+    services = launch.build_services(config, state, qsettings)
+    assert isinstance(services.library, LibraryViewModel)
+    assert services.library._controller is None
+    assert services.library._nav is services.nav
+    assert services.library.property("total") == 0
+    services.library.close()
+
+
+def test_build_services_gives_a_library_view_model_on_the_backend(qapp, config, state,
+                                                                   qsettings, no_threads):
+    from memanga.gui.quick.viewmodels.library import LibraryViewModel
+
+    config.set("manga", [{"title": "Alpha", "status": "reading"}])
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        assert isinstance(services.library, LibraryViewModel)
+        assert services.library._controller is services.controller
+        assert services.library._nav is services.nav
+        assert services.library.property("total") == 1
+        assert services.library.model.rowCount() == 1
+    finally:
+        services.shell.close()
+        services.library.close()
         services.controller.shutdown()

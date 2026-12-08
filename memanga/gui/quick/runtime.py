@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from .core.tasks import Tasks
     from .core.toasts import Toasts
     from .platform.chrome import WindowChrome
+    from .viewmodels.library import LibraryViewModel
     from .viewmodels.shell import ShellViewModel
 
 
@@ -46,6 +47,8 @@ class Services:
     # The cover cache (None without a backend) and the cover service.
     cover_cache: Any = None  # memanga.gui.cache.CoverCache
     covers: Any = None  # core.covers.Covers
+    # The Library page's shelf.
+    library: LibraryViewModel | None = None
 
 
 _installed: Services | None = None

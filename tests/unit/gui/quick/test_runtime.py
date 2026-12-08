@@ -55,3 +55,7 @@ def test_background_fields_default_to_none():
 
 def test_shell_defaults_to_none():
     assert _services().shell is None
+
+
+def test_library_defaults_to_none():
+    assert _services().library is None

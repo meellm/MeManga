@@ -240,3 +240,38 @@ pages that show covers (S09 on). Additions: the striped placeholder and its
 theme (`test_placeholder_has_bands_and_round_corners`,
 `test_the_theme_changes_the_placeholder`), the image ids, the cover shadow
 and the accessible name.
+
+## S09
+
+Covers: the list model base, the shelf's rows and the Library view model
+(`test_role_list_model.py`, `test_library_model.py`, `test_library_vm.py`).
+
+| Widget behaviour or test | Qt Quick counterpart |
+|---|---|
+| `pages/test_library_improvements.py::TestStatusSet::test_status_sort_follows_the_status_order` | `test_library_model.py::test_status_sort_follows_the_status_order` |
+| `pages/test_library_improvements.py::TestStatusSet::test_dropped_manga_can_be_filtered` | `test_library_model.py::test_dropped_manga_can_be_filtered`, `test_library_vm.py::test_status_filter_applies_at_once` |
+| `pages/test_library_improvements.py::TestStatusSet::test_a_chip_for_every_status` (keys and labels) | `test_library_vm.py::test_first_refresh_fills_the_model_by_title_and_counts_the_chips` |
+| `pages/test_library_improvements.py::TestEmptyStates::test_filter_without_matches_says_so` (the state) | `test_library_vm.py::test_no_matches_then_clear_filters` |
+| `pages/test_library_improvements.py::TestEmptyStates::test_status_chip_without_matches_says_so` (the state) | `test_library_vm.py::test_no_matches_then_clear_filters`, `test_library_model.py::test_status_filter_without_matches_is_empty` |
+| `pages/test_library_improvements.py::TestEmptyStates::test_new_library_says_how_to_start_and_where_downloads_go` (the state) | `test_library_vm.py::test_an_empty_library_is_empty_not_no_matches` |
+| `pages/test_pages.py::TestLibraryPage::test_search_is_debounced` | `test_library_vm.py::test_query_waits_for_the_filter_timer`, `test_typing_again_restarts_the_filter_timer` |
+| `pages/test_pages.py::TestLibraryPage::test_check_done_coalesces_bursts` | `test_library_vm.py::test_each_event_schedules_one_refresh` |
+| `LibraryPage._get_filtered_manga` sort keys `title`, `last_updated`, `recently_added`, `chapter_count` (no widget test) | `test_library_model.py::test_sort_by_title_ignores_case`, `test_state_sort_keys` |
+| `components/test_components.py::TestMangaCard::test_sub_text_shows_read_when_total_known` | `test_library_model.py::test_build_row_fills_every_role` (progress line and name "read 3 of 12 chapters") |
+| `components/test_components.py::TestMangaCard::test_sub_text_appends_new_count` | `test_library_model.py::test_badge_text`, `test_build_row_fills_every_role` (badge and name "2 new") |
+
+Changed by decision (design S09): the sub-line reads "Status · Ch. N"
+or "Status · N chapters" instead of "Read X/N +K"; the read count is on
+the progress line and in the accessible name, the new count on the badge.
+The widget page's stats line (LB09) is not carried: the "All" chip
+carries the total.
+
+Additions: the role model's in-place updates against resets, the "On hold"
+filter matching the older "paused" spelling, an unknown sort key sorting by
+title, refreshing only while the page is shown, and the correlated check
+that schedules nothing.
+
+Left for later slices: the Continue Reading rail and the first-launch
+screen (`TestContinueReading`, the empty-state text with the download
+folder) in S10; the sort control, the list view and the context menu
+(`TestStatusSet::test_menu_offers_every_status`) in S11.

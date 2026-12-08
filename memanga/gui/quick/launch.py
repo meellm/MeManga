@@ -33,6 +33,7 @@ from .platform.chrome import WindowChrome
 from .providers.cover import CoverProvider
 from .providers.icon import IconProvider
 from .providers.shadow import ShadowProvider
+from .viewmodels.library import LibraryViewModel
 from .viewmodels.shell import ShellViewModel
 
 logger = logging.getLogger("memanga.gui.quick")
@@ -149,6 +150,7 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
         services.covers = Covers()
     # Without a backend the view model shows its static values.
     services.shell = ShellViewModel(services.controller)
+    services.library = LibraryViewModel(services.controller, services.nav)
     return services
 
 
@@ -208,6 +210,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         logger.error("The Qt Quick interface did not load:\n%s", "\n".join(warnings))
         # No thread outlives the fallback to the widget interface.
         services.shell.close()
+        services.library.close()
         services.controller.shutdown()
         _dispose(engine)
         del engine
@@ -222,6 +225,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         # The background side ends first, while the QML it feeds still
         # exists. The frame stops following it first.
         services.shell.close()
+        services.library.close()
         services.controller.shutdown()
         _dispose(engine)
         del engine
