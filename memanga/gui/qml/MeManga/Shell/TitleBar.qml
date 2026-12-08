@@ -93,7 +93,9 @@ Item {
         objectName: "addButton"
         anchors.right: parent.right
         anchors.rightMargin: Metrics.titleBarPadRight + root.chrome.rightInset
-        anchors.verticalCenter: parent.verticalCenter
+        // Centred on whole pixels; a half pixel moves it down, as in the
+        // design.
+        y: Math.ceil((parent.height - height) / 2)
         pal: root.pal
         variant: "ink"
         size: "m"

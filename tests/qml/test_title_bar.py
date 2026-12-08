@@ -233,6 +233,27 @@ def test_title_bar_fits_at_the_minimum_width(qtbot, quick_window, find, assert_q
     assert_quiet(quick_window)
 
 
+
+def test_add_button_sits_on_a_whole_pixel_rounded_up(quick_window, find, assert_quiet):
+    import math
+
+    bar = find(quick_window.window, "titleBar")
+    add = find(quick_window.window, "addButton")
+    y = add.property("y")
+    assert y == math.ceil((bar.property("height") - add.property("height")) / 2)
+    assert y == int(y)
+    assert_quiet(quick_window)
+
+
+def test_tab_pitch_is_label_width_plus_gap(quick_window, find, named_items, assert_quiet):
+    _bar, tabs = _tabs(quick_window, find, named_items)
+    for left, right in zip(tabs[:3], tabs[1:4]):
+        pitch = right.property("x") - left.property("x")
+        assert pitch == pytest.approx(left.property("width") + 22, abs=0.51)
+    line = _one(named_items, tabs[0], "tabLine")
+    assert line.property("width") == pytest.approx(tabs[0].property("width"), abs=0.51)
+    assert_quiet(quick_window)
+
 def test_tab_order_is_tabs_bell_add(qtbot, quick_window, find, named_items, assert_quiet):
     from PySide6.QtCore import Qt
 

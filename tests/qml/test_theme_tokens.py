@@ -147,3 +147,47 @@ def test_font_roles_keep_fractional_point_sizes(quick_window, snippet):
         font = theme.property(role)
         assert font.family() == family, role
         assert font.pointSizeF() == pytest.approx(px * pt_per_px, abs=1e-6), role
+
+
+WIDTH_SNIPPET = """
+import QtQuick
+import MeManga.Theme
+Item {
+    property real w13: a.implicitWidth
+    property real w135: b.implicitWidth
+    property real w14: c.implicitWidth
+    Text { id: a; text: "Downloads Sources Settings"; font: Theme.sans(13, Font.Medium) }
+    Text { id: b; text: "Downloads Sources Settings"; font: Theme.sans(13.5, Font.Medium) }
+    Text { id: c; text: "Downloads Sources Settings"; font: Theme.sans(14, Font.Medium) }
+}
+"""
+
+HINTING_SNIPPET = """
+import QtQuick
+import MeManga.Theme
+QtObject {
+    property int tab: Theme.tab.hintingPreference
+    property int brand: Theme.brand.hintingPreference
+    property int monoSmall: Theme.monoSmall.hintingPreference
+}
+"""
+
+
+def test_fractional_sizes_change_text_width(quick_window, snippet, assert_quiet):
+    # Full hinting snaps 13.5 px text to whole-pixel advances (13 px wide);
+    # unhinted advances put it halfway between 13 and 14 px.
+    item = snippet(quick_window.engine, WIDTH_SNIPPET)
+    w13, w135, w14 = (item.property(name) for name in ("w13", "w135", "w14"))
+    assert w13 < w135 < w14, (w13, w135, w14)
+    assert w135 == pytest.approx((w13 + w14) / 2, abs=1.0), (w13, w135, w14)
+    assert_quiet(quick_window)
+
+
+def test_fonts_use_vertical_hinting_only(quick_window, snippet, assert_quiet):
+    from PySide6.QtGui import QFont
+
+    fonts = snippet(quick_window.engine, HINTING_SNIPPET)
+    expected = QFont.HintingPreference.PreferVerticalHinting.value
+    for role in ("tab", "brand", "monoSmall"):
+        assert fonts.property(role) == expected, role
+    assert_quiet(quick_window)

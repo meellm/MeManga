@@ -27,8 +27,11 @@ QtObject {
     // pointSize to QFont::setPointSize(int) and drops the fraction, so the
     // size is set afterwards through the font value type (setPointSizeF).
     // `spacing` undefined leaves the letter spacing unset, as before.
+    // Unhinted advances keep fractional sizes and letter spacing at their
+    // designed widths (vertical hinting only; macOS and Windows ignore it).
     function makeFont(family, px, weight, spacing) {
-        const f = Qt.font({ family: family, weight: weight, letterSpacing: spacing })
+        const f = Qt.font({ family: family, weight: weight, letterSpacing: spacing,
+                            hintingPreference: Font.PreferVerticalHinting })
         f.pointSize = px * ptPerPx
         return f
     }
