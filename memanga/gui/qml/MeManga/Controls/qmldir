@@ -9,3 +9,8 @@ Icon 1.0 Icon.qml
 IconButton 1.0 IconButton.qml
 StatusDot 1.0 StatusDot.qml
 Badge 1.0 Badge.qml
+FocusRing 1.0 FocusRing.qml
+Tooltip 1.0 Tooltip.qml
+PillButton 1.0 PillButton.qml
+LinkButton 1.0 LinkButton.qml
+TooltipLoader 1.0 TooltipLoader.qml

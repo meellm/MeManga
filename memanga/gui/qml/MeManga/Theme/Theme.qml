@@ -12,6 +12,12 @@ QtObject {
     readonly property bool motion: App.appearance.motion
     readonly property int durFast: motion ? 150 : 0
 
+    readonly property int tooltipDelay: 600
+    readonly property int tooltipTimeout: 8000
+    readonly property real hoverOpacity: 0.88
+    readonly property real pressedOpacity: 0.76
+    readonly property real disabledOpacity: 0.45
+
     readonly property string sansFamily: "Geist"
     readonly property string monoFamily: "Geist Mono"
     readonly property string serifFamily: "Instrument Serif"

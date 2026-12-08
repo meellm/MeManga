@@ -16,6 +16,7 @@ T.AbstractButton {
     property string tone: "ink2"
     property string fill: "none" // resting background: "none" or "sunk2"
     property bool selected: false
+    property string toolTip: label
 
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
@@ -54,5 +55,17 @@ T.AbstractButton {
 
     HoverHandler {
         cursorShape: Qt.PointingHandCursor
+    }
+
+    FocusRing {
+        pal: root.pal
+        active: root.visualFocus
+        cornerRadius: root.shape === "round" ? root.height / 2 : 7
+    }
+
+    TooltipLoader {
+        owner: root
+        pal: root.pal
+        text: root.toolTip
     }
 }
