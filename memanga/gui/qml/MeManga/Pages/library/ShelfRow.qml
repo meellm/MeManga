@@ -1,5 +1,5 @@
-// One series in the shelf's list: the cover, the title over the source,
-// then fixed columns at the right: chapters read, the status and the new
+// One series in the shelf's list: the cover, the title over the source
+// ("No source" when the series has none), then fixed columns at the right: chapters read, the status and the new
 // chapters badge. The list's row button around it carries the accessible
 // name, the keys and the pointer.
 import QtQuick
@@ -75,7 +75,7 @@ Item {
             pal: root.pal
             tone: "ink3"
             font: Theme.sans(12)
-            text: root.source
+            text: root.source !== "" ? root.source : qsTr("No source")
             Accessible.ignored: true
         }
     }

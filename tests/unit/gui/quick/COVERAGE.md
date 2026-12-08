@@ -383,10 +383,10 @@ fails.
 
 Changed by decision: the segment that is not selected has no description
 (the widget page said "Show covers in a grid" and "Show a compact list").
-Not carried: `pages/test_library_improvements.py::TestListRowProgress`
-("No source · read to N" on source-free rows): the design's list row
-shows the source and "N/M read"; a series without a source shows an
-empty source line. This needs a design decision.
+`pages/test_library_improvements.py::TestListRowProgress` ("No source ·
+read to N" on source-free rows): `test_list_row_without_a_source_says_so`
+("No source", decided in design S12); "read to N" stays covered by the
+row's "N/M read" text in `test_list_rows`.
 
 Additions: the header's wrap with the tools (one row when everything
 fits, tools and filter together on the next row otherwise), the sort menu

@@ -392,6 +392,15 @@ def test_list_rows(qtbot, page, quick_window, tools, named_items, assert_quiet):
     assert_quiet(quick_window)
 
 
+def test_list_row_without_a_source_says_so(qtbot, page, quick_window, tools, named_items,
+                                           assert_quiet):
+    row = _list_view(qtbot, tools, named_items, page)[0]  # Akira: no source
+    source = _one(named_items, row, "rowSource")
+    assert source.property("text") == "No source"
+    assert source.property("tone") == "ink3"
+    assert_quiet(quick_window)
+
+
 def test_list_hides_the_read_column_below_640(quick_window, make_item, named_items,
                                               assert_quiet):
     row = make_item("""import QtQuick
