@@ -1,0 +1,388 @@
+"""The controller's event handlers: checks, holds, Kindle delivery and the
+network coming back."""
+
+from __future__ import annotations
+
+import logging
+from types import SimpleNamespace
+
+import pytest
+
+from memanga.gui import tracker_service
+from memanga.gui.quick.core.batches import DownloadBatches
+from memanga.gui.quick.core.controller import AppController
+from memanga.gui.workers import source_hold_message
+
+from .conftest import FakeNetwork, FakeToasts, FakeTrackers, FakeWorker
+
+# ── ported from tests/unit/gui/test_app_error_notifications.py ──────
+
+LONG_ERROR = (
+    "All sources failed for 'Issue 342 Repro': mangapill.com: "
+    "HTTPSConnectionPool(host='127.0.0.1', port=9): Max retries exceeded "
+    "with url: /manga/issue-342-repro (Caused by NewConnectionError("
+    "\"HTTPSConnection(host='127.0.0.1', port=9): Failed to establish a "
+    "new connection: [Errno 111] Connection refused\"))"
+)
+
+
+class TestCheckError:
+    def test_full_error_kept_as_details(self, controller, state):
+        controller.on_check_error({"title": "Issue 342 Repro",
+                                   "error": LONG_ERROR})
+        note = state.get_notifications()[0]
+        assert note["type"] == "error"
+        assert note["message"].startswith("Check failed: Issue 342 Repro - ")
+        assert len(note["message"]) < len(LONG_ERROR)
+        assert note["details"] == LONG_ERROR
+        assert "Connection refused" in note["details"]
+
+    def test_title_in_the_message_is_redacted(self, controller, state,
+                                              isolated_home):
+        title = f"{isolated_home}/Lib/reader@example.com"
+        controller.on_check_error({"title": title, "error": "boom"})
+        message = state.get_notifications()[0]["message"]
+        assert str(isolated_home) not in message
+        assert "reader@example.com" not in message
+        assert message.startswith("Check failed: ~/Lib/***@example.com")
+
+    def test_correlated_check_adds_nothing(self, controller, state):
+        controller.on_check_error({"title": "T", "error": LONG_ERROR,
+                                   "request_id": 7})
+        assert state.get_notifications() == []
+
+
+class TestDownloadError:
+    def test_full_error_kept_as_details(self, controller, state):
+        error = ("Could not write '/srv/out/Vinland Saga/Chapter 71.pdf': "
+                 "[Errno 28] No space left on device")
+        controller.batches.on_download_error({"task_id": "Vinland Saga:71",
+                                              "title": "Vinland Saga",
+                                              "error": error})
+        note = state.get_notifications()[0]
+        assert note["message"].startswith("Failed: Vinland Saga - ")
+        assert note["details"] == error
+
+
+class TestKindleError:
+    def test_send_failure_is_logged(self, controller, caplog):
+        with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+            controller.on_kindle_error({"task_id": "Vinland Saga:71",
+                                        "error": "SMTP down"})
+        assert any(r.getMessage() == "Not sent to Kindle: Vinland Saga Ch. 71: SMTP down"
+                   for r in caplog.records)
+
+    def test_send_failure_is_notified_with_details(self, controller, state,
+                                                   event_bus):
+        added = []
+        event_bus.subscribe("notification_added", added.append)
+        error = ("(535, b'5.7.8 Username and Password not accepted. "
+                 "Learn more at https://support.example.com/mail/?p=BadCredentials')")
+
+        controller.on_kindle_error({"task_id": "Vinland Saga:71",
+                                    "error": error})
+        event_bus.poll()
+
+        note = state.get_notifications()[0]
+        assert note["type"] == "error"
+        assert note["message"].startswith("Not sent to Kindle: Vinland Saga Ch. 71 - ")
+        assert note["details"] == error
+        assert added == [{}]
+
+
+CONTROLLER_HANDLERS = {
+    "source_hold": "on_source_hold",
+    "source_resumed": "on_source_resumed",
+    "check_complete": "on_check_complete",
+    "check_error": "on_check_error",
+    "kindle_sent": "on_kindle_sent",
+    "kindle_skipped": "on_kindle_skipped",
+    "kindle_error": "on_kindle_error",
+    tracker_service.EVENT_FINISHED: "on_tracker_sync_finished",
+    tracker_service.EVENT_ACCOUNTS_CHANGED: "on_tracker_accounts_changed",
+    "network_online": "on_network_recovered",
+}
+BATCH_HANDLERS = {
+    "download_queued": "note_attempt",
+    "download_started": "note_attempt",
+    "download_complete": "on_download_complete",
+    "download_error": "on_download_error",
+    "download_cancelled": "on_download_cancelled",
+}
+
+
+def test_subscriptions(qapp, config, state, event_bus, monkeypatch):
+    seen = []
+
+    def recorder(name):
+        def record(_self, data=None):
+            seen.append((name, data))
+        return record
+
+    for name in set(CONTROLLER_HANDLERS.values()):
+        monkeypatch.setattr(AppController, name, recorder(name))
+    for name in set(BATCH_HANDLERS.values()):
+        monkeypatch.setattr(DownloadBatches, name, recorder(name))
+    made = AppController(config=config, state=state, events=event_bus,
+                         worker=FakeWorker(), network=FakeNetwork(),
+                         trackers=FakeTrackers(), toasts=FakeToasts())
+    try:
+        events = {**CONTROLLER_HANDLERS, **BATCH_HANDLERS}
+        for event in events:
+            event_bus.publish(event, {"event": event})
+        made.pump.tick()
+        assert sorted(seen, key=repr) == sorted(
+            ((handler, {"event": event}) for event, handler in events.items()), key=repr)
+    finally:
+        made.shutdown()
+
+
+# ── ported from tests/unit/gui/test_app_kindle_notifications.py ─────
+
+class TestKindleSkippedNotification:
+    def test_adds_warning_with_title_chapter_and_reason(self, controller, state,
+                                                        event_bus):
+        added = []
+        event_bus.subscribe("notification_added", added.append)
+
+        controller.on_kindle_skipped({
+            "task_id": "Vinland Saga:71", "title": "Vinland Saga",
+            "chapter": "71", "path": "/downloads/Vinland Saga/Chapter 71",
+            "reason": "Image folders can't be sent to Kindle; "
+                      "only PDF and EPUB can.",
+        })
+        event_bus.poll()
+
+        notes = state.get_notifications()
+        assert len(notes) == 1
+        assert notes[0]["type"] == "warn"
+        message = notes[0]["message"]
+        assert message.startswith("Not sent to Kindle: Vinland Saga Ch. 71")
+        assert "Image folders can't be sent to Kindle" in message
+        assert message.endswith(
+            "Choose PDF or EPUB in Settings to send to Kindle.")
+        assert "CBZ" not in message
+        assert added == [{}]
+
+    def test_archive_reason_is_shown(self, controller, state):
+        # Issue #362: CBZ and ZIP are skipped too, with their own reason.
+        controller.on_kindle_skipped({
+            "task_id": "Vinland Saga:71", "title": "Vinland Saga",
+            "chapter": "71", "path": "/downloads/Vinland Saga/ch71.cbz",
+            "reason": "CBZ files can't be sent to Kindle; "
+                      "only PDF and EPUB can.",
+        })
+        message = state.get_notifications()[0]["message"]
+        assert message == (
+            "Not sent to Kindle: Vinland Saga Ch. 71 — CBZ files can't be "
+            "sent to Kindle; only PDF and EPUB can. Choose PDF or EPUB in "
+            "Settings to send to Kindle.")
+
+
+class TestKindleSentNotification:
+    """Issue #338: with delete-after-send on, the notification says what
+    happened to the local copy, and never claims a deletion that failed."""
+
+    _SENT = {"task_id": "Vinland Saga:71", "title": "Vinland Saga",
+             "chapter": "71", "path": "/downloads/Vinland Saga/ch71.pdf"}
+
+    @pytest.fixture(autouse=True)
+    def _setup(self, controller, state, event_bus):
+        self.controller, self.state, self.event_bus = controller, state, event_bus
+
+    def _notes(self, data):
+        added = []
+        self.event_bus.subscribe("notification_added", added.append)
+        self.controller.on_kindle_sent(data)
+        self.event_bus.poll()
+        assert added == [{}]
+        notes = self.state.get_notifications()
+        assert len(notes) == 1
+        return notes[0]
+
+    def test_sent_without_delete_is_unchanged(self):
+        note = self._notes(dict(self._SENT))
+        assert note["type"] == "kindle"
+        assert note["message"] == "Sent to Kindle: ch71.pdf"
+        assert "details" not in note
+
+    def test_sent_and_deleted(self):
+        note = self._notes({**self._SENT, "local_copy": "deleted"})
+        assert note["type"] == "kindle"
+        assert note["message"] == "Sent to Kindle: ch71.pdf — local copy deleted"
+
+    def test_sent_but_delete_failed_is_a_warning_with_details(self):
+        error = "[Errno 13] Permission denied: 'ch71.pdf'"
+        note = self._notes({**self._SENT, "local_copy": "kept",
+                            "delete_error": error})
+        assert note["type"] == "warn"
+        assert note["message"].startswith(
+            "Sent to Kindle; local copy not deleted: Vinland Saga Ch. 71 - ")
+        assert "Permission denied" in note["message"]
+        assert "local copy deleted" not in note["message"]
+        assert note["details"] == error
+
+
+# ── source holds ────────────────────────────────────────────────────
+
+HOLD = {"host": "example.test", "source": "example", "waiting": 3, "seconds": 30}
+
+
+def test_source_hold_notifies_and_toasts(controller, state):
+    controller.on_source_hold(dict(HOLD))
+    message = source_hold_message(HOLD)
+    (note,) = state.get_notifications()
+    assert (note["type"], note["message"]) == ("warn", message)
+    assert controller.toasts.shown == [(message, "warning")]
+
+
+def test_source_hold_is_silent_while_closing(controller, state):
+    controller.closing = True
+    controller.on_source_hold(dict(HOLD))
+    assert state.get_notifications() == []
+    assert controller.toasts.shown == []
+
+
+def test_source_resumed_toasts_only_with_waiting_chapters(controller):
+    controller.on_source_resumed({"host": "example.test", "waiting": 0})
+    controller.on_source_resumed({"source": "example", "waiting": 2})
+    assert controller.toasts.shown == [("example: continuing 2 waiting chapter(s)", "info")]
+
+
+# ── checks ──────────────────────────────────────────────────────────
+
+def _chapter(n):
+    return SimpleNamespace(number=str(n), url=f"https://example.test/{n}",
+                           title=f"Chapter {n}", source="example", source_url="s",
+                           is_backup=False, group_ids=["g"], group_names=["G"])
+
+
+def _result(title="M", new=(), listed=(), **manga):
+    return {"manga": {"title": title, "mode": "manual", **manga},
+            "chapters": [_chapter(n) for n in new],
+            "all_chapters": [_chapter(n) for n in listed]}
+
+
+@pytest.fixture
+def silent(event_bus):
+    seen = []
+    event_bus.subscribe("check_complete_silent", seen.append)
+    return seen
+
+
+def test_check_complete_is_ignored_while_closing(controller, state, silent, event_bus):
+    controller.closing = True
+    controller.on_check_complete({"results": [_result(new=(1, 2), listed=(1, 2))],
+                                  "errors": []})
+    event_bus.poll()
+    assert state.get_notifications() == []
+    assert state.get_new_chapters("M") == 0
+    assert state.get_available_chapters("M") == []
+    assert state.get("last_check") is None
+    assert silent == []
+    assert controller.trackers.drains == []
+
+
+def test_a_correlated_check_records_nothing(controller, state, silent, event_bus):
+    controller.on_check_complete({"results": [_result(new=(1, 2), listed=(1, 2))],
+                                  "errors": [], "request_id": 4})
+    event_bus.poll()
+    assert state.get_notifications() == []
+    assert state.get_new_chapters("M") == 0
+    assert state.get("last_check") is None
+    assert silent == []
+    assert controller.trackers.drains == []
+
+
+def test_a_failed_check_keeps_the_last_check(controller, state, silent, event_bus):
+    controller.on_check_complete({"results": [], "errors": ["offline"]})
+    event_bus.poll()
+    assert state.get("last_check") is None
+    assert silent == []
+    assert controller.trackers.drains == []
+
+
+def test_new_chapters_are_notified_once(controller, state, silent, event_bus):
+    added = []
+    event_bus.subscribe("notification_added", added.append)
+    controller.on_check_complete({"results": [_result(new=(3, 4), listed=(1, 2, 3, 4))],
+                                  "errors": []})
+    event_bus.poll()
+    (note,) = state.get_notifications()
+    assert (note["type"], note["message"]) == ("check", "Found 2 new chapter(s)")
+    assert added == [{}]
+    assert state.get_new_chapters("M") == 2
+    assert state.get("last_check") is not None
+    assert state.get("check_history")[-1]["new_chapters"] == 2
+    assert silent == [{}]
+    assert controller.trackers.drains == ["check"]
+
+
+def test_queue_all_is_not_news(controller, state, silent, event_bus):
+    controller.on_check_complete({"results": [_result(new=(1, 2), listed=(1, 2))],
+                                  "errors": [], "queue_all": True})
+    event_bus.poll()
+    assert state.get_notifications() == []
+    assert state.get("last_check") is not None
+    assert silent == [{}]
+
+
+def test_available_chapters_are_cached(controller, state):
+    controller.on_check_complete({"results": [_result(listed=(1, 2))], "errors": []})
+    cached = state.get_available_chapters("M")
+    assert [c["number"] for c in cached] == ["1", "2"]
+    assert cached[0] == {"number": "1", "title": "Chapter 1", "source": "example",
+                         "source_url": "s", "is_backup": False,
+                         "url": "https://example.test/1", "group_ids": ["g"],
+                         "group_names": ["G"]}
+
+
+def test_threshold_is_resolved_and_saved(controller, config, state):
+    from memanga.config import Config
+
+    entry = {"title": "M", "mode": "manual", "source": "mock.test", "url": "u",
+             "external_threshold": "3"}
+    config.set("manga", [entry])
+    config.save()
+    controller.on_check_complete({
+        "results": [{"manga": entry, "chapters": [],
+                     "all_chapters": [_chapter(n) for n in range(1, 6)]}],
+        "errors": []})
+    assert state.get_external_chapters("M") == ["1", "2"]
+    assert state.get_last_chapter("M") == "2"
+    (saved,) = Config(config_dir=config.config_dir).get("manga")
+    assert "external_threshold" not in saved
+
+
+# ── the network coming back ─────────────────────────────────────────
+
+class Recorder:
+    def __init__(self):
+        self.count = 0
+
+    def hit(self):
+        self.count += 1
+
+
+def test_network_recovery_toasts_arms_the_drain_and_signals(controller, event_bus):
+    recorder = Recorder()
+    controller.networkRecovered.connect(recorder.hit)
+    event_bus.publish("network_online", {})
+    controller.pump.tick()
+    assert controller.toasts.shown == [("Back online", "success")]
+    timer = controller._tracker_online_timer
+    assert timer.isActive() and timer.isSingleShot()
+    assert timer.interval() == tracker_service.ONLINE_DELAY_MS
+    assert recorder.count == 1
+    controller._drain_online()
+    assert controller.trackers.drains == ["online"]
+
+
+def test_network_recovery_is_ignored_while_closing(controller):
+    recorder = Recorder()
+    controller.networkRecovered.connect(recorder.hit)
+    controller.closing = True
+    controller.on_network_recovered({})
+    assert controller.toasts.shown == []
+    assert controller._tracker_online_timer.isActive() is False
+    assert recorder.count == 0

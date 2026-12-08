@@ -121,3 +121,26 @@ go through the page's check handling (`test_auto_badge_clears_after_batch_finish
 `test_immediate_terminal_event_settles_pre_registered_task`,
 `test_unrelated_same_title_completion_does_not_consume_batch` and the
 redownload tests).
+
+## S06b
+
+Event handlers and tracker timers (`test_controller_events.py`,
+`test_controller_trackers.py`).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `test_app_error_notifications.py`: `TestCheckError`, `TestDownloadError`, `TestKindleError` | `test_controller_events.py`, same names (the log is now on `memanga.gui.quick`) |
+| `test_app_error_notifications.py::TestKindleError::test_subscribed` | `test_controller_events.py::test_subscriptions` (every event the controller handles) |
+| `test_app_kindle_notifications.py`: all tests | `test_controller_events.py`, same names |
+| `test_app_trackers.py::test_start_back_online_and_a_check_each_ask_for_one_drain` | same name, timers called directly instead of waited for |
+| `test_app_trackers.py::test_closing_returns_within_the_grace_with_the_state_saved` | same name, `controller.shutdown()` in place of closing the window |
+| `test_app_trackers.py::test_a_check_turns_read_elsewhere_progress_into_chapter_marks_once` | same name |
+
+Not ported: `test_app_trackers.py::test_drains_are_recorded_per_service`
+tests that file's own fixture and stays where it is.
+
+Added without a widget counterpart: source holds and resumes, a check while
+closing, correlated, failed or `queue_all` checks, the chapter cache keys, the
+threshold saved to disk, the network coming back (toast, drain, signal), the
+retry timer, tracker notices and toast, account changes, drain slots while
+closing or failing, and the timers stopped before the tracker service.

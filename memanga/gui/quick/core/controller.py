@@ -15,7 +15,10 @@ from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
+from ... import tracker_service
 from ...events import EventBus
+from ...workers import check_failed_outright, source_hold_message
+from ....perf import timed
 from .batches import DownloadBatches
 from .new_chapters import NewChapters
 from .notifier import Notifier
@@ -109,6 +112,28 @@ class AppController(QObject):
         self._subscribe("download_complete", self.batches.on_download_complete)
         self._subscribe("download_error", self.batches.on_download_error)
         self._subscribe("download_cancelled", self.batches.on_download_cancelled)
+        self._subscribe("source_hold", self.on_source_hold)
+        self._subscribe("source_resumed", self.on_source_resumed)
+        self._subscribe("check_complete", self.on_check_complete)
+        self._subscribe("check_error", self.on_check_error)
+        self._subscribe("kindle_sent", self.on_kindle_sent)
+        self._subscribe("kindle_skipped", self.on_kindle_skipped)
+        self._subscribe("kindle_error", self.on_kindle_error)
+        self._subscribe(tracker_service.EVENT_FINISHED, self.on_tracker_sync_finished)
+        self._subscribe(tracker_service.EVENT_ACCOUNTS_CHANGED,
+                        self.on_tracker_accounts_changed)
+        self._subscribe("network_online", self.on_network_recovered)
+        # Said once per session: a new sign-in needed, an internal error.
+        self._tracker_seen: set = set()
+        self._tracker_timer = self._single_shot(self._drain_timer)
+        self._tracker_start_timer = self._single_shot(self._drain_startup)
+        self._tracker_online_timer = self._single_shot(self._drain_online)
+
+    def _single_shot(self, slot: Callable[[], None]) -> QTimer:
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+        timer.timeout.connect(slot)
+        return timer
 
     def _subscribe(self, event: str, handler: Callable) -> None:
         self._subscriptions.append((event, handler))
@@ -123,6 +148,235 @@ class AppController(QObject):
             return
         self.toasts.show(text, kind)
 
+    # ── events ──────────────────────────────────────────────────────
+
+    def on_check_complete(self, data) -> None:
+        with timed("gui.check_complete"):
+            self._handle_check_complete(data)
+
+    def _handle_check_complete(self, data) -> None:
+        if self.closing:
+            # A result left over from before the stop: nothing is queued,
+            # cached or recorded from it (the next check finds it again).
+            return
+        results = data.get("results", [])
+        correlated = data.get("request_id") is not None
+        total_new = sum(len(r["chapters"]) for r in results)
+        config_dirty = False
+
+        for r in results:
+            manga = r["manga"]
+            title = manga.get("title", "")
+            count = len(r["chapters"])
+            if count > 0 and not correlated:
+                self.state.set_new_chapters(title, count)
+
+            # Cache the full chapter list from the primary source so the
+            # Detail page can render every chapter as Read/Download without
+            # re-scraping. Done for BOTH modes — lets users freely toggle
+            # auto↔manual without losing visibility.
+            all_chapters = r.get("all_chapters") or []
+            if all_chapters:
+                cached = [
+                    {
+                        "number": c.number,
+                        "title": getattr(c, "title", "") or "",
+                        "source": getattr(c, "source", ""),
+                        "source_url": getattr(c, "source_url", ""),
+                        "is_backup": getattr(c, "is_backup", False),
+                        "url": c.url,
+                        "group_ids": getattr(c, "group_ids", []),
+                        "group_names": getattr(c, "group_names", []),
+                    }
+                    for c in all_chapters
+                ]
+                self.state.set_available_chapters(title, cached)
+                # Progress a tracker reported ("read up to N") becomes
+                # per-chapter "read elsewhere" marks now that the chapter
+                # list is known. Adds only; marks nothing downloaded and
+                # queues no tracker update.
+                if self.state.library.get_read_elsewhere_upto(title) is not None:
+                    self.state.library.resolve_read_elsewhere(title)
+
+            # Resolve "I'm on chapter N" onboarding sentinel. Done after
+            # caching available_chapters so we always have something to walk.
+            # One-shot: pop the sentinel and re-save config.
+            threshold_raw = manga.get("external_threshold")
+            if threshold_raw is not None and not correlated:
+                if all_chapters:
+                    if self.new_chapters.resolve_external_threshold(
+                            manga, threshold_raw, all_chapters):
+                        config_dirty = True
+                else:
+                    # No chapters returned (scrape failure or empty source).
+                    # Track attempt count so a permanently-broken scraper
+                    # doesn't leave the sentinel forever; pop after the
+                    # second failure to keep config clean.
+                    if self.new_chapters.increment_threshold_attempts(manga.get("title", "")):
+                        config_dirty = True
+
+        if correlated:
+            return
+
+        if config_dirty:
+            # Persist the popped sentinels and the freshly-set last_chapter.
+            self.config.set("manga", self.config.get("manga", []))
+            self.config.save()
+
+        if check_failed_outright(data):
+            # Nothing was checked; the error is already reported. Keep
+            # the last check (and "Synced …") as it was.
+            return
+
+        if total_new > 0 and not data.get("queue_all"):
+            # An explicit download request's chapters are not "new"; its
+            # admission and batch say what happened.
+            self.notifier.add("check", f"Found {total_new} new chapter(s)")
+        # No-news checks are silent — adding a "No new chapters found"
+        # notification on every auto-check makes the bell badge bounce
+        # back to "1" right after Mark all read.
+        self.state.update_last_check(new_chapters=total_new)
+        # Still nudge the interface so the "Synced just now" timestamp
+        # refreshes even when there's nothing new.
+        self.events.publish("check_complete_silent", {})
+        # Tracker updates that are due go out after a library check.
+        if self.trackers is not None:
+            self.trackers.request_drain("check")
+
+    def on_check_error(self, data) -> None:
+        # Issue #107: a request_id marks a correlated background check
+        # (the reader's prefetch fallback). Its initiator handles the outcome, so no
+        # notification for a lookup the user never made.
+        if data.get("request_id") is not None:
+            return
+        title = data.get("title", "")
+        error = data.get("error", "Unknown")
+        # Issue #342: a short line in the list, the full error behind
+        # its Details button.
+        self.notifier.error(f"Check failed: {title}", error)
+        logger.error("Check failed: %s: %s", title, error)
+
+    def on_source_hold(self, data) -> None:
+        """A source asked us to wait: one notification per hold, saying
+        how many chapters wait and how they continue."""
+        if self.closing:
+            # Its chapters were just dropped: none of them waits.
+            return
+        message = source_hold_message(data)
+        self.notifier.add("warn", message)
+        self.toast(message, "warning")
+
+    def on_source_resumed(self, data) -> None:
+        waiting = int(data.get("waiting") or 0)
+        if waiting:
+            self.toast(
+                f"{data.get('host') or data.get('source')}: continuing "
+                f"{waiting} waiting chapter(s)", "info")
+
+    def on_kindle_sent(self, data) -> None:
+        # Issue #338: with delete-after-send on, say what happened to the
+        # local copy. A copy that couldn't be deleted is a warning with the reason
+        # behind Details; the chapter was still sent.
+        local_copy = data.get("local_copy")
+        if local_copy == "kept":
+            # Title and chapter, like the send-failure notification: the
+            # short prefix leaves no room for a long file name.
+            label = f"{data.get('title', '')} Ch. {data.get('chapter', '')}"
+            self.notifier.error(f"Sent to Kindle; local copy not deleted: {label}",
+                                data.get("delete_error") or "Unknown error",
+                                ntype="warn")
+            return
+        message = f"Sent to Kindle: {data.get('path', '').split('/')[-1]}"
+        if local_copy == "deleted":
+            message += " — local copy deleted"
+        self.notifier.add("kindle", message)
+
+    def on_kindle_error(self, data) -> None:
+        # The chapter is saved but the e-mail failed (SMTP, auth, size);
+        # without this the failure was only in the log.
+        task_id = data.get("task_id", "")
+        title, _, chapter = task_id.rpartition(":")
+        label = f"{title} Ch. {chapter}" if title else task_id
+        error = data.get("error", "Unknown")
+        self.notifier.error(f"Not sent to Kindle: {label}", error)
+        logger.error("Not sent to Kindle: %s: %s", label, error)
+
+    def on_kindle_skipped(self, data) -> None:
+        # Issues #340, #362: Kindle doesn't accept the saved format (an
+        # image folder, CBZ or ZIP). The chapter is still downloaded; say why no book reaches
+        # the Kindle.
+        reason = data.get("reason") or "Its format can't be sent to Kindle."
+        self.notifier.add(
+            "warn",
+            f"Not sent to Kindle: {data.get('title', '')} Ch. {data.get('chapter', '')} "
+            f"— {reason} Choose PDF or EPUB in Settings to send to Kindle.",
+        )
+
+    def on_tracker_sync_finished(self, data) -> None:
+        """A tracker job ended: show what needs the user (see
+        tracker_service.notices) and arm the retry timer. The payload
+        holds no secrets."""
+        notes, toast = tracker_service.notices(data, self._tracker_seen)
+        for ntype, message in notes:
+            self.state.add_notification(ntype, message)
+        if notes:
+            self.notifier.changed()
+        if toast:
+            self.toast(toast, "warning")
+        delay = tracker_service.timer_delay(data, self._clock())
+        if delay is None:
+            self._tracker_timer.stop()
+        else:
+            self._tracker_timer.start(int(delay * 1000))
+
+    def on_tracker_accounts_changed(self, data) -> None:
+        """A tracker was connected or disconnected in Settings. A new
+        connection gets its own sign-in notice when it later needs one,
+        and updates waiting for it go out (when auto-sync is on and
+        something is due)."""
+        if not isinstance(data, dict):
+            return
+        change = data.get("change")
+        if change not in ("connected", "disconnected"):
+            return  # a failed save changed no connection
+        self._tracker_seen.discard(f"signin:{data.get('provider')}")
+        if change == "connected" and self.trackers is not None:
+            self.trackers.request_drain("connect")
+
+    def on_network_recovered(self, _data=None) -> None:
+        """Connectivity came back: say so, send the tracker updates that
+        waited, and emit ``networkRecovered``.
+
+        The widget interface also re-runs the cover backfill (after
+        500 ms) and the auto-check (after 800 ms, when ``gui.auto_check``
+        is on) here. S07 (auto-check) and S08 (covers) connect to
+        ``networkRecovered`` with those delays.
+        """
+        if self.closing:
+            return
+        self.toast("Back online", "success")
+        self._tracker_online_timer.start(tracker_service.ONLINE_DELAY_MS)
+        self.networkRecovered.emit()
+
+    # ── timer slots (never raise) ───────────────────────────────────
+
+    def _drain(self, reason: str) -> None:
+        if self.closing or self.trackers is None:
+            return
+        try:
+            self.trackers.request_drain(reason)
+        except Exception:
+            logger.exception("Starting the tracker updates (%s) failed", reason)
+
+    def _drain_timer(self) -> None:
+        self._drain("timer")
+
+    def _drain_startup(self) -> None:
+        self._drain("startup")
+
+    def _drain_online(self) -> None:
+        self._drain("online")
+
     # ── the run ─────────────────────────────────────────────────────
 
     def start(self) -> None:
@@ -134,6 +388,8 @@ class AppController(QObject):
         self.pump.start()
         if self.network is not None and self.config.get("gui.network_check", True):
             self.network.start()
+        # Queued tracker updates that are due go out shortly after start.
+        self._tracker_start_timer.start(tracker_service.START_DELAY_MS)
 
     def shutdown(self) -> None:
         """End the run: save, stop downloads, wait for owned work, stop
@@ -196,7 +452,10 @@ class AppController(QObject):
             self._sleep(SHUTDOWN_STEP_S)
 
     def _stop_timers(self) -> None:
-        """The controller's own timers (none yet besides the pump)."""
+        """The controller's own timers; tracker work stops between series."""
+        for timer in (self._tracker_timer, self._tracker_start_timer,
+                      self._tracker_online_timer):
+            timer.stop()
 
     def _stop_trackers(self) -> None:
         if self.trackers is not None:
