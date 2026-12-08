@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 // The page tabs of the title bar: one tab stop, entered at the selected
-// tab; Left / Right move the focus, Space / Return / Enter open the
-// focused tab. The owner applies `picked`; the bar never navigates.
+// tab and left by Tab / Backtab from any tab; Left / Right move the focus,
+// Space / Return / Enter open the focused tab. The owner applies `picked`; the bar never navigates.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Controls
@@ -29,6 +29,16 @@ Item {
         const tab = repeater.itemAt(Math.max(0, Math.min(repeater.count - 1, index + delta)))
         if (tab)
             tab.forceActiveFocus(Qt.TabFocusReason)
+    }
+    // Tab and Backtab leave the bar from any tab. After a shortcut picks
+    // another page the focused tab and the selected one are both stops
+    // until the focus moves (see focusPolicy); Qt's own chain would stop
+    // on the second.
+    function leave(forward) {
+        const edge = repeater.itemAt(forward ? repeater.count - 1 : 0)
+        const next = edge ? edge.nextItemInFocusChain(forward) : null
+        if (next)
+            next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
     }
 
     implicitHeight: Metrics.titleBarHeight
@@ -79,6 +89,14 @@ Item {
                 Keys.onRightPressed: root.moveFocus(index, 1)
                 Keys.onReturnPressed: tab.clicked()
                 Keys.onEnterPressed: tab.clicked()
+                Keys.onTabPressed: event => {
+                    root.leave(true)
+                    event.accepted = true
+                }
+                Keys.onBacktabPressed: event => {
+                    root.leave(false)
+                    event.accepted = true
+                }
 
                 onClicked: root.picked(page)
 

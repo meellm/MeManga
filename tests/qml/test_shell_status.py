@@ -160,8 +160,7 @@ def test_indicator_dot_gap_font_and_colours(quick_window, make_item, named_items
     assert (dot.property("width"), dot.property("height")) == (7, 7)
     gap = label.property("x") - (dot.property("x") + dot.property("width"))
     assert gap == pytest.approx(7, abs=0.51)
-    pt_per_px = quick_window.services.appearance.ptPerPx
-    assert label.property("font").pointSizeF() / pt_per_px == pytest.approx(12, abs=0.51)
+    assert label.property("font").pixelSize() == 12
     assert _hex(label.property("color")) == INK3
     assert _hex(dot.property("color")) == ACCENT
     assert indicator.property("implicitHeight") == 28

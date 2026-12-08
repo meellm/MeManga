@@ -8,7 +8,6 @@ QtObject {
     readonly property Scheme lightPalette: Scheme { dark: false }
     readonly property Scheme darkPalette: Scheme { dark: true }
     readonly property Scheme palette: App.appearance.dark ? darkPalette : lightPalette
-    readonly property real ptPerPx: App.appearance.ptPerPx
     readonly property bool motion: App.appearance.motion
     readonly property int durFast: motion ? 150 : 0
 
@@ -22,18 +21,12 @@ QtObject {
     readonly property string monoFamily: "Geist Mono"
     readonly property string serifFamily: "Instrument Serif"
 
-    // Sizes are CSS pixels from the design; point sizes keep fractional
-    // pixel sizes exact (QML pixel sizes are integers). Qt.font() passes
-    // pointSize to QFont::setPointSize(int) and drops the fraction, so the
-    // size is set afterwards through the font value type (setPointSizeF).
-    // `spacing` undefined leaves the letter spacing unset, as before.
-    // Unhinted advances keep fractional sizes and letter spacing at their
-    // designed widths (vertical hinting only; macOS and Windows ignore it).
+    // Sizes are CSS pixels from the design. Qt draws fonts at whole pixel
+    // sizes; App.font keeps a fractional size's width with a percentage
+    // letter spacing (make_font in facade.py).
+    // `spacing` undefined leaves the letter spacing unset.
     function makeFont(family, px, weight, spacing) {
-        const f = Qt.font({ family: family, weight: weight, letterSpacing: spacing,
-                            hintingPreference: Font.PreferVerticalHinting })
-        f.pointSize = px * ptPerPx
-        return f
+        return App.font(family, px, weight, spacing === undefined ? NaN : spacing)
     }
     function sans(px, weight) {
         return makeFont(sansFamily, px, weight === undefined ? Font.Normal : weight)

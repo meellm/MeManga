@@ -290,6 +290,27 @@ def test_segmented_focus_follows_the_selection(qtbot, quick_window, make_item, n
     assert_quiet(quick_window)
 
 
+def test_segmented_tab_and_backtab_leave_after_an_outside_value(
+        qtbot, quick_window, make_item, named_items, assert_quiet):
+    # A value outside the model while a segment keeps the focus makes the
+    # first segment a stop too; Tab and Backtab still leave the group.
+    from PySide6.QtCore import Qt
+
+    control = _segmented(make_item, value="b")
+    segments = _segments(named_items, control)
+    _activate(qtbot, quick_window)
+    for key in (Qt.Key.Key_Backtab, Qt.Key.Key_Tab):
+        _tab_focus(segments[1])
+        control.setProperty("value", "none")
+        assert segments[1].property("activeFocus") is True
+        assert [s.property("activeFocusOnTab") for s in segments] == [True, True, False]
+        _key(quick_window, key)
+        assert quick_window.window.activeFocusItem() is not None, key
+        assert not any(s.property("activeFocus") for s in segments), key
+        control.setProperty("value", "b")
+    assert_quiet(quick_window)
+
+
 def test_segmented_compact_is_smaller(quick_window, make_item, assert_quiet):
     regular = _segmented(make_item)
     compact = _segmented(make_item, "compact: true")

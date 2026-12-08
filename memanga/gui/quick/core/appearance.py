@@ -1,5 +1,5 @@
-"""The interface's appearance: the light or dark theme, the point size of a
-logical pixel and whether animations run.
+"""The interface's appearance: the light or dark theme and whether
+animations run.
 
 The theme is stored in the same QSettings key the widget interface uses, so
 both interfaces share the choice.
@@ -32,12 +32,11 @@ class Appearance(QObject):
 
     themeChanged = Signal()
 
-    def __init__(self, settings, pt_per_px: float = 0.75, motion: bool = True,
+    def __init__(self, settings, motion: bool = True,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._settings = settings
         self._theme = _stored_theme(settings)
-        self._pt_per_px = float(pt_per_px)
         self._motion = bool(motion)
 
     def _get_theme(self) -> str:
@@ -45,9 +44,6 @@ class Appearance(QObject):
 
     def _get_dark(self) -> bool:
         return self._theme == "dark"
-
-    def _get_pt_per_px(self) -> float:
-        return self._pt_per_px
 
     def _get_motion(self) -> bool:
         return self._motion
@@ -65,8 +61,5 @@ class Appearance(QObject):
 
     theme = Property(str, _get_theme, notify=themeChanged)
     dark = Property(bool, _get_dark, notify=themeChanged)
-    # Points per logical pixel: the mockup's fractional pixel sizes become
-    # exact point sizes (QML pixel sizes are integers).
-    ptPerPx = Property(float, _get_pt_per_px, constant=True)
     # False: no animations (MEMANGA_REDUCED_MOTION=1).
     motion = Property(bool, _get_motion, constant=True)

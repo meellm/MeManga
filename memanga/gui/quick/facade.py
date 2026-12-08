@@ -7,7 +7,10 @@ QML reaches every service through ``App``. Importing this module registers
 
 from __future__ import annotations
 
-from PySide6.QtCore import Property, QObject
+import math
+
+from PySide6.QtCore import Property, QObject, Slot
+from PySide6.QtGui import QFont
 from PySide6.QtQml import QmlElement, QmlSingleton
 
 from . import runtime
@@ -20,6 +23,38 @@ from .viewmodels.shell import ShellViewModel
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
+
+
+def make_font(family: str, px: float, weight: int = 400,
+              spacing: float = math.nan) -> QFont:
+    """A font of ``px`` logical pixels, the design's CSS size.
+
+    Qt draws a font at a whole pixel size: QFontDatabase rounds the size
+    in pixels, and Text, TextInput and TextEdit first round a point size to
+    half a point. A fractional ``px`` is therefore the whole size below it,
+    with each advance stretched by the fraction (percentage letter
+    spacing), so text keeps the designed width. ``spacing`` is an absolute
+    letter spacing in pixels; NaN leaves it unset. Qt has one spacing per
+    font, so with a non-zero ``spacing`` a fractional ``px`` is rounded to
+    the nearest whole size instead.
+    """
+    font = QFont(family)
+    font.setWeight(QFont.Weight(int(weight)))
+    # Vertical hinting only: unhinted advances keep the widths above.
+    font.setHintingPreference(QFont.HintingPreference.PreferVerticalHinting)
+    has_spacing = not math.isnan(spacing)
+    if has_spacing and spacing != 0:
+        font.setPixelSize(max(1, math.floor(px + 0.5)))
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, spacing)
+        return font
+    # The tolerance keeps a size computed as 13.999999 at 14.
+    size = max(1, math.floor(px + 1e-4))
+    font.setPixelSize(size)
+    if abs(px - size) > 1e-4:
+        font.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 100.0 * px / size)
+    elif has_spacing:
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.0)
+    return font
 
 
 @QmlElement
@@ -55,6 +90,11 @@ class App(QObject):
 
     def _get_window_title(self) -> str:
         return f"MeManga v{self._services.version}"
+
+    @Slot(str, float, int, float, result=QFont)
+    def font(self, family: str, px: float, weight: int, spacing: float) -> QFont:
+        """:func:`make_font` for the Theme singleton."""
+        return make_font(family, px, weight, spacing)
 
     appearance = Property(Appearance, _get_appearance, constant=True)
     chrome = Property(WindowChrome, _get_chrome, constant=True)

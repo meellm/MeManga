@@ -35,8 +35,7 @@ def test_brand_is_the_serif_wordmark(quick_window, find):
     assert brand.property("text") == "MeManga"
     font = brand.property("font")
     assert font.family() == "Instrument Serif"
-    pt_per_px = quick_window.services.appearance.ptPerPx
-    assert abs(font.pointSizeF() / pt_per_px - 24) < 0.01
+    assert font.pixelSize() == 24
     # QFont stores letter spacing in 1/64 px steps (-0.3 -> -19/64).
     assert abs(font.letterSpacing() - (-0.3)) <= 1 / 64
 

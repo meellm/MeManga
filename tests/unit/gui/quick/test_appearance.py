@@ -67,7 +67,6 @@ def test_dark_follows_theme(settings):
     assert appearance.dark is False
 
 
-def test_display_constants_are_kept(settings):
-    appearance = Appearance(settings, pt_per_px=0.5, motion=False)
-    assert appearance.ptPerPx == 0.5
-    assert appearance.motion is False
+def test_motion_is_kept(settings):
+    assert Appearance(settings, motion=False).motion is False
+    assert Appearance(settings).motion is True

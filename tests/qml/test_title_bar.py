@@ -184,6 +184,26 @@ def test_shortcut_page_change_leaves_one_tab_stop_after_focus_moves(
     assert_quiet(quick_window)
 
 
+def test_backtab_after_a_shortcut_page_change_leaves_the_tabs(
+        qtbot, quick_window, find, named_items, assert_quiet):
+    # The mirror of the test above: the selected tab sits before the
+    # focused one, where Qt's own chain would stop.
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    nav = quick_window.services.nav
+    _bar, tabs = _tabs(quick_window, find, named_items)
+    tabs[3].forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_2, Qt.KeyboardModifier.ControlModifier)
+    assert nav.page == "search"
+    assert tabs[3].property("activeFocus") is True
+    _key(quick_window, Qt.Key.Key_Backtab)
+    assert _focused(quick_window) is not None
+    assert not any(t.property("activeFocus") for t in tabs)
+    assert [t.property("page") for t in tabs if t.property("activeFocusOnTab")] == ["search"]
+    assert_quiet(quick_window)
+
+
 def test_bell_opens_notifications_and_shows_selected(qtbot, quick_window, find, named_items,
                                                      assert_quiet):
     nav = quick_window.services.nav
@@ -275,6 +295,5 @@ def test_wordmark_unchanged(quick_window, find, assert_quiet):
     assert brand.property("text") == "MeManga"
     assert brand.property("x") == pytest.approx(20)
     assert brand.property("font").family() == "Instrument Serif"
-    pt_per_px = quick_window.services.appearance.ptPerPx
-    assert brand.property("font").pointSizeF() / pt_per_px == pytest.approx(24, abs=0.01)
+    assert brand.property("font").pixelSize() == 24
     assert_quiet(quick_window)

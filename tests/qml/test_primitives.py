@@ -66,8 +66,7 @@ def test_heading_is_serif_and_a_heading_for_assistive_tech(quick_window, make_it
     }""")
     font = heading.property("font")
     assert font.family() == "Instrument Serif"
-    pt_per_px = quick_window.services.appearance.ptPerPx
-    assert abs(font.pointSizeF() / pt_per_px - 26) < 0.01
+    assert font.pixelSize() == 26
     assert heading.property("isHeading") is True
     assert_quiet(quick_window)
 
@@ -76,8 +75,7 @@ def test_mono_uses_the_mono_family_and_ink3(quick_window, make_item, assert_quie
     mono = _make(make_item, 'Mono { text: "12 MB" }')
     font = mono.property("font")
     assert font.family() == "Geist Mono"
-    pt_per_px = quick_window.services.appearance.ptPerPx
-    assert abs(font.pointSizeF() / pt_per_px - 12) < 0.01
+    assert font.pixelSize() == 12
     assert _hex(mono.property("color")) == "#a59e8b"
     assert_quiet(quick_window)
 
@@ -158,8 +156,7 @@ def test_wordmark_still_matches_the_shell_tests(quick_window, find, assert_quiet
     assert brand.property("text") == "MeManga"
     font = brand.property("font")
     assert font.family() == "Instrument Serif"
-    pt_per_px = quick_window.services.appearance.ptPerPx
-    assert abs(font.pointSizeF() / pt_per_px - 24) < 0.01
+    assert font.pixelSize() == 24
     # QFont stores letter spacing in 1/64 px steps (-0.3 -> -19/64).
     assert abs(font.letterSpacing() - (-0.3)) <= 1 / 64
     assert brand.property("x") == 20

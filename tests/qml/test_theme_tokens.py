@@ -4,6 +4,8 @@ the designed ones."""
 
 from __future__ import annotations
 
+import math
+
 import pytest
 
 # token: (light, dark), as #RRGGBB or #AARRGGBB.
@@ -128,8 +130,8 @@ def test_motion_off_sets_zero_durations(quick_window, snippet):
     assert _theme(quick_window, snippet).property("durFast") == 0
 
 
-# role: (px, family). Qt.font() drops the fraction of a point size, so the
-# fractional roles (13.5 px = 10.125 pt at 96 dpi) catch a truncation.
+# role: (px, family). Qt draws fonts at whole pixel sizes, so the
+# fractional roles (13.5 px) catch a size that loses its fraction.
 FONT_ROLES = {
     "brand": (24, "Instrument Serif"), "tab": (13.5, "Geist"), "body": (14, "Geist"),
     "bodyStrong": (14, "Geist"), "label": (14, "Geist"), "button": (13, "Geist"),
@@ -140,13 +142,25 @@ FONT_ROLES = {
 }
 
 
-def test_font_roles_keep_fractional_point_sizes(quick_window, snippet):
+def _advance_px(font):
+    """The size a font's advances follow: its pixel size, stretched by a
+    percentage letter spacing."""
+    from PySide6.QtGui import QFont
+
+    stretch = font.letterSpacing()
+    if font.letterSpacingType() == QFont.SpacingType.PercentageSpacing and stretch:
+        return font.pixelSize() * stretch / 100
+    return font.pixelSize()
+
+
+def test_font_roles_keep_fractional_sizes(quick_window, snippet):
     theme = _theme(quick_window, snippet)
-    pt_per_px = quick_window.services.appearance.ptPerPx
     for role, (px, family) in FONT_ROLES.items():
         font = theme.property(role)
         assert font.family() == family, role
-        assert font.pointSizeF() == pytest.approx(px * pt_per_px, abs=1e-6), role
+        assert font.pixelSize() == math.floor(px), role
+        # QFont stores the spacing in 1/64 steps.
+        assert _advance_px(font) == pytest.approx(px, abs=0.01), role
 
 
 WIDTH_SNIPPET = """
@@ -174,8 +188,8 @@ QtObject {
 
 
 def test_fractional_sizes_change_text_width(quick_window, snippet, assert_quiet):
-    # Full hinting snaps 13.5 px text to whole-pixel advances (13 px wide);
-    # unhinted advances put it halfway between 13 and 14 px.
+    # Qt draws 13.5 px text with the 13 px font; its advance percentage
+    # puts the width halfway between 13 and 14 px (unhinted advances).
     item = snippet(quick_window.engine, WIDTH_SNIPPET)
     w13, w135, w14 = (item.property(name) for name in ("w13", "w135", "w14"))
     assert w13 < w135 < w14, (w13, w135, w14)

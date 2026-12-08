@@ -46,7 +46,7 @@ def quick_services(qapp, tmp_path):
         config=None,
         state=None,
         settings=settings,
-        appearance=Appearance(settings, 0.75, motion=False),
+        appearance=Appearance(settings, motion=False),
         chrome=WindowChrome(),
         toasts=Toasts(),
         dialogs=Dialogs(),

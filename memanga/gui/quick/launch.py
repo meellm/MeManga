@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings, QUrl
-from PySide6.QtGui import QFontDatabase, QGuiApplication
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
 
@@ -75,14 +75,6 @@ def load_fonts() -> list[str]:
     return failed
 
 
-def pt_per_px(screen) -> float:
-    """Points per logical pixel on ``screen`` (0.75 at 96 dpi)."""
-    if screen is None:
-        return 0.75
-    dpi = screen.logicalDotsPerInch()
-    return 72.0 / dpi if dpi > 0 else 0.75
-
-
 def build_backend(config, state, toasts) -> AppController:
     """The background side of a run, as the widget interface builds it:
     event bus, worker, network monitor, tracker service and the controller
@@ -121,7 +113,7 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
     if settings is None:
         settings = QSettings(SETTINGS_ORGANIZATION, SETTINGS_APPLICATION)
     motion = os.environ.get("MEMANGA_REDUCED_MOTION") != "1"
-    appearance = Appearance(settings, pt_per_px(QGuiApplication.primaryScreen()), motion)
+    appearance = Appearance(settings, motion)
     toasts = Toasts()
     services = runtime.Services(
         config=config,

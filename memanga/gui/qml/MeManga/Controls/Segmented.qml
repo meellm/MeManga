@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 // A segmented choice (radio group): one tab stop, entered at the selected
-// segment; arrows, Home and End pick a neighbour. The owner binds `value`
+// segment and left by Tab / Backtab from any segment; arrows, Home and End pick a neighbour. The owner binds `value`
 // and applies `picked`; the control never changes `value` itself.
 import QtQuick
 import QtQuick.Templates as T
@@ -39,6 +39,14 @@ T.Control {
     function moveTo(index) {
         if (index >= 0 && index < model.length && index !== selectedIndex)
             root.picked(model[index].value)
+    }
+    // Tab and Backtab leave the group from any segment: a value outside the
+    // model makes the first segment a stop beside the focused one.
+    function leave(forward) {
+        const edge = repeater.itemAt(forward ? repeater.count - 1 : 0)
+        const next = edge ? edge.nextItemInFocusChain(forward) : null
+        if (next)
+            next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
     }
     function segmentHasFocus() {
         for (let i = 0; i < repeater.count; ++i) {
@@ -149,6 +157,12 @@ T.Control {
                         case Qt.Key_Return:
                         case Qt.Key_Enter:
                             segment.clicked()
+                            break
+                        case Qt.Key_Tab:
+                            root.leave(true)
+                            break
+                        case Qt.Key_Backtab:
+                            root.leave(false)
                             break
                         default:
                             return
