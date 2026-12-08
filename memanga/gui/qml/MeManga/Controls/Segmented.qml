@@ -49,11 +49,13 @@ T.Control {
         return false
     }
 
-    // The focus ring follows a selection made from the keyboard.
+    // The focus ring follows a selection made from the keyboard. The index
+    // is computed here: `selectedIndex` may not be updated yet when this
+    // handler runs.
     onValueChanged: {
         if (!segmentHasFocus())
             return
-        const s = repeater.itemAt(selectedIndex)
+        const s = repeater.itemAt(indexOf(value))
         if (s)
             s.forceActiveFocus(Qt.TabFocusReason)
     }
@@ -110,7 +112,11 @@ T.Control {
                     implicitWidth: segmentText.implicitWidth + leftPadding + rightPadding
                     implicitHeight: segmentText.implicitHeight + topPadding + bottomPadding
                     hoverEnabled: true
-                    focusPolicy: selected || (root.selectedIndex < 0 && index === 0)
+                    // The focused segment stays a tab stop until the focus
+                    // has moved: Qt 6.8 refuses (with a warning) to take
+                    // activeFocusOnTab from the active focus item.
+                    focusPolicy: selected || activeFocus
+                                 || (root.selectedIndex < 0 && index === 0)
                                  ? Qt.StrongFocus : Qt.NoFocus
                     text: modelData.label
 

@@ -74,6 +74,8 @@ T.TextField {
             objectName: "fieldFill"
             anchors.fill: parent
             radius: root.radius
+            // No border (stated: a Rectangle's border.width reads 1 when unset).
+            border.width: 0
             color: root.fill === "surface" ? root.pal.surface
                  : root.fill === "sunk2" ? root.pal.sunk2
                  : root.pal.sunk

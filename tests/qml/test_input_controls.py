@@ -63,6 +63,20 @@ def _key(quick_window, key):
     QTest.keyClick(quick_window.window, key)
 
 
+def _type(quick_window, text):
+    """Types ``text`` (lower-case letters, digits, "-") into the focused item.
+
+    PySide 6.8 binds QTest.keyClicks for widgets only; keyClick on a window
+    with a Qt.Key sends the key's character as the event text.
+    """
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    for char in text:
+        assert char.isdigit() or char == "-" or "a" <= char <= "z", char
+        QTest.keyClick(quick_window.window, Qt.Key(ord(char.upper())))
+
+
 def _focus(item, reason=None):
     from PySide6.QtCore import Qt
 
@@ -155,7 +169,8 @@ def test_text_field_ring_shows_for_any_focus_reason(qtbot, quick_window, make_it
     from PySide6.QtCore import Qt
 
     field = _field(make_item)
-    ring = _one(named_items, field, "focusRing")
+    # The field's own ring (the clear button inside it has one too).
+    (ring,) = [c for c in field.childItems() if c.objectName() == "focusRing"]
     assert ring.property("visible") is False
     _activate(qtbot, quick_window)
     _focus(field, Qt.FocusReason.MouseFocusReason)
@@ -218,12 +233,10 @@ def test_escape_is_not_swallowed_when_there_is_nothing_to_clear(qtbot, quick_win
 
 
 def test_typing_changes_text(qtbot, quick_window, make_item, assert_quiet):
-    from PySide6.QtTest import QTest
-
     field = _field(make_item)
     _activate(qtbot, quick_window)
     _focus(field)
-    QTest.keyClicks(quick_window.window, "vagabond")
+    _type(quick_window, "vagabond")
     assert field.property("text") == "vagabond"
     assert_quiet(quick_window)
 
@@ -251,12 +264,10 @@ def _number(make_item, value=5, extra="", owner=False):
 
 
 def _retype(qtbot, quick_window, field, text):
-    from PySide6.QtTest import QTest
-
     _activate(qtbot, quick_window)
     _focus(field)
     field.setProperty("text", "")
-    QTest.keyClicks(quick_window.window, text)
+    _type(quick_window, text)
 
 
 def test_number_field_shows_value_and_accepts_digits_only(qtbot, quick_window, make_item,

@@ -60,7 +60,10 @@ Item {
                 height: row.height
                 padding: 0
                 hoverEnabled: true
-                focusPolicy: selected || (root.current === "" && index === 0)
+                // The focused tab stays a tab stop until the focus moves:
+                // Qt 6.8 refuses (with a warning) to take activeFocusOnTab
+                // from the active focus item (a shortcut changing the page).
+                focusPolicy: selected || activeFocus || (root.current === "" && index === 0)
                              ? Qt.StrongFocus : Qt.ClickFocus
                 implicitWidth: content.implicitWidth
                 implicitHeight: content.implicitHeight

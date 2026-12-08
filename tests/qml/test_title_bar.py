@@ -164,6 +164,25 @@ def test_return_and_space_open_the_focused_tab(qtbot, quick_window, find, named_
     assert_quiet(quick_window)
 
 
+def test_shortcut_page_change_leaves_one_tab_stop_after_focus_moves(
+        qtbot, quick_window, find, named_items, assert_quiet):
+    # Qt 6.8 refuses to take activeFocusOnTab from the focused tab (with a
+    # warning); the focused tab stays a stop until the focus moves on.
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    nav = quick_window.services.nav
+    _bar, tabs = _tabs(quick_window, find, named_items)
+    tabs[0].forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_2, Qt.KeyboardModifier.ControlModifier)
+    assert nav.page == "search"
+    assert tabs[0].property("activeFocus") is True
+    _key(quick_window, Qt.Key.Key_Tab)
+    assert _focused(quick_window).objectName() == "bellButton"
+    assert [t.property("page") for t in tabs if t.property("activeFocusOnTab")] == ["search"]
+    assert_quiet(quick_window)
+
+
 def test_bell_opens_notifications_and_shows_selected(qtbot, quick_window, find, named_items,
                                                      assert_quiet):
     nav = quick_window.services.nav
