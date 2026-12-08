@@ -1,0 +1,56 @@
+// A thin progress bar: `value` filled, an optional lighter `secondValue`
+// right after it. Values are fractions, clamped to 0..1.
+import QtQuick
+import MeManga.Theme
+
+Item {
+    id: root
+
+    property Scheme pal: Theme.palette
+    property real value: 0
+    property real secondValue: 0
+    property real thickness: 5 // 3 on covers, 5 in rows, 8 on the detail page
+    property string tone: "accent"
+    property string track: "sunk2" // "sunk2" or "line"
+    property string label: "" // accessible name; "" = decorative
+
+    readonly property real shown: Math.max(0, Math.min(1, value))
+    readonly property real secondShown: Math.max(0, Math.min(secondValue, 1 - shown))
+
+    implicitWidth: 120
+    implicitHeight: thickness
+
+    Accessible.role: Accessible.ProgressBar
+    Accessible.name: label
+    Accessible.ignored: label === ""
+
+    Rectangle {
+        objectName: "barTrack"
+        anchors.fill: parent
+        radius: root.thickness / 2
+        color: root.track === "line" ? root.pal.line : root.pal.sunk2
+    }
+
+    // Starts half a thickness under the fill's rounded end; the fill is
+    // drawn on top, so the joint is square.
+    Rectangle {
+        objectName: "barSecond"
+        x: Math.max(0, fill.width - root.thickness / 2)
+        width: root.width * root.secondShown + (fill.width - x)
+        height: root.thickness
+        radius: root.thickness / 2
+        color: root.pal.tone(root.tone)
+        opacity: 0.38
+        visible: root.secondShown > 0
+    }
+
+    Rectangle {
+        id: fill
+
+        objectName: "barFill"
+        width: root.width * root.shown
+        height: root.thickness
+        radius: root.thickness / 2
+        color: root.pal.tone(root.tone)
+    }
+}

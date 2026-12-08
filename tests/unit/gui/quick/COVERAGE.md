@@ -35,3 +35,17 @@ Buttons, focus ring, tooltips, toasts and dialogs.
 Not ported here: the error details dialog and its tooltip (a later slice), and
 `notify_error` (needs the state store). The widget test files stay until the
 widget interface is removed.
+
+## S03b
+
+Toggle, check box, radio mark, segmented control, chip, progress bar
+(`tests/qml/test_selection_controls.py`).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `components/test_components.py`: check box updates its text and result | `test_checkbox_toggles_by_click_and_keys`, `test_checkbox_indicator_and_label` |
+| `test_keyboard_navigation.py`: keyboard focus marks visible, pointer focus hidden | `test_segmented_focus_follows_the_selection`, the S03 focus ring tests |
+| `components/test_progress_item.py`: the bar part (shown, cleared) | `test_progress_fill_width_follows_value`, `test_progress_second_segment_follows_the_first_and_never_overflows` |
+
+The download row itself (states, wording) is a later slice. Widget files stay
+until the widget interface is removed.

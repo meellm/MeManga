@@ -1,0 +1,187 @@
+pragma ComponentBehavior: Bound
+// A segmented choice (radio group): one tab stop, entered at the selected
+// segment; arrows, Home and End pick a neighbour. The owner binds `value`
+// and applies `picked`; the control never changes `value` itself.
+import QtQuick
+import QtQuick.Templates as T
+import MeManga.Theme
+
+T.Control {
+    id: root
+
+    required property string label
+    property Scheme pal: Theme.palette
+    property var model: [] // [{ value, label }]
+    property string value: ""
+    property bool compact: false
+    property bool fill: false // segments share the width equally
+    property bool pill: false
+    property string track: "sunk" // "sunk" or "sunk2"
+
+    readonly property font segmentFont: compact ? Theme.sans(12.5, Font.Medium)
+                                                : Theme.sans(13.5, Font.Medium)
+    readonly property int selectedIndex: indexOf(value)
+
+    signal picked(string value)
+
+    function indexOf(v) {
+        for (let i = 0; i < model.length; ++i) {
+            if (model[i].value === v)
+                return i
+        }
+        return -1
+    }
+    // Pick the segment `delta` away from the selected one (no wrap).
+    function step(delta) {
+        const from = Math.max(0, selectedIndex)
+        moveTo(Math.max(0, Math.min(model.length - 1, from + delta)))
+    }
+    function moveTo(index) {
+        if (index >= 0 && index < model.length && index !== selectedIndex)
+            root.picked(model[index].value)
+    }
+    function segmentHasFocus() {
+        for (let i = 0; i < repeater.count; ++i) {
+            const s = repeater.itemAt(i)
+            if (s && s.activeFocus)
+                return true
+        }
+        return false
+    }
+
+    // The focus ring follows a selection made from the keyboard.
+    onValueChanged: {
+        if (!segmentHasFocus())
+            return
+        const s = repeater.itemAt(selectedIndex)
+        if (s)
+            s.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    padding: 3
+    focusPolicy: Qt.NoFocus
+    implicitWidth: (fill ? 240 : content.implicitWidth) + leftPadding + rightPadding
+    implicitHeight: content.implicitHeight + topPadding + bottomPadding
+    opacity: enabled ? 1 : Theme.disabledOpacity
+
+    Accessible.role: Accessible.Grouping
+    Accessible.name: label
+
+    background: Rectangle {
+        objectName: "segTrack"
+        radius: root.pill ? height / 2 : 14
+        color: root.track === "sunk2" ? root.pal.sunk2 : root.pal.sunk
+    }
+
+    contentItem: Item {
+        id: content
+
+        implicitWidth: row.implicitWidth
+        implicitHeight: row.implicitHeight
+
+        // One line (segment lists are short); with `fill` the segments share
+        // the width.
+        Row {
+            id: row
+
+            readonly property real segmentWidth: root.model.length > 0
+                ? (content.width - spacing * (root.model.length - 1)) / root.model.length : 0
+
+            spacing: 2
+
+            Repeater {
+                id: repeater
+
+                model: root.model
+
+                T.AbstractButton {
+                    id: segment
+
+                    required property var modelData
+                    required property int index
+                    readonly property bool selected: modelData.value === root.value
+
+                    objectName: "segment"
+                    width: root.fill ? row.segmentWidth : implicitWidth
+                    topPadding: root.compact ? 6 : 9
+                    bottomPadding: topPadding
+                    leftPadding: root.compact ? 12 : 14
+                    rightPadding: leftPadding
+                    implicitWidth: segmentText.implicitWidth + leftPadding + rightPadding
+                    implicitHeight: segmentText.implicitHeight + topPadding + bottomPadding
+                    hoverEnabled: true
+                    focusPolicy: selected || (root.selectedIndex < 0 && index === 0)
+                                 ? Qt.StrongFocus : Qt.NoFocus
+                    text: modelData.label
+
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: modelData.label
+                    Accessible.checkable: true
+                    Accessible.checked: selected
+
+                    onClicked: {
+                        if (!selected)
+                            root.picked(modelData.value)
+                    }
+
+                    Keys.onPressed: event => {
+                        switch (event.key) {
+                        case Qt.Key_Left:
+                        case Qt.Key_Up:
+                            root.step(-1)
+                            break
+                        case Qt.Key_Right:
+                        case Qt.Key_Down:
+                            root.step(1)
+                            break
+                        case Qt.Key_Home:
+                            root.moveTo(0)
+                            break
+                        case Qt.Key_End:
+                            root.moveTo(root.model.length - 1)
+                            break
+                        case Qt.Key_Return:
+                        case Qt.Key_Enter:
+                            segment.clicked()
+                            break
+                        default:
+                            return
+                        }
+                        event.accepted = true
+                    }
+
+                    background: Rectangle {
+                        objectName: "segmentFill"
+                        radius: root.pill ? height / 2 : 11
+                        color: segment.selected ? root.pal.surface
+                             : segment.hovered ? (root.track === "sunk2" ? root.pal.line : root.pal.sunk2)
+                             : "transparent"
+                    }
+
+                    contentItem: Label {
+                        id: segmentText
+
+                        objectName: "segmentText"
+                        pal: root.pal
+                        text: segment.modelData.label
+                        font: root.segmentFont
+                        color: segment.selected ? root.pal.ink : root.pal.ink2
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        Accessible.ignored: true
+                    }
+
+                    HoverHandler {
+                        cursorShape: Qt.PointingHandCursor
+                    }
+
+                    FocusRing {
+                        pal: root.pal
+                        active: segment.visualFocus
+                        cornerRadius: root.pill ? segment.height / 2 : 11
+                    }
+                }
+            }
+        }
+    }
+}
