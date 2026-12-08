@@ -93,6 +93,16 @@ class RoleListModel(QAbstractListModel):
             return {}
         return dict(zip(self.ROLES, self._rows[row]))
 
+    @Slot(str, result=int)
+    def rowOf(self, key: str) -> int:
+        """:meth:`row_of` for QML."""
+        return self.row_of(key)
+
+    @Slot(str, result="QVariantMap")
+    def byKey(self, key: str) -> dict:
+        """The roles of the row of ``key`` by name; {} when absent."""
+        return self.get(self.row_of(key))
+
 
 def _runs(indexes: list[int]) -> list[tuple[int, int]]:
     """Sorted indexes as ``(first, last)`` runs of consecutive values."""

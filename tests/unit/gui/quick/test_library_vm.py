@@ -418,3 +418,139 @@ def test_timer_slots_log_failures(make_vm, monkeypatch, caplog):
         vm._on_filter_timeout()
     assert [r.getMessage() for r in caplog.records if r.name == "memanga.gui.quick"] == [
         "Library refresh failed", "Library filter refresh failed"]
+
+
+# ── S11: sort, view, the card menu's actions ────────────────────────
+
+def test_sort_choices_in_order(make_vm):
+    vm = make_vm()
+    assert vm.property("sortChoices") == [
+        {"key": "title", "label": "Title A–Z"},
+        {"key": "last_updated", "label": "Last updated"},
+        {"key": "recently_added", "label": "Recently added"},
+        {"key": "chapter_count", "label": "Chapter count"},
+        {"key": "status", "label": "Status"},
+    ]
+
+
+def test_set_sort_stores_saves_and_sorts(make_vm, controller, monkeypatch):
+    vm = make_vm()
+    saves = []
+    monkeypatch.setattr(controller.config, "save", lambda: saves.append(1))
+    seen = _record(vm)
+    vm.setSort("status")
+    assert controller.config.get("gui.sort_by") == "status"
+    assert saves == [1]
+    assert (vm.property("sortBy"), vm.property("sortLabel")) == ("status", "Status")
+    assert _titles(vm) == ["Delta", "Bravo", "alpha", "Charlie", "Echo"]
+    assert seen.resets == 1
+    assert seen.changed == 1
+
+
+def test_an_unknown_sort_changes_nothing(make_vm, controller, monkeypatch):
+    vm = make_vm()
+    saves = []
+    monkeypatch.setattr(controller.config, "save", lambda: saves.append(1))
+    seen = _record(vm)
+    vm.setSort("last_read")
+    assert saves == []
+    assert controller.config.get("gui.sort_by", "title") == "title"
+    assert (seen.changed, seen.resets) == (0, 0)
+
+
+@pytest.mark.parametrize("stored, expected", [(None, "title"), ("chapter_count", "chapter_count"),
+                                              ("bogus", "title")])
+def test_initial_sort_from_the_config(make_vm, controller, stored, expected):
+    if stored is not None:
+        controller.config._data.setdefault("gui", {})["sort_by"] = stored
+    vm = make_vm()
+    assert vm.property("sortBy") == expected
+
+
+@pytest.mark.parametrize("stored, expected", [(None, "grid"), ("list", "list"),
+                                              ("cards", "grid")])
+def test_initial_view_mode_from_the_config(make_vm, controller, stored, expected):
+    if stored is not None:
+        controller.config._data.setdefault("gui", {})["view_mode"] = stored
+    vm = make_vm()
+    assert vm.property("viewMode") == expected
+
+
+def test_set_view_mode_stores_and_leaves_the_model(make_vm, controller, monkeypatch):
+    vm = make_vm()
+    saves = []
+    monkeypatch.setattr(controller.config, "save", lambda: saves.append(1))
+    seen = _record(vm)
+    vm.setViewMode("list")
+    assert controller.config.get("gui.view_mode") == "list"
+    assert saves == [1]
+    assert vm.property("viewMode") == "list"
+    assert seen.changed == 1
+    assert (seen.resets, seen.data) == (0, [])
+    vm.setViewMode("table")
+    assert vm.property("viewMode") == "list"
+    assert saves == [1]
+
+
+def test_continue_reading(make_vm, controller, nav):
+    state = controller.state
+    state.set_reading_progress("Bravo", "4")
+    vm = make_vm()
+    vm.continueReading("Bravo")
+    assert (nav.page, nav.mangaKey) == ("detail", "Bravo")
+    state.add_downloaded_chapter("Bravo", "4")
+    vm.continueReading("Bravo")
+    assert (nav.page, nav.mangaKey, nav.chapter) == ("reader", "Bravo", "4")
+
+
+@pytest.mark.parametrize("slot, options", [
+    ("checkSeries", {"force": True}),
+    ("downloadAll", {"force": True, "queue_all": True, "from_chapter": 0.0}),
+])
+def test_menu_requests(make_vm, controller, nav, slot, options):
+    vm = make_vm()
+    getattr(vm, slot)("Charlie")
+    (manga, state, config, kwargs), = controller.worker.checks
+    assert [m["title"] for m in manga] == ["Charlie"]
+    assert (state, config) == (controller.state, controller.config)
+    assert kwargs == options
+    assert nav.page == "downloads"
+
+
+@pytest.mark.parametrize("slot", ["checkSeries", "downloadAll"])
+def test_menu_requests_offline(make_vm, controller, nav, slot):
+    vm = make_vm()
+    controller.network.is_online = False
+    getattr(vm, slot)("Charlie")
+    assert controller.worker.checks == []
+    assert controller.toasts.shown == [("You're offline. Connect to download new chapters.",
+                                        "warning")]
+    assert nav.page == "library"
+
+
+def test_set_status(make_vm, controller, monkeypatch):
+    vm = make_vm()
+    saves = []
+    monkeypatch.setattr(controller.config, "save", lambda: saves.append(1))
+    published = []
+    monkeypatch.setattr(controller.events, "publish",
+                        lambda event, data=None: published.append((event, data)))
+    vm.setStatus("alpha", "completed")
+    assert saves == [1]
+    assert published == [("library_updated", {"title": "alpha", "action": "status"})]
+    entry = next(m for m in controller.config.get("manga") if m["title"] == "alpha")
+    assert entry["status"] == "completed"
+    assert vm.model.get(0)["statusLabel"] == "Completed"
+    assert _chips(vm)[2] == ("plan", "Plan to read", "0", False)
+    assert _chips(vm)[4] == ("completed", "Completed", "1", False)
+
+
+def test_an_unknown_status_is_ignored(make_vm, controller, monkeypatch):
+    vm = make_vm()
+    saves = []
+    monkeypatch.setattr(controller.config, "save", lambda: saves.append(1))
+    vm.setStatus("alpha", "finished")
+    vm.setStatus("nobody", "completed")
+    assert saves == []
+    entry = next(m for m in controller.config.get("manga") if m["title"] == "alpha")
+    assert entry["status"] == "plan"

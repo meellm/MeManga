@@ -1,7 +1,9 @@
 pragma ComponentBehavior: Bound
 // A segmented choice (radio group): one tab stop, entered at the selected
 // segment and left by Tab / Backtab from any segment; arrows, Home and End pick a neighbour. The owner binds `value`
-// and applies `picked`; the control never changes `value` itself.
+// and applies `picked`; the control never changes `value` itself. A
+// segment with a `glyph` shows that 14 px icon in place of its label (the
+// label stays its accessible name).
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Theme
@@ -11,12 +13,13 @@ T.Control {
 
     required property string label
     property Scheme pal: Theme.palette
-    property var model: [] // [{ value, label }]
+    property var model: [] // [{ value, label, glyph (optional) }]
     property string value: ""
     property bool compact: false
     property bool fill: false // segments share the width equally
     property bool pill: false
     property string track: "sunk" // "sunk" or "sunk2"
+    property string currentDescription: "" // accessible description of the selected segment
 
     readonly property font segmentFont: compact ? Theme.sans(12.5, Font.Medium)
                                                 : Theme.sans(13.5, Font.Medium)
@@ -110,6 +113,7 @@ T.Control {
                     required property var modelData
                     required property int index
                     readonly property bool selected: modelData.value === root.value
+                    readonly property string glyph: modelData.glyph || ""
 
                     objectName: "segment"
                     width: root.fill ? row.segmentWidth : implicitWidth
@@ -117,8 +121,8 @@ T.Control {
                     bottomPadding: topPadding
                     leftPadding: root.compact ? 12 : 14
                     rightPadding: leftPadding
-                    implicitWidth: segmentText.implicitWidth + leftPadding + rightPadding
-                    implicitHeight: segmentText.implicitHeight + topPadding + bottomPadding
+                    implicitWidth: segmentContent.implicitWidth + leftPadding + rightPadding
+                    implicitHeight: segmentContent.implicitHeight + topPadding + bottomPadding
                     hoverEnabled: true
                     // The focused segment stays a tab stop until the focus
                     // has moved: Qt 6.8 refuses (with a warning) to take
@@ -132,6 +136,7 @@ T.Control {
                     Accessible.name: modelData.label
                     Accessible.checkable: true
                     Accessible.checked: selected
+                    Accessible.description: selected ? root.currentDescription : ""
 
                     onClicked: {
                         if (!selected)
@@ -178,17 +183,36 @@ T.Control {
                              : "transparent"
                     }
 
-                    contentItem: Label {
-                        id: segmentText
+                    contentItem: Item {
+                        id: segmentContent
 
-                        objectName: "segmentText"
-                        pal: root.pal
-                        text: segment.modelData.label
-                        font: root.segmentFont
-                        color: segment.selected ? root.pal.ink : root.pal.ink2
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        Accessible.ignored: true
+                        implicitWidth: segment.glyph !== "" ? 14 : segmentText.implicitWidth
+                        implicitHeight: segment.glyph !== "" ? 14 : segmentText.implicitHeight
+
+                        Label {
+                            id: segmentText
+
+                            objectName: "segmentText"
+                            anchors.fill: parent
+                            visible: segment.glyph === ""
+                            pal: root.pal
+                            text: segment.modelData.label
+                            font: root.segmentFont
+                            color: segment.selected ? root.pal.ink : root.pal.ink2
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            Accessible.ignored: true
+                        }
+
+                        Icon {
+                            objectName: "segmentGlyph"
+                            anchors.centerIn: parent
+                            visible: segment.glyph !== ""
+                            pal: root.pal
+                            name: segment.glyph
+                            size: 14
+                            color: segment.selected ? root.pal.ink : root.pal.ink2
+                        }
                     }
 
                     HoverHandler {

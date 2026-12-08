@@ -345,3 +345,58 @@ the page. `test_buttons.py` adds the PillButton overrides (fill, paddings,
 size and weight, the hover variant, the trailing icon).
 `test_navigation.py` now expects the first-launch screen in the empty
 library of the shared services, and the reader's placeholder page.
+
+## S11
+
+Covers: the sort, the view mode and the card menu's actions
+(`test_library_vm.py`), the new row roles (`test_library_model.py`) and
+the model's lookups by key (`test_role_list_model.py`).
+
+| Widget behaviour or test | Qt Quick counterpart |
+|---|---|
+| `pages/test_pages.py::TestLibraryPage::test_set_view_mode_persists` | `test_library_vm.py::test_set_view_mode_stores_and_leaves_the_model` |
+| `LibraryPage._on_sort_change` (`gui.sort_by` stored; no widget test) | `test_library_vm.py::test_set_sort_stores_saves_and_sorts`, `test_an_unknown_sort_changes_nothing`, `test_initial_sort_from_the_config` |
+| `pages/test_library_improvements.py::TestStatusSet::test_menu_offers_every_status` | `test_library_vm.py::test_set_status`, `test_an_unknown_status_is_ignored`; `tests/qml/test_library_tools.py::test_right_click_opens_the_card_menu_at_the_pointer` |
+| `LibraryPage._ctx_check` (no widget test) | `test_library_vm.py::test_menu_requests[checkSeries-…]` |
+| `LibraryPage._ctx_download_all` (issue #15, `from_chapter=0.0`; no widget test) | `test_library_vm.py::test_menu_requests[downloadAll-…]` |
+| `LibraryPage._continue_reading` from the menu (no widget test) | `test_library_vm.py::test_continue_reading` |
+
+Changed by decision (design S11): the sort is a pill menu of the same five
+stored choices; "Last read" is not added (`gui.sort_by` is a validated
+choice of five, and the hero card already answers "what was I reading":
+a reduction of D06). The card menu has "Continue Ch. N" and no "Remove…"
+yet (S22 adds it with its dialog). Offline, "Check for updates" and
+"Download all" show the offline warning instead of queueing a check that
+fails.
+
+### S11 window (`tests/qml/test_library_tools.py`)
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `test_keyboard_navigation.py::TestCardsAnswerKeys::test_manga_card` (Shift+F10, Menu) | `test_keys_open_the_card_menu[menu]`, `[shift+f10]` (F10 alone opens nothing) |
+| `test_keyboard_navigation.py::TestCardsAnswerKeys::test_manga_row` | `test_list_rows_open_and_move`, `test_list_row_space_and_menu_key` |
+| `test_keyboard_navigation.py::test_focus_returns_to_card_after_quick_action` | `test_set_status_keeps_focus_on_the_card`, `test_set_status_out_of_the_filter_moves_focus_to_the_first_card`, `test_set_status_of_the_last_shown_card_moves_focus_to_the_all_chip` |
+| `test_keyboard_navigation.py::TestKeyHelpers::test_context_menu_keys` | `test_keys_open_the_card_menu` |
+| `test_accessibility_names.py::TestLibrary::test_filter_sort_and_view_toggles_are_named` | `test_sort_pill_and_menu` ("Sort by, Title A–Z"), `test_view_switch` ("Grid view", "List view") |
+| `test_accessibility_names.py::TestLibrary::test_current_view_is_described` | `test_view_switch` ("Current view" on the selected segment) |
+| `pages/test_library_improvements.py::TestCovers::test_list_rows_and_the_rail_take_the_cover_too` (list rows) | `test_list_rows` (`rowCover`) |
+
+Changed by decision: the segment that is not selected has no description
+(the widget page said "Show covers in a grid" and "Show a compact list").
+Not carried: `pages/test_library_improvements.py::TestListRowProgress`
+("No source · read to N" on source-free rows): the design's list row
+shows the source and "N/M read"; a series without a source shows an
+empty source line. This needs a design decision.
+
+Additions: the header's wrap with the tools (one row when everything
+fits, tools and filter together on the next row otherwise), the sort menu
+by pointer and keyboard (Down opens on the current choice, Escape keeps
+the sort), the list row's columns and the read column below 640 px, the
+menu at the pointer, the Continue row only with a reading position, and
+the menu actions' calls. `test_selection_controls.py` adds the glyph
+segments, `test_role_list_model.py` the lookups by key. The S09 header
+tests (`test_header_on_one_row_at_1100`,
+`test_header_wraps_the_filter_then_the_chips`) moved here with the tools:
+`test_header_one_row_when_everything_fits`,
+`test_header_moves_tools_and_filter_together`,
+`test_header_at_1100_follows_the_fit_rule`.

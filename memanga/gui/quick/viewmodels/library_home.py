@@ -15,6 +15,7 @@ from typing import Any
 
 from ....chapters import chapter_order_key
 from ..core import strings
+from ..models.library import primary_source
 
 SEP = " · "
 EYEBROW_RESUME = "Pick up where you left off"
@@ -38,16 +39,6 @@ def _chapters(count: int) -> str:
 
 def _new_chapters(count: int) -> str:
     return f"{count} new {'chapter' if count == 1 else 'chapters'}"
-
-
-def primary_source(manga: dict) -> str:
-    """The series' first source domain, else its single source, else ""."""
-    sources = manga.get("sources")
-    if isinstance(sources, list) and sources and isinstance(sources[0], dict):
-        source = sources[0].get("source")
-        if source:
-            return str(source)
-    return str(manga.get("source") or "")
 
 
 def _counts(title: str, state) -> tuple[int, int]:

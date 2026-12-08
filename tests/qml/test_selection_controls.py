@@ -350,6 +350,43 @@ def test_segment_names_and_checked_state_for_assistive_tech(quick_window, make_i
     assert_quiet(quick_window)
 
 
+GLYPH_SEGMENTS = """Segmented {
+    label: "View"
+    compact: true
+    pill: true
+    value: "grid"
+    currentDescription: "Current view"
+    model: [{ value: "grid", label: "Grid view", glyph: "grid" },
+            { value: "list", label: "List view", glyph: "list" }]
+}"""
+
+
+def test_glyph_segments_show_icons_named_by_their_labels(quick_window, make_item, named_items,
+                                                         assert_quiet):
+    control = _make(make_item, GLYPH_SEGMENTS)
+    segments = _segments(named_items, control)
+    for segment in segments:
+        glyph = _one(named_items, segment, "segmentGlyph")
+        assert glyph.property("visible") is True
+        assert (glyph.property("width"), glyph.property("height")) == (14, 14)
+        assert _one(named_items, segment, "segmentText").property("visible") is False
+        assert segment.property("implicitWidth") == 14 + 12 + 12
+    assert [_hex(_one(named_items, s, "segmentGlyph").property("color")) for s in segments] == [
+        INK, INK2]
+    states = [(_accessible(s).property("name"), _accessible(s).property("description"))
+              for s in segments]
+    assert states == [("Grid view", "Current view"), ("List view", "")]
+    assert_quiet(quick_window)
+
+
+def test_text_segments_have_no_glyph(quick_window, make_item, named_items, assert_quiet):
+    control = _segmented(make_item)
+    for segment in _segments(named_items, control):
+        assert _one(named_items, segment, "segmentGlyph").property("visible") is False
+        assert _one(named_items, segment, "segmentText").property("visible") is True
+    assert_quiet(quick_window)
+
+
 # ── Chip ────────────────────────────────────────────────────────────
 
 def _chip(make_item, extra=""):

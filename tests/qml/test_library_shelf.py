@@ -1,6 +1,7 @@
 """The library shelf: header chips and filter, the card grid's maths, the
 cards, keys, lazy card content and the no-match state. (An empty library
-shows the first-launch screen: test_library_home.py.)"""
+shows the first-launch screen: test_library_home.py; the header's wrapping
+with the sort and view tools: test_library_tools.py.)"""
 
 from __future__ import annotations
 
@@ -448,44 +449,6 @@ def test_resize_does_not_build_everything(qtbot, page, quick_window, named_items
 
 
 # 12
-def test_header_on_one_row_at_1100(page, quick_window, find, assert_quiet):
-    header = find(page, "shelfHeader")
-    field = find(page, "shelfFilter")
-    heading = find(page, "shelfHeading")
-    chips = find(page, "shelfChips")
-    assert header.property("oneRow") is True
-    assert field.property("width") == 200
-    assert field.property("x") + 200 == pytest.approx(1034, abs=0.51)
-    assert chips.property("x") == pytest.approx(heading.property("width") + 22, abs=0.51)
-    assert field.property("y") < heading.property("y") + heading.property("height")
-    assert header.property("height") == pytest.approx(header.property("firstRowHeight"))
-    assert_quiet(quick_window)
-
-
-def test_header_wraps_the_filter_then_the_chips(page, quick_window, find, assert_quiet):
-    header = find(page, "shelfHeader")
-    field = find(page, "shelfFilter")
-    heading = find(page, "shelfHeading")
-    chips = find(page, "shelfChips")
-    beside = heading.property("implicitWidth") + 22 + header.property("chipsWidth")
-
-    header.setProperty("width", beside + 22 + 200 - 1)
-    assert (header.property("oneRow"), header.property("chipsBeside")) == (False, True)
-    assert field.property("x") == 0
-    assert field.property("y") == pytest.approx(header.property("firstRowHeight") + 10)
-
-    header.setProperty("width", beside - 1)
-    assert header.property("chipsBeside") is False
-    assert (chips.property("x"), chips.property("y")) == (
-        0, pytest.approx(heading.property("height") + 10))
-    assert field.property("y") == pytest.approx(chips.property("y") + chips.property("height")
-                                                + 10)
-    assert header.property("height") == pytest.approx(field.property("y")
-                                                      + field.property("height"))
-    assert_quiet(quick_window)
-
-
-# 13
 def test_accessible_names(page, quick_window, shelf, named_items, assert_quiet):
     chips = _chips(named_items, page)
     assert _accessible(chips[1]).property("name") == "Reading, 3 series"

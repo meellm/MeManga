@@ -1,0 +1,95 @@
+pragma ComponentBehavior: Bound
+// The shelf's card menu, one for the page, opened for one series: continue
+// reading (when there is a reading position), check for updates, download
+// all, and the reading status.
+import QtQuick
+import MeManga.Controls
+import MeManga.Theme
+
+Menu {
+    id: root
+
+    property string key: ""
+    property string continueChapter: ""
+    property string status: ""
+    // Whether it was opened from the keyboard; focus then goes back with
+    // a ring.
+    property bool byKey: false
+    property var statuses: [] // [{key, label}] in the status order
+
+    // Continue, Check, Download all, the separator and the section.
+    readonly property int firstStatusIndex: 5
+
+    signal continueChosen(string key)
+    signal checkChosen(string key)
+    signal downloadChosen(string key)
+    signal statusChosen(string key, string status)
+
+    // `row` is the series' model row (key, continueChapter, status).
+    function openFor(row, anchor, x, y, fromKeyboard) {
+        key = row.key || ""
+        continueChapter = row.continueChapter || ""
+        status = row.status || ""
+        byKey = fromKeyboard
+        popup(anchor, x, y)
+        if (fromKeyboard) {
+            const first = edgeIndex(1)
+            if (first >= 0) {
+                currentIndex = first
+                itemAt(first).forceActiveFocus(Qt.TabFocusReason)
+            }
+        }
+    }
+
+    objectName: "cardMenu"
+
+    MenuItem {
+        objectName: "menuContinue"
+        pal: root.pal
+        text: qsTr("Continue Ch. %1").arg(root.continueChapter)
+        // Hidden rows take no room and no highlight.
+        visible: root.continueChapter !== ""
+        enabled: visible
+        height: visible ? implicitHeight : 0
+        onTriggered: root.continueChosen(root.key)
+    }
+    MenuItem {
+        objectName: "menuCheck"
+        pal: root.pal
+        text: qsTr("Check for updates")
+        onTriggered: root.checkChosen(root.key)
+    }
+    MenuItem {
+        objectName: "menuDownloadAll"
+        pal: root.pal
+        text: qsTr("Download all")
+        onTriggered: root.downloadChosen(root.key)
+    }
+    MenuSeparator {
+        pal: root.pal
+    }
+    MenuSection {
+        pal: root.pal
+        text: qsTr("Status")
+    }
+    // One radio row per status, after the section; the series' status is
+    // checked. A fixed count: the rows are kept while the labels change.
+    Instantiator {
+        model: root.statuses.length
+
+        delegate: MenuItem {
+            required property int index
+            readonly property var choice: root.statuses[index] || ({})
+
+            objectName: "menuStatus"
+            pal: root.pal
+            radio: true
+            text: choice.label || ""
+            checked: root.status !== "" && root.status === choice.key
+            onTriggered: root.statusChosen(root.key, choice.key || "")
+        }
+
+        onObjectAdded: (index, object) => root.insertItem(root.firstStatusIndex + index, object)
+        onObjectRemoved: (index, object) => root.removeItem(object)
+    }
+}

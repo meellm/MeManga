@@ -1,9 +1,11 @@
 pragma ComponentBehavior: Bound
-// The shelf's header: the "Shelf" title, the status chips and the text
-// filter, wrapped like a flex row with a spacer before the filter: 22 px
-// between blocks and 10 px between rows. When all three fit, the filter
-// sits at the right edge; otherwise it drops to its own row, and when the
-// chips do not fit beside the title they drop below it and wrap.
+// The shelf's header: the "Shelf" title, the status chips, the sort and
+// view tools and the text filter, wrapped like a flex row with a spacer
+// before the tools: 22 px between blocks, 10 px between rows, the tools
+// 12 px before the filter. When everything fits, tools and filter sit at
+// the right edge; otherwise they move together to their own row (tools
+// left, filter right), and when the chips do not fit beside the title
+// they drop below it and wrap.
 import QtQuick
 import MeManga.Controls
 import MeManga.Theme
@@ -14,10 +16,16 @@ Item {
     required property Scheme pal
     required property var chips // [{key, label, count, selected, a11yName}]
     property string query
+    property string sortLabel
+    property string sortBy
+    property var sortChoices: []
+    property string viewMode: "grid"
     readonly property alias filterField: field
+    readonly property alias tools: tools
 
     readonly property int gapX: 22
     readonly property int gapY: 10
+    readonly property int toolsGap: 12
     readonly property int chipSpacing: 6
     readonly property real filterWidth: Math.min(200, width)
     // The chips' width on one line.
@@ -30,19 +38,34 @@ Item {
         }
         return total + Math.max(0, chipRepeater.count - 1) * chipSpacing
     }
+    // Tools and filter, which always move together.
+    readonly property real trailWidth: tools.width + toolsGap + filterWidth
+    readonly property real trailHeight: Math.max(tools.height, field.height)
     readonly property bool chipsBeside: heading.implicitWidth + gapX + chipsWidth <= width
     readonly property bool oneRow: chipsBeside && heading.implicitWidth + gapX + chipsWidth
-                                                  + gapX + filterWidth <= width
+                                                  + gapX + trailWidth <= width
     readonly property real firstRowHeight: Math.max(heading.height,
                                                     chipsBeside ? chipFlow.height : 0,
-                                                    oneRow ? field.height : 0)
+                                                    oneRow ? trailHeight : 0)
     readonly property real chipsBottom: chipsBeside ? firstRowHeight
                                                     : chipFlow.y + chipFlow.height
+    // The top and height of the tools and filter's row.
+    readonly property real trailTop: oneRow ? 0 : chipsBottom + gapY
+    readonly property real trailRowHeight: oneRow ? firstRowHeight : trailHeight
 
     signal statusPicked(string key)
     signal queryEdited(string text)
+    signal sortPicked(string key)
+    signal viewPicked(string mode)
 
-    implicitHeight: oneRow ? firstRowHeight : field.y + field.height
+    // Focuses the chip at `index` ("All" is 0).
+    function focusChip(index, reason) {
+        const chip = chipRepeater.itemAt(index)
+        if (chip)
+            chip.forceActiveFocus(reason)
+    }
+
+    implicitHeight: oneRow ? firstRowHeight : trailTop + trailHeight
     height: implicitHeight
 
     Heading {
@@ -89,12 +112,27 @@ Item {
         }
     }
 
+    ShelfTools {
+        id: tools
+
+        objectName: "shelfTools"
+        x: root.oneRow ? field.x - root.toolsGap - width : 0
+        y: root.trailTop + (root.trailRowHeight - height) / 2
+        pal: root.pal
+        sortLabel: root.sortLabel
+        sortBy: root.sortBy
+        sortChoices: root.sortChoices
+        viewMode: root.viewMode
+        onSortPicked: key => root.sortPicked(key)
+        onViewPicked: mode => root.viewPicked(mode)
+    }
+
     TextField {
         id: field
 
         objectName: "shelfFilter"
-        x: root.oneRow ? root.width - width : 0
-        y: root.oneRow ? (root.firstRowHeight - height) / 2 : root.chipsBottom + root.gapY
+        x: root.width - width
+        y: root.trailTop + (root.trailRowHeight - height) / 2
         width: root.filterWidth
         pal: root.pal
         shape: "pill"

@@ -7,7 +7,10 @@ the last keystroke, and library events arriving together cause one refresh
 mark the shelf stale; it refreshes when the page is shown again.
 
 The cards above the shelf (the hero, the new chapters) and the
-first-launch texts are refreshed with it (``library_home``).
+first-launch texts are refreshed with it (``library_home``). The sort and
+the view (grid or list) are stored in the config (``gui.sort_by``,
+``gui.view_mode``), and the card menu's actions are the widget page's
+context menu.
 """
 
 from __future__ import annotations
@@ -21,7 +24,8 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 
 from ..core import strings
 from ..core.guard import guarded
-from ..models.library import LibraryModel, build_row, filter_and_sort, status_counts
+from ..models.library import (SORT_KEYS, LibraryModel, build_row, filter_and_sort,
+                              status_counts)
 from . import library_home
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -36,9 +40,20 @@ FILTERS = ("all", *strings.STATUS_ORDER)
 REFRESH_EVENTS = ("check_complete_silent", "download_complete", "chapter_read",
                   "chapter_removed", "library_updated")
 OFFLINE_TOAST = "You're offline. Connect to download new chapters."
+SORT_LABELS = {"title": "Title A–Z", "last_updated": "Last updated",
+               "recently_added": "Recently added", "chapter_count": "Chapter count",
+               "status": "Status"}
+VIEW_MODES = ("grid", "list")
 # (statusFilter, query, chips, total, empty, noMatches, hero, newRows,
-# newTotal, caughtUpText, facts): what QML reads, by position.
-HERO, NEW_ROWS, NEW_TOTAL, CAUGHT_UP, FACTS = range(6, 11)
+# newTotal, caughtUpText, facts, sortBy, viewMode): what QML reads, by
+# position.
+HERO, NEW_ROWS, NEW_TOTAL, CAUGHT_UP, FACTS, SORT_BY, VIEW_MODE = range(6, 13)
+
+
+def stored_choice(config, key: str, choices, default: str) -> str:
+    """A stored choice; the default when unset or unknown."""
+    value = config.get(key, default) if config is not None else default
+    return value if value in choices else default
 
 
 def chip_maps(counts: dict[str, int], selected: str) -> list[dict]:
@@ -75,7 +90,7 @@ class LibraryViewModel(QObject):
         self._now: Callable[[], datetime] = datetime.now
         # The values QML reads (see HERO), as last announced.
         self._values = ("all", "", chip_maps({}, "all"), 0, True, False, {}, [], 0,
-                        library_home.NOT_CHECKED, {})
+                        library_home.NOT_CHECKED, {}, "title", "grid")
         self._filter_timer = self._timer(FILTER_MS, self._on_filter_timeout)
         self._refresh_timer = self._timer(REFRESH_MS, self._on_refresh_timeout)
         if controller is not None:
@@ -125,6 +140,18 @@ class LibraryViewModel(QObject):
     def _get_facts(self) -> dict:
         return self._values[FACTS]
 
+    def _get_sort_by(self) -> str:
+        return self._values[SORT_BY]
+
+    def _get_sort_label(self) -> str:
+        return SORT_LABELS[self._values[SORT_BY]]
+
+    def _get_sort_choices(self) -> list:
+        return [{"key": key, "label": SORT_LABELS[key]} for key in SORT_KEYS]
+
+    def _get_view_mode(self) -> str:
+        return self._values[VIEW_MODE]
+
     model = Property(LibraryModel, _get_model, constant=True)
     chips = Property("QVariantList", _get_chips, notify=changed)
     statusFilter = Property(str, _get_status_filter, notify=changed)
@@ -141,6 +168,10 @@ class LibraryViewModel(QObject):
     caughtUpText = Property(str, _get_caught_up_text, notify=changed)
     # The first-launch texts: sources, formats, kindle, folder.
     facts = Property("QVariantMap", _get_facts, notify=changed)
+    sortBy = Property(str, _get_sort_by, notify=changed)
+    sortLabel = Property(str, _get_sort_label, notify=changed)
+    sortChoices = Property("QVariantList", _get_sort_choices, constant=True)
+    viewMode = Property(str, _get_view_mode, notify=changed)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -195,7 +226,7 @@ class LibraryViewModel(QObject):
         """Ask for the series' new chapters, then show the downloads."""
         manga = self._entry(key)
         if manga is not None:
-            self._request([manga])
+            self._request([manga], force=True, queue_all=True)
 
     @Slot()
     @guarded
@@ -207,7 +238,81 @@ class LibraryViewModel(QObject):
             return
         pending = library_home.pending_series(self._manga_list(), controller.state)
         if pending:
-            self._request(pending)
+            self._request(pending, force=True, queue_all=True)
+
+    @Slot(str)
+    @guarded
+    def setSort(self, key: str) -> None:
+        """Sort the shelf by ``key`` (one of ``SORT_KEYS``) and store it."""
+        controller = self._controller
+        if controller is None or key not in SORT_KEYS:
+            return
+        controller.config.set("gui.sort_by", key)
+        controller.config.save()
+        self.refresh()
+
+    @Slot(str)
+    @guarded
+    def setViewMode(self, mode: str) -> None:
+        """Show the shelf as a grid or a list and store it."""
+        controller = self._controller
+        if controller is None or mode not in VIEW_MODES:
+            return
+        controller.config.set("gui.view_mode", mode)
+        controller.config.save()
+        if mode != self._values[VIEW_MODE]:
+            self._values = (*self._values[:VIEW_MODE], mode, *self._values[VIEW_MODE + 1:])
+            self.changed.emit()
+
+    @Slot(str)
+    @guarded
+    def continueReading(self, key: str) -> None:
+        """The card menu's "Continue": the reader at the series' reading
+        position when that chapter is on disk, else the series page."""
+        manga = self._entry(key)
+        if manga is None:
+            return
+        progress = self._controller.state.get_reading_progress(manga["title"]) or {}
+        chapter = progress.get("last_chapter")
+        self._resume(manga["title"], "" if chapter is None else str(chapter))
+
+    @Slot(str)
+    @guarded
+    def checkSeries(self, key: str) -> None:
+        """Check the series for new chapters, then show the downloads."""
+        manga = self._entry(key)
+        if manga is not None:
+            self._request([manga], force=True)
+
+    @Slot(str)
+    @guarded
+    def downloadAll(self, key: str) -> None:
+        """Download every listed chapter of the series that is not on disk,
+        then show the downloads."""
+        manga = self._entry(key)
+        if manga is None:
+            return
+        # Issue #15: don't wipe the `downloaded` list — that's what was
+        # causing already-on-disk (already read) chapters to be queued
+        # again. The request carries its own start (as `memanga check
+        # --all`), so every listed chapter that isn't downloaded is
+        # selected, chapter 0 and unnumbered ones included, and the
+        # stored last-chapter cursor is left as it is.
+        self._request([manga], force=True, queue_all=True, from_chapter=0.0)
+
+    @Slot(str, str)
+    @guarded
+    def setStatus(self, key: str, status: str) -> None:
+        """Set the series' reading status (one of ``STATUS_ORDER``)."""
+        manga = self._entry(key)
+        if manga is None or status not in strings.STATUS_ORDER:
+            return
+        manga["status"] = status
+        controller = self._controller
+        controller.config.save()
+        controller.events.publish("library_updated", {"title": manga["title"],
+                                                      "action": "status"})
+        self.refresh()
 
     def refresh(self) -> None:
         """Rebuild the rows and the chips; ``changed`` only when a value
@@ -218,13 +323,14 @@ class LibraryViewModel(QObject):
         controller = self._controller
         if controller is None:
             shelf = (chip_maps({}, self._status_filter), 0, True, False)
-            home = ({}, [], 0, library_home.NOT_CHECKED, {})
+            home = ({}, [], 0, library_home.NOT_CHECKED, {}, "title", "grid")
         else:
             config = controller.config
             state = controller.state
             manga_list = self._manga_list()
+            sort_by = stored_choice(config, "gui.sort_by", SORT_KEYS, "title")
             shown = filter_and_sort(manga_list, state, self._status_filter,
-                                    self._query, config.get("gui.sort_by", "title"))
+                                    self._query, sort_by)
             self._model.set_rows([build_row(manga, state) for manga in shown])
             counts = status_counts(manga_list)
             total = counts["all"]
@@ -236,7 +342,8 @@ class LibraryViewModel(QObject):
                 self._facts = library_home.first_launch_facts(config)
             home = (hero, rows, new_total,
                     library_home.caught_up_text(state.get("last_check"), self._now()),
-                    self._facts)
+                    self._facts, sort_by,
+                    stored_choice(config, "gui.view_mode", VIEW_MODES, "grid"))
         values = (self._status_filter, self._query, *shelf, *home)
         if values != self._values:
             self._values = values
@@ -286,14 +393,13 @@ class LibraryViewModel(QObject):
         return False
 
     def _request(self, manga_list: list[dict], **options) -> None:
-        """Check ``manga_list`` and queue what is found (the series page's
-        "download" request), then show the downloads. Offline: a warning
-        and nothing else."""
+        """Check ``manga_list`` with ``options`` (the worker's), then show
+        the downloads. Offline: a warning and nothing else."""
         if self._offline():
             return
         controller = self._controller
         controller.worker.check_updates(manga_list, controller.state, controller.config,
-                                        force=True, queue_all=True, **options)
+                                        **options)
         if self._nav is not None:
             self._nav.go("downloads")
 

@@ -136,3 +136,13 @@ def test_get_returns_the_role_map(model):
     assert model.get(0) == {"key": "a", "name": "Alpha", "size": 1}
     assert model.get(6) == {}
     assert model.get(-1) == {}
+
+
+def test_by_key_returns_the_role_map(model):
+    assert model.byKey("a") == {"key": "a", "name": "Alpha", "size": 1}
+    assert model.byKey("zz") == {}
+
+
+def test_row_of_for_qml(model):
+    assert model.rowOf("d") == 3
+    assert model.rowOf("zz") == -1

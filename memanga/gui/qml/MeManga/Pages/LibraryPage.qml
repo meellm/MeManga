@@ -1,7 +1,8 @@
 pragma ComponentBehavior: Bound
 // The library page (App.library): the hero and new-chapter cards above the
-// shelf of series with its status chips and text filter; the first-launch
-// screen while the library is empty. Ctrl+F goes to the filter.
+// shelf of series (a grid or a list) with its status chips, sort, view
+// switch and text filter; the first-launch screen while the library is
+// empty. Ctrl+F goes to the filter. Every card and row has a menu.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -16,9 +17,38 @@ Item {
     readonly property Item initialFocusItem: homeCards.visible ? homeCards.primaryButton : null
     readonly property LibraryViewModel library: App.library
     readonly property bool filled: !library.empty
+    readonly property bool listView: library.viewMode === "list"
 
     // "Add manga" from the first-launch screen.
     signal addRequested()
+
+    // After a card menu closed: focus to the card or row of `key`, else
+    // the first one shown, else the "All" chip. Nothing when an action
+    // left the page.
+    function refocus(key, byKey) {
+        if (!visible || !filled)
+            return
+        const reason = byKey ? Qt.TabFocusReason : Qt.OtherFocusReason
+        if (listView) {
+            if (list.focusKey(key, reason))
+                return
+            if (list.visible && list.count > 0) {
+                list.focusRow(0, reason)
+                return
+            }
+        } else {
+            if (grid.focusKey(key, reason))
+                return
+            if (grid.visible && grid.count > 0) {
+                grid.focusCard(0, reason)
+                return
+            }
+        }
+        header.focusChip(0, reason)
+    }
+    function openMenu(key, anchor, x, y, fromKeyboard) {
+        cardMenu.openFor(library.model.byKey(key), anchor, x, y, fromKeyboard)
+    }
 
     function focusFilter() {
         const field = header.filterField
@@ -87,8 +117,14 @@ Item {
             pal: root.pal
             chips: root.library.chips
             query: root.library.query
+            sortLabel: root.library.sortLabel
+            sortBy: root.library.sortBy
+            sortChoices: root.library.sortChoices
+            viewMode: root.library.viewMode
             onStatusPicked: key => root.library.setStatusFilter(key)
             onQueryEdited: text => root.library.setQuery(text)
+            onSortPicked: key => root.library.setSort(key)
+            onViewPicked: mode => root.library.setViewMode(mode)
         }
 
         Item {
@@ -104,12 +140,29 @@ Item {
             width: parent ? parent.width : 0
             pal: root.pal
             model: root.library.model
-            visible: root.filled && !root.library.noMatches
+            visible: root.filled && !root.library.noMatches && !root.listView
             // The grid's top in the scroller's content is the column's
             // offset plus its own place in the column.
             viewTop: scroller.contentY - (parent ? parent.y : 0) - y
             viewHeight: scroller.height
             onOpened: key => root.library.open(key)
+            onMenuRequested: (key, anchor, x, y, fromKeyboard) => root.openMenu(key, anchor, x, y,
+                                                                                fromKeyboard)
+        }
+
+        ShelfList {
+            id: list
+
+            objectName: "shelfList"
+            width: parent ? parent.width : 0
+            pal: root.pal
+            model: root.library.model
+            visible: root.filled && !root.library.noMatches && root.listView
+            viewTop: scroller.contentY - (parent ? parent.y : 0) - y
+            viewHeight: scroller.height
+            onOpened: key => root.library.open(key)
+            onMenuRequested: (key, anchor, x, y, fromKeyboard) => root.openMenu(key, anchor, x, y,
+                                                                                fromKeyboard)
         }
 
         Item {
@@ -145,5 +198,18 @@ Item {
                 }
             }
         }
+    }
+
+    CardMenu {
+        id: cardMenu
+
+        pal: root.pal
+        statuses: root.library.chips.slice(1)
+        onContinueChosen: key => root.library.continueReading(key)
+        onCheckChosen: key => root.library.checkSeries(key)
+        onDownloadChosen: key => root.library.downloadAll(key)
+        onStatusChosen: (key, status) => root.library.setStatus(key, status)
+        // After the model has followed the action.
+        onClosed: Qt.callLater(root.refocus, cardMenu.key, cardMenu.byKey)
     }
 }

@@ -6,7 +6,8 @@ from __future__ import annotations
 import pytest
 
 from memanga.gui.quick.models.library import (LibraryModel, a11y_name, badge_text, build_row,
-                                              filter_and_sort, status_counts, sub_line)
+                                              filter_and_sort, read_text, status_counts,
+                                              sub_line)
 
 pytestmark = pytest.mark.usefixtures("qapp_session")
 
@@ -78,7 +79,8 @@ def test_build_row_fills_every_role(state):
         "key": title, "title": title, "coverUrl": "https://covers.test/p.jpg",
         "status": "on-hold", "statusLabel": "On hold", "statusTone": "amber",
         "subLine": "On hold · Ch. 3", "badge": "2", "hasProgress": True,
-        "a11yName": "Paused One, On hold, read 3 of 12 chapters, 2 new",
+        "a11yName": "Paused One, On hold, read 3 of 12 chapters, 2 new", "source": "",
+        "readText": "3/12 read", "continueChapter": "3",
     }
 
 
@@ -87,7 +89,8 @@ def test_build_row_without_state(state):
     assert row == {
         "key": "Bare", "title": "Bare", "coverUrl": "", "status": "reading",
         "statusLabel": "Reading", "statusTone": "accent", "subLine": "Reading", "badge": "",
-        "hasProgress": False, "progress": 0.0, "a11yName": "Bare, Reading",
+        "hasProgress": False, "progress": 0.0, "a11yName": "Bare, Reading", "source": "",
+        "readText": "", "continueChapter": "",
     }
 
 
@@ -203,3 +206,25 @@ def test_status_counts_cover_the_whole_library():
 def test_status_counts_of_nothing():
     assert status_counts([]) == {"all": 0, "reading": 0, "plan": 0, "on-hold": 0,
                                  "completed": 0, "dropped": 0}
+
+
+def test_source_role_is_the_first_source_then_the_single_one(state):
+    sourced = {"title": "A", "source": "old.test",
+               "sources": [{"source": "mangapill.com"}, {"source": "mangadex.org"}]}
+    assert _row(sourced, state)["source"] == "mangapill.com"
+    assert _row({"title": "B", "source": "mangadex.org"}, state)["source"] == "mangadex.org"
+    assert _row({"title": "C", "sources": []}, state)["source"] == ""
+
+
+@pytest.mark.parametrize("status, chapter", [("reading", "7"), ("plan", "7"),
+                                             ("paused", "7"), ("completed", ""),
+                                             ("dropped", "")])
+def test_continue_chapter_role(state, status, chapter):
+    state.set_reading_progress("A", "7")
+    assert _row({"title": "A", "status": status}, state)["continueChapter"] == chapter
+
+
+def test_read_text(state):
+    assert read_text(3, 12) == "3/12 read"
+    assert read_text(0, 12) == "0/12 read"
+    assert read_text(3, 0) == ""

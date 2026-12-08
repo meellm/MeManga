@@ -5,7 +5,8 @@ pragma ComponentBehavior: Bound
 // viewport and kept afterwards. The grid decides which cards are near, and
 // only once the layout has settled (while the page is still being laid
 // out every card would seem near). Arrow keys, Home and End move between
-// cards without wrapping.
+// cards without wrapping. A right button press, the Menu key or Shift+F10
+// asks for the card's menu.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Controls
@@ -32,6 +33,9 @@ Item {
     readonly property int rows: Math.ceil(count / columns)
 
     signal opened(string key)
+    // The card menu for `key`, at (x, y) in `anchor`; `fromKeyboard` when
+    // asked with a key.
+    signal menuRequested(string key, Item anchor, real x, real y, bool fromKeyboard)
 
     function cellX(column) {
         return columns > 1 ? Math.round(column * (width - cellWidth) / (columns - 1)) : 0
@@ -42,10 +46,18 @@ Item {
     function cardAt(index) {
         return repeater.itemAt(index)
     }
-    function focusCard(index) {
+    function focusCard(index, reason) {
         const card = repeater.itemAt(index)
         if (card)
-            card.forceActiveFocus(Qt.TabFocusReason)
+            card.forceActiveFocus(reason === undefined ? Qt.TabFocusReason : reason)
+    }
+    // Focuses the card of `key`; false when it is not shown.
+    function focusKey(key, reason) {
+        const index = model.rowOf(key)
+        if (index < 0 || !repeater.itemAt(index))
+            return false
+        focusCard(index, reason)
+        return true
     }
     // Gives content to the cards of the rows within `band` of the viewport.
     function latchVisible() {
@@ -109,6 +121,12 @@ Item {
             property bool near: false
 
             function move(event) {
+                if (event.key === Qt.Key_Menu
+                        || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
+                    event.accepted = true
+                    root.menuRequested(key, card, 12, 12, true)
+                    return
+                }
                 let target
                 switch (event.key) {
                 case Qt.Key_Left: target = index - 1; break
@@ -171,6 +189,15 @@ Item {
 
             HoverHandler {
                 cursorShape: Qt.PointingHandCursor
+            }
+
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                onPressedChanged: {
+                    if (pressed)
+                        root.menuRequested(card.key, card, point.position.x, point.position.y,
+                                           false)
+                }
             }
 
             // Around the cover only.

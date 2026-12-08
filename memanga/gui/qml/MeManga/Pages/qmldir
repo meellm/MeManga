@@ -15,3 +15,7 @@ ShelfCard 1.0 library/ShelfCard.qml
 HomeCards 1.0 library/HomeCards.qml
 HeroCard 1.0 library/HeroCard.qml
 NewChaptersCard 1.0 library/NewChaptersCard.qml
+ShelfTools 1.0 library/ShelfTools.qml
+ShelfList 1.0 library/ShelfList.qml
+ShelfRow 1.0 library/ShelfRow.qml
+CardMenu 1.0 library/CardMenu.qml

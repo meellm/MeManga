@@ -48,6 +48,22 @@ def a11y_name(title: str, status_text: str, read: int, total: int, new: int) -> 
     return name
 
 
+def primary_source(manga: dict) -> str:
+    """The series' first source domain, else its single source, else ""."""
+    sources = manga.get("sources")
+    if isinstance(sources, list) and sources and isinstance(sources[0], dict):
+        source = sources[0].get("source")
+        if source:
+            return str(source)
+    return str(manga.get("source") or "")
+
+
+def read_text(read: int, total: int) -> str:
+    """The list row's read column: "3/12 read"; "" when the total is
+    unknown."""
+    return f"{read}/{total} read" if total > 0 else ""
+
+
 def _last_read(value) -> str | None:
     """The reading cursor as shown: numbers without ".0"; None when unset."""
     if value is None or value == "" or isinstance(value, bool):
@@ -68,10 +84,12 @@ def build_row(manga: dict, state) -> tuple:
     last = _last_read((state.get_reading_progress(title) or {}).get("last_chapter"))
     has_progress = total > 0
     progress = min(1.0, read / total) if has_progress else 0.0
+    finished = status in ("completed", "dropped")
     return (title, title, str(manga.get("cover_url") or ""), status, label,
             strings.status_tone(status), sub_line(label, last, total),
             badge_text(new, read, last), has_progress, progress,
-            a11y_name(title, label, read, total, new))
+            a11y_name(title, label, read, total, new), primary_source(manga),
+            read_text(read, total), "" if finished or last is None else last)
 
 
 def filter_and_sort(manga_list, state, status_filter: str, query: str,
@@ -130,4 +148,5 @@ class LibraryModel(RoleListModel):
     """The shelf's rows, keyed by title."""
 
     ROLES = ("key", "title", "coverUrl", "status", "statusLabel", "statusTone",
-             "subLine", "badge", "hasProgress", "progress", "a11yName")
+             "subLine", "badge", "hasProgress", "progress", "a11yName", "source",
+             "readText", "continueChapter")
