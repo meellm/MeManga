@@ -45,3 +45,9 @@ def test_uninstall_is_idempotent():
     runtime.uninstall()
     with pytest.raises(RuntimeError):
         runtime.services()
+
+
+def test_background_fields_default_to_none():
+    services = _services()
+    assert [services.events, services.worker, services.network, services.trackers,
+            services.tasks, services.controller] == [None] * 6

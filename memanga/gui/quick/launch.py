@@ -16,8 +16,13 @@ from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
 
+from ..events import EventBus
+from ..network_status import NetworkMonitor, configured_endpoints, invalid_hosts
+from ..tracker_service import TrackerService
+from ..workers import BackgroundWorker
 from . import runtime
 from .core.appearance import Appearance
+from .core.controller import AppController
 from .core.dialogs import Dialogs
 from .core.nav import Nav
 from .core.toasts import Toasts
@@ -75,25 +80,62 @@ def pt_per_px(screen) -> float:
     return 72.0 / dpi if dpi > 0 else 0.75
 
 
-def build_services(config, state, settings=None) -> runtime.Services:
-    """The services of one run of the interface."""
+def build_backend(config, state, toasts) -> AppController:
+    """The background side of a run, as the widget interface builds it:
+    event bus, worker, network monitor, tracker service and the controller
+    that ties them together. Nothing is started here."""
+    events = EventBus()
+    worker = BackgroundWorker(events)
+    # The persisted concurrency setting applies from the start.
+    worker.set_max_concurrent_downloads(config.get("gui.max_concurrent_downloads", 2))
+    network = NetworkMonitor(events, endpoints=configured_endpoints(config))
+    # The worker's entry points give up at once while offline.
+    worker.network = network
+    bad_hosts = invalid_hosts(config)
+    if bad_hosts:
+        logger.warning("gui.network_check_hosts: ignoring entries that "
+                       "are not host:port: %r", bad_hosts)
+    controller = AppController(config=config, state=state, events=events, worker=worker,
+                               network=network, trackers=None, toasts=toasts)
+    # The service reads the controller's objects at each job, so replaced
+    # config and state objects are the ones it uses.
+    controller.trackers = TrackerService(
+        events, lambda: controller.config, lambda: controller.state,
+        network=lambda: controller.network)
+    return controller
+
+
+def build_services(config, state, settings=None, *, backend: bool = False) -> runtime.Services:
+    """The services of one run of the interface. ``backend`` adds the
+    background side (:func:`build_backend`); without it those fields stay
+    None (QML-only tests)."""
     from ... import __version__
 
     if settings is None:
         settings = QSettings(SETTINGS_ORGANIZATION, SETTINGS_APPLICATION)
     motion = os.environ.get("MEMANGA_REDUCED_MOTION") != "1"
     appearance = Appearance(settings, pt_per_px(QGuiApplication.primaryScreen()), motion)
-    return runtime.Services(
+    toasts = Toasts()
+    services = runtime.Services(
         config=config,
         state=state,
         settings=settings,
         appearance=appearance,
         chrome=WindowChrome(),
-        toasts=Toasts(),
+        toasts=toasts,
         dialogs=Dialogs(),
         nav=Nav(),
         version=__version__,
     )
+    if backend:
+        controller = build_backend(config, state, toasts)
+        services.events = controller.events
+        services.worker = controller.worker
+        services.network = controller.network
+        services.trackers = controller.trackers
+        services.tasks = controller.tasks
+        services.controller = controller
+    return services
 
 
 def build_engine() -> tuple[QQmlApplicationEngine, list[str]]:
@@ -140,21 +182,27 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     # Before any window: sharp text at small sizes on low-dpi screens.
     QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
     load_fonts()
-    services = build_services(config, state)
+    services = build_services(config, state, backend=True)
     runtime.install(services)
     engine, warnings = build_engine()
     roots = engine.rootObjects()
     if not roots:
         logger.error("The Qt Quick interface did not load:\n%s", "\n".join(warnings))
+        # No thread outlives the fallback to the widget interface.
+        services.controller.shutdown()
         _dispose(engine)
         del engine
         runtime.uninstall()
         return None
     services.chrome.attach(roots[0])
     del roots
+    services.controller.start()
     try:
         code = qapp.exec()
     finally:
+        # The background side ends first, while the QML it feeds still
+        # exists.
+        services.controller.shutdown()
         _dispose(engine)
         del engine
         runtime.uninstall()

@@ -78,3 +78,22 @@ Navigation state, title bar tabs, page host, global shortcuts
 
 Card, reader and zoom shortcuts come with their pages. Widget files stay until
 the widget interface is removed.
+
+## S05
+
+Composition root: event pump, background tasks, notifier, start and end of a
+run (`test_controller.py`, `test_tasks.py`, `test_notifier.py`,
+`test_launch_backend.py`, `test_runtime.py`).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `test_app_state_flush.py`: the state is written once more on close | `test_controller.py::test_shutdown_saves_the_state`, `test_shutdown_skips_the_save_when_the_state_did_not_load` |
+| `test_app_error_notifications.py`: short message, full error kept as details | `test_notifier.py::test_error_shortens_the_message_and_keeps_the_details` (the per-handler cases come with S06b) |
+
+Added without a widget counterpart: the pump (`tick`, cap, `drain`, a poll
+that raises), the shutdown order, the bounded wait for owned work, a failing
+step, `Tasks` and `TaskScope` (delivery on the GUI thread, cancel, reset,
+stopped worker), and the launcher's wiring.
+
+Left for later: the close questions and the close with running downloads
+(`test_app_close_downloads.py`) need the window and come with S44.

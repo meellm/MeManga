@@ -12,8 +12,10 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .core.appearance import Appearance
+    from .core.controller import AppController
     from .core.dialogs import Dialogs
     from .core.nav import Nav
+    from .core.tasks import Tasks
     from .core.toasts import Toasts
     from .platform.chrome import WindowChrome
 
@@ -31,6 +33,13 @@ class Services:
     dialogs: Dialogs
     nav: Nav
     version: str
+    # The background side; None in tests that load only the QML.
+    events: Any = None  # EventBus
+    worker: Any = None  # BackgroundWorker
+    network: Any = None  # NetworkMonitor
+    trackers: Any = None  # TrackerService
+    tasks: Tasks | None = None
+    controller: AppController | None = None
 
 
 _installed: Services | None = None
