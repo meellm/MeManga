@@ -24,15 +24,21 @@ Item {
     }
 
     // Python opens the menu by setting `request` (1: below the holder,
-    // 2: at atX, atY).
+    // 2: at atX, atY, 3: below the holder with the last row made current
+    // and focused at once, as an opening from the keyboard does).
     property int request: 0
     property real atX: 0
     property real atY: 0
     onRequestChanged: {
-        if (request === 1)
+        if (request === 1) {
             m.popup(holder, 0, holder.height)
-        else if (request === 2)
+        } else if (request === 2) {
             m.popup(atX, atY)
+        } else if (request === 3) {
+            m.popup(holder, 0, holder.height)
+            m.currentIndex = m.count - 1
+            m.itemAt(m.currentIndex).forceActiveFocus(Qt.TabFocusReason)
+        }
         request = 0
     }
     function note(item) { triggered++; lastTriggered = item.text }
@@ -155,6 +161,28 @@ def test_menu_stays_inside_the_window(qtbot, quick_window, make_item, assert_qui
     assert menu.property("x") + menu.property("width") <= window.width() - 8 + 0.5
     assert menu.property("y") + menu.property("height") <= window.height() - 8 + 0.5
     assert menu.property("x") >= 8 - 0.5 and menu.property("y") >= 8 - 0.5
+    assert_quiet(quick_window)
+
+
+def test_a_row_made_current_on_opening_leaves_the_menu_at_its_top(qtbot, quick_window,
+                                                                 make_item, assert_quiet):
+    holder = make_item(MENU)
+    _activate(qtbot, quick_window)
+    menu = holder.property("menu")
+    holder.setProperty("request", 3)
+    qtbot.waitUntil(lambda: menu.property("opened") is True, timeout=2000)
+    rows = menu.property("contentItem")
+
+    def laid_out():
+        shown = [c for c in rows.property("contentItem").childItems() if c.property("visible")]
+        return (len(shown) == 7 and rows.property("contentHeight") > 0
+                and rows.property("height") >= rows.property("contentHeight") - 0.5)
+
+    # The whole menu fits, so its list is not scrolled to the current row.
+    qtbot.waitUntil(laid_out, timeout=2000)
+    assert rows.property("contentY") == pytest.approx(rows.property("originY"))
+    assert menu.property("currentIndex") == 6
+    assert _child(holder, "remove").property("activeFocus") is True
     assert_quiet(quick_window)
 
 

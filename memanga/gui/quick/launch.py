@@ -282,7 +282,6 @@ def verify() -> int:
     installed = False
     settings = None
     engine = None
-    probe = None
     try:
         folder = qml_dir()
         _say(f"platform={sys.platform} frozen={getattr(sys, 'frozen', False)}")
@@ -332,6 +331,10 @@ def verify() -> int:
         component.setData(VERIFY_SOURCE.encode("utf-8"),
                           QUrl.fromLocalFile(str(folder / "VerifyQml.qml")))
         probe = component.create()
+        if probe is not None:
+            # Without a parent the engine's garbage collector may delete it;
+            # with the engine as parent it goes when the engine does.
+            probe.setParent(engine)
         errors = [str(error.toString()) for error in component.errors()]
         if probe is None or errors or len(warnings) > seen:
             for text in errors + warnings[seen:]:
@@ -356,10 +359,7 @@ def verify() -> int:
         _say(f"FAIL:\n{traceback.format_exc()}")
         return 1
     finally:
-        try:
-            _verify_cleanup(services, installed, engine, probe)
-        except Exception:
-            _say(f"clean-up failed:\n{traceback.format_exc()}")
+        _verify_cleanup(services, installed, engine)
         if settings is not None:
             settings.sync()
         # The settings object goes before its folder.
@@ -368,17 +368,27 @@ def verify() -> int:
         QQuickWindow.setTextRenderType(render_type)
 
 
-def _verify_cleanup(services, installed: bool, engine, probe) -> None:
-    """Undo what :func:`verify` set up, in the order :func:`run` uses."""
-    if services is not None:
-        services.shell.close()
-        services.library.close()
-        services.detail.close()
-    if probe is not None:
-        probe.deleteLater()
-    if engine is not None:
+def _verify_cleanup(services, installed: bool, engine) -> None:
+    """Undo what :func:`verify` set up, in the order :func:`run` uses. Each
+    step runs even when an earlier one failed; failures are printed."""
+    import traceback
+
+    def step(action) -> None:
+        try:
+            action()
+        except Exception:
+            _say(f"clean-up failed:\n{traceback.format_exc()}")
+
+    def close_windows() -> None:
         for root in engine.rootObjects():
             root.close()
-        _dispose(engine)
+
+    if services is not None:
+        step(services.shell.close)
+        step(services.library.close)
+        step(services.detail.close)
+    if engine is not None:
+        step(close_windows)
+        step(lambda: _dispose(engine))
     if installed:
         runtime.uninstall()

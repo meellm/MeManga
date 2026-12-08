@@ -93,9 +93,11 @@ def test_two_columns_at_1100(page, quick_window, find, assert_quiet):
 def test_two_columns_at_900(qtbot, page, quick_window, find, assert_quiet):
     _resize(qtbot, quick_window, 900)
     main = find(page, "detailMain")
-    qtbot.waitUntil(lambda: main.property("width") == pytest.approx(548, abs=1), timeout=2000)
+    # 900 less twice the 27 px page padding (3 %) is 846: left 250, gap 36,
+    # the right column 560 at x 27 + 286.
+    qtbot.waitUntil(lambda: main.property("width") == pytest.approx(560, abs=1), timeout=2000)
     assert find(page, "detailCover").property("width") == pytest.approx(250, abs=1)
-    assert _scene_x(main) == pytest.approx(319, abs=1)
+    assert _scene_x(main) == pytest.approx(313, abs=1)
     assert_quiet(quick_window)
 
 
@@ -246,13 +248,18 @@ def test_back_link_metrics(page, quick_window, find, named_items, assert_quiet):
 
 
 # 33
-def test_keyboard_opening_focuses_the_read_button(qtbot, series, quick_window, find,
+def test_keyboard_opening_focuses_the_read_button(qtbot, series, quick_window, named_items,
                                                   assert_quiet):
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
-    start = find(quick_window.window, "firstLaunchButton")
+    # Keyboard focus on the filled library's "All" chip (a Repeater
+    # delegate, so looked up among the items).
+    content = quick_window.window.contentItem()
+    qtbot.waitUntil(lambda: len(named_items(content, "shelfChip")) > 0, timeout=2000)
+    start = min(named_items(content, "shelfChip"), key=lambda chip: chip.property("x"))
     qtbot.waitUntil(lambda: start.property("width") > 0, timeout=2000)
+    assert start.property("text") == "All"
     start.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     series.nav.openDetail("Berserk")
     qtbot.waitUntil(

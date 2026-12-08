@@ -124,7 +124,7 @@ def _find(window, name):
 def _load_snippet(engine, source: str):
     from PySide6.QtCore import QUrl
     from PySide6.QtGui import QWindow
-    from PySide6.QtQml import QQmlComponent
+    from PySide6.QtQml import QQmlComponent, QQmlEngine
 
     from memanga.gui.quick import launch
 
@@ -133,7 +133,12 @@ def _load_snippet(engine, source: str):
                       QUrl.fromLocalFile(str(launch.qml_dir() / "Snippet.qml")))
     obj = component.create()
     assert obj is not None, [e.toString() for e in component.errors()]
-    if not isinstance(obj, QWindow):  # a window cannot be the engine's child
+    if isinstance(obj, QWindow):
+        # A window cannot be the engine's child. Without a parent the
+        # engine's garbage collector may delete it at any time: the test
+        # owns it instead (the snippet fixture deletes it).
+        QQmlEngine.setObjectOwnership(obj, QQmlEngine.ObjectOwnership.CppOwnership)
+    else:
         obj.setParent(engine)  # deleted with the engine
     return obj
 

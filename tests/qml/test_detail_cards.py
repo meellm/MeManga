@@ -99,9 +99,11 @@ def test_two_option_columns_at_900(qtbot, page, quick_window, find, assert_quiet
     grid = find(page, "optionCards")
     qtbot.waitUntil(lambda: grid.property("columns") == 2, timeout=2000)
     mode, kindle, layout = _cards(find, page)
-    assert [c.property("width") for c in (mode, kindle, layout)] == [pytest.approx(267)] * 3
-    assert _scene_x(kindle) == pytest.approx(319 + 267 + 14, abs=1)
-    assert _scene_x(layout) == pytest.approx(319, abs=1)
+    # The right column at 900: 846 - 250 - 36 = 560 at x 27 + 286 = 313
+    # (the page padding is 3 %, 27 px), so two cells of (560 - 14) / 2.
+    assert [c.property("width") for c in (mode, kindle, layout)] == [pytest.approx(273)] * 3
+    assert _scene_x(kindle) == pytest.approx(313 + 273 + 14, abs=1)
+    assert _scene_x(layout) == pytest.approx(313, abs=1)
     first_row = max(mode.property("implicitHeight"), kindle.property("implicitHeight"))
     assert mode.property("height") == kindle.property("height") == first_row
     assert layout.property("y") == pytest.approx(first_row + 14)

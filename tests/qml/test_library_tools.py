@@ -474,6 +474,8 @@ def test_right_click_opens_the_card_menu_at_the_pointer(qtbot, page, quick_windo
     from PySide6.QtCore import Qt
 
     nav = quick_window.services.nav
+    # Escape below needs the window to have keyboard focus.
+    _activate(qtbot, quick_window)
     menu = Menu(page, "cardMenu")
     card = _cards(named_items, page)[1]  # Berserk: reading, at chapter 3
     _click(quick_window, card, 40, 50, Qt.MouseButton.RightButton)

@@ -91,6 +91,17 @@ T.Menu {
         boundsBehavior: Flickable.StopAtBounds
         keyNavigationEnabled: false
 
+        // A menu that fits is never scrolled. A row made current right after
+        // popup() (an opening from the keyboard) scrolls the list to it
+        // before the list's first layout, while it is still short; without
+        // this the menu would open with its first rows scrolled away.
+        function settle() {
+            if (contentHeight <= height && contentY !== originY)
+                contentY = originY
+        }
+        onHeightChanged: settle()
+        onContentHeightChanged: settle()
+
         Keys.onPressed: event => {
             if (event.key === Qt.Key_Home)
                 root.highlightEdge(1)
