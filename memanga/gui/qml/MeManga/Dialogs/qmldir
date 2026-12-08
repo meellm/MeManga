@@ -1,2 +1,3 @@
 module MeManga.Dialogs
 ConfirmDialog 1.0 ConfirmDialog.qml
+DownloadRangeDialog 1.0 DownloadRangeDialog.qml

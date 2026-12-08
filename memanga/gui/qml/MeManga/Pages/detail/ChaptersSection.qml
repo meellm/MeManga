@@ -1,9 +1,11 @@
 pragma ComponentBehavior: Bound
 // The series page's chapters, below the option cards: a header with the
-// unread count and the sort pill (on its own line when the three do not
-// fit), the filter chips, the list, a text when there is nothing to list,
-// and under a long list "Showing the latest 12 · Show all N". Tab order:
-// the sort pill, the chips, the list, the current row's buttons, the link.
+// unread count, "Download from chapter…" and the sort pill (the two pills
+// on their own line, right-aligned, when the header does not fit), the
+// filter chips, the list, a text when there is nothing to list, and under
+// a long list "Showing the latest 12 · Show all N". Tab order: the
+// download pill, the sort pill, the chips, the list, the current row's
+// buttons, the link.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -19,6 +21,7 @@ Column {
     required property real contentTop
 
     readonly property alias sortPill: pill
+    readonly property alias rangePill: rangePill
     readonly property alias sortMenu: menu
     readonly property alias list: chapterList
     property bool openedByKey: false
@@ -45,8 +48,12 @@ Column {
     Item {
         id: header
 
+        // The two pills and the 8 px between them, as far as they are shown.
+        readonly property real pillsWidth: (rangePill.visible ? rangePill.implicitWidth : 0)
+                                           + (rangePill.visible && pill.visible ? 8 : 0)
+                                           + (pill.visible ? pill.implicitWidth : 0)
         readonly property bool wraps: heading.implicitWidth + 16 + unread.implicitWidth + 16
-                                      + pill.implicitWidth > width
+                                      + pillsWidth > width
 
         objectName: "chaptersHeader"
         width: parent.width
@@ -73,6 +80,23 @@ Column {
             tone: "ink3"
             font: Theme.sans(13)
             text: root.chapters.unreadText
+        }
+
+        PillButton {
+            id: rangePill
+
+            objectName: "downloadRange"
+            x: (pill.visible ? pill.x - 8 : header.width) - width
+            y: header.wraps ? heading.height + 8 : (heading.height - height) / 2
+            visible: root.chapters.canOpenRange
+            pal: root.pal
+            fill: "sunk2"
+            px: 13
+            weight: Font.Medium
+            sidePadding: 14
+            vertPadding: 7
+            text: qsTr("Download from chapter…")
+            onClicked: root.chapters.openRange()
         }
 
         PillButton {

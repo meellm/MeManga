@@ -11,6 +11,7 @@ T.Button {
     property string variant: "quiet" // primary, ink, quiet, surface, danger, dangerSoft
     property string hoverVariant: "" // the variant's colours while hovered; "" keeps them
     property string fill: "" // "sunk", "sunk2" or "surface" in place of the variant's fill
+    property string hoverFill: "" // the same names, shown while hovered instead of a fade
     property string size: "m" // s, m, l
     property real px: 0 // text size; 0 = the size's
     property int weight: -1 // text weight; -1 = the size's
@@ -21,7 +22,11 @@ T.Button {
     property string toolTip: ""
 
     readonly property string shownVariant: hoverVariant !== "" && hovered ? hoverVariant : variant
-    readonly property color fillColor: shownVariant === variant && fill === "sunk" ? pal.sunk
+    readonly property bool hoverFilled: hoverFill !== "" && hovered
+    readonly property color fillColor: hoverFilled && hoverFill === "sunk" ? pal.sunk
+                                     : hoverFilled && hoverFill === "sunk2" ? pal.sunk2
+                                     : hoverFilled && hoverFill === "surface" ? pal.surface
+                                     : shownVariant === variant && fill === "sunk" ? pal.sunk
                                      : shownVariant === variant && fill === "sunk2" ? pal.sunk2
                                      : shownVariant === variant && fill === "surface" ? pal.surface
                                      : shownVariant === "primary" ? pal.accent
@@ -59,9 +64,10 @@ T.Button {
         objectName: "buttonFill"
         radius: height / 2
         color: root.fillColor
-        // A hover variant is the hover feedback itself.
+        // A hover variant or fill is the hover feedback itself.
         opacity: root.down ? Theme.pressedOpacity
-               : root.hovered && root.hoverVariant === "" ? Theme.hoverOpacity : 1
+               : root.hovered && root.hoverVariant === "" && root.hoverFill === ""
+                 ? Theme.hoverOpacity : 1
 
         Behavior on opacity {
             NumberAnimation { duration: Theme.durFast }

@@ -88,7 +88,7 @@ class DetailViewModel(QObject):
     changed = Signal()
 
     def __init__(self, controller: Any = None, nav: Any = None,
-                 parent: QObject | None = None) -> None:
+                 parent: QObject | None = None, dialogs: Any = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._nav = nav
@@ -106,7 +106,7 @@ class DetailViewModel(QObject):
         self._refresh_timer.setInterval(REFRESH_MS)
         self._refresh_timer.timeout.connect(self._on_refresh_timeout)
         self._auto_check = None
-        self._chapters = ChaptersViewModel(controller, nav, self)
+        self._chapters = ChaptersViewModel(controller, nav, self, dialogs)
         if controller is not None:
             special = {"check_complete": self._on_check_complete,
                        "check_error": self._on_check_error}

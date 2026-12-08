@@ -1,6 +1,6 @@
 // Shows the dialog request on top of the dialog stack. Each request gets
 // its own dialog object, created when it reaches the top and answered by
-// its serial. Later dialog kinds add a loader here.
+// its serial. Each dialog kind has a RequestLoader here.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -13,13 +13,31 @@ Item {
     required property Dialogs dialogs
     required property Scheme pal
 
-    // Recreate the loaded dialog whenever another request is on top.
+    // Loads its dialog while a request of `kind` is on top, and recreates
+    // it whenever another request of that kind comes on top. A Loader
+    // cannot host a popup directly: the sourceComponent is an Item holding
+    // the dialog, which copies `serial` once at creation (never binds it).
+    component RequestLoader: Loader {
+        id: loader
+
+        required property Dialogs dialogs
+        required property string kind
+        property int serial: 0 // the request the loaded dialog answers
+
+        function sync() {
+            const top = loader.dialogs.kind === loader.kind ? loader.dialogs.serial : 0
+            if (top === loader.serial)
+                return
+            loader.serial = 0
+            loader.serial = top
+        }
+
+        active: serial !== 0
+    }
+
     function sync() {
-        const serial = root.dialogs.kind === "confirm" ? root.dialogs.serial : 0
-        if (serial === confirmLoader.serial)
-            return
-        confirmLoader.serial = 0
-        confirmLoader.serial = serial
+        confirmLoader.sync()
+        rangeLoader.sync()
     }
 
     Component.onCompleted: sync()
@@ -32,15 +50,13 @@ Item {
         }
     }
 
-    Loader {
+    RequestLoader {
         id: confirmLoader
 
-        property int serial: 0 // the request the loaded dialog answers
-
         objectName: "confirmLoader"
-        active: serial !== 0
+        dialogs: root.dialogs
+        kind: "confirm"
 
-        // A Loader cannot host a popup directly; it lives in this item.
         sourceComponent: Item {
             ConfirmDialog {
                 property int serial: 0 // a copy, never a live binding
@@ -56,6 +72,29 @@ Item {
                 confirmIsDefault: root.dialogs.confirmIsDefault
 
                 Component.onCompleted: serial = confirmLoader.serial
+                onAccepted: root.dialogs.accept(serial)
+                onRejected: root.dialogs.reject(serial)
+            }
+        }
+    }
+
+    RequestLoader {
+        id: rangeLoader
+
+        objectName: "rangeLoader"
+        dialogs: root.dialogs
+        kind: "downloadRange"
+
+        sourceComponent: Item {
+            DownloadRangeDialog {
+                property int serial: 0 // a copy, never a live binding
+
+                objectName: "downloadRangeDialog"
+                pal: root.pal
+                visible: true
+                range: App.detail.chapters.range
+
+                Component.onCompleted: serial = rangeLoader.serial
                 onAccepted: root.dialogs.accept(serial)
                 onRejected: root.dialogs.reject(serial)
             }

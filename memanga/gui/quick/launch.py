@@ -154,7 +154,8 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
     # Without a backend the view model shows its static values.
     services.shell = ShellViewModel(services.controller)
     services.library = LibraryViewModel(services.controller, services.nav)
-    services.detail = DetailViewModel(services.controller, services.nav)
+    services.detail = DetailViewModel(services.controller, services.nav,
+                                      dialogs=services.dialogs)
     return services
 
 

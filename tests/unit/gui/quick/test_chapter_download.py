@@ -1,13 +1,18 @@
 """One chapter's download request: the worker gets the widget series
-page's arguments, and a request that cannot be made says why."""
+page's arguments, and a request that cannot be made says why. Several
+chapters' request: one download batch, the options read once, and the
+counts the admission text is made of."""
 
 from __future__ import annotations
+
+from types import SimpleNamespace
 
 import pytest
 
 from memanga import email_settings
 from memanga.gui.quick.core.chapter_download import (NUMBER_MISSING, URL_MISSING,
-                                                     request_chapter)
+                                                     delivery_options, request_chapter,
+                                                     request_many, request_summary)
 
 MANGA = {"title": "Berserk", "send_to_kindle": True}
 ENTRY = {"number": "12", "title": "Eclipse", "url": "https://source.test/12",
@@ -84,3 +89,120 @@ def test_a_request_that_cannot_be_made(controller, requests_made, kindle, entry,
 def test_the_texts_are_the_widget_pages():
     assert NUMBER_MISSING == "Chapter number missing"
     assert URL_MISSING == "Chapter URL missing — re-run Check Updates"
+
+
+# ── several chapters ────────────────────────────────────────────────
+
+
+def _entries(*numbers):
+    return [{"number": str(n), "url": f"https://source.test/{n}", "source": "source.test"}
+            for n in numbers]
+
+
+@pytest.fixture
+def admitting(controller):
+    """A worker that admits every chapter but those in ``refused``, with an
+    attempt id per call, and records (number, options)."""
+    made = []
+    refused = set()
+    last = {}
+
+    def download_chapter(manga, chapter, **options):
+        made.append((chapter.number, options))
+        task_id = f"{manga['title']}:{chapter.number}"
+        last["admitted"] = None if chapter.number in refused else (task_id, len(made))
+
+    def last_admitted_attempt(task_id=None):
+        admitted = last.get("admitted")
+        if admitted is None or (task_id is not None and admitted[0] != task_id):
+            return None
+        return admitted[1]
+
+    controller.worker.download_chapter = download_chapter
+    controller.worker.last_admitted_attempt = last_admitted_attempt
+    controller.worker.is_pending = lambda task_id: False
+    return SimpleNamespace(made=made, refused=refused)
+
+
+@pytest.fixture
+def batch_calls(controller, monkeypatch):
+    """The batch calls, passed on to the real batches: (name, *arguments,
+    the returned batch id when there is one)."""
+    calls = []
+    batches = controller.batches
+    for name in ("begin_download_batch", "add_batch_member", "end_download_batch"):
+        method = getattr(batches, name)
+
+        def spy(*args, _name=name, _method=method, **kwargs):
+            result = _method(*args, **kwargs)
+            calls.append((_name, *args, *kwargs.values())
+                         + ((result,) if result is not None else ()))
+            return result
+
+        monkeypatch.setattr(batches, name, spy)
+    return calls
+
+
+# 1
+def test_many_chapters_read_the_options_once(controller, admitting, kindle, batch_calls):
+    result = request_many(controller, MANGA, _entries(*range(1, 51)), label="Berserk")
+    assert len(kindle) == 1
+    assert [number for number, _ in admitting.made] == [str(n) for n in range(1, 51)]
+    assert all(options["explicit"] is True for _, options in admitting.made)
+    assert all(options == admitting.made[0][1] for _, options in admitting.made)
+    assert result["queued"] == 50
+    assert result["numbers"] == [str(n) for n in range(1, 51)]
+
+
+# 2
+def test_the_counts(controller, admitting, kindle, batch_calls):
+    controller.state.add_downloaded_chapter("Berserk", "4")
+    controller.worker.is_pending = lambda task_id: task_id == "Berserk:2"
+    admitting.refused.add("3")
+    entries = _entries(1, 2, 3, 4) + [{"number": "5"}]
+    result = request_many(controller, MANGA, entries, label="Berserk")
+    assert result == {"queued": 2, "already_queued": 1, "not_queued": 2, "again": 1,
+                      "numbers": ["1", "4"], "problem": URL_MISSING}
+    assert [number for number, _ in admitting.made] == ["1", "3", "4"]
+
+
+# 3
+def test_one_batch_for_the_request(controller, admitting, kindle, batch_calls):
+    request_many(controller, MANGA, _entries(1, 2), label="Berserk")
+    (begin, *members, end) = batch_calls
+    batch = begin[-1]
+    assert begin[0] == "begin_download_batch"
+    assert members == [("add_batch_member", batch, "Berserk:1", 1),
+                       ("add_batch_member", batch, "Berserk:2", 2)]
+    assert end == ("end_download_batch", batch, "Berserk")
+
+
+def test_the_batch_ends_when_a_request_raises(controller, admitting, kindle, batch_calls):
+    def broken(manga, chapter, **options):
+        raise RuntimeError("worker gone")
+
+    controller.worker.download_chapter = broken
+    with pytest.raises(RuntimeError):
+        request_many(controller, MANGA, _entries(1), label="Berserk")
+    assert batch_calls[-1][0::2] == ("end_download_batch", "Berserk")
+
+
+# 4
+def test_one_chapter_with_and_without_options(controller, requests_made, kindle):
+    request_chapter(controller, MANGA, ENTRY)
+    request_chapter(controller, MANGA, ENTRY, delivery_options(controller, MANGA))
+    first, second = requests_made
+    assert first.pop("chapter").number == second.pop("chapter").number == "12"
+    assert first == second
+
+
+@pytest.mark.parametrize("result, toast", [
+    ({"queued": 3, "already_queued": 0, "not_queued": 0, "again": 0},
+     ("Queued 3 chapter(s).", "info")),
+    ({"queued": 2, "already_queued": 1, "not_queued": 1, "again": 0},
+     ("Queued 2 chapter(s). 1 already in the queue, 1 not queued.", "warning")),
+    ({"queued": 0, "already_queued": 0, "not_queued": 2, "again": 0, "problem": URL_MISSING},
+     (URL_MISSING, "error")),
+])
+def test_the_summary(result, toast):
+    assert request_summary({"problem": "", "numbers": [], **result}) == toast

@@ -545,6 +545,37 @@ Additions:
   list when a focused Download turns into "Queued";
 - Left and Right between the chips.
 
+## S16
+
+Covers: "Download chapters" on the series page. The range rules and the
+dialog's view model are in `test_download_range.py`; the request for
+several chapters is in `test_chapter_download.py`; the page and the dialog
+are in `tests/qml/test_download_range.py`.
+
+| Widget behaviour or test | Qt Quick counterpart |
+|---|---|
+| `components/test_components.py::TestDownloadFromModal::test_constructs` (the start value) | `test_download_range.py::test_bounds_and_defaults`, `test_begin_and_edits`; `tests/qml/test_download_range.py::test_the_fields_open_with_the_defaults` |
+| `components/test_components.py::TestDownloadFromModal::test_invalid_chapter_does_not_call_callback`; `pages/test_pages.py::TestDetailPage::test_download_from_refuses_non_numbers` | `test_download_range.py::test_parse_refuses`, `test_accept` (nothing requested for an invalid range); `tests/qml/test_download_range.py::test_enter_does_nothing_while_nothing_can_be_queued`, `test_letters_cannot_be_typed` |
+| `pages/test_pages.py::TestDetailPage::test_download_from_passes_range_and_keeps_state` (the start, 0 meaning everything, skip existing) | `test_download_range.py::test_selection`, `test_quick_picks` (Everything starts at 0 when a label has no number), `test_accept`; `tests/qml/test_download_range.py::test_quick_picks`, `test_the_check_box_skips_chapters_on_this_device`, `test_enter_queues_and_closes` |
+| `test_keyboard_navigation.py::test_download_from_dialog_tab_order` | The dialog's tab order follows its items (From, To, the quick picks, the check box, Cancel, Download, the close button); `tests/qml/test_download_range.py::test_the_fields_open_with_the_defaults` checks the opening focus |
+| One summary per request (`_download_all`'s batch) | `test_chapter_download.py::test_one_batch_for_the_request`, `test_the_batch_ends_when_a_request_raises`; `tests/qml/test_download_range.py::test_enter_queues_and_closes` |
+
+Changed by decision (design S16):
+
+- The dialog works on the chapter list the page shows. The widget asked
+  the source for a fresh list first; here "Check now" on the same page
+  does that, and the dialog says when there is no list yet (decision 2).
+- After a request the page stays where it is and the rows read "Queued";
+  the widget opened the Downloads page (decision 5).
+- The library card menu's "Download all" keeps its check-path request; on
+  the series page "Everything" queues now (decision 8).
+
+Additions:
+- a To field (an upper bound), decimals in both fields, three quick picks
+  and an exact preview count;
+- the delivery options are read once per request, not once per chapter;
+- the preview follows downloads that finish while the dialog is open.
+
 ## S48
 
 Packaging preparation: the rule for Qt's own QML files in the bundle

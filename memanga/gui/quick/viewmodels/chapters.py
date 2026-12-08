@@ -1,6 +1,7 @@
 """The series page's chapter list (``App.detail.chapters``): the rows of
-the shown series, its filter and sort, how many rows are shown, and the
-row actions (download, retry, send to Kindle again, open).
+the shown series, its filter and sort, how many rows are shown, the
+row actions (download, retry, send to Kindle again, open), and the
+"Download chapters" dialog's view model (``range``).
 
 The context is read once per refresh (``chapter_rows.context``); the
 filter, the sort and showing all rows rebuild from it. Download events of
@@ -27,6 +28,7 @@ from ..core.chapter_download import request_chapter
 from ..core.guard import guarded
 from ..models.chapters import ChapterListModel
 from . import chapter_rows
+from .download_range import DownloadRangeViewModel
 from .library import OFFLINE_TOAST
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -45,6 +47,7 @@ CHIP_LABELS = {"all": "All", "downloaded": "Downloaded", "partial": "Partial",
                "not_downloaded": "Not downloaded", "unread": "Unread"}
 KINDLE_OFF = "Kindle delivery is off for this manga"
 KINDLE_SETUP = "Turn on Kindle email delivery in Settings first"
+RANGE_DIALOG = "downloadRange"
 
 
 def _value(name: str) -> Callable[[Any], Any]:
@@ -69,11 +72,13 @@ class ChaptersViewModel(QObject):
     changed = Signal()
 
     def __init__(self, controller: Any = None, nav: Any = None,
-                 parent: QObject | None = None) -> None:
+                 parent: QObject | None = None, dialogs: Any = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._nav = nav
+        self._dialogs = dialogs
         self._model = ChapterListModel(self)
+        self._range = DownloadRangeViewModel(controller, self, self)
         self._subscriptions: list[tuple[str, Callable]] = []
         self._title = ""
         self._ctx: dict | None = None
@@ -108,11 +113,15 @@ class ChaptersViewModel(QObject):
     def _get_model(self) -> ChapterListModel:
         return self._model
 
+    def _get_range(self) -> DownloadRangeViewModel:
+        return self._range
+
     def _get_sort_choices(self) -> list:
         return [{"value": key, "label": chapter_rows.SORT_LABELS[key]}
                 for key in chapter_rows.SORTS]
 
     model = Property(ChapterListModel, _get_model, constant=True)
+    range = Property(DownloadRangeViewModel, _get_range, constant=True)
     sortChoices = Property("QVariantList", _get_sort_choices, constant=True)
     count = Property(int, _value("count"), notify=changed)
     total = Property(int, _value("total"), notify=changed)
@@ -127,6 +136,7 @@ class ChaptersViewModel(QObject):
     filter = Property(str, _value("filter"), notify=changed)
     # One map per filter: key, label, count (text), selected, a11yName.
     chips = Property("QVariantList", _value("chips"), notify=changed)
+    canOpenRange = Property(bool, _value("canOpenRange"), notify=changed)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -207,6 +217,22 @@ class ChaptersViewModel(QObject):
             self._update_row(num)
             raise
         controller.toast(f"Sending Chapter {num} to Kindle", "info")
+
+    @Slot()
+    @guarded
+    def openRange(self) -> None:
+        """Open "Download chapters" on the list the page shows."""
+        manga = self._entry()
+        if manga is None or self._dialogs is None or self._range.is_open:
+            return
+        self._range.begin(manga, self._ctx, self._live)
+        self._dialogs.open(RANGE_DIALOG, on_close=self._range.end)
+
+    def mark_queued(self, numbers: list[str]) -> None:
+        """Chapters just admitted: their rows read "Queued" (one update)."""
+        for num in numbers:
+            self._live[str(num)] = ("queued", 0)
+        self._rebuild()
 
     @Slot(str)
     @guarded
@@ -336,6 +362,7 @@ class ChaptersViewModel(QObject):
             self._model.set_rows(chapter_rows.rows(ctx, nums, self._live, self._sending(),
                                                    self._now()))
         self._announce()
+        self._range.refresh_context(ctx, self._live)
 
     def _update_row(self, num: str) -> None:
         """Only ``num``'s row, from the cached context; nothing when the
@@ -367,6 +394,7 @@ class ChaptersViewModel(QObject):
                              else f"Showing all {total} ·"),
                 "listLink": f"Show all {total}" if collapsed else "Show fewer",
                 "emptyText": empty, "filter": self._filter,
+                "canOpenRange": ctx is not None,
                 "chips": [_chip(key, counts[key], key == self._filter)
                           for key in chapter_rows.FILTERS]}
 
@@ -413,6 +441,7 @@ class ChaptersViewModel(QObject):
             return
         self._live[num] = value
         self._update_row(num)
+        self._range.refresh_context(self._ctx, self._live)
 
     def _on_queued(self, data=None) -> None:
         num = self._number(data)

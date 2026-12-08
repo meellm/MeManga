@@ -1,6 +1,7 @@
 """A small controller for the series page tests: a real State and event
 bus, a config that records saves and can fail them, a worker that records
-checks, chapter downloads and Kindle resends."""
+checks, chapter downloads (each admitted, with an attempt id) and Kindle
+resends, and download batches that record their members."""
 
 from __future__ import annotations
 
@@ -56,6 +57,7 @@ class Worker:
         self.downloads = []
         self.resends = []
         self.pending = set()
+        self.admitted = None
 
     def check_updates(self, manga, state, config, **options):
         self.checks.append(([m["title"] for m in manga], options))
@@ -65,9 +67,34 @@ class Worker:
 
     def download_chapter(self, manga, chapter, **options):
         self.downloads.append((manga["title"], chapter.number))
+        self.admitted = (f"{manga['title']}:{chapter.number}", len(self.downloads))
+
+    def last_admitted_attempt(self, task_id=None):
+        if self.admitted is None or (task_id is not None and self.admitted[0] != task_id):
+            return None
+        return self.admitted[1]
 
     def send_pending(self, manga, chapter_number, state, kindle_cfg, **options):
         self.resends.append((manga["title"], str(chapter_number)))
+
+
+class Batches:
+    """One list of (label, members) per ended batch."""
+
+    def __init__(self):
+        self.ended = []
+        self._open = {}
+
+    def begin_download_batch(self):
+        batch = len(self.ended) + len(self._open) + 1
+        self._open[batch] = []
+        return batch
+
+    def add_batch_member(self, batch, task_id, attempt):
+        self._open[batch].append(task_id)
+
+    def end_download_batch(self, batch, label=""):
+        self.ended.append((label, self._open.pop(batch)))
 
 
 def chapters(*numbers):
@@ -85,9 +112,10 @@ def install(quick_services, state, library, **config_options):
     controller = SimpleNamespace(
         config=Config({"manga": [dict(m) for m in library]}, **config_options), state=state,
         events=EventBus(), worker=Worker(), network=SimpleNamespace(is_online=True),
+        batches=Batches(),
         closing=False, toast=lambda text, kind="info": toasts.append((text, kind)))
     quick_services.detail.close()
-    vm = DetailViewModel(controller, quick_services.nav)
+    vm = DetailViewModel(controller, quick_services.nav, dialogs=quick_services.dialogs)
     quick_services.detail = vm
     return SimpleNamespace(vm=vm, controller=controller, toasts=toasts,
                            nav=quick_services.nav)
