@@ -1,11 +1,15 @@
 """The series page's chapter list (``App.detail.chapters``): the rows of
-the shown series, its sort and how many rows are shown.
+the shown series, its filter and sort, how many rows are shown, and the
+row actions (download, retry, send to Kindle again, open).
 
-The context is read once per refresh (``chapter_rows.context``); sorting
-and showing all rows rebuild from it. Download events of the shown series
-change only their own row; other changes cause one refresh 200 ms after
-the first. Events about another series, or arriving while another page is
-shown, are ignored: showing the page reads everything again.
+The context is read once per refresh (``chapter_rows.context``); the
+filter, the sort and showing all rows rebuild from it. Download events of
+the shown series change only their own row; other changes cause one
+refresh 200 ms after the first. Events about another series, or arriving
+while another page is shown, are ignored: showing the page reads
+everything again. The actions' rules and texts are the widget series
+page's (``_download_chapter``, ``_send_pending``,
+``_on_kindle_resend_done``).
 """
 
 from __future__ import annotations
@@ -17,10 +21,13 @@ from typing import Any, Callable
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
+from ....email_settings import kindle_delivery_settings, kindle_scope, manga_sends_to_kindle
 from ... import tracker_texts
+from ..core.chapter_download import request_chapter
 from ..core.guard import guarded
 from ..models.chapters import ChapterListModel
 from . import chapter_rows
+from .library import OFFLINE_TOAST
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -34,12 +41,23 @@ REFRESH_EVENTS = ("chapter_read", "chapter_removed", "check_complete",
 FINISH_EVENTS = ("download_complete", "download_error", "download_cancelled")
 NO_CHAPTERS = "No chapters yet. Use Check now to see what's available."
 NO_MATCH = "No chapters match this filter."
+CHIP_LABELS = {"all": "All", "downloaded": "Downloaded", "partial": "Partial",
+               "not_downloaded": "Not downloaded", "unread": "Unread"}
+KINDLE_OFF = "Kindle delivery is off for this manga"
+KINDLE_SETUP = "Turn on Kindle email delivery in Settings first"
 
 
 def _value(name: str) -> Callable[[Any], Any]:
     def get(self: "ChaptersViewModel") -> Any:
         return self._values[name]
     return get
+
+
+def _chip(key: str, count: int, selected: bool) -> dict:
+    label = CHIP_LABELS[key]
+    noun = "chapter" if count == 1 else "chapters"
+    return {"key": key, "label": label, "count": str(count), "selected": selected,
+            "a11yName": f"{label}, {count} {noun}"}
 
 
 @QmlElement
@@ -65,6 +83,9 @@ class ChaptersViewModel(QObject):
         self._sort = "newest"
         self._filter = "all"
         self._collapsed = True
+        # Kindle resends running, as (title, number). Kept across series:
+        # a resend may finish after the page changed.
+        self._resends: set[tuple[str, str]] = set()
         self._now: Callable[[], datetime] = datetime.now
         self._read_context = chapter_rows.context
         self._values = self._compute()
@@ -78,6 +99,7 @@ class ChaptersViewModel(QObject):
                         "download_progress": self._on_progress}
             handlers.update({event: self._on_finished for event in FINISH_EVENTS})
             handlers.update({event: self._on_changed for event in REFRESH_EVENTS})
+            handlers["kindle_resend_done"] = self._on_resend_done
             for event, handler in handlers.items():
                 self._subscribe(event, handler)
 
@@ -102,6 +124,9 @@ class ChaptersViewModel(QObject):
     listNote = Property(str, _value("listNote"), notify=changed)
     listLink = Property(str, _value("listLink"), notify=changed)
     emptyText = Property(str, _value("emptyText"), notify=changed)
+    filter = Property(str, _value("filter"), notify=changed)
+    # One map per filter: key, label, count (text), selected, a11yName.
+    chips = Property("QVariantList", _value("chips"), notify=changed)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -125,12 +150,76 @@ class ChaptersViewModel(QObject):
 
     @Slot(str)
     @guarded
+    def setFilter(self, key: str) -> None:
+        """Show the chapters of one filter chip; any filter but All shows
+        every matching row."""
+        if key not in chapter_rows.FILTERS or key == self._filter:
+            return
+        self._filter = key
+        self._rebuild()
+
+    @Slot(str)
+    @guarded
     def open(self, num: str) -> None:
         """The reader at chapter ``num`` when it is on disk; else nothing."""
         num = str(num)
         if self._ctx is None or num not in self._ctx["downloaded"] or self._nav is None:
             return
         self._nav.openReader(self._title, num)
+
+    @Slot(str)
+    @guarded
+    def download(self, num: str) -> None:
+        """Queue chapter ``num``."""
+        self._request(str(num), ("download",))
+
+    @Slot(str)
+    @guarded
+    def retry(self, num: str) -> None:
+        """Download a failed or partial chapter again."""
+        self._request(str(num), ("retry", "retryPartial"))
+
+    @Slot(str)
+    @guarded
+    def send(self, num: str) -> None:
+        """Send a saved chapter whose Kindle delivery failed again."""
+        num = str(num)
+        manga = self._entry()
+        if manga is None or self._row_values(num).get("send") != "send":
+            return
+        controller = self._controller
+        config = controller.config
+        if not manga_sends_to_kindle(manga, kindle_scope(config)):
+            controller.toast(KINDLE_OFF, "error")
+            return
+        kindle_cfg = kindle_delivery_settings(config)
+        if kindle_cfg is None:
+            controller.toast(KINDLE_SETUP, "error")
+            return
+        key = (self._title, num)
+        self._resends.add(key)
+        self._update_row(num)
+        try:
+            controller.worker.send_pending(manga, num, controller.state, kindle_cfg,
+                                           delete_after_send=config.delivery.delete_after_send)
+        except Exception:
+            self._resends.discard(key)
+            self._update_row(num)
+            raise
+        controller.toast(f"Sending Chapter {num} to Kindle", "info")
+
+    @Slot(str)
+    @guarded
+    def activate(self, num: str) -> None:
+        """The row's main action (Enter on the list)."""
+        num = str(num)
+        action = self._row_values(num).get("action")
+        if action in ("continue", "open"):
+            self.open(num)
+        elif action == "download":
+            self.download(num)
+        elif action in ("retry", "retryPartial"):
+            self.retry(num)
 
     # ── the shown series ────────────────────────────────────────────
 
@@ -196,8 +285,42 @@ class ChaptersViewModel(QObject):
         return self._read_context(manga, controller.state, controller.config, is_pending)
 
     def _sending(self) -> set | None:
-        """Kindle resends running; None while rows have no Send button."""
-        return None
+        """Kindle resends running."""
+        return self._resends
+
+    def _row_values(self, num: str) -> dict:
+        """Chapter ``num``'s roles by name from the cached context, shown or
+        not; {} for a chapter the list does not have."""
+        if self._ctx is None or num not in self._ctx["merged"]:
+            return {}
+        values = chapter_rows.row(self._ctx, num, self._live, self._sending(), self._now())
+        return dict(zip(self._model.ROLES, values))
+
+    def _request(self, num: str, actions: tuple[str, ...]) -> None:
+        """The widget's single-chapter download, refused offline and for a
+        chapter already in the queue."""
+        row = self._row_values(num)
+        manga = self._entry()
+        if manga is None or row.get("action") not in actions:
+            return
+        controller = self._controller
+        network = getattr(controller, "network", None)
+        if network is not None and not network.is_online:
+            controller.toast(OFFLINE_TOAST, "warning")
+            return
+        is_pending = getattr(controller.worker, "is_pending", None)
+        if is_pending is not None and is_pending(f"{self._title}:{num}"):
+            controller.toast(f"Chapter {num} is already in the queue", "info")
+            return
+        error = request_chapter(controller, manga, self._ctx["merged"][num])
+        if error:
+            controller.toast(error, "error")
+            return
+        self._set_live(num, ("queued", 0))
+        if row.get("kind") == "partial":
+            controller.toast(f"Retrying partial Chapter {num}", "info")
+        else:
+            controller.toast(f"Queued Chapter {num}", "info")
 
     def _collapses(self) -> bool:
         return self._filter == "all" and self._sort == "newest"
@@ -225,7 +348,8 @@ class ChaptersViewModel(QObject):
     def _compute(self) -> dict:
         ctx = self._ctx
         total = len(ctx["merged"]) if ctx is not None else 0
-        counts = chapter_rows.counts(ctx) if ctx is not None else {"unread": 0}
+        counts = (chapter_rows.counts(ctx) if ctx is not None
+                  else dict.fromkeys(chapter_rows.FILTERS, 0) | {"unread": 0})
         shown = self._model.count
         has_more = self._collapses() and total > chapter_rows.COLLAPSED_ROWS
         collapsed = self._collapsed
@@ -242,7 +366,9 @@ class ChaptersViewModel(QObject):
                 "listNote": (f"Showing the latest {chapter_rows.COLLAPSED_ROWS} ·" if collapsed
                              else f"Showing all {total} ·"),
                 "listLink": f"Show all {total}" if collapsed else "Show fewer",
-                "emptyText": empty}
+                "emptyText": empty, "filter": self._filter,
+                "chips": [_chip(key, counts[key], key == self._filter)
+                          for key in chapter_rows.FILTERS]}
 
     def _announce(self) -> None:
         values = self._compute()
@@ -314,6 +440,24 @@ class ChaptersViewModel(QObject):
     def _on_changed(self, data=None) -> None:
         if self._about_this_series(data) and not self._refresh_timer.isActive():
             self._refresh_timer.start()
+
+    def _on_resend_done(self, data=None) -> None:
+        """A resend finished: the app has noted the result in
+        Notifications; the page says it and shows the row again."""
+        if not isinstance(data, dict):
+            return
+        key = (data.get("title"), str(data.get("chapter", "")))
+        if key not in self._resends:
+            return
+        self._resends.discard(key)
+        if key[0] != self._title or not self._on_page():
+            return
+        if data.get("sent"):
+            self._controller.toast(f"Sent Chapter {key[1]} to Kindle", "success")
+        else:
+            self._controller.toast(f"Chapter {key[1]} was not sent — see Notifications",
+                                   "error")
+        self.refresh()
 
     def _on_refresh_timeout(self) -> None:
         try:

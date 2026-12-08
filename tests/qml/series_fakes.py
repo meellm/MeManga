@@ -1,6 +1,6 @@
 """A small controller for the series page tests: a real State and event
 bus, a config that records saves and can fail them, a worker that records
-checks."""
+checks, chapter downloads and Kindle resends."""
 
 from __future__ import annotations
 
@@ -17,6 +17,10 @@ class Config:
         self.output_format = "epub"
         self.delivery_mode = delivery_mode
         self.kindle_email = kindle_email
+        self.download_dir = "downloads"
+        self.partial_enabled = False
+        self.partial_threshold = 0.0
+        self.delivery = SimpleNamespace(naming_template="", delete_after_send=False)
 
     @property
     def email_enabled(self):
@@ -49,9 +53,21 @@ class Config:
 class Worker:
     def __init__(self):
         self.checks = []
+        self.downloads = []
+        self.resends = []
+        self.pending = set()
 
     def check_updates(self, manga, state, config, **options):
         self.checks.append(([m["title"] for m in manga], options))
+
+    def is_pending(self, task_id):
+        return task_id in self.pending
+
+    def download_chapter(self, manga, chapter, **options):
+        self.downloads.append((manga["title"], chapter.number))
+
+    def send_pending(self, manga, chapter_number, state, kindle_cfg, **options):
+        self.resends.append((manga["title"], str(chapter_number)))
 
 
 def chapters(*numbers):

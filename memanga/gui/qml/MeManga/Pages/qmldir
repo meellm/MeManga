@@ -32,3 +32,5 @@ LayoutCard 1.0 detail/LayoutCard.qml
 ChaptersSection 1.0 detail/ChaptersSection.qml
 ChapterList 1.0 detail/ChapterList.qml
 ChapterRow 1.0 detail/ChapterRow.qml
+ChapterActions 1.0 detail/ChapterActions.qml
+ChapterChips 1.0 detail/ChapterChips.qml

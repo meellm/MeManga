@@ -512,6 +512,39 @@ Additions:
 - an empty series' text, with and without a source;
 - `PageScroller.ensureSpan`.
 
+## S15
+
+Covers: the chapter list's filter chips and row actions. The download
+request is in `test_chapter_download.py`; the chips, the actions and the
+resend result are in `test_chapter_actions.py`; the page side is in
+`tests/qml/test_chapter_actions.py`.
+
+| Widget behaviour or test | Qt Quick counterpart |
+|---|---|
+| `pages/test_detail_chapter_list.py::TestRows::test_counts_in_summary_and_chips` (the chips) | `test_chapter_actions.py::test_chips`; `tests/qml/test_chapter_actions.py::test_chips` |
+| `pages/test_detail_chapter_list.py::TestRows::test_filter_shows_matching_rows_only` | `test_chapter_actions.py::test_set_filter_rebuilds_from_the_cached_read`, `test_a_filter_without_matches`; `tests/qml/test_chapter_actions.py::test_chips` |
+| `pages/test_detail_chapter_list.py::TestRowUpdatedInPlace::test_with_a_filter_on_one_rebuild_is_scheduled` | `test_chapter_actions.py::test_set_filter_rebuilds_from_the_cached_read` (the rows are rebuilt from the cached read) |
+| `pages/test_pages.py::TestDetailPage::test_download_passes_shared_email_settings` | `test_chapter_download.py::test_the_worker_gets_the_widget_arguments` |
+| `pages/test_mangadex_attribution.py::TestDetailPage::test_download_carries_group_credit` | `test_chapter_download.py::test_the_worker_gets_the_widget_arguments` (group ids and names) |
+| `pages/test_pages.py::TestDetailPage::test_partial_chapter_retry_queues_even_when_downloaded` | `test_chapter_actions.py::test_retry_of_a_partial_and_a_failed_chapter`; `tests/qml/test_chapter_actions.py::test_retry_on_failed_and_partial_rows` |
+| A chapter's Download button (`DetailPage._download_chapter`: queued state and toast, missing number or URL) | `test_chapter_actions.py::test_download_queues_and_marks_the_row_at_once`, `test_a_request_that_cannot_be_made_says_why`; `test_chapter_download.py::test_a_request_that_cannot_be_made`; `tests/qml/test_chapter_actions.py::test_download_circle` |
+| `pages/test_pages.py::TestDetailPage::test_undelivered_chapter_offers_send` | `test_chapter_actions.py::test_send_marks_the_row_and_asks_the_worker`, `test_resend_results`, `test_a_result_not_asked_from_this_page_does_nothing`, `test_a_resend_finishing_after_the_page_changed`; `tests/qml/test_chapter_actions.py::test_send_pill` |
+| `pages/test_pages.py::TestDetailPage::test_send_needs_email_delivery`, `test_send_refused_when_manga_opted_out` | `test_chapter_actions.py::test_send_refusals` |
+
+Changed by decision (design S14-S15): a download asked offline is refused
+with the library's offline warning; one already in the queue says so
+instead of asking again. A failed chapter shows Retry rather than
+Download, and Enter on a row runs its main action
+(`test_chapter_actions.py::test_activate_runs_the_rows_main_action`). Every
+filter except All shows all its matching rows, without the footer.
+
+Additions:
+- the crowded action slot (Send, Retry and the chevron), where the title
+  is elided and nothing overlaps;
+- only the current row's buttons are tab stops, and focus goes back to the
+  list when a focused Download turns into "Queued";
+- Left and Right between the chips.
+
 ## S48
 
 Packaging preparation: the rule for Qt's own QML files in the bundle

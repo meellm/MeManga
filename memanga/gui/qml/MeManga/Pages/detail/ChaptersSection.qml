@@ -1,9 +1,9 @@
 pragma ComponentBehavior: Bound
 // The series page's chapters, below the option cards: a header with the
 // unread count and the sort pill (on its own line when the three do not
-// fit), the list, a text when there is nothing to list, and under a long
-// list "Showing the latest 12 · Show all N". Tab order: the sort pill,
-// the list, the link.
+// fit), the filter chips, the list, a text when there is nothing to list,
+// and under a long list "Showing the latest 12 · Show all N". Tab order:
+// the sort pill, the chips, the list, the current row's buttons, the link.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -99,6 +99,21 @@ Column {
     Item {
         width: 1
         height: 10
+    }
+
+    ChapterChips {
+        id: chips
+
+        width: parent.width
+        visible: root.chapters.total > 0
+        pal: root.pal
+        chapters: root.chapters
+    }
+
+    Item {
+        width: 1
+        height: 10
+        visible: chips.visible
     }
 
     ChapterList {

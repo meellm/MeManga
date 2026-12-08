@@ -4,8 +4,9 @@ pragma ComponentBehavior: Bound
 // the viewport slides inside it to the part the page shows, so only the
 // rows in view (and a few around them) exist and the page keeps one
 // scroll position. The list is one tab stop: Up / Down / Home / End move
-// the current row and scroll the page to it; Return, Enter and Space open
-// it.
+// the current row and scroll the page to it; Return, Enter and Space run
+// its main action (open, download or retry). Tab then reaches the current
+// row's buttons, and no other row's.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -45,11 +46,17 @@ Item {
         const values = chapters.model.get(index)
         return values.key === undefined ? "" : values.key
     }
-    // The current row's main action (opening it in this version).
+    // The current row's main action.
     function activate() {
         const key = keyAt(list.currentIndex)
         if (key !== "")
-            chapters.open(key)
+            chapters.activate(key)
+    }
+    // A row's action hid its focused button: focus back on the list, at
+    // that row.
+    function takeFocus(index) {
+        list.currentIndex = index
+        list.forceActiveFocus(Qt.TabFocusReason)
     }
 
     objectName: "chapterList"
@@ -122,7 +129,10 @@ Item {
             height: frame.rowHeight
             pal: frame.pal
             chapters: frame.chapters
-            ringOn: ListView.isCurrentItem && list.activeFocus
+            isCurrent: ListView.isCurrentItem
+            // The list is a focus scope: its own focus, not a row button's.
+            ringOn: isCurrent && list.activeFocus && list.Window.activeFocusItem === list
+            onFocusLost: frame.takeFocus(index)
         }
     }
 }

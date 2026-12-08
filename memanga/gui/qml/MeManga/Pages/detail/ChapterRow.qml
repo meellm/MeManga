@@ -1,9 +1,10 @@
 pragma ComponentBehavior: Bound
 // One chapter in the series page's list, 56 px high: the read mark, the
 // title over its state line, the date and the action slot (124 px or
-// more, its items at the right). Every value comes from the model; the
-// row keeps nothing of its own, so a recycled row shows its new chapter
-// at once. A click opens the reader when the chapter is on disk.
+// more, its items at the right, ChapterActions). Every value comes from
+// the model; the row keeps nothing of its own, so a recycled row shows its
+// new chapter at once. A click outside the buttons opens the reader when
+// the chapter is on disk.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -14,6 +15,7 @@ Item {
 
     required property Scheme pal
     required property ChaptersViewModel chapters
+    required property int index
     required property string key
     required property string title
     required property string kind
@@ -26,9 +28,15 @@ Item {
     required property bool canOpen
     required property string action
     required property string busyText
+    required property string send
     required property string a11yName
-    // The list's current row while the list has keyboard focus.
+    // The list's current row; its buttons are tab stops.
+    property bool isCurrent: false
+    // The current row while the list has keyboard focus.
     property bool ringOn: false
+
+    // An action hid the focused button: the list takes focus back.
+    signal focusLost()
 
     objectName: "chapterRow_" + key
 
@@ -158,56 +166,21 @@ Item {
         width: Math.max(124, items.implicitWidth)
         height: parent.height
 
-        Row {
+        ChapterActions {
             id: items
 
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 4
-
-            PillButton {
-                objectName: "chapterContinue"
-                anchors.verticalCenter: parent.verticalCenter
-                visible: root.action === "continue"
-                pal: root.pal
-                variant: "primary"
-                px: 12.5
-                weight: Font.DemiBold
-                sidePadding: 16
-                vertPadding: 7
-                // Enter on the list does the same.
-                focusPolicy: Qt.NoFocus
-                text: qsTr("Continue")
-                Accessible.name: qsTr("Continue %1").arg(root.title)
-                onClicked: root.chapters.open(root.key)
-            }
-
-            Label {
-                objectName: "chapterBusy"
-                anchors.verticalCenter: parent.verticalCenter
-                visible: root.action === "busy"
-                pal: root.pal
-                tone: "ink3"
-                font: Theme.sans(12)
-                text: root.busyText
-                Accessible.ignored: true
-            }
-
-            Item {
-                objectName: "chapterChevron"
-                width: 34
-                height: 34
-                anchors.verticalCenter: parent.verticalCenter
-                visible: root.canOpen && root.action !== "continue"
-
-                Icon {
-                    anchors.centerIn: parent
-                    pal: root.pal
-                    name: "chevron-right"
-                    size: 20
-                    tone: "ink3"
-                }
-            }
+            pal: root.pal
+            chapters: root.chapters
+            key: root.key
+            title: root.title
+            action: root.action
+            busyText: root.busyText
+            send: root.send
+            canOpen: root.canOpen
+            isCurrent: root.isCurrent
+            onFocusLost: root.focusLost()
         }
     }
 

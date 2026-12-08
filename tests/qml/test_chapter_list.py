@@ -273,12 +273,14 @@ def test_clicking_a_row_not_on_disk_does_nothing(qtbot, page, series, quick_wind
 
 
 # 30
-def test_keyboard(qtbot, page, series, quick_window, find, assert_quiet):
+def test_keyboard(qtbot, page, series, quick_window, find, named_items, assert_quiet):
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
     view = find(page, "chapterRows")
-    find(page, "chapterSort").forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    # The last filter chip comes just before the list.
+    chips = sorted(named_items(page, "chapterChip"), key=lambda c: _scene(c).x())
+    chips[-1].forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Tab)
     qtbot.waitUntil(lambda: view.property("activeFocus") is True, timeout=2000)
     for _ in range(3):
