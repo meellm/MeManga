@@ -184,3 +184,19 @@ the system slept, and "Check now" on the status line.
 
 Not carried, by decision: the widget's "Checking…" toast and the Library and
 Sources counts in the side bar.
+
+### S07 window (`tests/qml/test_shell_status.py`)
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `test_network_status.py::TestOfflineBanner::test_starts_hidden`, `test_shows_on_offline_event`, `test_hides_on_online_event` | `test_offline_strip` |
+| `test_network_status.py::TestOfflineBanner::test_suppressed_hides_and_release_shows_the_current_state`, `pages/test_reader_fullscreen.py::test_hidden_in_fullscreen_and_back_as_the_network_is` | `test_offline_strip_is_hidden_on_the_reader` (the strip is off on the reader page; fullscreen comes with the reader) |
+| `components/test_components.py::TestSidebar::test_set_count_zero_clears_badge_text` (the visible badge) | `test_downloads_badge_and_its_name` |
+| `test_accessibility_names.py::TestSidebar::test_badge_count_is_described` (the bell) | `test_bell_dot_only_with_unread` |
+
+Not carried, by decision: `TestOfflineBanner::test_retry_button_invokes_callback`
+(the strip has no button; clicking the status line asks for a new probe).
+Additions: the status line as a button (click, F5, Ctrl+R), the bell dot,
+the tab order tabs, status, bell, Add manga
+(`test_tab_order_is_tabs_status_bell_add`, moved here from
+`test_title_bar.py` with the status stop added).

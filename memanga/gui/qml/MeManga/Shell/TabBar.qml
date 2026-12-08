@@ -69,7 +69,9 @@ Item {
                 implicitHeight: content.implicitHeight
 
                 Accessible.role: Accessible.PageTab
-                Accessible.name: modelData.label
+                Accessible.name: page === "downloads" && root.downloadsBadge !== ""
+                                 ? qsTr("Downloads, %1 in progress").arg(root.downloadsBadge)
+                                 : modelData.label
                 Accessible.checkable: true
                 Accessible.checked: selected
 

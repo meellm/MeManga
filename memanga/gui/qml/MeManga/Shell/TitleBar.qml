@@ -1,4 +1,4 @@
-// The title bar: wordmark, page tabs, the status slot, the notifications
+// The title bar: wordmark, page tabs, the check status, the notifications
 // bell and "Add manga". Tab order follows the visual order.
 import QtQuick
 import MeManga.Backend
@@ -11,6 +11,7 @@ Item {
     required property Scheme pal
     required property WindowChrome chrome
     required property Nav nav
+    required property ShellViewModel shell
 
     signal addRequested()
     // Page keys pressed while focus is in the bar still scroll the page.
@@ -59,15 +60,29 @@ Item {
         height: parent.height
         pal: root.pal
         current: root.nav.tab
+        downloadsBadge: root.shell.downloadsBadge
         onPicked: page => root.nav.go(page)
     }
 
-    // Filled by the status indicator later; takes the remaining width.
+    // The check status, right-aligned in the space left between the tabs
+    // and the bell; hidden when too little is left.
     Item {
         objectName: "statusSlot"
         x: tabBar.x + tabBar.width + Metrics.titleBarGap
         width: Math.max(0, bell.x - Metrics.titleBarGap - x)
         height: parent.height
+
+        StatusIndicator {
+            objectName: "statusIndicator"
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(implicitWidth, parent.width)
+            visible: parent.width >= 60
+            pal: root.pal
+            text: root.shell.statusText
+            tone: root.shell.statusTone
+            onClicked: root.shell.checkNow()
+        }
     }
 
     IconButton {
@@ -82,9 +97,32 @@ Item {
         diameter: 30
         glyph: "bell"
         glyphSize: 16
-        label: qsTr("Notifications")
+        label: root.shell.bellLabel
         selected: root.nav.page === "notifications"
         onClicked: root.nav.go("notifications")
+
+        // Unread notifications: an 8 px accent dot in a 2 px ring of the
+        // bar colour.
+        Rectangle {
+            objectName: "bellDot"
+            visible: root.shell.unread > 0
+            width: 12
+            height: 12
+            radius: 6
+            x: 16
+            y: 2
+            color: root.pal.bg
+            Accessible.ignored: true
+
+            Rectangle {
+                objectName: "bellDotFill"
+                anchors.centerIn: parent
+                width: 8
+                height: 8
+                radius: 4
+                color: root.pal.accent
+            }
+        }
     }
 
     PillButton {

@@ -16,6 +16,7 @@ from .core.dialogs import Dialogs
 from .core.nav import Nav
 from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
+from .viewmodels.shell import ShellViewModel
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -46,6 +47,9 @@ class App(QObject):
     def _get_nav(self) -> Nav:
         return self._services.nav
 
+    def _get_shell(self) -> ShellViewModel:
+        return self._services.shell
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -57,5 +61,6 @@ class App(QObject):
     toasts = Property(Toasts, _get_toasts, constant=True)
     dialogs = Property(Dialogs, _get_dialogs, constant=True)
     nav = Property(Nav, _get_nav, constant=True)
+    shell = Property(ShellViewModel, _get_shell, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

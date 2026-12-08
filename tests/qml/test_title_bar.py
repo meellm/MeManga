@@ -178,7 +178,8 @@ def test_shortcut_page_change_leaves_one_tab_stop_after_focus_moves(
     assert nav.page == "search"
     assert tabs[0].property("activeFocus") is True
     _key(quick_window, Qt.Key.Key_Tab)
-    assert _focused(quick_window).objectName() == "bellButton"
+    # The next stop after the tabs: the check status.
+    assert _focused(quick_window).objectName() == "statusIndicator"
     assert [t.property("page") for t in tabs if t.property("activeFocusOnTab")] == ["search"]
     assert_quiet(quick_window)
 
@@ -252,22 +253,6 @@ def test_tab_pitch_is_label_width_plus_gap(quick_window, find, named_items, asse
         assert pitch == pytest.approx(left.property("width") + 22, abs=0.51)
     line = _one(named_items, tabs[0], "tabLine")
     assert line.property("width") == pytest.approx(tabs[0].property("width"), abs=0.51)
-    assert_quiet(quick_window)
-
-def test_tab_order_is_tabs_bell_add(qtbot, quick_window, find, named_items, assert_quiet):
-    from PySide6.QtCore import Qt
-
-    _activate(qtbot, quick_window)
-    _bar, tabs = _tabs(quick_window, find, named_items)
-    tabs[0].forceActiveFocus(Qt.FocusReason.TabFocusReason)
-    order = []
-    for _ in range(2):
-        _key(quick_window, Qt.Key.Key_Tab)
-        order.append(_focused(quick_window).objectName())
-    assert order == ["bellButton", "addButton"]
-    _key(quick_window, Qt.Key.Key_Backtab)
-    _key(quick_window, Qt.Key.Key_Backtab)
-    assert tabs[0].property("activeFocus") is True
     assert_quiet(quick_window)
 
 

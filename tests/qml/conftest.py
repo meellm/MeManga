@@ -39,6 +39,7 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.core.nav import Nav
     from memanga.gui.quick.core.toasts import Toasts
     from memanga.gui.quick.platform.chrome import WindowChrome
+    from memanga.gui.quick.viewmodels.shell import ShellViewModel
 
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     services = runtime.Services(
@@ -51,6 +52,7 @@ def quick_services(qapp, tmp_path):
         dialogs=Dialogs(),
         nav=Nav(),
         version="9.9.9",
+        shell=ShellViewModel(None),
     )
     runtime.uninstall()
     runtime.install(services)

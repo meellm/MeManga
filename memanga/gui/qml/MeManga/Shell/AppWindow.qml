@@ -32,15 +32,28 @@ Window {
         pal: root.pal
         chrome: App.chrome
         nav: App.nav
+        shell: App.shell
         onScrollKeyPressed: key => pageHost.scrollKey(key)
         onAddRequested: root.addRequested()
+    }
+
+    // Fixed under the title bar (it does not scroll with the page).
+    OfflineBanner {
+        id: offlineBanner
+
+        objectName: "offlineBanner"
+        anchors.top: titleBar.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        pal: root.pal
+        shown: App.shell.offline && App.nav.page !== "reader"
     }
 
     PageHost {
         id: pageHost
 
         objectName: "pageHost"
-        anchors.top: titleBar.bottom
+        anchors.top: offlineBanner.bottom
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom
@@ -84,6 +97,11 @@ Window {
         sequences: ["Ctrl+,"]
         enabled: root.shortcutsOn
         onActivated: App.nav.openSettings("")
+    }
+    Shortcut {
+        sequences: ["F5", "Ctrl+R"]
+        enabled: root.shortcutsOn
+        onActivated: App.shell.checkNow()
     }
     Shortcut {
         sequences: ["Ctrl+N"]
