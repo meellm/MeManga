@@ -31,6 +31,12 @@ on:
 permissions:
   contents: read
 
+# The Ubuntu packages behind the libraries Qt loads with the offscreen
+# platform (libEGL, libGL, libxkbcommon, fontconfig, D-Bus; libX11,
+# FreeType and GLib come with them or with the image).
+env:
+  QT_SYSTEM_PACKAGES: libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+
 # bash -e on every runner, so a failed command fails its step on Windows
 # too.
 defaults:
@@ -149,21 +155,81 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: requirements/dev.txt
-      - name: Install Linux system libraries for Qt
-        # The libraries Qt needs on the bare runner, as in the release
-        # workflow; the tests use Qt's offscreen platform. A stalled
-        # package mirror fails the step in minutes instead of holding the
-        # job until its timeout.
-        timeout-minutes: 10
+      - name: Name the Qt system package cache
+        # The downloaded packages fit the installed versions of one runner
+        # image, so the key names the image and the package list.
+        if: runner.os == 'Linux'
+        id: qt-debs-key
         run: |
-          apt_options="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
-          sudo apt-get $apt_options update
-          sudo apt-get $apt_options install -y \
-            libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
-            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
-            libxcb-shape0 libxcb-sync1 libxcb-util1 \
-            libxcb-xfixes0 libxcb-xkb1 libxkbcommon-x11-0 \
-            libegl1 libgl1 libfontconfig1 libdbus-1-3
+          list=$(printf '%s' "$QT_SYSTEM_PACKAGES" | sha256sum | cut -c1-16)
+          image="${ImageOS:-}-${ImageVersion:-}"
+          if [ "$image" = "-" ]; then image="unnamed-$GITHUB_RUN_ID"; fi
+          echo "key=qt-debs-$image-$RUNNER_ARCH-$list" >> "$GITHUB_OUTPUT"
+      - name: Restore the Qt system packages
+        if: runner.os == 'Linux'
+        id: qt-debs
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/qt-debs
+          key: ${{ steps.qt-debs-key.outputs.key }}
+      - name: Install Linux system libraries for Qt
+        # The libraries Qt loads on the bare runner for its offscreen
+        # platform, which every test uses (tests/conftest.py); the xcb
+        # libraries of the desktop platform are not needed. A runner image
+        # seen before installs the cached packages without the network.
+        # Otherwise they are downloaded once (no translations, no
+        # recommends), and a stalled package mirror fails the step in
+        # minutes instead of holding the job until its timeout.
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        env:
+          CACHE_HIT: ${{ steps.qt-debs.outputs.cache-hit }}
+        run: |
+          apt_options="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Languages=none"
+          debs="$HOME/qt-debs"
+          if [ "$CACHE_HIT" != "true" ]; then
+            rm -rf "$debs"
+            mkdir -p "$debs/partial"
+            for attempt in 1 2; do
+              timeout 120 sudo apt-get $apt_options update && break
+              if [ "$attempt" = 2 ]; then exit 1; fi
+              echo "::warning::Package index update attempt $attempt failed; retrying"
+            done
+            # A second attempt resumes the partial downloads.
+            for attempt in 1 2; do
+              timeout 180 sudo apt-get $apt_options install -y --download-only --no-install-recommends \
+                -o Dir::Cache::archives="$debs" $QT_SYSTEM_PACKAGES && break
+              if [ "$attempt" = 2 ]; then exit 1; fi
+              echo "::warning::Package download attempt $attempt failed; retrying"
+            done
+            sudo rm -rf "$debs/partial" "$debs/lock"
+            sudo chown -R "$(id -u):$(id -g)" "$debs"
+            printf '%s\n' $QT_SYSTEM_PACKAGES > "$debs/packages.txt"
+          fi
+          shopt -s nullglob
+          packages=("$debs"/*.deb)
+          if [ "${#packages[@]}" -gt 0 ]; then
+            sudo DEBIAN_FRONTEND=noninteractive dpkg -i "${packages[@]}"
+          fi
+          # The libraries QtCore, QtGui, QtDBus and the offscreen plugin
+          # link against (one ldconfig read: grep -q in a pipe would end it
+          # early, which pipefail counts as a failure).
+          found=$(ldconfig -p)
+          for lib in libEGL.so.1 libGL.so.1 libX11.so.6 libxkbcommon.so.0 \
+                     libfontconfig.so.1 libfreetype.so.6 libdbus-1.so.3 libglib-2.0.so.0; do
+            if ! grep -q "^[[:space:]]$lib " <<< "$found"; then
+              echo "::error::$lib is missing after the install"
+              exit 1
+            fi
+          done
+      - name: Keep the Qt system packages
+        # Saved right after the install, so a failed test run still keeps
+        # them; a concurrent job saving the same key first only warns.
+        if: runner.os == 'Linux' && steps.qt-debs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/qt-debs
+          key: ${{ steps.qt-debs-key.outputs.key }}
       - name: Install dependencies
         run: |
           python -m pip install --require-hashes -r requirements/dev.txt
@@ -197,18 +263,81 @@ jobs:
           python-version: ${{ matrix.python }}
           cache: pip
           cache-dependency-path: requirements/dev.txt
+      - name: Name the Qt system package cache
+        # The downloaded packages fit the installed versions of one runner
+        # image, so the key names the image and the package list.
+        if: runner.os == 'Linux'
+        id: qt-debs-key
+        run: |
+          list=$(printf '%s' "$QT_SYSTEM_PACKAGES" | sha256sum | cut -c1-16)
+          image="${ImageOS:-}-${ImageVersion:-}"
+          if [ "$image" = "-" ]; then image="unnamed-$GITHUB_RUN_ID"; fi
+          echo "key=qt-debs-$image-$RUNNER_ARCH-$list" >> "$GITHUB_OUTPUT"
+      - name: Restore the Qt system packages
+        if: runner.os == 'Linux'
+        id: qt-debs
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/qt-debs
+          key: ${{ steps.qt-debs-key.outputs.key }}
       - name: Install Linux system libraries for Qt
+        # The libraries Qt loads on the bare runner for its offscreen
+        # platform, which every test uses (tests/conftest.py); the xcb
+        # libraries of the desktop platform are not needed. A runner image
+        # seen before installs the cached packages without the network.
+        # Otherwise they are downloaded once (no translations, no
+        # recommends), and a stalled package mirror fails the step in
+        # minutes instead of holding the job until its timeout.
         if: runner.os == 'Linux'
         timeout-minutes: 10
+        env:
+          CACHE_HIT: ${{ steps.qt-debs.outputs.cache-hit }}
         run: |
-          apt_options="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30"
-          sudo apt-get $apt_options update
-          sudo apt-get $apt_options install -y \
-            libxcb-cursor0 libxcb-icccm4 libxcb-image0 \
-            libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
-            libxcb-shape0 libxcb-sync1 libxcb-util1 \
-            libxcb-xfixes0 libxcb-xkb1 libxkbcommon-x11-0 \
-            libegl1 libgl1 libfontconfig1 libdbus-1-3
+          apt_options="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Languages=none"
+          debs="$HOME/qt-debs"
+          if [ "$CACHE_HIT" != "true" ]; then
+            rm -rf "$debs"
+            mkdir -p "$debs/partial"
+            for attempt in 1 2; do
+              timeout 120 sudo apt-get $apt_options update && break
+              if [ "$attempt" = 2 ]; then exit 1; fi
+              echo "::warning::Package index update attempt $attempt failed; retrying"
+            done
+            # A second attempt resumes the partial downloads.
+            for attempt in 1 2; do
+              timeout 180 sudo apt-get $apt_options install -y --download-only --no-install-recommends \
+                -o Dir::Cache::archives="$debs" $QT_SYSTEM_PACKAGES && break
+              if [ "$attempt" = 2 ]; then exit 1; fi
+              echo "::warning::Package download attempt $attempt failed; retrying"
+            done
+            sudo rm -rf "$debs/partial" "$debs/lock"
+            sudo chown -R "$(id -u):$(id -g)" "$debs"
+            printf '%s\n' $QT_SYSTEM_PACKAGES > "$debs/packages.txt"
+          fi
+          shopt -s nullglob
+          packages=("$debs"/*.deb)
+          if [ "${#packages[@]}" -gt 0 ]; then
+            sudo DEBIAN_FRONTEND=noninteractive dpkg -i "${packages[@]}"
+          fi
+          # The libraries QtCore, QtGui, QtDBus and the offscreen plugin
+          # link against (one ldconfig read: grep -q in a pipe would end it
+          # early, which pipefail counts as a failure).
+          found=$(ldconfig -p)
+          for lib in libEGL.so.1 libGL.so.1 libX11.so.6 libxkbcommon.so.0 \
+                     libfontconfig.so.1 libfreetype.so.6 libdbus-1.so.3 libglib-2.0.so.0; do
+            if ! grep -q "^[[:space:]]$lib " <<< "$found"; then
+              echo "::error::$lib is missing after the install"
+              exit 1
+            fi
+          done
+      - name: Keep the Qt system packages
+        # Saved right after the install, so a failed test run still keeps
+        # them; a concurrent job saving the same key first only warns.
+        if: runner.os == 'Linux' && steps.qt-debs.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/qt-debs
+          key: ${{ steps.qt-debs-key.outputs.key }}
       - name: Install dependencies
         run: |
           python -m pip install --require-hashes -r requirements/dev.txt

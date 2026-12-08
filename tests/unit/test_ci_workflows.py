@@ -248,6 +248,56 @@ def test_package_mirror_stall_fails_fast(ci):
                 assert "$apt_options" in line, line
 
 
+_QT_STEPS = ("Name the Qt system package cache", "Restore the Qt system packages",
+             "Install Linux system libraries for Qt", "Keep the Qt system packages")
+
+
+def _qt_steps(job):
+    return [s for s in job["steps"] if s.get("name") in _QT_STEPS]
+
+
+def test_linux_jobs_install_qt_libraries_from_a_per_image_cache(ci):
+    # The mirror ran at about 40 kB/s and held the step past ten minutes;
+    # a runner image seen before installs its cached packages offline.
+    steps = _qt_steps(ci["jobs"]["tests"])
+    assert [s["name"] for s in steps] == list(_QT_STEPS)
+    assert _qt_steps(ci["jobs"]["compat"]) == steps
+    key, restore, install, save = steps
+    assert all(s["if"].startswith("runner.os == 'Linux'") for s in steps)
+    for name in ("ImageOS", "ImageVersion", "RUNNER_ARCH", "QT_SYSTEM_PACKAGES"):
+        assert name in key["run"], name
+    assert restore["uses"].startswith("actions/cache/restore@")
+    assert save["uses"].startswith("actions/cache/save@")
+    for step in (restore, save):
+        # No restore-keys: packages of another image would not fit.
+        assert step["with"] == {"path": "~/qt-debs",
+                                "key": "${{ steps.qt-debs-key.outputs.key }}"}
+    assert save["if"] == ("runner.os == 'Linux' && "
+                          "steps.qt-debs.outputs.cache-hit != 'true'")
+    run = install["run"]
+    assert install["env"] == {"CACHE_HIT": "${{ steps.qt-debs.outputs.cache-hit }}"}
+    assert "Acquire::Languages=none" in run
+    assert "--download-only --no-install-recommends" in run
+    assert 'dpkg -i "${packages[@]}"' in run
+
+
+def test_qt_packages_cover_what_the_offscreen_platform_loads(ci):
+    # Every test runs on Qt's offscreen platform, so the xcb libraries of
+    # the desktop platform are not installed; the step checks that the
+    # libraries Qt links against are there after the install.
+    conftest = (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
+    assert 'os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")' in conftest
+    assert ci["jobs"]["qml-compat"]["env"]["QT_QPA_PLATFORM"] == "offscreen"
+    packages = ci["env"]["QT_SYSTEM_PACKAGES"].split()
+    assert {"libegl1", "libgl1", "libxkbcommon0", "libfontconfig1",
+            "libdbus-1-3"} <= set(packages)
+    assert not [p for p in packages if "xcb" in p]
+    run = "\n".join(s["run"] for s in _qt_steps(ci["jobs"]["tests"]) if "run" in s)
+    for lib in ("libEGL.so.1", "libGL.so.1", "libX11.so.6", "libxkbcommon.so.0",
+                "libfontconfig.so.1", "libdbus-1.so.3"):
+        assert lib in run, lib
+
+
 def test_lint_installs_ruff_from_its_hashed_wheel(ci):
     (run,) = [r for r in _runs(ci["jobs"]["lint"]) if "ruff" in r]
     assert re.search(r'"ruff==[\d.]+ --hash=sha256:[0-9a-f]{64}"', run)
