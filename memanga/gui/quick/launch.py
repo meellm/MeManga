@@ -32,6 +32,7 @@ from .core.source_defaults import (recurate_fixed_sources,
 from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
 from .providers.icon import IconProvider
+from .providers.page import PageFillProvider, PageProvider
 from .providers.shadow import ShadowProvider
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.library import LibraryViewModel
@@ -184,8 +185,17 @@ def build_engine() -> tuple[QQmlApplicationEngine, list[str]]:
     # The engine takes ownership of the providers.
     engine.addImageProvider("shadow", ShadowProvider())
     engine.addImageProvider("icon", IconProvider())
+    engine.addImageProvider("page", PageProvider(_page_image))
+    engine.addImageProvider("pagefill", PageFillProvider())
     engine.load(QUrl.fromLocalFile(str(folder / "Main.qml")))
     return engine, warnings
+
+
+def _page_image(id: str):  # noqa: A002 (the provider's id)
+    """A reader page tile for the ``page`` provider, from the reader of the
+    services installed now (None without one)."""
+    reader = runtime.services().reader
+    return reader.page_image(id) if reader is not None else None
 
 
 def _dispose(engine: QQmlApplicationEngine) -> None:
@@ -465,6 +475,11 @@ def verify(*, deadline_seconds: float = VERIFY_DEADLINE_S, exit_process=os._exit
         icon = icon_render.cached("check/000000/16")
         if (icon.width(), icon.height()) != (16, 16):
             return fail("the icons do not render (SVG files or Qt SVG missing)")
+        from .providers import page_maths
+
+        fill = page_maths.band_tile("#DDD6C4", "#D6CEBB")
+        if (fill.width(), fill.height()) != (page_maths.BAND_TILE, page_maths.BAND_TILE):
+            return fail("the page stand-in images do not render")
 
         deadline.enter("first frame")
         _say(_wait_first_frame(window))

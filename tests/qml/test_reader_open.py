@@ -1,6 +1,6 @@
 """The reader opens a chapter: its own top bar at the top of the window
 (the title bar hidden), Back and Esc, the focus, the credit strip, the
-message body and the reader palette."""
+message body (the pages once open) and the reader palette."""
 
 from __future__ import annotations
 
@@ -253,10 +253,12 @@ def test_the_credit_strip(qtbot, reader, quick_window, find, assert_quiet):
 
 
 # 33
-def test_the_opened_chapter_shows_its_page_count(qtbot, reader, quick_window, find,
-                                                 assert_quiet):
+def test_the_opened_chapter_shows_its_pages(qtbot, reader, quick_window, find, assert_quiet):
     page = _page(qtbot, quick_window, find, title="Akira")
-    assert find(page, "readerMessage").property("text") == "3 pages"
+    assert reader.vm.property("pageCount") == 3
+    assert find(page, "readerMessage").property("visible") is False
+    loader = find(page, "readerStripLoader")
+    qtbot.waitUntil(lambda: loader.property("status") == 1, timeout=2000)  # Loader.Ready
     assert reader.vm.property("pageName") == "Chapter 1"
     assert reader.state.get_reading_progress("Akira")["last_chapter"] == "1"
     assert_quiet(quick_window)

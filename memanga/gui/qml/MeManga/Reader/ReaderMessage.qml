@@ -1,5 +1,5 @@
 // The reader body's one message ("Opening chapter…", why a chapter could
-// not be opened, the page count): centred, at most 560 px wide with 24 px
+// not be opened): centred, at most 560 px wide with 24 px
 // side margins, 13 px ink3, wrapped, centred lines.
 import QtQuick
 import MeManga.Controls

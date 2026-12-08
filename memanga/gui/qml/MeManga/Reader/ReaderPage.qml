@@ -1,5 +1,7 @@
+pragma ComponentBehavior: Bound
 // The reader (App.reader): its own top bar at the top of the window, the
-// MangaDex credit line when there is one, and the body. Built again for
+// MangaDex credit line when there is one, and the body (the strip of
+// pages while a chapter is open, else one message). Built again for
 // each visit; every state lives in the view-model. The page takes the
 // keys (Esc goes back to the series) and comes first in the tab order,
 // then Back. Its colours come from `pal`, never from Theme.palette.
@@ -12,7 +14,7 @@ FocusScope {
     id: root
 
     readonly property ReaderViewModel vm: App.reader
-    readonly property Scheme pal: vm.forceDark ? Theme.darkPalette : Theme.palette
+    readonly property Scheme pal: root.vm.forceDark ? Theme.darkPalette : Theme.palette
     readonly property Item initialFocusItem: keyTarget
 
     objectName: "page_reader"
@@ -80,6 +82,17 @@ FocusScope {
 
         TapHandler {
             onTapped: keyTarget.forceActiveFocus(Qt.MouseFocusReason)
+        }
+
+        // The open chapter's pages; the message otherwise.
+        Loader {
+            objectName: "readerStripLoader"
+            anchors.fill: parent
+            active: root.vm.state === "open" && root.vm.pageCount > 0
+            sourceComponent: ReaderStrip {
+                vm: root.vm
+                pal: root.pal
+            }
         }
 
         ReaderMessage {

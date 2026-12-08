@@ -1,5 +1,5 @@
 """The reader's view model: opening the chapter the navigation asks for,
-the texts per state, Esc, and closing."""
+the texts per state, Esc, the page window it feeds, and closing."""
 
 from __future__ import annotations
 
@@ -8,9 +8,11 @@ import logging
 from PySide6.QtCore import QObject, Qt, Signal
 
 from memanga.gui.quick.reader.session import FAILED, IDLE, OPEN, OPENING
+from memanga.gui.quick.reader.window import PageWindow
 from memanga.gui.quick.viewmodels.reader import ReaderViewModel
 
 from .conftest import FakeNav
+from .reader.page_fakes import FakeLoader, deliver, pages
 
 LIBRARY = [{"title": "Berserk", "status": "reading"}, {"title": "Akira", "status": "plan"}]
 ESC = Qt.Key.Key_Escape.value
@@ -18,7 +20,8 @@ NONE = Qt.KeyboardModifier.NoModifier.value
 
 
 class FakeSession(QObject):
-    """Records ``open`` / ``leave`` / ``shutdown``; tests set the state."""
+    """Records ``open`` / ``leave`` / ``shutdown``; tests set the state.
+    Showing new pages counts a new ``serial``, as a new open does."""
 
     changed = Signal()
 
@@ -26,6 +29,7 @@ class FakeSession(QObject):
         super().__init__()
         self.state, self.notice, self.title, self.chapter = IDLE, False, "", ""
         self.pages, self.credit, self.failure = [], "", ""
+        self.serial, self.files = 0, None
         self.calls = []
 
     def open(self, manga, title, chapter, *, entering):
@@ -40,16 +44,26 @@ class FakeSession(QObject):
 
     def show(self, state, **values):
         self.state = state
+        if "pages" in values:
+            self.serial += 1
         for name, value in values.items():
             setattr(self, name, value)
         self.changed.emit()
 
 
-def _make(controller, nav=None, session=None):
+def _make(controller, nav=None, session=None, window=None):
     controller.config.set("manga", [dict(m) for m in LIBRARY])
     session = session or FakeSession()
-    vm = ReaderViewModel(controller, nav or FakeNav(), session=session)
+    vm = ReaderViewModel(controller, nav or FakeNav(), session=session, window=window)
     return vm, session
+
+
+def _windowed(controller, nav=None):
+    """A view model whose page window asks a fake loader."""
+    loader = FakeLoader()
+    window = PageWindow(None, loader=loader, defer=lambda _fn: None)
+    vm, session = _make(controller, nav, window=window)
+    return vm, session, window, loader
 
 
 def _activate(nav, title, chapter):
@@ -100,13 +114,14 @@ def test_texts_per_state(controller):
     session.show(FAILED, notice=False, failure="Could not load chapter 12 images.")
     assert vm.property("messageText") == "Could not load chapter 12 images."
     assert vm.property("pageName") == "Chapter 12, could not be opened"
-    session.show(OPEN, pages=[object()])
-    assert vm.property("messageText") == "1 page"
+    session.show(OPEN, pages=pages(1))
+    assert vm.property("messageText") == ""  # the pages are the body
     assert vm.property("pageCount") == 1
     assert vm.property("pageName") == "Chapter 12"
     assert vm.property("controlsEnabled") is True
-    session.show(OPEN, pages=[object()] * 21, credit="MangaDex · Group A")
-    assert vm.property("messageText") == "21 pages"
+    session.show(OPEN, pages=pages(21), credit="MangaDex · Group A")
+    assert vm.property("messageText") == ""
+    assert vm.property("pageCount") == 21
     assert vm.property("creditText") == "MangaDex · Group A"
     assert vm.property("forceDark") is False
     assert len(seen) == 5
@@ -160,3 +175,92 @@ def test_the_real_session_is_owned_without_a_controller(qapp):
     assert vm.property("messageText") == "This series is not in the library."
     vm.close()
     assert vm.session._closed is True
+
+
+# 27
+def test_the_window_opens_with_the_session_and_closes_on_leave(controller):
+    nav = FakeNav()
+    vm, session, window, _loader = _windowed(controller, nav)
+    vm.viewport(1100, 696, 1.0)
+    session.show(OPEN, pages=pages(12))
+    assert window.pages and vm.window.count == 5
+    assert vm.property("messageText") == ""
+    session.show(OPEN)  # the same chapter: not handed again
+    assert vm.window.count == 5
+    session.show(IDLE)
+    assert window.pages == [] and vm.window.count == 0
+    session.show(OPEN, pages=pages(3))
+    assert vm.window.count == 3
+    session.show(FAILED, failure="Could not load chapter 12 images.")
+    assert vm.window.count == 0
+    assert (vm.property("contentWidth"), vm.property("contentHeight")) == (0, 0)
+    vm.close()
+
+
+# 28
+def test_viewport_and_scroll_reach_the_window(controller):
+    vm, session, window, loader = _windowed(controller)
+    signals = []
+    vm.geometryChanged.connect(lambda: signals.append("geometry"))
+    vm.scrollRequested.connect(lambda y: signals.append(("scroll", y)))
+    session.show(OPEN, pages=pages(40))
+    assert loader.requests == []  # no strip yet
+    vm.viewport(1100, 696, 1.0)
+    assert loader.requests[:4] == [(0, 720, 1080), (1, 720, 1080), (2, 720, 1080),
+                                   (3, 720, 1080)]
+    assert (vm.property("contentWidth"), vm.property("contentHeight")) == (1100, 40 * 1080 + 40)
+    assert signals == ["geometry"]
+    vm.scrolled(10 * 1080)
+    assert (10, 720, 1080) in loader.requests
+    # A new chapter while the strip is shown: its geometry, then its top.
+    signals.clear()
+    session.show(OPEN, pages=pages(5))
+    assert signals == ["geometry", ("scroll", 0.0)]
+    vm.close()
+
+
+def test_viewport_and_scroll_never_raise(controller, monkeypatch, caplog):
+    vm, _session, window, _loader = _windowed(controller)
+
+    def broken(*_args):
+        raise RuntimeError("no strip")
+
+    monkeypatch.setattr(window, "set_viewport", broken)
+    monkeypatch.setattr(window, "scrolled", broken)
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        vm.viewport(1100, 696, 1.0)
+        vm.scrolled(100.0)
+    messages = [r.getMessage() for r in caplog.records]
+    assert any("strip's size" in m for m in messages)
+    assert any("follow the scroll" in m for m in messages)
+    vm.close()
+
+
+def test_leaving_forgets_the_strip(controller):
+    nav = FakeNav()
+    vm, session, window, loader = _windowed(controller, nav)
+    vm.viewport(1100, 696, 1.0)
+    _activate(nav, "Berserk", "12")
+    session.show(OPEN, pages=pages(40))
+    nav.hooks["reader"][1]()
+    mark = len(loader.requests)
+    session.show(OPEN, pages=pages(40))
+    assert loader.requests[mark:] == []  # no strip: nothing decodes
+    vm.close()
+
+
+# 29
+def test_page_image(controller):
+    vm, session, window, loader = _windowed(controller)
+    vm.viewport(1100, 696, 1.0)
+    session.show(OPEN, pages=pages(4))
+    deliver(window, loader, (0, 720, 1080))
+    serial = window.serial
+    image = vm.page_image(f"{serial}/0/720/1080/0")
+    assert image is not None and (image.width(), image.height()) == (720, 1080)
+    assert vm.page_image(f"{serial - 1}/0/720/1080/0") is None
+    assert vm.page_image("0/zero/720/1080/0") is None
+    assert vm.page_image(f"{serial}/3/720/1080/0") is None
+    tile = vm.page_image(f"{serial}/0/720/1080/1")  # past the only tile
+    assert (tile.width(), tile.height()) == (1, 1)
+    vm.close()

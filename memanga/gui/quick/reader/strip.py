@@ -1,0 +1,71 @@
+"""The continuous strip's geometry (no Qt): the column, each page's box
+and the content size. Page sizes follow the widget reader's rules
+(``reader_layout``); the column widths, side padding, gaps and bottom
+padding are the prototype's."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Sequence
+
+from ....image_limits import exceeds_pixel_limit
+from ...pages.reader_layout import STRIP_MIN_WIDTH, strip_offsets, strip_page_size
+
+STRIP_WIDTHS = {"narrow": 520, "medium": 720, "wide": 960, "window": None}
+STRIP_SIDE = 16
+STRIP_GAPS = {"none": 0, "small": 12}
+STRIP_BOTTOM = 40
+DEFAULT_PRESET = "medium"
+
+
+def column_width(viewport_width: int, preset: str = DEFAULT_PRESET) -> int:
+    """The strip's column: the viewport less the side padding, at most the
+    preset's width. A viewport too small to be laid out yet gets the
+    medium width."""
+    available = int(viewport_width) - 2 * STRIP_SIDE
+    if available < STRIP_MIN_WIDTH:
+        return STRIP_WIDTHS[DEFAULT_PRESET]
+    widest = STRIP_WIDTHS.get(preset, STRIP_WIDTHS[DEFAULT_PRESET])
+    return available if widest is None else min(available, widest)
+
+
+def shape_sizes(pages: Sequence) -> list[tuple[int, int] | None]:
+    """Each page's natural size as far as the layout may use it: None when
+    the header gave none or declares more than the pixel limit (such a
+    page is never shown, so its size must not stretch the layout)."""
+    sizes: list[tuple[int, int] | None] = []
+    for ref in pages:
+        usable = (ref.width > 0 and ref.height > 0
+                  and not exceeds_pixel_limit(ref.width, ref.height))
+        sizes.append((ref.width, ref.height) if usable else None)
+    return sizes
+
+
+@dataclass(frozen=True)
+class StripGeometry:
+    column: int
+    sizes: tuple  # (width, height) in logical px per page
+    offsets: tuple  # top of each page
+    heights: tuple
+    gap: int
+    content_width: int
+    content_height: int
+
+    def x(self, page: int) -> int:
+        """Left edge of ``page``: centred in the content width."""
+        return (self.content_width - self.sizes[page][0]) // 2
+
+
+def lay_out(sizes: Sequence, viewport_width: int, *, preset: str = DEFAULT_PRESET,
+            gap: str = "none", zoom: float = 1.0) -> StripGeometry:
+    """The strip for pages of ``sizes`` (natural sizes or None)."""
+    column = column_width(viewport_width, preset)
+    boxes = tuple(strip_page_size(size, column, zoom) for size in sizes)
+    heights = tuple(height for _width, height in boxes)
+    spacing = STRIP_GAPS.get(gap, 0)
+    offsets = tuple(strip_offsets(heights, spacing, 0))
+    widest = max((width for width, _height in boxes), default=0)
+    content_width = max(int(viewport_width), widest + 2 * STRIP_SIDE)
+    content_height = offsets[-1] + heights[-1] + STRIP_BOTTOM if boxes else 0
+    return StripGeometry(column, boxes, offsets, heights, spacing, content_width,
+                         content_height)

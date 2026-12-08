@@ -40,6 +40,7 @@ FILE_RULES = {
     "providers/shadow_maths.py": {"QtCore": ANY, "QtGui": ANY},
     "providers/cover_maths.py": {"QtCore": ANY, "QtGui": ANY},
     "providers/icon_render.py": {"QtCore": ANY, "QtGui": ANY, "QtSvg": ANY},
+    "providers/page_maths.py": {"QtCore": ANY, "QtGui": ANY},
 }
 # Single files that may import more than their layer.
 EXTRA = {"platform/pickers.py": {"QtWidgets": ANY}}

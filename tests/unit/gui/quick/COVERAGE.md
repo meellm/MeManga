@@ -649,3 +649,52 @@ Left for later slices:
   because widget page bodies and the chrome are slow to build and delete;
   the QML reader builds its page from a model (S51) and its bar once per
   visit.
+
+## S51
+
+The pages of an open chapter in the continuous strip (page window,
+decoded image cache, strip geometry, page provider, page items).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_reader_lazy_loading.py::TestPixmapCache::test_byte_budget_evicts_least_recent` | `reader/test_image_cache.py::test_the_byte_budget_evicts_the_least_recent` |
+| `pages/test_reader_lazy_loading.py::TestPixmapCache::test_oversized_newest_entry_is_kept` | `reader/test_image_cache.py::test_an_oversized_newest_entry_is_kept` |
+| `pages/test_reader_lazy_loading.py::TestReaderLazyLoading::test_open_decodes_only_the_window_and_never_on_main_thread` | `reader/test_window.py::test_open_decodes_only_the_window_visible_first`; the thread part: `tests/qml/test_reader_strip.py::test_the_strip_is_shown_and_pages_are_looked_up_on_the_interface_thread` (decoding stays in the unchanged `PageLoader`) |
+| `pages/test_reader_lazy_loading.py::TestReaderLazyLoading::test_scrolling_keeps_memory_bounded` | `reader/test_window.py::test_scrolling_keeps_memory_bounded`, `tests/qml/test_reader_strip.py::test_scrolling_moves_the_kept_items` |
+| `pages/test_reader_lazy_loading.py::TestReaderLazyLoading::test_cache_budget_holds_while_reading_through` | `reader/test_window.py::test_cache_budget_holds_while_reading_through` |
+| `pages/test_reader_lazy_loading.py::TestReaderLazyLoading::test_previous_chapter_results_are_ignored` | `reader/test_window.py::test_previous_chapter_results_are_ignored`, `test_a_result_for_another_token_changes_nothing` |
+| `pages/test_reader_lazy_loading.py::TestReaderLazyLoading::test_over_limit_page_says_it_is_too_large` | `reader/test_window.py::test_over_limit_page_says_it_is_too_large` |
+| `pages/test_reader_lazy_loading.py::TestReaderLazyLoading::test_failed_page_shows_placeholder_and_is_not_retried` | `reader/test_window.py::test_failed_page_shows_placeholder_and_is_not_retried`, `test_a_failure_at_a_raster_no_longer_wanted_is_ignored` (Retry: S52) |
+| `pages/test_reader_lazy_loading.py::TestReaderLazyLoading::test_leaving_the_reader_releases_pages` | `reader/test_window.py::test_leaving_the_reader_releases_pages`, `test_reader_vm.py::test_the_window_opens_with_the_session_and_closes_on_leave` |
+| `pages/test_reader_lazy_loading.py::TestReaderLazyLoading::test_close_stops_the_page_workers` | `reader/test_window.py::test_close_stops_the_page_workers` |
+| `pages/test_reader_lazy_loading.py::TestRasterAndPreview::test_hidpi_raster_is_one_pixel_per_device_pixel` | `reader/test_window.py::test_hidpi_raster_is_one_pixel_per_device_pixel` |
+| `pages/test_reader_lazy_loading.py::TestRasterAndPreview::test_ratio_change_rerasters_and_keeps_pixels` | `reader/test_window.py::test_ratio_change_rerasters_and_keeps_pixels`, `test_a_page_at_its_natural_size_requests_nothing_on_a_ratio_change` |
+| `pages/test_reader_lazy_loading.py::TestRasterAndPreview::test_previews_are_released_outside_the_reading_window` | `reader/test_window.py::test_previews_are_released_outside_the_reading_window` |
+| `pages/test_reader_lazy_loading.py::TestRasterAndPreview::test_older_raster_previews_an_empty_page_only` | `reader/test_window.py::test_older_raster_previews_an_empty_page_only` |
+| `pages/test_reader_lazy_loading.py::TestRasterAndPreview::test_reader_never_scales_pixmaps_on_the_gui_thread` | `reader/test_window.py::test_reader_never_scales_images_on_the_interface_thread` (no `scaled(` in `quick/reader` or `quick/providers/page*.py`) |
+| `pages/test_reader_open.py::TestThreads::test_index_off_the_gui_thread_and_pixmaps_on_it` (the pixmap part) | `tests/qml/test_reader_strip.py::test_the_strip_is_shown_and_pages_are_looked_up_on_the_interface_thread` |
+| `pages/test_reader_strip_fill.py::TestStripGeometry::test_a_long_chapter_opens_with_widgets_only_near_the_view` | `tests/qml/test_reader_strip.py::test_geometry` (items for the kept range only) |
+| `pages/test_reader_strip_fill.py::TestStripGeometry::test_the_open_builds_the_pages_on_screen_and_one_each_side` | `reader/test_window.py::test_open_decodes_only_the_window_visible_first` (the kept range) |
+
+The real size of a page, the resize debounce and very tall pages have no
+widget test of their own here; they are `reader/test_window.py`
+`test_real_sizes_lay_out_again_once_holding_the_position`,
+`test_a_column_change_lays_out_once_after_the_debounce` and
+`test_a_tall_raster_is_three_tiles`, and
+`tests/qml/test_reader_strip.py::test_a_tall_page_is_sharp_over_its_whole_height`.
+
+Not needed:
+- `pages/test_reader_strip_fill.py` `TestFill`, `TestBuildOnApproach`, `TestStripSwitch`,
+  `TestBodyOfAFillingStrip`, `TestSlicedRelayoutDrain`, and from
+  `TestStripGeometry` the stand-in tests
+  (`test_a_tick_builds_and_asks_for_the_decode_window_first`,
+  `test_mixed_geometry_equals_the_whole_strip`,
+  `test_relayouts_during_the_fill_keep_the_whole_strip_geometry`,
+  `test_a_chapter_that_fits_has_no_stand_in`). They exist because page
+  widgets are slow to make and delete, so the widget strip fills itself
+  with stand-in spacers over several ticks; here only the pages of the
+  kept range are items, made from a model, and the strip's size comes
+  from the geometry.
+- `pages/test_reader_lazy_loading.py::TestPixmapCache::test_decodes_off_thread_and_delivers_on_gui_thread`
+  and `test_reset_makes_results_stale`: they test `PageLoader`, which
+  is reused unchanged (its widget tests stay).
