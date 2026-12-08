@@ -7,8 +7,9 @@ interface never imports. This module holds the rule that keeps only the
 modules the interface needs:
 
 - ``packaging/hooks/hook-PySide6.QtQml.py`` applies it to what the hook
-  collects, before PyInstaller scans the collected plugins for the
-  libraries they load, so a dropped module never brings its libraries in;
+  collects, and drops Qt's QML debugging plugins there, before PyInstaller
+  scans the collected plugins for the libraries they load, so a dropped
+  module or plugin never brings its libraries in;
 - a spec applies it again to the analysed file lists afterwards
   (:func:`filter_toc`, which also drops Qt's QML debugging plugins) and
   refuses a bundle that still names a forbidden Qt library
@@ -138,6 +139,16 @@ def filter_hook_pairs(pairs: Iterable[tuple[str, str]]) -> list[tuple[str, str]]
     """Hook entries ``(src, dest_dir)`` whose destination directory may be
     bundled, in their order."""
     return [pair for pair in pairs if keep(pair[1], is_dir=True)]
+
+
+def filter_plugin_pairs(pairs: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Hook entries ``(src, dest_dir)`` outside the plugin folders of
+    ``DROPPED_PLUGIN_DIRS``, in their order. PyInstaller scans what a hook
+    returns for the libraries it loads, so a dropped plugin must go before
+    that: :func:`filter_toc` drops the plugin afterwards but not what it
+    brought in (the Quick 3D profiler among the QML debugging plugins
+    brings Quick 3D)."""
+    return [pair for pair in pairs if keep_plugin(pair[1])]
 
 
 def _base_name(name: str) -> str:

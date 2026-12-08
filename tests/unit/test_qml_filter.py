@@ -186,6 +186,10 @@ def test_hook_uses_the_filter_for_both_lists():
     assert "datas += _filter.filter_hook_pairs(qml_datas)" in source
     # The unfiltered lists are never added.
     assert not re.search(r"\+=\s*qml_(binaries|datas)\b", source)
+    # The QtQml plugins (qmltooling) are filtered before anything is added.
+    plugins = source.index("binaries = _filter.filter_plugin_pairs(binaries)")
+    assert source.index("= add_qt6_dependencies(__file__)") < plugins
+    assert plugins < source.index("binaries += _filter.filter_hook_pairs(qml_binaries)")
 
 
 @pytest.mark.parametrize("name", ["Qt6QmlCompiler.dll", "libQt6Grpc.so.6", "Qt6Mqtt.dll",
@@ -237,6 +241,22 @@ def test_required_modules_missing_are_named_in_order():
 def test_qml_debugging_plugins_are_dropped(dest):
     assert qf.keep_plugin(dest) is False
     assert qf.filter_toc([(dest, "/src/x", "BINARY")]) == []
+
+
+def test_filter_plugin_pairs_drops_the_qml_debugging_plugin_folder():
+    # add_qt6_dependencies(): a plugin goes to its plugin type's folder; the
+    # QtQml module's plugin type is qmltooling, whose Quick 3D profiler loads
+    # Quick 3D.
+    pairs = [
+        ("/qt/plugins/qmltooling/libqmldbg_quick3dprofiler.so", "PySide6/Qt/plugins/qmltooling"),
+        ("/qt/plugins/platforms/libqxcb.so", "PySide6/Qt/plugins/platforms"),
+        ("C:\\qt\\plugins\\qmltooling\\qmldbg_tcp.dll", "PySide6\\plugins\\qmltooling"),
+        ("/qt/translations/qtdeclarative_de.qm", "PySide6/Qt/translations"),
+        ("/qt/plugins/qmltoolingx/lib.so", "PySide6/Qt/plugins/qmltoolingx"),
+    ]
+    before = list(pairs)
+    assert qf.filter_plugin_pairs(pairs) == [pairs[1], pairs[3], pairs[4]]
+    assert pairs == before
 
 
 @pytest.mark.parametrize("dest", [
