@@ -116,6 +116,28 @@ def test_playwright_verifier_uses_absolute_required_browsers_import():
     assert "from . import _REQUIRED_BROWSERS" not in verifier
 
 
+def _verify_qml_block(src: str) -> str:
+    start = src.index('if "--verify-qml" in sys.argv:')
+    return src[start:src.index("\n\n", start)]
+
+
+def test_verify_qml_runs_before_the_gui_import():
+    src = (Path(memanga.__file__).parent / "gui" / "__main__.py").read_text()
+    block = src.index('if "--verify-qml" in sys.argv:')
+    # After the Playwright check, at the top level, before the interface.
+    assert src.index('if "--verify-playwright" in sys.argv:') < block
+    assert block < src.index("from memanga.gui import launch_gui")
+    assert src[block - 1] == "\n"
+    assert src.count('"--verify-qml"') == 1
+
+
+def test_verify_qml_exits_with_the_check_result():
+    src = (Path(memanga.__file__).parent / "gui" / "__main__.py").read_text()
+    block = _verify_qml_block(src)
+    assert "from memanga.gui.quick.launch import verify as _verify_qml" in block
+    assert block.rstrip().endswith("sys.exit(_verify_qml())")
+
+
 class TestConfigurePlaywrightBrowsers:
     def test_env_pinned_even_when_dir_missing(self, monkeypatch, tmp_path):
         ns = _entry_helpers()

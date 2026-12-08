@@ -468,3 +468,11 @@ Additions: the option cards' columns at 1100 and 900 with shared row
 heights, the long domain elided in the sources card, "Check now" while a
 check runs ("Checking…", disabled), and the page's tab order
 (`tests/qml/test_detail_cards.py::test_tab_order`).
+
+## S48
+
+Packaging preparation: the rule for Qt's own QML files in the bundle
+(`tests/unit/test_qml_filter.py`), the collection hook that applies it
+(not used by a spec yet) and the `--verify-qml` start-up check
+(`tests/qml/test_verify_qml.py`, `tests/unit/gui/test_main_entry.py`). No
+widget test is replaced.

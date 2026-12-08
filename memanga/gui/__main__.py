@@ -523,6 +523,12 @@ else:
 if "--verify-playwright" in sys.argv:
     sys.exit(_verify_playwright())
 
+# Release-pipeline self-test of the Qt Quick interface: the QML files, the
+# fonts and the Qt modules they need are in this build and load.
+if "--verify-qml" in sys.argv:
+    from memanga.gui.quick.launch import verify as _verify_qml
+    sys.exit(_verify_qml())
+
 from memanga.gui import launch_gui
 
 
