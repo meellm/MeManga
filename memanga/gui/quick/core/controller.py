@@ -160,11 +160,13 @@ class AppController(QObject):
 
     def attach_covers(self, covers: Any) -> None:
         """Use ``covers`` (a :class:`~.covers.Covers`): it fetches what the
-        cache asks for, follows arrived and failed covers, and runs the
-        backfill after start and after the network returns."""
+        cache asks for, follows arrived and failed covers and rendered
+        cover images, and runs the backfill after start and after the
+        network returns."""
         self.covers = covers
         self._subscribe("cover_fetch_request", covers.on_cover_fetch_request)
         self._subscribe("cover_loaded", covers.on_cover_loaded)
+        self._subscribe("cover_rendered", covers.on_cover_rendered)
         self._on_covers_recovered = covers.on_network_recovered
         self.networkRecovered.connect(self._on_covers_recovered)
 

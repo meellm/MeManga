@@ -3,6 +3,11 @@
 These tests run only with MEMANGA_QML_TESTS=1 (CI sets it); elsewhere they
 are collected and skipped. Qt is imported inside the fixtures, never at
 module level.
+
+Never call ``QTest.qWait``: wait with ``qtbot.waitUntil`` or ``qtbot.wait``,
+which run a real event loop. Read enum-typed QML properties (such as
+``Image.status``) through a QML probe, not from Python: PySide cannot
+convert every enum on every platform.
 """
 
 from __future__ import annotations

@@ -127,6 +127,11 @@ def test_build_backend_attaches_the_cover_cache_and_service(qapp, config, state,
         assert ("cover_fetch_request", controller.covers.on_cover_fetch_request) in (
             controller._subscriptions)
         assert ("cover_loaded", controller.covers.on_cover_loaded) in controller._subscriptions
+        assert ("cover_rendered", controller.covers.on_cover_rendered) in (
+            controller._subscriptions)
+        # Cover images are rendered to a per-run folder beside the cache's.
+        assert controller.covers._render_dir == config.config_dir / "cover-renders"
+        assert controller.covers._render_dir.is_dir()
     finally:
         controller.shutdown()
 

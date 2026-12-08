@@ -30,6 +30,7 @@ Item {
         radius: 12
         shadow: true
         pal: root.pal
+        covers: App.covers
         coverKey: {
             App.covers.revision // a cover that arrives changes the key
             return App.covers.key(root.coverUrl)

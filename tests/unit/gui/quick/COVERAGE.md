@@ -232,13 +232,20 @@ interface draws the striped placeholder (`test_cover_maths.py`).
 | Widget test | Qt Quick counterpart |
 |---|---|
 | `pages/test_library_improvements.py::TestCovers::test_cover_arrives_without_rebuilding_the_grid` (the image) | `test_a_cached_cover_is_shown_with_round_corners` |
-| `pages/test_library_improvements.py::TestCovers::test_failed_cover_changes_nothing` (the image) | `test_an_unknown_key_shows_the_placeholder` |
+| `pages/test_library_improvements.py::TestCovers::test_failed_cover_changes_nothing` (the image) | `test_an_unknown_key_keeps_the_placeholder` |
 | `test_cache.py::TestGetCover::test_loads_valid_image_from_disk` (scaled and cropped to the box) | `test_cover_maths.py::test_read_scaled_gives_the_exact_pixel_box`, `test_fitted_scales_crops_and_rounds` |
+
+Since the M2 polish (S10 note, section 0.2) the images are rendered to
+files by `Covers` on worker threads instead of an image provider:
+`test_covers.py` covers the renders (file URLs, pending and failed ids,
+the coalesced bump, the per-run folder, covers that arrive, the file
+limit) and `test_cover_maths.py` the `render` and `band_color` helpers;
+`test_cover.py` runs on the real service with inline renders.
 
 `TestCovers::test_list_rows_and_the_rail_take_the_cover_too` comes with the
 pages that show covers (S09 on). Additions: the striped placeholder and its
-theme (`test_placeholder_has_bands_and_round_corners`,
-`test_the_theme_changes_the_placeholder`), the image ids, the cover shadow
+theme (`test_placeholder_loads_from_a_file_with_bands_and_round_corners`,
+`test_the_theme_changes_tint_and_placeholder`), the image ids, the cover shadow
 and the accessible name.
 
 ## S09

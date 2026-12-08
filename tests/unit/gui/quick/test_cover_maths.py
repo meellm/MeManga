@@ -186,3 +186,35 @@ def test_read_scaled_refuses_what_is_not_an_image(qapp, tmp_path):
     path.write_bytes(b"<html>blocked</html>")
     assert cm.read_scaled(str(path), _spec(kind="u")) is None
     assert cm.read_scaled(str(tmp_path / "missing.jpg"), _spec(kind="u")) is None
+
+
+# 11: what the render workers draw
+def test_render_reads_the_cover_of_a_u_spec(qapp, tmp_path):
+    from PySide6.QtGui import QColor, QImage
+
+    source = QImage(600, 900, QImage.Format.Format_RGB32)
+    source.fill(QColor("#00ff00"))
+    assert source.save(str(tmp_path / f"{KEY}.jpg"), "PNG")
+    result = cm.render(_spec(kind="u"), lambda key: tmp_path / f"{key}.jpg")
+    assert (result.width(), result.height()) == (120, 180)
+    assert _close(_rgb(result, 60, 90), (0, 255, 0), 1)
+
+
+@pytest.mark.parametrize("kind, path_for_key", [
+    ("p", None),
+    ("u", None),  # no cache
+    ("u", lambda key: "/no/such/folder/x.jpg"),  # a missing file
+])
+def test_render_falls_back_to_the_placeholder(qapp, kind, path_for_key):
+    spec = _spec(kind=kind)
+    result = cm.render(spec, path_for_key)
+    expected = cm.placeholder(spec)
+    assert (result.width(), result.height()) == (expected.width(), expected.height())
+    assert result == expected
+
+
+def test_band_color_is_band_one(qapp):
+    for hue, dark in ((0, False), (238, True), (167, False)):
+        band1, _band2, _ink = cm.stripe_colors(hue, dark)
+        assert cm.band_color(hue, dark) == band1.name()
+        assert cm.band_color(hue, dark).startswith("#") and len(cm.band_color(hue, dark)) == 7

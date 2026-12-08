@@ -1,7 +1,7 @@
 """The cover service: keys of cached covers, the fetch of missing ones,
-the MangaDex repair of broken cover URLs (issue #48), the backfill of
-titles without a cover and its timers. Fake cache and worker; worker tasks
-run inline."""
+the cover images rendered to files, the MangaDex repair of broken cover
+URLs (issue #48), the backfill of titles without a cover and its timers.
+Fake cache and worker; worker tasks and renders run inline."""
 
 from __future__ import annotations
 
@@ -21,10 +21,14 @@ class FakeCache:
     """``on_disk`` holds the URLs whose file exists; ``request`` refuses a
     URL it was already asked for. Calls are recorded in ``calls``."""
 
-    def __init__(self):
+    def __init__(self, folder=None):
         self.on_disk = set()
         self.asked = set()
         self.calls = []
+        self.folder = folder
+
+    def path_for_key(self, key):
+        return self.folder / f"{key}.jpg"
 
     def key_for(self, url):
         return hashlib.md5(url.encode()).hexdigest()
@@ -328,3 +332,207 @@ def test_hue_and_letter_slots(qapp):
     assert made.hue("Blue Lock") == 238
     assert made.letter("one") == ord("O")
     assert made.letter("…") == 0
+
+
+# ── images rendered to files ────────────────────────────────────────
+
+PLACEHOLDER_ID = "p/0/0/0/40x60/6/100"
+
+
+class InlineExecutor:
+    """Runs a submitted call at once (or keeps it while ``hold``)."""
+
+    def __init__(self):
+        self.submitted = []
+        self.hold = False
+        self.shut_down = None
+
+    def submit(self, fn, *args):
+        self.submitted.append(args[0])
+        if not self.hold:
+            fn(*args)
+
+    def shutdown(self, wait=True, cancel_futures=False):
+        self.shut_down = (wait, cancel_futures)
+
+
+@pytest.fixture
+def executor():
+    return InlineExecutor()
+
+
+@pytest.fixture
+def renders(tmp_path):
+    return tmp_path / "cover-renders"
+
+
+@pytest.fixture
+def rendering(controller, tmp_path, renders, executor):
+    """Covers with a render folder and the inline executor; the cache's
+    folder holds a cover for ``URL``."""
+    from PySide6.QtGui import QColor, QImage
+
+    cache = FakeCache(tmp_path / "covers")
+    cache.folder.mkdir()
+    image = QImage(200, 300, QImage.Format.Format_RGB32)
+    image.fill(QColor("#2050a0"))
+    assert image.save(str(cache.path_for_key(_key(URL))), "PNG")
+    made = Covers(controller, cache, parent=controller, render_dir=renders, executor=executor)
+    controller.cover_cache = cache
+    controller.attach_covers(made)
+    return made
+
+
+def _local(url):
+    from PySide6.QtCore import QUrl
+
+    return QUrl(url).toLocalFile()
+
+
+def _cover_id(url=URL, size="40x60"):
+    return f"u/{_key(url)}/0/0/0/{size}/6/100"
+
+
+def test_file_is_empty_until_rendered_then_a_file_url(rendering, controller, renders):
+    from PySide6.QtGui import QImage
+
+    assert rendering.file(PLACEHOLDER_ID) == ""
+    controller.pump.tick()
+    url = rendering.file(PLACEHOLDER_ID)
+    assert url.startswith("file:")
+    path = _local(url)
+    assert path.startswith(str(renders))
+    image = QImage(path)
+    assert (image.width(), image.height()) == (40, 60)
+    assert image.pixelColor(0, 0).alpha() == 0  # rounded corner
+    assert image.pixelColor(20, 30).alpha() == 255
+    assert [p.name for p in renders.iterdir() if p.name.endswith(".part")] == []
+
+
+def test_a_cached_cover_is_rendered_from_its_file(rendering, controller):
+    from PySide6.QtGui import QImage
+
+    rendering.file(_cover_id())
+    controller.pump.tick()
+    image = QImage(_local(rendering.file(_cover_id())))
+    colour = image.pixelColor(20, 30)
+    actual = (colour.red(), colour.green(), colour.blue())
+    assert all(abs(a - e) <= 1 for a, e in zip(actual, (0x20, 0x50, 0xa0))), actual
+
+
+@pytest.mark.parametrize("bad", ["", "x", "p/0/0/0/40x60/99/100", "u/zz/0/0/0/40x60/6/100"])
+def test_an_invalid_id_renders_nothing(rendering, executor, bad):
+    assert rendering.file(bad) == ""
+    assert executor.submitted == []
+
+
+def test_a_pending_id_is_submitted_once(rendering, executor, controller):
+    executor.hold = True
+    rendering.file(PLACEHOLDER_ID)
+    rendering.file(PLACEHOLDER_ID)
+    assert executor.submitted == [PLACEHOLDER_ID]
+    controller.pump.tick()
+    assert rendering.file(PLACEHOLDER_ID) == ""  # still pending
+
+
+def test_a_failed_render_is_not_retried(rendering, executor, controller, monkeypatch, renders):
+    def broken(spec, path_for_key=None):
+        raise RuntimeError("no font")
+
+    monkeypatch.setattr(covers_mod.cover_maths, "render", broken)
+    assert rendering.file(PLACEHOLDER_ID) == ""
+    controller.pump.tick()
+    assert rendering.file(PLACEHOLDER_ID) == ""
+    assert executor.submitted == [PLACEHOLDER_ID]
+    assert list(renders.iterdir()) == []  # no .part left
+
+
+def test_several_renders_bump_once(rendering, controller):
+    seen = Recorder()
+    rendering.changed.connect(seen.hit)
+    rendering.file(PLACEHOLDER_ID)
+    rendering.file(_cover_id())
+    controller.pump.tick()
+    assert rendering._bump_timer.isActive()
+    rendering._bump()
+    assert seen.count == 1
+    assert rendering.property("revision") == 1
+
+
+def test_the_folder_is_emptied_at_construction(controller, tmp_path, renders, executor):
+    renders.mkdir()
+    (renders / "old-1.png").write_bytes(b"x")
+    (renders / "old-2.png.part").write_bytes(b"x")
+    Covers(controller, FakeCache(tmp_path), parent=controller, render_dir=renders,
+           executor=executor)
+    assert list(renders.iterdir()) == []
+
+
+def test_a_cover_arriving_forgets_what_was_drawn_for_its_key(rendering, controller,
+                                                             executor, tmp_path):
+    other = "https://covers.test/other.jpg"
+    rendering.file(_cover_id(other))
+    controller.pump.tick()
+    old = _local(rendering.file(_cover_id(other)))
+    assert executor.submitted == [_cover_id(other)]
+
+    rendering.on_cover_loaded({"url": other})
+
+    assert not _exists(old)
+    assert rendering.file(_cover_id(other)) == ""
+    assert executor.submitted == [_cover_id(other)] * 2
+    controller.pump.tick()
+    assert _local(rendering.file(_cover_id(other))) != old  # a new file name
+
+
+def test_a_render_pending_when_its_cover_arrives_is_drawn_again(rendering, controller,
+                                                                executor):
+    executor.hold = True
+    rendering.file(_cover_id())
+    rendering.on_cover_loaded({"url": URL})
+    # The held render finishes with the old picture.
+    controller.events.publish("cover_rendered", {"id": _cover_id(), "ok": True})
+    controller.pump.tick()
+    assert rendering.file(_cover_id()) == ""
+    assert executor.submitted == [_cover_id()] * 2
+
+
+def test_old_renders_beyond_the_limit_are_removed(rendering, controller, monkeypatch):
+    monkeypatch.setattr(covers_mod, "RENDER_KEPT", 2)
+    ids = [f"p/{hue}/0/0/40x60/6/100" for hue in (1, 2, 3)]
+    for image_id in ids:
+        rendering.file(image_id)
+    controller.pump.tick()
+    first = rendering._rendered.get(ids[0])
+    assert first is None
+    assert all(rendering.file(i).startswith("file:") for i in ids[1:])
+    assert len(list(rendering._render_dir.iterdir())) == 2
+
+
+def test_stop_shuts_the_executor_down(rendering, executor):
+    rendering.stop()
+    assert executor.shut_down == (False, True)
+    assert rendering.file(PLACEHOLDER_ID) == ""
+    assert executor.submitted == []
+
+
+def test_without_a_render_folder_there_is_no_file(covers, qapp):
+    assert covers.file(PLACEHOLDER_ID) == ""
+    assert Covers().file(PLACEHOLDER_ID) == ""
+
+
+def test_tint_is_the_first_band(qapp):
+    from memanga.gui.quick.providers import cover_maths
+
+    assert Covers().tint(238, True) == cover_maths.band_color(238, True)
+    assert Covers().tint(400, False) == cover_maths.band_color(40, False)
+
+
+def test_the_controller_delivers_rendered_images(rendering, controller):
+    assert ("cover_rendered", rendering.on_cover_rendered) in controller._subscriptions
+
+
+def _exists(path):
+    import os
+
+    return os.path.exists(path)

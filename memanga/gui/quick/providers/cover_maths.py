@@ -1,7 +1,8 @@
 """Cover images for the Qt Quick interface: a cached cover scaled and
 cropped to its box, or the striped placeholder, both with rounded corners.
+:class:`~..core.covers.Covers` renders them to files on worker threads.
 
-An image id (everything after ``image://cover/``) names one image::
+An image id names one image::
 
     u/<key>/<hue>/<dark 0|1>/<letter>/<w>x<h>/<radius>/<dpr100>
     p/<hue>/<dark 0|1>/<letter>/<w>x<h>/<radius>/<dpr100>
@@ -19,6 +20,8 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (QBrush, QColor, QFont, QGradient, QImage, QImageIOHandler,
@@ -86,6 +89,12 @@ def stripe_colors(hue: int, dark: bool) -> tuple[QColor, QColor, QColor]:
     """Band 1, band 2 and the letter colour of a placeholder."""
     return tuple(QColor(*oklch_to_rgb(lightness, CHROMA, hue))
                  for lightness in (DARK if dark else LIGHT))
+
+
+def band_color(hue: int, dark: bool) -> str:
+    """Band 1 of a placeholder as ``"#rrggbb"`` (the flat tint shown
+    until the image is ready)."""
+    return stripe_colors(hue, dark)[0].name(QColor.NameFormat.HexRgb)
 
 
 def _letter(code: str) -> str | None:
@@ -233,3 +242,14 @@ def read_scaled(path: str, spec: CoverSpec) -> QImage | None:
     if image.isNull():
         return None
     return fitted(image, spec)
+
+
+def render(spec: CoverSpec, path_for_key: Callable[[str], Path] | None = None) -> QImage:
+    """The image ``spec`` names: a ``u`` spec reads the cover file of its
+    key (``path_for_key``); without one, or when the file is missing or not
+    an image, it is the placeholder, like a ``p`` spec."""
+    if spec.kind == "u" and path_for_key is not None:
+        image = read_scaled(str(path_for_key(spec.key)), spec)
+        if image is not None:
+            return image
+    return placeholder(spec)

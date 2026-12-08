@@ -1,9 +1,11 @@
 pragma ComponentBehavior: Bound
 // A manga cover: the cached image with rounded corners over the striped
-// placeholder, which shows while there is no cover, while it decodes and
-// when it fails. The cover provider draws both off the GUI thread; the
-// size and radius are part of the image id. Users set the size (no
-// implicit size) and wrap the control for pointer handling.
+// placeholder, over a flat tint of the placeholder's colour that shows at
+// once. `covers` (App.covers, passed by the page) renders both images to
+// files off the GUI thread and the Images load those plain files; the
+// size and radius are part of the image id. Without `covers` only the
+// tint shows. Users set the size (no implicit size) and wrap the control
+// for pointer handling.
 import QtQuick
 import MeManga.Theme
 
@@ -11,13 +13,14 @@ Item {
     id: root
 
     property Scheme pal: Theme.palette
+    property var covers: null // App.covers (Controls import nothing from the backend)
     property string coverKey: "" // "" shows the placeholder
     property int hue: 0
     property int letter: 0 // code point, 0 for none
     property real radius: Metrics.radiusCover
     property bool shadow: true
     property string name: "" // accessible name; "" hides it from assistive tech
-    readonly property bool loaded: image.status === Image.Ready && root.coverKey !== ""
+    readonly property bool loaded: image.status === Image.Ready
 
     readonly property int boxWidth: Math.round(width)
     readonly property int boxHeight: Math.round(height)
@@ -30,6 +33,17 @@ Item {
                                    + boxWidth + "x" + boxHeight + "/" + boxRadius + "/"
                                    + Math.round(dpr * 100)
     readonly property bool sized: boxWidth >= 1 && boxHeight >= 1
+    readonly property string placeholderId: sized ? "p/" + spec : ""
+    readonly property string coverId: sized && coverKey !== "" ? "u/" + coverKey + "/" + spec : ""
+
+    // The file of an image id; "" while it is rendered. Reading
+    // `revision` makes the binding ask again when images are ready.
+    function imageSource(imageId) {
+        if (!covers || imageId === "")
+            return ""
+        const revision = covers.revision
+        return revision >= 0 ? covers.file(imageId) : ""
+    }
 
     Accessible.role: Accessible.Graphic
     Accessible.name: name
@@ -51,6 +65,13 @@ Item {
         }
     }
 
+    Rectangle {
+        objectName: "coverTint"
+        anchors.fill: parent
+        radius: root.boxRadius
+        color: root.covers ? root.covers.tint(root.hue, root.pal.dark) : root.pal.sunk2
+    }
+
     Image {
         id: placeholderImage
 
@@ -62,7 +83,7 @@ Item {
         fillMode: Image.Stretch
         // A resize keeps the old image until the new one is ready.
         retainWhileLoading: true
-        source: root.sized ? "image://cover/p/" + root.spec : ""
+        source: root.imageSource(root.placeholderId)
     }
 
     Image {
@@ -75,8 +96,7 @@ Item {
         smooth: true
         fillMode: Image.Stretch
         retainWhileLoading: true
-        source: root.sized && root.coverKey !== ""
-                ? "image://cover/u/" + root.coverKey + "/" + root.spec : ""
+        source: root.imageSource(root.coverId)
         visible: status === Image.Ready
     }
 }
