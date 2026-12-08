@@ -110,3 +110,46 @@ def test_verify_puts_the_text_render_type_back(qapp, capsys):
     before = QQuickWindow.textRenderType()
     assert launch.verify() == 0
     assert QQuickWindow.textRenderType() == before
+
+
+PHASES = ("application", "graphics", "fonts", "services", "engine", "modules", "images",
+          "first frame", "clean-up")
+
+
+def test_verify_prints_each_phase_in_order(qapp, capsys):
+    from memanga.gui.quick import launch
+
+    codes = []
+    assert launch.verify(exit_process=codes.append) == 0
+    lines = capsys.readouterr().out.splitlines()
+    phases = [line.split("phase ", 1)[1].split(" (at ", 1)[0]
+              for line in lines if line.startswith("[Verify] phase ")]
+    assert tuple(phases) == PHASES
+    assert any(line.startswith("[Verify] graphics requested=") for line in lines)
+    assert any(line.startswith("[Verify] first frame after ")
+               or line.startswith("[Verify] no frame after ") for line in lines)
+    assert codes == []
+
+
+def test_a_stuck_phase_is_reported_and_ends_the_run(qapp, capsys, monkeypatch):
+    import threading
+
+    from memanga.gui.quick import launch
+
+    ended = threading.Event()
+    codes = []
+
+    def exit_process(code):
+        codes.append(code)
+        ended.set()
+
+    def stuck():
+        # Blocked until the deadline "ends the process".
+        assert ended.wait(30)
+        raise RuntimeError("the engine never returned")
+
+    monkeypatch.setattr(launch, "build_engine", stuck)
+    assert launch.verify(deadline_seconds=0.2, exit_process=exit_process) == 1
+    out = capsys.readouterr().out
+    assert codes == [1]
+    assert "[Verify] FAIL: no result after 0 s; stuck in phase 'engine'." in out

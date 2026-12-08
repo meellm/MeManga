@@ -12,7 +12,7 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEvent, QSettings, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt, QUrl
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
@@ -265,25 +265,122 @@ def _say(text: str) -> None:
     print(f"[Verify] {text}", flush=True)
 
 
-def verify() -> int:
+# Longest the self-test may take before it reports where it is stuck and
+# ends (the CI steps that run it allow five minutes).
+VERIFY_DEADLINE_S = 150.0
+# Longest the self-test waits for the window's first frame; a window that
+# is never exposed (the offscreen platform) draws none, which is no failure.
+VERIFY_FRAME_WAIT_MS = 10_000
+VERIFY_EXPOSE_WAIT_MS = 1_000
+
+
+def _graphics_line(window=None) -> str:
+    """The graphics backend asked for (and used, once ``window`` draws),
+    with Qt's variables that choose it."""
+    api = QQuickWindow.graphicsApi()
+    used = ""
+    if window is not None:
+        interface = window.rendererInterface()
+        if interface is not None:
+            used = f" used={interface.graphicsApi().name}"
+    env = " ".join(f"{name}={os.environ.get(name, '')}"
+                   for name in ("QT_QPA_PLATFORM", "QT_QUICK_BACKEND", "QSG_RHI_BACKEND"))
+    return f"graphics requested={api.name}{used} {env}"
+
+
+def _choose_graphics() -> bool:
+    """On macOS without a Metal device, draw the self-test with Qt Quick's
+    software renderer (see ``platform.graphics``). A backend chosen through
+    Qt's own variables is kept. Returns whether the renderer was set."""
+    from PySide6.QtQuick import QSGRendererInterface
+
+    from .platform.graphics import metal_device_available
+
+    if sys.platform != "darwin":
+        return False
+    if os.environ.get("QT_QUICK_BACKEND") or os.environ.get("QSG_RHI_BACKEND"):
+        _say("graphics chosen by the environment")
+        return False
+    metal = metal_device_available()
+    _say(f"metal_device={metal}")
+    if metal is not False:
+        return False
+    QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.Software)
+    _say("no Metal device: the self-test draws with the software renderer")
+    return True
+
+
+def _wait_first_frame(window) -> str:
+    """Run the event loop until the window's first frame: at most
+    VERIFY_FRAME_WAIT_MS, and at most VERIFY_EXPOSE_WAIT_MS while the
+    window is not exposed (nothing would be drawn). Says what happened."""
+    from PySide6.QtCore import QElapsedTimer, QEventLoop, QTimer
+
+    loop = QEventLoop()
+    seen = []
+    clock = QElapsedTimer()
+
+    def swapped() -> None:
+        seen.append(clock.elapsed())
+        loop.quit()
+
+    def check() -> None:
+        elapsed = clock.elapsed()
+        if (elapsed >= VERIFY_FRAME_WAIT_MS
+                or (elapsed >= VERIFY_EXPOSE_WAIT_MS and not window.isExposed())):
+            loop.quit()
+
+    window.frameSwapped.connect(swapped, Qt.ConnectionType.QueuedConnection)
+    timer = QTimer()
+    timer.setInterval(50)
+    timer.timeout.connect(check)
+    clock.start()
+    timer.start()
+    loop.exec()
+    timer.stop()
+    try:
+        window.frameSwapped.disconnect(swapped)
+    except (RuntimeError, TypeError):
+        pass
+    if seen:
+        return f"first frame after {seen[0]} ms"
+    return (f"no frame after {clock.elapsed()} ms (exposed={window.isExposed()}); "
+            "not a failure")
+
+
+def verify(*, deadline_seconds: float = VERIFY_DEADLINE_S, exit_process=os._exit) -> int:
     """Start-up self-test of the Qt Quick interface in this build
     (``--verify-qml``): the QML files, the fonts, the Qt modules and the
     image providers are present and load. Returns 0 (pass) or 1 (fail)
     and never raises. Uses throw-away settings; the user's settings are
-    neither read nor written."""
+    neither read nor written.
+
+    Each phase is printed as it starts. A run still going after
+    ``deadline_seconds`` prints the phase it is stuck in and every
+    thread's stack, and ends the process with exit code 1
+    (:class:`core.deadline.Deadline`)."""
     import tempfile
     import traceback
 
     from PySide6.QtQml import QQmlComponent
     from PySide6.QtWidgets import QApplication
 
+    from .core.deadline import Deadline
+
     def fail(reason: str) -> int:
         _say(f"FAIL: {reason}")
         return 1
 
+    # faulthandler's timer is process-wide: armed in the built app only.
+    deadline = Deadline(deadline_seconds, _say, exit=exit_process,
+                        backstop=bool(getattr(sys, "frozen", False)))
+    deadline.start()
     temp = tempfile.TemporaryDirectory(prefix="memanga-verify-", ignore_cleanup_errors=True)
-    # Put back afterwards: the setting is process-wide.
+    # Put back afterwards: these settings are process-wide.
     render_type = QQuickWindow.textRenderType()
+    graphics_api = QQuickWindow.graphicsApi()
+    graphics_set = False
+    scene_info = os.environ.get("QSG_INFO")
     services = None
     installed = False
     settings = None
@@ -298,11 +395,19 @@ def verify() -> int:
         if (sys.platform.startswith("linux") and not os.environ.get("DISPLAY")
                 and not os.environ.get("WAYLAND_DISPLAY")):
             os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        # Qt logs the graphics backend it picks (on standard error).
+        os.environ.setdefault("QSG_INFO", "1")
+        deadline.enter("application")
         # Kept in a variable: the application must outlive the check.
         app = QApplication.instance() or QApplication([sys.argv[0] if sys.argv else "memanga"])
         _say(f"application={type(app).__name__} platform_name={QApplication.platformName()}")
         QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
 
+        deadline.enter("graphics")
+        graphics_set = _choose_graphics()
+        _say(_graphics_line())
+
+        deadline.enter("fonts")
         failed_fonts = load_fonts()
         if failed_fonts:
             return fail(f"fonts missing or rejected: {', '.join(failed_fonts)}")
@@ -311,6 +416,7 @@ def verify() -> int:
         if missing:
             return fail(f"font families not registered: {', '.join(missing)}")
 
+        deadline.enter("services")
         try:
             runtime.services()
         except RuntimeError:
@@ -323,6 +429,7 @@ def verify() -> int:
         runtime.install(services)
         installed = True
 
+        deadline.enter("engine")
         engine, warnings = build_engine()
         roots = engine.rootObjects()
         if len(roots) != 1 or warnings:
@@ -330,8 +437,10 @@ def verify() -> int:
                 _say(f"warning: {text}")
             return fail(f"Main.qml did not load cleanly ({len(roots)} root objects, "
                         f"{len(warnings)} warnings)")
+        window = roots[0]
         del roots
 
+        deadline.enter("modules")
         seen = len(warnings)
         component = QQmlComponent(engine)
         component.setData(VERIFY_SOURCE.encode("utf-8"),
@@ -347,6 +456,7 @@ def verify() -> int:
                 _say(f"warning: {text}")
             return fail("the QML modules did not load")
 
+        deadline.enter("images")
         from .providers import icon_render, shadow_maths
 
         shadow = shadow_maths.cached("24/2/0/0F3C3214/100")
@@ -356,9 +466,14 @@ def verify() -> int:
         if (icon.width(), icon.height()) != (16, 16):
             return fail("the icons do not render (SVG files or Qt SVG missing)")
 
+        deadline.enter("first frame")
+        _say(_wait_first_frame(window))
+        _say(_graphics_line(window))
+        del window
         QCoreApplication.processEvents()
         QCoreApplication.processEvents()
         count = sum(1 for _ in folder.rglob("*.qml"))
+        deadline.enter("clean-up")
         _say(f"PASS: QML interface loaded ({len(FONT_FILES)} fonts, {count} QML files)")
         return 0
     except Exception:
@@ -372,6 +487,11 @@ def verify() -> int:
         services = settings = None
         temp.cleanup()
         QQuickWindow.setTextRenderType(render_type)
+        if graphics_set:
+            QQuickWindow.setGraphicsApi(graphics_api)
+        if scene_info is None:
+            os.environ.pop("QSG_INFO", None)
+        deadline.stop()
 
 
 def _verify_cleanup(services, installed: bool, engine) -> None:
