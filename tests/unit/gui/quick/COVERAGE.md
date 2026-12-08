@@ -469,6 +469,49 @@ heights, the long domain elided in the sources card, "Check now" while a
 check runs ("Checking…", disabled), and the page's tab order
 (`tests/qml/test_detail_cards.py::test_tab_order`).
 
+## S14
+
+Covers: the series page's chapter list. The rows come from one state read
+(`test_chapter_rows.py`); the list's view model is in `test_chapters_vm.py`;
+the model's one-row update is in `test_role_list_model.py`; the list on the
+page is in `tests/qml/test_chapter_list.py`.
+
+| Widget behaviour or test | Qt Quick counterpart |
+|---|---|
+| `pages/test_detail_chapter_list.py::TestRows::test_one_row_per_chapter_newest_first` | `test_chapter_rows.py::test_filters_and_order`, `test_order_follows_the_library_rule`; `test_chapters_vm.py::test_a_long_series_shows_the_latest_twelve`; `tests/qml/test_chapter_list.py::test_collapsed_list` |
+| `pages/test_detail_chapter_list.py::TestRows::test_row_state_follows_the_chapter` | `test_chapter_rows.py::test_row_kinds`, `test_marks_and_weight`, `test_undelivered_rows`; `tests/qml/test_chapter_list.py::test_row_kinds` |
+| `pages/test_detail_chapter_list.py::TestRows::test_counts_in_summary_and_chips` (the counts) | `test_chapter_rows.py::test_counts_are_the_widget_numbers` |
+| `pages/test_detail_chapter_list.py::TestRows::test_filter_shows_matching_rows_only` (the rules) | `test_chapter_rows.py::test_filters_and_order` |
+| `pages/test_detail_chapter_list.py::TestRowUpdatedInPlace::test_finished_download_replaces_only_its_row` | `test_chapters_vm.py::test_a_finished_download_changes_only_its_row`, `test_a_cancelled_download_drops_its_live_state` |
+| `pages/test_detail_chapter_list.py::TestRowUpdatedInPlace::test_another_mangas_download_changes_nothing` | `test_chapters_vm.py::test_events_of_another_series_do_nothing`, `test_events_while_another_page_is_shown_do_nothing` |
+| `pages/test_detail_chapter_list.py::TestRowUpdatedInPlace::test_removed_chapter_still_refreshes_at_once` | `test_chapters_vm.py::test_changes_of_this_series_refresh_once_through_the_timer` |
+| `pages/test_detail_chapter_list.py::TestLongListsBuildInBatches::test_download_of_a_row_not_built_yet_updates_the_counts` | `test_chapters_vm.py::test_progress_changes_one_row_once_per_percentage` (a row not shown emits nothing) |
+| `pages/test_detail_chapter_list.py::TestLongListsBuildInBatches::test_first_rows_now_the_rest_from_the_event_loop`, `TestLongListsBuildInBatches::test_a_rebuild_drops_the_batches_still_queued`, `TestLongListsBuildInBatches::test_short_list_is_built_in_one_go`, `TestRowUpdatedInPlace::test_chapter_without_a_row_falls_back_to_a_rebuild` | `tests/qml/test_chapter_list.py::test_long_list_builds_only_the_rows_in_view` (only the rows in view exist, so there are no batches) |
+| `pages/test_detail_chapter_list.py::TestLongListsBuildInBatches::test_list_layouts_raise_their_minimum_as_they_grow`, `TestLongListsBuildInBatches::test_rows_keep_their_height_when_the_list_is_rebuilt`, `TestFitsTheWindow::test_nothing_runs_past_the_right_edge`, `TestFitsTheWindow::test_a_title_of_two_lines_leaves_the_controls_whole` | `tests/qml/test_chapter_list.py::test_collapsed_list`, `test_row_anatomy` (fixed 56 px rows, one line each, elided) |
+| `pages/test_mangadex_attribution.py::TestDetailPage::test_removed_group_entries_are_hidden`, `TestDetailPage::test_downloaded_chapters_stay_listed` | `test_chapter_rows.py::test_context_merges_hides_removed_groups_and_asks_pending_sparingly`, `test_row_kinds` ("Unavailable at the group's request") |
+| Opening a downloaded chapter from its row (`DetailPage._read_chapter`) | `test_chapters_vm.py::test_open_only_a_chapter_on_disk`; `tests/qml/test_chapter_list.py::test_clicking_a_downloaded_row_opens_it`, `test_continue_opens_the_current_chapter`, `test_keyboard` |
+
+Changed by decision (design S14-S15): the summary line ("N downloaded ·
+N partial · N total · N new") is not carried (decision 9). Chapters sort by
+the library's chapter order, not by `float()` with a 0.0 fallback
+(decision 7). The size on disk is still not shown, because no per-chapter
+size or path is stored (decision 11). A long list starts with the latest 12
+and a "Show all" link, but only with All and Newest first. Rows are drawn
+only while in view. `TestRows::test_rows_are_styled_by_role_not_their_own_sheet`
+concerns widget style sheets and has no counterpart.
+
+Interim limits: Download, Retry, Send and the filter chips arrive with S15.
+"Download from chapter…" arrives with S16 and "Mark all read" with S23.
+
+Additions:
+- the list window in the page's scroller: the row positions after a
+  5000 px scroll in a 400-chapter list;
+- the keyboard: one tab stop; Up, Down, Home and End scroll the page to
+  the current row;
+- the sort menu, and the footer centred on the column;
+- an empty series' text, with and without a source;
+- `PageScroller.ensureSpan`.
+
 ## S48
 
 Packaging preparation: the rule for Qt's own QML files in the bundle

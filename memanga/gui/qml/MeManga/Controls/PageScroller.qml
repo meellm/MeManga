@@ -34,7 +34,11 @@ Flickable {
         if (!item)
             return
         const top = item.mapToItem(root.contentItem, 0, 0).y
-        const bottom = top + item.height
+        ensureSpan(top, top + item.height)
+    }
+    // The same for the content span from `top` to `bottom` (content
+    // coordinates), for rows that are not items yet.
+    function ensureSpan(top, bottom) {
         const margin = 12
         if (top - margin < contentY)
             contentY = Math.max(0, top - margin)

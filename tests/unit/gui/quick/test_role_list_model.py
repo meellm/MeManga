@@ -146,3 +146,33 @@ def test_by_key_returns_the_role_map(model):
 def test_row_of_for_qml(model):
     assert model.rowOf("d") == 3
     assert model.rowOf("zz") == -1
+
+
+# S14 test 1
+def test_set_row_emits_its_changed_roles_only(model):
+    seen = Recorder(model)
+    assert model.set_row("c", ("c", "Gamma", 30)) is True
+    assert seen.changes == [(2, 2, [FIRST_ROLE + 2])]
+    assert model.get(2) == {"key": "c", "name": "Gamma", "size": 30}
+    assert (seen.resets, seen.counts) == (0, 0)
+
+
+def test_set_row_with_an_equal_row_emits_nothing(model):
+    seen = Recorder(model)
+    assert model.set_row("c", ("c", "Gamma", 3)) is True
+    assert seen.changes == []
+
+
+def test_set_row_of_an_unknown_key(model):
+    seen = Recorder(model)
+    assert model.set_row("zz", ("zz", "Nobody", 0)) is False
+    assert seen.changes == []
+    with pytest.raises(ValueError):
+        model.set_row("c", ("cc", "Gamma", 3))
+    assert model.get(2) == {"key": "c", "name": "Gamma", "size": 3}
+
+
+def test_set_row_after_an_in_place_update(model):
+    model.set_rows([("a", "A", 1)] + ROWS[1:])
+    assert model.set_row("f", ("f", "Zeta", 60)) is True
+    assert model.get(5)["size"] == 60

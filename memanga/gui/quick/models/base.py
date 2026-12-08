@@ -82,6 +82,25 @@ class RoleListModel(QAbstractListModel):
             self.countChanged.emit()
         return "reset"
 
+    def set_row(self, key, row) -> bool:
+        """Replace the row called ``key`` in place; False when there is none.
+        Emits ``dataChanged`` for the changed roles only, nothing when equal.
+        ``row`` keeps the key (a new key would need a reset)."""
+        index = self.row_of(key)
+        if index < 0:
+            return False
+        row = tuple(row)
+        old = self._rows[index]
+        if row[self.KEY] != old[self.KEY]:
+            raise ValueError("set_row cannot change a row's key")
+        if row == old:
+            return True
+        self._rows[index] = row
+        roles = [FIRST_ROLE + column for column in range(len(self.ROLES))
+                 if old[column] != row[column]]
+        self.dataChanged.emit(self.index(index), self.index(index), roles)
+        return True
+
     def row_of(self, key) -> int:
         """The row of ``key``; -1 when absent."""
         return self._rows_by_key.get(key, -1)

@@ -1,0 +1,128 @@
+pragma ComponentBehavior: Bound
+// The chapter rows inside the page's own scroller: this frame is as high
+// as every row (56 px rows, 58 px apart), and a ListView no taller than
+// the viewport slides inside it to the part the page shows, so only the
+// rows in view (and a few around them) exist and the page keeps one
+// scroll position. The list is one tab stop: Up / Down / Home / End move
+// the current row and scroll the page to it; Return, Enter and Space open
+// it.
+import QtQuick
+import MeManga.Backend
+import MeManga.Controls
+import MeManga.Theme
+
+Item {
+    id: frame
+
+    required property Scheme pal
+    required property ChaptersViewModel chapters
+    required property PageScroller scroller
+    // The frame's top in the scroller's content.
+    required property real frameTop
+
+    readonly property int rowHeight: 56
+    readonly property int pitch: 58
+    readonly property int count: list.count
+    readonly property alias view: list
+    // How far the shown part starts below the frame's top.
+    readonly property real offset: Math.max(0, Math.min(height - list.height,
+                                                        scroller.contentY - frameTop))
+
+    // The content span of row `index`.
+    function showRow(index) {
+        if (index < 0 || index >= count)
+            return
+        const top = frameTop + index * pitch
+        scroller.ensureSpan(top, top + rowHeight)
+    }
+    function moveTo(index) {
+        if (count === 0)
+            return
+        list.currentIndex = Math.max(0, Math.min(count - 1, index))
+        showRow(list.currentIndex)
+    }
+    function keyAt(index) {
+        const values = chapters.model.get(index)
+        return values.key === undefined ? "" : values.key
+    }
+    // The current row's main action (opening it in this version).
+    function activate() {
+        const key = keyAt(list.currentIndex)
+        if (key !== "")
+            chapters.open(key)
+    }
+
+    objectName: "chapterList"
+    implicitHeight: count > 0 ? count * pitch - 2 : 0
+    height: implicitHeight
+
+    ListView {
+        id: list
+
+        objectName: "chapterRows"
+        y: frame.offset
+        width: frame.width
+        height: Math.min(frame.height, frame.scroller.height)
+        // Only this binding moves the view.
+        contentY: originY + frame.offset
+        interactive: false
+        // Rows only ever sit inside the frame, and the page clips; not
+        // clipping here keeps the focus ring of the first and last row.
+        clip: false
+        spacing: frame.pitch - frame.rowHeight
+        reuseItems: true
+        cacheBuffer: 4 * frame.pitch
+        keyNavigationEnabled: false
+        highlightFollowsCurrentItem: false
+        activeFocusOnTab: true
+        boundsBehavior: Flickable.StopAtBounds
+        model: frame.chapters.model
+
+        Accessible.role: Accessible.List
+        Accessible.name: qsTr("Chapters")
+
+        onActiveFocusChanged: {
+            if (activeFocus)
+                frame.showRow(currentIndex)
+        }
+        onCountChanged: {
+            if (currentIndex >= count)
+                currentIndex = count - 1
+            else if (currentIndex < 0 && count > 0)
+                currentIndex = 0
+        }
+
+        Keys.onPressed: event => {
+            switch (event.key) {
+            case Qt.Key_Up:
+                frame.moveTo(list.currentIndex - 1)
+                break
+            case Qt.Key_Down:
+                frame.moveTo(list.currentIndex + 1)
+                break
+            case Qt.Key_Home:
+                frame.moveTo(0)
+                break
+            case Qt.Key_End:
+                frame.moveTo(list.count - 1)
+                break
+            case Qt.Key_Return:
+            case Qt.Key_Enter:
+            case Qt.Key_Space:
+                frame.activate()
+                break
+            default:
+                return
+            }
+            event.accepted = true
+        }
+
+        delegate: ChapterRow {
+            width: list.width
+            height: frame.rowHeight
+            pal: frame.pal
+            chapters: frame.chapters
+            ringOn: ListView.isCurrentItem && list.activeFocus
+        }
+    }
+}

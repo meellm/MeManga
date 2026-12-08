@@ -1,0 +1,234 @@
+"""The series page's chapter list as plain data: one context read per
+refresh, then counts, the shown numbers and one row tuple per chapter
+(the roles of ``models.chapters.ROLES``, in order).
+
+The merging, counting and filter rules are the widget series page's
+(``_chapter_context``, ``_chapter_row_visible``); sorting uses the
+library's chapter order. No Qt and no state call per row.
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import datetime
+from typing import Any, Callable
+
+from ....chapters import chapter_order_key
+from ....output import redact_diagnostic
+from . import detail_facts
+
+COLLAPSED_ROWS = 12
+FILTERS = ("all", "downloaded", "partial", "not_downloaded", "unread")
+SORTS = ("newest", "oldest")
+SORT_LABELS = {"newest": "Newest first", "oldest": "Oldest first"}
+SEP = " · "
+TIP_CHARS = 600
+
+
+def _strings(values: Any) -> list[str]:
+    return [str(value) for value in (values or []) if str(value)]
+
+
+def _dict(value: Any) -> dict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _removed_groups(config: Any) -> set:
+    # Imported here: the scraper module brings the network library with it.
+    from ....scrapers.mangadex import removed_group_ids
+    return set(removed_group_ids(config))
+
+
+def _has_source(manga: dict) -> bool:
+    from ....downloader.sources import manga_has_source
+    return bool(manga_has_source(manga))
+
+
+def _position(state: Any, title: str, chapter: str) -> tuple[int, int] | None:
+    """(page, pages) of the reader's position in ``chapter``, else None."""
+    record = state.get_reader_position(title, chapter)
+    if not isinstance(record, dict):
+        return None
+    index, count = record.get("page_index"), record.get("page_count")
+    if (not isinstance(index, int) or not isinstance(count, int)
+            or isinstance(index, bool) or isinstance(count, bool)):
+        return None
+    if index < 0 or count <= 0:
+        return None
+    return (min(index + 1, count), count)
+
+
+def context(manga: dict, state: Any, config: Any, is_pending: Callable[[str], bool]) -> dict:
+    """Everything the rows are built from, read once."""
+    title = str(manga.get("title") or "")
+    downloaded = _strings(state.get_downloaded_chapters(title))
+    external = _strings(state.get_external_chapters(title))
+    removed = _removed_groups(config)
+    merged: dict[str, dict] = {}
+    for entry in state.get_available_chapters(title) or []:
+        if not isinstance(entry, dict):
+            continue
+        num = str(entry.get("number", ""))
+        if num and not (removed & set(entry.get("group_ids") or [])):
+            merged[num] = entry
+    for num in downloaded + external:
+        merged.setdefault(num, {"number": num})
+    downloaded_set = set(downloaded)
+    read = set(_strings(state.get_read_chapters(title)))
+    partials = _dict(state.get_partial_chapters(title))
+    unavailable = set()
+    if removed:
+        for num in downloaded_set:
+            groups = _dict(state.get_chapter_groups(title, num)).get("group_ids") or []
+            if removed & set(groups):
+                unavailable.add(num)
+    last = _dict(state.get_reading_progress(title)).get("last_chapter")
+    current = "" if last is None else str(last)
+    if current not in downloaded_set or current in read:
+        current = ""
+    pending = {num for num in merged
+               if (num not in downloaded_set or partials.get(num))
+               and is_pending(f"{title}:{num}")}
+    return {"title": title, "merged": merged, "downloaded": downloaded_set, "read": read,
+            "external": set(external), "partials": partials,
+            "failed": _dict(state.get_failed_chapters(title)),
+            "undelivered": _dict(state.failures.get_undelivered(title)),
+            "unavailable": unavailable, "current": current,
+            "position": _position(state, title, current) if current else None,
+            "pending": pending, "has_source": _has_source(manga)}
+
+
+def counts(ctx: dict) -> dict:
+    """The widget's five numbers."""
+    merged = ctx["merged"]
+    total = len(merged)
+    downloaded = len(ctx["downloaded"])
+    return {"all": total, "downloaded": downloaded, "partial": len(ctx["partials"]),
+            "not_downloaded": total - downloaded,
+            "unread": sum(1 for num in merged if num not in ctx["read"])}
+
+
+def shown(ctx: dict, flt: str, num: str) -> bool:
+    """Whether filter ``flt`` shows chapter ``num``."""
+    on_disk = num in ctx["downloaded"]
+    if flt == "downloaded":
+        return on_disk
+    if flt == "partial":
+        return on_disk and bool(ctx["partials"].get(num))
+    if flt == "not_downloaded":
+        return not on_disk
+    if flt == "unread":
+        # Read elsewhere counts as read unless the file is here.
+        return num not in ctx["read"] and (on_disk or num not in ctx["external"])
+    return True
+
+
+def visible(ctx: dict, flt: str, sort: str) -> list[str]:
+    """The numbers ``flt`` shows, newest first unless ``sort`` is oldest."""
+    nums = [num for num in ctx["merged"] if shown(ctx, flt, num)]
+    nums.sort(key=chapter_order_key, reverse=sort != "oldest")
+    return nums
+
+
+def percent(current: Any, total: Any) -> int:
+    """A download's progress, 0-99 (100 is the finished event's); -1 when
+    the numbers say nothing."""
+    try:
+        current, total = float(current), float(total)
+    except (TypeError, ValueError):
+        return -1
+    if not total > 0 or math.isnan(current):
+        return -1
+    return max(0, min(99, math.floor(100 * current / total)))
+
+
+def row_title(num: str, text: Any) -> str:
+    """"Chapter N", the source's title when it names the chapter itself, or
+    "Chapter N · title"."""
+    title = " ".join(str(text or "").split())
+    if not title:
+        return f"Chapter {num}"
+    if title.casefold().startswith(("chapter", "ch.")):
+        return title
+    return f"Chapter {num}{SEP}{title}"
+
+
+def row_date(value: Any, now: datetime) -> str:
+    """The entry's date: relative when it is a time, else its day text."""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    when = detail_facts.parse_time(text)
+    relative = detail_facts.relative(when, now) if when is not None else ""
+    return relative or text.split("T")[0]
+
+
+def _tip(record: Any) -> str:
+    error = record.get("error") if isinstance(record, dict) else None
+    return redact_diagnostic(str(error), limit=TIP_CHARS) if error else ""
+
+
+def _partial_line(record: Any) -> str:
+    record = record if isinstance(record, dict) else {}
+    total = record.get("total_pages")
+    missing = record.get("failed_pages")
+    if isinstance(total, int) and not isinstance(total, bool) and total > 0:
+        count = len(missing) if isinstance(missing, (list, tuple, set)) else 0
+        return f"Partial{SEP}{count} of {total} pages missing"
+    return f"Partial{SEP}pages missing"
+
+
+def row(ctx: dict, num: str, live: dict, sending: set | None, now: datetime) -> tuple:
+    """Chapter ``num``'s row. ``live`` maps numbers to ``("queued", 0)`` or
+    ``("downloading", percent)``; ``sending`` holds ``(title, number)`` of
+    Kindle resends running, or None while the page has no Send button."""
+    title = ctx["title"]
+    entry = ctx["merged"].get(num) or {"number": num}
+    on_disk = num in ctx["downloaded"]
+    is_read = num in ctx["read"]
+    mark, strong = ("read", False) if is_read else ("unread", True)
+    phase, pct = live.get(num) or ("", 0)
+    tone, tip, busy = "ink3", "", ""
+    partial = ctx["partials"].get(num) if on_disk else None
+    if phase == "downloading":
+        kind, action = "downloading", "busy"
+        sub = f"Downloading{SEP}{pct}%" if pct >= 0 else "Downloading"
+        busy = f"{pct}%" if pct >= 0 else "…"
+    elif phase == "queued" or num in ctx["pending"]:
+        kind, action, sub, busy = "queued", "busy", "Waiting to download", "Queued"
+    elif partial:
+        kind, action, sub, tone = "partial", "retryPartial", _partial_line(partial), "amber"
+    elif not on_disk and num in ctx["failed"]:
+        kind, action, sub, tone = "failed", "retry", "Download failed", "red"
+        tip = _tip(ctx["failed"][num])
+    elif on_disk and num in ctx["unavailable"]:
+        kind, action, sub = "unavailable", "open", "Unavailable at the group's request"
+    elif on_disk and num == ctx["current"]:
+        kind, action, mark, strong = "current", "continue", "unread", True
+        position = ctx["position"]
+        sub = f"Reading{SEP}page {position[0]} of {position[1]}" if position else "Reading"
+    elif on_disk and is_read:
+        kind, action, sub = "read", "open", f"Read{SEP}on this device"
+    elif on_disk:
+        kind, action, sub = "unread", "open", f"Unread{SEP}on this device"
+    elif num in ctx["external"]:
+        kind, action, sub, mark, strong = "external", "download", "Read elsewhere", "read", False
+    elif is_read:
+        kind, action, sub = "readRemote", "download", f"Read{SEP}not on this device"
+    else:
+        kind, action, sub, mark, strong = "remote", "download", "Not downloaded", "unread", True
+    send = ""
+    undelivered = ctx["undelivered"].get(num) if on_disk else None
+    if undelivered and action != "busy":
+        sub = f"{sub}{SEP}Not sent to Kindle"
+        tip = _tip(undelivered)
+        if sending is not None:
+            send = "sending" if (title, num) in sending else "send"
+    name = row_title(num, entry.get("title"))
+    return (num, name, kind, mark, strong, sub, tone, tip, row_date(entry.get("date"), now),
+            on_disk, action, busy, send, f"{name}, {sub.replace(SEP, ', ')}")
+
+
+def rows(ctx: dict, nums: list[str], live: dict, sending: set | None,
+         now: datetime) -> list[tuple]:
+    return [row(ctx, num, live, sending, now) for num in nums]

@@ -27,6 +27,7 @@ from ..core import strings
 from ..core.entries import write_entry
 from ..core.guard import guarded
 from . import detail_facts, library_home
+from .chapters import ChaptersViewModel
 from .library import OFFLINE_TOAST
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -105,6 +106,7 @@ class DetailViewModel(QObject):
         self._refresh_timer.setInterval(REFRESH_MS)
         self._refresh_timer.timeout.connect(self._on_refresh_timeout)
         self._auto_check = None
+        self._chapters = ChaptersViewModel(controller, nav, self)
         if controller is not None:
             special = {"check_complete": self._on_check_complete,
                        "check_error": self._on_check_error}
@@ -119,6 +121,7 @@ class DetailViewModel(QObject):
             if nav.page == PAGE:
                 self._key = str(nav.mangaKey or "")
                 self.refresh()
+                self._follow_chapters()
 
     # ── what QML reads ──────────────────────────────────────────────
 
@@ -153,6 +156,12 @@ class DetailViewModel(QObject):
 
     layoutChoices = Property("QVariantList", _get_layout_choices, constant=True)
     modeChoices = Property("QVariantList", _get_mode_choices, constant=True)
+
+    def _get_chapters(self) -> ChaptersViewModel:
+        return self._chapters
+
+    # The chapter list of the shown series.
+    chapters = Property(ChaptersViewModel, _get_chapters, constant=True)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -299,6 +308,8 @@ class DetailViewModel(QObject):
         if force or values != self._values:
             self._values = values
             self.changed.emit()
+        if not values["found"] and self._chapters.series:
+            self._chapters.set_series("")
         if (not values["found"] and self._key and self._controller is not None
                 and self._nav is not None and self._nav.page == PAGE
                 and self._left != self._key):
@@ -308,6 +319,7 @@ class DetailViewModel(QObject):
     def close(self) -> None:
         """Stop following the bus, the auto-check and the page changes."""
         self._refresh_timer.stop()
+        self._chapters.close()
         controller = self._controller
         if controller is not None:
             for event, handler in self._subscriptions:
@@ -400,6 +412,12 @@ class DetailViewModel(QObject):
             self._left = ""
             self._checking = False
         self.refresh()
+        self._follow_chapters()
+
+    @guarded
+    def _follow_chapters(self) -> None:
+        """The chapter list shows the series the page shows, read again."""
+        self._chapters.set_series(self._key if self._values["found"] else "")
 
     def _deactivate(self) -> None:
         # The values stay: the page may still be drawn during the change.

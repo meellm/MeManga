@@ -1,0 +1,264 @@
+"""The series page's chapter rows as plain data: the context read once,
+the counts, the filters and order, and each row's texts and action."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from memanga.gui.quick.models.chapters import ROLES
+from memanga.gui.quick.viewmodels import chapter_rows
+
+NOW = datetime(2026, 12, 8, 12, 0)
+TITLE = "Berserk"
+
+
+def _ctx(**over) -> dict:
+    ctx = {"title": TITLE, "merged": {}, "downloaded": set(), "read": set(),
+           "external": set(), "partials": {}, "failed": {}, "undelivered": {},
+           "unavailable": set(), "current": "", "position": None, "pending": set(),
+           "has_source": True}
+    ctx.update(over)
+    for num in ctx["downloaded"] | ctx["external"] | set(ctx["failed"]) | ctx["pending"]:
+        ctx["merged"].setdefault(num, {"number": num})
+    return ctx
+
+
+def _row(ctx, num, live=None, sending=None) -> dict:
+    return dict(zip(ROLES, chapter_rows.row(ctx, num, live or {}, sending, NOW)))
+
+
+class CountingState:
+    """Counts the per-chapter state calls made around a real state."""
+
+    def __init__(self, state):
+        self._state = state
+        self.group_calls = 0
+
+    def get_chapter_groups(self, title, num):
+        self.group_calls += 1
+        return self._state.get_chapter_groups(title, num)
+
+    def __getattr__(self, name):
+        return getattr(self._state, name)
+
+
+# 2
+def test_context_merges_hides_removed_groups_and_asks_pending_sparingly(state, config):
+    state.set_available_chapters(TITLE, [
+        {"number": "1", "title": "Start"}, {"number": "2", "group_ids": ["gone"]},
+        {"number": "3"}, {"number": "4"}])
+    for num in ("1", "2", "5"):
+        state.add_downloaded_chapter(TITLE, num)
+    state.mark_external_chapter(TITLE, "6")
+    state.add_partial_chapter(TITLE, "5", failed_pages=[3], total_pages=10)
+    state.set_chapter_groups(TITLE, "2", "mangadex.org", ["gone"], ["Gone"])
+    state.mark_chapter_read(TITLE, "1")
+    state.set_reading_progress(TITLE, "1")
+    config.set("mangadex.removed_group_ids", ["gone"])
+    asked = []
+
+    def is_pending(task_id):
+        asked.append(task_id)
+        return task_id == f"{TITLE}:3"
+
+    counting = CountingState(state)
+    ctx = chapter_rows.context({"title": TITLE}, counting, config, is_pending)
+
+    assert set(ctx["merged"]) == {"1", "2", "3", "4", "5", "6"}
+    assert ctx["merged"]["1"]["title"] == "Start"
+    assert ctx["merged"]["2"] == {"number": "2"}  # the removed group's entry is gone
+    assert ctx["unavailable"] == {"2"}
+    assert counting.group_calls == 3  # downloaded chapters only
+    assert ctx["current"] == ""  # chapter 1 is read
+    assert ctx["pending"] == {"3"}
+    # Not downloaded (3, 4, 6) or partial (5); never 1 or 2.
+    assert sorted(asked) == [f"{TITLE}:{n}" for n in ("3", "4", "5", "6")]
+    assert ctx["has_source"] is True
+
+
+def test_context_without_removed_groups_reads_no_groups(state, config):
+    state.add_downloaded_chapter(TITLE, "1")
+    counting = CountingState(state)
+    ctx = chapter_rows.context({"title": TITLE}, counting, config, lambda _id: False)
+    assert counting.group_calls == 0
+    assert ctx["unavailable"] == set()
+
+
+def test_context_current_and_position(state, config):
+    state.add_downloaded_chapter(TITLE, "7")
+    state.set_reading_progress(TITLE, "7")
+    state.set_reader_position(TITLE, "7", "single", page_index=11, page_count=21)
+    ctx = chapter_rows.context({"title": TITLE}, state, config, lambda _id: False)
+    assert ctx["current"] == "7"
+    assert ctx["position"] == (12, 21)
+
+    state.set_reading_progress(TITLE, "8")  # not on disk
+    ctx = chapter_rows.context({"title": TITLE}, state, config, lambda _id: False)
+    assert ctx["current"] == ""
+    assert ctx["position"] is None
+
+
+def test_context_without_a_source(state, config):
+    ctx = chapter_rows.context({"title": TITLE, "sources": []}, state, config,
+                               lambda _id: False)
+    assert ctx["merged"] == {}
+    assert ctx["has_source"] is False
+
+
+# 3
+def test_counts_are_the_widget_numbers():
+    ctx = _ctx(merged={n: {"number": n} for n in ("1", "2", "3", "4", "5", "6")},
+               downloaded={"1", "2", "3"}, read={"1", "5"}, external={"5"},
+               partials={"3": {"total_pages": 9, "failed_pages": [1]}})
+    assert chapter_rows.counts(ctx) == {"all": 6, "downloaded": 3, "partial": 1,
+                                        "not_downloaded": 3, "unread": 4}
+
+
+# 4
+def test_filters_and_order():
+    ctx = _ctx(merged={n: {"number": n} for n in ("1", "2", "3", "4", "5", "6")},
+               downloaded={"1", "2", "3"}, read={"1", "5"}, external={"5", "6"},
+               partials={"3": {"total_pages": 9}})
+    visible = chapter_rows.visible
+    assert visible(ctx, "all", "newest") == ["6", "5", "4", "3", "2", "1"]
+    assert visible(ctx, "all", "oldest") == ["1", "2", "3", "4", "5", "6"]
+    assert visible(ctx, "downloaded", "newest") == ["3", "2", "1"]
+    assert visible(ctx, "partial", "newest") == ["3"]
+    assert visible(ctx, "not_downloaded", "newest") == ["6", "5", "4"]
+    # Read (1, 5) and read elsewhere without the file (6) are not unread.
+    assert visible(ctx, "unread", "newest") == ["4", "3", "2"]
+
+
+def test_order_follows_the_library_rule():
+    ctx = _ctx(merged={n: {"number": n} for n in ("9", "10", "11", "10.5", "2")})
+    assert chapter_rows.visible(ctx, "all", "oldest") == ["2", "9", "10", "10.5", "11"]
+    assert chapter_rows.visible(ctx, "all", "newest") == ["11", "10.5", "10", "9", "2"]
+
+
+# 5
+@pytest.mark.parametrize("over, num, live, expected", [
+    ({}, "1", {"1": ("downloading", 37)},
+     ("downloading", "busy", "37%", "Downloading · 37%", "ink3")),
+    ({}, "1", {"1": ("downloading", -1)}, ("downloading", "busy", "…", "Downloading", "ink3")),
+    ({}, "1", {"1": ("queued", 0)}, ("queued", "busy", "Queued", "Waiting to download", "ink3")),
+    ({"pending": {"1"}}, "1", {}, ("queued", "busy", "Queued", "Waiting to download", "ink3")),
+    ({"downloaded": {"1"}, "partials": {"1": {"total_pages": 21, "failed_pages": [1, 2, 3]}}},
+     "1", {}, ("partial", "retryPartial", "", "Partial · 3 of 21 pages missing", "amber")),
+    ({"downloaded": {"1"}, "partials": {"1": {"failed_pages": [1]}}},
+     "1", {}, ("partial", "retryPartial", "", "Partial · pages missing", "amber")),
+    ({"failed": {"1": {"error": "HTTP 500"}}}, "1", {},
+     ("failed", "retry", "", "Download failed", "red")),
+    ({"downloaded": {"1"}, "unavailable": {"1"}}, "1", {},
+     ("unavailable", "open", "", "Unavailable at the group's request", "ink3")),
+    ({"downloaded": {"1"}, "current": "1", "position": (12, 21)}, "1", {},
+     ("current", "continue", "", "Reading · page 12 of 21", "ink3")),
+    ({"downloaded": {"1"}, "current": "1"}, "1", {},
+     ("current", "continue", "", "Reading", "ink3")),
+    ({"downloaded": {"1"}, "read": {"1"}}, "1", {},
+     ("read", "open", "", "Read · on this device", "ink3")),
+    ({"downloaded": {"1"}}, "1", {}, ("unread", "open", "", "Unread · on this device", "ink3")),
+    ({"external": {"1"}}, "1", {}, ("external", "download", "", "Read elsewhere", "ink3")),
+    ({"read": {"1"}, "merged": {"1": {"number": "1"}}}, "1", {},
+     ("readRemote", "download", "", "Read · not on this device", "ink3")),
+    ({"merged": {"1": {"number": "1"}}}, "1", {},
+     ("remote", "download", "", "Not downloaded", "ink3")),
+    # Precedence: a partial being retried is downloading, a failed one
+    # that is queued is queued.
+    ({"downloaded": {"1"}, "partials": {"1": {"total_pages": 2}}}, "1",
+     {"1": ("downloading", 5)}, ("downloading", "busy", "5%", "Downloading · 5%", "ink3")),
+    ({"failed": {"1": {"error": "x"}}, "pending": {"1"}}, "1", {},
+     ("queued", "busy", "Queued", "Waiting to download", "ink3")),
+])
+def test_row_kinds(over, num, live, expected):
+    row = _row(_ctx(**over), num, live)
+    assert (row["kind"], row["action"], row["busyText"], row["subLine"],
+            row["subTone"]) == expected
+    assert row["canOpen"] is (num in over.get("downloaded", set()))
+    assert row["send"] == ""
+
+
+def test_marks_and_weight():
+    assert (_row(_ctx(downloaded={"1"}, read={"1"}), "1")["mark"],
+            _row(_ctx(downloaded={"1"}, read={"1"}), "1")["strong"]) == ("read", False)
+    unread = _row(_ctx(downloaded={"1"}), "1")
+    assert (unread["mark"], unread["strong"]) == ("unread", True)
+    external = _row(_ctx(external={"1"}), "1")
+    assert (external["mark"], external["strong"]) == ("read", False)
+    current = _row(_ctx(downloaded={"1"}, current="1"), "1")
+    assert (current["mark"], current["strong"]) == ("unread", True)
+    # Busy and failed rows mark by read.
+    queued = _row(_ctx(read={"1"}, pending={"1"}), "1")
+    assert (queued["mark"], queued["strong"]) == ("read", False)
+
+
+def test_failed_tooltip_is_redacted_and_bounded():
+    home = str(Path.home())
+    error = f"Saving to {home}/Manga failed: " + "x" * 900
+    tip = _row(_ctx(failed={"1": {"error": error}}), "1")["subTip"]
+    assert tip.startswith("Saving to ~/Manga failed: ")
+    assert home not in tip
+    assert tip.endswith("more characters cut]")
+    assert len(tip) < len(error)
+    assert _row(_ctx(failed={"1": {}}), "1")["subTip"] == ""
+
+
+# 6
+@pytest.mark.parametrize("text, expected", [
+    ("", "Chapter 5"), (None, "Chapter 5"), ("  ", "Chapter 5"),
+    ("Chapter 5: The End", "Chapter 5: The End"), ("ch. 5 - End", "ch. 5 - End"),
+    ("The End", "Chapter 5 · The End"), ("Two\nlines", "Chapter 5 · Two lines"),
+])
+def test_titles(text, expected):
+    assert chapter_rows.row_title("5", text) == expected
+
+
+# 7
+def test_dates():
+    assert chapter_rows.row_date("2026-12-05T10:00:00", NOW) == "3 days ago"
+    assert chapter_rows.row_date("2026-12-08", NOW) == "12 h ago"
+    assert chapter_rows.row_date("last week", NOW) == "last week"
+    assert chapter_rows.row_date("2030-01-01T00:00:00", NOW) == "2030-01-01"
+    assert chapter_rows.row_date("", NOW) == ""
+    assert chapter_rows.row_date(None, NOW) == ""
+    row = _row(_ctx(merged={"1": {"number": "1", "date": "2026-12-07T12:00:00"}}), "1")
+    assert row["date"] == "yesterday"
+
+
+# 8
+def test_undelivered_rows():
+    undelivered = {"1": {"error": "SMTP refused"}, "2": {"error": "Too big"}, "3": {}}
+    ctx = _ctx(downloaded={"1", "2", "3"},
+               partials={"2": {"total_pages": 4, "failed_pages": [1]}}, undelivered=undelivered)
+    plain = _row(ctx, "1")
+    assert plain["subLine"] == "Unread · on this device · Not sent to Kindle"
+    assert plain["subTip"] == "SMTP refused"
+    assert plain["send"] == ""  # no Send button without a sending set
+    partial = _row(ctx, "2", sending={(TITLE, "2")})
+    assert partial["subLine"] == "Partial · 1 of 4 pages missing · Not sent to Kindle"
+    assert partial["send"] == "sending"
+    assert _row(ctx, "1", sending=set())["send"] == "send"
+    assert _row(ctx, "3", sending=set())["subTip"] == ""
+    # Not on disk: nothing to send.
+    assert _row(_ctx(undelivered=undelivered, merged={"1": {"number": "1"}}), "1",
+                sending=set())["send"] == ""
+
+
+# 9
+def test_accessible_names():
+    ctx = _ctx(downloaded={"12"}, merged={"12": {"number": "12", "title": "Eclipse"}})
+    assert _row(ctx, "12")["a11yName"] == "Chapter 12 · Eclipse, Unread, on this device"
+    assert _row(_ctx(merged={"3": {"number": "3"}}), "3")["a11yName"] == \
+        "Chapter 3, Not downloaded"
+
+
+def test_percent():
+    assert chapter_rows.percent(37, 100) == 37
+    assert chapter_rows.percent(1, 3) == 33
+    assert chapter_rows.percent(100, 100) == 99
+    assert chapter_rows.percent(-1, 10) == 0
+    assert chapter_rows.percent(1, 0) == -1
+    assert chapter_rows.percent("x", 10) == -1
+    assert chapter_rows.percent(None, None) == -1

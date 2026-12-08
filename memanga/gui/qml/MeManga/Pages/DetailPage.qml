@@ -1,10 +1,11 @@
 // The series page (App.detail): a link back to the library above two
 // columns, the cover, the read button and the sources at the left, the
 // title, the status pills, the progress card and the option cards at the
-// right. The columns never stack: the smallest window leaves more than the
-// 726 px they need side by side. The tab order follows the items: back,
-// read, the pills, Check now, then the options. Alt+Left / Ctrl+[ (the
-// window's back shortcut) return to the library.
+// right, and the chapter list below them. The columns never stack: the
+// smallest window leaves more than the 726 px they need side by side. The
+// tab order follows the items: back, read, the pills, Check now, the
+// options, then the chapters. Alt+Left / Ctrl+[ (the window's back
+// shortcut) return to the library.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -145,6 +146,14 @@ Item {
                     width: parent.width
                     pal: root.pal
                     vm: root.vm
+                }
+
+                ChaptersSection {
+                    width: parent.width
+                    pal: root.pal
+                    chapters: root.vm.chapters
+                    scroller: root.scroller
+                    contentTop: root.scroller.topPad + columns.y + main.y + y
                 }
             }
         }
