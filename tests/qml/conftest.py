@@ -92,6 +92,10 @@ def dispose_engine():
 
 
 def _find(window, name):
+    # PySide makes the result a Python child of `window`'s wrapper and marks
+    # it deleted when that wrapper is freed: call this on a wrapper that
+    # outlives the result (the window, an item kept in a variable), never on
+    # a temporary such as `loader.property("item")`.
     from PySide6.QtCore import QObject
 
     found = window.findChild(QObject, name)

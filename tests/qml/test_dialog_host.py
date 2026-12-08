@@ -30,21 +30,31 @@ def _flush():
 
 
 def _dialog(qtbot, quick_window, find):
-    """The open confirm dialog of the request now on top."""
+    """The open confirm dialog of the request now on top.
+
+    Looked up under the loader, whose wrapper the window's wrapper keeps:
+    PySide ties a findChild result to the wrapper it was called on and marks
+    it deleted when that wrapper goes (a temporary `loader.property("item")`
+    would do that at once). Deferred deletes are flushed first, so a dialog
+    the loader just dropped is not found instead.
+    """
     from PySide6.QtCore import QObject
 
     loader = find(quick_window.window, "confirmLoader")
     serial = quick_window.services.dialogs.serial
 
     def ready():
-        item = loader.property("item")
-        if item is None or loader.property("serial") != serial:
+        if loader.property("item") is None or loader.property("serial") != serial:
             return False
-        popup = item.findChild(QObject, "confirmDialog")
-        return popup is not None and popup.property("opened") is True
+        popup = loader.findChild(QObject, "confirmDialog")
+        return (popup is not None and popup.property("serial") == serial
+                and popup.property("opened") is True)
 
     qtbot.waitUntil(ready, timeout=2000)
-    return loader.property("item").findChild(QObject, "confirmDialog")
+    _flush()
+    popup = loader.findChild(QObject, "confirmDialog")
+    assert popup is not None and popup.property("serial") == serial
+    return popup
 
 
 def _activate(qtbot, quick_window):
@@ -205,9 +215,12 @@ def test_second_confirm_shows_after_the_first_is_answered(
     assert_quiet(quick_window)
 
 
-def test_dialog_is_narrower_than_a_small_window(quick_window, make_item, assert_quiet):
+def test_dialog_is_narrower_than_a_small_window(qtbot, quick_window, make_item, assert_quiet):
     window = quick_window.window
     window.resize(900, 600)
+    # The window reports the new width at once; its content item (and the
+    # popup overlay with it) follows when the platform delivers the resize.
+    qtbot.waitUntil(lambda: window.contentItem().width() == pytest.approx(900), timeout=2000)
     holder = make_item(HEADER + """Item {
         property real confirmWidth: confirm.width
         property real wideWidth: wide.width
@@ -215,5 +228,5 @@ def test_dialog_is_narrower_than_a_small_window(quick_window, make_item, assert_
         Dialog { id: wide; panelWidth: 5000 }
     }""")
     assert holder.property("confirmWidth") == pytest.approx(520)
-    assert holder.property("wideWidth") == pytest.approx(window.width() - 32)
+    assert holder.property("wideWidth") == pytest.approx(900 - 32)
     assert_quiet(quick_window)
