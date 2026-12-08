@@ -47,6 +47,6 @@ Item {
         px: root.solid ? 11 : 10
         weight: Font.Medium
         elide: Text.ElideNone
-        color: root.solid ? root.pal.onAccent : root.pal.tone(root.tone)
+        color: root.solid ? root.pal.accentInk : root.pal.tone(root.tone)
     }
 }

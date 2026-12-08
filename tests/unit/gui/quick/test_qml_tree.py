@@ -96,3 +96,20 @@ def test_package_data_covers_every_qml_and_font_file():
         if "__pycache__" in relative:
             continue
         assert any(p.match(relative) for p in patterns), f"{relative} is not package data"
+
+
+# `property color onAccent: ...` is read as a handler for `accent`'s change
+# signal: the property is never set. Names like that are never declared.
+_HANDLER_LIKE_PROPERTY = re.compile(r"\bproperty\s+[\w.<>]+\s+on[A-Z]\w*")
+
+
+@pytest.mark.parametrize("path", _qml_files(), ids=lambda p: p.relative_to(QML).as_posix())
+def test_no_property_is_named_like_a_signal_handler(path):
+    found = _HANDLER_LIKE_PROPERTY.findall(path.read_text(encoding="utf-8"))
+    assert not found, f"{path.relative_to(QML)} declares {found}"
+
+
+def test_handler_like_property_check_matches_the_bad_shape():
+    assert _HANDLER_LIKE_PROPERTY.search("readonly property color onAccent: x")
+    assert not _HANDLER_LIKE_PROPERTY.search("property color accentInk: x")
+    assert not _HANDLER_LIKE_PROPERTY.search("property bool online: x")

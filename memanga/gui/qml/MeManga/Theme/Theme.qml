@@ -17,18 +17,23 @@ QtObject {
     readonly property string serifFamily: "Instrument Serif"
 
     // Sizes are CSS pixels from the design; point sizes keep fractional
-    // pixel sizes exact (QML pixel sizes are integers).
+    // pixel sizes exact (QML pixel sizes are integers). Qt.font() passes
+    // pointSize to QFont::setPointSize(int) and drops the fraction, so the
+    // size is set afterwards through the font value type (setPointSizeF).
+    // `spacing` undefined leaves the letter spacing unset, as before.
+    function makeFont(family, px, weight, spacing) {
+        const f = Qt.font({ family: family, weight: weight, letterSpacing: spacing })
+        f.pointSize = px * ptPerPx
+        return f
+    }
     function sans(px, weight) {
-        return Qt.font({ family: sansFamily, pointSize: px * ptPerPx,
-                         weight: weight === undefined ? Font.Normal : weight })
+        return makeFont(sansFamily, px, weight === undefined ? Font.Normal : weight)
     }
     function mono(px, weight) {
-        return Qt.font({ family: monoFamily, pointSize: px * ptPerPx,
-                         weight: weight === undefined ? Font.Normal : weight })
+        return makeFont(monoFamily, px, weight === undefined ? Font.Normal : weight)
     }
     function serif(px, spacing) {
-        return Qt.font({ family: serifFamily, pointSize: px * ptPerPx, weight: Font.Normal,
-                         letterSpacing: spacing === undefined ? 0 : spacing })
+        return makeFont(serifFamily, px, Font.Normal, spacing === undefined ? 0 : spacing)
     }
 
     // Native glyphs are placed unevenly at fractional scale factors

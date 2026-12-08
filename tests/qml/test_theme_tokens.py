@@ -18,7 +18,7 @@ TOKENS = {
     "ink2": ("#514E45", "#C2BCAB"),
     "ink3": ("#67635A", "#A59E8B"),
     "accent": ("#3E6A2E", "#A3C985"),
-    "onAccent": ("#FFFFFF", "#12170B"),
+    "accentInk": ("#FFFFFF", "#12170B"),
     "accentSoft": ("#1F3E6A2E", "#24A3C985"),
     "lilac": ("#62548F", "#BDAEE0"),
     "lilacSoft": ("#1F62548F", "#24BDAEE0"),
@@ -123,3 +123,24 @@ def test_metrics_values(quick_window, snippet):
 
 def test_motion_off_sets_zero_durations(quick_window, snippet):
     assert _theme(quick_window, snippet).property("durFast") == 0
+
+
+# role: (px, family). Qt.font() drops the fraction of a point size, so the
+# fractional roles (13.5 px = 10.125 pt at 96 dpi) catch a truncation.
+FONT_ROLES = {
+    "brand": (24, "Instrument Serif"), "tab": (13.5, "Geist"), "body": (14, "Geist"),
+    "bodyStrong": (14, "Geist"), "label": (14, "Geist"), "button": (13, "Geist"),
+    "small": (12.5, "Geist"), "caption": (12, "Geist"), "micro": (11.5, "Geist"),
+    "monoSmall": (12, "Geist Mono"), "monoBadge": (10, "Geist Mono"),
+    "h1": (30, "Instrument Serif"), "h2": (26, "Instrument Serif"),
+    "dialogTitle": (34, "Instrument Serif"),
+}
+
+
+def test_font_roles_keep_fractional_point_sizes(quick_window, snippet):
+    theme = _theme(quick_window, snippet)
+    pt_per_px = quick_window.services.appearance.ptPerPx
+    for role, (px, family) in FONT_ROLES.items():
+        font = theme.property(role)
+        assert font.family() == family, role
+        assert font.pointSizeF() == pytest.approx(px * pt_per_px, abs=1e-6), role

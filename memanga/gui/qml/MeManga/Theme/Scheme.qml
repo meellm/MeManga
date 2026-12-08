@@ -15,7 +15,7 @@ QtObject {
     readonly property color ink2: dark ? "#C2BCAB" : "#514E45"          // secondary text
     readonly property color ink3: dark ? "#A59E8B" : "#67635A"          // tertiary text
     readonly property color accent: dark ? "#A3C985" : "#3E6A2E"        // accent, Reading
-    readonly property color onAccent: dark ? "#12170B" : "#FFFFFF"      // text on accent
+    readonly property color accentInk: dark ? "#12170B" : "#FFFFFF"     // text on accent
     readonly property color accentSoft: dark ? "#24A3C985" : "#1F3E6A2E" // accent tint
     readonly property color lilac: dark ? "#BDAEE0" : "#62548F"         // Plan to read
     readonly property color lilacSoft: dark ? "#24BDAEE0" : "#1F62548F" // lilac tint
@@ -38,7 +38,7 @@ QtObject {
         case "ink2": return ink2
         case "ink3": return ink3
         case "accent": return accent
-        case "onAccent": return onAccent
+        case "accentInk": return accentInk
         case "lilac": return lilac
         case "teal": return teal
         case "amber": return amber
