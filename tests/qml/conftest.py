@@ -40,9 +40,11 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.core.nav import Nav
     from memanga.gui.quick.core.toasts import Toasts
     from memanga.gui.quick.platform.chrome import WindowChrome
+    from memanga.gui.quick.viewmodels.library import LibraryViewModel
     from memanga.gui.quick.viewmodels.shell import ShellViewModel
 
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    nav = Nav()
     services = runtime.Services(
         config=None,
         state=None,
@@ -51,14 +53,16 @@ def quick_services(qapp, tmp_path):
         chrome=WindowChrome(),
         toasts=Toasts(),
         dialogs=Dialogs(),
-        nav=Nav(),
+        nav=nav,
         version="9.9.9",
         shell=ShellViewModel(None),
         covers=Covers(),
+        library=LibraryViewModel(None, nav),
     )
     runtime.uninstall()
     runtime.install(services)
     yield services
+    services.library.close()
     runtime.uninstall()
 
 

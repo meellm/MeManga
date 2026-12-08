@@ -27,20 +27,44 @@ def _qml_files():
 
 
 def _module_folders():
-    return sorted({p.parent for p in MODULES.rglob("*.qml")})
+    """Folders with a qmldir: each is one module."""
+    return sorted(p.parent for p in MODULES.rglob("qmldir"))
+
+
+def _module_of(path: Path) -> Path | None:
+    """The nearest folder above ``path`` (inside MeManga) with a qmldir."""
+    for folder in path.parents:
+        if folder == MODULES.parent:
+            return None
+        if (folder / "qmldir").is_file():
+            return folder
+    return None
+
+
+@pytest.mark.parametrize("path", sorted(MODULES.rglob("*.qml")),
+                         ids=lambda p: p.relative_to(QML).as_posix())
+def test_every_qml_file_belongs_to_a_module(path):
+    assert _module_of(path) is not None, f"{path.relative_to(QML)} is in no module"
 
 
 @pytest.mark.parametrize("folder", _module_folders(), ids=lambda p: p.relative_to(QML).as_posix())
 def test_every_qml_module_lists_all_its_files(folder):
+    """A module lists every QML file whose nearest module it is, by its path
+    from the module folder (files in sub-folders without a qmldir too)."""
     qmldir = folder / "qmldir"
-    assert qmldir.is_file(), f"{folder.relative_to(QML)} has no qmldir"
     lines = [line.split() for line in qmldir.read_text(encoding="utf-8").splitlines()
              if line.strip() and not line.lstrip().startswith("#")]
     assert lines[0][0] == "module"
     assert lines[0][1] == ".".join(folder.relative_to(QML).parts)
     listed = [token for words in lines[1:] for token in words if token.endswith(".qml")]
-    on_disk = sorted(p.name for p in folder.glob("*.qml"))
+    on_disk = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*.qml")
+                     if _module_of(p) == folder)
     assert sorted(listed) == on_disk, "every .qml file listed exactly once"
+
+
+def test_module_folders_cover_the_known_modules():
+    names = {folder.relative_to(MODULES).as_posix() for folder in _module_folders()}
+    assert {"Controls", "Dialogs", "Pages", "Shell", "Theme"} <= names
 
 
 @pytest.mark.parametrize("path", _qml_files(), ids=lambda p: p.relative_to(QML).as_posix())

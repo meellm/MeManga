@@ -275,3 +275,22 @@ Left for later slices: the Continue Reading rail and the first-launch
 screen (`TestContinueReading`, the empty-state text with the download
 folder) in S10; the sort control, the list view and the context menu
 (`TestStatusSet::test_menu_offers_every_status`) in S11.
+
+### S09 window (`tests/qml/test_library_shelf.py`)
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `test_accessibility_names.py::TestCards::test_manga_card_named_by_title_with_painted_state` | `test_accessible_names` (title, status, "read 3 of 12 chapters", "2 new"; the description "Opens the series") |
+| `test_keyboard_navigation.py::TestCardsAnswerKeys::test_manga_card` (Return, Space) | `test_cards_open_the_detail_page` (click, Return, Space, Enter) |
+| `pages/test_library_improvements.py::TestStatusSet::test_a_chip_for_every_status` (the chips shown) | `test_chips_filter_the_grid` |
+| `pages/test_library_improvements.py::TestStatusSet::test_dropped_manga_can_be_filtered` (the grid) | `test_chips_filter_the_grid` |
+| `pages/test_library_improvements.py::TestEmptyStates::test_filter_without_matches_says_so` | `test_filter_field_no_matches_and_clear` |
+| `pages/test_library_improvements.py::TestEmptyStates::test_new_library_says_how_to_start_and_where_downloads_go` (interim text; the download folder is S10) | `test_an_empty_library_shows_the_interim_text` |
+| `pages/test_library_improvements.py::TestCovers::test_list_rows_and_the_rail_take_the_cover_too` (grid cards) | `test_card_layout` (the card's `Cover`); list rows and the rail are S11 and S10 |
+
+The menu keys of `TestCardsAnswerKeys::test_manga_card` (Shift+F10, Menu)
+come with the context menu in S11. Additions: the grid maths at two
+widths, the badge and progress line placement, arrow keys between cards,
+the hover lift, lazy card content, the header's wrapping, Ctrl+F, and the
+flat chip (`test_selection_controls.py`). `test_navigation.py` now finds
+the library's first chip where it found the placeholder's page scroller.

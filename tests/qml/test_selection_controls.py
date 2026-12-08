@@ -407,6 +407,68 @@ def test_chip_accessible_name_uses_the_given_name(quick_window, make_item, asser
     assert_quiet(quick_window)
 
 
+def _alpha(color):
+    return color.alphaF()
+
+
+def test_flat_chip_paddings_and_spacing(quick_window, make_item, named_items, assert_quiet):
+    flat = _chip(make_item, 'flat: true; count: "3"')
+    plain = _chip(make_item, 'count: "3"')
+    paddings = ("topPadding", "bottomPadding", "leftPadding", "rightPadding")
+    assert [flat.property(p) for p in paddings] == [6, 6, 12, 12]
+    assert [plain.property(p) for p in paddings] == [7, 7, 14, 14]
+    text = _one(named_items, flat, "chipText")
+    count = _one(named_items, flat, "chipCount")
+    assert count.property("x") - (text.property("x") + text.property("width")) == pytest.approx(4)
+    assert flat.property("height") == pytest.approx(text.property("height") + 12)
+    assert_quiet(quick_window)
+
+
+def test_flat_chip_fills(qtbot, quick_window, make_item, named_items, assert_quiet):
+    from PySide6.QtTest import QTest
+
+    chip = _chip(make_item, "flat: true; x: 40; y: 40")
+    fill = _one(named_items, chip, "chipFill")
+    assert _alpha(fill.property("color")) == 0
+    QTest.mouseMove(quick_window.window, _centre(chip))
+    qtbot.waitUntil(lambda: chip.property("hovered"), timeout=2000)
+    assert _hex(fill.property("color")) == SUNK
+    assert _alpha(fill.property("color")) == 1
+    chip.setProperty("selected", True)
+    assert _hex(fill.property("color")) == INK
+    assert_quiet(quick_window)
+
+
+def test_flat_chip_text_weights_colours_and_count_opacity(quick_window, make_item, named_items,
+                                                          assert_quiet):
+    from PySide6.QtGui import QFont
+
+    chip = _chip(make_item, 'flat: true; count: "12"')
+    text = _one(named_items, chip, "chipText")
+    count = _one(named_items, chip, "chipCount")
+    assert text.property("font").weight() == QFont.Weight.Normal
+    assert text.property("font").pixelSize() == 13
+    assert _hex(text.property("color")) == INK2
+    assert _hex(count.property("color")) == INK2
+    assert count.property("opacity") == pytest.approx(0.65)
+    assert count.property("font").pixelSize() == 13
+    chip.setProperty("selected", True)
+    assert text.property("font").weight() == QFont.Weight.DemiBold
+    assert _hex(text.property("color")) == BG
+    assert _hex(count.property("color")) == BG
+    assert count.property("opacity") == pytest.approx(0.65)
+    assert_quiet(quick_window)
+
+
+def test_plain_chip_keeps_its_weights(quick_window, make_item, named_items, assert_quiet):
+    from PySide6.QtGui import QFont
+
+    chip = _chip(make_item, 'count: "12"')
+    assert _one(named_items, chip, "chipText").property("font").weight() == QFont.Weight.Medium
+    assert _one(named_items, chip, "chipCount").property("opacity") == pytest.approx(1)
+    assert_quiet(quick_window)
+
+
 # ── ProgressBar ─────────────────────────────────────────────────────
 
 def _bar(make_item, extra=""):

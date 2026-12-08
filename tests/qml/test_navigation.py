@@ -6,9 +6,10 @@ from __future__ import annotations
 import pytest
 
 SLOTS = ("library", "detail", "search", "downloads", "sources", "settings", "notifications")
-TITLES = {"library": "Library", "detail": "Series", "search": "Search",
-          "downloads": "Downloads", "sources": "Sources", "settings": "Settings",
-          "notifications": "Notifications"}
+TITLES = {"detail": "Series", "search": "Search", "downloads": "Downloads",
+          "sources": "Sources", "settings": "Settings", "notifications": "Notifications"}
+# Pages not rebuilt yet (the library is the shelf).
+PLACEHOLDERS = tuple(TITLES)
 
 ADD_COUNTER = """import QtQuick
 Item {
@@ -123,10 +124,15 @@ def test_each_destination_shows_its_page(qtbot, quick_window, find, page, assert
         p: p == page for p in SLOTS}
     slot = slots[page]
     assert slot.property("item").objectName() == f"page_{page}"
-    title = _in_slot(slot, "pageTitle")
-    assert title.property("text") == TITLES[page]
-    _laid_out(qtbot, title)
-    assert _in_slot(slot, "pagePending").property("text") == "This page is being rebuilt."
+    if page in PLACEHOLDERS:
+        title = _in_slot(slot, "pageTitle")
+        assert title.property("text") == TITLES[page]
+        _laid_out(qtbot, title)
+        assert _in_slot(slot, "pagePending").property("text") == "This page is being rebuilt."
+    else:
+        title = _in_slot(slot, "shelfHeading")
+        assert title.property("text") == "Shelf"
+        _laid_out(qtbot, title)
     assert_quiet(quick_window)
 
 
@@ -226,9 +232,11 @@ def test_focus_follows_into_the_new_page_when_it_was_in_the_old_one(
     back.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Return)
     assert nav.page == "library"
-    # The library has no control yet: its page scroller takes the focus.
-    qtbot.waitUntil(lambda: _focus_in(quick_window, "slot_library", "pageScroller"),
+    # The library's first control: the "All" chip.
+    qtbot.waitUntil(lambda: _focus_in(quick_window, "slot_library", "shelfChip"),
                     timeout=2000)
+    assert quick_window.window.activeFocusItem().property("text") == "All"
+    assert quick_window.window.activeFocusItem().property("visualFocus") is True
 
     nav.go("notifications")
     notifications = _slot(quick_window, find, "notifications")
@@ -267,8 +275,9 @@ def test_pointer_driven_change_gives_no_ring(qtbot, quick_window, find, assert_q
     _laid_out(qtbot, back)
     _click(quick_window, back)
     assert nav.page == "library"
-    qtbot.waitUntil(lambda: _focus_in(quick_window, "slot_library", "pageScroller"),
+    qtbot.waitUntil(lambda: _focus_in(quick_window, "slot_library", "shelfChip"),
                     timeout=2000)
+    assert quick_window.window.activeFocusItem().property("visualFocus") is False
     nav.go("notifications")
     qtbot.waitUntil(lambda: _focus_in(quick_window, "slot_notifications", "backButton"),
                     timeout=2000)
@@ -301,7 +310,7 @@ def test_page_keys_on_the_title_bar_scroll_the_page(qtbot, quick_window, find, n
 
     _activate(qtbot, quick_window)
     slot = _slot(quick_window, find, "library")
-    body = _in_slot(slot, "pageBody")
+    body = _in_slot(slot, "pageColumn")
     scroller = _in_slot(slot, "pageScroller")
     filler = make_item("import QtQuick\nRectangle { width: 10; height: 3000 }")
     filler.setParentItem(body)
