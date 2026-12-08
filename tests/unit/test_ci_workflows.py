@@ -58,8 +58,8 @@ def audit():
 
 def test_ci_runs_on_main_and_for_the_release(ci):
     on = _triggers(ci)
-    assert on["push"]["branches"] == ["main"]
-    assert on["pull_request"]["branches"] == ["main"]
+    assert on["push"]["branches"] == ["main", "release/**", "feat/**"]
+    assert on["pull_request"]["branches"] == ["main", "release/**"]
     assert "workflow_call" in on
     assert ci["permissions"] == {"contents": "read"}
     # Whole suite on every docs change too: tests read README.md and
