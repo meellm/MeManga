@@ -38,6 +38,7 @@ LAYERS = {
 FILE_RULES = {
     # Image maths stays importable without QtQuick (engine-free tests).
     "providers/shadow_maths.py": {"QtCore": ANY, "QtGui": ANY},
+    "providers/cover_maths.py": {"QtCore": ANY, "QtGui": ANY},
     "providers/icon_render.py": {"QtCore": ANY, "QtGui": ANY, "QtSvg": ANY},
 }
 # Single files that may import more than their layer.

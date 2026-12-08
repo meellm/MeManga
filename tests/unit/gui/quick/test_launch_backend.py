@@ -108,3 +108,43 @@ def test_build_services_gives_a_shell_view_model_on_the_backend(qapp, config, st
     finally:
         services.shell.close()
         services.controller.shutdown()
+
+
+def test_build_backend_attaches_the_cover_cache_and_service(qapp, config, state, no_threads):
+    from memanga.gui.cache import MIN_DISK_LIMIT_MB
+    from memanga.gui.quick.core.covers import Covers
+
+    config.set("gui.cover_cache_max_mb", MIN_DISK_LIMIT_MB + 5)
+    controller = launch.build_backend(config, state, Toasts())
+    try:
+        cache = controller.cover_cache
+        assert cache._disk_dir == config.config_dir / "covers"
+        assert cache.disk_limit_bytes == (MIN_DISK_LIMIT_MB + 5) * 1024 * 1024
+        assert isinstance(controller.covers, Covers)
+        assert controller.covers._cache is cache
+        assert controller.covers.parent() is controller
+        assert ("cover_fetch_request", controller.covers.on_cover_fetch_request) in (
+            controller._subscriptions)
+        assert ("cover_loaded", controller.covers.on_cover_loaded) in controller._subscriptions
+    finally:
+        controller.shutdown()
+
+
+def test_build_services_gives_covers_without_a_cache_without_a_backend(qapp, config, state,
+                                                                       qsettings):
+    from memanga.gui.quick.core.covers import Covers
+
+    services = launch.build_services(config, state, qsettings)
+    assert isinstance(services.covers, Covers)
+    assert services.cover_cache is None
+    assert services.covers.key("https://covers.test/x.jpg") == ""
+
+
+def test_build_services_passes_the_backend_covers(qapp, config, state, qsettings, no_threads):
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        assert services.cover_cache is services.controller.cover_cache
+        assert services.covers is services.controller.covers
+    finally:
+        services.shell.close()
+        services.controller.shutdown()

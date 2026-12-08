@@ -94,6 +94,10 @@ class AppController(QObject):
         self.network = network
         self.trackers = trackers
         self.toasts = toasts
+        # The cover cache and service (`attach_covers`); None in tests.
+        self.cover_cache = None
+        self.covers = None
+        self._on_covers_recovered: Callable[[], None] | None = None
         self._clock = clock
         self._monotonic = monotonic
         self._sleep = sleep
@@ -153,6 +157,16 @@ class AppController(QObject):
 
     def is_closing(self) -> bool:
         return self.closing
+
+    def attach_covers(self, covers: Any) -> None:
+        """Use ``covers`` (a :class:`~.covers.Covers`): it fetches what the
+        cache asks for, follows arrived and failed covers, and runs the
+        backfill after start and after the network returns."""
+        self.covers = covers
+        self._subscribe("cover_fetch_request", covers.on_cover_fetch_request)
+        self._subscribe("cover_loaded", covers.on_cover_loaded)
+        self._on_covers_recovered = covers.on_network_recovered
+        self.networkRecovered.connect(self._on_covers_recovered)
 
     def toast(self, text: str, kind: str = "info") -> None:
         """A window-wide toast; nothing while closing."""
@@ -359,10 +373,9 @@ class AppController(QObject):
         """Connectivity came back: say so, send the tracker updates that
         waited, and emit ``networkRecovered``.
 
-        The automatic check is connected to ``networkRecovered`` (it runs
-        800 ms later, when ``gui.auto_check`` is on). The widget interface
-        also re-runs the cover backfill (after 500 ms) here; S08 (covers)
-        connects to ``networkRecovered`` for it.
+        The automatic check (800 ms later, when ``gui.auto_check`` is on)
+        and the cover backfill (500 ms later) are connected to
+        ``networkRecovered``.
         """
         if self.closing:
             return
@@ -401,8 +414,8 @@ class AppController(QObject):
 
     def start(self) -> None:
         """Start the pump, the network checks, the tracker start timer, the
-        periodic save and the automatic checks. A second call does
-        nothing."""
+        periodic save, the automatic checks and the cover backfill timer.
+        A second call does nothing."""
         if self._started:
             return
         self._started = True
@@ -413,6 +426,8 @@ class AppController(QObject):
         self._tracker_start_timer.start(tracker_service.START_DELAY_MS)
         self._flush_timer.start()
         self.auto_check.start()
+        if self.covers is not None:
+            self.covers.start()
 
     def shutdown(self) -> None:
         """End the run: save, stop downloads, wait for owned work, stop
@@ -481,6 +496,8 @@ class AppController(QObject):
                       self._tracker_online_timer, self._flush_timer):
             timer.stop()
         self.auto_check.stop()
+        if self.covers is not None:
+            self.covers.stop()
 
     def _stop_trackers(self) -> None:
         if self.trackers is not None:

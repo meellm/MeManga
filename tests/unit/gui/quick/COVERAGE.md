@@ -200,3 +200,29 @@ Additions: the status line as a button (click, F5, Ctrl+R), the bell dot,
 the tab order tabs, status, bell, Add manga
 (`test_tab_order_is_tabs_status_bell_add`, moved here from
 `test_title_bar.py` with the status stop added).
+
+## S08
+
+Covers: the cache's access by key, the cover service (fetch, MangaDex
+repair, backfill) and the cover image maths (`test_cover_cache_api.py`,
+`test_covers.py`, `test_cover_maths.py`).
+
+| Widget behaviour or test | Qt Quick counterpart |
+|---|---|
+| `test_app_cover_fallback.py::TestCoverLoadFailedFallback::test_dead_library_url_replaced` | `test_covers.py::TestCoverLoadFailedFallback::test_dead_library_url_replaced` |
+| `test_app_cover_fallback.py::TestCoverLoadFailedFallback::test_attempted_once_per_url` | `test_covers.py::TestCoverLoadFailedFallback::test_attempted_once_per_url` |
+| `test_app_cover_fallback.py::TestCoverLoadFailedFallback::test_url_not_in_library_is_noop` | `test_covers.py::TestCoverLoadFailedFallback::test_url_not_in_library_is_noop` |
+| `test_app_cover_fallback.py::TestCoverLoadFailedFallback::test_success_and_offline_events_ignored` | `test_covers.py::TestCoverLoadFailedFallback::test_success_and_offline_events_ignored` |
+| `MeMangaApp._backfill_missing_covers` 5 s after start and 0.5 s after the network returns (no widget test) | `test_backfill_looks_up_titles_without_a_cover`, `test_backfill_does_nothing_when_blocked`, `test_start_arms_the_backfill_and_recovery_arms_it_sooner`, `test_network_recovery_through_the_controller_arms_the_backfill` |
+| `MeMangaApp._on_cover_fetch_request` (no widget test) | `test_fetch_requests_reach_the_worker` |
+| `pages/test_library_improvements.py::TestCovers::test_cover_arrives_without_rebuilding_the_grid`, `test_failed_cover_changes_nothing` (the service side) | `test_an_arrived_cover_is_ready_and_bumps_once`, `test_a_failed_cover_is_not_ready` |
+
+Cache additions (`key_for`, `path_for_key`, `has`, `request`):
+`test_cover_cache_api.py`. `get_cover` now calls `request`; the tests of
+`test_cache.py` are unchanged.
+
+Not carried, by decision D26: the widget placeholder (`test_cache.py`
+`TestPlaceholder`, `TestPlaceholderIdentity`,
+`pages/test_library_improvements.py::TestPlaceholderPalette` and
+`TestCovers::test_missing_cover_shows_the_cards_own_placeholder`). The new
+interface draws the striped placeholder (`test_cover_maths.py`).

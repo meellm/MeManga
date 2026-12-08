@@ -23,6 +23,7 @@ from ..workers import BackgroundWorker
 from . import runtime
 from .core.appearance import Appearance
 from .core.controller import AppController
+from .core.covers import Covers
 from .core.dialogs import Dialogs
 from .core.nav import Nav
 from .core.source_defaults import (recurate_fixed_sources,
@@ -77,8 +78,10 @@ def load_fonts() -> list[str]:
 
 def build_backend(config, state, toasts) -> AppController:
     """The background side of a run, as the widget interface builds it:
-    event bus, worker, network monitor, tracker service and the controller
-    that ties them together. Nothing is started here."""
+    event bus, worker, network monitor, tracker service, cover cache and
+    the controller that ties them together. Nothing is started here."""
+    from ..cache import CoverCache
+
     # Before anything reads the source list: the one-time repair first,
     # then the first-launch seeding (the widget interface's order).
     recurate_fixed_sources(config)
@@ -90,6 +93,8 @@ def build_backend(config, state, toasts) -> AppController:
     network = NetworkMonitor(events, endpoints=configured_endpoints(config))
     # The worker's entry points give up at once while offline.
     worker.network = network
+    cover_cache = CoverCache(config.config_dir, events,
+                             max_disk_mb=config.get("gui.cover_cache_max_mb"))
     bad_hosts = invalid_hosts(config)
     if bad_hosts:
         logger.warning("gui.network_check_hosts: ignoring entries that "
@@ -101,6 +106,8 @@ def build_backend(config, state, toasts) -> AppController:
     controller.trackers = TrackerService(
         events, lambda: controller.config, lambda: controller.state,
         network=lambda: controller.network)
+    controller.cover_cache = cover_cache
+    controller.attach_covers(Covers(controller, cover_cache, parent=controller))
     return controller
 
 
@@ -134,6 +141,11 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
         services.trackers = controller.trackers
         services.tasks = controller.tasks
         services.controller = controller
+        services.cover_cache = controller.cover_cache
+        services.covers = controller.covers
+    else:
+        # No cache: every cover shows its placeholder.
+        services.covers = Covers()
     # Without a backend the view model shows its static values.
     services.shell = ShellViewModel(services.controller)
     return services

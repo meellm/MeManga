@@ -43,6 +43,9 @@ class Services:
     controller: AppController | None = None
     # What the window frame shows (status, badges, offline).
     shell: ShellViewModel | None = None
+    # The cover cache (None without a backend) and the cover service.
+    cover_cache: Any = None  # memanga.gui.cache.CoverCache
+    covers: Any = None  # core.covers.Covers
 
 
 _installed: Services | None = None

@@ -33,8 +33,8 @@ class FakeWorker:
     in ``jobs_submitted``) and returns a token, or None once ``stopped``.
     ``owned_jobs()`` pops the next tuple of ``jobs``; the last one repeats.
     ``stop_downloads`` and ``shutdown`` are recorded in ``calls``;
-    ``check_updates`` in ``checks``; ``download_counts()`` returns
-    ``counts``."""
+    ``check_updates`` in ``checks``; ``fetch_cover`` in ``covers``;
+    ``download_counts()`` returns ``counts``."""
 
     def __init__(self, calls=None):
         self.calls = calls if calls is not None else []
@@ -43,6 +43,7 @@ class FakeWorker:
         self.jobs = [(0, 0)]
         self.jobs_submitted = []
         self.checks = []
+        self.covers = []
         self.counts = {"running": 0, "waiting": 0, "held": 0, "paused": False,
                        "listing": 0, "stopped": False}
 
@@ -57,6 +58,9 @@ class FakeWorker:
 
     def check_updates(self, manga, state, config, **kwargs):
         self.checks.append((manga, state, config, kwargs))
+
+    def fetch_cover(self, url, size=(180, 230), cache=None):
+        self.covers.append((url, size, cache))
 
     def download_counts(self):
         return dict(self.counts)

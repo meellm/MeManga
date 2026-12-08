@@ -151,12 +151,37 @@ class CoverCache:
             except Exception:
                 pass
 
-        with self._lock:
-            if url not in self._loading and url not in self._failed:
-                self._loading.add(url)
-                self._events.publish("cover_fetch_request", {"url": url, "size": size})
-
+        self.request(url, size)
         return self.get_placeholder(size)
+
+    def request(self, url: str, size: Tuple[int, int] = (170, 210)) -> bool:
+        """Ask for ``url``'s cover to be fetched: publish
+        ``cover_fetch_request`` unless it is being fetched or failed this
+        session. Returns whether it asked."""
+        with self._lock:
+            if url in self._loading or url in self._failed:
+                return False
+            self._loading.add(url)
+            self._events.publish("cover_fetch_request", {"url": url, "size": size})
+        return True
+
+    def has(self, url: str) -> bool:
+        """Whether ``url``'s cover file is on disk; marks it used when it
+        is (see `_mark_used`)."""
+        disk_path = self._disk_path(url)
+        if not disk_path.is_file():
+            return False
+        self._mark_used(disk_path)
+        return True
+
+    def key_for(self, url: str) -> str:
+        """The name of ``url``'s cover file without its suffix (the md5
+        hex digest of the URL)."""
+        return hashlib.md5(url.encode()).hexdigest()
+
+    def path_for_key(self, key: str) -> Path:
+        """The cover file named by ``key``; it may not exist."""
+        return self._disk_dir / f"{key}.jpg"
 
     def save_to_disk(self, url: str, image_bytes: bytes):
         """Store a fetched cover. Called from a worker thread.
@@ -368,5 +393,4 @@ class CoverCache:
         return f"{url}:{size[0]}x{size[1]}@{_pixel_ratio():g}"
 
     def _disk_path(self, url: str) -> Path:
-        h = hashlib.md5(url.encode()).hexdigest()
-        return self._disk_dir / f"{h}.jpg"
+        return self.path_for_key(self.key_for(url))
