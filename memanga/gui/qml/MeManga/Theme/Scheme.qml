@@ -48,6 +48,16 @@ QtObject {
         }
     }
 
+    // The tint behind a tone (badges, chips); unknown names give sunk2.
+    function soft(name) {
+        switch (name) {
+        case "accent": return accentSoft
+        case "lilac": return lilacSoft
+        case "red": return redSoft
+        default: return sunk2
+        }
+    }
+
     // Shadow layers of an elevation kind: { blur, spread, y, color } with
     // CSS lengths in logical px and the colour as hex without "#".
     function shadowLayers(kind) {

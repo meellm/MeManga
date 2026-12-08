@@ -36,6 +36,10 @@ QtObject {
     function textRenderType(dpr) {
         return Math.abs(dpr - Math.round(dpr)) < 0.01 ? Text.NativeRendering : Text.QtRendering
     }
+    // A colour as hex without "#" ("rrggbb" or "aarrggbb"), for image ids.
+    function hex(c) {
+        return String(c).slice(1)
+    }
     // How far a shadow of this CSS blur reaches past its box (3 sigma).
     function shadowPad(blur) {
         return Math.ceil(1.5 * blur)

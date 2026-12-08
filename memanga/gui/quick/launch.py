@@ -19,6 +19,7 @@ from PySide6.QtQuick import QQuickWindow
 from . import runtime
 from .core.appearance import Appearance
 from .platform.chrome import WindowChrome
+from .providers.icon import IconProvider
 from .providers.shadow import ShadowProvider
 
 logger = logging.getLogger("memanga.gui.quick")
@@ -109,8 +110,9 @@ def build_engine() -> tuple[QQmlApplicationEngine, list[str]]:
     engine.warnings.connect(collect)
     folder = qml_dir()
     engine.addImportPath(str(folder))
-    # The engine takes ownership of the provider.
+    # The engine takes ownership of the providers.
     engine.addImageProvider("shadow", ShadowProvider())
+    engine.addImageProvider("icon", IconProvider())
     engine.load(QUrl.fromLocalFile(str(folder / "Main.qml")))
     return engine, warnings
 

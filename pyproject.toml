@@ -193,6 +193,7 @@ include = ["memanga*"]
     "qml/*.qml",
     "qml/**/*.qml",
     "qml/**/qmldir",
+    "qml/**/*.svg",
 ]
 
 # Code quality checks (#289). With the dev install, from the repository
