@@ -1,0 +1,120 @@
+pragma ComponentBehavior: Bound
+// A single-line text field: pill (filters, search) or field (dialogs,
+// settings). `label` is the accessible name; the placeholder describes it.
+// Clearable fields show a clear button while there is text, and Esc clears.
+import QtQuick
+import QtQuick.Templates as T
+import MeManga.Theme
+
+T.TextField {
+    id: root
+
+    required property string label
+    property Scheme pal: Theme.palette
+    property string shape: "pill" // "pill" or "field"
+    property string size: "s" // s, m, l
+    property string fill: "sunk" // "sunk", "sunk2" or "surface"
+    property bool mono: false // settings values
+    property bool elevated: false // card shadow under the field
+    property string glyph: "" // leading icon
+    property bool clearable: false
+
+    readonly property real radius: shape === "pill" ? height / 2 : size === "s" ? 10 : 14
+    readonly property bool clearShown: clearable && text !== ""
+    readonly property real padV: mono ? 8 : size === "l" ? 15 : size === "m" ? 12 : 8
+    readonly property real padH: mono ? 12 : size === "l" ? 22 : size === "m" ? 16 : 14
+
+    topPadding: padV
+    bottomPadding: padV
+    leftPadding: padH + (glyph !== "" ? 22 : 0)
+    rightPadding: padH + (clearShown ? 24 : 0)
+    font: mono ? Theme.mono(12.5) : size === "l" ? Theme.sans(16)
+        : size === "m" ? Theme.sans(15) : Theme.sans(13)
+    color: pal.ink
+    placeholderTextColor: pal.ink3
+    selectionColor: pal.selection
+    selectedTextColor: pal.selectionInk
+    verticalAlignment: TextInput.AlignVCenter
+    renderType: Theme.textRenderType(Screen.devicePixelRatio)
+    selectByMouse: true
+    hoverEnabled: true
+    implicitWidth: 200
+    implicitHeight: contentHeight + topPadding + bottomPadding
+    opacity: enabled ? 1 : Theme.disabledOpacity
+
+    Accessible.role: Accessible.EditableText
+    Accessible.name: label
+    Accessible.description: placeholderText
+
+    Keys.onEscapePressed: event => {
+        if (root.clearable && root.text !== "")
+            root.clear()
+        else
+            event.accepted = false
+    }
+
+    background: Item {
+        Repeater {
+            model: root.elevated ? root.pal.shadowLayers("card") : []
+
+            Shadow {
+                required property var modelData
+
+                width: parent ? parent.width : 0
+                height: parent ? parent.height : 0
+                radius: root.radius
+                blur: modelData.blur
+                spread: modelData.spread
+                offsetY: modelData.y
+                shadowColor: modelData.color
+            }
+        }
+
+        Rectangle {
+            objectName: "fieldFill"
+            anchors.fill: parent
+            radius: root.radius
+            color: root.fill === "surface" ? root.pal.surface
+                 : root.fill === "sunk2" ? root.pal.sunk2
+                 : root.pal.sunk
+        }
+    }
+
+    Icon {
+        objectName: "fieldGlyph"
+        x: root.padH
+        anchors.verticalCenter: parent.verticalCenter
+        name: root.glyph
+        visible: root.glyph !== ""
+        pal: root.pal
+        size: 14
+        tone: "ink3"
+    }
+
+    IconButton {
+        objectName: "fieldClear"
+        anchors.right: parent.right
+        anchors.rightMargin: root.padH - 4
+        anchors.verticalCenter: parent.verticalCenter
+        pal: root.pal
+        glyph: "close"
+        glyphSize: 10
+        shape: "round"
+        diameter: 20
+        label: qsTr("Clear")
+        focusPolicy: Qt.NoFocus
+        visible: root.clearShown
+        onClicked: {
+            root.clear()
+            root.forceActiveFocus()
+        }
+    }
+
+    // Text fields show the ring for every focus reason.
+    FocusRing {
+        pal: root.pal
+        active: root.activeFocus
+        gap: 1
+        cornerRadius: root.radius
+    }
+}

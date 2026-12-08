@@ -32,6 +32,8 @@ TOKENS = {
     "scrim": ("#8018170F", "#8018170F"),
     "closeHover": ("#C42B1C", "#C42B1C"),
     "thumb": ("#FFFFFF", "#FFFFFF"),
+    "selection": ("#3E6A2E", "#A3C985"),
+    "selectionInk": ("#FFFFFF", "#12170B"),
 }
 
 # Typed as QtObject: Python has no converter for QML-defined types such as
@@ -64,7 +66,7 @@ METRICS = {
     "titleBarHeight": 54, "titleBarPadLeft": 20, "titleBarGap": 22,
     "windowWidth": 1100, "windowHeight": 750,
     "windowMinWidth": 900, "windowMinHeight": 600,
-    "pageMaxWidth": 1280, "pagePadTop": 14, "pagePadBottom": 56,
+    "pageMaxWidth": 1280, "pagePadTop": 14, "pagePadBottom": 56, "wheelStep": 60,
     "radiusCardL": 24, "radiusCardM": 20, "radiusCardS": 16,
     "radiusField": 14, "radiusCover": 12, "radiusDialog": 28, "radiusPill": 999,
 }
@@ -119,6 +121,7 @@ def test_metrics_values(quick_window, snippet):
     assert obj.property("pad2000") == pytest.approx(36)
     assert abs(obj.property("hairline15") - 2 / 1.5) < 1e-9
     assert obj.property("clamped") == 3
+    assert metrics.property("pageStepFactor") == pytest.approx(0.85)
 
 
 def test_motion_off_sets_zero_durations(quick_window, snippet):

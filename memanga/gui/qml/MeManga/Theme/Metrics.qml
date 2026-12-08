@@ -15,6 +15,8 @@ QtObject {
     readonly property int pageMaxWidth: 1280
     readonly property int pagePadTop: 14
     readonly property int pagePadBottom: 56
+    readonly property int wheelStep: 60 // logical px per wheel notch
+    readonly property real pageStepFactor: 0.85 // PageUp / PageDown, of the viewport
 
     readonly property int radiusCardL: 24
     readonly property int radiusCardM: 20

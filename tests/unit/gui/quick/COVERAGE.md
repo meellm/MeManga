@@ -49,3 +49,16 @@ Toggle, check box, radio mark, segmented control, chip, progress bar
 
 The download row itself (states, wording) is a later slice. Widget files stay
 until the widget interface is removed.
+
+## S03c
+
+Text and number fields, slider, scroll bar, menu, page scroller
+(`tests/qml/test_input_controls.py`, `test_menu.py`, `test_page_scroller.py`).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `components/test_components.py::TestJumpSlider`, `TestJumpSliderPointer`: a press jumps to the pressed position | `test_slider_press_on_the_track_jumps_there`, `test_slider_arrow_keys_step` |
+| `test_keyboard_navigation.py`: scroll areas are not first focusable, scrolled-out controls | `test_scroller_is_not_a_tab_stop`, `test_scroll_bar_is_never_a_tab_stop`, `test_tab_focus_scrolls_the_control_into_view` |
+| `test_keyboard_navigation.py`: keyboard focus marks visible | `test_text_field_ring_shows_for_any_focus_reason` (fields show the ring for every focus) |
+
+Widget files stay until the widget interface is removed.

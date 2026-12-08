@@ -22,3 +22,12 @@ RadioDot 1.0 RadioDot.qml
 Segmented 1.0 Segmented.qml
 Chip 1.0 Chip.qml
 ProgressBar 1.0 ProgressBar.qml
+TextField 1.0 TextField.qml
+NumberField 1.0 NumberField.qml
+Slider 1.0 Slider.qml
+ScrollBar 1.0 ScrollBar.qml
+Menu 1.0 Menu.qml
+MenuItem 1.0 MenuItem.qml
+MenuSection 1.0 MenuSection.qml
+MenuSeparator 1.0 MenuSeparator.qml
+PageScroller 1.0 PageScroller.qml

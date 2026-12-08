@@ -29,6 +29,8 @@ QtObject {
     readonly property color scrim: "#8018170F"                          // dialog scrim
     readonly property color closeHover: "#C42B1C"                       // window close hover
     readonly property color thumb: "#FFFFFF"                            // toggle thumb
+    readonly property color selection: accent                           // selected text background
+    readonly property color selectionInk: accentInk                     // selected text
     readonly property color topHighlight: dark ? "#0AFFFFFF" : "transparent" // dark card top edge
 
     // The colour of a tone name, as used by Label and the status vocabulary.
@@ -74,6 +76,8 @@ QtObject {
             return [{ blur: 90, spread: -30, y: 40, color: "99000000" }]
         case "toast":
             return [{ blur: 40, spread: -16, y: 18, color: "73000000" }]
+        case "menu":
+            return [{ blur: 50, spread: -18, y: 24, color: "73000000" }]
         default:
             return []
         }
