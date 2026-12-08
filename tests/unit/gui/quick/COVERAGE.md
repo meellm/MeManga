@@ -7,3 +7,9 @@ tests replace. The widget tests stay until the widget interface is removed.
 
 Foundations (theme tokens, fonts, window shell, launcher switch). No widget
 test is replaced by this slice.
+
+## S01
+
+Text, card and shadow primitives. No widget test is replaced.
+`test_strings.py` pins the status labels and order to the widget
+interface's (`memanga.gui.theme.tokens`).

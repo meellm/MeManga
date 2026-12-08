@@ -34,6 +34,11 @@ LAYERS = {
     "platform": _PLATFORM,
     "launch.py": "any",
 }
+# Single files with their own rules instead of their layer's.
+FILE_RULES = {
+    # Image maths stays importable without QtQuick (engine-free tests).
+    "providers/shadow_maths.py": {"QtCore": ANY, "QtGui": ANY},
+}
 # Single files that may import more than their layer.
 EXTRA = {"platform/pickers.py": {"QtWidgets": ANY}}
 
@@ -91,10 +96,11 @@ def _layer(path: Path) -> str:
 def test_quick_modules_import_only_their_layers_qt(path):
     layer = _layer(path)
     assert layer in LAYERS, f"{layer} has no row in LAYERS"
-    rules = LAYERS[layer]
+    relative = path.relative_to(QUICK).as_posix()
+    rules = FILE_RULES.get(relative, LAYERS[layer])
     if rules == "any":
         return
-    rules = {**rules, **EXTRA.get(path.relative_to(QUICK).as_posix(), {})}
+    rules = {**rules, **EXTRA.get(relative, {})}
     for module, names in _imports(path):
         parts = module.split(".")
         if parts[0] != "PySide6":

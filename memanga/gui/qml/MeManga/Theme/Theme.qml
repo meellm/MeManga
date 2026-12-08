@@ -31,6 +31,16 @@ QtObject {
                          letterSpacing: spacing === undefined ? 0 : spacing })
     }
 
+    // Native glyphs are placed unevenly at fractional scale factors
+    // (QTBUG-67007): use Qt's own text rendering there.
+    function textRenderType(dpr) {
+        return Math.abs(dpr - Math.round(dpr)) < 0.01 ? Text.NativeRendering : Text.QtRendering
+    }
+    // How far a shadow of this CSS blur reaches past its box (3 sigma).
+    function shadowPad(blur) {
+        return Math.ceil(1.5 * blur)
+    }
+
     readonly property font brand: serif(24, -0.3)
     readonly property font tab: sans(13.5, Font.Medium)
     readonly property font body: sans(14)

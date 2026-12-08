@@ -1,0 +1,7 @@
+module MeManga.Controls
+Label 1.0 Label.qml
+Heading 1.0 Heading.qml
+Mono 1.0 Mono.qml
+Hairline 1.0 Hairline.qml
+Shadow 1.0 Shadow.qml
+Card 1.0 Card.qml

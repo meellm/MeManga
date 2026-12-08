@@ -1,6 +1,7 @@
 // The title bar: the wordmark, then (later) tabs, status and actions.
 import QtQuick
 import MeManga.Backend
+import MeManga.Controls
 import MeManga.Theme
 
 Item {
@@ -16,16 +17,15 @@ Item {
         color: root.pal.bg
     }
 
-    Text {
+    Heading {
         objectName: "brand"
         // The product name; not translated.
         text: "MeManga"
-        font: Theme.brand
-        color: root.pal.ink
+        pal: root.pal
+        px: 24
+        spacing: -0.3
+        elide: Text.ElideNone
         x: Metrics.titleBarPadLeft + root.chrome.leftInset
         anchors.verticalCenter: parent.verticalCenter
-        renderType: Text.NativeRendering
-        Accessible.role: Accessible.StaticText
-        Accessible.name: text
     }
 }

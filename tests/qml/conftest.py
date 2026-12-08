@@ -120,3 +120,59 @@ def find():
 def snippet():
     """snippet(engine, source): a QML object created from ``source``."""
     return _load_snippet
+
+
+@pytest.fixture
+def assert_quiet():
+    """assert_quiet(quick_window): the engine reported no warning."""
+    def check(window):
+        assert window.warnings == [], window.warnings
+    return check
+
+
+@pytest.fixture
+def make_item(quick_window):
+    """make(qml) -> QQuickItem: an item created from ``qml`` in the window's
+    engine and shown in its content item. Items are destroyed after the
+    test."""
+    from PySide6.QtCore import QCoreApplication, QEvent, QUrl
+    from PySide6.QtQml import QQmlComponent
+
+    from memanga.gui.quick import launch
+
+    created = []
+    content = quick_window.window.contentItem()
+
+    def make(qml: str):
+        component = QQmlComponent(quick_window.engine)
+        component.setData(qml.encode("utf-8"),
+                          QUrl.fromLocalFile(str(launch.qml_dir() / "TestItem.qml")))
+        item = component.create()
+        assert item is not None, "\n".join(e.toString() for e in component.errors())
+        item.setParent(content)
+        item.setParentItem(content)
+        created.append(item)
+        return item
+
+    yield make
+    for item in created:
+        item.setParentItem(None)
+        item.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    QCoreApplication.processEvents()
+
+
+def visual_descendants(item):
+    """Every item below ``item`` in the visual tree."""
+    for child in item.childItems():
+        yield child
+        yield from visual_descendants(child)
+
+
+@pytest.fixture
+def named_items():
+    """named_items(item, name): visual descendants called ``name``
+    (Repeater delegates are found too)."""
+    def find_all(item, name):
+        return [c for c in visual_descendants(item) if c.objectName() == name]
+    return find_all

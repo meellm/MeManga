@@ -29,4 +29,43 @@ QtObject {
     readonly property color scrim: "#8018170F"                          // dialog scrim
     readonly property color closeHover: "#C42B1C"                       // window close hover
     readonly property color thumb: "#FFFFFF"                            // toggle thumb
+    readonly property color topHighlight: dark ? "#0AFFFFFF" : "transparent" // dark card top edge
+
+    // The colour of a tone name, as used by Label and the status vocabulary.
+    // Unknown names give ink.
+    function tone(name) {
+        switch (name) {
+        case "ink2": return ink2
+        case "ink3": return ink3
+        case "accent": return accent
+        case "onAccent": return onAccent
+        case "lilac": return lilac
+        case "teal": return teal
+        case "amber": return amber
+        case "red": return red
+        case "bg": return bg
+        default: return ink
+        }
+    }
+
+    // Shadow layers of an elevation kind: { blur, spread, y, color } with
+    // CSS lengths in logical px and the colour as hex without "#".
+    function shadowLayers(kind) {
+        switch (kind) {
+        case "card":
+            return dark ? [] : [
+                { blur: 2, spread: 0, y: 1, color: "0F3C3214" },
+                { blur: 40, spread: -24, y: 18, color: "403C3214" }
+            ]
+        case "cover":
+            return dark ? [{ blur: 24, spread: -12, y: 10, color: "B3000000" }]
+                        : [{ blur: 22, spread: -14, y: 14, color: "73281E0A" }]
+        case "dialog":
+            return [{ blur: 90, spread: -30, y: 40, color: "99000000" }]
+        case "toast":
+            return [{ blur: 40, spread: -16, y: 18, color: "73000000" }]
+        default:
+            return []
+        }
+    }
 }

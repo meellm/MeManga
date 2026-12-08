@@ -32,7 +32,8 @@ QtObject {
         return clamp(16, 0.03 * pageWidth, 36)
     }
     // One device pixel, in logical pixels, never thinner than 1 / dpr.
+    // 1 while the ratio is unknown (an item not yet in a window).
     function hairline(dpr) {
-        return Math.max(1, Math.round(dpr)) / dpr
+        return dpr > 0 ? Math.max(1, Math.round(dpr)) / dpr : 1
     }
 }
