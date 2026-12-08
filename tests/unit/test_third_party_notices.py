@@ -1213,6 +1213,191 @@ def test_check_bundle_cli(tmp_path, project, python, capsys):
         notices.main(["check-bundle", str(root)])
 
 
+
+# ── third-party files inside the project tree (the interface's fonts) ───
+FONTS_REL = "memanga/gui/assets/fonts"
+FONTS = REPO_ROOT / FONTS_REL
+FONT_FILES = sorted(FONTS.glob("*.ttf"))
+OFL_TEXTS = (FONTS / "OFL-Geist.txt", FONTS / "OFL-InstrumentSerif.txt")
+
+
+def test_shipped_asset_entries_load_with_their_license_texts():
+    assets = notices.load_assets()
+    assert [a.component.name for a in assets] == ["Geist", "Instrument Serif"]
+    for asset, text in zip(assets, OFL_TEXTS):
+        assert asset.component.license == "OFL-1.1"
+        assert asset.component.version == ""
+        assert asset.component.homepage.startswith("https://github.com/")
+        ((label, body),) = asset.component.files
+        assert label == text.name
+        assert body.strip() == text.read_text(encoding="utf-8").strip()
+        assert asset.license_files == (f"{FONTS_REL}/{text.name}",)
+
+
+def _assets_project(tmp_path, **entry):
+    """A project with a fonts folder and an assets file of one entry."""
+    root = tmp_path / "project"
+    (root / "fonts").mkdir(parents=True)
+    (root / "fonts" / "OFL.txt").write_text("SIL Open Font License\n", encoding="utf-8")
+    (root / "fonts" / "empty.txt").write_text("\n", encoding="utf-8")
+    data = {"name": "Thing", "license": "OFL-1.1", "files": ["fonts/*.ttf"],
+            "license_files": ["fonts/OFL.txt"], **entry}
+    path = tmp_path / "assets.json"
+    path.write_text(json.dumps({"assets": [data]}), encoding="utf-8")
+    return path, root
+
+
+def test_asset_entry_inside_the_project_loads(tmp_path):
+    path, root = _assets_project(tmp_path)
+    (asset,) = notices.load_assets(path, project_root=root)
+    assert asset.patterns == ("fonts/*.ttf",)
+    assert asset.component.files == [("OFL.txt", "SIL Open Font License\n")]
+
+
+@pytest.mark.parametrize("entry, problem", [
+    ({"files": ["/fonts/*.ttf"]}, "/fonts/*.ttf is not a relative path inside the project"),
+    ({"files": ["C:/fonts/*.ttf"]}, "C:/fonts/*.ttf is not a relative path inside"),
+    ({"files": ["../fonts/*.ttf"]}, "../fonts/*.ttf is not a relative path inside"),
+    ({"license_files": ["fonts/../../OFL.txt"]}, "is not a relative path inside"),
+    ({"license_files": ["fonts/absent.txt"]},
+     "license file fonts/absent.txt is missing or empty"),
+    ({"license_files": ["fonts/empty.txt"]},
+     "license file fonts/empty.txt is missing or empty"),
+    ({"license_files": []}, "asset Thing ships no license file"),
+    ({"files": []}, "asset Thing covers no files"),
+])
+def test_asset_entries_outside_the_project_or_without_text_are_rejected(
+        tmp_path, entry, problem):
+    path, root = _assets_project(tmp_path, **entry)
+    with pytest.raises(notices.NoticesError, match=re.escape(problem)):
+        notices.load_assets(path, project_root=root)
+
+
+def test_asset_components_cover_the_fonts_and_nothing_else(tmp_path):
+    assert len(FONT_FILES) == 7
+    others = [REPO_ROOT / "memanga" / "gui" / "qml" / "Main.qml",
+              REPO_ROOT / "memanga" / "gui" / "assets" / "icon" / "icon-256.png",
+              FONTS / "README.txt", *OFL_TEXTS,
+              # Not this function's business: outside the project.
+              tmp_path / "Elsewhere.ttf"]
+    paths = [str(p) for p in (*FONT_FILES, *others)]
+    comps, uncovered = notices.asset_components(paths, project_root=REPO_ROOT)
+    assert [c.name for c in comps] == ["Geist", "Instrument Serif"]
+    assert [[label for label, _ in c.files] for c in comps] == [
+        ["OFL-Geist.txt"], ["OFL-InstrumentSerif.txt"]]
+    assert uncovered == []
+    _, uncovered = notices.asset_components(paths + [str(FONTS / "Other.ttf")],
+                                            project_root=REPO_ROOT)
+    assert [u.lower() for u in uncovered] == [f"{FONTS_REL}/other.ttf"]
+    # Only fonts are looked at: other project files load no entries at all.
+    assert notices.asset_components([str(p) for p in others[:3]],
+                                    project_root=REPO_ROOT, assets=[]) == ([], [])
+
+
+def _bundle_from_repo(out_dir, paths):
+    """Notices for a bundle of repository files only (no distributions)."""
+    out = out_dir / "dist" / notices.FILENAME
+    notices.write_bundle_notices([str(p) for p in paths], out, label="Linux desktop app",
+                                 project_root=REPO_ROOT, extra=(), dists=[], overrides=[])
+    return out
+
+
+def test_bundle_notices_list_the_fonts_with_their_texts(tmp_path, psf):
+    out = _bundle_from_repo(tmp_path, [*FONT_FILES, *OFL_TEXTS, FONTS / "README.txt"])
+    text = out.read_text(encoding="utf-8")
+    sections = notices._sections(text)
+    for title, license_file in (("Geist", OFL_TEXTS[0]), ("Instrument Serif", OFL_TEXTS[1])):
+        assert "License: OFL-1.1" in sections[title]
+        assert f"----- {license_file.name} -----" in sections[title]
+        assert license_file.read_text(encoding="utf-8").strip() in sections[title]
+    assert str(REPO_ROOT) not in text and str(tmp_path) not in text
+    assert notices.check(out, ["geist", "instrument-serif"]) == []
+
+
+@pytest.mark.parametrize("left_out", OFL_TEXTS, ids=lambda p: p.name)
+def test_bundle_notices_need_each_font_license_text(tmp_path, psf, left_out):
+    paths = [*FONT_FILES, *(t for t in OFL_TEXTS if t != left_out)]
+    with pytest.raises(notices.NoticesError,
+                       match=f"bundled without its license text .*{left_out.name}"):
+        _bundle_from_repo(tmp_path, paths)
+    assert not (tmp_path / "dist").exists()
+
+
+def test_bundle_notices_fail_on_a_font_no_entry_covers(tmp_path, psf):
+    paths = [*FONT_FILES, *OFL_TEXTS, FONTS / "Other.ttf"]
+    expected = (f"bundled files inside the project with no license entry: "
+                f"{FONTS_REL}/other.ttf; add them to packaging/third_party_assets.json")
+    with pytest.raises(notices.NoticesError, match="(?i)" + re.escape(expected)):
+        _bundle_from_repo(tmp_path, paths)
+
+
+def test_bundle_notices_without_fonts_list_neither(tmp_path, psf):
+    out = _bundle_from_repo(tmp_path, [REPO_ROOT / "memanga" / "__init__.py"])
+    sections = notices._sections(out.read_text(encoding="utf-8"))
+    assert "Geist" not in sections and "Instrument Serif" not in sections
+
+
+def test_check_requires_the_fonts_by_their_entry_names(tmp_path, psf):
+    required = ("geist", "instrument-serif")
+    with_fonts = _bundle_from_repo(tmp_path / "with", [*FONT_FILES, *OFL_TEXTS])
+    assert notices.check_text(with_fonts.read_text(encoding="utf-8"), required) == []
+    without = _bundle_from_repo(tmp_path / "without", [REPO_ROOT / "memanga" / "__init__.py"])
+    assert notices.check_text(without.read_text(encoding="utf-8"), required) == [
+        "has no entry for geist", "has no entry for instrument-serif"]
+    # Through the CLI as the workflow calls it.
+    args = ["check", str(with_fonts), "--require", "geist", "--require", "instrument-serif"]
+    assert notices.main(args) == 0
+
+
+@pytest.mark.parametrize("title, names", [
+    ("Instrument Serif", {"instrument", "instrument-serif"}),
+    ("Geist", {"geist"}),
+    ("PySide6_Essentials 6.8.0.2", {"pyside6-essentials"}),
+    ("Microsoft Visual C++ runtime", {"microsoft", "microsoft-visual-c++-runtime"}),
+])
+def test_entry_names_of_a_section_title(title, names):
+    assert notices._entry_names(title) == names
+
+
+def _add_fonts(root, texts):
+    """The fonts and the named licence texts in a one-folder app, where the
+    spec's data entry puts them (placeholder contents)."""
+    folder = root / notices.CONTENTS_DIR / FONTS_REL
+    folder.mkdir(parents=True, exist_ok=True)
+    for font in FONT_FILES:
+        (folder / font.name).write_bytes(b"\x00\x01\x00\x00")
+    for name in texts:
+        (folder / name).write_text("SIL Open Font License\n", encoding="utf-8")
+    return folder
+
+
+OFL_NAMES = tuple(t.name for t in OFL_TEXTS)
+
+
+def test_check_bundle_accepts_fonts_with_their_license_texts(tmp_path, project, python):
+    root = _onedir_app(tmp_path, project, python)
+    _add_fonts(root, OFL_NAMES)
+    assert notices.bundle_problems(root, _notices_of(root)) == []
+
+
+@pytest.mark.parametrize("missing, owner", [("OFL-Geist.txt", "Geist"),
+                                            ("OFL-InstrumentSerif.txt", "Instrument Serif")])
+def test_check_bundle_flags_a_font_without_its_license_text(tmp_path, project, python,
+                                                           missing, owner):
+    root = _onedir_app(tmp_path, project, python)
+    _add_fonts(root, [n for n in OFL_NAMES if n != missing])
+    assert notices.bundle_problems(root, _notices_of(root)) == [
+        f"{root}: ships {owner} without its license text {FONTS_REL}/{missing}"]
+
+
+def test_check_bundle_flags_a_font_no_entry_covers(tmp_path, project, python):
+    root = _onedir_app(tmp_path, project, python)
+    folder = _add_fonts(root, OFL_NAMES)
+    (folder / "Other.ttf").write_bytes(b"\x00\x01\x00\x00")
+    assert notices.bundle_problems(root, _notices_of(root)) == [
+        f"{root}: ships {FONTS_REL}/Other.ttf, which no entry in "
+        "packaging/third_party_assets.json covers"]
+
 def test_release_spec_builds_replaceable_onedir_without_upx():
     text = SPEC.read_text(encoding="utf-8")
     assert '_ONEDIR = sys.platform != "darwin"' in text

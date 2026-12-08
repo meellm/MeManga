@@ -73,11 +73,22 @@ def test_build_backend_supports_spdx_license_metadata(pyproject):
     assert setuptools.specifier.contains("77.0")
 
 
-def test_license_is_an_spdx_expression_with_its_file(pyproject):
+def test_license_is_an_spdx_expression_with_its_files(pyproject):
+    # MeManga is MIT; the wheel also carries the interface's fonts, under
+    # the SIL Open Font License 1.1, with their licence texts.
     project = pyproject["project"]
-    assert project["license"] == "MIT"
-    assert project["license-files"] == ["LICENSE"]
+    assert project["license"] == "MIT AND OFL-1.1"
+    assert project["license-files"] == ["LICENSE", "memanga/gui/assets/fonts/OFL-*.txt"]
     assert (ROOT / "LICENSE").read_text(encoding="utf-8").startswith("MIT License")
+    for pattern in project["license-files"]:
+        matches = sorted(ROOT.glob(pattern))
+        assert matches, f"{pattern} matches no file"
+        assert all(m.is_file() for m in matches), pattern
+    fonts = ROOT / "memanga" / "gui" / "assets" / "fonts"
+    assert sorted(ROOT.glob(project["license-files"][1])) == [
+        fonts / "OFL-Geist.txt", fonts / "OFL-InstrumentSerif.txt"]
+    for path in fonts.glob("OFL-*.txt"):
+        assert "SIL Open Font License, Version 1.1" in path.read_text(encoding="utf-8")
     # A license classifier next to a license expression is rejected by PEP 639.
     assert not [c for c in project["classifiers"] if c.startswith("License ::")]
 
@@ -143,19 +154,27 @@ def test_docker_image_installs_the_package_unmodified():
 def test_docker_package_install_has_the_license_files(pyproject):
     # The image runs `pip install --no-deps .` on what it copied into the
     # working directory; license-files must be there by then.
+    # A file counts as there when it, or a folder above it, was copied to
+    # the same path in the working directory.
     lines = (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
     install = next(i for i, line in enumerate(lines)
                    if "pip install --no-deps ." in line)
     copied = set()
     for line in lines[:install]:
         parts = line.split()
-        if parts[:1] == ["COPY"] and parts[-1] == "./":
+        if parts[:1] != ["COPY"] or len(parts) < 3:
+            continue
+        if parts[-1] == "./":
             copied.update(parts[1:-1])
-    ignored = {line.strip() for line in
+        elif len(parts) == 3 and parts[-1] == "./" + parts[1].rstrip("/"):
+            copied.add(parts[1].rstrip("/"))
+    ignored = {line.strip().rstrip("/") for line in
                (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines()}
     for name in pyproject["project"]["license-files"]:
-        assert name in copied, name
-        assert name not in ignored, name
+        parts = name.split("/")
+        prefixes = {"/".join(parts[:i]) for i in range(1, len(parts) + 1)}
+        assert prefixes & copied, name
+        assert not prefixes & ignored, name
 
 
 def test_docker_image_runs_memanga_under_an_init():

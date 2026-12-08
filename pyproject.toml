@@ -10,8 +10,10 @@ name = "memanga"
 dynamic = ["version"]
 description = "Automatic manga downloader with Kindle support"
 readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE"]
+# MeManga is MIT; the wheel also carries the interface's fonts, which are
+# under the SIL Open Font License 1.1 with their licence texts.
+license = "MIT AND OFL-1.1"
+license-files = ["LICENSE", "memanga/gui/assets/fonts/OFL-*.txt"]
 authors = [{name = "meellm"}]
 # 3.10: the oldest Python the code runs on. It uses dataclass `slots` and
 # `kw_only` (config.py) and typing.TypeGuard (state_stores/trackers.py),

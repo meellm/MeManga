@@ -19,7 +19,11 @@ listing what a distribution actually contains:
     build; there is no warning-only path. Third-party code compiled into a
     bundled library whose package ships no attribution for it (PDFium and
     its dependencies inside Qt PDF) gets entries of its own from
-    packaging/third_party_embedded.json.
+    packaging/third_party_embedded.json. Third-party files kept inside the
+    MeManga tree, which the mapping skips as project files (the fonts of
+    the Qt Quick interface), get entries from
+    packaging/third_party_assets.json; a bundled font that no entry
+    covers, or one bundled without its license text, stops the build.
   * Docker (`installed_components`): every installed Python distribution,
     plus the Playwright browser builds under `--browsers-dir`.
 
@@ -74,7 +78,7 @@ import sysconfig
 import textwrap
 from dataclasses import dataclass, field
 from importlib import metadata
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 ROOT = Path(__file__).resolve().parent.parent
 LICENSES_DIR = Path(__file__).resolve().parent / "licenses"
@@ -193,6 +197,9 @@ _CELLAR = re.compile(r"^(.*/Cellar/([^/]+)/([^/]+))/")
 # Curated license texts for bundled files nothing else owns; see the file.
 OVERRIDES = Path(__file__).resolve().parent / "third_party_overrides.json"
 EMBEDDED = Path(__file__).resolve().parent / "third_party_embedded.json"
+# Third-party files kept inside the project tree (the interface's fonts).
+ASSETS = Path(__file__).resolve().parent / "third_party_assets.json"
+ASSET_SUFFIXES = (".ttf", ".otf", ".ttc", ".woff", ".woff2")
 
 
 class NoticesError(Exception):
@@ -618,6 +625,107 @@ def embedded_components(paths, *, qt: str, embedded=None) -> list[Component]:
     return out
 
 
+# ── Third-party files inside the project tree ────────────────────────────
+@dataclass
+class Asset:
+    """Third-party files kept inside the project tree, which `classify`
+    skips as project files, e.g. the interface's fonts. `patterns` (lower
+    case) and `license_files` are relative to the project root, with
+    forward slashes."""
+    component: Component
+    patterns: tuple[str, ...]
+    license_files: tuple[str, ...]
+
+    def covers(self, rel: str) -> bool:
+        return any(fnmatch.fnmatchcase(rel.lower(), p) for p in self.patterns)
+
+
+def _inside_project(value) -> bool:
+    """Whether `value` is a relative path that stays inside the project."""
+    text = str(value)
+    return (bool(text) and not PurePosixPath(text).is_absolute()
+            and not PureWindowsPath(text).drive
+            and not PureWindowsPath(text).is_absolute()
+            and ".." not in re.split(r"[\\/]", text))
+
+
+def load_assets(path: Path = ASSETS, project_root: Path = ROOT) -> list[Asset]:
+    """The entries of `path`. Every file pattern and license file must be a
+    relative path inside `project_root`, and every license file must exist
+    there and not be empty."""
+    out = []
+    for entry in json.loads(Path(path).read_text(encoding="utf-8"))["assets"]:
+        name = entry["name"]
+        if not entry["files"]:
+            raise NoticesError(f"asset {name} covers no files")
+        for value in [*entry["files"], *entry["license_files"]]:
+            if not _inside_project(value):
+                raise NoticesError(f"asset {name}: {value} is not a relative path "
+                                   "inside the project")
+        files = []
+        for rel in entry["license_files"]:
+            file = Path(project_root) / rel
+            text = _read_text(file) if file.is_file() else ""
+            if not text.strip():
+                raise NoticesError(f"asset {name}: license file {rel} is missing or empty")
+            files.append((PurePosixPath(rel.replace("\\", "/")).name, text))
+        if not files:
+            raise NoticesError(f"asset {name} ships no license file")
+        comp = Component(name, "", entry["license"], entry.get("homepage", ""), files)
+        out.append(Asset(comp, tuple(p.replace("\\", "/").lower() for p in entry["files"]),
+                         tuple(p.replace("\\", "/") for p in entry["license_files"])))
+    return out
+
+
+def _project_files(paths, project_root: Path, suffixes=None) -> list[str]:
+    """The files among `paths` inside `project_root`, relative to it with
+    forward slashes; only those ending in one of `suffixes` when given."""
+    project = _norm(project_root)
+    out = set()
+    for raw in paths:
+        if not raw:
+            continue
+        path = _norm(raw)
+        if path == project or not _under(path, project):
+            continue
+        if suffixes and not path.lower().endswith(suffixes):
+            continue
+        out.add(os.path.relpath(path, project).replace(os.sep, "/"))
+    return sorted(out)
+
+
+def _match_assets(rels, assets) -> tuple[list[Asset], list[str]]:
+    """(the entries covering at least one of `rels`, the `rels` none covers)."""
+    matched: dict[str, Asset] = {}
+    uncovered = []
+    for rel in rels:
+        asset = next((a for a in assets if a.covers(rel)), None)
+        if asset is None:
+            uncovered.append(rel)
+        else:
+            matched.setdefault(asset.component.name, asset)
+    return [matched[k] for k in sorted(matched, key=canonical)], uncovered
+
+
+def _assets_in(paths, project_root: Path, assets=None) -> tuple[list[Asset], list[str]]:
+    rels = _project_files(paths, project_root, ASSET_SUFFIXES)
+    if not rels:
+        return [], []
+    assets = load_assets(project_root=project_root) if assets is None else assets
+    return _match_assets(rels, assets)
+
+
+def asset_components(paths, *, project_root: Path = ROOT, assets=None,
+                     ) -> tuple[list[Component], list[str]]:
+    """(components, project-relative paths no entry covers) for the
+    third-party files inside the project among `paths`: the files under
+    `project_root` with a suffix in ASSET_SUFFIXES (fonts), each matched
+    against packaging/third_party_assets.json. Other project files and files
+    outside the project are not looked at."""
+    found, uncovered = _assets_in(paths, Path(project_root), assets)
+    return [a.component for a in found], uncovered
+
+
 @dataclass
 class Inventory:
     dists: list[metadata.Distribution]
@@ -983,14 +1091,16 @@ def write_bundle_notices(paths, output, *, label: str, project_root: Path = ROOT
                          extra: tuple[str, ...] = ("pyinstaller",),
                          generated_dirs=(), dists=None, overrides=None,
                          layout: str = "onefile", qt: str = "",
-                         embedded=None) -> Path:
+                         embedded=None, assets=None) -> Path:
     """Write the notices for a PyInstaller bundle whose collected source
     files are `paths`. Called from packaging/memanga-release.spec. Raises
     NoticesError, writing nothing, when any bundled file has no license
     text or is not available under the LGPL (GPL_ONLY): the release gate
     has no warning-only path. `layout` ("onedir" or "onefile") selects the
     replacement instructions in the LGPL section; `qt` is the Qt version
-    the PySide6 wheels carry."""
+    the PySide6 wheels carry. Third-party files inside the project (the
+    fonts) need an entry in packaging/third_party_assets.json, and its
+    license texts must be bundled too."""
     paths = list(paths)
     blocked = sorted({os.path.basename(os.fspath(p)) for p in paths
                       if gpl_only(os.fspath(p))})
@@ -1008,6 +1118,20 @@ def write_bundle_notices(paths, output, *, label: str, project_root: Path = ROOT
             + ", ".join(unidentified) + "; add an entry with the component's "
             "license text to packaging/third_party_overrides.json")
     comps += embedded_components(paths, qt=qt, embedded=embedded)
+    found, uncovered = _assets_in(paths, Path(project_root), assets)
+    if uncovered:
+        raise NoticesError(
+            "bundled files inside the project with no license entry: "
+            + ", ".join(uncovered) + "; add them to packaging/third_party_assets.json")
+    bundled = {rel.lower() for rel in _project_files(paths, Path(project_root))}
+    for asset in found:
+        missing = [rel for rel in asset.license_files if rel.lower() not in bundled]
+        if missing:
+            raise NoticesError(
+                f"{asset.component.name} is bundled without its license text "
+                f"({', '.join(missing)}); {asset.component.license} requires the "
+                "text in each copy, so bundle it next to the files")
+    comps += [asset.component for asset in found]
     text = render(comps, label=label, notes=[DESKTOP_NOTE],
                   project_license=Path(project_root) / "LICENSE",
                   project_root=Path(project_root), layout=layout, qt=qt)
@@ -1026,6 +1150,21 @@ def _sections(text: str) -> dict[str, str]:
     return out
 
 
+def _entry_names(title: str) -> set[str]:
+    """The names a required entry can match a section title by: its first
+    word (a distribution's title is "name version") and the whole title
+    without a trailing version, words joined by hyphens ("Instrument
+    Serif" -> instrument-serif)."""
+    words = title.split()
+    if not words:
+        return set()
+    names = {canonical(words[0])}
+    if len(words) > 1 and words[-1][:1].isdigit():
+        words = words[:-1]
+    names.add(canonical("-".join(words)))
+    return names
+
+
 def check_text(text: str, required=(), browsers=()) -> list[str]:
     problems = []
     if not text.startswith(RULE + "\n" + HEADER):
@@ -1040,7 +1179,7 @@ def check_text(text: str, required=(), browsers=()) -> list[str]:
         problems.append("lacks the Python runtime license text")
     appendix_start = text.find("\n" + RULE + "\n" + APPENDIX_HEADING + "\n")
     appendix = text[appendix_start:] if appendix_start != -1 else ""
-    names = {canonical(t.split(" ", 1)[0]) for t in sections}
+    names = {name for t in sections for name in _entry_names(t)}
     for name in required:
         if canonical(name) not in names:
             problems.append(f"has no entry for {name}")
@@ -1116,12 +1255,35 @@ def _upx_packed(path: Path, scan: int = 4096) -> bool:
     return any(marker in head for marker in _UPX_MARKERS)
 
 
-def bundle_problems(root: Path, notices: Path, embedded=None) -> list[str]:
+def _asset_problems(root: Path, rels: list[str], assets=None) -> list[str]:
+    """Problems with the third-party files from the project tree (under
+    memanga/ in the folder, with an asset suffix): each needs an entry in
+    packaging/third_party_assets.json, and that entry's license texts must
+    be in the folder too."""
+    lowered = {rel.lower() for rel in rels}
+    candidates = [rel for rel in rels if rel.lower().startswith("memanga/")
+                  and rel.lower().endswith(ASSET_SUFFIXES)]
+    if not candidates:
+        return []
+    assets = load_assets() if assets is None else assets
+    found, uncovered = _match_assets(candidates, assets)
+    problems = [f"{root}: ships {rel}, which no entry in "
+                "packaging/third_party_assets.json covers" for rel in uncovered]
+    for asset in found:
+        for rel in asset.license_files:
+            if rel.lower() not in lowered:
+                problems.append(f"{root}: ships {asset.component.name} without its "
+                                f"license text {rel}")
+    return problems
+
+
+def bundle_problems(root: Path, notices: Path, embedded=None, assets=None) -> list[str]:
     """Problems with a one-folder desktop app at `root`; empty when the
     LGPL components are separate, unpacked files, the valid `notices`
     generated for the build list the third-party code compiled into the
-    bundled libraries, and the folder itself carries no notices file (it
-    is not part of the download)."""
+    bundled libraries, the fonts from the project carry their license texts
+    beside them, and the folder itself carries no notices file (it is not
+    part of the download)."""
     root = Path(root)
     notices = Path(notices)
     internal = root / CONTENTS_DIR
@@ -1150,6 +1312,7 @@ def bundle_problems(root: Path, notices: Path, embedded=None) -> list[str]:
                 if comp.title not in sections:
                     problems.append(f"{root}: ships {entry.library} but "
                                     f"{FILENAME} has no entry for {comp.title}")
+    problems += _asset_problems(root, rels, assets)
     for rel in rels:
         if gpl_only(rel):
             problems.append(f"{root}: ships {rel}, which is not available under the LGPL")
