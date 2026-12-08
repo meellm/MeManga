@@ -98,6 +98,18 @@ def _key(quick_window, key, modifier=None):
     QTest.keyClick(quick_window.window, key, modifier or Qt.KeyboardModifier.NoModifier)
 
 
+def _type(quick_window, text):
+    """Types lower-case ``text`` into the focused item. (PySide 6.8 binds
+    QTest.keyClicks for widgets only; keyClick on a window with a Qt.Key
+    sends the key's character as the event text.)"""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    for char in text:
+        assert "a" <= char <= "z", char
+        QTest.keyClick(quick_window.window, Qt.Key(ord(char.upper())))
+
+
 def _accessible(item):
     for child in item.children():
         if child.metaObject().className().startswith("QQuickAccessibleAttached"):
@@ -241,18 +253,16 @@ def test_badges(page, quick_window, named_items, assert_quiet):
 # 7
 def test_filter_field_no_matches_and_clear(qtbot, page, quick_window, shelf, find, named_items,
                                            assert_quiet):
-    from PySide6.QtTest import QTest
-
     _activate(qtbot, quick_window)
     field = find(page, "shelfFilter")
     field.forceActiveFocus()
-    QTest.keyClicks(quick_window.window, "gan")
+    _type(quick_window, "gan")
     assert shelf.property("query") == "gan"
     assert len(_titles(named_items, page)) == 8
     shelf._on_filter_timeout()
     qtbot.waitUntil(lambda: _titles(named_items, page) == ["Gantz"], timeout=2000)
 
-    QTest.keyClicks(quick_window.window, "zzz")
+    _type(quick_window, "zzz")
     shelf._on_filter_timeout()
     block = find(page, "shelfNoMatches")
     assert block.property("visible") is True

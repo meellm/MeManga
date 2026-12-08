@@ -11,7 +11,21 @@ URL = "https://covers.test/blue-lock.jpg"
 MAGENTA = (255, 0, 255)
 BASE = (32, 80, 160)  # the stored cover
 CENTRE = (240, 192, 32)  # its centre block
-READY = 1  # Image.Ready
+# Pixels near the top-left corner (radius 12, arc centre at 12,12). A
+# pixel's sampled centre must be clear of the arc: (3, 3) samples 3.5, 3.5,
+# only 0.02 px outside it, where the colour is the rasteriser's edge
+# coverage and differs between platforms.
+OUTSIDE_CORNER = (1, 1)  # centre 2.85 px outside the arc
+INSIDE_CORNER = (5, 5)  # centre 2.81 px inside the arc
+# Image.status cannot be read from Python on every platform (PySide has no
+# converter for the enum on Windows): a QML probe reads it.
+READY_PROBE = """
+import QtQuick
+QtObject {
+    property var target: null
+    readonly property bool ready: target ? target.status === Image.Ready : false
+}
+"""
 
 HOST = """
 import QtQuick
@@ -63,8 +77,10 @@ def _one(named_items, item, name):
     return found
 
 
-def _wait_ready(qtbot, image):
-    qtbot.waitUntil(lambda: image.property("status") == READY, timeout=5000)
+def _wait_ready(qtbot, quick_window, snippet, image):
+    probe = snippet(quick_window.engine, READY_PROBE)
+    probe.setProperty("target", image)
+    qtbot.waitUntil(lambda: probe.property("ready") is True, timeout=5000)
 
 
 def _pixel(quick_window, item, x, y):
@@ -95,13 +111,13 @@ def _source(image) -> str:
 
 # 1
 def test_placeholder_has_bands_and_round_corners(qtbot, quick_window, make_item, named_items,
-                                                 assert_quiet):
+                                                 snippet, assert_quiet):
     quick_window.services.appearance.setTheme("light")
     _host, cover = _cover(make_item, named_items, "shadow: false")
     placeholder = _one(named_items, cover, "coverPlaceholder")
-    _wait_ready(qtbot, placeholder)
+    _wait_ready(qtbot, quick_window, snippet, placeholder)
     assert cover.property("loaded") is False
-    assert _close(_pixel(quick_window, cover, 3, 3), MAGENTA)
+    assert _close(_pixel(quick_window, cover, *OUTSIDE_CORNER), MAGENTA)
     colour = _pixel(quick_window, cover, 20, 20)
     assert any(_close(colour, band) for band in _bands(0, False)), colour
     assert_quiet(quick_window)
@@ -109,11 +125,11 @@ def test_placeholder_has_bands_and_round_corners(qtbot, quick_window, make_item,
 
 # 2
 def test_the_theme_changes_the_placeholder(qtbot, quick_window, make_item, named_items,
-                                           assert_quiet):
+                                           snippet, assert_quiet):
     quick_window.services.appearance.setTheme("light")
     _host, cover = _cover(make_item, named_items, "shadow: false")
     placeholder = _one(named_items, cover, "coverPlaceholder")
-    _wait_ready(qtbot, placeholder)
+    _wait_ready(qtbot, quick_window, snippet, placeholder)
     light = _pixel(quick_window, cover, 60, 90)
     quick_window.services.appearance.setTheme("dark")
     assert "/0/1/0/" in _source(placeholder)
@@ -131,18 +147,19 @@ def test_a_cached_cover_is_shown_with_round_corners(qtbot, stored_cover, quick_w
     qtbot.waitUntil(lambda: cover.property("loaded") is True, timeout=5000)
     assert _close(_pixel(quick_window, cover, 60, 90), CENTRE)
     assert _close(_pixel(quick_window, cover, 20, 30), BASE)
-    assert _close(_pixel(quick_window, cover, 3, 3), MAGENTA)
+    assert _close(_pixel(quick_window, cover, *OUTSIDE_CORNER), MAGENTA)
+    assert _close(_pixel(quick_window, cover, *INSIDE_CORNER), BASE)
     assert_quiet(quick_window)
 
 
 # 4
 def test_an_unknown_key_shows_the_placeholder(qtbot, stored_cover, quick_window, make_item,
-                                              named_items, assert_quiet):
+                                              named_items, snippet, assert_quiet):
     quick_window.services.appearance.setTheme("light")
     _host, cover = _cover(make_item, named_items,
                           'shadow: false; coverKey: "' + "f" * 32 + '"')
-    _wait_ready(qtbot, _one(named_items, cover, "coverPlaceholder"))
-    _wait_ready(qtbot, _one(named_items, cover, "coverImage"))
+    _wait_ready(qtbot, quick_window, snippet, _one(named_items, cover, "coverPlaceholder"))
+    _wait_ready(qtbot, quick_window, snippet, _one(named_items, cover, "coverImage"))
     colour = _pixel(quick_window, cover, 20, 20)
     assert any(_close(colour, band) for band in _bands(0, False)), colour
     assert_quiet(quick_window)

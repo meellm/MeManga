@@ -4,7 +4,6 @@ refresh on library events, and refreshing only while its page is shown."""
 from __future__ import annotations
 
 import logging
-import time
 
 import pytest
 
@@ -80,6 +79,28 @@ def _titles(vm):
 
 def _chips(vm):
     return [(c["key"], c["label"], c["count"], c["selected"]) for c in vm.property("chips")]
+
+
+class TimerSpy:
+    """Stands in for a view model's timer: counts start() calls and passes
+    everything to the real timer."""
+
+    def __init__(self, timer):
+        self.timer = timer
+        self.starts = 0
+
+    def start(self, *args):
+        self.starts += 1
+        self.timer.start(*args)
+
+    def __getattr__(self, name):
+        return getattr(self.timer, name)
+
+
+def _spy_starts(vm, attribute):
+    spy = TimerSpy(getattr(vm, attribute))
+    setattr(vm, attribute, spy)
+    return spy
 
 
 def _handler(vm, controller, event):
@@ -164,15 +185,14 @@ def test_query_waits_for_the_filter_timer(make_vm):
 
 def test_typing_again_restarts_the_filter_timer(make_vm):
     vm = make_vm()
-    timer = vm._filter_timer
-    # Long enough not to fire during the test.
-    timer.setInterval(60_000)
+    spy = _spy_starts(vm, "_filter_timer")
     vm.setQuery("a")
-    time.sleep(0.05)
-    before = timer.remainingTime()
     vm.setQuery("ab")
-    assert timer.isActive()
-    assert timer.remainingTime() > before
+    # QTimer.start() on a running timer starts it over.
+    assert spy.starts == 2
+    assert spy.timer.isActive()
+    vm.setQuery("ab")  # no change: nothing restarts
+    assert spy.starts == 2
 
 
 def test_query_is_trimmed_when_filtering(make_vm):
@@ -226,11 +246,11 @@ def test_each_event_schedules_one_refresh(make_vm, controller, event):
     assert timer.isActive() and timer.isSingleShot()
     assert timer.interval() == REFRESH_MS == 300
     assert len(_titles(vm)) == 5
-    timer.setInterval(60_000)
-    timer.start()
+    spy = _spy_starts(vm, "_refresh_timer")
     handler({})
     # Not restarted by the second event of a burst.
-    assert timer.interval() == 60_000 and timer.remainingTime() > 30_000
+    assert spy.starts == 0
+    assert timer.isActive()
 
     vm._on_refresh_timeout()
 
