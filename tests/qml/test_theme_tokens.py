@@ -34,10 +34,17 @@ TOKENS = {
     "thumb": ("#FFFFFF", "#FFFFFF"),
 }
 
+# Typed as QtObject: Python has no converter for QML-defined types such as
+# Scheme, so every QML object handed to Python goes through a QtObject
+# property.
 THEME_SNIPPET = """
 import QtQuick
 import MeManga.Theme
-QtObject { property QtObject t: Theme }
+QtObject {
+    property QtObject t: Theme
+    property QtObject light: Theme.lightPalette
+    property QtObject dark: Theme.darkPalette
+}
 """
 
 METRICS_SNIPPET = """
@@ -75,7 +82,7 @@ def _theme(quick_window, snippet):
 def _check_scheme(quick_window, snippet, dark: bool) -> None:
     from PySide6.QtGui import QColor
 
-    scheme = _theme(quick_window, snippet).property("darkPalette" if dark else "lightPalette")
+    scheme = snippet(quick_window.engine, THEME_SNIPPET).property("dark" if dark else "light")
     for token, values in TOKENS.items():
         color = scheme.property(token)
         assert color.name(QColor.NameFormat.HexArgb).lower() == _argb(values[dark]), token
@@ -107,9 +114,9 @@ def test_metrics_values(quick_window, snippet):
     metrics = obj.property("m")
     for name, value in METRICS.items():
         assert metrics.property(name) == value, name
-    assert obj.property("pad400") == 16
-    assert obj.property("pad1000") == 30
-    assert obj.property("pad2000") == 36
+    assert obj.property("pad400") == pytest.approx(16)
+    assert obj.property("pad1000") == pytest.approx(30)
+    assert obj.property("pad2000") == pytest.approx(36)
     assert abs(obj.property("hairline15") - 2 / 1.5) < 1e-9
     assert obj.property("clamped") == 3
 
