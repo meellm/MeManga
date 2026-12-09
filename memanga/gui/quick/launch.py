@@ -198,12 +198,14 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
     # Attached to the window the chrome follows once it exists.
     services.pickers = NativePickers(services.chrome.window)
     services.settings_page = SettingsViewModel(services.controller, services.nav,
-                                               services.dialogs, pickers=services.pickers)
+                                               services.dialogs, pickers=services.pickers,
+                                               appearance=services.appearance)
     # The dot on the title bar's "Settings" tab.
     services.settings_page.dirtyChanged.connect(services.shell.set_settings_dirty)
     services.reader = ReaderViewModel(services.controller, services.nav,
                                       chrome=services.chrome,
-                                      read_online=services.seams.read_online)
+                                      read_online=services.seams.read_online,
+                                      appearance=services.appearance)
     return services
 
 

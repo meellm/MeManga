@@ -26,6 +26,7 @@ import MeManga.Theme
 Item {
     property string bg: Theme.palette.bg
     property string readerBg: Theme.palette.readerBg
+    property string darkReaderBg: Theme.darkPalette.readerBg
 }
 """
 
@@ -53,7 +54,7 @@ def reader(quick_services, tmp_path, make_cbz):
         "group_names": ["Group A"]}])
     controller = SimpleNamespace(config=config, state=state)
     quick_services.reader.close()
-    vm = ReaderViewModel(controller, quick_services.nav)
+    vm = ReaderViewModel(controller, quick_services.nav, appearance=quick_services.appearance)
     quick_services.reader = vm
     yield SimpleNamespace(vm=vm, nav=quick_services.nav, state=state)
     vm.close()
@@ -277,3 +278,24 @@ def test_colours(qtbot, reader, quick_window, find, make_item, theme, assert_qui
     assert background.property("color").name().lower() == probe.property("readerBg").lower()
     assert probe.property("bg").lower() != probe.property("readerBg").lower()
     assert_quiet(quick_window)
+
+
+# S30 18
+def test_always_dark_gives_the_reader_the_dark_palette_in_the_light_theme(
+        qtbot, reader, quick_window, find, make_item, assert_quiet):
+    appearance = quick_window.services.appearance
+    appearance.setTheme("light")
+    appearance.setReaderBackground("dark")
+    try:
+        probe = make_item(PROBE)
+        page = _page(qtbot, quick_window, find)
+        background = find(page, "readerBackground")
+        assert probe.property("readerBg").lower() != probe.property("darkReaderBg").lower()
+        assert background.property("color").name().lower() == probe.property(
+            "darkReaderBg").lower()
+        appearance.setReaderBackground("theme")
+        qtbot.waitUntil(lambda: background.property("color").name().lower()
+                        == probe.property("readerBg").lower(), timeout=2000)
+        assert_quiet(quick_window)
+    finally:
+        appearance.setReaderBackground("theme")

@@ -63,7 +63,7 @@ def values(session: Any, fullscreen: bool = False) -> dict:
         "pageCount": count,
         "pageName": page_name,
         "controlsEnabled": state == OPEN and count > 0,
-        # The "always dark" setting arrives with the Reader settings tab.
+        # The reader view-model sets it from the appearance ("Always dark").
         "forceDark": False,
     }
 

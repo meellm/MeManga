@@ -30,6 +30,7 @@ from ..core.guard import guarded
 from ..core.weak import WeakCall
 from .settings_general import GeneralSettings
 from .settings_kindle import KindleSettings
+from .settings_reader import ReaderSettings
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -84,7 +85,8 @@ class SettingsViewModel(QObject):
     fieldFocusRequested = Signal(str)
 
     def __init__(self, controller: Any = None, nav: Any = None, dialogs: Any = None, *,
-                 pickers: Any = None, mail: dict | None = None, fields: dict | None = None,
+                 pickers: Any = None, appearance: Any = None, mail: dict | None = None,
+                 fields: dict | None = None,
                  effects: Iterable[tuple[Iterable[str], Callable]] = (),
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -94,6 +96,7 @@ class SettingsViewModel(QObject):
         self._fields = settings_fields.FIELDS if fields is None else fields
         self._effects: list[tuple[frozenset, Callable]] = []
         self._notices: list[Callable] = []
+        self._resets: list[Callable] = []
         self._built: list[str] = []
         self._tab = ""
         self._saved: dict = {}
@@ -106,10 +109,12 @@ class SettingsViewModel(QObject):
         self._values = self._compute()
         # The tabs' own view-models are children.
         self._general = GeneralSettings(self, controller, pickers, parent=self)
+        self._reader = ReaderSettings(self, controller, appearance, parent=self)
         # ``mail``: the Kindle tab's mail functions (tests replace them).
         self._kindle = KindleSettings(self, controller, **(mail or {}), parent=self)
         if fields is None:
             self._general.attach()
+            self._reader.attach()
             self._kindle.attach()
         if nav is not None:
             nav.register(PAGE, self.activate, self.deactivate)
@@ -129,6 +134,11 @@ class SettingsViewModel(QObject):
         return self._general
 
     general = Property(GeneralSettings, _get_general, constant=True)
+
+    def _get_reader(self) -> ReaderSettings:
+        return self._reader
+
+    reader = Property(ReaderSettings, _get_reader, constant=True)
 
     def _get_kindle(self) -> KindleSettings:
         return self._kindle
@@ -249,6 +259,11 @@ class SettingsViewModel(QObject):
         """``call(config)`` -> "" or a sentence for the save toast."""
         self._notices.append(_weak(call))
 
+    def add_reset(self, call: Callable[[], Any]) -> None:
+        """``call()`` after a reset, before the draft is read again (a
+        value kept outside the config goes back to its default)."""
+        self._resets.append(_weak(call))
+
     def draft(self) -> dict:
         """The drafted values (a copy)."""
         return dict(self._draft)
@@ -362,6 +377,11 @@ class SettingsViewModel(QObject):
             logger.exception("The settings could not be reset")
             self._toast(RESET_FAILED.format(summarize_error(error)), "error")
             return
+        for call in list(self._resets):
+            try:
+                call()
+            except Exception:
+                logger.exception("A setting could not be reset")
         self._saved = settings_fields.load(controller.config, self._live_fields())
         self._draft = dict(self._saved)
         self._errors = {}

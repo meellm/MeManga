@@ -74,5 +74,6 @@ GeneralPanel 1.0 settings/GeneralPanel.qml
 ThemeCards 1.0 settings/ThemeCards.qml
 ThemeCard 1.0 settings/ThemeCard.qml
 FormatSwitch 1.0 settings/FormatSwitch.qml
+ReaderPanel 1.0 settings/ReaderPanel.qml
 KindlePanel 1.0 settings/KindlePanel.qml
 TestRow 1.0 settings/TestRow.qml

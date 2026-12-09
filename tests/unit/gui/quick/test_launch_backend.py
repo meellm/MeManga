@@ -506,7 +506,10 @@ def test_the_settings_draft_is_made_at_start(qapp, config, state, qsettings, no_
         assert isinstance(services.pickers, NativePickers)
         assert services.pickers._window_of == services.chrome.window
         assert draft.general._pickers is services.pickers
-        assert [tab["value"] for tab in draft.tabs] == ["general", "kindle"]
+        assert [tab["value"] for tab in draft.tabs] == ["general", "reader", "kindle"]
+        # The reader background is stored with the theme and followed by the reader.
+        assert draft.reader._appearance is services.appearance
+        assert services.reader._appearance is services.appearance
         draft.dirtyChanged.emit(True)
         assert services.shell.settingsDirty is True
         draft.dirtyChanged.emit(False)

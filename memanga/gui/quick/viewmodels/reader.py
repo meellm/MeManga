@@ -97,9 +97,14 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
                  clock: Callable[[], float] | None = None,
                  lines: Callable[[], int] | None = None,
                  defer: Callable[[Callable[[], None]], object] | None = None,
-                 chrome: Any = None, fs_timer: Any = None, read_online: Any = None) -> None:
+                 chrome: Any = None, fs_timer: Any = None, read_online: Any = None,
+                 appearance: Any = None) -> None:
         super().__init__(parent)
         self._controller = controller
+        # "Always dark" of the Reader settings: the page takes the dark scheme.
+        self._appearance = appearance
+        if appearance is not None:
+            appearance.readerBackgroundChanged.connect(self._on_notice_changed)
         self._clock = clock if clock is not None else time.monotonic
         # The platform's lines per wheel notch.
         self._lines = lines if lines is not None else wheel_lines
@@ -461,6 +466,9 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
         """Stop following the page changes; nothing opens after this."""
         if self._nav is not None:
             self._nav.register(PAGE, None, None)
+        if self._appearance is not None:
+            self._appearance.readerBackgroundChanged.disconnect(self._on_notice_changed)
+            self._appearance = None
         self._chapters_close()
         self._fullscreen_close()
         self._next_turn.stop()
@@ -504,6 +512,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
             logger.exception("The reader could not show its state")
 
     def _on_notice_changed(self) -> None:
+        """The notice or the reader background changed."""
         try:
             self._refresh()
         except Exception:
@@ -522,7 +531,8 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
         return {**base, **layout_values(window), **panel, **bar,
                 "canResetSeries": can_reset, "noticeText": self._notice.text,
                 "zoomText": zoom_label(window.zoom), "canZoomIn": zoom_in, "canZoomOut": out,
-                "clickZones": self._click_zones(), **self._fullscreen_values()}
+                "clickZones": self._click_zones(), **self._fullscreen_values(),
+                "forceDark": bool(getattr(self._appearance, "readerDark", False))}
 
     def _refresh(self) -> None:
         """Announce the values when one of them differs (not while held).

@@ -1444,3 +1444,23 @@ replaced a bad port silently. The widget's email tests are in
 | ST12, mail server, port, encryption, timeout, largest email | `test_settings_kindle.py::test_port_timeout_and_size_ranges_refuse_the_save`, `test_an_empty_server_is_refused_only_for_email_delivery`, `tests/qml/test_settings_kindle.py::test_a_refused_port_marks_its_row` |
 | ST13, Check login and Send test PDF | `test_settings_kindle_vm.py::test_check_login_uses_the_typed_values_and_reports`, `test_changing_a_value_clears_the_result_but_not_a_running_text`, `tests/qml/test_settings_kindle.py::test_a_test_result_shows_in_the_row_in_its_tone`, `test_tab_order_of_the_kindle_tab` |
 | The view-models' lifetime | `test_settings_kindle_vm.py::test_a_closed_settings_page_and_its_kindle_tab_go_with_the_last_reference` |
+
+## S30
+
+The Reader tab: the six reader defaults under the keys the reader's "Use
+as default" writes, shown as what applies today to a series with nothing
+of its own; the reader background (drafted, stored with the theme in the
+desktop settings store, set back by a reset); reading online, the click
+zones, prefetching and removing a chapter after reading it. New defaults
+apply from the next chapter opened. The widget's prefetch and
+remove-after-reading tests are in `pages/test_pages.py::TestSettingsPage`.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| `pages/test_pages.py::TestSettingsPage` prefetch and remove-after-reading tests | `test_settings_reader.py::test_click_zones_prefetch_and_remove_write_their_keys`, `test_settings_reader_vm.py::test_the_remove_hint_names_the_trash` |
+| ST14, reader defaults | `test_settings_reader.py::test_defaults_show_what_applies_today`, `test_saving_writes_the_keys_use_as_default_writes`, `test_a_series_with_its_own_values_keeps_them`, `test_choices_and_labels`, `test_settings_reader_vm.py::test_the_choices_reach_qml`, `tests/qml/test_settings_reader.py::test_the_tab_follows_the_prototype` |
+| ST15, click zones, prefetch, remove after reading | `test_settings_reader.py::test_click_zones_prefetch_and_remove_write_their_keys`, `test_settings_reader_vm.py::test_the_remove_hint_names_the_trash`, `tests/qml/test_settings_reader.py::test_tab_order_of_the_reader_tab` |
+| ST16, reader background | `test_appearance.py::test_reader_background_defaults_to_theme_and_ignores_unknown_stored_values`, `test_set_reader_background_stores_and_emits_once`, `test_settings_reader.py::test_the_background_goes_to_the_appearance_not_the_config`, `test_settings_reader_vm.py::test_reader_background_is_drafted_and_stored_outside_the_config`, `test_discard_leaves_the_reader_background_alone`, `test_reset_sets_the_reader_background_back`, `test_the_reader_follows_always_dark`, `tests/qml/test_settings_reader.py::test_a_choice_makes_the_footer_dirty_and_save_keeps_it`, `tests/qml/test_reader_open.py::test_always_dark_gives_the_reader_the_dark_palette_in_the_light_theme` |
+| ST17, read online without downloading | `test_settings_reader_vm.py::test_read_online_saves_and_publishes_the_event_only_when_it_changed` |
+| The rail order | `test_settings_reader_vm.py::test_the_rail_order_is_general_reader_kindle`, `test_launch_backend.py::test_the_settings_draft_is_made_at_start` |
+| The view-models' lifetime | `test_settings_reader_vm.py::test_a_closed_settings_page_and_its_reader_tab_go_with_the_last_reference` |
