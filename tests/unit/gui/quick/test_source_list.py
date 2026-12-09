@@ -118,3 +118,121 @@ def test_an_unknown_domain_to_include_changes_nothing_but_saves(excluded):
     assert source_list.set_excluded(config, ["m.com" if excluded else "x.com"],
                                     excluded) is None
     assert config.values["sources.disabled"] == ["m.com"]
+
+
+# ── all supported sources (S25) ─────────────────────────────────────
+
+class Languages:
+    def __init__(self, table):
+        self.table = table
+
+    def language_of(self, domain):
+        return self.table.get(domain, "")
+
+
+def _info(domain, aliases=(), *, language="en", nsfw=False, searchable=True,
+          default_enabled=True):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(domain=domain, aliases=tuple(aliases), language=language, nsfw=nsfw,
+                           searchable=searchable, default_enabled=default_enabled)
+
+
+def test_entries_collapse_aliases():
+    catalog = [_info("tcbscans.com", ("tcbscans.me", "tcbonepiecechapters.com"))]
+    made = source_list.entries(catalog, Config({"sources.disabled": []}),
+                               Languages({"tcbscans.com": "en"}), {})
+    assert len(made) == 1
+    assert made[0]["domain"] == "tcbscans.com"
+    assert made[0]["domains"] == ["tcbscans.com", "tcbscans.me", "tcbonepiecechapters.com"]
+    assert (made[0]["language"], made[0]["languageLabel"]) == ("en", "English")
+
+
+def test_on_means_any_domain_enabled():
+    catalog = [_info("a.com", ("b.com", "c.com"))]
+    languages = Languages({})
+    some = source_list.entries(catalog, Config({"sources.disabled": ["a.com", "b.com"]}),
+                               languages, {})
+    every = source_list.entries(catalog, Config({"sources.disabled": ["a.com", "b.com",
+                                                                      "c.com"]}),
+                                languages, {})
+    assert some[0]["on"] is True
+    assert every[0]["on"] is False
+
+
+def test_never_saved_selection_uses_the_default_set():
+    catalog = [_info("a.com"), _info("b.com", default_enabled=False)]
+    made = source_list.entries(catalog, Config({}), Languages({}), {})
+    assert [e["on"] for e in made] == [True, False]
+
+
+def test_entries_know_the_library_adult_and_link_only_sources():
+    catalog = [_info("mangadex.org", ("mangadex.com",)), _info("adult.net", nsfw=True),
+               _info("one.site", searchable=False), _info("nolang.org", language=None)]
+    made = source_list.entries(catalog, Config({"sources.disabled": []}),
+                               Languages({"mangadex.org": "en"}), {"www.mangadex.com": ["A"]})
+    assert [e["inLibrary"] for e in made] == [True, False, False, False]
+    assert [e["adult"] for e in made] == [False, True, False, False]
+    assert [e["searchable"] for e in made] == [True, True, False, True]
+    assert made[3]["languageLabel"] == "Unknown"
+
+
+def test_matches_domain_alias_and_case():
+    entry = {"domains": ["mangadex.org", "www.mangadex.com"], "language": "en"}
+    assert source_list.matches(entry, "", "all")
+    assert source_list.matches(entry, "  DEX.ORG ", "all")
+    assert source_list.matches(entry, "mangadex.com", "all")
+    assert not source_list.matches(entry, "www.", "all")
+    assert not source_list.matches(entry, "comick", "all")
+
+
+def test_matches_language_and_unknown():
+    english = {"domains": ["a.com"], "language": "en"}
+    unknown = {"domains": ["b.com"], "language": ""}
+    assert source_list.matches(english, "", "en")
+    assert not source_list.matches(english, "", "es")
+    assert not source_list.matches(english, "", "unknown")
+    assert source_list.matches(unknown, "", "unknown")
+    assert not source_list.matches(unknown, "", "en")
+
+
+def test_no_adult_source_is_enabled_by_default():
+    from memanga.scrapers.catalog import source_catalog
+
+    assert [info.domain for info in source_catalog()
+            if info.nsfw and info.default_enabled] == []
+
+
+def test_adult_sources_are_switched_off_once():
+    catalog = [_info("a.com"), _info("adult.net", ("adult.org",), nsfw=True)]
+    config = Config({"sources.disabled": ["z.com"]})
+    made = source_list.entries(catalog, config, None, {})
+    assert made[1]["on"] is True
+    assert source_list.adult_off_once(config, made) is None
+    assert config.values["sources.disabled"] == ["adult.net", "adult.org", "z.com"]
+    assert config.values[source_list.ADULT_FLAG] is True
+    # Switched on by the user afterwards: it stays on at the next start.
+    source_list.set_excluded(config, ["adult.net", "adult.org"], False)
+    assert source_list.adult_off_once(config, made) is None
+    assert config.values["sources.disabled"] == ["z.com"]
+
+
+def test_a_failed_save_leaves_the_adult_flag_unset():
+    catalog = [_info("adult.net", nsfw=True)]
+    config = Config({"sources.disabled": []})
+    config.fail = True
+    made = source_list.entries(catalog, config, None, {})
+    assert isinstance(source_list.adult_off_once(config, made), OSError)
+    assert config.values["sources.disabled"] == []
+    assert not config.values.get(source_list.ADULT_FLAG)
+
+
+def test_the_real_catalogue_builds():
+    from memanga.gui.quick.seams.languages import Languages as RealLanguages
+    from memanga.scrapers.catalog import source_catalog
+
+    catalog = source_catalog()
+    made = source_list.entries(catalog, Config({"sources.disabled": []}), RealLanguages(), {})
+    assert len(made) == len(catalog)
+    assert all(e["domain"] and e["domains"][0] == e["domain"] for e in made)
+    assert len({e["domain"] for e in made}) == len(made)

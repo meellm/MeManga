@@ -1,8 +1,8 @@
 """Scraper updates on the Sources page (``App.scraperUpdates``): the
 card's status line and buttons, and the "Scrapers updated" summary with
 its "Include in search" switches. The work is the seam's
-(``seams/scraper_updates.py``); the switches write the same selection as
-the page (``source_list.set_excluded``).
+(``seams/scraper_updates.py``); the switches are the page's switches
+(``SourcesViewModel.set_on``).
 """
 
 from __future__ import annotations
@@ -166,6 +166,17 @@ class ScraperUpdatesViewModel(QObject):
         controller = self._controller
         domain = str(domain)
         if controller is None or domain not in {a["domain"] for a in self._values["added"]}:
+            return
+        # The page's switch for the same source, when the page knows it.
+        set_on = getattr(self._sources, "set_on", None)
+        done = set_on(domain, bool(on)) if set_on is not None else None
+        if done is not None:
+            if done:
+                self.refresh()
+            else:
+                # The switch goes back to the saved value.
+                self._values = self._compute()
+                self.changed.emit()
             return
         info = self._catalog_entries().get(domain)
         domains = [domain, *(getattr(info, "aliases", ()) or ())]

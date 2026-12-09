@@ -1,7 +1,8 @@
-"""The Sources page's active list: one row per source a series in the
-library uses, by domain. ``sync`` inserts, removes and updates rows in
-place (never a reset after the first fill), so a focused "more" button
-and an open menu survive a health refresh."""
+"""The Sources page's lists. The active list: one row per source a series
+in the library uses, by domain; ``sync`` inserts, removes and updates rows
+in place (never a reset after the first fill), so a focused "more" button
+and an open menu survive a health refresh. The grid of every supported
+source: one row per scraper."""
 
 from __future__ import annotations
 
@@ -48,3 +49,24 @@ class ActiveSourcesModel(RoleListModel):
         self._rows_by_key = {row[self.KEY]: i for i, row in enumerate(self._rows)}
         if len(self._rows) != before:
             self.countChanged.emit()
+
+
+@QmlElement
+@QmlUncreatable("SupportedSourcesModel is provided by App.sources")
+class SupportedSourcesModel(RoleListModel):
+    """The grid of every supported source, one row per scraper, keyed by
+    its main ``domain``. ``set_rows`` replaces the rows (in place when the
+    domains stay the same); ``set_on`` changes one switch."""
+
+    ROLES = ("domain", "subText", "on", "canToggle", "adult", "a11yName")
+    KEY = 0
+    ON = 2
+
+    def set_on(self, domain: str, on: bool) -> bool:
+        """Show the switch of ``domain`` as ``on``; False without that row."""
+        index = self.row_of(domain)
+        if index < 0:
+            return False
+        row = list(self._rows[index])
+        row[self.ON] = bool(on)
+        return self.set_row(domain, row)

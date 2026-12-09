@@ -53,3 +53,7 @@ ActiveSourcesCard 1.0 sources/ActiveSourcesCard.qml
 ActiveSourceRow 1.0 sources/ActiveSourceRow.qml
 ActiveSourceMenu 1.0 sources/ActiveSourceMenu.qml
 ScraperCard 1.0 sources/ScraperCard.qml
+SupportedHeader 1.0 sources/SupportedHeader.qml
+SourceTile 1.0 sources/SourceTile.qml
+SupportedFooter 1.0 sources/SupportedFooter.qml
+LanguageMenu 1.0 sources/LanguageMenu.qml

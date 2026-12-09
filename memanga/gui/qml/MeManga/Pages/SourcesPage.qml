@@ -1,6 +1,13 @@
-// The Sources page (App.sources), 1040 px wide at most: the heading, the
-// count line and the sources the library uses (SourcesTop).
+pragma ComponentBehavior: Bound
+// The Sources page (App.sources), 1040 px wide at most: one grid of every
+// supported source whose header is the top of the page (SourcesTop) and
+// whose footer is the line under the grid. Only the tiles in view are
+// built, and the page scrolls as one, as the other pages do: by the wheel,
+// PageUp / PageDown / Home / End and the scroll bar at the page's edge.
+// The grid is one tab stop: arrows move between tiles, Space and Enter
+// flip the current tile's switch. Ctrl+F focuses the filter.
 import QtQuick
+import QtQuick.Templates as T
 import MeManga.Backend
 import MeManga.Controls
 import MeManga.Theme
@@ -13,16 +20,20 @@ Item {
     readonly property Item initialFocusItem: null
     readonly property SourcesViewModel vm: App.sources
 
-    objectName: "page_sources"
+    // The grid's header: the page's top padding and SourcesTop.
+    component PageTop: Column {
+        id: pageTop
 
-    PageScroller {
-        id: scroller
+        required property Scheme pal
+        required property SourcesViewModel vm
+        readonly property TextField filterField: top.filterField
 
-        objectName: "pageScroller"
-        anchors.fill: parent
-        pal: root.pal
-        maxWidth: 1040
-        spacing: 0
+        objectName: "pageColumn"
+
+        Item {
+            width: 1
+            height: Metrics.pagePadTop
+        }
 
         Item {
             width: 1
@@ -30,10 +41,198 @@ Item {
         }
 
         SourcesTop {
+            id: top
+
             objectName: "sourcesTop"
-            width: parent ? parent.width : 0
-            pal: root.pal
-            vm: root.vm
+            width: pageTop.width
+            pal: pageTop.pal
+            vm: pageTop.vm
+        }
+    }
+
+    function focusFilter() {
+        const top = grid.headerItem as PageTop
+        const field = top ? top.filterField : null
+        if (!field)
+            return
+        field.forceActiveFocus(Qt.ShortcutFocusReason)
+        field.selectAll()
+        scroller.ensureVisible(field)
+    }
+
+    // Flips the current tile's switch (Space and Enter in the grid).
+    function flipCurrent() {
+        const tile = grid.currentItem as SourceTile
+        if (tile && tile.canToggle)
+            root.vm.setOn(tile.domain, !tile.on)
+    }
+
+    objectName: "page_sources"
+
+    Shortcut {
+        sequences: ["Ctrl+F"]
+        enabled: root.visible && App.dialogs.depth === 0
+        onActivated: root.focusFilter()
+    }
+
+    Item {
+        id: scroller
+
+        // The page's scrolling, measured from the top of the header.
+        readonly property real contentY: grid.contentY - grid.originY
+        readonly property real contentHeight: grid.contentHeight
+        readonly property real maxContentY: Math.max(0, grid.contentHeight - grid.height)
+
+        // Moves by dy within the content; returns whether the position changed.
+        function scrollBy(dy) {
+            const target = Math.max(0, Math.min(maxContentY, contentY + dy))
+            if (target === contentY)
+                return false
+            grid.contentY = grid.originY + target
+            return true
+        }
+        function scrollToTop() {
+            grid.contentY = grid.originY
+        }
+        // Scrolls the least distance that shows `item` with a 12 px margin.
+        function ensureVisible(item) {
+            if (!item)
+                return
+            const top = item.mapToItem(grid.contentItem, 0, 0).y
+            ensureSpan(top, top + item.height)
+        }
+        // The same for a span in the grid's content coordinates.
+        function ensureSpan(top, bottom) {
+            const margin = 12
+            if (top - margin < grid.contentY)
+                grid.contentY = Math.max(grid.originY, top - margin)
+            else if (bottom + margin > grid.contentY + grid.height)
+                grid.contentY = Math.min(grid.originY + maxContentY, bottom + margin - grid.height)
+        }
+        function isInside(item) {
+            for (let p = item; p; p = p.parent) {
+                if (p === grid)
+                    return true
+            }
+            return false
+        }
+
+        objectName: "pageScroller"
+        anchors.fill: parent
+        clip: true
+        activeFocusOnTab: false
+
+        Accessible.role: Accessible.Pane
+
+        Keys.onPressed: event => {
+            switch (event.key) {
+            case Qt.Key_PageDown:
+                scroller.scrollBy(scroller.height * Metrics.pageStepFactor)
+                break
+            case Qt.Key_PageUp:
+                scroller.scrollBy(-scroller.height * Metrics.pageStepFactor)
+                break
+            case Qt.Key_Home:
+                scroller.scrollToTop()
+                break
+            case Qt.Key_End:
+                scroller.scrollBy(scroller.maxContentY - scroller.contentY)
+                break
+            default:
+                return
+            }
+            event.accepted = true
+        }
+
+        WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            blocking: scroller.maxContentY > 0
+            onWheel: event => scroller.scrollBy(event.pixelDelta.y !== 0
+                                                ? -event.pixelDelta.y
+                                                : -event.angleDelta.y / 120 * Metrics.wheelStep)
+        }
+
+        // Keyboard users never lose the focused control off screen (the
+        // grid keeps its current tile in view itself).
+        Connections {
+            target: root.Window.window
+
+            function onActiveFocusItemChanged() {
+                const item = root.Window.window ? root.Window.window.activeFocusItem : null
+                if (!item || item === grid || !scroller.isInside(item))
+                    return
+                const reason = item.focusReason
+                if (reason === Qt.TabFocusReason || reason === Qt.BacktabFocusReason)
+                    scroller.ensureVisible(item)
+            }
+        }
+
+        GridView {
+            id: grid
+
+            readonly property real pageWidth: Math.min(1040, scroller.width
+                                                       - 2 * Metrics.pagePadX(scroller.width))
+            readonly property int columns: Math.max(1, Math.floor((pageWidth + 10) / 260))
+
+            objectName: "sourcesGrid"
+            // One cell gap wider than the page: the last column's gap falls
+            // outside it.
+            x: (scroller.width - pageWidth) / 2
+            width: pageWidth + 10
+            height: scroller.height
+            cellWidth: (pageWidth + 10) / columns
+            cellHeight: 70
+            interactive: false
+            boundsBehavior: Flickable.StopAtBounds
+            reuseItems: true
+            keyNavigationEnabled: true
+            activeFocusOnTab: true
+            model: root.vm ? root.vm.supported : null
+
+            Accessible.role: Accessible.List
+            Accessible.name: qsTr("All supported sources")
+
+            Keys.onSpacePressed: root.flipCurrent()
+            Keys.onReturnPressed: root.flipCurrent()
+            Keys.onEnterPressed: root.flipCurrent()
+            // The current tile stays in view while the grid has the keys.
+            onCurrentIndexChanged: {
+                if (activeFocus)
+                    positionViewAtIndex(currentIndex, GridView.Contain)
+            }
+            onActiveFocusChanged: {
+                if (activeFocus && count > 0)
+                    positionViewAtIndex(Math.max(0, currentIndex), GridView.Contain)
+            }
+
+            T.ScrollBar.vertical: ScrollBar {
+                parent: scroller
+                anchors.top: scroller.top
+                anchors.right: scroller.right
+                anchors.bottom: scroller.bottom
+                pal: root.pal
+            }
+
+            header: PageTop {
+                width: grid.pageWidth
+                pal: root.pal
+                vm: root.vm
+            }
+
+            delegate: SourceTile {
+                width: grid.cellWidth - 10
+                height: 60
+                pal: root.pal
+                vm: root.vm
+                current: GridView.isCurrentItem && grid.activeFocus
+            }
+
+            footer: SupportedFooter {
+                objectName: "supportedFooter"
+                width: grid.pageWidth
+                pal: root.pal
+                vm: root.vm
+            }
         }
     }
 }

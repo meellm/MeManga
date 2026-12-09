@@ -1,7 +1,8 @@
 """The Sources page (``App.sources``): the count line, the sources the
-library uses with their health, and rechecking or excluding them (the
-widget page's ``_on_recheck_health``, ``_show_active_more`` and
-``_on_toggle``).
+library uses with their health, rechecking or excluding them, and the grid
+of every supported source with its filter, language choice and switches
+(the widget page's ``_on_recheck_health``, ``_show_active_more``,
+``_render_supported`` and ``_on_toggle``).
 
 Health refreshes change rows in place. Events while another page is shown
 only mark the page stale; showing it reads everything again. While it is
@@ -29,8 +30,9 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 from ..core import source_list
 from ..core.errors import summarize_error
 from ..core.guard import guarded
-from ..models.sources import ActiveSourcesModel
-from . import detail_facts
+from ..models.sources import ActiveSourcesModel, SupportedSourcesModel
+from ..seams.languages import Languages
+from . import detail_facts, sources_grid
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -41,6 +43,7 @@ PAGE = "sources"
 REFRESH_MS = 250
 MINUTE_MS = 60_000
 BUSY_MS = 30_000
+FILTER_MS = 150
 REFRESH_EVENTS = ("sources_health_updated", "library_updated", "check_complete")
 EMPTY_TEXT = "No active sources yet. Add a manga to get started."
 OFFLINE = "You're offline. Health checks resume when you're back online."
@@ -81,6 +84,20 @@ def _logged(fn: Callable[[Any], None]) -> Callable[[Any], None]:
     return run
 
 
+class _Catalog:
+    """The scrapers' catalogue, read once and kept (shared with the
+    languages without a reference to the view-model)."""
+
+    def __init__(self, read: Callable[[], list]) -> None:
+        self._read = read
+        self._kept: list | None = None
+
+    def __call__(self) -> list:
+        if self._kept is None:
+            self._kept = list(self._read())
+        return self._kept
+
+
 def _value(name: str) -> Callable[[Any], Any]:
     def get(self: "SourcesViewModel") -> Any:
         return self._values[name]
@@ -100,14 +117,25 @@ class SourcesViewModel(QObject):
     def __init__(self, controller: Any = None, nav: Any = None, parent: QObject | None = None,
                  *, catalog: Callable[[], list] | None = None,
                  now: Callable[[], datetime] | None = None,
+                 languages: Any = None,
                  timers: Callable[[QObject], Any] | None = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._nav = nav
-        self._catalog_of = catalog if catalog is not None else _catalog
-        self._catalog: list | None = None
+        self._catalog_list = _Catalog(catalog if catalog is not None else _catalog)
         self._now = now if now is not None else datetime.now
         self._model = ActiveSourcesModel(self)
+        self._supported = SupportedSourcesModel(self)
+        self._languages = (languages if languages is not None
+                           else Languages(catalog=self._catalog_list))
+        # The catalogue's entries (None until the page is first shown) and
+        # the grid's filter.
+        self._entries: list[dict] | None = None
+        self._adult_checked = False
+        self._query = ""
+        self._language = sources_grid.ALL
+        self._show_adult = False
+        self._grid = sources_grid.grid_values([], [], "", sources_grid.ALL, False)
         self._busy: set[str] = set()
         self._rechecking = False
         self._stale = True
@@ -118,6 +146,7 @@ class SourcesViewModel(QObject):
         self._refresh_timer = self._timer(make, REFRESH_MS, True, self._refresh_due)
         self._minute_timer = self._timer(make, MINUTE_MS, False, self._minute_due)
         self._busy_timer = self._timer(make, BUSY_MS, True, self._busy_due)
+        self._filter_timer = self._timer(make, FILTER_MS, True, self._filter_due)
         self._values = self._compute()
         if controller is not None:
             handlers = {"sources_health_updated": self._on_health,
@@ -154,6 +183,10 @@ class SourcesViewModel(QObject):
     def _busy_due(self) -> None:
         self._busy_over()
 
+    @_logged
+    def _filter_due(self) -> None:
+        self._apply()
+
     # ── what QML reads ──────────────────────────────────────────────
 
     def _get_active(self) -> ActiveSourcesModel:
@@ -164,6 +197,20 @@ class SourcesViewModel(QObject):
     activeEmpty = Property(bool, _value("activeEmpty"), notify=changed)
     activeEmptyText = Property(str, _value("activeEmptyText"), notify=changed)
     rechecking = Property(bool, _value("rechecking"), notify=changed)
+
+    def _get_supported(self) -> SupportedSourcesModel:
+        return self._supported
+
+    supported = Property(SupportedSourcesModel, _get_supported, constant=True)
+    query = Property(str, _value("query"), notify=changed)
+    language = Property(str, _value("language"), notify=changed)
+    languageLabel = Property(str, _value("languageLabel"), notify=changed)
+    languageChoices = Property("QVariantList", _value("languageChoices"), notify=changed)
+    showAdult = Property(bool, _value("showAdult"), notify=changed)
+    adultCount = Property(int, _value("adultCount"), notify=changed)
+    adultLink = Property(str, _value("adultLink"), notify=changed)
+    shownText = Property(str, _value("shownText"), notify=changed)
+    supportedEmptyText = Property(str, _value("supportedEmptyText"), notify=changed)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -194,10 +241,17 @@ class SourcesViewModel(QObject):
     @Slot(str, bool)
     @guarded
     def setExcluded(self, domain: str, excluded: bool) -> None:
-        """Exclude an active source from search, or include it again."""
+        """Exclude an active source from search, or include it again: its
+        scraper's switch in the grid, so both places agree."""
         domain = str(domain)
         controller = self._controller
         if controller is None or domain not in self._active_domains():
+            return
+        entry = self._entry_owning(domain)
+        if entry is not None and entry["searchable"]:
+            if self.set_on(entry["domain"], not excluded):
+                controller.toast(f"{domain} is excluded from search" if excluded
+                                 else f"{domain} is included in search again", "info")
             return
         error = source_list.set_excluded(controller.config, [domain], bool(excluded))
         if error is not None:
@@ -207,15 +261,69 @@ class SourcesViewModel(QObject):
         controller.toast(f"{domain} is excluded from search" if excluded
                          else f"{domain} is included in search again", "info")
 
+    @Slot(str)
+    @guarded
+    def setQuery(self, text: str) -> None:
+        """Filter the grid by domain, 150 ms after the last change."""
+        self._query = str(text)
+        self._announce()
+        self._filter_timer.start()
+
+    @Slot()
+    @guarded
+    def clearQuery(self) -> None:
+        """Empty the filter at once."""
+        self._query = ""
+        self._apply()
+
+    @Slot(str)
+    @guarded
+    def setLanguage(self, value: str) -> None:
+        """Show one language ("all", a language code or "unknown")."""
+        value = str(value)
+        if value in {c["value"] for c in self._grid["languageChoices"]}:
+            self._language = value
+            self._apply()
+
+    @Slot()
+    @guarded
+    def toggleAdult(self) -> None:
+        """Show the adult sources after the others, or hide them again."""
+        self._show_adult = not self._show_adult
+        self._apply()
+
+    @Slot(str, bool)
+    @guarded
+    def setOn(self, domain: str, on: bool) -> None:
+        """A tile's switch: include its source in search, or not."""
+        self.set_on(str(domain), bool(on))
+
+    def set_on(self, domain: str, on: bool) -> bool | None:
+        """Switch every domain of the scraper ``domain`` on or off and save.
+        True when saved, False when the save failed (said in a toast; the
+        switch shows the saved value), None when the grid has no such
+        source a search can use."""
+        controller = self._controller
+        entry = next((e for e in self._entries or () if e["domain"] == domain), None)
+        if controller is None or entry is None or not entry["searchable"]:
+            return None
+        error = source_list.set_excluded(controller.config, entry["domains"], not on)
+        if error is not None:
+            controller.toast(f"Could not save: {summarize_error(error)}", "error")
+            self._supported.set_on(domain, entry["on"])
+            return False
+        self.reload()
+        return True
+
     def refresh(self) -> None:
-        """Read the rows again, and the count line when the library
-        changed since it was read."""
+        """Read the rows again, and the selection (count line, grid) when
+        it may have changed since it was read."""
         self._refresh_timer.stop()
         self._stale = False
         if self._count_stale:
-            self._count_line = self._read_count_line()
+            self._read_selection()
         self._model.sync(self._rows())
-        self._announce()
+        self._apply()
 
     def reload(self) -> None:
         """Read the count line and the rows again (after a change of the
@@ -225,7 +333,8 @@ class SourcesViewModel(QObject):
 
     def close(self) -> None:
         """Stop following the bus and the page; no timer fires after this."""
-        for timer in (self._refresh_timer, self._minute_timer, self._busy_timer):
+        for timer in (self._refresh_timer, self._minute_timer, self._busy_timer,
+                      self._filter_timer):
             timer.stop()
         controller = self._controller
         if controller is not None:
@@ -311,14 +420,40 @@ class SourcesViewModel(QObject):
         self.refresh()
         controller.worker.ping_sources(list(domains), controller.state)
 
-    def _read_count_line(self) -> str:
+    def _read_selection(self) -> None:
+        """The count line and the grid's entries, from the kept catalogue.
+        The first time, adult sources are switched off once."""
         self._count_stale = False
         controller = self._controller
         if controller is None:
-            return ""
-        if self._catalog is None:
-            self._catalog = list(self._catalog_of())
-        return source_list.count_line(controller.config, self._catalog)
+            self._count_line = ""
+            return
+        catalog = self._catalog_list()
+        config = controller.config
+        if not self._adult_checked:
+            self._adult_checked = True
+            source_list.adult_off_once(config, source_list.entries(catalog, config, None, ()))
+        self._count_line = source_list.count_line(config, catalog)
+        self._entries = source_list.entries(catalog, config, self._languages,
+                                            self._active_domains())
+
+    def _entry_owning(self, domain: str) -> dict | None:
+        name = source_list.host(domain)
+        return next((e for e in self._entries or ()
+                     if any(source_list.host(d) == name for d in e["domains"])), None)
+
+    def _apply(self) -> None:
+        """Show the entries the filter lets through, and the texts around."""
+        self._filter_timer.stop()
+        entries = self._entries or []
+        choices = sources_grid.language_choices(entries, self._show_adult)
+        if self._language not in {c["value"] for c in choices}:
+            self._language = sources_grid.ALL
+        rows = sources_grid.shown(entries, self._query, self._language, self._show_adult)
+        self._supported.set_rows([sources_grid.tile(e) for e in rows])
+        self._grid = sources_grid.grid_values(entries, rows, self._query, self._language,
+                                              self._show_adult)
+        self._announce()
 
     def _rows(self) -> list[tuple]:
         controller = self._controller
@@ -336,7 +471,9 @@ class SourcesViewModel(QObject):
 
     def _compute(self) -> dict:
         return {"countLine": self._count_line, "activeEmpty": self._model.count == 0,
-                "activeEmptyText": EMPTY_TEXT, "rechecking": self._rechecking}
+                "activeEmptyText": EMPTY_TEXT, "rechecking": self._rechecking,
+                "query": self._query, "language": self._language,
+                "showAdult": self._show_adult, **self._grid}
 
     def _announce(self) -> None:
         values = self._compute()

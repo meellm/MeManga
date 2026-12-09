@@ -2,8 +2,10 @@
 // it, the scraper updates card 22 px lower, then 30 px lower the "Active"
 // heading with its sub-heading at the left and "Recheck all" at the
 // right, bottom-aligned, and 12 px under them the card of active sources.
-// One menu serves every row. Tab: the scraper card's buttons, Recheck
-// all, then each row's "more" button.
+// One menu serves every row. Last, the heading of the grid of every
+// supported source with its filter and language (SupportedHeader). Tab:
+// the scraper card's buttons, Recheck all, each row's "more" button, the
+// filter and the language pill.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -16,6 +18,7 @@ Column {
     required property SourcesViewModel vm
     // CSS clamp(40px, 5.6vw, 60px) and line-height 1.
     readonly property real headingPx: Math.max(40, Math.min(60, 0.056 * Window.width))
+    readonly property alias filterField: supportedHeader.filterField
 
     spacing: 0
 
@@ -130,6 +133,15 @@ Column {
         vm: root.vm
         onMenuRequested: (domain, excluded, anchor, fromKeyboard) =>
                          menu.openFor(domain, excluded, anchor, fromKeyboard)
+    }
+
+    SupportedHeader {
+        id: supportedHeader
+
+        objectName: "supportedHeader"
+        width: root.width
+        pal: root.pal
+        vm: root.vm
     }
 
     ActiveSourceMenu {

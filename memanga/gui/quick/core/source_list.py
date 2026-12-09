@@ -83,3 +83,89 @@ def set_excluded(config: Any, domains: list[str], excluded: bool) -> BaseExcepti
         config.set("sources.disabled", old)
         return error
     return None
+
+
+# ── all supported sources (one entry per scraper) ───────────────────
+
+ADULT_FLAG = "sources.adult_default_off"
+UNKNOWN = "Unknown"
+
+
+def host(domain: Any) -> str:
+    """``domain`` in lower case without a leading "www."."""
+    name = str(domain or "").strip().lower()
+    return name[4:] if name.startswith("www.") else name
+
+
+def entries(catalog: Iterable[Any], config: Any, languages: Any,
+            library: Any) -> list[dict]:
+    """One entry per scraper, in catalogue order: its main domain, every
+    domain it serves, its language (code and label), whether it serves
+    adult content, whether a search can use it, whether the library uses
+    it and whether search includes it now (any of its domains enabled;
+    the default set while no selection was ever saved)."""
+    from ..seams.languages import label_for
+
+    saved = config.get("sources.disabled") is not None
+    off = disabled(config)
+    used = {host(domain) for domain in library or ()}
+    made = []
+    for info in catalog:
+        domains = list(dict.fromkeys(str(d) for d in (info.domain,
+                                                       *(getattr(info, "aliases", ()) or ()))
+                                     if d))
+        if not domains:
+            continue
+        code = languages.language_of(domains[0]) if languages is not None else ""
+        made.append({
+            "domain": domains[0], "domains": domains,
+            "language": code, "languageLabel": label_for(code) if code else UNKNOWN,
+            "adult": bool(getattr(info, "nsfw", False)),
+            "searchable": bool(getattr(info, "searchable", True)),
+            "inLibrary": any(host(d) in used for d in domains),
+            "on": (any(d not in off for d in domains) if saved
+                   else bool(getattr(info, "default_enabled", True))),
+        })
+    return made
+
+
+def matches(entry: dict, query: str, language: str) -> bool:
+    """Whether ``entry`` passes the filter: ``query`` (ignoring case) in
+    one of its domains, and ``language`` "all", its code, or "unknown" for
+    an entry without one."""
+    text = str(query or "").strip().lower()
+    if text and not any(text in host(d) for d in entry["domains"]):
+        return False
+    if language in ("", "all"):
+        return True
+    if language == "unknown":
+        return entry["language"] == ""
+    return entry["language"] == language
+
+
+def adult_off_once(config: Any, made: list[dict]) -> BaseException | None:
+    """Switch every adult source off, once (``ADULT_FLAG``): they stay off
+    until the user switches them on. A failed save leaves the flag unset
+    and the selection as it was; it is tried again at the next start."""
+    from .source_defaults import seed_default_sources_if_first_launch
+
+    if config.get(ADULT_FLAG):
+        return None
+    adult = [d for entry in made if entry["adult"] for d in entry["domains"]]
+    if config.get("sources.disabled") is None:
+        try:
+            seed_default_sources_if_first_launch(config)
+        except Exception as error:
+            logger.warning("Could not write the default source selection", exc_info=error)
+            return error
+    old, old_flag = config.get("sources.disabled"), config.get(ADULT_FLAG)
+    try:
+        config.set("sources.disabled", sorted(disabled(config) | set(adult)))
+        config.set(ADULT_FLAG, True)
+        config.save()
+    except Exception as error:
+        logger.warning("Could not switch the adult sources off", exc_info=error)
+        config.set("sources.disabled", old)
+        config.set(ADULT_FLAG, old_flag)
+        return error
+    return None

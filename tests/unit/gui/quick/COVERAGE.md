@@ -1310,9 +1310,28 @@ of S25. "Recheck all" probes the sources the library uses only.
 |---|---|
 | `pages/test_pages.py::TestSourcesPage::test_renders` | `tests/qml/test_sources_page.py::test_layout_follows_the_prototype`, `tests/qml/test_navigation.py` (the sources heading) |
 | `pages/test_pages.py::TestSourcesPage::test_recheck_health_dispatches` | `test_sources_vm.py::test_recheck_all_probes_the_active_sources_once`, `tests/qml/test_sources_page.py::test_recheck_all_disables_itself_while_running` |
-| `pages/test_pages.py::TestSourcesPage::test_lang_chip_toggle`, `test_lang_of_classifies_domain` | S25 (the supported list and its language choice) |
+| `pages/test_pages.py::TestSourcesPage::test_lang_chip_toggle`, `test_lang_of_classifies_domain` | S25 below |
 | SO01, the count line | `test_source_list.py::test_counts`, `test_sources_vm.py::test_active_rows_are_the_library_sources_by_domain`, `test_exclude_writes_the_list_and_changes_the_count_line` |
 | SO02, the active list and its health | `test_source_list.py::test_library_sources_reads_both_entry_forms`, `test_library_sources_is_sorted_by_domain`, `test_sources_vm.py::test_health_words_tones_and_latency`, `test_checked_text_uses_the_later_time`, `test_never_checked_has_no_time`, `test_a_series_added_inserts_a_row_and_a_removed_one_leaves`, `test_empty_library`, `test_health_line_is_unchanged_for_the_series_page`, `tests/qml/test_sources_page.py::test_rows_show_their_health`, `test_empty_active_card`, `test_the_row_names_itself_for_assistive_technology` |
 | SO03, recheck one, recheck all, exclude | `test_source_list.py::test_set_excluded_adds_and_removes_sorted`, `test_the_first_change_seeds_the_default_selection_first`, `test_a_failed_save_puts_the_list_back`, `test_sources_vm.py` (the recheck, busy, exclude and include tests), `tests/qml/test_sources_page.py::test_the_more_button_opens_the_menu_and_focus_returns`, `test_exclude_marks_the_row_and_the_menu_item_changes`, `test_keyboard_reaches_every_control` |
 | MO05, the "checked" texts age while the page is shown | `test_sources_vm.py::test_the_minute_timer_runs_only_while_the_page_is_current`, `test_events_elsewhere_only_mark_it_stale`, `test_many_events_cost_one_refresh`, `test_close_drops_subscriptions_and_timers` |
 | SO06, the scraper updates card and the "Scrapers updated" dialog, on the sample seam `seams/scraper_updates.py` (`SampleScraperUpdates`) | `seams/test_scraper_updates.py` (all), `test_scraper_updates_vm.py` (all), `test_add_by_name.py::test_the_seams_name_their_samples`, `test_launch_backend.py::test_scraper_updates_are_made_at_start_on_the_sample`, `tests/qml/test_scraper_updates.py` (all), `tests/qml/test_sources_page.py::test_layout_follows_the_prototype` |
+
+## S25
+
+The grid of every supported source under the active card: one tile per
+scraper (its aliases folded in) with a switch that includes it in search,
+a text filter (Ctrl+F) and one language at a time. The widget page's sort
+choices and letter groups are not carried (the prototype has none); its
+EN / JP / ES / other chips are replaced by the language menu with a count
+per language. Sources a search cannot use show "Add by link only" and no
+switch; adult sources are switched off once and stay hidden until the
+foot line's link shows them.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| `pages/test_pages.py::TestSourcesPage::test_lang_chip_toggle` | `test_sources_vm.py::test_one_language_at_a_time`, `test_language_choices_have_counts_and_all_first`, `tests/qml/test_sources_grid.py::test_the_language_menu_filters_and_focus_returns` |
+| `pages/test_pages.py::TestSourcesPage::test_lang_of_classifies_domain` | `test_source_list.py::test_entries_know_the_library_adult_and_link_only_sources`, `test_matches_language_and_unknown`, `test_sources_vm.py::test_the_grid_lists_the_catalogue_without_adult_sources` |
+| The widget page's sort choices and letter groups | not carried (prototype layout) |
+| SO04, the grid, the filter, Ctrl+F and the language | `test_source_list.py::test_entries_collapse_aliases`, `test_matches_domain_alias_and_case`, `test_the_real_catalogue_builds`, `test_sources_vm.py::test_the_filter_waits_150_ms_and_matches_aliases`, `test_show_adult_appends_them_and_marks_them`, `test_the_hidden_count_follows_the_filter`, `test_a_language_only_adult_sources_have_goes_with_them`, `test_shown_text`, `test_empty_texts`, `test_clear_query_applies_at_once`, `test_the_catalogue_is_read_once`, `test_an_equal_filter_result_does_not_reset_the_model`, `tests/qml/test_sources_grid.py` (all) |
+| SO05, a switch persists and changes what search sweeps | `test_source_list.py::test_on_means_any_domain_enabled`, `test_never_saved_selection_uses_the_default_set`, `test_no_adult_source_is_enabled_by_default`, `test_adult_sources_are_switched_off_once`, `test_a_failed_save_leaves_the_adult_flag_unset`, `test_sources_vm.py::test_switch_off_disables_every_domain_of_the_scraper`, `test_switch_on_enables_them_all`, `test_a_switch_changes_what_search_sweeps`, `test_a_failed_save_puts_the_switch_back_and_says_so`, `test_unsearchable_sources_cannot_be_switched`, `test_a_switch_updates_one_row_without_a_reset`, `test_the_tile_and_the_active_row_agree`, `test_the_summary_switches_use_the_page_switch`, `test_scraper_updates_vm.py::test_the_switches_use_the_page_switch`, `tests/qml/test_sources_grid.py::test_a_click_on_a_switch_changes_it_and_the_count_line`, `test_arrow_keys_and_space_work_in_the_grid` |

@@ -15,7 +15,6 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QObject, Signal
 
-
 from .conftest import FakeNav, FakeNetwork
 
 NOW = datetime(2026, 12, 9, 12, 0)
@@ -62,6 +61,16 @@ class FakeTimer(QObject):
         if self._single:
             self._active = False
         self.timeout.emit()
+
+
+def _info(domain, aliases=(), *, language="en", nsfw=False, searchable=True,
+          default_enabled=True):
+    return SimpleNamespace(domain=domain, aliases=tuple(aliases), language=language, nsfw=nsfw,
+                           searchable=searchable, default_enabled=default_enabled)
+
+
+# What the page fixture's catalogue has: three sources, no adult one.
+SMALL = [_info("mangadex.org"), _info("mangapill.com"), _info("comick.io")]
 
 
 class Config:
@@ -116,7 +125,7 @@ def made(qapp, monkeypatch):
         toast=lambda text, kind="info": toasts.append((text, kind)))
     nav = FakeNav()
     nav.page = "sources"
-    vm = SourcesViewModel(controller, nav, catalog=lambda: [1, 2, 3], now=lambda: NOW,
+    vm = SourcesViewModel(controller, nav, catalog=lambda: list(SMALL), now=lambda: NOW,
                           timers=FakeTimer)
 
     def send(event, **data):
@@ -485,3 +494,310 @@ def test_health_line_is_unchanged_for_the_series_page():
     assert detail_facts.health_line(record, NOW) == ("Working · checked 2 h ago", "ink3")
     assert detail_facts.health_line({}, NOW) == ("Not checked yet", "ink3")
     assert detail_facts.health_line({"status": "error"}, NOW) == ("Failing", "red")
+
+
+# ── the grid of every supported source (S25) ────────────────────────
+
+GRID = [
+    _info("mangadex.org", ("mangadex.com",)),
+    _info("weebcentral.com"),
+    _info("lectormanga.es", language="es"),
+    _info("template.site", searchable=False),
+    _info("nolang.net", language=None),
+    _info("adult.one", nsfw=True),
+    _info("adult.two", nsfw=True, language="ja"),
+    _info("comick.io", default_enabled=False),
+]
+SHOWN = ["mangadex.org", "weebcentral.com", "lectormanga.es", "template.site", "nolang.net",
+         "comick.io"]
+NOTE = ("Sources that serve adult content are listed separately and stay off until you "
+        "switch them on.")
+
+
+@pytest.fixture
+def grid(qapp, monkeypatch):
+    """The view-model over the GRID catalogue, on the Sources page; the
+    library uses mangadex.com, weebcentral.com is switched off."""
+    from memanga.gui.events import EventBus
+    from memanga.gui.quick.core import source_list
+    from memanga.gui.quick.viewmodels.sources import SourcesViewModel
+
+    monkeypatch.setattr(source_list, "counts", lambda config, catalog: (
+        len(list(catalog)), 9, 10 - len(source_list.disabled(config))))
+    reads = []
+
+    def catalog():
+        reads.append(1)
+        return list(GRID)
+
+    toasts = []
+    controller = SimpleNamespace(
+        config=Config({"manga": [{"title": "Akira", "source": "mangadex.com"}],
+                       "sources.disabled": ["weebcentral.com"]}),
+        state=State(), events=EventBus(), worker=Worker(), network=FakeNetwork(),
+        closing=False, toast=lambda text, kind="info": toasts.append((text, kind)))
+    nav = FakeNav()
+    nav.page = "sources"
+    vm = SourcesViewModel(controller, nav, catalog=catalog, now=lambda: NOW, timers=FakeTimer)
+    yield SimpleNamespace(vm=vm, controller=controller, toasts=toasts, reads=reads, nav=nav)
+    vm.close()
+
+
+def _tiles(vm):
+    model = vm.supported
+    return [model.get(i) for i in range(model.count)]
+
+
+def _domains(vm):
+    return [t["domain"] for t in _tiles(vm)]
+
+
+def _tile(vm, domain):
+    return next(t for t in _tiles(vm) if t["domain"] == domain)
+
+
+def _disabled(grid):
+    return grid.controller.config.values["sources.disabled"]
+
+
+# 6
+def test_the_grid_lists_the_catalogue_without_adult_sources(grid):
+    assert _domains(grid.vm) == SHOWN
+    assert _tile(grid.vm, "mangadex.org") == {
+        "domain": "mangadex.org", "subText": "English · In your library", "on": True,
+        "canToggle": True, "adult": False,
+        "a11yName": "mangadex.org, English · In your library"}
+    assert _tile(grid.vm, "weebcentral.com")["on"] is False
+    assert _tile(grid.vm, "lectormanga.es")["subText"] == "Spanish"
+    assert _tile(grid.vm, "nolang.net")["subText"] == "Unknown"
+    # Adult sources were switched off once, the first time.
+    assert _disabled(grid) == ["adult.one", "adult.two", "weebcentral.com"]
+    assert grid.controller.config.values["sources.adult_default_off"] is True
+
+
+# 7
+def test_the_filter_waits_150_ms_and_matches_aliases(grid):
+    assert grid.vm._filter_timer.interval() == 150
+    grid.vm.setQuery("MANGADEX.COM")
+    assert grid.vm.query == "MANGADEX.COM"
+    assert grid.vm._filter_timer.isActive()
+    assert _domains(grid.vm) == SHOWN
+    grid.vm._filter_timer.fire()
+    assert _domains(grid.vm) == ["mangadex.org"]
+
+
+# 8
+def test_language_choices_have_counts_and_all_first(grid):
+    assert grid.vm.languageChoices == [
+        {"value": "all", "label": "All languages", "count": 6},
+        {"value": "en", "label": "English", "count": 4},
+        {"value": "es", "label": "Spanish", "count": 1},
+        {"value": "unknown", "label": "Unknown", "count": 1}]
+    grid.vm.setQuery("dex")
+    grid.vm.clearQuery()
+    grid.vm.toggleAdult()
+    assert [(c["value"], c["count"]) for c in grid.vm.languageChoices] == [
+        ("all", 8), ("en", 5), ("ja", 1), ("es", 1), ("unknown", 1)]
+
+
+def test_one_language_at_a_time(grid):
+    assert grid.vm.languageLabel == "All"
+    grid.vm.setLanguage("es")
+    assert (grid.vm.language, grid.vm.languageLabel) == ("es", "Spanish")
+    assert _domains(grid.vm) == ["lectormanga.es"]
+    grid.vm.setLanguage("unknown")
+    assert grid.vm.languageLabel == "Unknown"
+    assert _domains(grid.vm) == ["nolang.net"]
+    grid.vm.setLanguage("xx")
+    assert grid.vm.language == "unknown"
+    grid.vm.setLanguage("all")
+    assert _domains(grid.vm) == SHOWN
+
+
+# 9
+def test_show_adult_appends_them_and_marks_them(grid):
+    assert grid.vm.adultLink == "Show adult sources"
+    grid.vm.toggleAdult()
+    assert grid.vm.showAdult is True
+    assert _domains(grid.vm) == SHOWN + ["adult.one", "adult.two"]
+    one = _tile(grid.vm, "adult.one")
+    assert (one["adult"], one["on"], one["subText"]) == (True, False, "English · 18+")
+    assert grid.vm.adultLink == "Hide adult sources"
+    grid.vm.toggleAdult()
+    assert _domains(grid.vm) == SHOWN
+
+
+def test_the_hidden_count_follows_the_filter(grid):
+    assert grid.vm.adultCount == 2
+    grid.vm.setQuery("adult.t")
+    grid.vm._apply()
+    assert grid.vm.adultCount == 1
+    grid.vm.clearQuery()
+    grid.vm.setLanguage("es")
+    assert grid.vm.adultCount == 0
+
+
+def test_a_language_only_adult_sources_have_goes_with_them(grid):
+    grid.vm.toggleAdult()
+    grid.vm.setLanguage("ja")
+    assert _domains(grid.vm) == ["adult.two"]
+    grid.vm.toggleAdult()
+    assert grid.vm.language == "all"
+    assert _domains(grid.vm) == SHOWN
+
+
+# 10
+def test_shown_text(grid, made):
+    assert grid.vm.shownText == f"Showing 6 of 6 sources. {NOTE}"
+    grid.vm.setQuery("manga")
+    grid.vm._apply()
+    assert grid.vm.shownText == f"Showing 2 of 6 sources. {NOTE}"
+    grid.vm.clearQuery()
+    grid.vm.toggleAdult()
+    assert grid.vm.shownText == f"Showing 8 of 8 sources. {NOTE}"
+    # A catalogue without adult sources has one sentence and no link.
+    assert made.vm.shownText == "Showing 3 of 3 sources."
+    assert made.vm.adultLink == ""
+
+
+# 11
+def test_switch_off_disables_every_domain_of_the_scraper(grid):
+    grid.vm.setOn("mangadex.org", False)
+    assert _disabled(grid) == ["adult.one", "adult.two", "mangadex.com", "mangadex.org",
+                               "weebcentral.com"]
+    assert _tile(grid.vm, "mangadex.org")["on"] is False
+    assert grid.toasts == []
+
+
+def test_switch_on_enables_them_all(grid):
+    grid.controller.config.values["sources.disabled"] = ["mangadex.com", "mangadex.org"]
+    grid.vm.reload()
+    assert _tile(grid.vm, "mangadex.org")["on"] is False
+    grid.vm.setOn("mangadex.org", True)
+    assert _disabled(grid) == []
+    assert _tile(grid.vm, "mangadex.org")["on"] is True
+    assert grid.vm.countLine == "8 scrapers / 9 domains · 10 included in search"
+
+
+# 12
+def test_a_switch_changes_what_search_sweeps(grid, monkeypatch):
+    import memanga.scrapers as scrapers
+    import memanga.scrapers.registry as registry
+    import memanga.search as search
+
+    class Dex:
+        pass
+
+    class Weeb:
+        pass
+
+    monkeypatch.setattr(scrapers, "SCRAPERS", {"mangadex.org": Dex, "mangadex.com": Dex,
+                                               "weebcentral.com": Weeb})
+    monkeypatch.setattr(registry, "TEMPLATE_SCRAPERS", {})
+    monkeypatch.setattr(search, "BROKEN_SEARCH_SOURCES", set())
+    config = grid.controller.config
+    assert search.compute_search_sources(config) == ["mangadex.com"]
+    grid.vm.setOn("mangadex.org", False)
+    assert search.compute_search_sources(config) == []
+    grid.vm.setOn("weebcentral.com", True)
+    assert search.compute_search_sources(config) == ["weebcentral.com"]
+
+
+# 13
+def test_a_failed_save_puts_the_switch_back_and_says_so(grid):
+    grid.controller.config.fail = True
+    grid.vm.setOn("mangadex.org", False)
+    assert grid.toasts == [("Could not save: disk full", "error")]
+    assert "mangadex.org" not in _disabled(grid)
+    assert _tile(grid.vm, "mangadex.org")["on"] is True
+
+
+# 14
+def test_unsearchable_sources_cannot_be_switched(grid):
+    tile = _tile(grid.vm, "template.site")
+    assert (tile["canToggle"], tile["subText"]) == (False, "English · Add by link only")
+    before = list(_disabled(grid))
+    grid.vm.setOn("template.site", False)
+    assert _disabled(grid) == before
+    assert grid.toasts == []
+
+
+# 15
+def test_a_switch_updates_one_row_without_a_reset(grid):
+    model = grid.vm.supported
+    changed, resets = [], []
+    model.dataChanged.connect(lambda first, last, roles: changed.append((first.row(),
+                                                                         last.row())))
+    model.modelReset.connect(lambda: resets.append(True))
+    grid.vm.setOn("comick.io", False)
+    assert changed == [(5, 5)]
+    assert resets == []
+
+
+# 16
+def test_the_tile_and_the_active_row_agree(grid):
+    def active_excluded():
+        rows = [grid.vm.active.get(i) for i in range(grid.vm.active.count)]
+        return next(r["excluded"] for r in rows if r["domain"] == "mangadex.com")
+
+    grid.vm.setExcluded("mangadex.com", True)
+    assert _tile(grid.vm, "mangadex.org")["on"] is False
+    assert active_excluded() is True
+    assert grid.toasts == [("mangadex.com is excluded from search", "info")]
+    grid.vm.setOn("mangadex.org", True)
+    assert active_excluded() is False
+
+
+# 17
+def test_empty_texts(grid):
+    from memanga.gui.quick.viewmodels import sources_grid
+
+    assert grid.vm.supportedEmptyText == ""
+    grid.vm.setQuery("zzz")
+    grid.vm._apply()
+    assert grid.vm.supportedEmptyText == 'No source matches "zzz".'
+    entries = grid.vm._entries
+    assert sources_grid.grid_values(entries, [], "", "ja", False)["supportedEmptyText"] \
+        == "No sources in this language."
+
+
+# 18
+def test_clear_query_applies_at_once(grid):
+    grid.vm.setQuery("dex")
+    grid.vm._apply()
+    assert _domains(grid.vm) == ["mangadex.org"]
+    grid.vm.setQuery("dexx")
+    grid.vm.clearQuery()
+    assert grid.vm._filter_timer.isActive() is False
+    assert grid.vm.query == ""
+    assert _domains(grid.vm) == SHOWN
+
+
+# 19
+def test_the_catalogue_is_read_once(grid):
+    grid.vm.reload()
+    grid.vm.setOn("comick.io", False)
+    grid.vm.toggleAdult()
+    _leave(grid)
+    _enter(grid)
+    assert grid.reads == [1]
+
+
+# 20
+def test_an_equal_filter_result_does_not_reset_the_model(grid):
+    model = grid.vm.supported
+    grid.vm.setQuery("manga")
+    grid.vm._apply()
+    resets = []
+    model.modelReset.connect(lambda: resets.append(True))
+    grid.vm.setQuery("MANGA")
+    grid.vm._apply()
+    assert resets == []
+
+
+def test_the_summary_switches_use_the_page_switch(grid):
+    assert grid.vm.set_on("comick.io", False) is True
+    assert grid.vm.set_on("template.site", True) is None
+    assert grid.vm.set_on("unknown.net", True) is None
+    grid.controller.config.fail = True
+    assert grid.vm.set_on("comick.io", True) is False

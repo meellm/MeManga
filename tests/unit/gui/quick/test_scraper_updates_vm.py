@@ -322,3 +322,22 @@ def test_nothing_is_checked_while_closing(made):
     made.controller.closing = True
     made.vm.check()
     assert made.seam.calls == []
+
+
+def test_the_switches_use_the_page_switch(made):
+    made.vm.check()
+    made.vm.update()
+    calls = []
+    answers = iter([True, False, None])
+    made.sources.set_on = lambda domain, on: calls.append((domain, on)) or next(answers)
+    changes = []
+    made.vm.changed.connect(lambda: changes.append(True))
+    made.vm.setIncluded("comick.io", True)
+    made.vm.setIncluded("comick.io", True)
+    assert calls == [("comick.io", True), ("comick.io", True)]
+    # A refused save reads the switch again.
+    assert changes
+    assert made.controller.config.values["sources.disabled"] == ["comick.io", "lectormanga.es"]
+    # A source the page does not know is written here.
+    made.vm.setIncluded("comick.io", True)
+    assert made.controller.config.values["sources.disabled"] == ["lectormanga.es"]
