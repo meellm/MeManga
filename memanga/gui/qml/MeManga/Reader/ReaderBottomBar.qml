@@ -21,6 +21,8 @@ Rectangle {
     required property Scheme pal
     property Item keyTarget: null
     readonly property bool entryOpen: entry.visible
+    // The slider is held.
+    readonly property bool seekPressed: seek.pressed
 
     objectName: "readerBottomBar"
     implicitHeight: 46

@@ -158,7 +158,8 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
     services.library = LibraryViewModel(services.controller, services.nav)
     services.detail = DetailViewModel(services.controller, services.nav,
                                       dialogs=services.dialogs)
-    services.reader = ReaderViewModel(services.controller, services.nav)
+    services.reader = ReaderViewModel(services.controller, services.nav,
+                                      chrome=services.chrome)
     return services
 
 

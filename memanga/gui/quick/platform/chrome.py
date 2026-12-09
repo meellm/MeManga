@@ -28,10 +28,12 @@ class WindowChrome(QObject):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._window: QWindow | None = None
+        # The window was maximised when fullscreen began.
+        self._was_maximized = False
 
     def attach(self, window: QWindow) -> None:
-        """Follow ``window``: its state changes update ``maximized`` and
-        ``fullscreen``, and the slots act on it."""
+        """Follow ``window``: its state changes update ``maximized``,
+        ``fullscreen`` and ``minimized``, and the slots act on it."""
         if self._window is window:
             return
         if self._window is not None:
@@ -65,6 +67,27 @@ class WindowChrome(QObject):
 
     def _get_fullscreen(self) -> bool:
         return self._has_state(Qt.WindowState.WindowFullScreen)
+
+    def _get_minimized(self) -> bool:
+        return self._has_state(Qt.WindowState.WindowMinimized)
+
+    @Slot(bool)
+    def setFullscreen(self, on: bool) -> None:
+        """Make the window fullscreen, or give back the state it had: a
+        window that was maximised is maximised again. A window already in
+        the asked state is left alone."""
+        window = self._window
+        if window is None:
+            return
+        if on:
+            if not self._get_fullscreen():
+                self._was_maximized = self._get_maximized()
+                window.showFullScreen()
+        elif self._get_fullscreen():
+            if self._was_maximized:
+                window.showMaximized()
+            else:
+                window.showNormal()
 
     @Slot()
     def minimize(self) -> None:
@@ -102,3 +125,4 @@ class WindowChrome(QObject):
     showWindowButtons = Property(bool, _get_show_window_buttons, notify=changed)
     maximized = Property(bool, _get_maximized, notify=changed)
     fullscreen = Property(bool, _get_fullscreen, notify=changed)
+    minimized = Property(bool, _get_minimized, notify=changed)

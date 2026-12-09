@@ -869,13 +869,20 @@ def test_fit_keys_change_and_remember_the_fit(controller):
     vm.close()
 
 
-# S56-14 (N and P have handlers since S57)
-def test_later_letters_are_not_used_yet(controller):
+# S56-14: every letter of the map has a handler now (N and P since S57,
+# G since S58, F and F11 since S60). The fullscreen keys are used and
+# never turn, change the layout or the fit (S60:
+# test_reader_fullscreen_vm.py).
+def test_the_fullscreen_keys_are_used_and_never_turn(controller):
     vm, _session, _window, _saves = _paged(controller, {"mode": "single"})
-    for letter in "F":
-        assert vm.key(LETTER[letter], NONE, False) is False
-    assert vm.key(F11, NONE, False) is False
+    before = (vm.layout, vm.fit)
+    for key in (LETTER["F"], F11):
+        assert vm.key(key, NONE, False) is True
+        assert vm.fullscreen is True
+        assert vm.key(key, NONE, False) is True
+        assert vm.fullscreen is False
     assert vm.viewIndex == 0
+    assert (vm.layout, vm.fit) == before
     vm.close()
 
 

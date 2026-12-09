@@ -22,11 +22,13 @@ def wide_png() -> bytes:
 
 
 class Readers:
-    """``make(mode, page=None, wide=None)``: the reader over chapter 1 of
-    the test series (page ``wide`` 1600 x 1200), the layout ``mode``
-    stored for the series (nothing for None) and, with ``page``, a saved
-    place there. ``queued`` records the decodes queued as (page, width,
-    height). ``close()`` closes every reader made."""
+    """``make(mode, page=None, wide=None, chrome=None, special=None)``:
+    the reader over chapter 1 of the test series (page ``wide`` 1600 x
+    1200, pages by index replaced by the bytes of ``special``), the layout
+    ``mode`` stored for the series (nothing for None), with ``page`` a
+    saved place there, and the window ``chrome`` given to it. ``queued``
+    records the decodes queued as (page, width, height). ``close()``
+    closes every reader made."""
 
     def __init__(self, quick_services, tmp_path, monkeypatch):
         from memanga.gui.pages import reader_pages
@@ -46,7 +48,7 @@ class Readers:
 
         monkeypatch.setattr(reader_pages.PageLoader, "request", request)
 
-    def make(self, mode="continuous", page=None, wide=None):
+    def make(self, mode="continuous", page=None, wide=None, chrome=None, special=None):
         from memanga.gui.quick.viewmodels.reader import ReaderViewModel
         from memanga.state import State
 
@@ -58,7 +60,9 @@ class Readers:
         state = State(config_dir=self._tmp_path / "state")
         folder = Path(config.download_dir) / TITLE
         folder.mkdir(parents=True)
-        special = {wide: wide_png()} if wide is not None else None
+        special = dict(special or {})
+        if wide is not None:
+            special[wide] = wide_png()
         _cbz(folder / f"{TITLE} - Chapter 1.cbz", special)
         state.add_downloaded_chapter(TITLE, "1")
         if page is not None:
@@ -66,7 +70,7 @@ class Readers:
                                       page_count=PAGES)
         controller = SimpleNamespace(config=config, state=state)
         self._services.reader.close()
-        vm = ReaderViewModel(controller, self._services.nav)
+        vm = ReaderViewModel(controller, self._services.nav, chrome=chrome)
         self._services.reader = vm
         self._made.append(vm)
         return SimpleNamespace(vm=vm, config=config, state=state, queued=self.queued,

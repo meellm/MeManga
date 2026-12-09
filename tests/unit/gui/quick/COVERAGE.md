@@ -882,7 +882,7 @@ Not ported, or left for later slices:
 - `pages/test_reader_boundary.py::TestContinuousBoundary::test_held_keys_end_and_wheel_never_arm_or_cross`
   and `test_arming_is_dropped`: S57.
 - N and P in `TestContinuousBoundary::test_page_keys_move_most_of_a_screen_and_arrows_stay`, and G:
-  S58; F and F11: the fullscreen slice. Their keys are in the map and report the key unused.
+  S58; F and F11: S60 (`test_reader_vm.py::test_the_fullscreen_keys_are_used_and_never_turn`).
 
 ## S57
 
@@ -1025,3 +1025,51 @@ No counterpart:
   toasts and notifications); not the reader's.
 - `pages/test_reader_prefetch.py::TestContinuousFooter::test_footer_builds_without_successor`, `test_footer_labels_downloaded_successor`:
   the end panel's texts, S57 (`test_reader_chapters_vm.py::test_strip_panel_values`).
+
+## S60
+
+Fullscreen: entering and leaving, the floating bars, the hidden cursor.
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_reader_fullscreen.py::TestEnterAndLeave::test_f_enters_and_leaves_a_normal_window` | `test_reader_fullscreen_vm.py::test_f_enters_and_leaves_a_normal_window` |
+| `pages/test_reader_fullscreen.py::TestEnterAndLeave::test_a_maximized_window_is_maximized_again` | `test_chrome_native.py::test_fullscreen_remembers_maximized`, `test_leaving_a_window_that_is_not_fullscreen_changes_nothing`, `tests/qml/test_reader_fullscreen.py::test_the_real_window_goes_fullscreen_and_back` |
+| `pages/test_reader_fullscreen.py::TestEnterAndLeave::test_the_button_is_checked_by_the_state` | `test_reader_fullscreen_vm.py::test_f11_and_the_button_do_the_same`, `tests/qml/test_reader_fullscreen.py::test_the_button_enters_and_shows_its_state`, `test_the_button_sits_at_the_end_of_the_bar` |
+| `pages/test_reader_fullscreen.py::TestWaysOut::test_every_way_out_restores_the_window` | `test_reader_fullscreen_vm.py::test_every_way_out_restores_the_window` |
+| `pages/test_reader_fullscreen.py::TestWaysOut::test_left_from_outside_keeps_that_state` | `test_reader_fullscreen_vm.py::test_left_from_outside_keeps_that_state`, `test_a_late_fullscreen_state_is_waited_for` |
+| `pages/test_reader_fullscreen.py::TestWaysOut::test_minimizing_keeps_fullscreen` | `test_reader_fullscreen_vm.py::test_minimizing_keeps_fullscreen`, `test_chrome_native.py::test_minimized_follows_the_window` |
+| `pages/test_reader_fullscreen.py::TestClose` (lines 335-395) | the new interface asks nothing at close; `test_reader_fullscreen_vm.py::test_close_leaves_the_window_alone` |
+| `pages/test_reader_fullscreen.py::TestEscOrder::test_field_then_fullscreen_then_the_reader` | `test_reader_fullscreen_vm.py::test_esc_leaves_fullscreen_before_the_reader` (the field takes Esc first in QML: `tests/qml/test_reader_bottom_bar.py::test_empty_input_and_esc_change_nothing`) |
+| `pages/test_reader_fullscreen.py::TestEscOrder::test_the_menu_takes_esc_first` | `tests/qml/test_reader_fullscreen.py::test_the_menu_takes_esc_first` |
+| `pages/test_reader_fullscreen.py::TestBanner::test_hidden_in_fullscreen_and_back_as_the_network_is` | `test_reader_fullscreen_vm.py::test_the_credit_is_hidden_in_fullscreen_and_back` (the offline banner is already hidden in the reader) |
+| `pages/test_reader_fullscreen.py::TestBars::test_edges_show_and_a_pause_hides` | `reader/test_fullscreen.py::test_edges_show_and_a_pause_hides`, `test_reader_fullscreen_vm.py::test_the_pointer_near_an_edge_shows_the_bars` |
+| `pages/test_reader_fullscreen.py::TestBars::test_a_pointer_over_a_shown_bar_keeps_it` | `reader/test_fullscreen.py::test_a_pointer_over_a_shown_bar_keeps_it` |
+| `pages/test_reader_fullscreen.py::TestBars::test_bars_float_at_the_edges`, `TestBarsChangeNoLayout::test_showing_and_hiding_the_bars_moves_nothing` | `tests/qml/test_reader_fullscreen.py::test_bars_float_at_the_edges`, `reader/test_fullscreen.py::test_bars_start_hidden_and_pinned_bars_start_shown` |
+| `pages/test_reader_fullscreen.py::TestPinning::test_focus_in_a_bar_keeps_them` | `tests/qml/test_reader_fullscreen.py::test_tab_shows_the_bars_and_keeps_the_windowed_order`, `reader/test_fullscreen.py::test_pinned_bars_never_hide`, `test_unpinning_starts_the_wait` |
+| `pages/test_reader_fullscreen.py::TestPinning::test_the_page_field_and_a_held_slider_keep_them` | `test_reader_fullscreen_vm.py::test_the_page_field_and_a_held_slider_keep_them`, `tests/qml/test_reader_fullscreen.py::test_g_shows_the_bars_and_enter_returns_to_the_page` |
+| `pages/test_reader_fullscreen.py::TestPinning::test_the_open_menu_keeps_them` | `test_reader_fullscreen_vm.py::test_the_open_menu_keeps_them`, `tests/qml/test_reader_fullscreen.py::test_the_menu_takes_esc_first` |
+| `pages/test_reader_fullscreen.py::TestPinning::test_a_chapter_that_cannot_open_keeps_them` | `test_reader_fullscreen_vm.py::test_a_chapter_that_cannot_open_keeps_the_bars` |
+| `pages/test_reader_fullscreen.py::TestTabAndGoToPage::test_tab_shows_the_bars_and_keeps_the_windowed_order` | `tests/qml/test_reader_fullscreen.py::test_tab_shows_the_bars_and_keeps_the_windowed_order`, `test_a_hidden_bar_is_shielded` |
+| `pages/test_reader_fullscreen.py::TestTabAndGoToPage::test_g_shows_the_bars_and_enter_returns_to_the_page` | `tests/qml/test_reader_fullscreen.py::test_g_shows_the_bars_and_enter_returns_to_the_page` |
+| `pages/test_reader_fullscreen.py::TestCursor::test_hides_after_a_rest_and_returns_on_a_move` | `reader/test_fullscreen.py::test_hides_after_a_rest_and_returns_on_a_move`, `tests/qml/test_reader_fullscreen.py::test_the_cursor_hides_on_the_page` |
+| `pages/test_reader_fullscreen.py::TestCursor::test_never_over_a_bar_with_a_menu_or_a_button_down` | `reader/test_fullscreen.py::test_never_over_a_bar_pinned_or_held`, `test_a_press_counts_as_activity`, `test_reader_fullscreen_vm.py::test_a_drag_keeps_the_cursor`, `test_a_press_and_a_drag_show_the_cursor` |
+| `pages/test_reader_fullscreen.py::TestCursor::test_an_inactive_window_shows_it` | `ReaderInput.qml`'s `Window.window.active` term; `tests/qml/test_reader_fullscreen.py::test_the_cursor_hides_on_the_page` covers the active window (the inactive one is a live check) |
+| `pages/test_reader_fullscreen.py::TestCursor::test_every_way_out_shows_it` | `test_reader_fullscreen_vm.py::test_every_way_out_restores_the_window`, `reader/test_fullscreen.py::test_leave_shows_the_cursor_and_drops_the_bars` |
+| `pages/test_reader_fullscreen.py::TestCursor::test_a_message_body_takes_it_directly` (lines 868-900) | `tests/qml/test_reader_fullscreen.py::test_the_cursor_hides_on_the_page`: one input item lies under every body |
+| `pages/test_reader_fullscreen.py::TestGeometryNeverReadsFullscreen::test_entering_and_leaving_never_read` | `test_reader_fullscreen_vm.py::test_entering_and_leaving_never_read` |
+| `pages/test_reader_fullscreen.py::TestGeometryNeverReadsFullscreen::test_paged_keeps_the_view` | `tests/qml/test_reader_fullscreen.py::test_paged_keeps_the_view` |
+| `pages/test_reader_fullscreen.py::TestGeometryNeverReadsFullscreen::test_leaving_the_reader_from_fullscreen_keeps_it_unread` | `test_reader_fullscreen_vm.py::test_leaving_the_reader_from_fullscreen_keeps_it_unread` |
+| `pages/test_reader_fullscreen.py::TestChapterChange::test_n_a_crossing_and_the_panel_keep_it`, `test_a_chapter_still_opening_keeps_it` | `test_reader_fullscreen_vm.py::test_n_a_crossing_and_the_panel_keep_it`, `test_a_chapter_still_opening_keeps_it` |
+| `pages/test_reader_fullscreen.py::TestFKeys::test_f_never_changes_the_fit` | `test_reader_fullscreen_vm.py::test_f_never_changes_the_fit` |
+| `pages/test_reader_fullscreen.py::TestFKeys::test_held_keys_and_ctrl_f_do_nothing` | `test_reader_fullscreen_vm.py::test_held_keys_and_ctrl_f_do_nothing`, `reader/test_input.py::test_the_key_map`, `test_held_keys_read_and_letters_wait` |
+| `pages/test_reader_fullscreen.py::TestHudInFullscreen::test_the_notice_clears_a_shown_bottom_bar`, `TestNoticeFollowsTheBody::test_the_entry_notice_follows_the_fullscreen_resize`, `test_the_bottom_bar_moves_a_shown_notice`, `test_a_windowed_resize_moves_a_shown_notice` (lines 1118-1277) | `tests/qml/test_reader_fullscreen.py::test_the_notice_clears_a_shown_bottom_bar` (the notice's place is a binding on the body and the bottom bar, so a resize moves it without a new time) |
+| `pages/test_reader_fullscreen.py::TestHudInFullscreen::test_disarm_keeps_the_fullscreen_notice` | `test_reader_fullscreen_vm.py::test_disarm_keeps_the_fullscreen_notice` |
+| `pages/test_reader_fullscreen.py::TestNoticeFollowsTheBody::test_a_quick_leave_takes_the_entry_notice`, `test_another_notice_stays_and_follows_the_leave` | `test_reader_fullscreen_vm.py::test_a_quick_leave_takes_the_entry_notice`, `test_another_notice_stays_and_follows_the_leave` |
+| `pages/test_reader_fullscreen.py::TestFocusNeverUnderTheBars` (lines 1449-1834) | `tests/qml/test_reader_fullscreen.py::test_a_bar_over_the_focused_control_is_withheld` (the Retry under the top bar withholds it; a pin wins); the rule is the same for every page control and panel |
+| (no widget test) fullscreen only on the reader, without a chrome, the pointer while windowed | `test_reader_fullscreen_vm.py::test_only_the_reader_enters`, `test_without_a_chrome_fullscreen_still_works`, `test_the_pointer_is_ignored_while_windowed`, `reader/test_fullscreen.py::test_a_pointer_outside_the_window_wants_nothing`, `test_the_widget_values` |
+
+Not ported, or left for later slices:
+- `pages/test_reader_fullscreen.py::TestFocusStaysOnScreen` and `TestNoticeClearOfFocus` (lines 1956-2275): open: parity
+  audit (S61). Scrolling a focused control back into view after leaving fullscreen and placing
+  the notice above a focused page control are not in S60.
+- The window buttons and title-bar insets in the reader's bar: the custom chrome slices.

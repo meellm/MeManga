@@ -17,8 +17,10 @@ this visit go to the trash when the reader closes (the session's
 ``removals``; see ``_finish_removals``).
 
 A mixin of :class:`reader.ReaderViewModel`, which holds ``_window``,
-``_session``, ``_controller``, ``_nav``, ``_notice``, ``_turning`` and
-``_clock`` and provides ``_refresh`` and ``_is_open``.
+``_session``, ``_controller``, ``_nav``, ``_notice``, ``_turning``,
+``_inputs``, ``_handed``, ``_base`` and ``_clock`` and provides
+``_refresh`` and ``_is_open``. ``_hand_pages`` gives an opened
+chapter's pages to the window.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from ..reader import options as reader_options
 from ..reader.prefetch import Prefetch
 from ..reader.session import FAILED, OPEN, OPENING
 from ..reader.turning import ARM_WINDOW_S, Book
@@ -187,6 +190,31 @@ class ReaderChaptersMixin:
     def _neighbour(self, direction: int) -> str | None:
         previous, following, _later = self._near_values()
         return following if direction > 0 else previous
+
+    def _hand_pages(self) -> None:
+        """An opened chapter's pages go to the window once; any other state
+        empties it."""
+        session = self._session
+        serial = getattr(session, "serial", 0)
+        if session.state == OPEN:
+            if self._handed != serial:
+                self._handed = serial
+                self._base = None
+                self._inputs.reset()
+                self._notice.hide()
+                self._chapter_opening()
+                self._window.open(session.pages, getattr(session, "saved", None),
+                                  options=getattr(session, "options", None))
+                self._schedule_fits()
+                if self._window.paged:
+                    # Which way the chapter reads.
+                    self._notice.show(reader_options.DIRECTION_NAMES.get(
+                        self._window.direction, ""))
+        elif self._handed is not None:
+            self._handed = None
+            self._inputs.reset()
+            self._notice.hide()
+            self._window.close()
 
     # ── the read rule ───────────────────────────────────────────────
 

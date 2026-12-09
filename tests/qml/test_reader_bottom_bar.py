@@ -18,9 +18,11 @@ CENTRE_Y = BAR_Y + 1 + (BAR_HEIGHT - 1) / 2  # under the 1 px line
 PAGE = 1080  # an 800 x 1200 page in the strip's column
 # The page's tab order, from the page (single chapter, no failed page).
 TAB_ORDER = ["readerBack", "layout_continuous", "layout_single", "layout_double", "readerView",
-             "readerZoomOut", "readerZoomIn", "readerSeek", "readerPageField"]
+             "readerZoomOut", "readerZoomIn", "readerFullscreen", "readerSeek",
+             "readerPageField"]
 CONTROLS = ["readerBack", "readerTitleBlock", "readerLayouts", "readerView", "readerZoomOut",
-            "readerZoomIn", "readerSeek", "readerPageField", "readerPercent"]
+            "readerZoomIn", "readerFullscreen", "readerSeek", "readerPageField",
+            "readerPercent"]
 
 
 @pytest.fixture
@@ -416,7 +418,8 @@ def test_narrow_window_keeps_every_control_whole(qtbot, make_view, quick_window,
     for name in ("readerBack", "readerView", "readerPageField"):
         item = find(page, name)
         assert item.property("width") >= item.property("implicitWidth") - 0.5, name
-    top = ["readerBack", "readerTitleBlock", "readerLayouts", "readerView", "readerZoomOut"]
+    top = ["readerBack", "readerTitleBlock", "readerLayouts", "readerView", "readerZoomOut",
+           "readerFullscreen"]
     for left, right in zip(top, top[1:]):
         assert boxes[left][0] + boxes[left][2] <= boxes[right][0] + 0.5, (left, right)
     bottom = ["readerSeek", "readerPageField", "readerPercent"]

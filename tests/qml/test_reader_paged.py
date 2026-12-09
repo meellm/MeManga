@@ -81,9 +81,11 @@ def test_the_layout_buttons_sit_at_the_bars_right(qtbot, make_paged, quick_windo
     make_paged()
     page, _strip = _open(qtbot, quick_window, find)
     # The group ends 6 px before View, which ends 10 px before the zoom
-    # group (104 wide, 14 px from the right).
+    # group (104 wide, 6 px before the 34 px fullscreen button, 14 px from
+    # the right).
     view = find(page, "readerView")
-    assert _box(view)[0] + view.property("width") == pytest.approx(1100 - 14 - 104 - 10, abs=1)
+    assert _box(view)[0] + view.property("width") == pytest.approx(
+        1100 - 14 - 34 - 6 - 104 - 10, abs=1)
     left = _box(view)[0] - 6 - 112
     group = find(page, "readerLayouts")
     assert _box(group) == pytest.approx((left, 10, 112, 34), abs=1)

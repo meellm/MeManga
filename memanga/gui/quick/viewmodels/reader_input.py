@@ -14,9 +14,11 @@ the autosave for the user's.
 A mixin of :class:`reader.ReaderViewModel`, which holds ``_window``,
 ``_values``, ``_session``, ``_controller``, ``_inputs``, ``_turning``,
 ``_own``, ``_base``, ``_clock`` and ``_lines`` and provides ``back``,
-``setOption``, ``_refresh``, ``placeRequested``,
-``pageEntryRequested`` and the chapter ends (``reader_chapters``:
-``_change_chapter``, ``_forward_at_end``).
+``setOption``, ``_refresh``, ``placeRequested``, ``geometryChanged``,
+``pageEntryRequested``, the chapter ends (``reader_chapters``:
+``_change_chapter``, ``_forward_at_end``) and fullscreen
+(``reader_fullscreen``: ``_toggle_fullscreen``, ``_leave_fullscreen``,
+``_fs_activity``).
 """
 
 from __future__ import annotations
@@ -101,7 +103,7 @@ class ReaderInputMixin:
 
     def _key(self, key: int, modifiers: int, auto_repeat: bool) -> bool:
         """Run the key map's action for ``key``; True when the key is the
-        reader's, moved or not. Fullscreen has no handler yet: False."""
+        reader's, moved or not. Esc leaves fullscreen before the reader."""
         window = self._window
         action = key_action(int(key), int(modifiers), bool(auto_repeat),
                             paged=window.paged, direction=window.direction)
@@ -109,7 +111,12 @@ class ReaderInputMixin:
             return False
         name, values = action[0], action[1:]
         if name == "back":
-            self.back()
+            if self._fs:
+                self._leave_fullscreen()
+            else:
+                self.back()
+        elif name == "fullscreen":
+            self._toggle_fullscreen()
         elif name == "zoom":
             self._zoom_step(values[0])
         elif name == "zoom_reset":
@@ -188,10 +195,12 @@ class ReaderInputMixin:
             self._refresh()
 
     def _pan_started(self) -> None:
+        self._fs_activity()
         if self._is_open():
             self._inputs.pan.start(self._window.x, self._window.y)
 
     def _panned(self, dx: float, dy: float) -> None:
+        self._fs_activity()
         if not self._is_open():
             return
         place = self._inputs.pan.to(dx, dy)
@@ -201,6 +210,7 @@ class ReaderInputMixin:
     def _clicked(self, x: float, width: float, modifiers: int) -> None:
         """A click on the left or right third turns (the left one forward
         right to left), with the setting on and no modifier held."""
+        self._fs_activity()
         if int(modifiers) or not self._click_zones():
             return
         side = zone(x, width)
@@ -212,6 +222,19 @@ class ReaderInputMixin:
         """The mouse's Back (-1) and Forward (+1) buttons."""
         if self._is_open() and direction:
             self._turning.page_step(1 if direction > 0 else -1, POINTER)
+
+    def _on_geometry_changed(self) -> None:
+        # A relayout drops the strip's arming.
+        self._turning.disarm()
+        # A new content size may move the strip (clamped): the reader's own.
+        with self._owning():
+            self.geometryChanged.emit()
+        # A new layout can lower the strip's top zoom.
+        self._refresh()
+
+    def _on_place_requested(self, x: float, y: float) -> None:
+        with self._owning():
+            self.placeRequested.emit(float(x), float(y))
 
     @contextmanager
     def _owning(self):

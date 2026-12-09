@@ -19,3 +19,6 @@ PanelSlot 1.0 PanelSlot.qml
 ReaderBottomBar 1.0 ReaderBottomBar.qml
 PageEntry 1.0 PageEntry.qml
 ReaderChapterButton 1.0 ReaderChapterButton.qml
+ReaderFullscreenButton 1.0 ReaderFullscreenButton.qml
+FullscreenBars 1.0 FullscreenBars.qml
+BarShield 1.0 BarShield.qml

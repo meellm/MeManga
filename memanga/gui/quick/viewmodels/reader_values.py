@@ -23,11 +23,12 @@ FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageTex
           "nextText", "nextName", "noNextText", "prevText", "prevName", "endHint",
           "startHint", "pageText", "pageDescription", "percentText", "seekUnits",
           "seekUnit", "seekEnabled", "seekMirrored", "pageNumber", "hasPrevious",
-          "hasNext")
+          "hasNext", "fullscreen", "barsShown", "cursorHidden")
 
 
-def values(session: Any) -> dict:
-    """What the page shows for the session's current state."""
+def values(session: Any, fullscreen: bool = False) -> dict:
+    """What the page shows for the session's current state (no credit
+    line in fullscreen)."""
     state = session.state
     chapter = session.chapter
     count = len(session.pages) if state == OPEN else 0
@@ -49,7 +50,7 @@ def values(session: Any) -> dict:
         "title": session.title,
         "chapterText": f"Chapter {chapter}" if chapter else "",
         "titleTip": f"{session.title} · Chapter {chapter}" if chapter else session.title,
-        "creditText": session.credit,
+        "creditText": "" if fullscreen else session.credit,
         "messageText": message,
         "pageCount": count,
         "pageName": page_name,

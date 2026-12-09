@@ -31,7 +31,8 @@ when its end is reached, a paged layout shows the end and start panels
 (``boundary``), the strip its end panel under the last page, and N, P,
 the bar's and panels' buttons and a second key press change the
 chapter. The bottom bar (``reader_seek``) shows the place, seeks and
-goes to a page.
+goes to a page. F, F11 and the bar's button toggle fullscreen
+(``reader_fullscreen``), which Esc leaves first.
 """
 
 from __future__ import annotations
@@ -55,6 +56,7 @@ from ..reader.turning import Turning
 from ..reader.window import PageWindow
 from ..reader.zoom import label as zoom_label
 from .reader_chapters import ChapterBook, ReaderChaptersMixin
+from .reader_fullscreen import ReaderFullscreenMixin
 from .reader_input import Inputs, ReaderInputMixin
 from .reader_seek import ReaderSeekMixin
 from .reader_values import layout_values, library_entry, logged, values, wheel_lines
@@ -70,7 +72,8 @@ PAGE = "reader"
 
 @QmlElement
 @QmlUncreatable("ReaderViewModel is provided by App")
-class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin, QObject):
+class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
+                      ReaderFullscreenMixin, QObject):
     """The reader's values; ``changed`` is emitted only when one of them
     differs."""
 
@@ -87,7 +90,8 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin, QO
                  window: PageWindow | None = None, notice: Notice | None = None,
                  clock: Callable[[], float] | None = None,
                  lines: Callable[[], int] | None = None,
-                 defer: Callable[[Callable[[], None]], object] | None = None) -> None:
+                 defer: Callable[[Callable[[], None]], object] | None = None,
+                 chrome: Any = None, fs_timer: Any = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._clock = clock if clock is not None else time.monotonic
@@ -110,6 +114,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin, QO
         self._next_turn.timeout.connect(self._run_deferred)
         self._chapters_init(defer)
         self._seek_init()
+        self._fullscreen_init(chrome, fs_timer)
         # The session serial whose pages the window shows (None: none).
         self._handed: int | None = None
         self._values = self._current_values()
@@ -178,6 +183,10 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin, QO
     pageNumber = Property(int, _value("pageNumber"), notify=changed)
     hasPrevious = Property(bool, _value("hasPrevious"), notify=changed)
     hasNext = Property(bool, _value("hasNext"), notify=changed)
+    # Fullscreen and its floating bars (see reader_fullscreen).
+    fullscreen = Property(bool, _value("fullscreen"), notify=changed)
+    barsShown = Property(bool, _value("barsShown"), notify=changed)
+    cursorHidden = Property(bool, _value("cursorHidden"), notify=changed)
 
     def _get_window(self) -> ReaderWindowModel:
         return self._model
@@ -230,6 +239,23 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin, QO
         """Back to the series."""
         if self._nav is not None:
             self._nav.back()
+
+    @Slot()
+    @logged("toggle fullscreen")
+    def toggleFullscreen(self) -> None:
+        self._toggle_fullscreen()
+
+    @Slot(float, float, bool, float)
+    @logged("follow the pointer")
+    def fullscreenPointer(self, x: float, y: float, inside: bool, height: float) -> None:
+        """The pointer over the page ``height`` tall (fullscreen only)."""
+        self._fullscreen_pointer(x, y, inside, height)
+
+    @Slot(bool)
+    @logged("keep the bars")
+    def barsPinned(self, pinned: bool) -> None:
+        """A bar is in use (focus, its menu, the page field, the slider)."""
+        self._bars_pinned(pinned)
 
     @Slot(int, int, bool, result=bool)
     def key(self, key: int, modifiers: int, autoRepeat: bool) -> bool:
@@ -447,6 +473,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin, QO
     def pointerPressed(self) -> None:
         """A press on the page area drops the strip's arming."""
         self._turning.disarm()
+        self._fs_activity()
 
     @Slot(int)
     @logged("hold the slider")
@@ -484,6 +511,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin, QO
         if self._nav is not None:
             self._nav.register(PAGE, None, None)
         self._chapters_close()
+        self._fullscreen_close()
         self._next_turn.stop()
         # The session saves the place from the window first.
         self._session.shutdown()
@@ -509,6 +537,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin, QO
             self._controller.state.set_reading_progress(title, chapter)
 
     def _deactivate(self) -> None:
+        self._leave_fullscreen()
         self._inside = False
         self._notice.hide()
         # Saves the place while the window still holds it.
@@ -535,14 +564,14 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin, QO
             controller.config, self._session.title))
         window = self._window
         out, zoom_in = window.can_zoom() if self._session.state == OPEN else (False, False)
-        base = values(self._session)
+        base = values(self._session, self._fs)
         # These first: they add the place and the panel to the page's name.
         bar = self._seek_values(base)
         panel = self._panel_values(base)
         return {**base, **layout_values(window), **panel, **bar,
                 "canResetSeries": can_reset, "noticeText": self._notice.text,
                 "zoomText": zoom_label(window.zoom), "canZoomIn": zoom_in, "canZoomOut": out,
-                "clickZones": self._click_zones()}
+                "clickZones": self._click_zones(), **self._fullscreen_values()}
 
     def _refresh(self) -> None:
         """Announce the values when one of them differs."""
@@ -551,46 +580,8 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin, QO
             self._values = new
             self.changed.emit()
 
-    def _hand_pages(self) -> None:
-        """An opened chapter's pages go to the window once; any other state
-        empties it."""
-        session = self._session
-        serial = getattr(session, "serial", 0)
-        if session.state == OPEN:
-            if self._handed != serial:
-                self._handed = serial
-                self._base = None
-                self._inputs.reset()
-                self._notice.hide()
-                self._chapter_opening()
-                self._window.open(session.pages, getattr(session, "saved", None),
-                                  options=getattr(session, "options", None))
-                self._schedule_fits()
-                if self._window.paged:
-                    # Which way the chapter reads.
-                    self._notice.show(reader_options.DIRECTION_NAMES.get(
-                        self._window.direction, ""))
-        elif self._handed is not None:
-            self._handed = None
-            self._inputs.reset()
-            self._notice.hide()
-            self._window.close()
-
     def _on_rows_changed(self) -> None:
         try:
             self._model.set_range(self._window.rows())
         except Exception:
             logger.exception("The reader could not show its pages")
-
-    def _on_geometry_changed(self) -> None:
-        # A relayout drops the strip's arming.
-        self._turning.disarm()
-        # A new content size may move the strip (clamped): the reader's own.
-        with self._owning():
-            self.geometryChanged.emit()
-        # A new layout can lower the strip's top zoom.
-        self._refresh()
-
-    def _on_place_requested(self, x: float, y: float) -> None:
-        with self._owning():
-            self.placeRequested.emit(float(x), float(y))

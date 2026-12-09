@@ -404,7 +404,7 @@ def test_the_place_is_saved_on_leaving_and_cleared_at_the_top(qtbot, make_reader
 
 # The bar's controls left to right, then the page's Retry button.
 TAB_ORDER = ["readerBack", "layout_continuous", "layout_single", "layout_double", "readerView",
-             "readerZoomOut", "readerZoomIn", "pageRetry"]
+             "readerZoomOut", "readerZoomIn", "readerFullscreen", "pageRetry"]
 
 
 def _tab_to_retry(quick_window):

@@ -92,12 +92,13 @@ def test_the_zoom_group_and_its_buttons(qtbot, make_view, quick_window, find, as
     page, _strip = _open(qtbot, quick_window, find)
     group = find(page, "readerZoom")
     zoom_out, zoom_in = find(page, "readerZoomOut"), find(page, "readerZoomIn")
-    assert _box(group) == pytest.approx((982, 13, 104, 28), abs=1)
-    assert _box(zoom_out) == pytest.approx((982, 13, 30, 28), abs=1)
-    assert _box(find(page, "readerZoomLabel")) == pytest.approx((1012, 13, 44, 28), abs=1)
-    assert _box(zoom_in) == pytest.approx((1056, 13, 30, 28), abs=1)
+    # 6 px before the fullscreen button (34 wide, 14 px from the right).
+    assert _box(group) == pytest.approx((942, 13, 104, 28), abs=1)
+    assert _box(zoom_out) == pytest.approx((942, 13, 30, 28), abs=1)
+    assert _box(find(page, "readerZoomLabel")) == pytest.approx((972, 13, 44, 28), abs=1)
+    assert _box(zoom_in) == pytest.approx((1016, 13, 30, 28), abs=1)
     view = find(page, "readerView")
-    assert _box(view)[0] + view.property("width") == pytest.approx(972, abs=1)
+    assert _box(view)[0] + view.property("width") == pytest.approx(932, abs=1)
     text = find(page, "readerZoomText")
     assert text.property("text") == "100%"
     _click(quick_window.window, zoom_in)

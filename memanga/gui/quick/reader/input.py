@@ -35,7 +35,7 @@ _M = Qt.KeyboardModifier
 _CHORD = _M.ControlModifier.value | _M.AltModifier.value | _M.MetaModifier.value
 FIT_KEYS = {_K.Key_B.value: "page", _K.Key_W.value: "width", _K.Key_H.value: "height",
             _K.Key_O.value: "original"}
-# Letters of features in later slices: in the map, no handler yet.
+# The reader's letters: never held, never with Ctrl, Alt or Meta.
 LETTERS = {_K.Key_R.value: ("retry",), _K.Key_N.value: ("next_chapter",),
            _K.Key_P.value: ("prev_chapter",), _K.Key_G.value: ("go_to_page",),
            _K.Key_F.value: ("fullscreen",)}
@@ -44,8 +44,8 @@ LETTERS = {_K.Key_R.value: ("retry",), _K.Key_N.value: ("next_chapter",),
 def key_action(key: int, modifiers: int, auto_repeat: bool, *, paged: bool,
                direction: str) -> tuple | None:
     """What a key does: an action tuple, or None when it is not a reading
-    key (or its condition is not met). Letters act without Ctrl, Alt or
-    Meta and never held; the other keys ignore the modifiers (Shift turns
+    key (or its condition is not met). Letters and F11 act without Ctrl,
+    Alt or Meta and never held; the other keys ignore the modifiers (Shift turns
     Space back); a held reading key acts as a press, as ``REPEAT``."""
     modifiers = int(modifiers) & ~_M.KeypadModifier.value
     source = REPEAT if auto_repeat else KEY
@@ -60,7 +60,7 @@ def key_action(key: int, modifiers: int, auto_repeat: bool, *, paged: bool,
     if key == _K.Key_0.value:
         return ("zoom_reset",) if modifiers & _M.ControlModifier.value else None
     if key == _K.Key_F11.value:
-        return None if auto_repeat else ("fullscreen",)
+        return None if auto_repeat or chord else ("fullscreen",)
     if key in FIT_KEYS or key in LETTERS:
         if auto_repeat or chord:
             return None
@@ -211,6 +211,11 @@ class Pan:
         if self._start is None:
             return None
         return (self._start[0] - dx, self._start[1] - dy)
+
+    @property
+    def active(self) -> bool:
+        """A drag is in progress."""
+        return self._start is not None
 
     def end(self) -> None:
         self._start = None

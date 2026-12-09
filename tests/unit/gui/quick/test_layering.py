@@ -41,6 +41,9 @@ FILE_RULES = {
     "providers/cover_maths.py": {"QtCore": ANY, "QtGui": ANY},
     "providers/icon_render.py": {"QtCore": ANY, "QtGui": ANY, "QtSvg": ANY},
     "providers/page_maths.py": {"QtCore": ANY, "QtGui": ANY},
+    # The fullscreen bars' policy is plain values; its mixin needs a timer.
+    "reader/fullscreen.py": {},
+    "viewmodels/reader_fullscreen.py": {"QtCore": ANY},
 }
 # Single files that may import more than their layer.
 EXTRA = {"platform/pickers.py": {"QtWidgets": ANY}}
@@ -157,6 +160,11 @@ def test_only_the_entry_points_import_quick():
         used = [m for m in _imported_modules(path)
                 if m == "memanga.gui.quick" or m.startswith("memanga.gui.quick.")]
         assert not used, f"{path.relative_to(ROOT)} imports {used}"
+
+
+def test_the_reader_view_model_stays_under_600_lines():
+    lines = (QUICK / "viewmodels" / "reader.py").read_text(encoding="utf-8").splitlines()
+    assert len(lines) < 600
 
 
 def test_view_models_do_not_import_blocking_libraries():

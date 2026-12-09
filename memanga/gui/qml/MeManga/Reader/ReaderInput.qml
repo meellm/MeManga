@@ -1,9 +1,10 @@
 // The page area's pointer input, under the pages: the wheel, a left drag
 // (a pan once 6 px from the press), a left click (a click zone), the
-// mouse's Back and Forward buttons, a pinch, and the cursor. It reports
-// plain numbers to the view-model, which decides what moves; the pages'
-// own controls (Retry, the chapter panels) are above it and keep their
-// presses. Positions are in this item's coordinates, which are the
+// mouse's Back and Forward buttons, a pinch, and the cursor (blank while
+// the view-model hides it in fullscreen and the window is active). It
+// reports plain numbers to the view-model, which decides what moves; the
+// pages' own controls (Retry, the chapter panels) are above it and keep
+// their presses. Positions are in this item's coordinates, which are the
 // view's.
 import QtQuick
 import MeManga.Backend
@@ -20,10 +21,13 @@ Item {
     property bool dragged: false
     // The modifiers held at the press, for its click.
     property int pressModifiers: 0
-    // "closed" while panning, "open" when there is something to pan,
-    // "pointer" when a click turns, else "arrow".
-    readonly property string cursorName: drag.active ? "closed" : overflow ? "open"
-                                         : zones ? "pointer" : "arrow"
+    // "closed" while panning, "hidden" while the view-model hides it,
+    // "open" when there is something to pan, "pointer" when a click
+    // turns, else "arrow".
+    readonly property string cursorName: drag.active ? "closed"
+                                         : root.vm.cursorHidden && Window.window !== null
+                                           && Window.window.active ? "hidden"
+                                         : overflow ? "open" : zones ? "pointer" : "arrow"
 
     objectName: "readerInput"
 
@@ -99,7 +103,8 @@ Item {
     }
 
     HoverHandler {
-        cursorShape: root.cursorName === "closed" ? Qt.ClosedHandCursor
+        cursorShape: root.cursorName === "hidden" ? Qt.BlankCursor
+                     : root.cursorName === "closed" ? Qt.ClosedHandCursor
                      : root.cursorName === "open" ? Qt.OpenHandCursor
                      : root.cursorName === "pointer" ? Qt.PointingHandCursor : Qt.ArrowCursor
     }

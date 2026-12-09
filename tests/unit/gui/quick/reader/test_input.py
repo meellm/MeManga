@@ -50,10 +50,13 @@ def test_pinch_takes_the_nearest_rung_of_its_start():
 def test_pan_moves_the_other_way_from_its_start():
     pan = Pan()
     assert pan.to(10, 10) is None
+    assert pan.active is False
     pan.start(100, 200)
+    assert pan.active is True  # a drag holds the fullscreen cursor
     assert pan.to(-20, -30) == (120, 230)
     pan.end()
     assert pan.to(1, 1) is None
+    assert pan.active is False
 
 
 # ── S56: the key map, the click zones, the paged wheel ──────────────
@@ -86,6 +89,13 @@ KEY_MAP = [
     (_K.Key_W, CTRL, None, None, None),
     (_K.Key_N, ALT, None, None, None),
     (_K.Key_R, META, None, None, None),
+    (_K.Key_F, CTRL, None, None, None),
+    (_K.Key_F, SHIFT, ("fullscreen",), ("fullscreen",), ("fullscreen",)),
+    (_K.Key_F11, CTRL, None, None, None),
+    (_K.Key_F11, ALT, None, None, None),
+    (_K.Key_F11, META, None, None, None),
+    (_K.Key_F11, SHIFT, ("fullscreen",), ("fullscreen",), ("fullscreen",)),
+    (_K.Key_F11, KEYPAD, ("fullscreen",), ("fullscreen",), ("fullscreen",)),
     (_K.Key_PageDown, NO, ("smart", 1, KEY), ("smart", 1, KEY), ("screen", 1, KEY)),
     (_K.Key_Space, NO, ("smart", 1, KEY), ("smart", 1, KEY), ("screen", 1, KEY)),
     (_K.Key_PageUp, NO, ("smart", -1, KEY), ("smart", -1, KEY), ("screen", -1, KEY)),

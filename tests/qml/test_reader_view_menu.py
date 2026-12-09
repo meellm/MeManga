@@ -116,7 +116,8 @@ def test_the_view_button(qtbot, make_view, quick_window, find, make_item, assert
     page, _strip = _open(qtbot, quick_window, find)
     view = find(page, "readerView")
     x, y, width, height = _box(view)
-    assert x + width == pytest.approx(1100 - 14 - 104 - 10, abs=1)  # before the zoom group
+    # Before the zoom group, which is before the fullscreen button.
+    assert x + width == pytest.approx(1100 - 14 - 34 - 6 - 104 - 10, abs=1)
     assert height == pytest.approx(29, abs=2)
     assert y + height / 2 == pytest.approx(53 / 2, abs=1)
     text = find(page, "viewText")
