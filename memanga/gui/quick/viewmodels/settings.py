@@ -29,6 +29,7 @@ from ..core.errors import summarize_error
 from ..core.guard import guarded
 from ..core.weak import WeakCall
 from .settings_general import GeneralSettings
+from .settings_kindle import KindleSettings
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -54,6 +55,9 @@ RESET_DONE = "Settings reset to defaults"
 RESET_HOSTS = ("Settings reset to defaults.\nYour connection-check hosts were cleared; the "
                "built-in hosts are used after a restart.")
 RESET_FAILED = "The settings could not be reset: {}"
+# Drafted like any other value but never published: ``values`` carries
+# only "<key>_set" (whether text is typed), the tabs read it by secret().
+SECRETS = ("app_password",)
 
 
 def _weak(call: Callable) -> Callable:
@@ -80,7 +84,7 @@ class SettingsViewModel(QObject):
     fieldFocusRequested = Signal(str)
 
     def __init__(self, controller: Any = None, nav: Any = None, dialogs: Any = None, *,
-                 pickers: Any = None, fields: dict | None = None,
+                 pickers: Any = None, mail: dict | None = None, fields: dict | None = None,
                  effects: Iterable[tuple[Iterable[str], Callable]] = (),
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -102,8 +106,11 @@ class SettingsViewModel(QObject):
         self._values = self._compute()
         # The tabs' own view-models are children.
         self._general = GeneralSettings(self, controller, pickers, parent=self)
+        # ``mail``: the Kindle tab's mail functions (tests replace them).
+        self._kindle = KindleSettings(self, controller, **(mail or {}), parent=self)
         if fields is None:
             self._general.attach()
+            self._kindle.attach()
         if nav is not None:
             nav.register(PAGE, self.activate, self.deactivate)
 
@@ -122,6 +129,11 @@ class SettingsViewModel(QObject):
         return self._general
 
     general = Property(GeneralSettings, _get_general, constant=True)
+
+    def _get_kindle(self) -> KindleSettings:
+        return self._kindle
+
+    kindle = Property(KindleSettings, _get_kindle, constant=True)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -245,6 +257,10 @@ class SettingsViewModel(QObject):
         """The saved values (a copy)."""
         return dict(self._saved)
 
+    def secret(self, key: str) -> str:
+        """The drafted text of a secret field (not in ``values``)."""
+        return str(self._draft.get(key) or "") if key in SECRETS else ""
+
     def reload_from_config(self) -> None:
         """Read the saved values again; the keys the user changed keep
         their draft value."""
@@ -271,7 +287,8 @@ class SettingsViewModel(QObject):
         """Nothing is dropped: the draft and its errors stay."""
 
     def close(self) -> None:
-        """Stop following the page."""
+        """Stop following the page; a tab's running work is dropped."""
+        self._kindle.close()
         if self._nav is not None:
             self._nav.register(PAGE, None, None)
             self._nav = None
@@ -373,6 +390,13 @@ class SettingsViewModel(QObject):
             if values["dirty"] != dirty_before:
                 self.dirtyChanged.emit(values["dirty"])
 
+    def _published(self) -> dict:
+        values = copy.deepcopy(self._draft)
+        for key in SECRETS:
+            if key in values:
+                values[f"{key}_set"] = bool(values.pop(key))
+        return values
+
     def _compute(self) -> dict:
         self._dirty = any(not self._same(key, self._draft.get(key)) for key in self._saved)
         tab = self._tab if self._tab in self._built else (self._built[0] if self._built else "")
@@ -383,7 +407,7 @@ class SettingsViewModel(QObject):
                      for value, _label in TABS if value in self._built],
             "tab": tab,
             "hasFooter": bool(tab) and has_fields,
-            "values": copy.deepcopy(self._draft),
+            "values": self._published(),
             "errors": dict(self._errors),
             "dirty": self._dirty,
             "saveText": UNSAVED if self._dirty else SAVED,

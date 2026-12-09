@@ -158,12 +158,13 @@ def _applies(field: Field, draft: dict) -> bool:
 def write(config: Any, values: dict, fields: dict[str, Field] | None = None) -> None:
     """Set every field that applies, then save the config once. When the
     save fails, every changed path gets its old value back and the error
-    is raised on."""
+    is raised on. A field without a path (one its own ``write`` stores
+    elsewhere) has nothing to put back."""
     fields = _fields(fields)
     old: dict[str, Any] = {}
     for key, value in values.items():
         field = fields.get(key)
-        if field is None or not _applies(field, values):
+        if field is None or not field.path or not _applies(field, values):
             continue
         old.setdefault(field.path, copy.deepcopy(config.get(field.path)))
     try:

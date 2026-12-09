@@ -182,11 +182,16 @@ def test_a_replaced_template_is_said_in_the_toast_and_shown_in_the_field(made):
 def test_the_format_note_and_the_save_notice_for_kindle_delivery(made):
     made.g.setFormat("cbz")
     assert made.g.formatNote == ""  # saved to disk, not sent
-    made.config.set("delivery.mode", "email")
+    # The delivery mode is drafted on the Kindle & email tab; the note
+    # follows the draft, not the saved config.
+    made.vm.set("delivery_mode", "email")
+    assert made.g.formatNote == general.kindle_notice("email", "cbz")
     made.g.setFormat("pdf")
+    assert made.g.formatNote == ""
     made.g.setFormat("cbz")
     assert made.g.formatNote == general.kindle_notice("email", "cbz")
     assert made.vm.save() is True
+    assert made.config.data["delivery"]["mode"] == "email"
     assert made.toasts[-1] == ("Settings saved. " + general.kindle_notice("email", "cbz"),
                                "warning", 10_000)
     made.g.setFormat("epub")
@@ -194,11 +199,11 @@ def test_the_format_note_and_the_save_notice_for_kindle_delivery(made):
 
 
 # 22
-def test_general_is_the_only_built_tab(made):
-    assert made.vm.tabs == [{"value": "general", "label": "General"}]
+def test_general_is_the_first_built_tab(made):
+    assert made.vm.tabs[0] == {"value": "general", "label": "General"}
     assert (made.vm.tab, made.vm.hasFooter) == ("general", True)
-    assert set(made.vm.values) == {"download_dir", "output_format", "data_saver",
-                                   "max_concurrent", "naming_template"}
+    assert {"download_dir", "output_format", "data_saver", "max_concurrent",
+            "naming_template"} <= set(made.vm.values)
 
 
 def test_a_closed_settings_page_and_its_general_tab_go_with_the_last_reference(qapp):

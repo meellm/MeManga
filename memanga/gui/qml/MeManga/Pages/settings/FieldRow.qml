@@ -1,7 +1,9 @@
 // A settings row with a text field (Geist Mono 12.5 px, sunk, radius 10,
 // 260 wide unless narrower room) and optional buttons after it. Typing
 // changes the draft; the field takes the draft's value only when it
-// differs from its text, so typing never fights a binding.
+// differs from its text, so typing never fights a binding. A password
+// field never takes text from the draft (it is not published); it is
+// emptied when the draft holds no text for it any more (saved, discarded).
 import QtQuick
 import MeManga.Controls
 import MeManga.Theme
@@ -16,12 +18,18 @@ SettingRow {
     property string description: hint // what assistive tools read for the field
     property alias field: input
     readonly property string draftText: {
+        if (root.password)
+            return ""
         const value = root.vm !== null ? root.vm.values[root.settingKey] : undefined
         return value === undefined || value === null ? "" : String(value)
     }
+    readonly property bool secretSet: root.password && root.vm !== null
+                                      && root.vm.values[root.settingKey + "_set"] === true
     default property alias buttons: extra.data
 
     function syncText() {
+        if (root.password && root.secretSet)
+            return
         if (input.text !== root.draftText)
             input.text = root.draftText
     }
@@ -29,6 +37,7 @@ SettingRow {
     control: input
     preferredControlsWidth: fieldWidth + (extra.implicitWidth > 0 ? extra.implicitWidth + 16 : 0)
     onDraftTextChanged: syncText()
+    onSecretSetChanged: syncText()
     Component.onCompleted: syncText()
 
     TextField {

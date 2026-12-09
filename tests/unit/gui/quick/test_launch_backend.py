@@ -506,7 +506,7 @@ def test_the_settings_draft_is_made_at_start(qapp, config, state, qsettings, no_
         assert isinstance(services.pickers, NativePickers)
         assert services.pickers._window_of == services.chrome.window
         assert draft.general._pickers is services.pickers
-        assert draft.tabs == [{"value": "general", "label": "General"}]
+        assert [tab["value"] for tab in draft.tabs] == ["general", "kindle"]
         draft.dirtyChanged.emit(True)
         assert services.shell.settingsDirty is True
         draft.dirtyChanged.emit(False)
