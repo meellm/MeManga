@@ -38,4 +38,12 @@ StepBody {
         checked: root.flow.forget
         onToggled: root.flow.setForget(forget.checked)
     }
+
+    LinkButton {
+        objectName: "trackerLinkInstead"
+        visible: root.flow.linkInsteadShown
+        pal: root.pal
+        text: qsTr("Link by id or address instead")
+        onClicked: App.trackers.links.enterInstead()
+    }
 }

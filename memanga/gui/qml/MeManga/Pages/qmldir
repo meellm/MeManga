@@ -23,6 +23,7 @@ ProgressCard 1.0 detail/ProgressCard.qml
 ReadBar 1.0 detail/ReadBar.qml
 FactsGrid 1.0 detail/FactsGrid.qml
 SourcesCard 1.0 detail/SourcesCard.qml
+TrackersCard 1.0 detail/TrackersCard.qml
 OptionCards 1.0 detail/OptionCards.qml
 ModeCard 1.0 detail/ModeCard.qml
 KindleCard 1.0 detail/KindleCard.qml

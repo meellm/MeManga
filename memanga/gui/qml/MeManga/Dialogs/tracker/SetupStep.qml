@@ -166,4 +166,12 @@ StepBody {
         text: root.flow.primaryLabel
         onClicked: root.save()
     }
+
+    LinkButton {
+        objectName: "trackerLinkInstead"
+        visible: root.flow.linkInsteadShown
+        pal: root.pal
+        text: qsTr("Link by id or address instead")
+        onClicked: App.trackers.links.enterInstead()
+    }
 }

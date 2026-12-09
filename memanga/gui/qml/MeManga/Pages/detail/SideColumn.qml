@@ -1,8 +1,9 @@
 // The series page's left column: the cover (decorative: the title is
-// beside it), the read button, the sources card, then "Edit" and "Remove"
-// sharing a row. "Change", "Add one" and "Edit" open "Edit series";
-// "Remove" opens "Remove series". When the dialog closes and the page is
-// still shown, focus returns to the control that opened it.
+// beside it), the read button, the sources card, the trackers card, then
+// "Edit" and "Remove" sharing a row. "Change", "Add one" and "Edit" open
+// "Edit series"; "Remove" opens "Remove series"; a tracker's "Link" or
+// "Manage" opens the tracker dialog. When the dialog closes and the page
+// is still shown, focus returns to the control that opened it.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -23,6 +24,12 @@ Column {
         else
             App.editSeries.open(root.vm.title)
         if (App.dialogs.kind !== "edit")
+            root.editOpener = null
+    }
+    function track(opener, provider) {
+        root.editOpener = opener
+        App.trackers.links.open(provider)
+        if (App.dialogs.kind !== "tracker")
             root.editOpener = null
     }
     function remove(opener) {
@@ -89,6 +96,14 @@ Column {
         onChangeRequested: root.edit(sourcesCard.changeLink, false)
         onAddBackupRequested: root.edit(sourcesCard.addBackupLink, true)
         onMakePrimaryRequested: root.vm.makePrimary()
+    }
+
+    TrackersCard {
+        width: root.width
+        visible: rows.length > 0
+        pal: root.pal
+        rows: App.trackers.links.rows
+        onOpenRequested: (opener, provider) => root.track(opener, provider)
     }
 
     Row {

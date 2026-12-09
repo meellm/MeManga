@@ -1,14 +1,16 @@
 pragma ComponentBehavior: Bound
 // The tracker dialog (App.trackers): connecting or disconnecting an
 // account, titled with the tracker's name ("Disconnect AniList?" while
-// disconnecting), and Sync now, 640 wide. The body follows the step; the
+// disconnecting), Sync now, 640 wide, and a series' link to a tracker
+// ("Link to AniList", "Unlink from AniList"). The body follows the step; the
 // answers sit in the footer, with what Apply will do left of them on the
 // review. Enter presses the focused control only (it never applies); when
 // the step changes the focus moves to the step's first control (Cancel on
 // a question) and the step's text is announced. Closing during a save or
 // an apply is allowed: the save runs to its end and its outcome is a
 // toast; the apply stops between series and its outcome goes to
-// Notifications.
+// Notifications. While a link or unlink waits, closing cancels it; once
+// its job started the dialog stays until the result.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -20,21 +22,30 @@ Dialog {
     readonly property TrackersViewModel tr: App.trackers
     readonly property TrackerConnectFlow flow: tr ? tr.connectFlow : null
     readonly property TrackerSyncFlow sync: tr ? tr.sync : null
+    readonly property TrackerLinksFlow links: tr ? tr.links : null
     readonly property string step: tr ? tr.step : ""
     readonly property bool syncing: step.startsWith("sync_")
+    readonly property bool linking: step.startsWith("link_")
     readonly property bool cancelShown: ["setup", "waiting", "paste", "checking", "confirm",
                                          "disconnect", "sync_reading", "sync_review",
-                                         "sync_outdated"].indexOf(step) >= 0
+                                         "sync_outdated", "link_pick", "link_enter",
+                                         "link_unlink"].indexOf(step) >= 0
+                                        || (step === "link_working" && links.cancelShown)
     readonly property bool doneShown: ["connected", "disconnected", "blocked", "sync_empty",
-                                       "sync_done", "sync_failed"].indexOf(step) >= 0
+                                       "sync_done", "sync_failed", "link_manage",
+                                       "link_failed"].indexOf(step) >= 0
     readonly property bool readAgainShown: ["sync_review", "sync_outdated",
                                             "sync_failed"].indexOf(step) >= 0
     readonly property string announced: syncing ? (sync ? sync.text : "")
-                                                : (flow ? flow.text : "")
+                                      : linking ? (links ? links.text : "")
+                                      : (flow ? flow.text : "")
     // Where the focus goes on a new step.
     readonly property Item stepFocus: {
-        if (["confirm", "disconnect", "sync_reading"].indexOf(root.step) >= 0)
-            return cancel
+        if (["confirm", "disconnect", "sync_reading", "link_unlink",
+             "link_working"].indexOf(root.step) >= 0)
+            return cancel.visible ? cancel : null
+        if (root.step === "link_replace")
+            return back
         if (root.step === "sync_applying")
             return stop.visible ? stop : null
         if (root.step === "sync_outdated")
@@ -58,9 +69,11 @@ Dialog {
     title: tr ? tr.title : ""
     panelWidth: tr && tr.wide ? 640 : 540
     primaryEnabled: false
+    ownsClose: tr ? tr.holdsClose : false
     initialFocusItem: root.stepFocus
 
     onStepChanged: Qt.callLater(root.focusStep)
+    onCloseAsked: root.tr.closeAsked()
 
     TrackerSteps {
         id: stepLoader
@@ -139,7 +152,43 @@ Dialog {
                 visible: root.cancelShown
                 fill: "sunk2"
                 text: qsTr("Cancel")
-                onClicked: root.close()
+                onClicked: root.ownsClose ? root.tr.closeAsked() : root.close()
+            }
+
+            FooterPill {
+                id: back
+
+                objectName: "linkBack"
+                visible: root.step === "link_replace"
+                fill: "sunk2"
+                text: qsTr("Back")
+                onClicked: root.links.back()
+            }
+
+            FooterPill {
+                objectName: "linkReplace"
+                visible: root.step === "link_replace"
+                variant: "primary"
+                text: qsTr("Replace link")
+                onClicked: root.links.replace()
+            }
+
+            FooterPill {
+                objectName: "linkGo"
+                visible: root.step === "link_enter"
+                variant: "primary"
+                text: qsTr("Link")
+                Accessible.name: root.links ? qsTr("Link to %1").arg(root.links.name) : ""
+                onClicked: (stepLoader.item as EnterStep).submit()
+            }
+
+            FooterPill {
+                objectName: "linkUnlinkGo"
+                visible: root.step === "link_unlink"
+                variant: "danger"
+                text: qsTr("Unlink")
+                Accessible.name: root.links ? qsTr("Unlink from %1").arg(root.links.name) : ""
+                onClicked: root.links.unlink()
             }
 
             FooterPill {
@@ -164,9 +213,10 @@ Dialog {
                 objectName: "trackerDone"
                 visible: root.doneShown
                 variant: "primary"
-                text: root.step === "connected" || root.step === "disconnected"
+                text: root.flow && root.flow.continueLabel !== "" ? root.flow.continueLabel
+                    : ["connected", "disconnected", "link_manage"].indexOf(root.step) >= 0
                       ? qsTr("Done") : qsTr("Close")
-                onClicked: root.syncing ? root.close() : root.flow.done()
+                onClicked: root.syncing || root.linking ? root.close() : root.flow.done()
             }
         }
     ]

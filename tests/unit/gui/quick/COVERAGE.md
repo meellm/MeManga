@@ -1621,3 +1621,31 @@ with a connection and a toast when another tracker action runs.
 | D7, D10, the busy toast, the empty reads | `test_tracker_sync.py::test_sync_now_while_another_action_runs_is_a_toast`, `test_an_empty_read_and_a_read_of_nothing`, `test_the_duration_shows_only_over_a_minute`, `tests/qml/test_tracker_sync_dialog.py::test_the_footer_of_the_other_steps` |
 | D2, the dialog's width and footer | `tests/qml/test_tracker_sync_dialog.py::test_the_width_and_the_footer_of_each_step`, `test_a_sync_step_is_wide_and_a_connect_step_is_not` |
 | D9 and the lifetime | `test_tracker_sync.py::test_after_any_close_the_status_is_asked_again`, `test_nothing_follows_the_router_after_close` |
+
+## S36
+
+The series page's Trackers card and the tracker dialog's link steps:
+both trackers with their stored state and one button each, linking by
+id or page address with the replace question and every refusal,
+unlinking after the question, closing while a job waits, Sync now and
+Connect from the series card, "Last synced", and the tracker pages. The
+widget's block of separate Link, Open page and Unlink buttons is one
+"Link" or "Manage" button per tracker; the list of matching entries is
+the `tracker_matches` sample seam, whose picks are linked in memory only.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| `pages/test_detail_trackers.py::test_the_block_shows_what_is_stored_and_asks_no_tracker` | `test_tracker_links.py::test_not_linked_rows`, `test_linked_but_not_connected`, `test_needs_a_new_sign_in`, `test_linked_rows`, `test_retrying_and_damaged_rows`, `tests/qml/test_detail_trackers_card.py::test_the_card_sits_between_sources_and_the_actions` |
+| `pages/test_detail_trackers.py::test_link_by_keyboard_offline` | `test_tracker_links.py::test_link_sends_the_text_and_shows_the_card`, `tests/qml/test_tracker_link_steps.py::test_link_and_enter_send_the_text_once`, `tests/qml/test_detail_trackers_card.py::test_the_focus_returns_to_the_pressed_button` |
+| `pages/test_detail_trackers.py::test_unlink_asks_and_open_page_hands_over_the_built_address` | `test_tracker_links.py::test_unlink_asks_with_the_waiting_update`, `test_unlink_without_a_connection_closes`, `test_open_site_opens_the_stored_page`, `tests/qml/test_tracker_link_steps.py::test_the_card_without_a_connection` |
+| `pages/test_detail_trackers.py::test_a_link_waits_for_a_drain_and_nothing_outlives_its_dialog` | `test_tracker_links.py::test_link_while_the_service_is_busy_says_it_waits`, `test_close_while_the_request_waits_cancels_it`, `test_close_leaves_the_bus`, `test_a_deleted_flow_ignores_events` |
+| `test_tracker_link_requests.py::test_each_failure_from_its_cause_writes_nothing` | `test_tracker_links.py::test_each_refusal_returns_to_the_field`, `test_a_failed_unlink_is_shown` |
+| `test_tracker_link_requests.py::test_replace_drops_the_old_entry_and_mark_and_a_late_mark_is_not_read` | `test_tracker_links.py::test_another_id_asks_before_replacing` |
+| `test_tracker_link_requests.py::test_cancel_before_the_job_starts_writes_nothing`, `test_cancel_after_it_started_is_refused_and_the_result_comes` | `test_tracker_links.py::test_close_while_the_request_waits_cancels_it`, `test_close_after_the_job_started_waits_for_the_result`, `tests/qml/test_tracker_link_steps.py::test_the_close_button_while_the_job_runs` |
+| `test_tracker_link_requests.py::test_no_secret_or_typed_text_anywhere` | `test_tracker_links.py::test_typed_text_is_never_logged`, `test_each_refusal_returns_to_the_field` |
+| The other `test_tracker_link_requests.py` tests and `test_tracker_detail.py` | The service and the views, unchanged; covered by those tests |
+| D4, D5: connect first | `test_tracker_links.py::test_not_connected_and_not_linked_connects_first`, `test_continue_after_connecting_goes_to_picking`, `test_linked_without_a_connection_connects_then_returns`, `test_a_plain_connect_still_closes_with_done` |
+| The sample seam: matches and in-memory links | `seams/test_tracker_matches.py`, `test_tracker_links.py::test_a_sample_pick_writes_nothing`, `test_a_sample_unlink_and_its_page`, `test_a_match_with_a_ref_is_a_real_link`, `test_closing_forgets_the_search_and_the_text`, `test_no_match_found`, `test_add_by_name.py::test_the_seams_name_their_samples` |
+| D10, D11: Sync now and "Last synced" | `test_tracker_links.py::test_sync_now_hands_over_to_the_sync`, `test_the_card_says_when_it_was_synced`, `test_the_card_without_a_record_and_damaged` |
+| The card and the steps (sections 6, 8) | `tests/qml/test_detail_trackers_card.py`, `tests/qml/test_tracker_link_steps.py` |
+| Rows follow the events and the reload | `test_tracker_links.py::test_rows_follow_the_events_and_the_reload`, `test_open_chooses_the_step_by_the_pair`, `test_trackers_vm.py::test_it_refreshes_on_reload` |

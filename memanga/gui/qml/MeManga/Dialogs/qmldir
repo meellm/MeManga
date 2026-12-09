@@ -38,3 +38,7 @@ LineList 1.0 tracker/LineList.qml
 SyncReviewStep 1.0 tracker/SyncReviewStep.qml
 SyncHeldRow 1.0 tracker/SyncHeldRow.qml
 SyncDoneStep 1.0 tracker/SyncDoneStep.qml
+ManageStep 1.0 tracker/ManageStep.qml
+PickStep 1.0 tracker/PickStep.qml
+MatchEntry 1.0 tracker/MatchEntry.qml
+EnterStep 1.0 tracker/EnterStep.qml

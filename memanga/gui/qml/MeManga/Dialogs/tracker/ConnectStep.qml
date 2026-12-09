@@ -2,7 +2,8 @@ pragma ComponentBehavior: Bound
 // The tracker dialog's "intro" and "waiting" steps: what went wrong, the
 // step's paragraphs, the primary pill (left aligned: "Connect AniList",
 // or "Waiting…", which opens the sign-in page again) and the links that
-// apply: "Copy sign-in address" and "Paste the address instead".
+// apply: "Copy sign-in address", "Paste the address instead" and, when
+// opened from a series' trackers, "Link by id or address instead".
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -46,7 +47,7 @@ StepBody {
 
     Row {
         spacing: 16
-        visible: copy.visible || paste.visible
+        visible: copy.visible || paste.visible || instead.visible
 
         LinkButton {
             id: copy
@@ -66,6 +67,16 @@ StepBody {
             pal: root.pal
             text: qsTr("Paste the address instead")
             onClicked: root.flow.pasteInstead()
+        }
+
+        LinkButton {
+            id: instead
+
+            objectName: "trackerLinkInstead"
+            visible: root.flow.linkInsteadShown
+            pal: root.pal
+            text: qsTr("Link by id or address instead")
+            onClicked: App.trackers.links.enterInstead()
         }
     }
 }

@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 // The body of the tracker dialog: the step's component, by step name
 // (App.trackers.step). The account steps read the connect flow; the Sync
-// now steps read the sync flow.
+// now steps read the sync flow; the link_ steps read the links flow.
 import QtQuick
 import MeManga.Backend
 import MeManga.Theme
@@ -13,11 +13,12 @@ Loader {
     required property TrackersViewModel tr
     readonly property TrackerConnectFlow flow: tr ? tr.connectFlow : null
     readonly property TrackerSyncFlow sync: tr ? tr.sync : null
+    readonly property TrackerLinksFlow links: tr ? tr.links : null
     readonly property string step: tr ? tr.step : ""
 
     objectName: "trackerStep_" + root.step
     width: parent ? parent.width : 0
-    active: root.flow !== null && root.sync !== null
+    active: root.flow !== null && root.sync !== null && root.links !== null
     sourceComponent: {
         switch (root.step) {
         case "setup":
@@ -45,6 +46,18 @@ Loader {
         case "sync_outdated":
         case "sync_failed":
             return syncEndStep
+        case "link_pick":
+            return pickStep
+        case "link_enter":
+            return enterStep
+        case "link_manage":
+            return manageStep
+        case "link_working":
+            return linkWorkingStep
+        case "link_replace":
+        case "link_unlink":
+        case "link_failed":
+            return linkQuestionStep
         default:
             return questionStep
         }
@@ -141,6 +154,51 @@ Loader {
             paragraphs: root.sync ? [root.sync.status] : []
             listHeading: root.sync ? root.sync.notesHeading : ""
             lines: root.sync ? root.sync.noteLines : []
+        }
+    }
+
+    Component {
+        id: pickStep
+
+        PickStep {
+            pal: root.pal
+            links: root.links
+        }
+    }
+
+    Component {
+        id: enterStep
+
+        EnterStep {
+            pal: root.pal
+            links: root.links
+        }
+    }
+
+    Component {
+        id: manageStep
+
+        ManageStep {
+            pal: root.pal
+            links: root.links
+        }
+    }
+
+    Component {
+        id: linkWorkingStep
+
+        WorkingStep {
+            pal: root.pal
+            paragraphs: root.links ? [root.links.text] : []
+        }
+    }
+
+    Component {
+        id: linkQuestionStep
+
+        ResultStep {
+            pal: root.pal
+            paragraphs: root.links ? [root.links.text] : []
         }
     }
 }
