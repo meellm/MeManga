@@ -6,7 +6,9 @@ macOS runners do report a Metal device (a paravirtual one), yet the
 first frame drawn with it never comes back and holds the main thread.
 The self-test therefore uses Qt Quick's software renderer on an Intel
 Mac and wherever Metal has no device: it checks that the interface
-loads, not the GPU.
+loads, not the GPU. On an Intel Mac even the software renderer's first
+frame never comes back through the window system, so there the
+self-test also runs on Qt's offscreen platform (no window is shown).
 """
 
 from __future__ import annotations
@@ -46,6 +48,17 @@ def software_reason(metal: bool | None, machine: str | None = None) -> str | Non
     (``platform.machine()`` by default)."""
     if metal is False:
         return "no Metal device"
+    if (machine if machine is not None else platform.machine()) == "x86_64":
+        return "an Intel Mac"
+    return None
+
+
+def offscreen_reason(system: str | None = None, machine: str | None = None) -> str | None:
+    """Why the self-test should run on Qt's offscreen platform, or None.
+    ``system`` is ``sys.platform`` and ``machine`` the processor
+    (``platform.machine()``) by default."""
+    if (system if system is not None else sys.platform) != "darwin":
+        return None
     if (machine if machine is not None else platform.machine()) == "x86_64":
         return "an Intel Mac"
     return None

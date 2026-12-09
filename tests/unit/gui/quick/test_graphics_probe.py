@@ -72,3 +72,31 @@ def test_qt_chooses_on_apple_silicon():
 def test_the_processor_defaults_to_this_machine(monkeypatch):
     monkeypatch.setattr(graphics.platform, "machine", lambda: "x86_64")
     assert graphics.software_reason(True) == "an Intel Mac"
+
+
+def test_the_offscreen_platform_on_an_intel_mac_only():
+    # Even the software renderer's first frame stalls there in a window.
+    assert graphics.offscreen_reason("darwin", "x86_64") == "an Intel Mac"
+    assert graphics.offscreen_reason("darwin", "arm64") is None
+    assert graphics.offscreen_reason("linux", "x86_64") is None
+    assert graphics.offscreen_reason("win32", "x86_64") is None
+
+
+def test_the_launcher_sets_the_offscreen_platform_before_the_application(monkeypatch):
+    from memanga.gui.quick import launch
+
+    said = []
+    monkeypatch.setattr(launch, "_say", said.append)
+    monkeypatch.delenv("QT_QPA_PLATFORM", raising=False)
+    monkeypatch.setattr(graphics, "offscreen_reason", lambda: "an Intel Mac")
+    launch._choose_platform()
+    assert launch.os.environ["QT_QPA_PLATFORM"] == "offscreen"
+    assert said == ["an Intel Mac: the self-test runs on the offscreen platform"]
+    # A platform chosen through the environment is kept.
+    monkeypatch.setenv("QT_QPA_PLATFORM", "cocoa")
+    launch._choose_platform()
+    assert launch.os.environ["QT_QPA_PLATFORM"] == "cocoa"
+    monkeypatch.delenv("QT_QPA_PLATFORM")
+    monkeypatch.setattr(graphics, "offscreen_reason", lambda: None)
+    launch._choose_platform()
+    assert "QT_QPA_PLATFORM" not in launch.os.environ

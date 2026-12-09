@@ -298,6 +298,20 @@ def _graphics_line(window=None) -> str:
     return f"graphics requested={api.name}{used} {env}"
 
 
+def _choose_platform() -> None:
+    """On an Intel Mac run the self-test on Qt's offscreen platform (see
+    ``platform.graphics``), before the application exists. A platform
+    chosen through QT_QPA_PLATFORM is kept."""
+    from .platform.graphics import offscreen_reason
+
+    if os.environ.get("QT_QPA_PLATFORM"):
+        return
+    reason = offscreen_reason()
+    if reason is not None:
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        _say(f"{reason}: the self-test runs on the offscreen platform")
+
+
 def _choose_graphics() -> bool:
     """On an Intel Mac, or a Mac without a Metal device, draw the self-test
     with Qt Quick's software renderer (see ``platform.graphics``). A backend
@@ -407,6 +421,7 @@ def verify(*, deadline_seconds: float = VERIFY_DEADLINE_S, exit_process=os._exit
         if (sys.platform.startswith("linux") and not os.environ.get("DISPLAY")
                 and not os.environ.get("WAYLAND_DISPLAY")):
             os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        _choose_platform()
         # Qt logs the graphics backend it picks (on standard error).
         os.environ.setdefault("QSG_INFO", "1")
         deadline.enter("application")
