@@ -37,7 +37,10 @@ class FakeWorker:
     ``download_counts()`` returns ``counts``. ``search_manga`` records
     ``(query, sources)`` in ``searches`` and returns the next seq (or
     ``search_answer`` when set); ``count_chapters`` records ``(source,
-    url)`` in ``counts_asked`` and raises while ``counts_fail``."""
+    url)`` in ``counts_asked`` and raises while ``counts_fail``.
+    ``download_chapter`` records its arguments in ``downloads`` and admits
+    nothing (None); ``active_tasks`` maps queued task ids to their cancel
+    flags, empty unless a test fills it."""
 
     def __init__(self, calls=None):
         self.calls = calls if calls is not None else []
@@ -54,6 +57,8 @@ class FakeWorker:
         self.search_answer = None
         self.counts_asked = []
         self.counts_fail = False
+        self.downloads = []
+        self.active_tasks = {}
 
     def submit_task(self, fn):
         if self.stopped:
@@ -81,6 +86,10 @@ class FakeWorker:
         self.counts_asked.append((source, url))
         if self.counts_fail:
             raise RuntimeError("count pool gone")
+
+    def download_chapter(self, **kwargs):
+        self.downloads.append(kwargs)
+        return None
 
     def download_counts(self):
         return dict(self.counts)

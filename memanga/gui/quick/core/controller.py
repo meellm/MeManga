@@ -19,8 +19,10 @@ from ... import tracker_service
 from ...events import EventBus
 from ...workers import check_failed_outright, source_hold_message
 from ....perf import timed
+from .admission import Admission
 from .auto_check import AutoCheck
 from .batches import DownloadBatches
+from .guard import guarded
 from .new_chapters import NewChapters
 from .notifier import Notifier
 from .tasks import Tasks
@@ -120,6 +122,8 @@ class AppController(QObject):
         self._subscribe("download_cancelled", self.batches.on_download_cancelled)
         self._subscribe("source_hold", self.on_source_hold)
         self._subscribe("source_resumed", self.on_source_resumed)
+        # Queues what a check found, after the controller's own handling.
+        self.admission = Admission(self)
         self._subscribe("check_complete", self.on_check_complete)
         # After the row above: the controller writes last_check first.
         self.auto_check = AutoCheck(self, self)
@@ -181,6 +185,9 @@ class AppController(QObject):
     def on_check_complete(self, data) -> None:
         with timed("gui.check_complete"):
             self._handle_check_complete(data)
+        # Then what the check queues and its one toast (the widget's
+        # Downloads page did this after the window's own handling).
+        guarded(self.admission.on_check_complete)(data)
 
     def _handle_check_complete(self, data) -> None:
         if self.closing:
@@ -283,6 +290,7 @@ class AppController(QObject):
         # its Details button.
         self.notifier.error(f"Check failed: {title}", error)
         logger.error("Check failed: %s: %s", title, error)
+        guarded(self.admission.on_check_error)(data)
 
     def on_source_hold(self, data) -> None:
         """A source asked us to wait: one notification per hold, saying

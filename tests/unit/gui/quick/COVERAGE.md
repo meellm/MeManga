@@ -113,8 +113,8 @@ closing, delivery through the event bus, the count of chapters saved while
 closing, the badge rules of each `NewChapters` method and the "I'm on chapter
 N" threshold.
 
-Left for S19 (Downloads page): the `TestDownloadsQueueing` badge tests that
-go through the page's check handling (`test_auto_badge_clears_after_batch_finishes`,
+Ported in S19 (`test_admission.py`, same names): the `TestDownloadsQueueing`
+badge tests that go through the page's check handling (`test_auto_badge_clears_after_batch_finishes`,
 `test_auto_badge_keeps_failed_batch_count`,
 `test_auto_badge_accounts_for_skipped_downloaded_chapters`,
 `test_overlapping_duplicate_check_waits_for_original_terminal_event`,
@@ -1129,3 +1129,20 @@ the recent searches (SR04, SR07, SR09).
 | `pages/test_pages.py::TestSearchPage::test_no_recent_chip_row` | Replaced by design: the new page shows the recent searches. `test_search_vm.py::test_a_search_is_recorded_as_recent`, `test_a_search_without_sources_is_not_recorded`, `test_run_recent_sets_the_field_and_searches`, `tests/qml/test_search_page.py::test_recent_chips_show_when_idle_and_run` |
 | (no widget test) the language of a source and the filter | `seams/test_languages.py` (all), `test_search_vm.py::test_ticked_languages_narrow_the_sources`, `test_the_summary_text`, `test_the_choice_is_stored_and_read_back`, `test_a_malformed_stored_value_is_none`, `test_clear_unticks_everything`, `test_ticked_languages_without_a_source_refuse_the_search`, `test_the_meta_names_the_language`, `test_without_the_seam_the_pill_is_hidden`, `test_search_model.py::test_the_meta_names_the_language` |
 | (no widget test) the Language pill and panel, Install, Copy details by keyboard | `tests/qml/test_search_page.py::test_the_pills`, `test_the_language_panel_opens_under_the_pill`, `test_ticking_keeps_the_panel_open_and_updates_the_pill`, `test_the_find_field_filters_the_list`, `test_esc_closes_and_returns_focus_to_the_pill`, `test_the_list_never_passes_232`, `test_copy_details_is_reachable_by_tab_and_activates_with_return`, `test_search_vm.py::test_install_opens_settings_advanced` |
+
+## S19
+
+Queueing after a check (DL11): `core/admission.py`, called by the
+controller after its own check handling (`test_admission.py`).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_pages.py::TestDownloadsQueueing`: `test_explicit_download_queues_manual_manga`, `test_queued_jobs_carry_shared_email_settings`, `test_queued_jobs_stay_local_without_email_delivery`, `test_only_explicit_requests_are_marked_explicit`, `test_background_sweep_does_not_queue_manual_manga`, `test_background_sweep_queues_entry_without_mode`, `test_correlated_check_complete_does_not_toast_manual_results`, `test_explicit_download_skips_already_downloaded`, `test_redownload_request_queues_saved_chapters`, `test_redownload_flag_needs_an_explicit_request`, `test_large_explicit_request_admits_each_missing_chapter_once` | `test_admission.py`, same names |
+| `pages/test_pages.py::TestDownloadsQueueing`: `test_auto_badge_clears_after_batch_finishes`, `test_auto_badge_keeps_failed_batch_count`, `test_auto_badge_accounts_for_skipped_downloaded_chapters`, `test_overlapping_duplicate_check_waits_for_original_terminal_event`, `test_immediate_terminal_event_settles_pre_registered_task`, `test_unrelated_same_title_completion_does_not_consume_batch` | `test_admission.py`, same names (the window's download handlers are the controller's batches) |
+| `pages/test_pages.py::TestDownloadsQueueing::test_check_that_checked_nothing_claims_no_success`, `test_check_with_results_keeps_its_outcome` | `test_admission.py`, same names (toasts, check history, the "Synced" nudge); the widget sidebar's sync text is not part of this slice |
+| `pages/test_pages.py::TestDownloadsQueueing::test_manual_badge_unchanged_after_download_error`, `..._after_download_cancelled`, `test_auto_batch_cancelled_uses_task_id_title_fallback` | `test_new_chapters.py` (S06) |
+| `pages/test_pages.py::TestDownloadsPage::test_check_error_toast_is_short_and_redacted` | `test_admission.py`, same name |
+| `pages/test_reader_prefetch.py::TestSilentFallbackErrors::test_downloads_toast_skipped_for_correlated_error` | `test_admission.py::test_check_error_toast_is_short_and_redacted` (its last step) |
+| `pages/test_downloads_page.py::test_admission_says_what_really_happened`, `test_second_identical_request_is_only_already_queued`, `test_admission_reads_per_manga_not_per_chapter`, `test_retry_failed_admission_queues_saved_chapters`, `test_redownload_names_only_saved_chapters_as_again` | `test_admission.py`, same names |
+| `pages/test_downloads_page.py::test_sidebar_counts_the_queue_after_an_explicit_request` | `test_admission.py`, same name (`downloads_admitted` carries the count; the sidebar reads it) |
+| (no widget test) the order and the one toast | `test_admission.py::test_auto_series_are_queued_after_the_controller_handled_the_check`, `test_one_toast_per_check`, `test_nothing_is_queued_while_closing`, `test_a_failed_retry_check_ends_the_retry`, `test_a_correlated_check_keeps_the_retry_waiting`, `test_an_admission_error_is_logged_and_does_not_escape`, `test_the_check_handling_logs_no_error` |
