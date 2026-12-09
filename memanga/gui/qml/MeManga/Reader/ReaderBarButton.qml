@@ -2,7 +2,9 @@
 // glyph and a 13 px Medium label in ink2; hovered, a sunk2 fill and ink.
 // Reached by Tab only (as the widget reader's bar). Reading keys pressed
 // while it has focus go to the page first (`vm.key`); Tab, Space and
-// Enter stay with the button.
+// Enter stay with the button (an auto-repeated Return clicks nothing).
+// Other bar controls replace the background and content and keep this
+// key rule.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -16,6 +18,7 @@ T.AbstractButton {
     property Scheme pal: Theme.palette
     property string glyph: ""
     property string toolTip: ""
+    property real cornerRadius: 8
 
     hoverEnabled: true
     focusPolicy: Qt.TabFocus
@@ -40,7 +43,8 @@ T.AbstractButton {
         case Qt.Key_Return:
         case Qt.Key_Enter:
             event.accepted = true
-            root.clicked()
+            if (!event.isAutoRepeat)
+                root.clicked()
             return
         default:
             event.accepted = root.vm.key(event.key, event.modifiers, event.isAutoRepeat)
@@ -49,7 +53,7 @@ T.AbstractButton {
 
     background: Rectangle {
         objectName: "barButtonFill"
-        radius: 8
+        radius: root.cornerRadius
         color: root.hovered || root.down ? root.pal.sunk2 : "transparent"
     }
 
@@ -85,7 +89,7 @@ T.AbstractButton {
     FocusRing {
         pal: root.pal
         active: root.visualFocus
-        cornerRadius: 8
+        cornerRadius: root.cornerRadius
     }
 
     TooltipLoader {

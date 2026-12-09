@@ -15,7 +15,7 @@ from PySide6.QtCore import QObject, Signal
 
 from memanga.gui.pages.reader_layout import Anchor
 from memanga.gui.quick.reader import session as session_module
-from memanga.gui.quick.reader.position import Saved
+from memanga.gui.quick.reader.position import PagedPlace, Saved
 from memanga.gui.quick.reader.session import (FAILED, IDLE, NOT_IN_LIBRARY, OPEN, OPENING,
                                               UNAVAILABLE, ReaderSession)
 
@@ -499,3 +499,31 @@ def test_a_save_at_the_start_clears_the_record(make_session, library, state, qui
     _source(session, (Anchor(0, 0.01), 7.0, 2000.0, False))
     session.save_position()
     assert state.get_reader_position(TITLE, "2") is None
+
+
+# ── S53: the series' layout and a paged place ───────────────────────
+
+def test_open_resolves_the_series_options(make_session, library, config, quick_open):
+    session = make_session()
+    assert session.options["mode"] == "continuous"
+    config.set("manga", [dict(MANGA, reader_mode="single", reader_fit="width")])
+    session.open(MANGA, TITLE, "2", entering=False)
+    assert (session.options["mode"], session.options["fit"]) == ("single", "width")
+    config.set("manga", [dict(MANGA, reader_mode="double")])
+    session.open(MANGA, TITLE, "1", entering=False)
+    assert session.options["mode"] == "double"
+    session.open(None, "Elsewhere", "1", entering=False)  # not in the library
+    assert session.options["mode"] == "continuous"
+
+
+def test_a_paged_place_saves_its_view(make_session, library, state, quick_open):
+    session = make_session()
+    session.open(MANGA, TITLE, "3", entering=False)
+    views = ((0, 0), (1, 2), (3, 3))
+    _source(session, PagedPlace("double", views, 2))
+    session.save_position()
+    record = state.get_reader_position(TITLE, "3")
+    assert (record["mode"], record["page_index"], record["page_count"]) == ("double", 1, 4)
+    _source(session, PagedPlace("double", views, 0))
+    session.save_position()
+    assert state.get_reader_position(TITLE, "3") is None  # the first view clears

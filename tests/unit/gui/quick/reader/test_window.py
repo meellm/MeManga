@@ -13,7 +13,8 @@ import pytest
 from memanga.gui.pages.reader_layout import Anchor
 from memanga.gui.pages.reader_pages import DECODE_TOO_LARGE
 from memanga.gui.quick.reader.image_cache import ImageCache
-from memanga.gui.quick.reader.position import Saved
+from memanga.gui.quick.reader import paged as paged_module
+from memanga.gui.quick.reader.position import PagedPlace, Saved
 from memanga.gui.quick.reader.window import (EMPTY, FAILED, PREVIEW, SHARP, TOO_LARGE,
                                              PageWindow)
 
@@ -31,20 +32,23 @@ def key(page, raster=RASTER):
 class Strip:
     """A window on a fake loader, its deferred passes and its signals."""
 
-    def __init__(self, refs, *, cache=None, ratio=1.0, viewport=(WIDTH, HEIGHT), saved=None):
+    def __init__(self, refs, *, cache=None, ratio=1.0, viewport=(WIDTH, HEIGHT), saved=None,
+                 options=None):
         self.loader = FakeLoader()
         self.deferred = []
         self.window = PageWindow(None, loader=self.loader, cache=cache,
                                  defer=self.deferred.append)
         self.scrolls = []
         self.signals = []
-        self.window.scroll_requested.connect(lambda y: self.scrolls.append(y))
-        self.window.scroll_requested.connect(lambda _y: self.signals.append("scroll"))
+        self.places = []
+        self.window.place_requested.connect(lambda x, y: self.places.append((x, y)))
+        self.window.place_requested.connect(lambda _x, y: self.scrolls.append(y))
+        self.window.place_requested.connect(lambda _x, _y: self.signals.append("scroll"))
         self.window.geometry_changed.connect(lambda: self.signals.append("geometry"))
         self.window.rows_changed.connect(lambda: self.signals.append("rows"))
         if viewport is not None:
             self.window.set_viewport(viewport[0], viewport[1], ratio)
-        self.window.open(refs, saved)
+        self.window.open(refs, saved, options=options)
 
     def row(self, page):
         for row in self.window.rows():
@@ -97,19 +101,19 @@ def test_nothing_is_requested_before_the_strip_reports_its_size(strip):
 # 13
 def test_scrolling_moves_the_window_and_travel_flips_with_the_dominant_page(strip):
     s = strip()
-    s.window.scrolled(5 * 1080)
+    s.window.scrolled(0, 5 * 1080)
     # The visible page, three ahead, then one behind.
     assert s.new_requests(4) == [key(5), key(6), key(7), key(8), key(4)]
     assert s.pages_kept() == list(range(3, 10))
     # Up a little: page 5 still dominates, travel stays down (page 4 is
     # still queued; page 3 is the one behind now).
     mark = len(s.loader.requests)
-    s.window.scrolled(5 * 1080 - 100)
+    s.window.scrolled(0, 5 * 1080 - 100)
     assert s.new_requests(mark) == [key(3)]
     assert s.window.travel == 1
     # Page 4 now dominates: three behind (now ahead), one the other way.
     mark = len(s.loader.requests)
-    s.window.scrolled(5 * 1080 - 400)
+    s.window.scrolled(0, 5 * 1080 - 400)
     assert s.window.travel == -1
     assert s.new_requests(mark) == [key(2), key(1)]
     assert s.pages_kept() == list(range(0, 8))
@@ -117,11 +121,11 @@ def test_scrolling_moves_the_window_and_travel_flips_with_the_dominant_page(stri
 
 def test_a_scroll_inside_one_page_requests_nothing(strip):
     s = strip()
-    s.window.scrolled(5 * 1080)
+    s.window.scrolled(0, 5 * 1080)
     mark, cancels = len(s.loader.requests), len(s.loader.cancels)
     s.signals.clear()
-    s.window.scrolled(5 * 1080 + 1)
-    s.window.scrolled(5 * 1080 + 200)
+    s.window.scrolled(0, 5 * 1080 + 1)
+    s.window.scrolled(0, 5 * 1080 + 200)
     assert len(s.loader.requests) == mark and len(s.loader.cancels) == cancels
     assert s.signals == []
 
@@ -132,7 +136,7 @@ def test_scrolling_keeps_memory_bounded(strip):
     for page in range(4):
         deliver(s.window, s.loader, key(page))
     assert set(s.window.shown) == {0, 1, 2, 3}
-    s.window.scrolled(20 * 1080)
+    s.window.scrolled(0, 20 * 1080)
     assert s.loader.cancels[-1] == {key(p) for p in range(19, 24)}
     assert s.window.shown == {}
     assert s.pages_kept() == list(range(18, 25))
@@ -143,7 +147,7 @@ def test_previews_are_released_outside_the_reading_window(strip):
     deliver(s.window, s.loader, key(0))
     s.window.set_viewport(WIDTH, HEIGHT, 2.0)  # now wanted at 800 x 1200
     assert s.row(0)[STATE] == PREVIEW
-    s.window.scrolled(30 * 1080)
+    s.window.scrolled(0, 30 * 1080)
     assert 0 not in s.window.shown and s.row(0) is None
 
 
@@ -174,9 +178,9 @@ def test_a_cached_raster_is_shown_without_a_request(strip):
     s = strip()
     for page in range(4):
         deliver(s.window, s.loader, key(page))
-    s.window.scrolled(20 * 1080)
+    s.window.scrolled(0, 20 * 1080)
     mark = len(s.loader.requests)
-    s.window.scrolled(0)
+    s.window.scrolled(0, 0)
     assert not set(s.new_requests(mark)) & {key(p) for p in range(4)}
     # Going up: kept are page 0 and one below it, plus the slack page.
     assert s.pages_kept() == [0, 1, 2]
@@ -211,9 +215,9 @@ def test_failed_page_shows_placeholder_and_is_not_retried(strip):
     assert row[STATE] == FAILED and row[TILES] == []
     assert row[MESSAGE] == "Page 1 couldn't be loaded."
     assert row[DESCRIPTION] == "Couldn't be loaded"
-    s.window.scrolled(5 * 1080)
+    s.window.scrolled(0, 5 * 1080)
     mark = len(s.loader.requests)
-    s.window.scrolled(0)
+    s.window.scrolled(0, 0)
     assert key(0) not in s.new_requests(mark)
     assert s.row(0)[STATE] == FAILED
 
@@ -242,7 +246,7 @@ def test_over_limit_page_says_it_is_too_large(strip):
 # 19
 def test_real_sizes_lay_out_again_once_holding_the_position(strip):
     s = strip()
-    s.window.scrolled(2 * 1080 + 540)  # half way down page 3
+    s.window.scrolled(0, 2 * 1080 + 540)  # half way down page 3
     deliver(s.window, s.loader, key(0), natural=(1000, 1000))
     deliver(s.window, s.loader, key(1), natural=(800, 600))
     assert len(s.deferred) == 1
@@ -302,7 +306,7 @@ def test_a_height_change_lays_nothing_out(strip):
 
 def test_a_column_change_lays_out_once_after_the_debounce(strip):
     s = strip()
-    s.window.scrolled(2 * 1080 + 540)
+    s.window.scrolled(0, 2 * 1080 + 540)
     geometry = s.window.geometry
     s.window.set_viewport(600, HEIGHT, 1.0)
     assert s.window.geometry is geometry
@@ -373,7 +377,7 @@ def test_cache_budget_holds_while_reading_through(strip):
     s = strip(cache=ImageCache(budget))
     delivered = set()
     for page in range(40):
-        s.window.scrolled(page * 1080)
+        s.window.scrolled(0, page * 1080)
         for wanted in list(s.loader.pending):
             if wanted not in delivered:
                 delivered.add(wanted)
@@ -446,7 +450,7 @@ def test_a_ratio_record_resolves_through_the_real_layout(strip):
 # 7
 def test_the_user_scrolling_first_drops_the_saved_place(strip):
     s = strip(viewport=None, saved=Saved(anchor=Anchor(12, 0.4)))
-    s.window.scrolled(0.0, True)
+    s.window.scrolled(0, 0.0, True)
     assert s.window.restoring is False
     s.window.set_viewport(WIDTH, HEIGHT, 1.0)
     assert s.scrolls == []
@@ -455,7 +459,7 @@ def test_the_user_scrolling_first_drops_the_saved_place(strip):
 
 def test_the_readers_own_scroll_keeps_the_saved_place(strip):
     s = strip(viewport=None, saved=Saved(anchor=Anchor(12, 0.4)))
-    s.window.scrolled(0.0, False)
+    s.window.scrolled(0, 0.0, False)
     assert s.window.restoring is True
 
 
@@ -494,7 +498,7 @@ BELOW = 3 * 1080 + 30 + 1080 + 540  # half way down page 6 (index 5)
 def test_failed_small_page_keeps_its_message_readable(strip):
     s = strip(_small_third_page())
     assert key(3, SMALL) in s.loader.requests
-    s.window.scrolled(BELOW)
+    s.window.scrolled(0, BELOW)
     s.scrolls.clear()
     deliver(s.window, s.loader, key(3, SMALL), failed=True)
     row = s.row(3)
@@ -515,7 +519,7 @@ def test_a_too_large_small_page_gets_the_smaller_slot(strip):
 
 def test_a_failed_page_of_full_size_moves_nothing(strip):
     s = strip()
-    s.window.scrolled(2 * 1080)
+    s.window.scrolled(0, 2 * 1080)
     s.scrolls.clear()
     deliver(s.window, s.loader, key(2), failed=True)
     assert s.scrolls == []
@@ -525,7 +529,7 @@ def test_a_failed_page_of_full_size_moves_nothing(strip):
 # 10
 def test_failed_page_retries_once_per_request(strip):
     s = strip(_small_third_page())
-    s.window.scrolled(BELOW)
+    s.window.scrolled(0, BELOW)
     deliver(s.window, s.loader, key(3, SMALL), failed=True)
     mark = len(s.loader.requests)
     s.scrolls.clear()
@@ -538,7 +542,7 @@ def test_failed_page_retries_once_per_request(strip):
 
 def test_retry_keeps_the_reading_position(strip):
     s = strip(_small_third_page())
-    s.window.scrolled(BELOW)
+    s.window.scrolled(0, BELOW)
     deliver(s.window, s.loader, key(3, SMALL), failed=True)
     s.scrolls.clear()
     s.window.retry(3)
@@ -567,3 +571,186 @@ def test_retry_visible_retries_only_failed_pages_on_screen(strip):
     assert s.window.retry_visible() == 1  # only the first page is on screen
     assert s.new_requests(mark) == [key(0)]
     assert 1 in s.window.failed and 0 not in s.window.failed
+
+
+# ── S53: single pages and two-page spreads ──────────────────────────
+
+SINGLE = {"mode": "single"}
+DOUBLE = {"mode": "double"}
+FITTED = (440, 660)  # an 800 x 1200 page fitted to the 1100 x 696 view
+
+
+def paged_key(page, raster=FITTED):
+    return (page, raster[0], raster[1])
+
+
+# 11
+def test_single_mode_prefetches_next_pages(strip):
+    s = strip(options=SINGLE)
+    assert s.loader.requests == [paged_key(0), paged_key(1), paged_key(2), paged_key(3)]
+    assert s.pages_kept() == [0]
+    assert (s.window.view_count(), s.window.view_at()) == (40, 0)
+    assert s.row(0)[2:6] == (330, 18, 440, 660)
+
+
+def test_double_mode_prefetches_whole_spreads(strip):
+    s = strip(options=DOUBLE)
+    assert s.window.views[:4] == [(0, 0), (1, 2), (3, 4), (5, 6)]
+    assert s.loader.requests == [paged_key(page) for page in range(7)]
+    assert s.pages_kept() == [0]
+
+
+# 12
+def test_prefetched_view_shows_at_once_on_a_visible_reader(strip):
+    s = strip(options=SINGLE)
+    deliver(s.window, s.loader, paged_key(1))
+    assert s.pages_kept() == [0]  # decoded ahead, not shown yet
+    assert s.window.step(1) is True
+    assert s.pages_kept() == [1]
+    assert s.row(1)[STATE] == SHARP
+    assert s.window.view_at() == 1
+
+
+def test_resize_then_page_turn_shows_the_page_at_once(strip):
+    s = strip(options=SINGLE)
+    s.window.set_viewport(WIDTH, 596, 1.0)
+    assert s.window.geometry.sizes[0] == FITTED  # nothing before the debounce
+    s.window._on_resize_timeout()
+    small = (373, 560)
+    assert s.window.geometry.sizes[0] == small
+    assert paged_key(1, small) in s.loader.requests
+    deliver(s.window, s.loader, paged_key(1, small))
+    s.window.step(1)
+    assert s.row(1)[STATE] == SHARP
+
+
+def test_travel_backward_flips_the_plan_and_the_ends_stop(strip):
+    s = strip(options=SINGLE)
+    assert s.window.step(-1) is False
+    s.window.go_to_view(10)
+    mark = len(s.loader.requests)
+    s.window.step(-1)
+    assert s.window.travel == -1
+    # View 9, then three back and one forward (view 10 is asked already).
+    assert s.new_requests(mark) == [paged_key(8), paged_key(7), paged_key(6)]
+    s.window.go_to_view(39)
+    rows, mark = s.window.rows(), len(s.loader.requests)
+    assert s.window.step(1) is False
+    assert s.window.go_to_view(39) is False
+    assert s.window.rows() == rows and s.new_requests(mark) == []
+
+
+# 13
+def test_a_turn_requests_the_reading_corner(strip):
+    s = strip(viewport=(600, HEIGHT),
+              options={"mode": "single", "fit": "original", "direction": "rtl"})
+    assert s.places == [(236.0, 0.0)]
+    s.window.step(1)
+    assert s.places[-1] == (236.0, 0.0)
+    s.window.step(-1, land_bottom=True)
+    assert s.places[-1] == (236.0, 540.0)
+
+
+# 14
+def test_layout_switch_keeps_the_page(strip):
+    s = strip()
+    s.window.scrolled(0, 5 * 1080)
+    deliver(s.window, s.loader, key(5))
+    assert s.window.set_layout("single") is True
+    assert s.window.current_page == 5 and s.pages_kept() == [5]
+    assert s.places[-1] == (0.0, 0.0)
+    # The strip's pixels stay and show until the fitted ones come.
+    assert s.window._cache.get(key(5)) is not None
+    assert s.row(5)[STATE] == PREVIEW
+    assert s.window.set_layout("single") is False
+    assert s.window.set_layout("sideways") is False
+    assert s.window.set_layout("double") is True
+    assert s.window.current_page == 5 and s.pages_kept() == [5, 6]
+    s.window.go_to_page(7)
+    assert s.window.set_layout("single") is True
+    assert s.window.current_page == 7
+    assert s.window.set_layout("continuous") is True
+    assert s.places[-1] == (0.0, 7 * 1080.0)
+    assert s.window.anchor() == Anchor(7, 0.0)
+    assert s.window.view_count() == 0
+
+
+# 15
+def test_open_lays_out_once_at_the_final_size(strip, monkeypatch):
+    calls = []
+    real = paged_module.lay_out
+
+    def counting(*args, **kwargs):
+        calls.append(args[2])
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(paged_module, "lay_out", counting)
+    s = strip(viewport=None, options=SINGLE)
+    assert calls == [] and s.window.rows() == []
+    s.window.set_viewport(WIDTH, HEIGHT, 1.0)
+    assert calls == [(WIDTH, HEIGHT)]
+    assert s.signals.count("geometry") == 1 and s.places == [(0.0, 0.0)]
+
+
+# 16
+def test_resize_refits_once_after_the_debounce(strip):
+    s = strip(options={"mode": "single", "fit": "width"})
+    assert s.window.geometry.sizes[0] == (1064, 1596)
+    s.window.scrolled(0, 468)
+    s.signals.clear()
+    s.window.set_viewport(900, HEIGHT, 1.0)
+    assert s.signals == [] and s.window.geometry.sizes[0] == (1064, 1596)
+    s.window._on_resize_timeout()
+    assert s.window.geometry.sizes[0] == (864, 1296)
+    assert s.signals.count("geometry") == 1
+    # The point at the centre of the view stays there.
+    _x, y = s.places[-1]
+    assert (y + HEIGHT / 2) / s.window.content_height == pytest.approx(0.5, abs=1 / 1332)
+
+
+def test_resize_keeps_a_page_read_from_its_top(strip):
+    s = strip(options={"mode": "single", "fit": "width"})
+    s.window.set_viewport(900, HEIGHT, 1.0)
+    s.window._on_resize_timeout()
+    assert s.places[-1] == (0.0, 0.0)
+
+
+# 17
+def test_two_up_wide_page_is_alone_and_steps_return(strip):
+    refs = pages(8)
+    refs[3] = replace(refs[3], width=1600, height=1200)
+    s = strip(refs, options=DOUBLE)
+    assert s.window.views == [(0, 0), (1, 2), (3, 3), (4, 5), (6, 7)]
+    s.window.step(1)
+    s.window.step(1)
+    assert s.pages_kept() == [3]
+    s.window.step(1)
+    assert s.pages_kept() == [4, 5]
+    s.window.step(-1)
+    s.window.step(-1)
+    assert s.pages_kept() == [1, 2]
+
+
+# 18
+def test_size_correction_in_double_keeps_the_current_page_a_view_start(strip):
+    s = strip(options=DOUBLE)
+    s.window.go_to_page(3)
+    assert s.pages_kept() == [3, 4]
+    deliver(s.window, s.loader, paged_key(4), natural=(1600, 1200))
+    s.run_deferred()
+    assert s.window.views[:4] == [(0, 0), (1, 2), (3, 3), (4, 4)]
+    assert s.window.current_page == 3 and s.pages_kept() == [3]
+
+
+# 19
+def test_a_paged_open_shows_the_saved_view(strip):
+    s = strip(options=SINGLE, saved=Saved(anchor=Anchor(5, 0.3)))
+    assert s.window.current_page == 5 and s.pages_kept() == [5]
+    assert s.window.restoring is False
+    assert s.window.position() == PagedPlace("single", tuple((i, i) for i in range(40)), 5)
+    assert s.window.place() is None and s.window.anchor() is None
+    s = strip(options=DOUBLE, saved=Saved(anchor=Anchor(6, 0.0)))
+    assert s.pages_kept() == [5, 6]
+    # An older ratio record maps through the strip's heights.
+    s = strip(options=SINGLE, saved=Saved(ratio=0.5))
+    assert s.window.current_page == 20

@@ -6,3 +6,4 @@ ReaderBarButton 1.0 ReaderBarButton.qml
 ReaderStrip 1.0 ReaderStrip.qml
 ReaderPageItem 1.0 ReaderPageItem.qml
 ReaderPageFailure 1.0 ReaderPageFailure.qml
+ReaderLayoutButtons 1.0 ReaderLayoutButtons.qml

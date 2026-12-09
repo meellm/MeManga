@@ -1,10 +1,13 @@
 pragma ComponentBehavior: Bound
-// The continuous strip: the open chapter's pages, one under the other.
-// Only the pages of the kept range are items (App.reader.window); the
-// content size comes from the view-model. The strip reports its size and
-// every scroll; the view-model asks it to scroll when a new layout must
-// hold the reading position. The plain wheel, drag and scroll bar scroll
-// it (the reader's own rules come in a later slice).
+// The body of every layout: the continuous strip (pages one under the
+// other) or a paged view (one page, or a two-page spread, in a content
+// area at least as large as the view). Only the pages the window keeps
+// are items (App.reader.window); the content size comes from the
+// view-model. The view reports its size and every move on both axes; the
+// view-model asks it for a place when a layout, a turn or a resize must
+// hold or set the reading position. An axis only scrolls when its content
+// is larger than the view. The plain wheel, drag and scroll bars move it
+// (the reader's own rules come in a later slice).
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -26,7 +29,7 @@ Flickable {
     objectName: "readerStrip"
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    flickableDirection: Flickable.VerticalFlick
+    flickableDirection: Flickable.AutoFlickIfNeeded
     pixelAligned: true
     contentWidth: vm.contentWidth
     contentHeight: vm.contentHeight
@@ -36,12 +39,14 @@ Flickable {
     onHeightChanged: report()
     Component.onCompleted: report()
     Screen.onDevicePixelRatioChanged: report()
-    onContentYChanged: vm.scrolled(contentY)
+    onContentXChanged: vm.scrolled(contentX, contentY)
+    onContentYChanged: vm.scrolled(contentX, contentY)
 
     Connections {
         target: root.vm
 
-        function onScrollRequested(y) {
+        function onPlaceRequested(x, y) {
+            root.contentX = Math.max(0, Math.min(x, Math.max(0, root.contentWidth - root.width)))
             root.contentY = Math.max(0, Math.min(y, Math.max(0, root.contentHeight - root.height)))
         }
     }
@@ -57,6 +62,10 @@ Flickable {
     }
 
     T.ScrollBar.vertical: ScrollBar {
+        pal: root.pal
+    }
+
+    T.ScrollBar.horizontal: ScrollBar {
         pal: root.pal
     }
 }

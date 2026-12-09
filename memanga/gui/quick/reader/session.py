@@ -12,7 +12,11 @@ nothing.
 The place in the chapter: an open reads the saved one (``saved``); the
 place is saved ``AUTOSAVE_MS`` after the user moved it (a throttle, never
 restarted while it runs), and when the chapter is left, another opens or
-the application closes. The window's place comes from ``position_source``.
+the application closes. The window's place comes from ``position_source``
+(a strip place, or a :class:`position.PagedPlace` in a paged layout).
+
+The series' layout and reading options (``options``) are resolved when a
+chapter of a series in the library opens.
 """
 
 from __future__ import annotations
@@ -26,7 +30,8 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from ...pages.reader_pages import ChapterIndexer, FilesInUse, IndexJob, PageRef, index_chapter
 from . import artifact
 from .credit import chapter_credit
-from .position import Saved, read_saved, record_for
+from .options import BUILT_INS, resolve
+from .position import PagedPlace, Saved, read_saved, record_for, record_for_view
 
 logger = logging.getLogger("memanga.gui.quick")
 
@@ -79,7 +84,9 @@ class ReaderSession(QObject):
         # Set once the chapter was marked read in this visit (S58): its
         # place is not saved again.
         self.read_marked = False
-        # Returns (anchor, y, maximum, restoring) of the window, or None.
+        # The layout ("mode") and reading options of the open series.
+        self.options = dict(BUILT_INS)
+        # Returns the window's place (see position_source above), or None.
         self.position_source: Callable[[], tuple | None] | None = None
         self._series = ""
         self.files = files if files is not None else FilesInUse()
@@ -111,6 +118,7 @@ class ReaderSession(QObject):
         self.saved = None
         self.read_marked = False
         self._series = str(manga.get("title", "")) if manga is not None else ""
+        self.options = dict(BUILT_INS)
         self._notice_timer.stop()
         self._indexer.cancel()
         self._job = None
@@ -126,6 +134,7 @@ class ReaderSession(QObject):
             self._fail(NOT_IN_LIBRARY)
             return
         controller = self._controller
+        self.options = resolve(controller.config, self._series)
         credit = chapter_credit(manga, self.chapter, controller.state, controller.config)
         self.credit = credit.text
         self._unavailable = credit.unavailable
@@ -190,11 +199,15 @@ class ReaderSession(QObject):
         place = self.position_source()
         if place is None:
             return
-        anchor, y, maximum, restoring = place
-        if restoring:
-            return
+        if isinstance(place, PagedPlace):
+            record = record_for_view(place.mode, place.views, place.current_page,
+                                     len(self.pages))
+        else:
+            anchor, y, maximum, restoring = place
+            if restoring:
+                return
+            record = record_for(anchor, y, maximum, len(self.pages))
         state = self._controller.state
-        record = record_for(anchor, y, maximum, len(self.pages))
         if record is None:
             state.clear_reader_position(self._series, self.chapter)
         else:

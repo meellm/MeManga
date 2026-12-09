@@ -215,7 +215,7 @@ def test_viewport_and_scroll_reach_the_window(controller):
     vm, session, window, loader = _windowed(controller)
     signals = []
     vm.geometryChanged.connect(lambda: signals.append("geometry"))
-    vm.scrollRequested.connect(lambda y: signals.append(("scroll", y)))
+    vm.placeRequested.connect(lambda _x, y: signals.append(("scroll", y)))
     session.show(OPEN, pages=pages(40))
     assert loader.requests == []  # no strip yet
     vm.viewport(1100, 696, 1.0)
@@ -223,7 +223,7 @@ def test_viewport_and_scroll_reach_the_window(controller):
                                    (3, 720, 1080)]
     assert (vm.property("contentWidth"), vm.property("contentHeight")) == (1100, 40 * 1080 + 40)
     assert signals == ["geometry"]
-    vm.scrolled(10 * 1080)
+    vm.scrolled(0, 10 * 1080)
     assert (10, 720, 1080) in loader.requests
     # A new chapter while the strip is shown: its geometry, then its top.
     signals.clear()
@@ -242,7 +242,7 @@ def test_viewport_and_scroll_never_raise(controller, monkeypatch, caplog):
     monkeypatch.setattr(window, "scrolled", broken)
     with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
         vm.viewport(1100, 696, 1.0)
-        vm.scrolled(100.0)
+        vm.scrolled(0, 100.0)
     messages = [r.getMessage() for r in caplog.records]
     assert any("strip's size" in m for m in messages)
     assert any("follow the scroll" in m for m in messages)
@@ -286,9 +286,9 @@ R = Qt.Key.Key_R.value
 
 def _reading(controller, nav=None):
     """A windowed view model at the top of a 40-page chapter; the strip's
-    answer to scrollRequested (a synchronous scroll) is simulated."""
+    answer to placeRequested (a synchronous move) is simulated."""
     vm, session, window, loader = _windowed(controller, nav)
-    vm.scrollRequested.connect(lambda y: vm.scrolled(y))
+    vm.placeRequested.connect(lambda x, y: vm.scrolled(x, y))
     vm.viewport(1100, 696, 1.0)
     session.show(OPEN, pages=pages(40))
     return vm, session, window, loader
@@ -298,19 +298,19 @@ def _reading(controller, nav=None):
 def test_only_the_users_moves_start_the_autosave(controller):
     vm, session, window, _loader = _reading(controller)
     assert session.autosaves == 0  # the open's own scroll set the base
-    vm.scrolled(300.0)
+    vm.scrolled(0, 300.0)
     assert session.autosaves == 0  # same page, under one viewport height
-    vm.scrolled(700.0)
+    vm.scrolled(0, 700.0)
     assert session.autosaves == 1  # a viewport height away
     session.position_saved.emit()  # a save sets the base
-    vm.scrolled(1000.0)
+    vm.scrolled(0, 1000.0)
     assert session.autosaves == 1
-    vm.scrolled(1100.0)
+    vm.scrolled(0, 1100.0)
     assert session.autosaves == 2  # another anchor page
-    window.scroll_requested.emit(5000.0)  # the reader's own move
+    window.place_requested.emit(0.0, 5000.0)  # the reader's own move
     assert session.autosaves == 2
     assert window.place() == (4, 5000.0)
-    vm.scrolled(5100.0)
+    vm.scrolled(0, 5100.0)
     assert session.autosaves == 2
     vm.close()
 
@@ -368,4 +368,112 @@ def test_retry_never_raises(controller, monkeypatch, caplog):
     with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
         vm.retry(2)
     assert any("retry page 2" in r.getMessage() for r in caplog.records)
+    vm.close()
+
+
+# ── S53: the layouts and the interim page-turn keys ─────────────────
+
+_K = Qt.Key
+LEFT, RIGHT, SPACE = _K.Key_Left.value, _K.Key_Right.value, _K.Key_Space.value
+PAGE_DOWN, PAGE_UP = _K.Key_PageDown.value, _K.Key_PageUp.value
+HOME, END = _K.Key_Home.value, _K.Key_End.value
+SHIFT = Qt.KeyboardModifier.ShiftModifier.value
+CTRL = Qt.KeyboardModifier.ControlModifier.value
+
+
+def _paged(controller, options=None):
+    """A windowed view model on chapter 12 of Berserk (40 pages, opened
+    with ``options``); writes of the configuration are recorded."""
+    nav = FakeNav()
+    vm, session, window, loader = _windowed(controller, nav)
+    saves = []
+    controller.config.save_later = lambda: saves.append("later")
+    vm.placeRequested.connect(lambda x, y: vm.scrolled(x, y))
+    vm.viewport(1100, 696, 1.0)
+    _activate(nav, "Berserk", "12")
+    if options is not None:
+        session.options = dict(options)
+    session.show(OPEN, pages=pages(40))
+    return vm, session, window, saves
+
+
+# 21
+def test_set_layout_switches_stores_and_announces_once(controller):
+    vm, session, window, saves = _paged(controller)
+    seen = []
+    vm.changed.connect(lambda: seen.append((vm.layout, vm.paged, vm.viewCount, vm.viewIndex)))
+    vm.setLayout("single")
+    assert seen == [("single", True, 40, 0)]
+    assert window.mode == "single" and window.current_page == 0
+    assert controller.config.get("manga")[0]["reader_mode"] == "single"
+    assert saves == ["later"]
+    vm.setLayout("single")
+    vm.setLayout("sideways")
+    assert len(seen) == 1 and saves == ["later"]
+    vm.setLayout("double")
+    assert seen[-1] == ("double", True, 21, 0)
+    assert vm.direction == "rtl"
+    vm.close()
+
+
+def test_set_layout_waits_for_an_open_chapter(controller):
+    vm, _session, window, _loader = _windowed(controller)
+    vm.setLayout("single")
+    assert window.mode == "continuous" and vm.layout == "continuous"
+    assert "reader_mode" not in controller.config.get("manga")[0]
+    vm.close()
+
+
+def test_set_layout_never_raises(controller, monkeypatch, caplog):
+    vm, _session, window, _saves = _paged(controller)
+
+    def broken(_mode):
+        raise RuntimeError("no layout")
+
+    monkeypatch.setattr(window, "set_layout", broken)
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        vm.setLayout("single")
+    assert any("single layout" in r.getMessage() for r in caplog.records)
+    vm.close()
+
+
+# 22
+def test_turn_keys_follow_right_to_left(controller):
+    vm, session, _window, _saves = _paged(controller, {"mode": "single"})
+    assert (vm.layout, vm.direction, vm.viewIndex) == ("single", "rtl", 0)
+    assert vm.key(LEFT, NONE, False) is True  # forward under right to left
+    assert vm.viewIndex == 1 and session.autosaves == 1
+    assert vm.key(RIGHT, NONE, False) is True
+    assert vm.viewIndex == 0 and session.autosaves == 2
+    assert vm.key(RIGHT, NONE, False) is True  # used, though it cannot move
+    assert vm.viewIndex == 0 and session.autosaves == 2
+    assert vm.key(PAGE_DOWN, NONE, True) is True  # auto-repeat turns too
+    assert vm.key(SPACE, NONE, False) is True
+    assert vm.viewIndex == 2
+    assert vm.key(SPACE, SHIFT, False) is True
+    assert vm.key(PAGE_UP, NONE, False) is True
+    assert vm.viewIndex == 0
+    assert vm.key(END, NONE, False) is True
+    assert vm.viewIndex == 39
+    assert vm.key(HOME, NONE, False) is True
+    assert vm.viewIndex == 0
+    assert vm.key(RIGHT, CTRL, False) is False
+    assert vm.key(PAGE_DOWN, SHIFT, False) is False
+    vm.close()
+
+
+def test_turn_keys_follow_left_to_right(controller):
+    vm, _session, _window, _saves = _paged(controller, {"mode": "double", "direction": "ltr"})
+    assert vm.key(RIGHT, NONE, False) is True
+    assert vm.viewIndex == 1
+    assert vm.key(LEFT, NONE, False) is True
+    assert vm.viewIndex == 0
+    vm.close()
+
+
+def test_turn_keys_are_unused_in_the_strip(controller):
+    vm, session, _window, _loader = _reading(controller)
+    for key in (LEFT, RIGHT, PAGE_DOWN, PAGE_UP, SPACE, HOME, END):
+        assert vm.key(key, NONE, False) is False
+    assert session.autosaves == 0
     vm.close()

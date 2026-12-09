@@ -6,7 +6,8 @@ from __future__ import annotations
 import pytest
 
 from memanga.gui.pages.reader_layout import Anchor
-from memanga.gui.quick.reader.position import START_OFFSET, Saved, read_saved, record_for
+from memanga.gui.quick.reader.position import (START_OFFSET, Saved, read_saved, record_for,
+                                               record_for_view)
 
 
 # 1
@@ -50,3 +51,13 @@ def test_the_ratio_written_is_y_over_the_range():
     assert record_for(Anchor(3, 0.5), 500.0, 1000.0, 10)["scroll_ratio"] == pytest.approx(0.5)
     assert record_for(Anchor(3, 0.5), 1500.0, 1000.0, 10)["scroll_ratio"] == 1.0
     assert record_for(Anchor(3, 0.5), 500.0, 0.0, 10)["scroll_ratio"] is None
+
+
+# S53
+def test_a_paged_place_saves_the_first_page_of_its_view():
+    views = [(0, 0), (1, 2), (3, 4), (5, 5)]
+    assert record_for_view("double", views, 4, 6) == {"mode": "double", "page_index": 3,
+                                                     "page_count": 6}
+    assert record_for_view("double", views, 0, 6) is None  # the first view clears
+    assert record_for_view("single", [], 0, 0) is None
+    assert read_saved(record_for_view("double", views, 3, 6), 6) == Saved(anchor=Anchor(3, 0.0))

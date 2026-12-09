@@ -725,7 +725,40 @@ The place in the chapter (restore, save, autosave) and failed pages
 
 Left for later slices:
 - `pages/test_reader_lazy_loading.py::TestAnchoredPosition::test_zoom_keeps_the_page_and_offset_at_the_top`: S55.
-- `pages/test_reader_lazy_loading.py::TestAnchoredPosition::test_layout_switch_keeps_the_page`: S53.
 - `pages/test_reader_boundary.py::TestRetryButtonsAndTabOrder` (the panel and paged parts),
   `TestFocusParking` (panels, zoom, chapter change, paged): S53, S55, S58.
 - `pages/test_reader_boundary.py::TestRetryKeys` (the other reading keys): S56.
+
+## S53
+
+The single-page and two-page layouts, the layout buttons and the
+interim page-turn keys.
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_reader_view_options.py::TestOptionResolution::test_series_then_global_then_builtin` | `reader/test_options.py::test_the_layout_follows_series_global_then_the_old_boolean`, `test_each_option_follows_series_global_then_built_in`, `test_a_bool_option_takes_only_a_bool`, `test_resolve_gives_the_layout_and_every_option` |
+| `pages/test_reader_view_options.py::TestStorage::test_a_choice_is_set_at_once_and_written_off_the_gui_thread` | `reader/test_options.py::test_a_choice_is_set_at_once_and_written_off_the_gui_thread` |
+| `pages/test_reader_view_options.py::TestStorage::test_a_series_not_in_the_config_writes_the_global_layout_later` | `reader/test_options.py::test_a_series_not_in_the_config_writes_the_global_layout_later` |
+| `pages/test_reader_view_options.py::TestDirection::test_rtl_pair_puts_the_lower_page_on_the_right` | `reader/test_paged.py::test_rtl_pair_puts_the_lower_page_on_the_right`, `tests/qml/test_reader_paged.py::test_the_layout_buttons_switch_and_turn_by_keyboard` |
+| `pages/test_reader_view_options.py::TestToolbarControls::test_layout_buttons_are_checkable_and_one_is_checked` | `tests/qml/test_reader_paged.py::test_the_layout_buttons_sit_at_the_bars_right` (the current one's fill and glyph), `test_reader_vm.py::test_set_layout_switches_stores_and_announces_once` |
+| `pages/test_reader_view_options.py::TestToolbarControls::test_controls_take_focus_from_tab_only_in_order` (the layout part) | `tests/qml/test_reader_paged.py::test_the_layout_buttons_switch_and_turn_by_keyboard` |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_tab_visits_every_control_once_in_order` (the layout part) | `tests/qml/test_reader_paged.py::test_the_layout_buttons_switch_and_turn_by_keyboard` |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_arrows_on_a_layout_button_read_and_change_nothing` | `tests/qml/test_reader_paged.py::test_the_layout_buttons_switch_and_turn_by_keyboard` |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_space_and_return_choose_a_layout_once` | `tests/qml/test_reader_paged.py::test_the_layout_buttons_switch_and_turn_by_keyboard`, `test_reader_vm.py::test_set_layout_switches_stores_and_announces_once` |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_return_activates_each_control_like_a_click` (the layout part) | `tests/qml/test_reader_paged.py::test_the_layout_buttons_switch_and_turn_by_keyboard` |
+| `pages/test_reader_lazy_loading.py::TestReaderLazyLoading::test_single_mode_prefetches_next_pages` | `reader/test_window.py::test_single_mode_prefetches_next_pages` |
+| `pages/test_reader_lazy_loading.py::TestReaderLazyLoading::test_double_mode_prefetches_whole_spreads` | `reader/test_window.py::test_double_mode_prefetches_whole_spreads` |
+| `pages/test_reader_lazy_loading.py::TestPagedFit::test_single_page_fits_the_window_without_scrolling` | `reader/test_paged.py::test_single_page_fits_the_window_without_scrolling`, `test_the_fits` |
+| `pages/test_reader_lazy_loading.py::TestPagedFit::test_resize_refits_once_after_the_debounce` | `reader/test_window.py::test_resize_refits_once_after_the_debounce`, `tests/qml/test_reader_paged.py::test_a_resize_centres_the_page_again` |
+| `pages/test_reader_lazy_loading.py::TestPagedFit::test_two_up_wide_page_is_alone_and_steps_return` | `reader/test_window.py::test_two_up_wide_page_is_alone_and_steps_return`, `tests/qml/test_reader_paged.py::test_a_wide_page_is_alone_in_double` |
+| `pages/test_reader_lazy_loading.py::TestPagedFit::test_prefetched_view_shows_at_once_on_a_visible_reader` | `reader/test_window.py::test_prefetched_view_shows_at_once_on_a_visible_reader`, `tests/qml/test_reader_paged.py::test_a_turn_shows_what_was_decoded_ahead` |
+| `pages/test_reader_lazy_loading.py::TestPagedFit::test_open_lays_out_once_at_the_final_size` | `reader/test_window.py::test_open_lays_out_once_at_the_final_size` |
+| `pages/test_reader_lazy_loading.py::TestPagedFit::test_resize_keeps_a_page_read_from_its_top` | `reader/test_window.py::test_resize_keeps_a_page_read_from_its_top`, `reader/test_paged.py::test_the_centre_a_relayout_keeps` |
+| `pages/test_reader_lazy_loading.py::TestAnchoredPosition::test_layout_switch_keeps_the_page` | `reader/test_window.py::test_layout_switch_keeps_the_page`, `tests/qml/test_reader_paged.py::test_the_layout_buttons_switch_and_turn_by_keyboard` |
+| `pages/test_reader_lazy_loading.py::TestRasterAndPreview::test_resize_then_page_turn_shows_the_page_at_once` | `reader/test_window.py::test_resize_then_page_turn_shows_the_page_at_once` |
+
+Left for later slices:
+- `pages/test_reader_lazy_loading.py::TestPagedFit::test_fit_keys_change_and_remember_the_fit`: S56 (the fit keys).
+- The rest of `pages/test_reader_view_options.py` (the View menu, storage,
+  strip options, the notice, the save on close): S54; its zoom, chrome
+  and compact-toolbar tests: S55 and later.

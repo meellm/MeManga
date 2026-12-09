@@ -1,7 +1,8 @@
 // The reader's top bar, 54 px: Back, then "Title · Chapter N" on one
-// baseline. The title elides; the chapter text never does. A 1 px sunk2
-// line closes the bar at its bottom edge. Later slices add Prev, Next,
-// the layouts, View, zoom and fullscreen after Back.
+// baseline, then the layout buttons 14 px from the right edge. The title
+// block takes the width between; the title elides, the chapter text never
+// does. A 1 px sunk2 line closes the bar at its bottom edge. Later slices
+// add Prev, Next, View, zoom and fullscreen.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -49,7 +50,7 @@ Rectangle {
 
         objectName: "readerTitleBlock"
         x: back.x + back.width + 6
-        width: Math.max(0, root.width - 14 - x)
+        width: Math.max(0, layouts.x - 6 - x)
         height: root.height - 1
         hoverEnabled: true
         focusPolicy: Qt.NoFocus
@@ -94,5 +95,16 @@ Rectangle {
             pal: root.pal
             text: root.vm.titleTip
         }
+    }
+
+    ReaderLayoutButtons {
+        id: layouts
+
+        x: root.width - 14 - width
+        y: Math.round((root.height - 1 - height) / 2)
+        width: implicitWidth
+        height: implicitHeight
+        vm: root.vm
+        pal: root.pal
     }
 }

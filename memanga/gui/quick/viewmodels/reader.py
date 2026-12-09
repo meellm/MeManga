@@ -1,6 +1,7 @@
 """The reader page (``App.reader``): the chapter ``Nav`` opens, shown
 through a :class:`ReaderSession`, and its pages through a
-:class:`PageWindow` in the continuous strip.
+:class:`PageWindow` in the series' layout: the continuous strip, single
+pages or two-page spreads (``setLayout``, stored for the series).
 
 The page shows the top bar's title, the credit line, and either the strip
 or one message: "Opening chapter…" or why the chapter could not be opened.
@@ -9,11 +10,14 @@ reading key goes through. The strip reports its size (:meth:`viewport`)
 and every scroll (:meth:`scrolled`); page pixels reach it through the
 ``page`` image provider, which calls :meth:`page_image`.
 
-A scroll the reader asks for itself (``scrollRequested``, a new content
+A move the reader asks for itself (``placeRequested``, a new content
 size) is its own; every other one is the user's, and only the user's moves
-start the position autosave. The place is saved before the window lets go
-of the chapter (leaving, another chapter, closing). ``R`` and a page's
-Retry button try failed pages again.
+(and page turns) start the position autosave. The place is saved before
+the window lets go of the chapter (leaving, another chapter, closing).
+``R`` and a page's Retry button try failed pages again. In a paged layout
+the arrows (following the reading direction), Page Up / Down, Space,
+Shift+Space, Home and End turn the views (an interim set: the full key map
+replaces it).
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 from ..core.guard import guarded
 from ..models.reader_window import ReaderWindowModel
 from ..providers import page_maths
+from ..reader import options as reader_options
 from ..reader.session import FAILED, OPEN, OPENING, ReaderSession
 from ..reader.window import PageWindow
 
@@ -40,7 +45,12 @@ logger = logging.getLogger("memanga.gui.quick")
 PAGE = "reader"
 OPENING_TEXT = "Opening chapter…"
 FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageText",
-          "pageCount", "pageName", "controlsEnabled", "forceDark")
+          "pageCount", "pageName", "controlsEnabled", "forceDark", "layout", "direction",
+          "paged", "viewCount", "viewIndex")
+_KEY = Qt.Key
+# The interim page-turn keys of a paged layout: key -> (step, land at the
+# bottom); the arrows follow the reading direction (see ``_turn``).
+TURN_KEYS = {_KEY.Key_PageDown.value: (1, False), _KEY.Key_PageUp.value: (-1, True)}
 
 
 def values(session: Any) -> dict:
@@ -76,6 +86,12 @@ def values(session: Any) -> dict:
     }
 
 
+def layout_values(window: Any) -> dict:
+    """The layout part of what the page shows."""
+    return {"layout": window.mode, "direction": window.direction, "paged": window.paged,
+            "viewCount": window.view_count(), "viewIndex": window.view_at()}
+
+
 def _value(name: str):
     def get(self: "ReaderViewModel") -> Any:
         return self._values[name]
@@ -90,8 +106,8 @@ class ReaderViewModel(QObject):
 
     changed = Signal()
     geometryChanged = Signal()
-    # Put the strip's top at this y (after geometryChanged).
-    scrollRequested = Signal(float)
+    # Put the view's top left at (x, y) (after geometryChanged).
+    placeRequested = Signal(float, float)
 
     def __init__(self, controller: Any = None, nav: Any = None,
                  parent: QObject | None = None, *,
@@ -107,7 +123,7 @@ class ReaderViewModel(QObject):
         self._model = ReaderWindowModel(self)
         # The session serial whose pages the window shows (None: none).
         self._handed: int | None = None
-        self._values = values(self._session)
+        self._values = {**values(self._session), **layout_values(self._window)}
         # True while the strip moves by the reader's own request.
         self._own = False
         # (anchor page, y) of the last save or own move: the autosave base.
@@ -116,7 +132,7 @@ class ReaderViewModel(QObject):
         self._session.position_saved.connect(self._on_position_saved)
         self._window.rows_changed.connect(self._on_rows_changed)
         self._window.geometry_changed.connect(self._on_geometry_changed)
-        self._window.scroll_requested.connect(self._on_scroll_requested)
+        self._window.place_requested.connect(self._on_place_requested)
         self._session.changed.connect(self._on_session_changed)
         if nav is not None:
             nav.register(PAGE, self._activate, self._deactivate)
@@ -133,6 +149,11 @@ class ReaderViewModel(QObject):
     pageName = Property(str, _value("pageName"), notify=changed)
     controlsEnabled = Property(bool, _value("controlsEnabled"), notify=changed)
     forceDark = Property(bool, _value("forceDark"), notify=changed)
+    layout = Property(str, _value("layout"), notify=changed)
+    direction = Property(str, _value("direction"), notify=changed)
+    paged = Property(bool, _value("paged"), notify=changed)
+    viewCount = Property(int, _value("viewCount"), notify=changed)
+    viewIndex = Property(int, _value("viewIndex"), notify=changed)
 
     def _get_window(self) -> ReaderWindowModel:
         return self._model
@@ -190,7 +211,7 @@ class ReaderViewModel(QObject):
                 # The failed pages on screen (S56 moves this to the key map).
                 self._window.retry_visible()
                 return True
-            return False
+            return self._turn(key, modifiers)
         except Exception:
             logger.exception("Reader key %s failed", key)
             return False
@@ -203,16 +224,34 @@ class ReaderViewModel(QObject):
         except Exception:
             logger.exception("The reader could not take the strip's size")
 
-    @Slot(float)
-    def scrolled(self, y: float) -> None:
-        """The strip's top is at ``y`` (once per scroll frame). Never
-        raises."""
+    @Slot(float, float)
+    def scrolled(self, x: float, y: float) -> None:
+        """The view's top left is at (``x``, ``y``) (once per scroll
+        frame). Never raises."""
         try:
             by_user = not self._own
-            self._window.scrolled(y, by_user)
+            self._window.scrolled(x, y, by_user)
             self._note_move(by_user)
         except Exception:
             logger.exception("The reader could not follow the scroll")
+
+    @Slot(str)
+    def setLayout(self, mode: str) -> None:
+        """Show the chapter in ``mode`` at the same place and remember it
+        for the series. Never raises."""
+        try:
+            if (mode not in reader_options.VIEW_MODES or mode == self._window.mode
+                    or self._values["state"] != OPEN or not self._window.pages):
+                return
+            self._window.set_layout(mode)
+            options = getattr(self._session, "options", None)
+            if isinstance(options, dict):
+                options["mode"] = mode
+            if self._controller is not None:
+                reader_options.store_mode(self._controller.config, self._session.title, mode)
+            self._refresh()
+        except Exception:
+            logger.exception("The reader could not switch to the %s layout", mode)
 
     @Slot(int)
     def retry(self, page: int) -> None:
@@ -263,12 +302,46 @@ class ReaderViewModel(QObject):
     def _on_session_changed(self) -> None:
         try:
             self._hand_pages()
-            new = values(self._session)
-            if new != self._values:
-                self._values = new
-                self.changed.emit()
+            self._refresh()
         except Exception:
             logger.exception("The reader could not show its state")
+
+    def _refresh(self) -> None:
+        """Announce the values when one of them differs."""
+        new = {**values(self._session), **layout_values(self._window)}
+        if new != self._values:
+            self._values = new
+            self.changed.emit()
+
+    def _turn(self, key: int, modifiers: int) -> bool:
+        """The interim page-turn keys of a paged layout (an open chapter
+        only); True when the key was one of them, moved or not."""
+        if not self._window.paged or self._values["state"] != OPEN:
+            return False
+        modifiers &= ~Qt.KeyboardModifier.KeypadModifier.value
+        plain = modifiers == Qt.KeyboardModifier.NoModifier.value
+        shift = modifiers == Qt.KeyboardModifier.ShiftModifier.value
+        window = self._window
+        forward = 1 if window.direction == "ltr" else -1
+        if key == _KEY.Key_Right.value and plain:
+            moved = window.step(forward)
+        elif key == _KEY.Key_Left.value and plain:
+            moved = window.step(-forward)
+        elif key in TURN_KEYS and plain:
+            step, bottom = TURN_KEYS[key]
+            moved = window.step(step, land_bottom=bottom)
+        elif key == _KEY.Key_Space.value and (plain or shift):
+            moved = window.step(-1, land_bottom=True) if shift else window.step(1)
+        elif key == _KEY.Key_Home.value and plain:
+            moved = window.go_to_view(0)
+        elif key == _KEY.Key_End.value and plain:
+            moved = window.go_to_view(window.view_count() - 1)
+        else:
+            return False
+        if moved:
+            self._session.note_position_change()
+            self._refresh()
+        return True
 
     def _hand_pages(self) -> None:
         """An opened chapter's pages go to the window once; any other state
@@ -279,7 +352,8 @@ class ReaderViewModel(QObject):
             if self._handed != serial:
                 self._handed = serial
                 self._base = None
-                self._window.open(session.pages, getattr(session, "saved", None))
+                self._window.open(session.pages, getattr(session, "saved", None),
+                                  options=getattr(session, "options", None))
         elif self._handed is not None:
             self._handed = None
             self._window.close()
@@ -295,9 +369,9 @@ class ReaderViewModel(QObject):
         with self._owning():
             self.geometryChanged.emit()
 
-    def _on_scroll_requested(self, y: float) -> None:
+    def _on_place_requested(self, x: float, y: float) -> None:
         with self._owning():
-            self.scrollRequested.emit(float(y))
+            self.placeRequested.emit(float(x), float(y))
 
     @contextmanager
     def _owning(self):
