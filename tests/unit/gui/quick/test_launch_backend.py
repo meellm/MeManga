@@ -329,6 +329,36 @@ def test_the_edit_dialog_is_made_at_start(qapp, config, state, qsettings, no_thr
         services.downloads.close()
         services.add_manga.close()
         services.edit_series.close()
+        services.remove_series.close()
+        services.detail.close()
+        services.reader.close()
+        services.controller.shutdown()
+
+
+# S22: the "Remove series" view-model, made at start with the real trash.
+def test_the_remove_dialog_is_made_at_start(qapp, config, state, qsettings, no_threads):
+    from memanga.gui import trash
+    from memanga.gui.quick.viewmodels.remove import RemoveSeriesViewModel
+
+    config.set("manga", [{"title": "One Piece"}])
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        remove = services.remove_series
+        assert isinstance(remove, RemoveSeriesViewModel)
+        assert remove._controller is services.controller
+        assert remove._dialogs is services.dialogs
+        assert remove._trash is trash
+        remove.open("One Piece")
+        assert services.dialogs.kind == "remove"
+    finally:
+        services.dialogs.close_all()
+        services.shell.close()
+        services.library.close()
+        services.search.close()
+        services.downloads.close()
+        services.add_manga.close()
+        services.edit_series.close()
+        services.remove_series.close()
         services.detail.close()
         services.reader.close()
         services.controller.shutdown()

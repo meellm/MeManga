@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from .viewmodels.edit_series import EditSeriesViewModel
     from .viewmodels.library import LibraryViewModel
     from .viewmodels.reader import ReaderViewModel
+    from .viewmodels.remove import RemoveSeriesViewModel
     from .viewmodels.search import SearchViewModel
     from .viewmodels.shell import ShellViewModel
 
@@ -68,6 +69,8 @@ class Services:
     add_manga: AddMangaViewModel | None = None
     # The "Edit series" dialog's draft and its source finder.
     edit_series: EditSeriesViewModel | None = None
+    # The "Remove series" dialog.
+    remove_series: RemoveSeriesViewModel | None = None
     # What the core does not expose as such yet (a source's language).
     seams: Seams | None = None
 

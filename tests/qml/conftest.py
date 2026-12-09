@@ -32,6 +32,18 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip)
 
 
+class _NoTrash:
+    """A trash that takes nothing: engine tests never reach the real one."""
+
+    @staticmethod
+    def trash_name():
+        return "Trash"
+
+    @staticmethod
+    def move_to_trash(path):
+        raise OSError("no trash in tests")
+
+
 @pytest.fixture
 def quick_services(qapp, tmp_path):
     """Services with settings in a temporary INI file, installed for the
@@ -51,6 +63,7 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.viewmodels.edit_series import EditSeriesViewModel
     from memanga.gui.quick.viewmodels.library import LibraryViewModel
     from memanga.gui.quick.viewmodels.reader import ReaderViewModel
+    from memanga.gui.quick.viewmodels.remove import RemoveSeriesViewModel
     from memanga.gui.quick.viewmodels.search import SearchViewModel
     from memanga.gui.quick.viewmodels.shell import ShellViewModel
 
@@ -76,6 +89,7 @@ def quick_services(qapp, tmp_path):
         downloads=DownloadsViewModel(None),
         add_manga=AddMangaViewModel(None, nav, dialogs),
         edit_series=EditSeriesViewModel(None, nav, dialogs),
+        remove_series=RemoveSeriesViewModel(None, nav, dialogs, trash=_NoTrash()),
     )
     runtime.uninstall()
     runtime.install(services)
@@ -87,6 +101,7 @@ def quick_services(qapp, tmp_path):
     services.downloads.close()
     services.add_manga.close()
     services.edit_series.close()
+    services.remove_series.close()
     runtime.uninstall()
 
 

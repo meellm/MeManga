@@ -253,14 +253,15 @@ def test_tab_order(qtbot, page, quick_window, find, assert_quiet):
     _activate(qtbot, quick_window)
     find(page, "backLink").forceActiveFocus(Qt.FocusReason.TabFocusReason)
     order = []
-    for _ in range(12):
+    for _ in range(13):
         QTest.keyClick(quick_window.window, Qt.Key.Key_Tab)
         item = quick_window.window.activeFocusItem()
         name = item.objectName()
         order.append(item.property("text") if name == "segment" else name)
-    # S21: "Change" and "Edit" follow the read button ("Add one" is hidden
-    # while the series has a backup).
-    assert order == ["readButton", "sourcesChange", "detailEdit", "statusPill_reading",
-                     "statusPill_plan", "statusPill_on-hold", "statusPill_completed",
-                     "statusPill_dropped", "checkNow", "Auto", "kindleToggle", "Scroll"]
+    # S21, S22: "Change", "Edit" and "Remove" follow the read button ("Add
+    # one" is hidden while the series has a backup).
+    assert order == ["readButton", "sourcesChange", "detailEdit", "detailRemove",
+                     "statusPill_reading", "statusPill_plan", "statusPill_on-hold",
+                     "statusPill_completed", "statusPill_dropped", "checkNow", "Auto",
+                     "kindleToggle", "Scroll"]
     assert_quiet(quick_window)

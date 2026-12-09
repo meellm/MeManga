@@ -139,7 +139,8 @@ def test_the_panel_follows_the_prototype(qtbot, editing, page, quick_window, fin
                                          assert_quiet):
     edit = find(page, "detailEdit")
     side = find(page, "detailSide")
-    assert edit.property("width") == pytest.approx(side.property("width"), abs=1)
+    # S22: "Edit" shares the row with "Remove".
+    assert edit.property("width") == pytest.approx((side.property("width") - 8) / 2, abs=1)
     assert edit.property("height") == pytest.approx(35, abs=3)
     assert edit.property("text") == "Edit"
 

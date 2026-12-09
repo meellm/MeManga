@@ -26,6 +26,7 @@ from .viewmodels.downloads import DownloadsViewModel
 from .viewmodels.edit_series import EditSeriesViewModel
 from .viewmodels.library import LibraryViewModel
 from .viewmodels.reader import ReaderViewModel
+from .viewmodels.remove import RemoveSeriesViewModel
 from .viewmodels.search import SearchViewModel
 from .viewmodels.shell import ShellViewModel
 
@@ -117,6 +118,9 @@ class App(QObject):
     def _get_edit_series(self) -> EditSeriesViewModel:
         return self._services.edit_series
 
+    def _get_remove_series(self) -> RemoveSeriesViewModel:
+        return self._services.remove_series
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -142,5 +146,6 @@ class App(QObject):
     downloads = Property(DownloadsViewModel, _get_downloads, constant=True)
     addManga = Property(AddMangaViewModel, _get_add_manga, constant=True)
     editSeries = Property(EditSeriesViewModel, _get_edit_series, constant=True)
+    removeSeries = Property(RemoveSeriesViewModel, _get_remove_series, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

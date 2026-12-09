@@ -63,6 +63,7 @@ Item {
         addLoader.sync()
         editLoader.sync()
         finderLoader.sync()
+        removeLoader.sync()
     }
 
     Component.onCompleted: sync()
@@ -187,6 +188,28 @@ Item {
                 visible: true
 
                 Component.onCompleted: serial = finderLoader.serial
+                onAccepted: root.dialogs.accept(serial)
+                onRejected: root.dialogs.reject(serial)
+            }
+        }
+    }
+
+    RequestLoader {
+        id: removeLoader
+
+        objectName: "removeLoader"
+        dialogs: root.dialogs
+        kind: "remove"
+
+        sourceComponent: Item {
+            RemoveSeriesDialog {
+                property int serial: 0 // a copy, never a live binding
+
+                objectName: "removeDialog"
+                pal: root.pal
+                visible: true
+
+                Component.onCompleted: serial = removeLoader.serial
                 onAccepted: root.dialogs.accept(serial)
                 onRejected: root.dialogs.reject(serial)
             }

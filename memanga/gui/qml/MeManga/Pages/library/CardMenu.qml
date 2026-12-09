@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 // The shelf's card menu, one for the page, opened for one series: continue
 // reading (when there is a reading position), check for updates, download
-// all, and the reading status.
+// all, the reading status, and "Remove from library…" last.
 import QtQuick
 import MeManga.Controls
 import MeManga.Theme
@@ -24,6 +24,7 @@ Menu {
     signal checkChosen(string key)
     signal downloadChosen(string key)
     signal statusChosen(string key, string status)
+    signal removeChosen(string key)
 
     // `row` is the series' model row (key, continueChapter, status).
     function openFor(row, anchor, x, y, fromKeyboard) {
@@ -84,5 +85,16 @@ Menu {
 
         onObjectAdded: (index, object) => root.insertItem(root.firstStatusIndex + index, object)
         onObjectRemoved: (index, object) => root.removeItem(object)
+    }
+    // After the status rows: they are inserted before these two.
+    MenuSeparator {
+        pal: root.pal
+    }
+    MenuItem {
+        objectName: "menuRemove"
+        pal: root.pal
+        danger: true
+        text: qsTr("Remove from library…")
+        onTriggered: root.removeChosen(root.key)
     }
 }

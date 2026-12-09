@@ -1,7 +1,8 @@
 // The series page's left column: the cover (decorative: the title is
-// beside it), the read button, the sources card and "Edit". "Change",
-// "Add one" and "Edit" open "Edit series"; when it closes, focus returns
-// to the control that opened it.
+// beside it), the read button, the sources card, then "Edit" and "Remove"
+// sharing a row. "Change", "Add one" and "Edit" open "Edit series";
+// "Remove" opens "Remove series". When the dialog closes and the page is
+// still shown, focus returns to the control that opened it.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -22,6 +23,12 @@ Column {
         else
             App.editSeries.open(root.vm.title)
         if (App.dialogs.kind !== "edit")
+            root.editOpener = null
+    }
+    function remove(opener) {
+        root.editOpener = opener
+        App.removeSeries.open(root.vm.title)
+        if (App.dialogs.kind !== "remove")
             root.editOpener = null
     }
 
@@ -83,21 +90,44 @@ Column {
         onAddBackupRequested: root.edit(sourcesCard.addBackupLink, true)
     }
 
-    PillButton {
-        id: editButton
-
-        objectName: "detailEdit"
+    Row {
+        objectName: "detailActions"
         width: root.width
-        pal: root.pal
-        fill: "sunk2"
-        hoverFill: "line"
-        px: 13
-        weight: Font.Medium
-        vertPadding: 9
-        // The text is centred in the full-width pill.
-        sidePadding: Math.max(12, (width - contentItem.implicitWidth) / 2)
-        text: qsTr("Edit")
-        Accessible.name: qsTr("Edit series")
-        onClicked: root.edit(editButton, false)
+        spacing: 8
+
+        PillButton {
+            id: editButton
+
+            objectName: "detailEdit"
+            width: (root.width - 8) / 2
+            pal: root.pal
+            fill: "sunk2"
+            hoverFill: "line"
+            px: 13
+            weight: Font.Medium
+            vertPadding: 9
+            // The text is centred in the pill.
+            sidePadding: Math.max(12, (width - contentItem.implicitWidth) / 2)
+            text: qsTr("Edit")
+            Accessible.name: qsTr("Edit series")
+            onClicked: root.edit(editButton, false)
+        }
+
+        PillButton {
+            id: removeButton
+
+            objectName: "detailRemove"
+            width: (root.width - 8) / 2
+            pal: root.pal
+            variant: "dangerSoft"
+            px: 13
+            weight: Font.Medium
+            vertPadding: 9
+            sidePadding: Math.max(12, (width - contentItem.implicitWidth) / 2)
+            text: qsTr("Remove")
+            Accessible.description: qsTr("Remove %1 from the library (asks first)")
+                                    .arg(root.vm.title)
+            onClicked: root.remove(removeButton)
+        }
     }
 }

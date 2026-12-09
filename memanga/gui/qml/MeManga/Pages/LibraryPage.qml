@@ -22,11 +22,15 @@ Item {
     // "Add manga" from the first-launch screen.
     signal addRequested()
 
+    // The series whose "Remove series" dialog the card menu opened: focus
+    // goes back to its card when the dialog closes.
+    property string removeKey: ""
+
     // After a card menu closed: focus to the card or row of `key`, else
     // the first one shown, else the "All" chip. Nothing when an action
-    // left the page.
+    // left the page or opened a dialog.
     function refocus(key, byKey) {
-        if (!visible || !filled)
+        if (!visible || !filled || App.dialogs.depth > 0)
             return
         const reason = byKey ? Qt.TabFocusReason : Qt.OtherFocusReason
         if (listView) {
@@ -200,6 +204,18 @@ Item {
         }
     }
 
+    Connections {
+        target: App.dialogs
+
+        function onChanged() {
+            if (root.removeKey !== "" && App.dialogs.depth === 0) {
+                const key = root.removeKey
+                root.removeKey = ""
+                Qt.callLater(root.refocus, key, true)
+            }
+        }
+    }
+
     CardMenu {
         id: cardMenu
 
@@ -209,6 +225,12 @@ Item {
         onCheckChosen: key => root.library.checkSeries(key)
         onDownloadChosen: key => root.library.downloadAll(key)
         onStatusChosen: (key, status) => root.library.setStatus(key, status)
+        onRemoveChosen: key => {
+            root.removeKey = key
+            App.removeSeries.open(key)
+            if (App.dialogs.kind !== "remove")
+                root.removeKey = ""
+        }
         // After the model has followed the action.
         onClosed: Qt.callLater(root.refocus, cardMenu.key, cardMenu.byKey)
     }

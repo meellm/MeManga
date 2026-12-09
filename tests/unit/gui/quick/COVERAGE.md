@@ -1235,3 +1235,33 @@ tracker import, S37).
 | (no widget test) the notes, saving, the page, the cover, pending downloads, the finder step | `test_edit_series_vm.py` (all), `test_launch_backend.py::test_the_edit_dialog_is_made_at_start` |
 | (no widget test) the sweep, its caps and its events | `test_source_finder.py` (all) |
 | (no widget test) the dialogs, the series page's links and the stacked finder | `tests/qml/test_edit_series_dialog.py` (all), `tests/qml/test_source_finder_dialog.py` (all), `tests/qml/test_detail_cards.py::test_tab_order` |
+
+
+## S22
+
+Removing a series (DT14 from the series page, with optional history and
+files; LB17 from the library card menu): `core/remove_series.py`,
+`viewmodels/remove.py` and `Dialogs/RemoveSeriesDialog.qml`
+(`test_remove_series.py`, `test_remove_vm.py`,
+`tests/qml/test_remove_dialog.py`). Departures from the widget: a second
+box moves the series' managed download folder to the system trash (only
+offered when it has downloaded chapters and the folder is safe; a refused
+trash keeps the files and says so); with the files moved and the history
+kept, its downloaded records are dropped; the series' queued and running
+downloads are cancelled; the effects text names both boxes.
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_pages.py::TestMangaRemoval::test_both_entry_points_show_the_same_dialog` | `test_remove_vm.py`, same name; `tests/qml/test_remove_dialog.py::test_the_page_button_opens_it`, `test_the_menu_item_opens_it_and_focus_returns_to_the_card` |
+| `pages/test_pages.py::TestMangaRemoval::test_default_keeps_history_and_files` | `test_remove_series.py`, same name |
+| `pages/test_pages.py::TestMangaRemoval::test_opt_in_deletes_history_but_not_files` | `test_remove_series.py`, same name (the Downloads history part: the history is built from the state, `test_download_history.py`) |
+| `pages/test_pages.py::TestMangaRemoval::test_opt_in_deletes_history_logged_before_a_rename` | `test_remove_series.py`, same name |
+| `pages/test_pages.py::TestMangaRemoval::test_purge_after_renaming_history_without_a_state_entry` | `test_remove_series.py`, same name (the rename through `core/edit_series.py`) |
+| `pages/test_pages.py::TestMangaRemoval::test_cancel_changes_nothing` | `test_remove_vm.py`, same name; `tests/qml/test_remove_dialog.py::test_cancel_has_the_focus_and_return_does_not_remove` |
+| `pages/test_pages.py::TestMangaRemoval::test_library_counts_ignore_kept_history` | `test_remove_series.py`, same name (the library view-model's total and chip count) |
+| `components/test_components.py::TestRemoveMangaModal::test_defaults_keep_history_and_cancel_is_default` | `test_remove_vm.py::test_both_entry_points_show_the_same_dialog`; `tests/qml/test_remove_dialog.py::test_cancel_has_the_focus_and_return_does_not_remove` |
+| `components/test_components.py::TestRemoveMangaModal::test_checkbox_updates_text_and_result` | `test_remove_vm.py::test_effects_follow_the_boxes`; `tests/qml/test_remove_dialog.py::test_the_boxes_toggle_by_click_and_space_and_change_the_text` |
+| `components/test_components.py::TestRemoveMangaModal::test_checkbox_label_fits_the_modal` | `tests/qml/test_remove_dialog.py::test_the_panel_follows_the_prototype` (the box rows are full width and wrap) |
+| `components/test_components.py::TestRemoveMangaModal::test_title_markup_is_shown_literally` | `test_remove_vm.py::test_a_title_with_markup_is_shown_as_typed` (the labels are plain text) |
+| (no widget test) the files box, the trash, the cancelled downloads, the removal record, the toasts | `test_remove_series.py` (all), `test_remove_vm.py` (all), `test_launch_backend.py::test_the_remove_dialog_is_made_at_start` |
+| (no widget test) the dialog, the page row and the card menu item | `tests/qml/test_remove_dialog.py` (all), `tests/qml/test_library_tools.py::test_right_click_opens_the_card_menu_at_the_pointer`, `tests/qml/test_detail_cards.py::test_tab_order`, `tests/qml/test_edit_series_dialog.py::test_the_panel_follows_the_prototype` |
