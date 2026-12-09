@@ -83,6 +83,8 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
     placeRequested = Signal(float, float)
     # G: the page field becomes a number entry.
     pageEntryRequested = Signal()
+    # Fullscreen began: QML reports the pointer once (after ``changed``).
+    pointerWanted = Signal()
 
     def __init__(self, controller: Any = None, nav: Any = None,
                  parent: QObject | None = None, *,

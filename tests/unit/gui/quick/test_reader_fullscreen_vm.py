@@ -250,6 +250,27 @@ def test_a_chapter_that_cannot_open_keeps_the_bars(controller):
     r.vm.close()
 
 
+# Entering asks QML for the pointer once, after ``changed`` is delivered:
+# an answer while QML still takes ``changed`` would loop on ``fullscreen``.
+def test_entering_asks_for_the_pointer_after_its_values(controller):
+    r = _reader(controller)
+    seen = []
+    r.vm.changed.connect(lambda: seen.append(("changed", _on(r))))
+    r.vm.pointerWanted.connect(lambda: seen.append(("pointer", _on(r))))
+    r.vm.pointerWanted.connect(lambda: r.vm.fullscreenPointer(500, 300, True, HEIGHT))
+    _press(r, F)
+    pointers = [i for i, (what, _on_now) in enumerate(seen) if what == "pointer"]
+    assert len(pointers) == 1 and seen[pointers[0]] == ("pointer", True)
+    assert ("changed", True) in seen[:pointers[0]]
+    # The answer counts: the pointer rests, so the cursor hides.
+    r.now[0] += 3
+    r.timer.timeout.emit()
+    assert r.vm.property("cursorHidden") is True
+    _press(r, F)  # leaving asks nothing
+    assert [what for what, _on_now in seen].count("pointer") == 1
+    r.vm.close()
+
+
 # S60-20
 def test_the_page_field_and_a_held_slider_keep_them(controller):
     r = _reader(controller)

@@ -7,10 +7,13 @@
 // that bar, which is then withheld (unless pinned). `topOn` / `bottomOn`:
 // whether each bar is shown (always while windowed). The pointer over the
 // page is followed all the time and reported in fullscreen only: on a
-// move, on entering (a handler enabled only then would report no point
-// until the pointer moves) and when the page's height changes (the
-// window grows into fullscreen after entering; a stale height would put
-// a resting pointer in the bottom band). Size 0, nothing drawn.
+// move, when the view-model asks after entering (`pointerWanted`; a
+// handler enabled only then would report no point until the pointer
+// moves) and when the page's height changes (the window grows into
+// fullscreen after entering; a stale height would put a resting pointer
+// in the bottom band). Nothing here calls the view-model from a change
+// of its own `fullscreen`: that call would emit `changed` while the
+// binding is still being written (a binding loop). Size 0, nothing drawn.
 import QtQuick
 import MeManga.Backend
 
@@ -79,13 +82,18 @@ Item {
         root.vm.barsPinned(root.pinned)
         root.cover()
     }
-    onFullscreenChanged: {
-        root.vm.barsPinned(root.pinned)
-        root.report()
-        root.cover()
-    }
+    // QML-only state; the view-model already has `pinned`.
+    onFullscreenChanged: root.cover()
     onFocusItemChanged: root.cover()
     Component.onCompleted: root.vm.barsPinned(root.pinned)
+
+    Connections {
+        target: root.vm
+
+        function onPointerWanted() {
+            root.report()
+        }
+    }
 
     Connections {
         target: root.page

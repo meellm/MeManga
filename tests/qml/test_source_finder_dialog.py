@@ -127,11 +127,15 @@ def test_results_take_arrow_keys_and_return(qtbot, editing, page, quick_window, 
              ("Berserk Deluxe", "mangapill.com", OTHER))
     view = find(finder, "finderResults")
     qtbot.waitUntil(lambda: view.property("count") == 2, timeout=2000)
+    # Shown from the model's count, without waiting for the view's layout.
+    assert view.property("visible") is True
     _flush()
     seen = []
     for _ in range(2):
         _key(quick_window, Qt.Key.Key_Tab)
-        seen.append(quick_window.window.activeFocusItem().objectName())
+        # The list keeps the focus itself or gives it to its current row.
+        seen.append("finderResults" if view.property("activeFocus")
+                    else quick_window.window.activeFocusItem().objectName())
     assert seen == ["finderSearch", "finderResults"]
     assert view.property("currentIndex") == 0
     _key(quick_window, Qt.Key.Key_Down)

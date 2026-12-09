@@ -6,9 +6,11 @@ floating bars and the cursor (``reader.fullscreen.Bars``, ticked every
 Every way out goes through ``_leave_fullscreen``. The window part is the
 chrome's (``setFullscreen``); fullscreen ended from outside is believed
 only after the window was seen fullscreen once, since window systems
-apply the state late. QML reports the pointer (in fullscreen only) and
-whether a bar is in use (``barsPinned``); this side decides ``barsShown``
-and ``cursorHidden``.
+apply the state late. QML reports the pointer (in fullscreen only, and
+once on ``pointerWanted`` after entering) and whether a bar is in use
+(``barsPinned``, at any time); this side decides ``barsShown`` and
+``cursorHidden``. QML never calls back from its own ``fullscreen``
+change, so every value has one owner and flows one way.
 
 A mixin of :class:`reader.ReaderViewModel`, which holds ``_session``,
 ``_notice``, ``_inputs``, ``_inside`` and ``_clock`` and provides
@@ -79,6 +81,10 @@ class ReaderFullscreenMixin:
         self._fs_timer.start()
         self._notice.show(NOTICE)
         self._refresh()
+        # Only now, with ``changed`` delivered: QML's answer ticks the bars
+        # and emits ``changed`` again, which must not happen while QML is
+        # still taking the first one (a binding loop on ``fullscreen``).
+        self.pointerWanted.emit()
 
     def _leave_fullscreen(self, outside: bool = False) -> None:
         """The one way out. ``outside``: the window system ended it, so

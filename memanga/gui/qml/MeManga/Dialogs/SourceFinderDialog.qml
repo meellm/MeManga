@@ -83,7 +83,10 @@ Dialog {
             objectName: "finderResults"
             width: parent.width
             height: Math.min(contentHeight, 280)
-            visible: count > 0
+            // The model's count: the view's own `count` is announced only
+            // when it lays out, so a Tab right after the rows arrive would
+            // pass a list still hidden.
+            visible: root.vm.results.count > 0
             model: root.vm.results
             spacing: 3
             clip: true

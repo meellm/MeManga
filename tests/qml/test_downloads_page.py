@@ -124,6 +124,24 @@ def _visible(named_items, page, name):
     return [item for item in named_items(page, name) if item.property("visible")]
 
 
+def _actions_placed(qtbot, page, find):
+    """Waits until the header's buttons are laid out: a Row places its
+    children, and takes its height, only when it is polished. Until then
+    the buttons overlap at x 0 (a click there hits the last one)."""
+    actions = find(page, "downloadsActions")
+
+    def placed():
+        shown = [find(page, name) for name in ("downloadsPause", "downloadsCancelAll",
+                                                "downloadsClearFailed")]
+        shown = [(item.property("x"), item.property("width")) for item in shown
+                 if item.property("visible")]
+        return (bool(shown) and actions.property("height") >= 1
+                and all(after[0] >= before[0] + before[1]
+                        for before, after in zip(shown, shown[1:])))
+
+    qtbot.waitUntil(placed, timeout=2000)
+
+
 # 38
 def test_empty_page(page, quick_window, find, assert_quiet):
     assert find(page, "downloadsHeading").property("text") == "Downloads"
@@ -140,6 +158,7 @@ def test_layout_follows_the_prototype(qtbot, page, downloading, quick_window, fi
                                       named_items, assert_quiet):
     _running(downloading, current=12)
     qtbot.waitUntil(lambda: len(named_items(page, "downloadRow")) == 1, timeout=2000)
+    _actions_placed(qtbot, page, find)
     heading = find(page, "downloadsHeading")
     assert _scene(heading).x() == pytest.approx(90, abs=1)
     assert heading.property("font").pixelSize() == 60
@@ -228,6 +247,7 @@ def test_pause_button_changes_its_label(qtbot, page, downloading, quick_window, 
     _running(downloading)
     pause = find(page, "downloadsPause")
     qtbot.waitUntil(lambda: pause.property("visible") is True, timeout=2000)
+    _actions_placed(qtbot, page, find)
     assert pause.property("text") == "Pause all"
     _click(quick_window, pause)
     assert downloading.worker.actions == ["pause_all"]
@@ -243,6 +263,7 @@ def test_cancel_all_opens_the_confirm_dialog(qtbot, page, downloading, quick_win
     _running(downloading)
     cancel = find(page, "downloadsCancelAll")
     qtbot.waitUntil(lambda: cancel.property("visible") is True, timeout=2000)
+    _actions_placed(qtbot, page, find)
     _click(quick_window, cancel)
     dialogs = downloading.dialogs
     assert dialogs.property("kind") == "confirm"
@@ -303,6 +324,7 @@ def test_clear_failed_replaces_the_buttons(qtbot, page, downloading, quick_windo
     _failed(downloading)
     clear = find(page, "downloadsClearFailed")
     qtbot.waitUntil(lambda: clear.property("visible") is True, timeout=2000)
+    _actions_placed(qtbot, page, find)
     assert find(page, "downloadsPause").property("visible") is False
     assert find(page, "downloadsCancelAll").property("visible") is False
     _click(quick_window, clear)
