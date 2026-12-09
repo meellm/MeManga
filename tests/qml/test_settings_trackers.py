@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from .test_edit_series_dialog import wait_dialog
 from .test_library_shelf import _activate, _click, _key, _scene
 from .test_settings_general import _box, _focused, _open_tab, _right
 from .test_settings_kindle import Events, KindleConfig, Worker
@@ -179,6 +180,8 @@ def test_the_tab_loads_with_its_sections(qtbot, trackers, quick_window, find, na
 
 # 21
 def test_account_buttons_follow_their_labels(qtbot, trackers, quick_window, find, reveal):
+    from shiboken6 import isValid
+
     trackers.accounts.blocks["mal"] = connected()
     trackers.vm.refresh()
     page = open_tab(qtbot, quick_window, find)
@@ -193,10 +196,14 @@ def test_account_buttons_follow_their_labels(qtbot, trackers, quick_window, find
     _activate(qtbot, quick_window)
     reveal(connect_a)
     _click(quick_window, connect_a)
-    qtbot.waitUntil(lambda: trackers.vm.property("step") == "setup", timeout=2000)
+    dialog = wait_dialog(qtbot, quick_window, find, "trackerLoader", "trackerDialog")
+    assert trackers.vm.property("step") == "setup"
     assert trackers.vm.property("provider") == "anilist"
     quick_window.services.dialogs.close_all()
     qtbot.waitUntil(lambda: trackers.vm.property("step") == "", timeout=2000)
+    # Closed with its request, the dialog goes on the next turn of the
+    # event loop; until then it is on screen, modal, and takes a click.
+    qtbot.waitUntil(lambda: not isValid(dialog), timeout=2000)
     reveal(disconnect_m)
     _click(quick_window, disconnect_m)
     qtbot.waitUntil(lambda: trackers.vm.property("step") == "disconnect", timeout=2000)
