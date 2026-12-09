@@ -1,0 +1,76 @@
+"""Readers over the test chapter of ``test_reader_strip`` for the engine
+tests of the paged layouts and the View menu: the series' stored layout,
+an optional saved place and wide page, and a record of the decodes the
+page loader queued."""
+
+from __future__ import annotations
+
+import io
+from pathlib import Path
+from types import SimpleNamespace
+
+from .series_fakes import Config
+from .test_reader_strip import LIBRARY, PAGES, TITLE, _cbz
+
+
+def wide_png() -> bytes:
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (1600, 1200), (90, 90, 90)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+class Readers:
+    """``make(mode, page=None, wide=None)``: the reader over chapter 1 of
+    the test series (page ``wide`` 1600 x 1200), the layout ``mode``
+    stored for the series (nothing for None) and, with ``page``, a saved
+    place there. ``queued`` records the decodes queued as (page, width,
+    height). ``close()`` closes every reader made."""
+
+    def __init__(self, quick_services, tmp_path, monkeypatch):
+        from memanga.gui.pages import reader_pages
+
+        self._services = quick_services
+        self._tmp_path = tmp_path
+        self._made = []
+        self.queued = []
+        real_request = reader_pages.PageLoader.request
+        queued = self.queued
+
+        def request(loader, index, ref, width, height):
+            taken = real_request(loader, index, ref, width, height)
+            if taken:
+                queued.append((index, width, height))
+            return taken
+
+        monkeypatch.setattr(reader_pages.PageLoader, "request", request)
+
+    def make(self, mode="continuous", page=None, wide=None):
+        from memanga.gui.quick.viewmodels.reader import ReaderViewModel
+        from memanga.state import State
+
+        entry = {} if mode is None else {"reader_mode": mode}
+        config = Config({"manga": [dict(m, **entry) for m in LIBRARY]})
+        config.save_later = lambda: None
+        config.download_dir = str(self._tmp_path / "downloads")
+        state = State(config_dir=self._tmp_path / "state")
+        folder = Path(config.download_dir) / TITLE
+        folder.mkdir(parents=True)
+        special = {wide: wide_png()} if wide is not None else None
+        _cbz(folder / f"{TITLE} - Chapter 1.cbz", special)
+        state.add_downloaded_chapter(TITLE, "1")
+        if page is not None:
+            state.set_reader_position(TITLE, "1", mode=mode or "continuous", page_index=page,
+                                      page_count=PAGES)
+        controller = SimpleNamespace(config=config, state=state)
+        self._services.reader.close()
+        vm = ReaderViewModel(controller, self._services.nav)
+        self._services.reader = vm
+        self._made.append(vm)
+        return SimpleNamespace(vm=vm, config=config, state=state, queued=self.queued,
+                               nav=self._services.nav)
+
+    def close(self):
+        for vm in self._made:
+            vm.close()

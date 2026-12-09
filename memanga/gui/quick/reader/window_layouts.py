@@ -1,7 +1,8 @@
 """The page window's layouts: switching between the continuous strip and
-the paged layouts at the same place, and turning views (the widget
-reader's ``_set_view_mode``, ``_go_to_view``, ``_go_to_page`` and the
-paged relayout that keeps the view's centre).
+the paged layouts at the same place, turning views and applying the
+reading options (the widget reader's ``_set_view_mode``, ``_go_to_view``,
+``_go_to_page``, ``_set_option`` and the paged relayout that keeps the
+view's centre).
 
 A mixin of :class:`window.PageWindow`, which holds the state used here
 (``mode``, ``views``, ``current_page``, ``geometry``, the viewports and
@@ -16,7 +17,7 @@ from typing import Callable
 from ...pages.reader_layout import (Anchor, dominant_page, page_at_fraction, resolve_anchor,
                                      step_view, view_index)
 from . import paged
-from .options import VIEW_MODES
+from .options import READER_OPTIONS, VIEW_MODES
 from .position import Saved
 from .strip import StripGeometry, lay_out
 
@@ -72,6 +73,38 @@ class LayoutsMixin:
         self._announce()
         return True
 
+    def set_options(self, changes: dict, *, relayout: bool = True) -> None:
+        """Apply reading options (``options.READER_OPTIONS`` names) at the
+        same place, in one layout: "cover_alone" (two-up) rebuilds the
+        spreads keeping the current page a view start, then "fit" lays
+        the view out from its reading corner, then "direction" (two-up)
+        swaps the pair's sides keeping the centre; in the strip the width
+        and gap lay out again holding the anchor. Everything else is only
+        stored. Without ``relayout`` nothing is laid out (a layout switch
+        follows)."""
+        changed = {option: value for option, value in changes.items()
+                   if option in READER_OPTIONS and getattr(self, option) != value}
+        for option, value in changed.items():
+            setattr(self, option, bool(value) if option == "cover_alone" else value)
+        if (not changed or not relayout or not self.pages or self.geometry is None
+                or self._viewport is None):
+            return
+        if not self.paged:
+            if changed.keys() & {"strip_width", "page_gap"}:
+                self._resize_timer.stop()
+                self._hold_position(self._lay_out)
+            return
+        double = self.mode == "double"
+        if double and "cover_alone" in changed:
+            self.views = paged.views_for(self.page_sizes, self.mode, self.cover_alone,
+                                         keep_start=self.current_page)
+            self.current_page = self.views[view_index(self.views, self.current_page)][0]
+            self._lay_out_from_corner()
+        elif "fit" in changed:
+            self._lay_out_from_corner()
+        elif double and "direction" in changed:
+            self._keep_centre(self._lay_out_view)
+
     def go_to_view(self, index: int, *, land_bottom: bool = False) -> bool:
         """Show view ``index`` (clamped) of a paged layout, from its reading
         corner (the bottom one with ``land_bottom``). It is laid out for
@@ -118,7 +151,8 @@ class LayoutsMixin:
             return saved.anchor.page
         if saved.ratio is not None:
             width = self._viewport[0] if self._viewport is not None else 0
-            return page_at_fraction(lay_out(self.page_sizes, width).heights, saved.ratio)
+            strip = lay_out(self.page_sizes, width, preset=self.strip_width, gap=self.page_gap)
+            return page_at_fraction(strip.heights, saved.ratio)
         return 0
 
     def _dominant(self) -> int:
@@ -139,6 +173,17 @@ class LayoutsMixin:
         self.current_page = view[0]
         self.geometry = paged.lay_out(self.page_sizes, view, self._layout_viewport, self.fit,
                                       self.direction, minimums=self._minimums())
+
+    def _lay_out_from_corner(self) -> None:
+        """The current view laid out again for the viewport, shown from
+        its reading corner (a page that now overflows opens at its
+        start)."""
+        self._resize_timer.stop()
+        self._lay_out()
+        self._announce_geometry()
+        self._place_corner()
+        self._update()
+        self._announce()
 
     def _place_corner(self, bottom: bool = False) -> None:
         x, y = paged.reading_corner(self.geometry, self._layout_viewport, self.direction,

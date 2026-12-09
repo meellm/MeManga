@@ -1,8 +1,9 @@
 // The reader's top bar, 54 px: Back, then "Title · Chapter N" on one
-// baseline, then the layout buttons 14 px from the right edge. The title
-// block takes the width between; the title elides, the chapter text never
-// does. A 1 px sunk2 line closes the bar at its bottom edge. Later slices
-// add Prev, Next, View, zoom and fullscreen.
+// baseline, then the layout buttons and, 6 px after them and 14 px from
+// the right edge, View (its menu below it). The title block takes the
+// width between; the title elides, the chapter text never does. A 1 px
+// sunk2 line closes the bar at its bottom edge. Later slices add Prev,
+// Next, zoom and fullscreen.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -14,6 +15,8 @@ Rectangle {
 
     required property ReaderViewModel vm
     required property Scheme pal
+    // The page's key item (focus after a menu opened with the pointer).
+    property Item keyTarget: null
     readonly property Item backButton: back
 
     objectName: "readerTopBar"
@@ -100,11 +103,54 @@ Rectangle {
     ReaderLayoutButtons {
         id: layouts
 
-        x: root.width - 14 - width
+        x: view.x - 6 - width
         y: Math.round((root.height - 1 - height) / 2)
         width: implicitWidth
         height: implicitHeight
         vm: root.vm
         pal: root.pal
+    }
+
+    // View: DemiBold ink on sunk2 (line when hovered); ink with bg text
+    // while its menu is open. Click, Space, Return and Enter open it.
+    ReaderBarButton {
+        id: view
+
+        readonly property bool menuOpen: viewMenu.visible
+
+        objectName: "readerView"
+        x: root.width - 14 - width
+        y: Math.round((root.height - 1 - height) / 2)
+        vm: root.vm
+        pal: root.pal
+        enabled: root.vm.controlsEnabled
+        text: qsTr("View")
+        toolTip: qsTr("View options")
+        Accessible.name: qsTr("View options")
+        Accessible.role: Accessible.ButtonMenu
+        onClicked: viewMenu.openFrom(view, view.visualFocus)
+
+        background: Rectangle {
+            objectName: "viewFill"
+            radius: view.cornerRadius
+            color: view.menuOpen ? root.pal.ink : view.hovered ? root.pal.line : root.pal.sunk2
+        }
+
+        contentItem: Label {
+            objectName: "viewText"
+            pal: root.pal
+            text: view.text
+            font: Theme.sans(13, Font.DemiBold)
+            color: view.menuOpen ? root.pal.bg : root.pal.ink
+            Accessible.ignored: true
+        }
+    }
+
+    ViewMenu {
+        id: viewMenu
+
+        vm: root.vm
+        pal: root.pal
+        keyTarget: root.keyTarget
     }
 }

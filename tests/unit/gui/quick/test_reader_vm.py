@@ -381,10 +381,10 @@ SHIFT = Qt.KeyboardModifier.ShiftModifier.value
 CTRL = Qt.KeyboardModifier.ControlModifier.value
 
 
-def _paged(controller, options=None):
+def _paged(controller, options=None, nav=None):
     """A windowed view model on chapter 12 of Berserk (40 pages, opened
     with ``options``); writes of the configuration are recorded."""
-    nav = FakeNav()
+    nav = nav or FakeNav()
     vm, session, window, loader = _windowed(controller, nav)
     saves = []
     controller.config.save_later = lambda: saves.append("later")
@@ -476,4 +476,130 @@ def test_turn_keys_are_unused_in_the_strip(controller):
     for key in (LEFT, RIGHT, PAGE_DOWN, PAGE_UP, SPACE, HOME, END):
         assert vm.key(key, NONE, False) is False
     assert session.autosaves == 0
+    vm.close()
+
+
+# ── S54: reading options, use as default, reset, the notice ─────────
+
+# 11
+def test_set_option_stores_applies_and_announces_once(controller):
+    vm, session, window, saves = _paged(controller, {"mode": "single"})
+    seen = []
+    vm.changed.connect(lambda: seen.append((vm.fit, vm.canResetSeries)))
+    vm.setOption("fit", "width")
+    assert seen == [("width", True)]
+    assert window.fit == "width" and session.options["fit"] == "width"
+    assert controller.config.get("manga")[0]["reader_fit"] == "width"
+    assert saves == ["later"]
+    vm.setOption("fit", "width")
+    vm.setOption("zoom", "width")
+    vm.setOption("fit", "sideways")
+    vm.setOption("cover_alone", "no")
+    assert len(seen) == 1 and saves == ["later"]
+    vm.setOption("cover_alone", False)
+    assert (vm.coverAlone, window.cover_alone) == (False, False)
+    vm.close()
+
+
+def test_strip_options_follow(controller):
+    vm, _session, window, _saves = _paged(controller)
+    assert (vm.stripWidth, vm.pageGap) == ("medium", "none")
+    vm.setOption("strip_width", "narrow")
+    vm.setOption("page_gap", "small")
+    assert (vm.stripWidth, vm.pageGap) == ("narrow", "small")
+    assert window.geometry.column == 520
+    vm.close()
+
+
+def test_set_option_never_raises(controller, monkeypatch, caplog):
+    vm, _session, window, _saves = _paged(controller)
+
+    def broken(_changes, **_kw):
+        raise RuntimeError("no options")
+
+    monkeypatch.setattr(window, "set_options", broken)
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        vm.setOption("fit", "width")
+    assert any("fit option" in r.getMessage() for r in caplog.records)
+    vm.close()
+
+
+# 12
+def test_paged_open_and_direction_change_show_the_notice(controller):
+    vm, _session, _window, _saves = _paged(controller, {"mode": "single"})
+    assert vm.noticeText == "Right to left"
+    vm.setOption("direction", "ltr")
+    assert vm.noticeText == "Left to right"
+    vm.close()
+
+
+def test_the_strip_and_the_layout_buttons_show_no_direction(controller):
+    vm, _session, _window, _saves = _paged(controller)
+    assert vm.noticeText == ""
+    vm.setOption("direction", "ltr")
+    assert vm.noticeText == ""
+    vm.setLayout("single")
+    assert vm.noticeText == ""
+    vm.close()
+
+
+# 13
+def test_use_as_default_says_so_or_shows_the_error(controller, monkeypatch):
+    vm, _session, _window, _saves = _paged(controller, {"mode": "double", "fit": "width"})
+
+    def broken():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(controller.config, "save", broken)
+    vm.useAsDefault()
+    assert controller.toasts.shown == [("The default was not saved (OSError).", "error")]
+    assert vm.noticeText == "Right to left"  # the opening's, not "Saved as default"
+    written = []
+    monkeypatch.setattr(controller.config, "save", lambda: written.append(1))
+    vm.useAsDefault()
+    assert written == [1]
+    assert controller.config.get("gui.reader_view_mode") == "double"
+    assert controller.config.get("reader.fit") == "width"
+    assert controller.config.get("reader.cover_alone") is True
+    assert vm.noticeText == "Saved as default"
+    vm.close()
+
+
+# 14
+def test_reset_series_follows_the_defaults_again(controller):
+    vm, _session, window, _saves = _paged(controller)
+    controller.config.set("reader.fit", "height")
+    assert vm.canResetSeries is False
+    vm.setLayout("single")
+    vm.setOption("fit", "width")
+    assert vm.canResetSeries is True
+    vm.resetSeries()
+    entry = controller.config.get("manga")[0]
+    assert "reader_mode" not in entry and "reader_fit" not in entry
+    assert (window.mode, vm.layout, window.fit) == ("continuous", "continuous", "height")
+    assert controller.config.get("gui.reader_view_mode") is None  # nothing stored
+    assert vm.noticeText == "Reset to default"
+    assert vm.canResetSeries is False
+    vm.close()
+
+
+def test_reset_in_the_same_layout_applies_the_options(controller):
+    vm, _session, window, _saves = _paged(controller)
+    vm.setOption("strip_width", "narrow")
+    vm.resetSeries()
+    assert (window.strip_width, window.geometry.column) == ("medium", 720)
+    vm.close()
+
+
+# 15
+def test_leaving_and_another_chapter_hide_the_notice(controller):
+    nav = FakeNav()
+    vm, session, _window, _saves = _paged(controller, {"mode": "single"}, nav)
+    assert vm.noticeText == "Right to left"
+    session.show(OPENING)
+    assert vm.noticeText == ""
+    session.show(OPEN, pages=pages(40))
+    assert vm.noticeText == "Right to left"
+    nav.hooks["reader"][1]()
+    assert vm.noticeText == ""
     vm.close()

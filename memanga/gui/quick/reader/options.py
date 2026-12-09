@@ -1,12 +1,13 @@
 """The reader's layout and reading options of a series (no Qt): which
 layout and options apply, and how a choice is stored. The widget reader's
-``_resolve_view_mode``, ``_resolve_option`` and ``_store_manga_value``,
-under the same configuration keys, so both interfaces read each other's
-choices.
+``_resolve_view_mode``, ``_resolve_option``, ``_store_manga_value``,
+``_use_as_default`` and the storing part of ``_reset_series``, under the
+same configuration keys, so both interfaces read each other's choices.
 
 Each option resolves series value → global key → built-in; a value that
 is not valid at one level falls through to the next. A choice is set in
-memory at once and written a moment later, off the interface thread.
+memory at once and written a moment later, off the interface thread;
+"Use as default" saves at once.
 """
 
 from __future__ import annotations
@@ -34,6 +35,8 @@ READER_OPTIONS = {
 }
 # Everything "Reset this series" removes: the layout and the options.
 SERIES_KEYS = (MODE_KEY,) + tuple(series for series, *_rest in READER_OPTIONS.values())
+# The notice shown for each reading direction.
+DIRECTION_NAMES = {"rtl": "Right to left", "ltr": "Left to right"}
 # What applies with nothing stored anywhere.
 BUILT_INS = {"mode": "continuous",
              **{option: spec[2] for option, spec in READER_OPTIONS.items()}}
@@ -120,4 +123,39 @@ def store_mode(config: Any, title: str, mode: str) -> None:
     configuration, as the global layout."""
     if not store_value(config, title, MODE_KEY, mode):
         config.set(GLOBAL_MODE_KEY, mode)
+        config.save_later()
+
+
+def store_option(config: Any, title: str, option: str, value: object) -> None:
+    """Remember ``option`` for the series only (nothing for a series not
+    in the configuration)."""
+    if option in READER_OPTIONS:
+        store_value(config, title, READER_OPTIONS[option][0], value)
+
+
+def series_has_options(config: Any, title: str) -> bool:
+    """Whether the series has its own layout or reading option."""
+    entry = _entry(config, title) if title else None
+    return entry is not None and any(key in entry for key in SERIES_KEYS)
+
+
+def use_as_default(config: Any, values: dict) -> None:
+    """Make ``values`` (``resolve``'s keys) the global layout and options
+    in one save; other series' own values stay. Raises what the save
+    raises."""
+    config.set(GLOBAL_MODE_KEY, values["mode"])
+    for option, (_series, global_key, _default, _choices) in READER_OPTIONS.items():
+        config.set(global_key, values[option])
+    config.save()
+
+
+def reset_series(config: Any, title: str) -> None:
+    """Remove exactly the series' own layout and options (written
+    later)."""
+    def drop(entry: dict) -> bool:
+        for key in SERIES_KEYS:
+            entry.pop(key, None)
+        return False  # saved later below
+
+    if title and config.update_manga(title, drop):
         config.save_later()

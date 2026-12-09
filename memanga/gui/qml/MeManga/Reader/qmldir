@@ -7,3 +7,7 @@ ReaderStrip 1.0 ReaderStrip.qml
 ReaderPageItem 1.0 ReaderPageItem.qml
 ReaderPageFailure 1.0 ReaderPageFailure.qml
 ReaderLayoutButtons 1.0 ReaderLayoutButtons.qml
+ViewMenu 1.0 ViewMenu.qml
+ViewMenuChoice 1.0 ViewMenuChoice.qml
+ViewMenuGap 1.0 ViewMenuGap.qml
+ReaderNotice 1.0 ReaderNotice.qml

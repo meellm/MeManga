@@ -1,7 +1,9 @@
 """The reader page (``App.reader``): the chapter ``Nav`` opens, shown
 through a :class:`ReaderSession`, and its pages through a
 :class:`PageWindow` in the series' layout: the continuous strip, single
-pages or two-page spreads (``setLayout``, stored for the series).
+pages or two-page spreads (``setLayout``, stored for the series), with
+the reading options of the View menu (``setOption``, ``useAsDefault``,
+``resetSeries``) and a short notice (``noticeText``).
 
 The page shows the top bar's title, the credit line, and either the strip
 or one message: "Opening chapter…" or why the chapter could not be opened.
@@ -30,10 +32,12 @@ from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
 from PySide6.QtGui import QImage
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
+from ....config import ConfigError
 from ..core.guard import guarded
 from ..models.reader_window import ReaderWindowModel
 from ..providers import page_maths
 from ..reader import options as reader_options
+from ..reader.notice import Notice
 from ..reader.session import FAILED, OPEN, OPENING, ReaderSession
 from ..reader.window import PageWindow
 
@@ -46,7 +50,8 @@ PAGE = "reader"
 OPENING_TEXT = "Opening chapter…"
 FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageText",
           "pageCount", "pageName", "controlsEnabled", "forceDark", "layout", "direction",
-          "paged", "viewCount", "viewIndex")
+          "paged", "viewCount", "viewIndex", "fit", "coverAlone", "stripWidth", "pageGap",
+          "canResetSeries", "noticeText")
 _KEY = Qt.Key
 # The interim page-turn keys of a paged layout: key -> (step, land at the
 # bottom); the arrows follow the reading direction (see ``_turn``).
@@ -89,7 +94,9 @@ def values(session: Any) -> dict:
 def layout_values(window: Any) -> dict:
     """The layout part of what the page shows."""
     return {"layout": window.mode, "direction": window.direction, "paged": window.paged,
-            "viewCount": window.view_count(), "viewIndex": window.view_at()}
+            "viewCount": window.view_count(), "viewIndex": window.view_at(),
+            "fit": window.fit, "coverAlone": bool(window.cover_alone),
+            "stripWidth": window.strip_width, "pageGap": window.page_gap}
 
 
 def _value(name: str):
@@ -112,7 +119,7 @@ class ReaderViewModel(QObject):
     def __init__(self, controller: Any = None, nav: Any = None,
                  parent: QObject | None = None, *,
                  session: ReaderSession | None = None,
-                 window: PageWindow | None = None) -> None:
+                 window: PageWindow | None = None, notice: Notice | None = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._nav = nav
@@ -121,9 +128,10 @@ class ReaderViewModel(QObject):
         self._window = (window if window is not None
                         else PageWindow(getattr(self._session, "files", None), self))
         self._model = ReaderWindowModel(self)
+        self._notice = notice if notice is not None else Notice(self)
         # The session serial whose pages the window shows (None: none).
         self._handed: int | None = None
-        self._values = {**values(self._session), **layout_values(self._window)}
+        self._values = self._current_values()
         # True while the strip moves by the reader's own request.
         self._own = False
         # (anchor page, y) of the last save or own move: the autosave base.
@@ -134,6 +142,7 @@ class ReaderViewModel(QObject):
         self._window.geometry_changed.connect(self._on_geometry_changed)
         self._window.place_requested.connect(self._on_place_requested)
         self._session.changed.connect(self._on_session_changed)
+        self._notice.changed.connect(self._on_notice_changed)
         if nav is not None:
             nav.register(PAGE, self._activate, self._deactivate)
 
@@ -154,6 +163,12 @@ class ReaderViewModel(QObject):
     paged = Property(bool, _value("paged"), notify=changed)
     viewCount = Property(int, _value("viewCount"), notify=changed)
     viewIndex = Property(int, _value("viewIndex"), notify=changed)
+    fit = Property(str, _value("fit"), notify=changed)
+    coverAlone = Property(bool, _value("coverAlone"), notify=changed)
+    stripWidth = Property(str, _value("stripWidth"), notify=changed)
+    pageGap = Property(str, _value("pageGap"), notify=changed)
+    canResetSeries = Property(bool, _value("canResetSeries"), notify=changed)
+    noticeText = Property(str, _value("noticeText"), notify=changed)
 
     def _get_window(self) -> ReaderWindowModel:
         return self._model
@@ -176,6 +191,10 @@ class ReaderViewModel(QObject):
     @property
     def page_window(self) -> PageWindow:
         return self._window
+
+    @property
+    def notice(self) -> Notice:
+        return self._notice
 
     def page_image(self, id: str) -> QImage | None:  # noqa: A002 (the provider's id)
         """The tile an ``image://page/<id>`` names; None when it is of
@@ -253,6 +272,78 @@ class ReaderViewModel(QObject):
         except Exception:
             logger.exception("The reader could not switch to the %s layout", mode)
 
+    @Slot(str, "QVariant")
+    def setOption(self, option: str, value: Any) -> None:
+        """Apply a reading option at the same place and remember it for
+        the series; the reading direction of a paged layout is
+        announced. An unknown option, an invalid or the current value do
+        nothing. Never raises."""
+        try:
+            window = self._window
+            if (option not in reader_options.READER_OPTIONS
+                    or not reader_options.valid(option, value)
+                    or getattr(window, option) == value):
+                return
+            options = getattr(self._session, "options", None)
+            if isinstance(options, dict):
+                options[option] = value
+            if self._controller is not None:
+                reader_options.store_option(self._controller.config, self._session.title,
+                                            option, value)
+            window.set_options({option: value})
+            if option == "direction" and window.paged:
+                self._notice.show(reader_options.DIRECTION_NAMES[value])
+            self._refresh()
+        except Exception:
+            logger.exception("The reader could not change its %s option", option)
+
+    @Slot()
+    def useAsDefault(self) -> None:
+        """Make the layout and options on screen the default of every
+        series (one save). A failed save says so in a toast. Never
+        raises."""
+        try:
+            if self._controller is None:
+                return
+            window = self._window
+            chosen = {"mode": window.mode}
+            chosen.update({option: getattr(window, option)
+                           for option in reader_options.READER_OPTIONS})
+            try:
+                reader_options.use_as_default(self._controller.config, chosen)
+            except (ConfigError, OSError) as error:
+                self._controller.toast(
+                    f"The default was not saved ({type(error).__name__}).", "error")
+                return
+            self._notice.show("Saved as default")
+        except Exception:
+            logger.exception("The reader could not save its options as the default")
+
+    @Slot()
+    def resetSeries(self) -> None:
+        """Drop the series' own layout and options and follow the
+        defaults again at the same place. Never raises."""
+        try:
+            controller, title = self._controller, self._session.title
+            if controller is None or not title:
+                return
+            reader_options.reset_series(controller.config, title)
+            resolved = reader_options.resolve(controller.config, title)
+            if isinstance(getattr(self._session, "options", None), dict):
+                self._session.options = dict(resolved)
+            changes = {option: resolved[option] for option in reader_options.READER_OPTIONS}
+            window = self._window
+            if resolved["mode"] != window.mode:
+                # Switched as by a layout button, nothing stored.
+                window.set_options(changes, relayout=False)
+                window.set_layout(resolved["mode"])
+            else:
+                window.set_options(changes)
+            self._notice.show("Reset to default")
+            self._refresh()
+        except Exception:
+            logger.exception("The reader could not reset the series' options")
+
     @Slot(int)
     def retry(self, page: int) -> None:
         """A page's Retry button. Never raises."""
@@ -294,6 +385,7 @@ class ReaderViewModel(QObject):
 
     def _deactivate(self) -> None:
         self._inside = False
+        self._notice.hide()
         # Saves the place while the window still holds it.
         self._session.leave()
         # The strip goes with the page; the next visit reports its own.
@@ -306,9 +398,22 @@ class ReaderViewModel(QObject):
         except Exception:
             logger.exception("The reader could not show its state")
 
+    def _on_notice_changed(self) -> None:
+        try:
+            self._refresh()
+        except Exception:
+            logger.exception("The reader could not show its notice")
+
+    def _current_values(self) -> dict:
+        controller = self._controller
+        can_reset = (controller is not None and reader_options.series_has_options(
+            controller.config, self._session.title))
+        return {**values(self._session), **layout_values(self._window),
+                "canResetSeries": can_reset, "noticeText": self._notice.text}
+
     def _refresh(self) -> None:
         """Announce the values when one of them differs."""
-        new = {**values(self._session), **layout_values(self._window)}
+        new = self._current_values()
         if new != self._values:
             self._values = new
             self.changed.emit()
@@ -352,10 +457,16 @@ class ReaderViewModel(QObject):
             if self._handed != serial:
                 self._handed = serial
                 self._base = None
+                self._notice.hide()
                 self._window.open(session.pages, getattr(session, "saved", None),
                                   options=getattr(session, "options", None))
+                if self._window.paged:
+                    # Which way the chapter reads.
+                    self._notice.show(reader_options.DIRECTION_NAMES.get(
+                        self._window.direction, ""))
         elif self._handed is not None:
             self._handed = None
+            self._notice.hide()
             self._window.close()
 
     def _on_rows_changed(self) -> None:

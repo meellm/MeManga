@@ -1,7 +1,8 @@
 pragma ComponentBehavior: Bound
 // The reader (App.reader): its own top bar at the top of the window, the
 // MangaDex credit line when there is one, and the body (the strip of
-// pages while a chapter is open, else one message). Built again for
+// pages while a chapter is open, else one message), with the short
+// notice over the body's bottom. Built again for
 // each visit; every state lives in the view-model. The page takes the
 // keys (Esc goes back to the series) and comes first in the tab order,
 // then Back. Its colours come from `pal`, never from Theme.palette.
@@ -48,6 +49,7 @@ FocusScope {
         height: implicitHeight
         vm: root.vm
         pal: root.pal
+        keyTarget: root.initialFocusItem
     }
 
     Item {
@@ -101,5 +103,15 @@ FocusScope {
             pal: root.pal
             text: root.vm.messageText
         }
+    }
+
+    // Over the pages and the message: centred in the body, 24 px above
+    // its bottom edge.
+    ReaderNotice {
+        x: Math.round((root.width - width) / 2)
+        y: body.y + body.height - 24 - height
+        maxWidth: Math.max(0, body.width - 32)
+        vm: root.vm
+        pal: root.pal
     }
 }

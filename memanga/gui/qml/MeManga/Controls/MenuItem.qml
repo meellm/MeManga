@@ -1,5 +1,6 @@
 // One menu row: optional radio mark, text, shortcut hint and a decorative
-// toggle. Disabled rows stay fully opaque in ink3.
+// toggle. Disabled rows stay fully opaque in ink3; a radio row that is not
+// the chosen one is in ink2.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Theme
@@ -74,7 +75,9 @@ T.MenuItem {
                 pal: root.pal
                 text: root.text
                 font: Theme.sans(13.5)
-                color: !root.enabled ? root.pal.ink3 : root.danger ? root.pal.red : root.pal.ink
+                color: !root.enabled ? root.pal.ink3
+                     : root.danger ? root.pal.red
+                     : root.radio && !root.checked ? root.pal.ink2 : root.pal.ink
                 Accessible.ignored: true
             }
 

@@ -7,14 +7,10 @@ chapter at its saved view, and a turn showing what was decoded ahead."""
 
 from __future__ import annotations
 
-from pathlib import Path
-from types import SimpleNamespace
-
 import pytest
 
-from .series_fakes import Config
-from .test_reader_strip import (LIBRARY, PAGES, TITLE, _box, _cbz, _focused, _item, _items,
-                                _open, _until_sharp)
+from .reader_fakes import Readers
+from .test_reader_strip import TITLE, _box, _focused, _item, _items, _open, _until_sharp
 
 MODES = ("continuous", "single", "double")
 BODY_TOP = 54  # the bar's height; no credit line
@@ -29,62 +25,12 @@ Item {
 """
 
 
-def _wide_png():
-    import io
-
-    from PIL import Image
-
-    buffer = io.BytesIO()
-    Image.new("RGB", (1600, 1200), (90, 90, 90)).save(buffer, "PNG")
-    return buffer.getvalue()
-
-
 @pytest.fixture
 def make_paged(quick_services, tmp_path, monkeypatch):
-    """make_paged(mode, page=None, wide=None): the reader over chapter 1
-    of the test series (page ``wide`` 1600 x 1200), its layout ``mode``
-    stored for the series and, with ``page``, a saved place there; the
-    decodes queued are recorded in ``queued`` as (page, width,
-    height)."""
-    from memanga.gui.pages import reader_pages
-    from memanga.gui.quick.viewmodels.reader import ReaderViewModel
-    from memanga.state import State
-
-    made = []
-    queued = []
-    real_request = reader_pages.PageLoader.request
-
-    def request(self, index, ref, width, height):
-        taken = real_request(self, index, ref, width, height)
-        if taken:
-            queued.append((index, width, height))
-        return taken
-
-    monkeypatch.setattr(reader_pages.PageLoader, "request", request)
-
-    def make(mode="continuous", page=None, wide=None):
-        config = Config({"manga": [dict(m, reader_mode=mode) for m in LIBRARY]})
-        config.save_later = lambda: None
-        config.download_dir = str(tmp_path / "downloads")
-        state = State(config_dir=tmp_path / "state")
-        folder = Path(config.download_dir) / TITLE
-        folder.mkdir(parents=True)
-        special = {wide: _wide_png()} if wide is not None else None
-        _cbz(folder / f"{TITLE} - Chapter 1.cbz", special)
-        state.add_downloaded_chapter(TITLE, "1")
-        if page is not None:
-            state.set_reader_position(TITLE, "1", mode=mode, page_index=page,
-                                      page_count=PAGES)
-        controller = SimpleNamespace(config=config, state=state)
-        quick_services.reader.close()
-        vm = ReaderViewModel(controller, quick_services.nav)
-        quick_services.reader = vm
-        made.append(vm)
-        return SimpleNamespace(vm=vm, config=config, state=state, queued=queued)
-
-    yield make
-    for vm in made:
-        vm.close()
+    """make_paged(mode, page=None, wide=None): see ``reader_fakes.Readers``."""
+    readers = Readers(quick_services, tmp_path, monkeypatch)
+    yield readers.make
+    readers.close()
 
 
 def _active(qtbot, quick_window):
@@ -117,13 +63,17 @@ def test_the_layout_buttons_sit_at_the_bars_right(qtbot, make_paged, quick_windo
     probe = make_item(PROBE)
     make_paged()
     page, _strip = _open(qtbot, quick_window, find)
+    # The group ends 6 px before View, which ends 14 px from the right.
+    view = find(page, "readerView")
+    assert _box(view)[0] + view.property("width") == pytest.approx(1100 - 14, abs=1)
+    left = _box(view)[0] - 6 - 112
     group = find(page, "readerLayouts")
-    assert _box(group) == pytest.approx((974, 10, 112, 34), abs=1)
+    assert _box(group) == pytest.approx((left, 10, 112, 34), abs=1)
     for i, mode in enumerate(MODES):
         (button,) = named_items(page, f"layout_{mode}")
-        assert _box(button) == pytest.approx((977 + 36 * i, 13, 34, 28), abs=1)
+        assert _box(button) == pytest.approx((left + 3 + 36 * i, 13, 34, 28), abs=1)
     title = find(page, "readerTitleBlock")
-    assert _box(title)[0] + title.property("width") == pytest.approx(974 - 6, abs=1)
+    assert _box(title)[0] + title.property("width") == pytest.approx(left - 6, abs=1)
     # The current layout: a line fill and an accent glyph; the others an
     # ink2 glyph on no fill.
     (current,) = named_items(page, "layout_continuous")

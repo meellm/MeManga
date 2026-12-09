@@ -759,6 +759,54 @@ interim page-turn keys.
 
 Left for later slices:
 - `pages/test_reader_lazy_loading.py::TestPagedFit::test_fit_keys_change_and_remember_the_fit`: S56 (the fit keys).
-- The rest of `pages/test_reader_view_options.py` (the View menu, storage,
-  strip options, the notice, the save on close): S54; its zoom, chrome
-  and compact-toolbar tests: S55 and later.
+- The rest of `pages/test_reader_view_options.py`: S54 (below).
+
+## S54
+
+The View menu, the reading options and the notice.
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_reader_view_options.py::TestStorage::test_a_choice_writes_only_that_series_key` | `reader/test_options.py::test_a_choice_writes_only_that_series_key`, `test_reader_vm.py::test_set_option_stores_applies_and_announces_once` |
+| `pages/test_reader_view_options.py::TestStorage::test_use_as_default_writes_the_six_globals_in_one_save` | `reader/test_options.py::test_use_as_default_writes_the_six_globals_in_one_save`, `test_a_failed_default_save_raises`, `test_reader_vm.py::test_use_as_default_says_so_or_shows_the_error` |
+| `pages/test_reader_view_options.py::TestStorage::test_reset_removes_exactly_the_series_keys` | `reader/test_options.py::test_reset_removes_exactly_the_series_keys`, `test_reader_vm.py::test_reset_series_follows_the_defaults_again`, `test_reset_in_the_same_layout_applies_the_options` |
+| `pages/test_reader_view_options.py::TestStripOptions::test_presets_set_the_column_and_keep_the_place` | `reader/test_window.py::test_presets_set_the_column_and_keep_the_place`, `test_the_medium_column_is_the_default` |
+| `pages/test_reader_view_options.py::TestStripOptions::test_gap_puts_space_between_pages_and_keeps_the_place` | `reader/test_window.py::test_gap_puts_space_between_pages_and_keeps_the_place` |
+| `pages/test_reader_view_options.py::TestStripOptions::test_f_does_not_change_the_strip` | `reader/test_window.py::test_fit_changes_nothing_in_the_strip`, `test_fit_lays_a_view_out_again_from_its_reading_corner` (the fit keys themselves: S56) |
+| `pages/test_reader_view_options.py::TestStripOptions::test_first_page_alone_keeps_the_view_start` | `reader/test_window.py::test_first_page_alone_keeps_the_view_start`, `test_first_page_alone_is_only_stored_in_single`, `tests/qml/test_reader_view_menu.py::test_first_page_alone_shows_and_changes_the_pairing` |
+| `pages/test_reader_view_options.py::TestDirection::test_continuous_ignores_the_direction` | `reader/test_window.py::test_direction_lays_nothing_out_in_single_or_the_strip`, `test_direction_swaps_the_pairs_sides_and_keeps_the_view` |
+| `pages/test_reader_view_options.py::TestDirection::test_paged_open_and_direction_change_show_the_notice` | `test_reader_vm.py::test_paged_open_and_direction_change_show_the_notice`, `test_the_strip_and_the_layout_buttons_show_no_direction`, `tests/qml/test_reader_view_menu.py::test_the_notice` |
+| `pages/test_reader_view_options.py::TestViewMenu::test_sections_follow_the_layout` | `tests/qml/test_reader_view_menu.py::test_the_sections_follow_the_layout_and_the_menu_sits_below_view` |
+| `pages/test_reader_view_options.py::TestViewMenu::test_choosing_an_item_applies_it` | `tests/qml/test_reader_view_menu.py::test_choosing_with_the_pointer_applies_and_leaves_focus_on_the_page`, `test_reset_is_enabled_only_with_a_series_value` |
+| `pages/test_reader_view_options.py::TestViewMenu::test_esc_closes_only_the_menu` | `tests/qml/test_reader_view_menu.py::test_the_menu_by_keyboard` |
+| `pages/test_reader_view_options.py::TestMenuHeadings::test_headings_are_readable_and_never_chosen` | `tests/qml/test_reader_view_menu.py::test_the_menu_by_keyboard`, `test_the_sections_follow_the_layout_and_the_menu_sits_below_view` |
+| `pages/test_reader_view_options.py::TestToolbarControls::test_controls_take_focus_from_tab_only_in_order` (View) | `tests/qml/test_reader_view_menu.py::test_the_menu_by_keyboard` |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_tab_visits_every_control_once_in_order` (View) | `tests/qml/test_reader_view_menu.py::test_the_menu_by_keyboard` |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_return_enter_and_space_open_view_options` | `tests/qml/test_reader_view_menu.py::test_the_menu_by_keyboard` (Return, Space) |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_auto_repeated_return_does_not_open_the_menu` | `tests/qml/test_reader_view_menu.py::test_the_menu_by_keyboard` |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_after_the_menu_focus_is_back_and_arrows_read` | `tests/qml/test_reader_view_menu.py::test_the_menu_by_keyboard` |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_menu_opened_by_mouse_leaves_focus_on_the_page` | `tests/qml/test_reader_view_menu.py::test_choosing_with_the_pointer_applies_and_leaves_focus_on_the_page` |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_return_activates_each_control_like_a_click` (View) | `tests/qml/test_reader_view_menu.py::test_the_menu_by_keyboard` |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_text_buttons_keep_their_size_with_the_focus_ring` (View) | `tests/qml/test_reader_view_menu.py::test_the_menu_by_keyboard` |
+| (no widget test) the notice's time and replacement | `reader/test_notice.py` |
+| (no widget test) several options in one layout | `reader/test_window.py::test_several_changes_lay_out_once`, `test_strip_width_and_gap_lay_out_once`, `test_options_without_a_relayout_are_only_stored` |
+
+Not ported, or left for later slices:
+- `pages/test_reader_view_options.py::TestOptionResolution::test_series_not_in_library_uses_the_session_then_global`
+  and `TestStorage::test_series_not_in_library_keeps_choices_for_the_session`:
+  not ported; a series outside the library keeps no session choices
+  (S53 decision 4, S54 decision 5).
+- `pages/test_reader_view_options.py::TestPendingSaveOnClose`: covered by the settings' own flush on
+  close, `test_controller.py::test_shutdown_saves_the_settings` and
+  `tests/unit/test_config.py::TestSaveLater::test_flush_writes_at_once`,
+  `test_a_failed_write_is_kept_and_never_retried_in_a_loop`,
+  `test_flush_gives_up_after_its_timeout_and_can_be_repeated`.
+- `pages/test_reader_view_options.py::TestStableChrome` and `TestChromeTheme`: not needed; the bar is
+  declarative, stays across chapters and follows the palette by binding.
+- `pages/test_reader_view_options.py::TestCompactToolbar`: S59 (with the number slots).
+- `pages/test_reader_view_options.py::TestToolbarControls::test_zoom_buttons_are_icons_disabled_at_the_ends`
+  and `test_zoom_in_stops_at_the_strip_height_limit`: S55.
+- `pages/test_reader_view_options.py::TestToolbarKeyboard::test_up_down_on_a_layout_button_scroll_the_strip`:
+  S56 (the key map).
+- `pages/test_reader_view_options.py::TestDirection::test_forward_on_the_last_view_marks_read_once`:
+  with the chapter's end (marking read).

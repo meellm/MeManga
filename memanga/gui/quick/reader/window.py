@@ -238,7 +238,7 @@ class PageWindow(LayoutsMixin, QObject):
             if (width, height) != self._layout_viewport:
                 # Fitted again once the size settles, holding the centre.
                 self._resize_timer.start()
-        elif column_width(width) != self.geometry.column:
+        elif column_width(width, self.strip_width) != self.geometry.column:
             # Laid out again once the size settles, holding the position.
             self._resize_timer.start()
         elif width != old[0]:
@@ -359,7 +359,8 @@ class PageWindow(LayoutsMixin, QObject):
             self._layout_viewport = self._viewport
             self._lay_out_view()
             return
-        self._base = lay_out(self.page_sizes, self._viewport[0])
+        self._base = lay_out(self.page_sizes, self._viewport[0], preset=self.strip_width,
+                             gap=self.page_gap)
         self.geometry = with_minimums(self._base, self._minimums())
         self._set_rasters()
 

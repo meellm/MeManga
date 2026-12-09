@@ -14,6 +14,7 @@ from memanga.gui.pages.reader_layout import Anchor
 from memanga.gui.pages.reader_pages import DECODE_TOO_LARGE
 from memanga.gui.quick.reader.image_cache import ImageCache
 from memanga.gui.quick.reader import paged as paged_module
+from memanga.gui.quick.reader import window as window_module
 from memanga.gui.quick.reader.position import PagedPlace, Saved
 from memanga.gui.quick.reader.window import (EMPTY, FAILED, PREVIEW, SHARP, TOO_LARGE,
                                              PageWindow)
@@ -754,3 +755,141 @@ def test_a_paged_open_shows_the_saved_view(strip):
     # An older ratio record maps through the strip's heights.
     s = strip(options=SINGLE, saved=Saved(ratio=0.5))
     assert s.window.current_page == 20
+
+
+# ── S54: reading options ────────────────────────────────────────────
+
+def _counting(monkeypatch, module):
+    calls = []
+    real = module.lay_out
+
+    def counting(*args, **kwargs):
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, "lay_out", counting)
+    return calls
+
+
+# 5
+@pytest.mark.parametrize("preset, column, page_height", [
+    ("narrow", 520, 780), ("wide", 960, 1200), ("window", 1068, 1200)])
+def test_presets_set_the_column_and_keep_the_place(strip, preset, column, page_height):
+    s = strip()
+    s.window.scrolled(0, 3 * 1080)
+    s.window.set_options({"strip_width": preset})
+    assert s.window.strip_width == preset
+    assert s.window.geometry.column == column
+    assert s.places[-1] == (0.0, 3.0 * page_height)
+    assert s.window.anchor() == Anchor(3, 0.0)
+
+
+def test_the_medium_column_is_the_default(strip):
+    s = strip()
+    assert s.window.geometry.column == 720
+    s.window.set_options({"strip_width": "medium", "page_gap": "none"})
+    assert s.places == [(0.0, 0.0)]
+
+
+# 6
+def test_gap_puts_space_between_pages_and_keeps_the_place(strip):
+    s = strip()
+    s.window.scrolled(0, 3 * 1080 + 540)
+    s.window.set_options({"page_gap": "small"})
+    geometry = s.window.geometry
+    assert geometry.offsets[1] - (geometry.offsets[0] + geometry.heights[0]) == 12
+    assert s.places[-1] == (0.0, 3 * 1092 + 540.0)
+    assert s.window.anchor() == Anchor(3, 0.5)
+
+
+# 7
+def test_fit_lays_a_view_out_again_from_its_reading_corner(strip):
+    s = strip(options={"mode": "single", "fit": "width"})
+    s.window.scrolled(0, 468)
+    s.window.set_options({"fit": "height"})
+    assert s.window.fit == "height"
+    assert s.row(0)[2:6] == (330, 18, 440, 660)
+    assert s.places[-1] == (0.0, 0.0)
+    assert paged_key(1) in s.loader.requests
+
+
+def test_fit_changes_nothing_in_the_strip(strip):
+    s = strip()
+    geometry, rows = s.window.geometry, s.window.rows()
+    s.signals.clear()
+    s.window.set_options({"fit": "width"})
+    assert s.window.fit == "width"
+    assert s.window.geometry is geometry and s.window.rows() == rows
+    assert s.signals == []
+
+
+# 8
+def test_direction_swaps_the_pairs_sides_and_keeps_the_view(strip):
+    s = strip(options=DOUBLE)
+    s.window.step(1)
+    assert (s.row(2)[2], s.row(1)[2]) == (110, 550)  # right to left
+    s.window.set_options({"direction": "ltr"})
+    assert (s.row(1)[2], s.row(2)[2]) == (110, 550)
+    assert s.pages_kept() == [1, 2] and s.window.view_at() == 1
+
+
+def test_direction_lays_nothing_out_in_single_or_the_strip(strip):
+    for options in (SINGLE, None):
+        s = strip(options=options)
+        geometry = s.window.geometry
+        s.signals.clear()
+        s.window.set_options({"direction": "ltr"})
+        assert s.window.direction == "ltr"
+        assert s.window.geometry is geometry and s.signals == []
+
+
+# 9
+def test_first_page_alone_keeps_the_view_start(strip):
+    s = strip(options=DOUBLE)
+    s.window.go_to_page(3)
+    assert s.pages_kept() == [3, 4]
+    s.window.set_options({"cover_alone": False})
+    assert s.window.cover_alone is False
+    assert s.window.views[:4] == [(0, 1), (2, 2), (3, 4), (5, 6)]
+    assert s.pages_kept() == [3, 4] and s.window.current_page == 3
+    assert s.places[-1] == (0.0, 0.0)
+
+
+def test_first_page_alone_is_only_stored_in_single(strip):
+    s = strip(options=SINGLE)
+    views = list(s.window.views)
+    s.window.set_options({"cover_alone": False})
+    assert s.window.views == views
+    assert s.window.set_layout("double") is True
+    assert s.window.views[:2] == [(0, 1), (2, 3)]
+
+
+# 10
+def test_several_changes_lay_out_once(strip, monkeypatch):
+    s = strip(options=DOUBLE)
+    s.window.go_to_page(3)
+    calls = _counting(monkeypatch, paged_module)
+    s.signals.clear()
+    s.window.set_options({"direction": "ltr", "fit": "width", "cover_alone": False})
+    assert len(calls) == 1
+    assert s.window.views[2] == (3, 4) and s.pages_kept() == [3, 4]
+    # Fit "width", left to right: 1064 x 798 in a 1100 x 834 content.
+    assert s.row(3)[2:6] == (18, 18, 532, 798)
+    assert s.row(4)[2] == 18 + 532
+    assert s.signals.count("geometry") == 1 and s.places[-1] == (0.0, 0.0)
+
+
+def test_strip_width_and_gap_lay_out_once(strip, monkeypatch):
+    s = strip()
+    calls = _counting(monkeypatch, window_module)
+    s.window.set_options({"strip_width": "narrow", "page_gap": "small"})
+    assert len(calls) == 1
+    assert s.window.geometry.column == 520 and s.window.geometry.gap == 12
+
+
+def test_options_without_a_relayout_are_only_stored(strip):
+    s = strip(options=SINGLE)
+    geometry = s.window.geometry
+    s.window.set_options({"fit": "width", "unknown": 1}, relayout=False)
+    assert s.window.fit == "width" and s.window.geometry is geometry
+    assert not hasattr(s.window, "unknown")

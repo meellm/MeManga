@@ -100,3 +100,62 @@ def test_a_series_not_in_the_config_writes_the_global_layout_later(config, write
     assert config.get("gui.reader_view_mode") == "double"
     assert "reader_mode" not in _entry(config)
     assert writes == ["later"]
+
+
+# ── S54: the View menu's storing ────────────────────────────────────
+
+# 1
+def test_a_choice_writes_only_that_series_key(config, writes):
+    before = dict(_entry(config))
+    options.store_option(config, TITLE, "fit", "width")
+    assert _entry(config) == {**before, "reader_fit": "width"}
+    assert writes == ["later"]
+    assert config.get("reader.fit") == "page"  # the global stays
+    options.store_option(config, "Removed meanwhile", "fit", "height")
+    options.store_option(config, TITLE, "zoom", 2)
+    assert _entry(config) == {**before, "reader_fit": "width"}
+    assert writes == ["later"]
+
+
+# 2
+def test_use_as_default_writes_the_six_globals_in_one_save(config, writes):
+    config.set("manga", [_entry(config), {"title": "Akira", "reader_fit": "height"}])
+    chosen = {"mode": "double", "direction": "ltr", "fit": "width", "cover_alone": False,
+              "strip_width": "wide", "page_gap": "small"}
+    options.use_as_default(config, chosen)
+    assert writes == ["save"]
+    assert config.get("gui.reader_view_mode") == "double"
+    for option, (_series, global_key, _default, _choices) in options.READER_OPTIONS.items():
+        assert config.get(global_key) == chosen[option]
+    assert config.get("manga")[1]["reader_fit"] == "height"
+    assert options.resolve(config, "Akira")["fit"] == "height"
+    assert options.resolve(config, TITLE) == chosen
+
+
+def test_a_failed_default_save_raises(config, writes, monkeypatch):
+    def broken():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(config, "save", broken)
+    with pytest.raises(OSError):
+        options.use_as_default(config, dict(options.BUILT_INS))
+
+
+# 3
+def test_reset_removes_exactly_the_series_keys(config, writes):
+    assert options.series_has_options(config, TITLE) is False
+    for key in options.SERIES_KEYS:
+        _entry(config)[key] = "kept?"
+    _entry(config)["status"] = "reading"
+    assert options.series_has_options(config, TITLE) is True
+    options.reset_series(config, TITLE)
+    assert not set(options.SERIES_KEYS) & set(_entry(config))
+    assert _entry(config)["status"] == "reading"
+    assert options.series_has_options(config, TITLE) is False
+    assert writes == ["later"]
+    options.reset_series(config, "Removed meanwhile")
+    assert writes == ["later"]
+    assert options.series_has_options(config, "") is False
+    assert options.SERIES_KEYS == ("reader_mode", "reader_direction", "reader_fit",
+                                   "reader_cover_alone", "reader_strip_width",
+                                   "reader_page_gap")
