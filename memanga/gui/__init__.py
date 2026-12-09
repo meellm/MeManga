@@ -629,6 +629,14 @@ def _ui_choice() -> str:
     return "qml" if os.environ.get("MEMANGA_UI", "").strip().lower() == "qml" else "widgets"
 
 
+def _style_widgets(qapp) -> None:
+    """Apply the persisted theme (dark by default) to the widget
+    interface. Switching themes from Settings re-runs T.apply(qapp)
+    without a restart."""
+    from . import theme as T
+    T.apply(qapp)
+
+
 def launch_gui(config=None, state=None, explicit_config_dir=None):
     """Launch the MeManga GUI application.
 
@@ -649,8 +657,6 @@ def launch_gui(config=None, state=None, explicit_config_dir=None):
 
     from PySide6.QtWidgets import QApplication, QMessageBox
     from PySide6.QtCore import QTimer
-    from .app import MeMangaApp
-    from . import theme as T
     from ..config import (Config, default_config_dir, default_root_moved,
                           explicit_config_dir as _explicit)
     from ..process_lock import ConfigDirBusy, ConfigDirLock, ConfigDirLockError
@@ -661,11 +667,16 @@ def launch_gui(config=None, state=None, explicit_config_dir=None):
     QApplication.setDesktopFileName(DESKTOP_FILE_ID)
 
     qapp = QApplication(sys.argv)
+    # The messages shown before a window use it, whatever the interface.
     qapp.setStyle("Fusion")
 
-    # Apply the persisted theme (dark by default). Switching themes from
-    # Settings re-runs T.apply(qapp) without a restart.
-    T.apply(qapp)
+    # Read once. The Qt Quick interface takes none of the widget steps
+    # (the widget style sheet, the browser install dialog, the widget
+    # window); they run for the widget interface, or once Qt Quick has
+    # failed to start.
+    quick = _ui_choice() == "qml"
+    if not quick:
+        _style_widgets(qapp)
 
     # Set the app icon globally — covers the window title bar, dock /
     # task bar entry, and the About dialog without any per-window
@@ -721,15 +732,18 @@ def launch_gui(config=None, state=None, explicit_config_dir=None):
         QMessageBox.critical(None, "MeManga", problem)
         sys.exit(1)
 
-    browsers_installed = _ensure_browsers(config)
-
-    if _ui_choice() == "qml":
+    if quick:
         from .quick.launch import run as _run_quick
         code = _run_quick(qapp, config, state, explicit_config_dir)
         if code is not None:
             sys.exit(code)
-        # The Qt Quick interface could not start; the log says why.
+        # The Qt Quick interface could not start; the log says why. The
+        # widget interface takes over with the steps it skipped.
+        _style_widgets(qapp)
 
+    browsers_installed = _ensure_browsers(config)
+
+    from .app import MeMangaApp
     window = MeMangaApp(config=config, app_state=state,
                         explicit_config_dir=explicit_config_dir)
     # Settings → Advanced shows this and offers the install (issue #344).

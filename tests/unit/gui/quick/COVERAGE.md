@@ -1863,6 +1863,7 @@ after the window are the Qt Quick first-run sequence.
 | `test_direct_launch_redacts_url_credentials_in_logs` | kept |
 | `test_launch_keeps_logging_set_up_by_the_caller` | kept |
 | `test_repeated_direct_launch_adds_no_handlers` | kept |
+| (the start of each interface) | `test_ui_switch.py::test_qt_quick_runs_none_of_the_widget_steps`, `test_qt_quick_that_cannot_start_hands_over_to_the_widgets`, `test_the_widget_interface_starts_as_before` |
 
 | Widget test | Qt Quick counterpart |
 |---|---|
