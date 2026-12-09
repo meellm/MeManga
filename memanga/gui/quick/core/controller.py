@@ -29,6 +29,7 @@ from .new_chapters import NewChapters
 from .notifier import Notifier
 from .reload import Reloader
 from .tasks import Tasks
+from .tracker_requests import TrackerRequests
 
 logger = logging.getLogger("memanga.gui.quick")
 
@@ -98,6 +99,8 @@ class AppController(QObject):
         self.worker = worker
         self.network = network
         self.trackers = trackers
+        # Hands each tracker request's results to whoever follows it.
+        self.tracker_requests = TrackerRequests(trackers)
         self.toasts = toasts
         # The cover cache and service (`attach_covers`); None in tests.
         self.cover_cache = None
@@ -147,6 +150,7 @@ class AppController(QObject):
         self._subscribe(tracker_service.EVENT_FINISHED, self.on_tracker_sync_finished)
         self._subscribe(tracker_service.EVENT_ACCOUNTS_CHANGED,
                         self.on_tracker_accounts_changed)
+        self._subscribe(tracker_service.EVENT_REQUEST, self.tracker_requests.on_request)
         self._subscribe("network_online", self.on_network_recovered)
         # Said once per session: a new sign-in needed, an internal error.
         self._tracker_seen: set = set()
@@ -545,6 +549,7 @@ class AppController(QObject):
             self.covers.stop()
 
     def _stop_trackers(self) -> None:
+        self.tracker_requests.close()
         if self.trackers is not None:
             self.trackers.shutdown()
 

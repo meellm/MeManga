@@ -317,8 +317,8 @@ def test_about_is_a_tab_without_a_footer(qapp):
 def test_the_rail_order_ends_with_about(qapp):
     vm, _config, _finish = _settings(qapp, Browser())
     try:
-        assert [tab["value"] for tab in vm.tabs] == ["general", "reader", "kindle", "advanced",
-                                                     "about"]
+        assert [tab["value"] for tab in vm.tabs] == ["general", "reader", "kindle", "trackers",
+                                                     "advanced", "about"]
     finally:
         vm.close()
 

@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from .viewmodels.settings import SettingsViewModel
     from .viewmodels.shell import ShellViewModel
     from .viewmodels.sources import SourcesViewModel
+    from .viewmodels.trackers import TrackersViewModel
 
 
 @dataclass
@@ -89,6 +90,9 @@ class Services:
     browser_install: BrowserInstallViewModel | None = None
     # The Settings page's draft (``settings`` is the interface's QSettings).
     settings_page: SettingsViewModel | None = None
+    # Tracker accounts and the tracker dialog (``App.trackers``;
+    # ``trackers`` is the tracker service).
+    tracker_accounts: TrackersViewModel | None = None
     # The native folder and file pickers (``platform.pickers``).
     pickers: Any = None
     # What the core does not expose as such yet (a source's language).

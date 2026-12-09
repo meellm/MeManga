@@ -24,7 +24,7 @@ from typing import Any, Callable, Iterable
 from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
-from ..core import settings_fields
+from ..core import settings_fields, settings_trackers
 from ..core.errors import summarize_error
 from ..core.guard import guarded
 from ..core.weak import WeakCall
@@ -135,6 +135,7 @@ class SettingsViewModel(QObject):
             self._advanced.attach()
             self._data.attach()
             self._about.attach()
+            self._attach_trackers()
         if nav is not None:
             nav.register(PAGE, self.activate, self.deactivate)
 
@@ -284,6 +285,40 @@ class SettingsViewModel(QObject):
         self._publish()
         self.tabsChanged.emit()
 
+    def save_keys(self, keys: Iterable[str]) -> bool:
+        """Check and write only ``keys`` of the draft (with their effects);
+        every other draft value and error stays as it is. False, with the
+        keys' errors set, when a check or the write refuses them."""
+        controller = self._controller
+        wanted = {str(key) for key in keys}
+        fields = {key: field for key, field in self._live_fields().items() if key in wanted}
+        if controller is None or not fields:
+            return False
+        draft = {key: self._draft[key] for key in fields if key in self._draft}
+        refused = settings_fields.check(draft, fields)
+        if refused:
+            self._errors = {**self._errors, **refused}
+            self._publish()
+            return False
+        values, _notes = settings_fields.prepare(draft, fields)
+        try:
+            settings_fields.write(controller.config, values, fields)
+        except Exception as error:
+            logger.exception("The settings could not be saved")
+            reason = SAVE_FAILED.format(summarize_error(error))
+            self._errors = {**self._errors, **{key: reason for key in fields}}
+            self._publish()
+            return False
+        loaded = settings_fields.load(controller.config, fields)
+        changed = {key for key, value in loaded.items() if self._saved.get(key) != value}
+        self._saved = {**self._saved, **loaded}
+        self._draft = {**self._draft, **loaded}
+        self._errors = {key: reason for key, reason in self._errors.items()
+                        if key not in fields}
+        self._publish()
+        self._run_effects(changed)
+        return True
+
     def add_effect(self, keys: Iterable[str], call: Callable[[dict], Any]) -> None:
         """``call(values)`` after a save that changed one of ``keys`` (and
         after a reset)."""
@@ -354,6 +389,22 @@ class SettingsViewModel(QObject):
             self._nav = None
 
     # ── internals ───────────────────────────────────────────────────
+
+    def _attach_trackers(self) -> None:
+        """The Trackers tab's fields (its panel reads ``App.trackers``):
+        turning automatic sending on sends what waited; a reset turns it
+        on again."""
+        settings_trackers.register()
+        self.register_tab(settings_trackers.TAB)
+        self.add_effect((settings_trackers.AUTO_SYNC,), self._auto_sync_saved)
+        self.add_reset(self._reset_trackers)
+
+    def _auto_sync_saved(self, values: dict) -> None:
+        settings_trackers.drain_after_save(self._controller, values)
+
+    def _reset_trackers(self) -> None:
+        if self._controller is not None:
+            settings_trackers.reset(self._controller.config)
 
     def _live_fields(self) -> dict:
         """The fields of the built tabs."""

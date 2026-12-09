@@ -35,6 +35,7 @@ from .viewmodels.search import SearchViewModel
 from .viewmodels.settings import SettingsViewModel
 from .viewmodels.shell import ShellViewModel
 from .viewmodels.sources import SourcesViewModel
+from .viewmodels.trackers import TrackersViewModel
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -145,6 +146,9 @@ class App(QObject):
     def _get_settings(self) -> SettingsViewModel:
         return self._services.settings_page
 
+    def _get_trackers(self) -> TrackersViewModel:
+        return self._services.tracker_accounts
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -177,5 +181,6 @@ class App(QObject):
     errorDetails = Property(ErrorDetailsViewModel, _get_error_details, constant=True)
     browserInstall = Property(BrowserInstallViewModel, _get_browser_install, constant=True)
     settings = Property(SettingsViewModel, _get_settings, constant=True)
+    trackers = Property(TrackersViewModel, _get_trackers, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

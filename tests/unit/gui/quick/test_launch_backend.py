@@ -507,7 +507,7 @@ def test_the_settings_draft_is_made_at_start(qapp, config, state, qsettings, no_
         assert services.pickers._window_of == services.chrome.window
         assert draft.general._pickers is services.pickers
         assert [tab["value"] for tab in draft.tabs] == ["general", "reader", "kindle",
-                                                        "advanced", "about"]
+                                                        "trackers", "advanced", "about"]
         # The About tab shares the installer's probe.
         assert draft.about._browser is services.browser_install
         # The in-app daily check starts what "Check now" starts.

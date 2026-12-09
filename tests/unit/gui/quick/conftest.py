@@ -189,9 +189,16 @@ class FakeNetwork:
 
 
 class FakeTrackers:
+    """``request_drain`` records its reason in ``drains``; ``take`` pops
+    the results a test put in ``mail``."""
+
     def __init__(self, calls=None):
         self.calls = calls if calls is not None else []
         self.drains = []
+        self.mail = {}
+
+    def take(self, rid):
+        return self.mail.pop(rid, [])
 
     def request_drain(self, reason):
         self.drains.append(reason)

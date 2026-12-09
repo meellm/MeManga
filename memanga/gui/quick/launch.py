@@ -55,6 +55,7 @@ from .viewmodels.search import SearchViewModel
 from .viewmodels.settings import SettingsViewModel
 from .viewmodels.shell import ShellViewModel
 from .viewmodels.sources import SourcesViewModel
+from .viewmodels.trackers import TrackersViewModel
 
 logger = logging.getLogger("memanga.gui.quick")
 
@@ -217,6 +218,8 @@ def build_services(config, state, settings=None, *, backend: bool = False,
               "read_online": services.seams.read_online})
     # The dot on the title bar's "Settings" tab.
     services.settings_page.dirtyChanged.connect(services.shell.set_settings_dirty)
+    services.tracker_accounts = TrackersViewModel(services.controller, services.dialogs,
+                                                  services.settings_page)
     services.reader = ReaderViewModel(services.controller, services.nav,
                                       chrome=services.chrome,
                                       read_online=services.seams.read_online,
@@ -323,6 +326,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.notifications.close()
         services.error_details.close()
         services.browser_install.close()
+        services.tracker_accounts.close()
         services.settings_page.close()
         services.controller.shutdown()
         _dispose(engine)
@@ -351,6 +355,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.notifications.close()
         services.error_details.close()
         services.browser_install.close()
+        services.tracker_accounts.close()
         services.settings_page.close()
         services.controller.shutdown()
         _dispose(engine)
