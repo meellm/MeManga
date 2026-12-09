@@ -16,7 +16,7 @@ import pytest
 from .test_edit_series_dialog import wait_dialog
 from .test_library_shelf import _activate, _click, _key, _scene
 from .test_settings_advanced import AdvancedConfig
-from .test_settings_general import _bottom, _box, _focused, _in, _right
+from .test_settings_general import _bottom, _box, _focused, _in, _open_tab, _right, _settled
 from .test_settings_kindle import Events, Worker
 
 MB = 1024 * 1024
@@ -99,11 +99,8 @@ def data(quick_services, tmp_path):
 
 
 def _open(qtbot, quick_window, find):
-    quick_window.services.nav.openSettings("advanced")
-    page = find(quick_window.window, "page_settings")
-    section = find(page, "settingsData")
-    qtbot.waitUntil(lambda: section.property("width") > 0 and section.property("height") > 0,
-                    timeout=2000)
+    page = _open_tab(qtbot, quick_window, find, "advanced", "advancedPanel")
+    _settled(qtbot, find(page, "settingsData"))
     return page
 
 

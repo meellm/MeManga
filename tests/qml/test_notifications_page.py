@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from .test_library_shelf import _activate, _click, _key, _scene
+from .test_settings_general import _settled
 
 NOW = datetime(2026, 12, 9, 15, 0)
 BUCKETS = {"new": {"check"}, "downloads": {"download", "kindle"},
@@ -198,10 +199,15 @@ def test_buttons_are_present_only_when_they_apply(qtbot, noting, quick_window, f
     qtbot.waitUntil(lambda: mark.property("visible") and clear.property("visible"),
                     timeout=2000)
     assert mark.property("enabled") is True and clear.property("enabled") is True
+    header = find(page, "notificationsHeader")
+    # The buttons' row places them on its next polish: a click before
+    # that lands where they are not.
+    _settled(qtbot, header)
     _activate(qtbot, quick_window)
     _click(quick_window, mark)
     qtbot.waitUntil(lambda: not mark.property("visible"), timeout=2000)
     assert clear.property("visible") is True
+    _settled(qtbot, header)
     _click(quick_window, clear)
     dialogs = quick_window.services.dialogs
     assert (dialogs.kind, dialogs.confirmTitle) == ("confirm", "Clear all notifications?")
@@ -258,6 +264,9 @@ def test_a_long_message_stops_at_three_lines(qtbot, noting, quick_window, find, 
     assert message.property("truncated") is True
     assert enum_value(message, "textFormat") == 0  # Text.PlainText
     text = _one(named_items, row, "notificationText")
+    # The row's column takes the three lines' height on its next polish.
+    qtbot.waitUntil(lambda: abs(row.property("height") - text.property("height") - 24) <= 1,
+                    timeout=2000)
     assert row.property("height") == pytest.approx(text.property("height") + 24, abs=1)
     assert row.property("height") > 62
     assert _one(named_items, row, "notificationMarkText").property("text") == "!"

@@ -76,6 +76,8 @@ SettingRow {
         objectName: "settingsCheckLogin"
         pal: root.pal
         text: root.k ? root.k.loginLabel : ""
+        // As wide as its longer label: the row never moves.
+        implicitWidth: Math.ceil(wider) + 28
         sidePadding: 14 + Math.max(0, Math.ceil(wider) - Math.ceil(current)) / 2
         Accessible.description: qsTr("Signs in to the mail server only; no email is sent.")
         onClicked: root.k.checkLogin()
@@ -91,6 +93,8 @@ SettingRow {
         objectName: "settingsSendTest"
         pal: root.pal
         text: root.k ? root.k.sendLabel : ""
+        // As wide as its longer label: the row never moves.
+        implicitWidth: Math.ceil(wider) + 28
         sidePadding: 14 + Math.max(0, Math.ceil(wider) - Math.ceil(current)) / 2
         Accessible.description: qsTr("Emails a one-page test PDF to the Kindle address.")
         onClicked: root.k.sendTest()

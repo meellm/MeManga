@@ -261,15 +261,29 @@ def test_discard_is_present_only_while_dirty(qtbot, probe, find, drafting, asser
 # 34
 def test_a_refused_save_marks_the_row_and_focuses_its_field(qtbot, probe, find, drafting,
                                                             assert_quiet, quick_window):
+    from PySide6.QtCore import QObject
+
     drafting.vm.setTab("reader")
     drafting.vm.set("folder", "  ")
     assert drafting.vm.save() is False
+    assert drafting.vm.tab == "general"
+
+    def marked():
+        # The refused field's tab comes back in a new panel: the row is
+        # looked up again until the one found is the new panel's, whose
+        # field takes the focus (the old panel's row is deleted).
+        try:
+            row = probe.findChild(QObject, "probeFolderRow")
+            field = row.findChild(QObject, "settingField") if row is not None else None
+            return (field is not None and field.property("activeFocus") is True
+                    and row.property("error") == "Choose a download folder.")
+        except RuntimeError:
+            return False
+
+    qtbot.waitUntil(marked, timeout=2000)
     row = find(probe, "probeFolderRow")
-    qtbot.waitUntil(lambda: row.property("error") == "Choose a download folder.", timeout=2000)
     error = _in(row, "settingError")
     assert error.property("visible") is True
-    field = _in(row, "settingField")
-    qtbot.waitUntil(lambda: field.property("activeFocus") is True, timeout=2000)
     assert _in(row, "settingFieldError").property("visible") is True
     assert_quiet(quick_window)
 

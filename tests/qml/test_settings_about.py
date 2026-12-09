@@ -8,6 +8,7 @@ the scraper row of the Advanced tab and the Tab order."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +16,7 @@ from PySide6.QtCore import QObject, Signal
 
 from .test_library_shelf import _activate, _click, _key, _scene
 from .test_settings_advanced import AdvancedConfig
-from .test_settings_general import _bottom, _box, _focused, _in, _right
+from .test_settings_general import _bottom, _box, _focused, _in, _open_tab, _right, _settled
 from .test_settings_kindle import Events, Worker
 
 BASICS = {"version": "0.6.0", "install_mode": "pip", "frozen": False,
@@ -112,12 +113,9 @@ def about(quick_services, tmp_path):
 
 
 def _open(qtbot, quick_window, find, about):
-    quick_window.services.nav.openSettings("about")
-    page = find(quick_window.window, "page_settings")
-    panel = find(page, "aboutPanel")
-    qtbot.waitUntil(lambda: panel.property("width") > 0 and panel.property("height") > 0,
-                    timeout=2000)
+    page = _open_tab(qtbot, quick_window, find, "about", "aboutPanel")
     about.finish()  # the shared probe
+    _settled(qtbot, find(page, "aboutPanel"))
     return page
 
 
@@ -232,8 +230,9 @@ def test_the_paths_can_be_selected_and_are_read_only(qtbot, about, quick_window,
         button = _in(find(page, name), "settingPathOpen")
         reveal(button)
         _click(quick_window, button)
-    assert [str(path) for path in about.opened] == [
-        about.config.download_dir, str(about.config.config_path).rpartition("/")[0]]
+    # Paths compared as paths: Windows writes them with backslashes.
+    assert [Path(path) for path in about.opened] == [
+        Path(about.config.download_dir), Path(about.config.config_path).parent]
     assert_quiet(quick_window)
 
 

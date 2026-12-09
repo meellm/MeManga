@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from .test_library_shelf import _activate, _click, _key, _scene, _type
-from .test_settings_general import Config, _box, _bottom, _focused, _in, _right
+from .test_settings_general import Config, _box, _bottom, _focused, _in, _open_tab, _right
 
 
 class KindleConfig(Config):
@@ -32,7 +32,9 @@ class Events:
         self.handlers.setdefault(name, []).append(handler)
 
     def unsubscribe(self, name, handler):
-        self.handlers.get(name, []).remove(handler)
+        # As the application's bus: by identity, and a handler that is not
+        # there (a view-model closed twice) is no error.
+        self.handlers[name] = [h for h in self.handlers.get(name, []) if h is not handler]
 
     def publish(self, name, data):
         self.queue.append((name, data))
@@ -105,12 +107,7 @@ def kindle(quick_services, tmp_path):
 
 
 def _open(qtbot, quick_window, find):
-    quick_window.services.nav.openSettings("kindle")
-    page = find(quick_window.window, "page_settings")
-    panel = find(page, "kindlePanel")
-    qtbot.waitUntil(lambda: panel.property("width") > 0 and panel.property("height") > 0,
-                    timeout=2000)
-    return page
+    return _open_tab(qtbot, quick_window, find, "kindle", "kindlePanel")
 
 
 def _email(qtbot, kindle, page, find):

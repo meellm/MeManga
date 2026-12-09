@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from .test_library_shelf import _activate, _click, _key, _scene
-from .test_settings_general import Config, _box, _bottom, _focused, _in, _right
+from .test_settings_general import Config, _box, _bottom, _focused, _in, _open_tab, _right
 
 
 class ReaderConfig(Config):
@@ -49,12 +49,7 @@ def reading(quick_services, tmp_path):
 
 
 def _open(qtbot, quick_window, find):
-    quick_window.services.nav.openSettings("reader")
-    page = find(quick_window.window, "page_settings")
-    panel = find(page, "readerPanel")
-    qtbot.waitUntil(lambda: panel.property("width") > 0 and panel.property("height") > 0,
-                    timeout=2000)
-    return page
+    return _open_tab(qtbot, quick_window, find, "reader", "readerPanel")
 
 
 # 15

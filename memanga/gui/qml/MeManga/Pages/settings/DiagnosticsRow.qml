@@ -103,7 +103,9 @@ SettingRow {
 
         objectName: "settingsCopyDiagnostics"
         pal: root.pal
-        // Centred in the width of the longest label.
+        // As wide as the longest label, whatever the shown one measures;
+        // the label centred in it.
+        implicitWidth: Math.ceil(widest) + 28
         sidePadding: 14 + Math.max(0, Math.ceil(widest) - Math.ceil(shownText.advanceWidth)) / 2
         text: root.ab ? root.ab.copyLabel : qsTr("Copy diagnostics")
         onClicked: root.ab.copy()

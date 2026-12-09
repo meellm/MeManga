@@ -118,12 +118,58 @@ def _bottom(item):
     return _scene(item).y() + item.property("height")
 
 
+def _geometry(item):
+    """Where every shown item under ``item`` is, in ``item``'s own
+    coordinates: the page scrolling moves none of it."""
+    from PySide6.QtCore import QPointF
+
+    from .conftest import visual_descendants
+
+    boxes = []
+    for child in visual_descendants(item):
+        if child.isVisible():
+            point = child.mapToItem(item, QPointF(0, 0))
+            boxes.append((round(point.x(), 1), round(point.y(), 1),
+                          round(child.width(), 1), round(child.height(), 1)))
+    return boxes
+
+
+def _settled(qtbot, item, timeout=2000):
+    """Waits until nothing under ``item`` moves between two looks 50 ms
+    apart. Columns and rows place their items on their next polish, after
+    a change: a box measured before that is the old one (a card still on
+    its title, a control still left of the value it follows). Gives up
+    quietly after ``timeout`` ms; the tests' own waits still apply."""
+    import time
+
+    deadline = time.monotonic() + timeout / 1000
+    before = _geometry(item)
+    while time.monotonic() < deadline:
+        qtbot.wait(50)
+        now = _geometry(item)
+        if now == before:
+            return
+        before = now
+
+
+def _open_tab(qtbot, quick_window, find, tab, panel_name):
+    """The Settings page on ``tab``, its panel ``panel_name`` laid out."""
+    quick_window.services.nav.openSettings(tab)
+    page = find(quick_window.window, "page_settings")
+    panel = find(page, panel_name)
+    qtbot.waitUntil(lambda: panel.property("width") > 0 and panel.property("height") > 0,
+                    timeout=2000)
+    _settled(qtbot, panel)
+    return page
+
+
 def _open(qtbot, quick_window, find):
     quick_window.services.nav.go("settings")
     page = find(quick_window.window, "page_settings")
     panel = find(page, "generalPanel")
     qtbot.waitUntil(lambda: panel.property("width") > 0 and panel.property("height") > 0,
                     timeout=2000)
+    _settled(qtbot, panel)
     return page
 
 
@@ -377,6 +423,9 @@ def test_tab_order_of_the_general_tab(qtbot, general, quick_window, find, rail_t
 
     _activate(qtbot, quick_window)
     page = _open(qtbot, quick_window, find)
+    general.vm.set("max_concurrent", 3)  # dirty: Discard is present
+    discard = find(page, "settingsDiscard")
+    qtbot.waitUntil(lambda: discard.property("visible") is True, timeout=2000)
     rail_tab(page, "general").forceActiveFocus(Qt.FocusReason.TabFocusReason)
     seen = []
     for _ in range(14):

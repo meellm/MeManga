@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from .test_library_shelf import _activate, _click, _key, _scene
-from .test_settings_general import _box, _focused, _right
+from .test_settings_general import _box, _focused, _open_tab, _right
 from .test_settings_kindle import Events, KindleConfig, Worker
 
 MAIL = {"login": lambda *a, **k: None, "send": lambda *a, **k: "",
@@ -159,12 +159,7 @@ def trackers(quick_services, tmp_path):
 
 
 def open_tab(qtbot, quick_window, find):
-    quick_window.services.nav.openSettings("trackers")
-    page = find(quick_window.window, "page_settings")
-    panel = find(page, "trackersPanel")
-    qtbot.waitUntil(lambda: panel.property("width") > 0 and panel.property("height") > 0,
-                    timeout=2000)
-    return page
+    return _open_tab(qtbot, quick_window, find, "trackers", "trackersPanel")
 
 
 # 20

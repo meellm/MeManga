@@ -48,6 +48,17 @@ Item {
         height: root.wraps ? texts.height + (trailing.implicitWidth > 0 ? 8 + trailing.height : 0)
                            : Math.max(texts.height, trailing.height)
 
+        // First in the tree: Tab reaches the row's controls before the
+        // links under its hint.
+        Row {
+            id: trailing
+
+            objectName: "settingControls"
+            x: root.wraps ? 0 : inner.width - width
+            y: root.wraps ? texts.height + 8 : (inner.height - height) / 2
+            spacing: 16
+        }
+
         Column {
             id: texts
 
@@ -110,15 +121,6 @@ Item {
                 text: root.error
                 Accessible.role: Accessible.AlertMessage
             }
-        }
-
-        Row {
-            id: trailing
-
-            objectName: "settingControls"
-            x: root.wraps ? 0 : inner.width - width
-            y: root.wraps ? texts.height + 8 : (inner.height - height) / 2
-            spacing: 16
         }
     }
 
