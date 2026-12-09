@@ -430,6 +430,9 @@ class Config:
                 # (issue #404). Past it, the covers used longest ago are
                 # removed; they are fetched again when needed.
                 "cover_cache_max_mb": 200,
+                # Keep the system's title bar instead of MeManga's own one
+                # (read when the desktop app starts).
+                "native_title_bar": False,
             },
             # Built-in reader behaviour (issue #104). Kept separate from
             # delivery.delete_after_send, which is tied to email delivery —

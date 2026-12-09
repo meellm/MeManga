@@ -5,7 +5,7 @@
 - **[Delivery](#delivery):** [`delivery.mode`](#delivery-mode) · [`delivery.download_dir`](#delivery-download-dir) · [`delivery.delete_after_send`](#delivery-delete-after-send) · [`delivery.output_format`](#delivery-output-format) · [`delivery.naming_template`](#delivery-naming-template) · [`delivery.post_processing.enabled`](#delivery-post-processing-enabled) · [`delivery.post_processing.command`](#delivery-post-processing-command) · [`delivery.post_processing.fail_on_error`](#delivery-post-processing-fail-on-error)
 - **[Email and Kindle](#email-and-kindle):** [`email.kindle_email`](#email-kindle-email) · [`email.sender_email`](#email-sender-email) · [`email.smtp_server`](#email-smtp-server) · [`email.smtp_port`](#email-smtp-port) · [`email.smtp_tls`](#email-smtp-tls) · [`email.smtp_timeout`](#email-smtp-timeout) · [`email.max_email_mb`](#email-max-email-mb) · [`email.app_password`](#email-app-password) · [`email.kindle_scope`](#email-kindle-scope)
 - **[Scheduled checks](#scheduled-checks):** [`cron.enabled`](#cron-enabled) · [`cron.time`](#cron-time)
-- **[Desktop app](#desktop-app):** [`gui.sort_by`](#gui-sort-by) · [`gui.auto_check`](#gui-auto-check) · [`gui.auto_check_interval`](#gui-auto-check-interval) · [`gui.reader_prefetch_next`](#gui-reader-prefetch-next) · [`gui.network_check`](#gui-network-check) · [`gui.network_check_hosts`](#gui-network-check-hosts) · [`gui.mangadex_cover_fallback`](#gui-mangadex-cover-fallback) · [`gui.search_chapter_counts`](#gui-search-chapter-counts) · [`gui.cover_cache_max_mb`](#gui-cover-cache-max-mb) · [`gui.max_concurrent_downloads`](#gui-max-concurrent-downloads) · [`gui.native_title_bar`](#gui-native-title-bar) · [`gui.view_mode`](#gui-view-mode) · [`gui.reader_view_mode`](#gui-reader-view-mode) · [`gui.reader_dual_page`](#gui-reader-dual-page) · [`gui.browser_install_skipped`](#gui-browser-install-skipped) · [`gui.download_dir_confirmed`](#gui-download-dir-confirmed)
+- **[Desktop app](#desktop-app):** [`gui.sort_by`](#gui-sort-by) · [`gui.auto_check`](#gui-auto-check) · [`gui.auto_check_interval`](#gui-auto-check-interval) · [`gui.reader_prefetch_next`](#gui-reader-prefetch-next) · [`gui.network_check`](#gui-network-check) · [`gui.network_check_hosts`](#gui-network-check-hosts) · [`gui.mangadex_cover_fallback`](#gui-mangadex-cover-fallback) · [`gui.search_chapter_counts`](#gui-search-chapter-counts) · [`gui.cover_cache_max_mb`](#gui-cover-cache-max-mb) · [`gui.native_title_bar`](#gui-native-title-bar) · [`gui.max_concurrent_downloads`](#gui-max-concurrent-downloads) · [`gui.view_mode`](#gui-view-mode) · [`gui.reader_view_mode`](#gui-reader-view-mode) · [`gui.reader_dual_page`](#gui-reader-dual-page) · [`gui.browser_install_skipped`](#gui-browser-install-skipped) · [`gui.download_dir_confirmed`](#gui-download-dir-confirmed)
 - **[Reader](#reader):** [`reader.remove_after_read`](#reader-remove-after-read) · [`reader.direction`](#reader-direction) · [`reader.fit`](#reader-fit) · [`reader.cover_alone`](#reader-cover-alone) · [`reader.strip_width`](#reader-strip-width) · [`reader.page_gap`](#reader-page-gap) · [`reader.click_zones`](#reader-click-zones) · [`reader.read_online`](#reader-read-online)
 - **[MangaDex](#mangadex):** [`mangadex.data_saver`](#mangadex-data-saver) · [`mangadex.removed_group_ids`](#mangadex-removed-group-ids)
 - **[Partial chapters](#partial-chapters):** [`partial_chapters.enabled`](#partial-chapters-enabled) · [`partial_chapters.threshold_percent`](#partial-chapters-threshold-percent)
@@ -254,6 +254,16 @@ Disk space for saved cover images, in MB. Beyond it, the covers used longest ago
 - **Default:** `200`
 - **Change it:** in the desktop app, Settings → Advanced; `memanga config set gui.cover_cache_max_mb VALUE`.
 
+### gui.native_title_bar
+
+<Badge type="info" text="Not in v0.6.0" />
+
+Keep the system's title bar and window frame instead of MeManga's own title bar with its window buttons. While it is off, MeManga's own title bar is used where it is the default for your system. It takes effect the next time the desktop app starts.
+
+- **Type:** `true` or `false`
+- **Default:** `false`
+- **Change it:** in the desktop app, Settings → General; `memanga config set gui.native_title_bar VALUE`.
+
 ### gui.max_concurrent_downloads
 
 How many chapters the desktop app downloads at the same time.
@@ -261,16 +271,6 @@ How many chapters the desktop app downloads at the same time.
 - **Type:** whole number from 1 to 8
 - **Default:** not in a new config file. While it is missing, 2 are downloaded at the same time.
 - **Change it:** in the desktop app, Settings → General.
-
-### gui.native_title_bar
-
-<Badge type="info" text="Not in v0.6.0" />
-
-Keep the system's title bar and window frame instead of MeManga's own title bar with its window buttons. It takes effect the next time the desktop app starts.
-
-- **Type:** `true` or `false`
-- **Default:** not in a new config file. While it is missing, MeManga's own title bar is used where it is the default for your system; otherwise the system's title bar.
-- **Change it:** in the desktop app, Settings → General; `memanga config set gui.native_title_bar VALUE`.
 
 ### gui.view_mode
 
