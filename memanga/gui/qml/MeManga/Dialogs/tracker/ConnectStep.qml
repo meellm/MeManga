@@ -47,7 +47,8 @@ StepBody {
 
     Row {
         spacing: 16
-        visible: copy.visible || paste.visible || instead.visible
+        visible: root.flow.copyShown || root.flow.pasteInsteadShown
+                 || root.flow.linkInsteadShown
 
         LinkButton {
             id: copy

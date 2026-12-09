@@ -95,7 +95,7 @@ StepBody {
 
     Row {
         spacing: 16
-        visible: open.visible || copy.visible
+        visible: root.flow.openShown || root.flow.copyShown
 
         LinkButton {
             id: open
