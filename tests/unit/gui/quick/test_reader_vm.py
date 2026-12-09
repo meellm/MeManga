@@ -852,12 +852,15 @@ def test_reading_keys_scroll_the_strip_as_the_users_move(controller):
 
 
 # S56-13 (TestPagedFit::test_fit_keys_change_and_remember_the_fit)
-def test_fit_keys_change_and_remember_the_fit(controller):
+def test_fit_keys_change_and_remember_the_fit(controller, caplog):
     vm, session, window, _saves = _paged(controller, {"mode": "single"})
     seen = []
     vm.changed.connect(lambda: seen.append(vm.fit))
     for letter, fit in (("W", "width"), ("H", "height"), ("O", "original"), ("B", "page")):
-        assert vm.key(LETTER[letter], NONE, False) is True
+        with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+            assert vm.key(LETTER[letter], NONE, False) is True
+        # key() logs and swallows a failure; none may have happened.
+        assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
         assert window.fit == fit and session.options["fit"] == fit
         assert controller.config.get("manga")[0]["reader_fit"] == fit
     assert seen == ["width", "height", "original", "page"]

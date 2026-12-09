@@ -575,7 +575,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
 
     def _refresh(self) -> None:
         """Announce the values when one of them differs (not while held)."""
-        if self._held:
+        if self._announce_holds:
             return
         new = self._current_values()
         if new != self._values:

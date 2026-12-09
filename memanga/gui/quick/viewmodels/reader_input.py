@@ -71,7 +71,8 @@ class ReaderInputMixin:
     reader view-model."""
 
     # Above 0 while announcements wait for the end of a change (_holding).
-    _held = 0
+    # Not ``_held``: the seek mixin keeps the slider's held step there.
+    _announce_holds = 0
 
     def _is_open(self) -> bool:
         return self._values["state"] == OPEN
@@ -248,11 +249,11 @@ class ReaderInputMixin:
     @contextmanager
     def _holding(self):
         """No announcement inside; one at the end when a value differs."""
-        self._held += 1
+        self._announce_holds += 1
         try:
             yield
         finally:
-            self._held -= 1
+            self._announce_holds -= 1
             self._refresh()
 
     @contextmanager

@@ -14,7 +14,7 @@ from memanga.gui.quick.reader.session import FAILED, OPEN
 
 from .reader.page_fakes import pages
 from .test_reader_chapters_vm import END, HOME, LEFT, LTR, NEIGHBOURS, RIGHT, _reader
-from .test_reader_vm import NONE
+from .test_reader_vm import LETTER, NONE
 
 G = Qt.Key.Key_G.value
 PAGE = 1080  # an 800 x 1200 page in the strip's column
@@ -51,6 +51,28 @@ def test_drag_previews_only_then_jumps_once_on_release(controller):
     assert window.dominant_page() == 12 and window.y == 12 * PAGE
     assert (vm.pageText, vm.seekUnit, vm.pageNumber) == ("13 / 40", 12, 13)
     assert session.autosaves == saves + 1 and session.marks == 0
+    vm.close()
+
+
+# M4 fix: a fit key's announcement hold and the slider's held step are
+# separate (they once shared one attribute).
+def test_a_fit_key_while_the_slider_is_held(controller, caplog):
+    r = _reader(controller)
+    vm, window = r.vm, r.window
+    vm.setLayout("single")
+    vm.seekPressed(0)
+    vm.seekMoved(10)
+    preview = vm.pageText
+    assert preview.startswith("11 ")
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        assert vm.key(LETTER["W"], NONE, False) is True
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR] == []
+    assert window.fit == "width" and vm.noticeText == "Fit: Width"
+    assert vm.pageText == preview  # still the held step, refreshed
+    vm.seekMoved(12)
+    assert vm.pageText.startswith("13 ")
+    vm.seekReleased(12)
+    assert vm.pageNumber == 13
     vm.close()
 
 
