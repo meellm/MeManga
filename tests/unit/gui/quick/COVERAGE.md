@@ -1649,3 +1649,28 @@ the `tracker_matches` sample seam, whose picks are linked in memory only.
 | D10, D11: Sync now and "Last synced" | `test_tracker_links.py::test_sync_now_hands_over_to_the_sync`, `test_the_card_says_when_it_was_synced`, `test_the_card_without_a_record_and_damaged` |
 | The card and the steps (sections 6, 8) | `tests/qml/test_detail_trackers_card.py`, `tests/qml/test_tracker_link_steps.py` |
 | Rows follow the events and the reload | `test_tracker_links.py::test_rows_follow_the_events_and_the_reload`, `test_open_chooses_the_step_by_the_pair`, `test_trackers_vm.py::test_it_refreshes_on_reload` |
+
+## S37
+
+The import from the trackers, as a view-model with nothing drawn yet:
+which lists are read, connecting first, reading, the plan with its
+filter, sort and ticks, the row editor, matching the new series to a
+source, the confirm step, the import and its result. The rows come
+from the engine's session; the matching uses the `add_by_name` sample
+seam, which finds only well-known titles and makes their address from
+the title. The QML dialog follows in S38, so the widget's keyboard and
+window cases are mapped to the behaviour they check.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| `components/test_tracker_import_dialog.py::test_from_the_tab_by_keyboard_to_a_review_and_out` | `test_tracker_import.py::test_open_reads_both_lists_when_both_are_connected`, `test_open_picks_the_connected_list`, `test_reading_lines_then_the_plan`, `test_closing_elsewhere_closes`, `test_after_a_close_the_request_ends_and_the_counts_are_asked_again` |
+| `components/test_tracker_import_dialog.py::test_2000_rows_in_the_window` | `test_import_rows_model.py` (a refresh draws shown rows only; an edit never moves a row), `test_import_filter.py` |
+| `components/test_tracker_import_dialog.py::test_the_table_toggles_once_and_filters_only_on_apply` | `test_tracker_import.py::test_a_tick_redraws_its_row`, `test_bulk_ticks_of_the_shown_rows_and_unselect_all`, `test_the_sort_and_its_words`, `test_import_filter.py` |
+| `components/test_tracker_import_dialog.py::test_edit_row_renames_links_and_follows` | `test_tracker_import_edit.py::test_a_title_edit_and_a_refused_one`, `test_link_choices_as_the_widget_builds_them`, `test_set_link_takes_only_an_offered_value`, `test_follow_choices_and_set_follow`, `test_removing_the_source_switches_auto_download_off_and_says_so` |
+| `components/test_tracker_import_dialog.py::test_a_whole_import_writes_what_was_chosen_and_nothing_else` | `test_tracker_import.py::test_with_auto_download_the_confirm_step_comes_first`, `test_without_auto_download_the_primary_imports_at_once`, `test_the_result_and_its_toast`; the engine's own import tests, unchanged |
+| `components/test_tracker_import_dialog.py::test_every_ending_leaves_the_files_and_the_service_as_they_should_be` | `test_tracker_import.py::test_an_import_that_does_not_start`, `test_a_refusal_an_edit_can_cure_goes_back_to_its_row`, `test_a_refusal_only_a_new_read_can_follow`, `test_a_failed_import`, `test_each_failed_read`, `test_closing_waits_while_the_import_runs` |
+| D4: another list or a new read after edits | `test_tracker_import.py::test_another_list_without_edits_is_read_at_once`, `test_another_list_after_edits_asks_first`, `test_read_again_after_edits_asks_first`, `test_tracker_import_edit.py::test_matching_is_not_a_user_edit` |
+| D10: a row still needing a choice | `test_tracker_import.py::test_a_row_still_needing_a_choice_opens_in_the_editor`, `test_a_refusal_about_another_row_makes_it_current` |
+| The sample seam: matching new series | `test_tracker_import_edit.py::test_a_known_title_gets_the_seam_source`, `test_an_unknown_title_reads_no_source_found`, `test_rows_waiting_for_their_lookup_read_finding`, `test_a_user_source_is_never_overwritten`, `test_a_removed_source_is_not_matched_again`, `test_a_new_plan_cancels_the_pending_lookup_and_its_late_answer_is_ignored`, `test_a_close_cancels_the_pending_lookup`, `test_a_refused_address_counts_as_none` |
+| The finder answers its owner only | `test_tracker_import_edit.py::test_a_pasted_source_and_the_finder`, `test_the_finder_chosen_for_the_edit_dialog_changes_no_import_row`, `test_edit_series_vm.py::test_the_finder_chosen_for_an_import_row_changes_no_edit_dialog` |
+| No row key or id in a sentence; the lifetime | `test_tracker_import.py::test_no_row_key_or_id_in_a_sentence`, `test_close_leaves_the_bus_and_a_deleted_view_model_ignores_events` |

@@ -213,6 +213,20 @@ def test_choose_source_writes_the_source_only(vm, controller, dialogs, event_bus
     assert controller.toasts.shown == [(tracker_texts.source_set_text(facts), "success")]
 
 
+def test_the_finder_chosen_for_an_import_row_changes_no_edit_dialog(vm, controller, dialogs):
+    _library(controller, dict(ONE_PIECE))
+    vm.open("One Piece")
+    vm.find("primary")
+    vm.finder.cancel()
+    assert (dialogs.kind, dialogs.depth) == ("edit", 1)
+    vm.finder.open("One Piece", "import")
+    vm.finder.results.append("One Piece", "mangadex.org", DEX)
+    vm.finder.choose(0)
+    assert vm.finder.owner == "import"
+    assert _p(vm, "primary") == PILL
+    assert _p(vm, "canSave") is False
+
+
 # 14
 def test_an_empty_backup_field_removes_the_backup(vm, controller):
     _library(controller, {"title": "One Piece", "fallback_delay_days": 4,

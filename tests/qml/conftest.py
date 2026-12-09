@@ -73,6 +73,7 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
     from memanga.gui.quick.viewmodels.shell import ShellViewModel
     from memanga.gui.quick.viewmodels.sources import SourcesViewModel
+    from memanga.gui.quick.viewmodels.tracker_import import TrackerImportViewModel
     from memanga.gui.quick.viewmodels.trackers import TrackersViewModel
 
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
@@ -107,6 +108,8 @@ def quick_services(qapp, tmp_path):
         settings_page=SettingsViewModel(None, nav, dialogs),
         tracker_accounts=TrackersViewModel(None, dialogs),
     )
+    services.tracker_import = TrackerImportViewModel(
+        None, dialogs, services.tracker_accounts, services.edit_series.finder, services.seams)
     runtime.uninstall()
     runtime.install(services)
     yield services
@@ -123,6 +126,7 @@ def quick_services(qapp, tmp_path):
     services.notifications.close()
     services.error_details.close()
     services.browser_install.close()
+    services.tracker_import.close()
     services.tracker_accounts.close()
     services.settings_page.close()
     runtime.uninstall()

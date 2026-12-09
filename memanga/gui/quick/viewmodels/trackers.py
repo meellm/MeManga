@@ -262,6 +262,15 @@ class TrackersViewModel(QObject):
         """No tracker dialog is open and one may open."""
         return self._may_open()
 
+    def ask_status_again(self) -> None:
+        """Another dialog changed what the counts are made of (an import):
+        the rows are drawn again and the facts asked for again."""
+        if self._closed:
+            return
+        self._facts = None
+        self.refresh()
+        self._ask_status()
+
     def open_dialog(self) -> None:
         """Open the tracker dialog on the step a flow set."""
         if self._may_open():

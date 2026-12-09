@@ -35,6 +35,7 @@ from .viewmodels.search import SearchViewModel
 from .viewmodels.settings import SettingsViewModel
 from .viewmodels.shell import ShellViewModel
 from .viewmodels.sources import SourcesViewModel
+from .viewmodels.tracker_import import TrackerImportViewModel
 from .viewmodels.trackers import TrackersViewModel
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -149,6 +150,9 @@ class App(QObject):
     def _get_trackers(self) -> TrackersViewModel:
         return self._services.tracker_accounts
 
+    def _get_tracker_import(self) -> TrackerImportViewModel:
+        return self._services.tracker_import
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -182,5 +186,6 @@ class App(QObject):
     browserInstall = Property(BrowserInstallViewModel, _get_browser_install, constant=True)
     settings = Property(SettingsViewModel, _get_settings, constant=True)
     trackers = Property(TrackersViewModel, _get_trackers, constant=True)
+    trackerImport = Property(TrackerImportViewModel, _get_tracker_import, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

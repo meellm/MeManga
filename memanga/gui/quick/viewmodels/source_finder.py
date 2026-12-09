@@ -8,6 +8,10 @@ worker's own channel (``source_choice``), so the Search page sees none of
 it; an event of any sweep but the current one is dropped. Nothing is
 ever picked for the user, and a picked address passes the engine's
 address rule (``source_url_issue``) before it is answered.
+
+The edit dialog and the import from the trackers share it: each opens it
+with its own name (``owner``) and acts on ``chosen`` only while that
+name is the finder's.
 """
 
 from __future__ import annotations
@@ -54,6 +58,7 @@ class SourceFinderViewModel(QObject):
         self._controller = controller
         self._dialogs = dialogs
         self._serial = 0
+        self._owner = ""  # who opened it last ("edit", "import")
         self._seq: int | None = None  # the current sweep; None: none
         self._query = ""
         self._message = ""
@@ -87,12 +92,19 @@ class SourceFinderViewModel(QObject):
     def is_open(self) -> bool:
         return self._serial != 0
 
+    @property
+    def owner(self) -> str:
+        """Who opened the dialog last: the one ``chosen`` is for."""
+        return self._owner
+
     # ── opening and closing ─────────────────────────────────────────
 
-    def open(self, query: str) -> None:
-        """Open the dialog on ``query``; nothing is searched yet."""
+    def open(self, query: str, owner: str = "edit") -> None:
+        """Open the dialog on ``query`` for ``owner``; nothing is searched
+        yet."""
         if self.is_open or self._dialogs is None:
             return
+        self._owner = str(owner or "")
         self._end_sweep()
         self._results.clear()
         self._reset_counts()
@@ -101,8 +113,11 @@ class SourceFinderViewModel(QObject):
         self._say("")
         self._serial = self._dialogs.open(DIALOG, on_close=self._closed)
 
-    def cancel(self) -> None:
-        """Close the dialog without a choice."""
+    def cancel(self, owner: str | None = None) -> None:
+        """Close the dialog without a choice; with ``owner``, only when it
+        was opened for that owner."""
+        if owner is not None and owner != self._owner:
+            return
         if self.is_open:
             self._dialogs.reject(self._serial)
         self._end_sweep()

@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from .viewmodels.settings import SettingsViewModel
     from .viewmodels.shell import ShellViewModel
     from .viewmodels.sources import SourcesViewModel
+    from .viewmodels.tracker_import import TrackerImportViewModel
     from .viewmodels.trackers import TrackersViewModel
 
 
@@ -93,6 +94,8 @@ class Services:
     # Tracker accounts and the tracker dialog (``App.trackers``;
     # ``trackers`` is the tracker service).
     tracker_accounts: TrackersViewModel | None = None
+    # Import from the trackers (``App.trackerImport``).
+    tracker_import: TrackerImportViewModel | None = None
     # The native folder and file pickers (``platform.pickers``).
     pickers: Any = None
     # What the core does not expose as such yet (a source's language).

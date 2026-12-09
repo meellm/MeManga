@@ -55,6 +55,7 @@ from .viewmodels.search import SearchViewModel
 from .viewmodels.settings import SettingsViewModel
 from .viewmodels.shell import ShellViewModel
 from .viewmodels.sources import SourcesViewModel
+from .viewmodels.tracker_import import TrackerImportViewModel
 from .viewmodels.trackers import TrackersViewModel
 
 logger = logging.getLogger("memanga.gui.quick")
@@ -222,6 +223,10 @@ def build_services(config, state, settings=None, *, backend: bool = False,
         services.controller, services.dialogs, services.settings_page,
         matches=services.seams.tracker_matches)
     services.detail.set_tracker_links(services.tracker_accounts.links_flow())
+    # Import from the trackers shares the edit dialog's source finder.
+    services.tracker_import = TrackerImportViewModel(
+        services.controller, services.dialogs, services.tracker_accounts,
+        services.edit_series.finder, services.seams)
     services.reader = ReaderViewModel(services.controller, services.nav,
                                       chrome=services.chrome,
                                       read_online=services.seams.read_online,
@@ -328,6 +333,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.notifications.close()
         services.error_details.close()
         services.browser_install.close()
+        services.tracker_import.close()
         services.tracker_accounts.close()
         services.settings_page.close()
         services.controller.shutdown()
@@ -357,6 +363,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.notifications.close()
         services.error_details.close()
         services.browser_install.close()
+        services.tracker_import.close()
         services.tracker_accounts.close()
         services.settings_page.close()
         services.controller.shutdown()

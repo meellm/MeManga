@@ -28,6 +28,7 @@ QML_IMPORT_MAJOR_VERSION = 1
 logger = logging.getLogger("memanga.gui.quick")
 
 DIALOG = "edit"
+OWNER = "edit"  # this view-model's name for the source finder
 FIELDS = ("primary", "backup")
 SAVED = "Changes saved"
 # Events after which the open draft is judged again (title guard 2).
@@ -173,13 +174,13 @@ class EditSeriesViewModel(QObject):
 
     def cancel(self) -> None:
         """Close the dialog without saving; the finder first."""
-        self._finder.cancel()
+        self._finder.cancel(OWNER)
         if self.is_open:
             self._dialogs.reject(self._serial)
 
     def _closed(self) -> None:
         self._serial = 0
-        self._finder.cancel()
+        self._finder.cancel(OWNER)
 
     def close(self) -> None:
         """Stop following the bus (end of the run)."""
@@ -227,11 +228,11 @@ class EditSeriesViewModel(QObject):
         if field not in FIELDS or not self.is_open:
             return
         self._field = field
-        self._finder.open(self._draft["title"].strip() or self._key)
+        self._finder.open(self._draft["title"].strip() or self._key, OWNER)
 
     def _on_chosen(self, url: str) -> None:
         field = self._field
-        if field not in FIELDS or not self.is_open:
+        if field not in FIELDS or not self.is_open or self._finder.owner != OWNER:
             return
         self._draft[field] = str(url)
         self.fieldFilled.emit(field, str(url))
@@ -276,7 +277,7 @@ class EditSeriesViewModel(QObject):
             nav.openDetail(new_title)
         self._look_up_cover(before, entry)
         self._key = new_title
-        self._finder.cancel()
+        self._finder.cancel(OWNER)
         if self.is_open:
             self._dialogs.accept(self._serial)
         self._toast(entry, had_source)
