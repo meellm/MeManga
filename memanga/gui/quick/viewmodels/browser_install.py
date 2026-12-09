@@ -49,6 +49,8 @@ class BrowserInstallViewModel(QObject):
 
     changed = Signal()
     logChanged = Signal()
+    # The probe is in (``checks()`` holds its result).
+    probed = Signal()
 
     def __init__(self, controller: Any = None, dialogs: Any = None, *,
                  stream: Callable[..., Any] = install.stream_install,
@@ -65,6 +67,8 @@ class BrowserInstallViewModel(QObject):
         self._run = 0
         self._cancel: threading.Event | None = None
         self._probed = False
+        # The probe's result: None until it is in, {} when it failed.
+        self._checks: dict | None = None
         self._closed = False
         self._lines: deque[str] = deque(maxlen=install.LOG_LINES)
         self._values = {"installed": None, "phase": IDLE, "stepText": "", "percent": -1,
@@ -158,6 +162,11 @@ class BrowserInstallViewModel(QObject):
             return
         self._probed = True
         self._scope.run(self._probe, self._on_probed, self._on_probe_failed)
+
+    def checks(self) -> dict | None:
+        """The probe's whole result (``doctor.about_checks()``): None until
+        it is in, empty when it failed."""
+        return None if self._checks is None else dict(self._checks)
 
     def close(self) -> None:
         """Cancel a running install; its late lines and result are
@@ -265,9 +274,13 @@ class BrowserInstallViewModel(QObject):
                 logger.exception("The failed browser install could not be noted")
 
     def _on_probed(self, result: Any) -> None:
+        self._checks = dict(result) if isinstance(result, dict) else {}
         # An install that ended since knows better than the probe.
         if self._values["installed"] is None:
             self._set(installed=install.installed_from(result))
+        self.probed.emit()
 
     def _on_probe_failed(self, _error: BaseException) -> None:
         logger.info("Whether the browser components are installed is unknown")
+        self._checks = {}
+        self.probed.emit()

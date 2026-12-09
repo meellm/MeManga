@@ -286,6 +286,25 @@ def test_probe_once_sets_the_status_once(controller, make, probe, installed, tex
     assert vm.property("statusText") == text
 
 
+def test_the_probe_keeps_its_whole_result_and_says_when_it_is_in(controller, make):
+    """The About tab shares the probe: its whole result, or an empty one
+    when it failed."""
+    vm, _dialogs = make(probe=Probe(OK_PROBE))
+    seen = []
+    vm.probed.connect(lambda: seen.append(vm.checks()))
+    assert vm.checks() is None
+
+    vm.probe_once()
+    controller.events.poll()
+
+    assert seen == [OK_PROBE] and vm.checks() == OK_PROBE
+    failed, _dialogs = make(probe=Probe(error=RuntimeError("driver gone")))
+    failed.probed.connect(lambda: seen.append(failed.checks()))
+    failed.probe_once()
+    controller.events.poll()
+    assert seen[-1] == {} and failed.checks() == {}
+
+
 def test_an_install_that_ended_wins_over_a_late_probe(controller, make):
     controller.worker.inline = False
     vm, _dialogs = make(Stream(), Probe(MISSING_PROBE))

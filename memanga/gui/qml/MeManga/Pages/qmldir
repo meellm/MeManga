@@ -82,3 +82,6 @@ ScraperRow 1.0 settings/ScraperRow.qml
 ScheduleRow 1.0 settings/ScheduleRow.qml
 DataSection 1.0 settings/DataSection.qml
 BackupRow 1.0 settings/BackupRow.qml
+AboutPanel 1.0 settings/AboutPanel.qml
+DiagnosticsRow 1.0 settings/DiagnosticsRow.qml
+PathRow 1.0 settings/PathRow.qml

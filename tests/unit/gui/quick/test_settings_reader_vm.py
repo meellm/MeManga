@@ -146,7 +146,8 @@ def test_the_reader_follows_always_dark(qapp, controller, appearance):
 
 # 14
 def test_the_rail_order_follows_the_design(made):
-    assert [tab["value"] for tab in made.vm.tabs] == ["general", "reader", "kindle", "advanced"]
+    assert [tab["value"] for tab in made.vm.tabs] == ["general", "reader", "kindle", "advanced",
+                                                      "about"]
     assert made.vm.tabs[1] == {"value": "reader", "label": "Reader"}
 
 

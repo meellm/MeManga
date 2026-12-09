@@ -29,6 +29,7 @@ from ..core.errors import summarize_error
 from ..core.guard import guarded
 from ..core.weak import WeakCall
 from .settings_advanced import AdvancedSettings
+from .settings_about import AboutSettings
 from .settings_data import DataSettings
 from .settings_general import GeneralSettings
 from .settings_kindle import KindleSettings
@@ -89,6 +90,7 @@ class SettingsViewModel(QObject):
     def __init__(self, controller: Any = None, nav: Any = None, dialogs: Any = None, *,
                  pickers: Any = None, appearance: Any = None, mail: dict | None = None,
                  advanced: dict | None = None, data: dict | None = None,
+                 about: dict | None = None,
                  fields: dict | None = None,
                  effects: Iterable[tuple[Iterable[str], Callable]] = (),
                  parent: QObject | None = None) -> None:
@@ -122,12 +124,17 @@ class SettingsViewModel(QObject):
         # ``data``: the installer and the online pages of the Data section.
         self._data = DataSettings(self, controller, pickers, dialogs, **(data or {}),
                                   parent=self)
+        # ``about``: the About tab's readers, clipboard and timers (tests
+        # replace them); it shares the installer's probe.
+        self._about = AboutSettings(self, controller, (data or {}).get("browser_install"),
+                                    **(about or {}), parent=self)
         if fields is None:
             self._general.attach()
             self._reader.attach()
             self._kindle.attach()
             self._advanced.attach()
             self._data.attach()
+            self._about.attach()
         if nav is not None:
             nav.register(PAGE, self.activate, self.deactivate)
 
@@ -166,6 +173,11 @@ class SettingsViewModel(QObject):
         return self._data
 
     data = Property(DataSettings, _get_data, constant=True)
+
+    def _get_about(self) -> AboutSettings:
+        return self._about
+
+    about = Property(AboutSettings, _get_about, constant=True)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -328,6 +340,7 @@ class SettingsViewModel(QObject):
         the user changed keeps its draft value."""
         if not self._closed:
             self.reload_from_config()
+            self._about.reload()
 
     def close(self) -> None:
         """Stop following the page; a tab's running work is dropped."""
@@ -335,6 +348,7 @@ class SettingsViewModel(QObject):
         self._kindle.close()
         self._advanced.close()
         self._data.close()
+        self._about.close()
         if self._nav is not None:
             self._nav.register(PAGE, None, None)
             self._nav = None

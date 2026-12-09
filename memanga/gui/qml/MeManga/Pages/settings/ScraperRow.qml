@@ -1,9 +1,9 @@
 pragma ComponentBehavior: Bound
-// "Scraper updates" on the Advanced tab (App.scraperUpdates, the Sources
-// card's view-model): the scraper count on its chip, the status under the
-// label (amber while updates wait, announced) and the card's buttons,
-// each present only while it applies. A button that leaves with the focus
-// hands it to the next one present.
+// "Scraper updates" on the Advanced and About tabs (App.scraperUpdates,
+// the Sources card's view-model): the scraper count (`count`) on its chip,
+// the status under the label (amber while updates wait, announced) and
+// the card's buttons, each present only while it applies. A button that
+// leaves with the focus hands it to the next one present.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -12,7 +12,7 @@ import MeManga.Theme
 ValueRow {
     id: root
 
-    required property AdvancedSettings a
+    property string count: ""
     readonly property ScraperUpdatesViewModel su: App.scraperUpdates
     readonly property string statusText: su ? su.statusText : ""
     // A button had the focus and left with it: the next one shown takes it.
@@ -27,7 +27,7 @@ ValueRow {
     }
 
     label: qsTr("Scraper updates")
-    value: a ? a.scraperCount : ""
+    value: root.count
     control: changes.visible ? changes : check.visible ? check : update.visible ? update : null
     hintItems: Label {
         objectName: "settingsScraperStatus"

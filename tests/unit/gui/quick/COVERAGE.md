@@ -1542,3 +1542,28 @@ and `TestResolveInstallStrategies` keep covering them.
 | ST26, logs folder | `test_settings_data_vm.py::test_open_logs_toasts_either_way` |
 | The section's layout and focus order | `tests/qml/test_settings_data.py::test_the_section_follows_the_prototype`, `test_tab_order_of_the_data_section`, `tests/qml/test_settings_advanced.py::test_tab_order_of_the_advanced_tab` |
 | The section's lifetime | `test_settings_data_vm.py::test_a_closed_section_does_nothing` |
+
+## S33
+
+The About tab: the version, the diagnostics for bug reports (the
+details behind "Show details", Copy diagnostics with "Collecting…" while
+the shared checks run and "Copied" for 1500 ms), the download folder and
+the settings file (selectable, with Open folder, never in the copied
+text), the scraper updates row of the Advanced tab and the license. The
+slow checks are the browser installer's probe, run once and shared. The
+widget's diagnostics table is the list behind "Show details"; its
+disabled Copy button is replaced by the "Collecting…" state.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| `pages/test_pages.py::TestSettingsPage::test_about_tab_is_listed_and_switches` | `test_settings_about_vm.py::test_about_is_a_tab_without_a_footer`, `test_the_rail_order_ends_with_about`, `test_settings_reader_vm.py::test_the_rail_order_follows_the_design`, `test_launch_backend.py::test_the_settings_draft_is_made_at_start` |
+| `pages/test_pages.py::TestSettingsPage::test_about_checks_wait_for_first_visit`, `test_about_rows_fill_in_from_background_checks` | `test_settings_about_vm.py::test_rows_say_checking_until_the_probe_is_in`, `test_shown_reads_the_basics_once_and_asks_for_the_probe_once`, `test_checks_already_in_are_taken_without_asking`, `test_browser_install_vm.py` (the probe) |
+| `pages/test_pages.py::TestSettingsPage::test_copy_diagnostics_puts_summary_on_clipboard` | `test_settings_about_vm.py::test_copy_after_the_checks_copies_the_formatted_text_and_says_copied_for_a_while`, `tests/qml/test_settings_about.py::test_copy_changes_its_label_without_moving_the_row` |
+| `pages/test_pages.py::TestSettingsPage::test_copy_diagnostics_waits_for_pending_checks` | `test_settings_about_vm.py::test_copy_before_the_checks_collects_then_copies_once` |
+| `pages/test_pages.py::TestSettingsPage::test_copy_diagnostics_available_after_failed_checks` | `test_settings_about_vm.py::test_a_failed_probe_reads_as_no_keyring_and_a_browser_error` |
+| `test_first_run.py::TestAboutShowsTheDownloadFolder::test_folder_is_shown_and_not_copied` | `test_settings_about_vm.py::test_the_copied_text_holds_no_folder_path`, `test_the_paths_are_read_again_when_shown`, `tests/qml/test_settings_about.py::test_the_paths_can_be_selected_and_are_read_only` |
+| ST27, the download folder and the settings file with Open folder | `test_settings_about_vm.py::test_open_downloads_and_open_config_folder`, `test_the_download_folder_follows_a_saved_change_and_a_reload` |
+| ST27, version, details and license | `test_settings_about_vm.py::test_version_text_and_license`, `test_details_toggle`, `tests/qml/test_settings_about.py::test_show_details_lists_the_rows_and_hide_removes_them` |
+| ST28, the scraper updates row of About | `tests/qml/test_settings_about.py::test_the_scraper_row_is_the_same_as_in_advanced` |
+| The tab's layout and focus order | `tests/qml/test_settings_about.py::test_the_tab_follows_the_prototype`, `test_tab_order_of_the_about_tab` |
+| The view-model's lifetime | `test_settings_about_vm.py::test_close_stops_the_timer_and_drops_a_late_probe`, `test_close_stops_a_running_copied_timer` |

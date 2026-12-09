@@ -29,7 +29,7 @@ Column {
             objectName: "settingsScraperRow"
             width: parent.width
             pal: root.pal
-            a: root.a
+            count: root.a ? root.a.scraperCount : ""
         }
     }
 
