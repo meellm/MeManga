@@ -39,6 +39,14 @@ def _shown(dialog, find):
     return {name for name in FOOTER if find(dialog, name).property("visible") is True}
 
 
+def _emptied(field):
+    """The paste field holds no text: emptied, or already gone with the
+    step it was on (the hand-over moves the dialog to "checking")."""
+    from shiboken6 import isValid
+
+    return not isValid(field) or field.property("text") == ""
+
+
 def _post(trackers, rid, step, **data):
     trackers.service.post(rid, step, **data)
     trackers.deliver()
@@ -120,7 +128,7 @@ def test_the_paste_step_hands_over_and_empties_the_field(qtbot, trackers,  # noq
     _type(quick_window, "tokenone")
     _click(quick_window, find(dialog, "trackerPrimary"))
     assert trackers.service.last("connect_anilist")[1] == "tokenone"
-    assert field.property("text") == ""
+    assert _emptied(field)
     body = _step(qtbot, dialog, find, "checking")
     assert find(body, "trackerProgress").property("visible") is True
     assert _shown(dialog, find) == {"trackerCancel"}
@@ -136,7 +144,7 @@ def test_enter_in_the_paste_field_hands_over_too(qtbot, trackers, quick_window, 
     _type(quick_window, "tokentwo")
     _key(quick_window, Qt.Key.Key_Return)
     assert trackers.service.last("connect_anilist")[1] == "tokentwo"
-    assert field.property("text") == ""
+    assert _emptied(field)
     _step(qtbot, dialog, find, "checking")
 
 

@@ -12,7 +12,7 @@ import pytest
 
 from .series_fakes import chapters, install
 from .test_edit_series_dialog import wait_dialog
-from .test_library_shelf import _activate, _click, _scene
+from .test_library_shelf import _activate, _click, _laid_out, _scene
 from .test_settings_general import _focused
 from .test_settings_trackers import Service
 
@@ -92,11 +92,14 @@ def show_page(qtbot, links, quick_window, find):
     return page, card
 
 
-def open_dialog(qtbot, quick_window, find, named_items, links, provider):
-    """The tracker dialog opened from the card's button for ``provider``."""
+def open_dialog(qtbot, quick_window, find, named_items, reveal, links, provider):
+    """The tracker dialog opened from the card's button for ``provider``
+    (the card starts below the window at 1100 x 750)."""
     page, card = show_page(qtbot, links, quick_window, find)
     _activate(qtbot, quick_window)
     button = row_button(named_items, card, provider)
+    _laid_out(quick_window)
+    reveal(button)
     _click(quick_window, button)
     dialog = wait_dialog(qtbot, quick_window, find, "trackerLoader", "trackerDialog")
     return page, button, dialog
@@ -138,9 +141,9 @@ def test_a_button_follows_its_row(qtbot, links, quick_window, find, named_items)
 
 
 def test_a_press_opens_the_dialog_for_that_tracker(qtbot, links, quick_window, find,
-                                                   named_items):
-    _page, _button, dialog = open_dialog(qtbot, quick_window, find, named_items, links,
-                                         "anilist")
+                                                   named_items, reveal):
+    _page, _button, dialog = open_dialog(qtbot, quick_window, find, named_items, reveal,
+                                         links, "anilist")
     assert links.vm.step == "link_pick"
     assert find(dialog, "dialogTitle").property("text") == "Link to AniList"
     assert links.matches.finds == [("anilist", TITLE, 12)]
@@ -169,8 +172,9 @@ def test_the_card_follows_the_prototype(qtbot, links, quick_window, find, named_
 
 # 19
 def test_the_focus_returns_to_the_pressed_button(qtbot, links, quick_window, find,
-                                                 named_items):
-    _page, button, dialog = open_dialog(qtbot, quick_window, find, named_items, links, "mal")
+                                                 named_items, reveal):
+    _page, button, dialog = open_dialog(qtbot, quick_window, find, named_items, reveal,
+                                        links, "mal")
     assert links.vm.step == "link_manage"
     _click(quick_window, find(dialog, "trackerDone"))
     qtbot.waitUntil(lambda: dialog.property("visible") is False, timeout=2000)

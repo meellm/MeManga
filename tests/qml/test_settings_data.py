@@ -57,6 +57,7 @@ def data(quick_services, tmp_path):
     from memanga.gui.quick.seams.read_online import FakeReadOnline
     from memanga.gui.quick.viewmodels.browser_install import BrowserInstallViewModel
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
+    from memanga.state import State
 
     folder = tmp_path / "Manga"
     folder.mkdir()
@@ -64,7 +65,8 @@ def data(quick_services, tmp_path):
     events, worker = Events(), Worker()
     toasts = []
     controller = SimpleNamespace(
-        config=config, worker=worker, tasks=Tasks(events, worker), events=events,
+        config=config, state=State(config_dir=tmp_path / "state"), worker=worker,
+        tasks=Tasks(events, worker), events=events,
         network=SimpleNamespace(is_online=True, set_enabled=lambda on: None),
         notifier=SimpleNamespace(error=lambda prefix, error, ntype="error": None),
         trackers=Trackers(), cover_cache=CoverCache(), covers=None,

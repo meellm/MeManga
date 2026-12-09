@@ -318,7 +318,8 @@ def test_images_shows_the_image_types_and_another_format_hides_them(
     assert switch.property("value") == "images"
     types = find(page, "settingsImageType")
     assert types.property("value") == "jpg"
-    assert _scene(line).y() - _bottom(switch) == pytest.approx(8, abs=1)
+    # The column places the line on its next polish.
+    qtbot.waitUntil(lambda: abs(_scene(line).y() - _bottom(switch) - 8) <= 1, timeout=2000)
     _click(quick_window, named_items(types, "segment")[2])
     qtbot.waitUntil(lambda: general.vm.values["output_format"] == "webp", timeout=2000)
     _click(quick_window, segments[0])

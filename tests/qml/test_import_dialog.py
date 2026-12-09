@@ -36,6 +36,13 @@ def _open(qtbot, quick_window, find, made, session=None):
     return dialog
 
 
+def _place(quick_window):
+    """Where the focus is; a row of the list counts as the list (the list
+    hands its focus to its current row)."""
+    name = _focused(quick_window)
+    return "importList" if name.startswith("importRow_") else name
+
+
 def _shown(dialog, find):
     return [name for name in FOOTER if find(dialog, name).isVisible()]
 
@@ -309,7 +316,7 @@ def test_enter_on_arrival_never_imports(qtbot, importer, quick_window, find,  # 
     _open(qtbot, quick_window, find, importer,
           Wrapped(importer.session, auto_rows=lambda: AUTOS))
     _activate(qtbot, quick_window)
-    qtbot.waitUntil(lambda: _focused(quick_window) == "importList", timeout=2000)
+    qtbot.waitUntil(lambda: _place(quick_window) == "importList", timeout=2000)
     _key(quick_window, Qt.Key.Key_Return)
     importer.vm.backToList()
     importer.vm.primary()
@@ -332,7 +339,7 @@ def test_the_tab_order_on_the_review(qtbot, importer, quick_window, find,  # noq
     seen = []
     for _ in range(11):
         _key(quick_window, Qt.Key.Key_Tab)
-        seen.append(_focused(quick_window))
+        seen.append(_place(quick_window))
     assert seen == ["importFilter", "importShowPill", "importStatusPill", "importSortPill",
                     "importSelectShown", "importUnselectShown", "importUnselectAll",
                     "importList", "importReadAgain", "importCancel", "importPrimary"]

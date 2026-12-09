@@ -161,7 +161,10 @@ def test_the_tab_follows_the_prototype(qtbot, kindle, quick_window, find, named_
     assert login.property("height") == pytest.approx(30, abs=2)
     assert server.property("visible") is True
     assert _scene(server).y() - _bottom(delivery) == pytest.approx(26, abs=1)
-    assert len([row for row in named_items(server, "settingRow") if row.property("visible")]) == 5
+    server_rows = [find(page, name) for name in ("settingsServerRow", "settingsPortRow",
+                                                 "settingsTlsRow", "settingsTimeoutRow",
+                                                 "settingsSizeRow")]
+    assert [row.property("visible") for row in server_rows] == [True] * 5
     assert find(page, "settingsFooter").property("visible") is True
     assert_quiet(quick_window)
 

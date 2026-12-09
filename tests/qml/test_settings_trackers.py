@@ -189,8 +189,7 @@ def test_account_buttons_follow_their_labels(qtbot, trackers, quick_window, find
     assert (connect_a.property("visible"), connect_a.property("text")) == (True, "Connect")
     assert disconnect_a.property("visible") is False
     assert (connect_m.property("visible"), disconnect_m.property("visible")) == (False, True)
-    value = find(find(page, "accountRow_mal"), "settingValue")
-    assert value.property("text") == "Connected"
+    assert find(page, "accountRow_mal").property("value") == "Connected"
     _activate(qtbot, quick_window)
     reveal(connect_a)
     _click(quick_window, connect_a)
@@ -222,8 +221,8 @@ def test_advanced_opens_on_a_press_and_on_space(qtbot, trackers, quick_window, f
     qtbot.waitUntil(lambda: card.property("visible") is True, timeout=2000)
     assert _focused(quick_window) == "trackersAdvanced"
     copy = find(page, "trackerRedirectCopy")
-    redirect = find(find(page, "trackersRedirect"), "settingValue")
-    assert redirect.property("text") == "http://localhost:38917/oauth/callback"
+    redirect = find(page, "trackersRedirect")
+    assert redirect.property("value") == "http://localhost:38917/oauth/callback"
     reveal(copy)
     _click(quick_window, copy)
     assert trackers.clipboard.texts == ["http://localhost:38917/oauth/callback"]

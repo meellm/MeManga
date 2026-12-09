@@ -39,8 +39,12 @@ def _shown(find, editor):
 def test_a_new_row_shows_its_controls(qtbot, importer, quick_window, find,  # noqa: F811
                                       named_items, assert_quiet):
     _dialog, editor = _edit(qtbot, quick_window, find, importer, NEW)
+    # Being read with no source yet: auto-download is shown, held back
+    # with its reason (the engine's "blocked").
+    assert importer.session.view(NEW).auto == "blocked"
     assert _shown(find, editor) == ["editorImport", "editorTitle", "editorSetTitle",
-                                    "editorFind", "editorAddress", "editorUseAddress"]
+                                    "editorFind", "editorAddress", "editorUseAddress",
+                                    "editorAuto"]
     view = importer.session.view(NEW)
     assert find(editor, "editorHeading").property("text") == importer.vm.editor.property(
         "heading")
