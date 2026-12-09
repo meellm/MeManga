@@ -11,7 +11,8 @@ page turn notes a position change itself.
 A mixin of :class:`reader.ReaderViewModel`, which holds ``_window``,
 ``_values``, ``_session``, ``_controller``, ``_inputs``, ``_turning``,
 ``_clock`` and ``_lines`` and provides ``back``, ``setOption``,
-``_refresh`` and ``placeRequested``.
+``_refresh``, ``placeRequested`` and the chapter ends
+(``reader_chapters``: ``_change_chapter``, ``_forward_at_end``).
 """
 
 from __future__ import annotations
@@ -94,8 +95,8 @@ class ReaderInputMixin:
 
     def _key(self, key: int, modifiers: int, auto_repeat: bool) -> bool:
         """Run the key map's action for ``key``; True when the key is the
-        reader's, moved or not. Actions of later features (chapters,
-        fullscreen, go to page) have no handler yet: False."""
+        reader's, moved or not. Actions of later features (fullscreen, go
+        to page) have no handler yet: False."""
         window = self._window
         action = key_action(int(key), int(modifiers), bool(auto_repeat),
                             paged=window.paged, direction=window.direction)
@@ -110,6 +111,8 @@ class ReaderInputMixin:
             self._zoom_reset()
         elif name == "none":
             pass
+        elif name in ("next_chapter", "prev_chapter"):
+            self._change_chapter(1 if name == "next_chapter" else -1, say=True)
         elif name not in NEEDS_OPEN:
             return False
         elif not self._is_open():
@@ -126,7 +129,9 @@ class ReaderInputMixin:
                modifiers: int, x: float, y: float) -> None:
         """With Ctrl or Meta, every 120 units is a zoom step at the
         pointer. Else the view scrolls at once; in a paged layout, at the
-        page's edge, the wheel turns (``PagedWheel``)."""
+        page's edge, the wheel turns (``PagedWheel``; on a panel it only
+        leaves it), and in the strip a step towards the end can mark the
+        chapter read."""
         if not self._is_open():
             return
         window = self._window
@@ -137,16 +142,23 @@ class ReaderInputMixin:
             self._refresh()
             return
         if window.paged:
+            panel = window.boundary is not None
             verdict = self._inputs.paged_wheel.feed(
                 angle_x, angle_y, self._clock(),
-                can_forward=window.y < window.maximum() - 0.5, can_back=window.y > 0.5)
+                can_forward=not panel and window.y < window.maximum() - 0.5,
+                can_back=not panel and window.y > 0.5)
             if verdict == "forward":
                 self._turning.page_step(+1, POINTER)
             elif verdict == "back":
                 self._turning.page_step(-1, POINTER, land_bottom=True)
             if verdict != "scroll":
                 return
+            self._wheel_scroll(angle_x, angle_y, pixel_x, pixel_y)
+            return
+        self._turning.disarm()
         self._wheel_scroll(angle_x, angle_y, pixel_x, pixel_y)
+        if (angle_y or pixel_y) < 0:  # towards the end
+            self._forward_at_end()
 
     def _wheel_scroll(self, angle_x: float, angle_y: float, pixel_x: float,
                       pixel_y: float) -> None:

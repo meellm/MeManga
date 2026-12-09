@@ -1,0 +1,260 @@
+"""The reader view-model's chapter ends: the read rule, the panels'
+values, the strip's arming notice and changing the chapter (N, P, the
+panels' buttons and a second key press at an edge).
+
+The read rule (the widget reader's ``_on_scroll``, ``_forward_at_end``,
+``_mark_read_if_unscrollable`` and ``_go_to_view``): in the strip, the
+user's scroll that advances to the last page's bottom marks the chapter
+read, and so does a forward key or wheel step with it on screen; a
+paged turn that arrives on the view holding the last page marks it; a
+chapter that fits the view (one paged view) is marked just after it is
+first laid out. The reader's own moves (a restored place, a zoom, a
+layout switch) never mark.
+
+A mixin of :class:`reader.ReaderViewModel`, which holds ``_window``,
+``_session``, ``_controller``, ``_nav``, ``_notice``, ``_turning`` and
+``_clock`` and provides ``_refresh`` and ``_is_open``.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from ..reader.session import FAILED, OPEN
+from ..reader.turning import ARM_WINDOW_S, Book
+
+logger = logging.getLogger("memanga.gui.quick")
+
+NO_NEXT_TEXT = "The next chapter is not downloaded"
+CAUGHT_UP_TEXT = "You are caught up"
+# The controller events after which the neighbour chapters are found again.
+CHAPTER_EVENTS = ("download_complete", "chapter_removed")
+
+
+class ChapterBook(Book):
+    """The open chapter as the turns see it (see ``turning.Book``)."""
+
+    def __init__(self, vm: Any) -> None:
+        self._vm = vm
+
+    def read(self) -> bool:
+        return bool(getattr(self._vm._session, "read_marked", False))
+
+    def finish(self) -> None:
+        self._vm._finish_view()
+
+    def forward_at_end(self) -> None:
+        self._vm._forward_at_end()
+
+    def neighbour(self, direction: int) -> str | None:
+        return self._vm._neighbour(direction)
+
+    def cross(self, direction: int) -> None:
+        self._vm._cross(direction)
+
+    def arm(self, chapter: str) -> None:
+        self._vm._arm(chapter)
+
+    def disarm(self) -> None:
+        self._vm._hide_arming()
+
+    def now(self) -> float:
+        return self._vm._clock()
+
+
+class ReaderChaptersMixin:
+    """Marking read, the chapter panels and the neighbour chapters."""
+
+    def _chapters_init(self, defer) -> None:
+        # The furthest scroll position the strip reached (the read rule).
+        self._furthest = 0.0
+        self._arming_text = ""
+        # (serial, previous, next, a later chapter exists) of the open
+        # chapter; None: to be found again.
+        self._near: tuple | None = None
+        # The serial whose "fits the view" check is due (after its first
+        # layout) and the one it was made for.
+        self._fits_due: int | None = None
+        self._defer = defer
+        # One bound method: the bus unsubscribes by identity.
+        self._chapters_handler = self._on_chapters_event
+        events = getattr(self._controller, "events", None)
+        if events is not None:
+            for event in CHAPTER_EVENTS:
+                events.subscribe(event, self._chapters_handler)
+
+    def _chapters_close(self) -> None:
+        events = getattr(self._controller, "events", None)
+        if events is not None:
+            for event in CHAPTER_EVENTS:
+                events.unsubscribe(event, self._chapters_handler)
+
+    # ── the values ──────────────────────────────────────────────────
+
+    def _panel_values(self, base: dict) -> dict:
+        """The panels' values; ``base`` (the page's values) gains the
+        panel in its accessible name."""
+        session, window = self._session, self._window
+        is_open = session.state == OPEN and bool(session.pages)
+        chapter = session.chapter
+        previous, following, later = self._near_values()
+        boundary = (window.boundary or "") if is_open else ""
+        if boundary:
+            base["pageName"] += ", end of chapter" if boundary == "end" else ", start of chapter"
+        rtl = window.paged and window.direction == "rtl"
+        forward, back = ("←", "→") if rtl else ("→", "←")
+        read_text = ""
+        if getattr(session, "read_marked", False):
+            read_text = "Marked as read"
+            syncing = list(getattr(session, "syncing", []) or [])
+            if syncing:
+                read_text += " · syncing to " + " and ".join(syncing)
+        return {
+            "boundary": boundary,
+            "endPanel": is_open and (not window.paged or boundary == "end"),
+            "endTitle": f"End of Chapter {chapter}" if chapter else "",
+            "startTitle": f"Start of Chapter {chapter}" if chapter else "",
+            "endText": read_text,
+            "nextText": f"Next: Chapter {following} ››" if following else "",
+            "nextName": f"Next chapter: Chapter {following}" if following else "",
+            "noNextText": "" if following else (NO_NEXT_TEXT if later else CAUGHT_UP_TEXT),
+            "prevText": f"‹‹ Previous: Chapter {previous}" if previous else "",
+            "prevName": f"Previous chapter: Chapter {previous}" if previous else "",
+            "endHint": (f"Press {forward} again to continue"
+                        if window.paged and following else ""),
+            "startHint": (f"Press {back} again to go back a chapter"
+                          if window.paged and previous else ""),
+        }
+
+    def _near_values(self) -> tuple:
+        """(previous, next, a later chapter exists) of an open or failed
+        chapter, found once per chapter and after a download or removal."""
+        session = self._session
+        if session.state not in (OPEN, FAILED) or not session.chapter:
+            return (None, None, False)
+        serial = getattr(session, "serial", 0)
+        if self._near is None or self._near[0] != serial:
+            self._near = (serial, session.neighbour(-1), session.neighbour(+1),
+                          session.has_later())
+        return self._near[1:]
+
+    def _neighbour(self, direction: int) -> str | None:
+        previous, following, _later = self._near_values()
+        return following if direction > 0 else previous
+
+    # ── the read rule ───────────────────────────────────────────────
+
+    def _chapter_opening(self) -> None:
+        """New pages go to the window: the read rule starts again (before
+        the window restores a place, which sets the furthest point) and
+        the "fits the view" check is due after the first layout."""
+        self._furthest = 0.0
+        self._near = None
+        self._turning.reset()
+        self._hide_arming()
+        self._fits_due = getattr(self._session, "serial", 0)
+
+    def _schedule_fits(self) -> None:
+        """Once the chapter is laid out, check on the next turn of the
+        event loop whether it fits the view."""
+        if self._fits_due is None or self._window.geometry is None:
+            return
+        self._defer(self._on_fits_due)
+
+    def _on_fits_due(self) -> None:
+        try:
+            due, self._fits_due = self._fits_due, None
+            window = self._window
+            if (due is None or due != getattr(self._session, "serial", 0)
+                    or not self._is_open() or window.geometry is None):
+                return
+            if window.paged:
+                if window.view_count() == 1:
+                    self._mark()
+            elif window.y == 0 and not window.restoring and window.strip_read():
+                self._mark()
+        except Exception:
+            self._log_failure("check whether the chapter fits the view")
+
+    def _after_scroll(self, by_user: bool) -> None:
+        """The strip's read rule, after every scroll report."""
+        self._turning.disarm()
+        window = self._window
+        if window.paged or not self._is_open():
+            return
+        y = window.y
+        if not by_user:
+            self._furthest = y
+            return
+        end = window.page_end()
+        if min(y, end) > min(self._furthest, end):
+            self._furthest = y
+            if window.strip_read():
+                self._mark()
+
+    def _forward_at_end(self) -> None:
+        """A forward move in the strip ended: its end on screen marks the
+        chapter (a resize or a zoom that showed it does not)."""
+        window = self._window
+        if (window.paged or not self._is_open() or window.geometry is None
+                or window.restoring or getattr(self._session, "read_marked", False)):
+            return
+        if window.strip_read():
+            self._mark()
+
+    def _finish_view(self) -> None:
+        """A paged turn ended: the view holding the last page marks."""
+        window = self._window
+        if not window.paged or not self._is_open() or not window.views:
+            return
+        if max(window.views[window.view_at()]) >= len(window.pages) - 1:
+            self._mark()
+
+    def _mark(self) -> None:
+        if self._session.mark_read():
+            self._refresh()
+
+    def _log_failure(self, what: str) -> None:
+        logger.exception("The reader could not %s", what)
+
+    # ── arming and changing the chapter ─────────────────────────────
+
+    def _arm(self, chapter: str) -> None:
+        self._arming_text = f"Press again for Chapter {chapter}"
+        self._notice.show(self._arming_text, int(ARM_WINDOW_S * 1000))
+
+    def _hide_arming(self) -> None:
+        """The arming notice goes (another notice on screen stays)."""
+        text, self._arming_text = self._arming_text, ""
+        if text and self._notice.text == text:
+            self._notice.hide()
+
+    def _cross(self, direction: int) -> None:
+        """Open the neighbour chapter that way, when there is one."""
+        chapter = self._neighbour(direction)
+        if chapter is not None and self._nav is not None:
+            self._nav.openReader(self._session.title, chapter)
+
+    def _change_chapter(self, direction: int, *, say: bool) -> None:
+        """N, P and the panels' buttons: an open or failed chapter of a
+        library series. N without a next chapter says so (``say``)."""
+        session = self._session
+        if session.state not in (OPEN, FAILED):
+            return
+        if self._neighbour(direction) is not None:
+            self._cross(direction)
+        elif say and direction > 0 and session.chapter:
+            _previous, _following, later = self._near_values()
+            self._notice.show(NO_NEXT_TEXT if later else CAUGHT_UP_TEXT)
+
+    def _on_chapters_event(self, payload: Any) -> None:
+        """A download finished or a chapter was removed: a neighbour of the
+        open chapter may have come or gone."""
+        try:
+            title = payload.get("title") if isinstance(payload, dict) else None
+            if title and title == self._session.title:
+                self._near = None
+                self._refresh()
+        except Exception:
+            self._log_failure("follow the series' chapters")

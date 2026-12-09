@@ -1,0 +1,92 @@
+"""What the reader page shows, as plain values: the texts per session
+state, the layout's values and the property getters of
+:class:`reader.ReaderViewModel`."""
+
+from __future__ import annotations
+
+import functools
+import logging
+from typing import Any
+
+from PySide6.QtGui import QGuiApplication
+
+from ..reader.session import FAILED, OPEN, OPENING
+
+logger = logging.getLogger("memanga.gui.quick")
+
+OPENING_TEXT = "Opening chapter…"
+FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageText",
+          "pageCount", "pageName", "controlsEnabled", "forceDark", "layout", "direction",
+          "paged", "viewCount", "viewIndex", "fit", "coverAlone", "stripWidth", "pageGap",
+          "canResetSeries", "noticeText", "zoomText", "canZoomIn", "canZoomOut",
+          "clickZones", "boundary", "endPanel", "endTitle", "startTitle", "endText",
+          "nextText", "nextName", "noNextText", "prevText", "prevName", "endHint",
+          "startHint")
+
+
+def values(session: Any) -> dict:
+    """What the page shows for the session's current state."""
+    state = session.state
+    chapter = session.chapter
+    count = len(session.pages) if state == OPEN else 0
+    if state == OPENING:
+        message = OPENING_TEXT if session.notice else ""
+        page_name = f"Chapter {chapter}, opening"
+    elif state == FAILED:
+        message = session.failure
+        page_name = f"Chapter {chapter}, could not be opened"
+    elif state == OPEN:
+        # The pages are the body (a chapter without pages has failed).
+        message = ""
+        page_name = f"Chapter {chapter}"
+    else:
+        message = ""
+        page_name = f"Chapter {chapter}" if chapter else ""
+    return {
+        "state": state,
+        "title": session.title,
+        "chapterText": f"Chapter {chapter}" if chapter else "",
+        "titleTip": f"{session.title} · Chapter {chapter}" if chapter else session.title,
+        "creditText": session.credit,
+        "messageText": message,
+        "pageCount": count,
+        "pageName": page_name,
+        "controlsEnabled": state == OPEN and count > 0,
+        # The "always dark" setting arrives with the Reader settings tab.
+        "forceDark": False,
+    }
+
+
+def layout_values(window: Any) -> dict:
+    """The layout part of what the page shows."""
+    return {"layout": window.mode, "direction": window.direction, "paged": window.paged,
+            "viewCount": window.view_count(), "viewIndex": window.view_at(),
+            "fit": window.fit, "coverAlone": bool(window.cover_alone),
+            "stripWidth": window.strip_width, "pageGap": window.page_gap}
+
+
+def wheel_lines() -> int:
+    """The platform's lines per wheel notch."""
+    return QGuiApplication.styleHints().wheelScrollLines()
+
+
+def value(name: str):
+    """The getter of the view-model's value ``name``."""
+    def get(self) -> Any:
+        return self._values[name]
+    return get
+
+
+def logged(what: str):
+    """A slot body that never raises: a failure is logged as "The reader
+    could not <what>"."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def run(*args, **kwargs):
+            try:
+                return fn(*args, **kwargs)
+            except Exception:
+                logger.exception("The reader could not %s", what)
+                return None
+        return run
+    return wrap

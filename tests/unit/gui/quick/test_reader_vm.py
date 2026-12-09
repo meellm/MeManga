@@ -24,7 +24,10 @@ class FakeSession(QObject):
     """Records ``open`` / ``leave`` / ``shutdown``; tests set the state.
     Showing new pages counts a new ``serial``, as a new open does.
     ``places`` records whether the window still had a place at ``leave``
-    and ``shutdown``; ``autosaves`` counts ``note_position_change``."""
+    and ``shutdown``; ``autosaves`` counts ``note_position_change``.
+    The neighbour chapters are ``neighbours`` ({+1: next, -1: previous})
+    and ``later``; ``mark_read`` counts ``marks`` and syncs to
+    ``sync_names``."""
 
     changed = Signal()
     position_saved = Signal()
@@ -37,6 +40,8 @@ class FakeSession(QObject):
         self.position_source = None
         self.calls, self.places = [], []
         self.autosaves = 0
+        self.read_marked, self.syncing, self.sync_names = False, [], []
+        self.neighbours, self.later, self.marks = {}, False, 0
 
     def _place(self, name):
         self.places.append((name, self.position_source() is not None))
@@ -44,9 +49,23 @@ class FakeSession(QObject):
     def note_position_change(self):
         self.autosaves += 1
 
+    def mark_read(self):
+        if self.read_marked:
+            return False
+        self.read_marked, self.syncing = True, list(self.sync_names)
+        self.marks += 1
+        return True
+
+    def neighbour(self, direction):
+        return self.neighbours.get(1 if direction > 0 else -1)
+
+    def has_later(self):
+        return self.later
+
     def open(self, manga, title, chapter, *, entering):
         self.calls.append(("open", manga and manga["title"], title, chapter, entering))
         self.title, self.chapter = title, chapter
+        self.read_marked, self.syncing = False, []
 
     def leave(self):
         self.calls.append(("leave",))
@@ -60,6 +79,7 @@ class FakeSession(QObject):
         self.state = state
         if "pages" in values:
             self.serial += 1
+            self.read_marked, self.syncing = False, []
         for name, value in values.items():
             setattr(self, name, value)
         self.changed.emit()
@@ -849,10 +869,10 @@ def test_fit_keys_change_and_remember_the_fit(controller):
     vm.close()
 
 
-# S56-14
+# S56-14 (N and P have handlers since S57)
 def test_later_letters_are_not_used_yet(controller):
     vm, _session, _window, _saves = _paged(controller, {"mode": "single"})
-    for letter in "NPGF":
+    for letter in "GF":
         assert vm.key(LETTER[letter], NONE, False) is False
     assert vm.key(F11, NONE, False) is False
     assert vm.viewIndex == 0

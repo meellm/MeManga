@@ -883,3 +883,62 @@ Not ported, or left for later slices:
   and `test_arming_is_dropped`: S57.
 - N and P in `TestContinuousBoundary::test_page_keys_move_most_of_a_screen_and_arrows_stay`, and G:
   S58; F and F11: the fullscreen slice. Their keys are in the map and report the key unused.
+
+## S57
+
+The read rule, marking read with the tracker update, the end and start
+panels, the strip's arming and changing the chapter (N, P, the panels'
+buttons, a second key press).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_reader_boundary.py::TestPagedBoundary::test_end_panel_then_a_calm_second_press_crosses` | `reader/test_turning.py::test_end_panel_then_a_calm_second_press_crosses`, `test_the_end_panel_waits_for_the_chapter_to_be_read`, `tests/qml/test_reader_chapters.py::test_the_end_panel_replaces_the_last_view` |
+| `pages/test_reader_boundary.py::TestPagedBoundary::test_held_keys_stop_at_the_first_and_last_view` | `reader/test_turning.py::test_held_keys_show_no_panel`, `test_held_keys_stop_at_the_first_and_last_view` |
+| `pages/test_reader_boundary.py::TestPagedBoundary::test_backward_at_the_start_opens_the_previous_at_its_place` | `reader/test_turning.py::test_backward_at_the_start_shows_the_start_panel_and_crosses`, `test_reader_chapters_vm.py::test_n_and_p_open_the_neighbours` (the previous chapter opens at its saved place: `reader/test_session.py::test_open_reads_the_saved_place`) |
+| `pages/test_reader_boundary.py::TestPagedBoundary::test_start_panel_leaves_forward_to_the_first_view` | `reader/test_turning.py::test_start_panel_leaves_forward_to_the_first_view` |
+| `pages/test_reader_boundary.py::TestPagedBoundary::test_restored_unread_last_view_marks_on_the_first_forward` | `reader/test_turning.py::test_restored_unread_last_view_marks_on_the_first_forward`, `test_reader_chapters_vm.py::test_a_restored_last_view_marks_on_the_first_forward` |
+| `pages/test_reader_boundary.py::TestPagedBoundary::test_panel_survives_zoom_fit_and_resize_not_a_layout_switch` | `reader/test_window_boundary.py::test_panel_survives_zoom_fit_and_resize_not_a_layout_switch` |
+| `pages/test_reader_boundary.py::TestPagedBoundary::test_home_and_end_leave_a_panel_and_never_show_one` | `reader/test_turning.py::test_home_and_end_leave_a_panel_and_never_show_one` |
+| `pages/test_reader_boundary.py::TestPagedBoundary::test_no_next_chapter_then_a_download_reveals_it` (the panel part) | `test_reader_chapters_vm.py::test_a_download_for_the_series_shows_the_next_chapter`, `test_strip_panel_values` |
+| `pages/test_reader_boundary.py::TestSmartKeys` (Space on a panel) | `reader/test_turning.py::test_space_on_a_panel_turns` |
+| `pages/test_reader_boundary.py::TestClicks::test_zone_clicks_show_the_panel_and_never_cross` | `reader/test_turning.py::test_pointer_turns_show_the_panel_and_never_cross`, `tests/qml/test_reader_chapters.py::test_the_panel_keeps_its_presses_and_the_back_zone_leaves_it` |
+| `pages/test_reader_boundary.py::TestClicks::test_mouse_back_and_forward_turn_but_never_cross` (the crossing part) and `TestPagedWheel` (the end panel) | `reader/test_turning.py::test_pointer_turns_show_the_panel_and_never_cross` (the wheel and the mouse buttons turn as `POINTER`) |
+| `pages/test_reader_boundary.py::TestContinuousBoundary::test_press_again_at_the_bottom_crosses` | `reader/test_turning.py::test_press_again_at_the_bottom_crosses`, `test_reader_chapters_vm.py::test_arming_shows_the_notice_and_a_calm_press_crosses` |
+| `pages/test_reader_boundary.py::TestContinuousBoundary::test_arming_is_dropped` | `reader/test_turning.py::test_arming_is_dropped_when_late_or_by_a_back_key`, `test_reader_chapters_vm.py::test_arming_is_dropped` (scroll, wheel, mouse, relayout, back) |
+| `pages/test_reader_boundary.py::TestContinuousBoundary::test_held_keys_end_and_wheel_never_arm_or_cross` | `reader/test_turning.py::test_held_keys_and_end_never_arm`, `test_reader_chapters_vm.py::test_arming_is_dropped[wheel]` |
+| `pages/test_reader_boundary.py::TestContinuousBoundary::test_no_next_chapter_never_arms`, `test_a_waiting_restore_never_arms` | `reader/test_turning.py::test_no_arming_without_a_next_chapter_or_unread`, `reader/test_window_boundary.py::test_nothing_is_read_while_restoring_or_without_a_layout` |
+| `pages/test_reader_boundary.py::TestContinuousBoundary::test_chapter_that_fits_marks_on_the_first_press_then_crosses` | `test_reader_chapters_vm.py::test_a_chapter_that_fits_is_marked_after_its_first_layout`, `reader/test_turning.py::test_press_again_at_the_bottom_crosses` |
+| `pages/test_reader_boundary.py::TestContinuousBoundary::test_end_panel_survives_every_relayout` | `reader/test_window_boundary.py::test_the_tail_is_content_not_chapter`, `test_the_tail_stays_from_chapter_to_chapter_and_paged_ignores_it` |
+| `pages/test_reader_boundary.py::TestPanelIsNotReading` | `reader/test_window_boundary.py::test_the_tail_is_content_not_chapter`, `test_reader_chapters_vm.py::test_a_zoom_that_shows_the_end_never_marks` |
+| `pages/test_reader_boundary.py::TestFocusIsNotReading::test_tab_between_the_end_panel_buttons`, `test_tab_into_the_strip_reveals_the_control` | `tests/qml/test_reader_chapters.py::test_tab_onto_the_strip_panel_shows_it_without_reading`, `reader/test_window_boundary.py::test_reveal_makes_the_smallest_move` |
+| `pages/test_reader_boundary.py::TestBoundaryKeyboard::test_arrows_from_a_layout_button_reach_the_panel_and_cross` | `tests/qml/test_reader_chapters.py::test_arrows_from_a_layout_button_reach_the_panel_and_cross` |
+| `pages/test_reader_boundary.py::TestBoundaryKeyboard::test_panel_buttons_take_tab_focus_and_activate_with_return` | `tests/qml/test_reader_chapters.py::test_panel_buttons_take_tab_focus_and_activate_with_return` |
+| `pages/test_reader_boundary.py::TestBoundaryKeyboard::test_a_click_on_the_next_button_leaves_focus_on_the_page` | `tests/qml/test_reader_chapters.py::test_a_click_on_the_next_button_leaves_focus_on_the_page` |
+| `pages/test_reader_boundary.py::TestFocusParking::test_leaving_a_paged_panel_parks_on_the_page` | `tests/qml/test_reader_chapters.py::test_leaving_a_paged_panel_parks_on_the_page` |
+| `pages/test_reader_boundary.py::TestArmingNotice::test_disarm_hides_the_notice`, `test_another_notice_is_not_hidden_by_disarm` | `test_reader_chapters_vm.py::test_arming_is_dropped`, `test_disarming_leaves_another_notice` |
+| `pages/test_reader_lazy_loading.py::TestZoomInput::test_wheel_zoom_out_at_the_end_never_reads` | `test_reader_chapters_vm.py::test_a_zoom_that_shows_the_end_never_marks` |
+| `pages/test_reader_trackers.py::test_reaching_the_last_page_sends_the_chapter_once` | `reader/test_session.py::test_trackers_get_a_newly_read_chapter_only`, `test_mark_read_once` |
+| `pages/test_reader_trackers.py::test_reopening_a_finished_chapter_sends_nothing` | `reader/test_session.py::test_trackers_get_a_newly_read_chapter_only` |
+| `pages/test_reader_trackers.py::test_opening_moving_downloading_and_navigating_send_nothing` | `reader/test_session.py::test_trackers_get_a_newly_read_chapter_only` (opening, saving the place and another chapter send nothing) |
+| (no widget test) the read rule in the strip | `test_reader_chapters_vm.py::test_the_user_scrolling_to_the_end_marks_once`, `test_the_readers_own_move_to_the_end_never_marks`, `test_a_forward_key_and_wheel_mark_with_the_end_on_screen` |
+| (no widget test) the paged read rule | `test_reader_chapters_vm.py::test_paged_arrival_on_the_last_view_marks`, `test_a_single_view_chapter_marks_on_opening` |
+| (no widget test) the neighbour order | `reader/test_chapters.py` (all), `reader/test_session.py::test_neighbours_and_later_chapters` |
+| (no widget test) the panels' texts | `test_reader_chapters_vm.py::test_strip_panel_values`, `test_paged_panel_values`, `test_no_neighbours_no_hints` |
+| (no widget test) N and P | `test_reader_chapters_vm.py::test_n_and_p_open_the_neighbours`, `test_n_without_a_next_chapter_says_so`, `test_n_works_on_a_failed_chapter` |
+| (no widget test) the slots never raise | `test_reader_chapters_vm.py::test_the_panel_slots_never_raise` |
+| (no widget test) the strip panel's place | `tests/qml/test_reader_chapters.py::test_the_strip_panel_sits_under_the_last_page` |
+
+Not ported, or left for later slices:
+- `pages/test_reader_boundary.py::TestPagedBoundary::test_remove_after_read_through_the_panel`: S59.
+- `pages/test_reader_boundary.py::TestPagedBoundary::test_no_next_chapter_then_a_download_reveals_it`
+  (the bar's Next button): S58.
+- `TestHudPlacement` (with the bottom bar), and the tab-order tests that include the slider or the
+  page field (`TestFocusIsNotReading::test_tab_from_the_toolbar_to_the_page_field`,
+  `test_go_to_page_from_the_page_keeps_the_view`): S58.
+- `pages/test_reader_boundary.py::TestFocusIsNotReading::test_qt_focus_scroll_alone_is_guarded`,
+  `test_tab_out_of_the_strip_is_guarded`, `test_the_guard_is_restored`, `test_parking_moves_no_guard`:
+  not applicable (the strip does not scroll to a focused item by itself; only `reveal` moves it,
+  as the reader's own move).
+- `pages/test_reader_boundary.py::TestFocusParking::test_r_leaves_a_focused_panel_button`,
+  `test_strip_relayout_returns_focus_to_the_panel`, `test_inactive_window_is_parked_too`: not ported
+  yet (the parking itself is covered by `test_leaving_a_paged_panel_parks_on_the_page`).

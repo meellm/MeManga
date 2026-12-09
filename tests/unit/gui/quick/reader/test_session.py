@@ -583,3 +583,102 @@ def test_an_indexer_given_is_left_to_its_owner(make_session, library):
     session.shutdown()
     assert indexer.closed
     assert all(owner is not indexer for owner in retired._RETIRED)
+
+
+# ── S57: marking read, the trackers, the neighbour chapters ─────────
+
+class FakeTrackers:
+    def __init__(self, queued=True):
+        self.queued = queued
+        self.calls = []
+
+    def chapter_finished(self, title, labels):
+        self.calls.append((title, list(labels)))
+        return self.queued
+
+
+class FakeEvents:
+    def __init__(self):
+        self.published = []
+
+    def publish(self, event, data=None):
+        self.published.append((event, data))
+
+
+def _with_services(library, trackers=None, events=None):
+    controller = library.controller
+    return SimpleNamespace(config=controller.config, state=controller.state,
+                           trackers=trackers, events=events)
+
+
+# S57-3
+def test_mark_read_once(library, state, quick_open, qapp):
+    events, timer = FakeEvents(), FakeTimer()
+    session = ReaderSession(_with_services(library, events=events), autosave_timer=timer)
+    session.open(MANGA, TITLE, "2", entering=False)
+    _source(session)
+    session.note_position_change()
+    assert timer.active
+    state.set_reader_position(TITLE, "2", mode="continuous", page_index=1, page_offset=0.5,
+                              page_count=3)
+    assert session.mark_read() is True
+    assert session.read_marked is True and not timer.active
+    assert state.is_chapter_read(TITLE, "2")
+    assert state.get_reader_position(TITLE, "2") is None
+    assert events.published == [("chapter_read", {"title": TITLE, "chapter": "2"})]
+    session.save_position()  # a read chapter's place is not saved again
+    assert state.get_reader_position(TITLE, "2") is None
+    assert session.mark_read() is False
+    assert len(events.published) == 1
+    session.open(MANGA, TITLE, "1", entering=False)
+    assert session.read_marked is False and session.syncing == []
+    session.shutdown()
+
+
+# S57-4 (test_reader_trackers.py: the chapter is sent once, only when
+# newly read; opening, moving and changing chapter send nothing)
+def test_trackers_get_a_newly_read_chapter_only(library, state, quick_open, qapp):
+    trackers = FakeTrackers()
+    manga = dict(MANGA, trackers={"mal": 12, "anilist": 34})
+    session = ReaderSession(_with_services(library, trackers=trackers))
+    session.open(manga, TITLE, "2", entering=False)
+    session.open(manga, TITLE, "1", entering=False)
+    _source(session)
+    session.save_position()
+    assert trackers.calls == []  # opening, moving, another chapter
+    assert session.mark_read() is True
+    assert trackers.calls == [(TITLE, ["1"])]
+    assert session.syncing == ["AniList", "MyAnimeList"]  # the providers' order
+    session.open(manga, TITLE, "1", entering=False)  # read before: nothing sent
+    assert session.mark_read() is True
+    assert trackers.calls == [(TITLE, ["1"])] and session.syncing == []
+    trackers.queued = False
+    session.open(manga, TITLE, "2", entering=False)
+    assert session.mark_read() is True
+    assert trackers.calls[-1] == (TITLE, ["2"]) and session.syncing == []
+    session.shutdown()
+
+
+def test_no_series_marks_nothing(library, state, quick_open, qapp):
+    session = ReaderSession(library.controller)
+    assert session.mark_read() is False
+    session.open(None, "Elsewhere", "1", entering=False)
+    assert session.mark_read() is False
+    assert session.neighbour(+1) is None and session.has_later() is False
+    session.shutdown()
+
+
+# S57-5
+def test_neighbours_and_later_chapters(make_session, library, state, quick_open):
+    for chapter in ("1", "2", "3"):
+        state.add_downloaded_chapter(TITLE, chapter)
+    session = make_session()
+    session.open(MANGA, TITLE, "2", entering=False)
+    assert (session.neighbour(-1), session.neighbour(+1)) == ("1", "3")
+    assert session.has_later() is False
+    state.set_available_chapters(TITLE, [{"number": "2"}, {"number": "4"}])
+    assert session.has_later() is True
+    session.open(MANGA, TITLE, "3", entering=False)
+    assert session.neighbour(+1) is None and session.neighbour(-1) == "2"
+    # A controller without trackers or events still marks.
+    assert session.mark_read() is True and state.is_chapter_read(TITLE, "3")

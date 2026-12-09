@@ -2,7 +2,8 @@
 // ink3, centred, 8 px margins) and, for a page that may load another time,
 // a small Retry pill 8 px above the slot's bottom. Retry is a tab stop in
 // page order; reading keys pressed on it go to the page first (Tab, Space
-// and Enter stay with it). Before a retry hides it, focus goes to the page.
+// and Enter stay with it), and Tab scrolls it into view. Before a retry
+// hides it, focus goes to the page.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -16,6 +17,8 @@ Item {
     required property int page
     required property string message
     required property bool canRetry
+    // Where the page's top is in the content (to scroll Retry into view).
+    property real contentY: 0
     property Scheme pal: Theme.palette
 
     // Focus to the page first: the button is about to hide.
@@ -57,6 +60,11 @@ Item {
         focusPolicy: Qt.TabFocus
         Accessible.name: qsTr("Retry page %1").arg(root.page + 1)
         onClicked: root.retryNow()
+        onActiveFocusChanged: {
+            if (activeFocus && (focusReason === Qt.TabFocusReason
+                                || focusReason === Qt.BacktabFocusReason))
+                root.vm.reveal(root.contentY + retry.y, retry.height)
+        }
 
         Keys.onPressed: event => {
             switch (event.key) {

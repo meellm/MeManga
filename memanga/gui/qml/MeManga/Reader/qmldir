@@ -13,3 +13,6 @@ ViewMenuGap 1.0 ViewMenuGap.qml
 ReaderNotice 1.0 ReaderNotice.qml
 ReaderInput 1.0 ReaderInput.qml
 ReaderZoom 1.0 ReaderZoom.qml
+ChapterPanel 1.0 ChapterPanel.qml
+PanelButton 1.0 PanelButton.qml
+PanelSlot 1.0 PanelSlot.qml

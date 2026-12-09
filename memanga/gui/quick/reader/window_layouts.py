@@ -41,6 +41,7 @@ class LayoutsMixin:
         if mode not in VIEW_MODES or mode == self.mode:
             return False
         page = self.current_page if self.paged else self._dominant()
+        self.boundary = None
         self.mode = mode
         self._resize_timer.stop()
         self._start = None
@@ -108,15 +109,18 @@ class LayoutsMixin:
     def go_to_view(self, index: int, *, land_bottom: bool = False) -> bool:
         """Show view ``index`` (clamped) of a paged layout, from its reading
         corner (the bottom one with ``land_bottom``). It is laid out for
-        the viewport the views were decoded for. False when it is the
-        current view or nothing is paged."""
+        the viewport the views were decoded for. A panel is left first
+        (the current view behind it counts as a move). False when it is
+        the current view or nothing is paged."""
         if not self.paged or not self.views:
             return False
         index = max(0, min(len(self.views) - 1, int(index)))
         current = self.view_at()
-        if index == current:
+        panel, self.boundary = self.boundary, None
+        if index == current and panel is None:
             return False
-        self.travel = 1 if index > current else -1
+        if index != current:
+            self.travel = 1 if index > current else -1
         self.current_page = self.views[index][0]
         if self.geometry is not None and self._layout_viewport is not None:
             self._lay_out_view()
@@ -187,8 +191,11 @@ class LayoutsMixin:
         self._announce()
 
     def _place_corner(self, bottom: bool = False) -> None:
-        x, y = paged.reading_corner(self.geometry, self._layout_viewport, self.direction,
-                                    bottom)
+        if self.boundary is not None:
+            x, y = 0, 0  # a panel: the content is the view
+        else:
+            x, y = paged.reading_corner(self.geometry, self._layout_viewport, self.direction,
+                                        bottom)
         self.x, self.y = float(x), float(y)
         self.place_requested.emit(self.x, self.y)
 

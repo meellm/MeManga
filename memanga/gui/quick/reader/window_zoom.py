@@ -63,7 +63,9 @@ class ZoomMixin:
             return True
         if not gesture:
             self._gesture_pin = None
-        pin = self._zoom_pin(cursor, gesture)
+        # Behind a panel the view keeps its centre (nothing is under the
+        # pointer).
+        pin = None if self.boundary is not None else self._zoom_pin(cursor, gesture)
         self.zoom = level
         self._resize_timer.stop()
         self._zoom_timer.start()
@@ -90,7 +92,7 @@ class ZoomMixin:
         layout or a view."""
         if self.geometry is None or self._viewport is None:
             return (0.0, 0.0)
-        return zooming.clamp(self.geometry, self._viewport, x, y)
+        return (float(max(0.0, min(self.max_x(), x))), float(max(0.0, min(self.maximum(), y))))
 
     # ── internals ───────────────────────────────────────────────────
 

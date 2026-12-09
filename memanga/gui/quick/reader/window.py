@@ -19,6 +19,8 @@ dimensions (``place_requested``) and is told every scroll (``scrolled``).
 
 The zoom (``window_zoom``) multiplies every layout; it is kept from
 chapter to chapter, and while its steps keep coming nothing is decoded.
+At the chapter's ends a paged layout shows a panel instead of the view,
+and the strip has room under its last page for one (``window_boundary``).
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ from .options import BUILT_INS, PAGED_MODES, VIEW_MODES
 from .position import PagedPlace, Saved
 from .retired import retire
 from .strip import StripGeometry, column_width, lay_out, shape_sizes, with_minimums
+from .window_boundary import BoundaryMixin
 from .window_layouts import LayoutsMixin
 from .window_plan import paged_plan, strip_plan
 from .window_zoom import ZoomMixin
@@ -61,7 +64,7 @@ def _defer(fn: Callable[[], None]) -> None:
     QTimer.singleShot(0, fn)
 
 
-class PageWindow(LayoutsMixin, ZoomMixin, QObject):
+class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
     """The pages around the reading position of one open chapter."""
 
     rows_changed = Signal()  # rows() differs
@@ -83,8 +86,10 @@ class PageWindow(LayoutsMixin, ZoomMixin, QObject):
         self._resize_timer.setSingleShot(True)
         self._resize_timer.setInterval(RESIZE_DEBOUNCE_MS)
         self._resize_timer.timeout.connect(self._on_resize_timeout)
-        # The zoom stays from chapter to chapter (not in _reset_state).
+        # The zoom stays from chapter to chapter (not in _reset_state), and
+        # so does the room of the strip's end panel.
         self.zoom = 1.0
+        self.tail = 0
         self._clock = clock if clock is not None else time.monotonic
         # (time, cursor, pin) of the wheel or pinch gesture under way.
         self._gesture_pin: tuple | None = None
@@ -115,16 +120,28 @@ class PageWindow(LayoutsMixin, ZoomMixin, QObject):
 
     @property
     def content_width(self) -> int:
-        return self.geometry.content_width if self.geometry is not None else 0
+        if self.geometry is None:
+            return 0
+        if self.boundary is not None:
+            return self.viewport_width()
+        return self.geometry.content_width
 
     @property
     def content_height(self) -> int:
-        return self.geometry.content_height if self.geometry is not None else 0
+        """The layout's height; the viewport's while a panel shows, and
+        the strip's with the room of its end panel."""
+        if self.geometry is None:
+            return 0
+        if self.boundary is not None:
+            return self.viewport_height()
+        if not self.paged and self.pages:
+            return self.geometry.content_height + self.tail
+        return self.geometry.content_height
 
     def rows(self) -> list[tuple]:
         """One row per page shown (the roles of ``models.reader_window``):
         the kept range in the strip, the current view's pages when paged."""
-        if self.geometry is None:
+        if self.geometry is None or self.boundary is not None:
             return []
         low, high = self._shown_range()
         return [self._row(page) for page in range(low, high + 1)]
@@ -140,14 +157,14 @@ class PageWindow(LayoutsMixin, ZoomMixin, QObject):
         viewport."""
         if self.geometry is None or self._viewport is None:
             return 0.0
-        return float(max(0, self.geometry.content_height - self._viewport[1]))
+        return float(max(0, self.content_height - self._viewport[1]))
 
     def max_x(self) -> float:
         """The largest horizontal scroll position (0 while the content
         fits the view's width)."""
         if self.geometry is None or self._viewport is None:
             return 0.0
-        return float(max(0, self.geometry.content_width - self._viewport[0]))
+        return float(max(0, self.content_width - self._viewport[0]))
 
     def anchor(self) -> Anchor | None:
         """The page at the top of the strip and the fraction of it scrolled
@@ -359,6 +376,8 @@ class PageWindow(LayoutsMixin, ZoomMixin, QObject):
         self.restoring = False
         self.views: list[tuple[int, int]] = []
         self.current_page = 0
+        # The paged panel shown in place of the view: None, "start", "end".
+        self.boundary: str | None = None
         self.rasters: dict[int, tuple[int, int]] = {}
         # page -> (cache key, image) of what its item displays.
         self.shown: dict[int, tuple[tuple, QImage]] = {}

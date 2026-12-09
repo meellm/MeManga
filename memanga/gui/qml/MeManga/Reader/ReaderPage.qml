@@ -2,7 +2,8 @@ pragma ComponentBehavior: Bound
 // The reader (App.reader): its own top bar at the top of the window, the
 // MangaDex credit line when there is one, and the body (the strip of
 // pages while a chapter is open, else one message; the wheel, drag and
-// pinch over it go to the view-model), with the short notice over the
+// pinch over it go to the view-model; a paged layout's end and start
+// panels show in place of the view), with the short notice over the
 // body's bottom. Built again for
 // each visit; every state lives in the view-model. The page takes the
 // keys (Esc goes back to the series) and comes first in the tab order,
@@ -113,6 +114,29 @@ FocusScope {
             visible: text !== ""
             pal: root.pal
             text: root.vm.messageText
+        }
+
+        ChapterPanel {
+            objectName: "endPanelPaged"
+            x: Math.round((body.width - width) / 2)
+            y: Math.round((body.height - height) / 2)
+            visible: root.vm.paged && root.vm.boundary === "end"
+            vm: root.vm
+            pal: root.pal
+            keyTarget: root.initialFocusItem
+            available: body.width
+        }
+
+        ChapterPanel {
+            objectName: "startPanel"
+            x: Math.round((body.width - width) / 2)
+            y: Math.round((body.height - height) / 2)
+            visible: root.vm.boundary === "start"
+            start: true
+            vm: root.vm
+            pal: root.pal
+            keyTarget: root.initialFocusItem
+            available: body.width
         }
     }
 

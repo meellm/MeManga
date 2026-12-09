@@ -1,0 +1,389 @@
+"""The reader view-model at the chapter's ends: the read rule, the panels'
+values, the strip's arming notice and changing the chapter (the widget
+reader's read-rule tests, ``TestArmingNotice``, the panel texts and N /
+P)."""
+
+from __future__ import annotations
+
+import logging
+from types import SimpleNamespace
+
+import pytest
+from PySide6.QtCore import Qt
+
+from memanga.gui.pages.reader_layout import Anchor
+from memanga.gui.quick.reader.position import Saved
+from memanga.gui.quick.reader.session import FAILED, OPEN
+from memanga.gui.quick.reader.window import PageWindow
+from memanga.gui.quick.viewmodels.reader import ReaderViewModel
+
+from .conftest import FakeNav
+from .reader.page_fakes import FakeLoader, pages
+from .test_reader_vm import LIBRARY, NONE, FakeSession, _activate
+
+_K = Qt.Key
+SPACE, END, HOME = _K.Key_Space.value, _K.Key_End.value, _K.Key_Home.value
+LEFT, RIGHT, DOWN = _K.Key_Left.value, _K.Key_Right.value, _K.Key_Down.value
+N, P = _K.Key_N.value, _K.Key_P.value
+LTR = {"mode": "single", "direction": "ltr"}
+NEIGHBOURS = {+1: "13", -1: "11"}
+
+
+def _reader(controller, options=None, *, count=40, size=(800, 1200), neighbours=None,
+            later=False, saved=None, run=True):
+    """A view model on chapter 12 of Berserk (``count`` pages of ``size``)
+    with a clock the test moves (``now``) and its deferred checks in
+    ``due`` (run once after opening unless ``run`` is False). The strip's
+    answer to placeRequested is simulated."""
+    nav = FakeNav()
+    controller.config.set("manga", [dict(m) for m in LIBRARY])
+    session = FakeSession()
+    window = PageWindow(None, loader=FakeLoader(), defer=lambda _fn: None)
+    now, due = [100.0], []
+    vm = ReaderViewModel(controller, nav, session=session, window=window,
+                         clock=lambda: now[0], lines=lambda: 3, defer=due.append)
+    vm.placeRequested.connect(lambda x, y: vm.scrolled(x, y))
+    vm.viewport(1100, 696, 1.0)
+    _activate(nav, "Berserk", "12")
+    session.neighbours = dict(neighbours or {})
+    session.later = later
+    if options is not None:
+        session.options = dict(options)
+    session.show(OPEN, pages=pages(count, *size), saved=saved)
+    r = SimpleNamespace(vm=vm, session=session, window=window, nav=nav, now=now, due=due)
+    if run:
+        _run(r)
+    return r
+
+
+def _run(r):
+    passes, r.due[:] = list(r.due), []
+    for deferred in passes:
+        deferred()
+
+
+def _opened(r):
+    return [call for call in r.nav.calls if call[0] == "openReader"]
+
+
+# ── the read rule ───────────────────────────────────────────────────
+
+# S57-13
+def test_the_user_scrolling_to_the_end_marks_once(controller):
+    r = _reader(controller)
+    vm, session, window = r.vm, r.session, r.window
+    vm.scrolled(0, window.page_end() - 100)
+    assert session.marks == 0
+    vm.scrolled(0, window.page_end())
+    assert session.marks == 1
+    vm.scrolled(0, 100)
+    vm.scrolled(0, window.maximum())
+    assert session.marks == 1
+    vm.close()
+
+
+def test_the_readers_own_move_to_the_end_never_marks(controller):
+    r = _reader(controller)
+    vm, session, window = r.vm, r.session, r.window
+    window.place_requested.emit(0.0, window.maximum())  # a restore, a zoom
+    assert session.marks == 0
+    vm.scrolled(0, window.maximum() - 100)  # back and forth below the furthest
+    vm.scrolled(0, window.maximum())
+    assert session.marks == 0
+    assert vm.key(SPACE, NONE, False) is True  # a forward key with the end on screen
+    assert session.marks == 1
+    vm.close()
+
+
+# S57-13 (TestZoomInput::test_wheel_zoom_out_at_the_end_never_reads)
+def test_a_zoom_that_shows_the_end_never_marks(controller):
+    r = _reader(controller, count=3)
+    vm, session, window = r.vm, r.session, r.window
+    window.set_zoom(2.0)
+    vm.scrolled(0, window.page_end() - 50)  # the end not on screen yet
+    assert session.marks == 0
+    vm.wheel(0, -120, 0, 0, Qt.KeyboardModifier.ControlModifier.value, 500, 300)
+    vm.zoomOut()
+    vm.zoomOut()
+    assert session.marks == 0
+    vm.close()
+
+
+def test_a_forward_key_and_wheel_mark_with_the_end_on_screen(controller):
+    r = _reader(controller)
+    vm, session, window = r.vm, r.session, r.window
+    window.place_requested.emit(0.0, window.page_end())
+    vm.wheel(0, -120, 0, 0, NONE, 500, 300)
+    assert session.marks == 1
+    r = _reader(controller)
+    r.window.place_requested.emit(0.0, r.window.page_end())
+    r.vm.key(DOWN, NONE, False)
+    assert r.session.marks == 1
+    r.vm.close()
+    vm.close()
+
+
+# S57-14
+def test_a_chapter_that_fits_is_marked_after_its_first_layout(controller):
+    r = _reader(controller, count=1, size=(800, 400), run=False)
+    assert r.session.marks == 0 and len(r.due) == 1
+    _run(r)
+    assert r.session.marks == 1
+    r.vm.close()
+
+
+def test_a_restored_place_is_not_marked_on_opening(controller):
+    r = _reader(controller, saved=Saved(anchor=Anchor(39, 0.9)))
+    assert r.window.y > 0 and r.session.marks == 0
+    r.vm.close()
+
+
+def test_the_check_waits_for_the_layout_and_the_chapter(controller):
+    nav = FakeNav()
+    controller.config.set("manga", [dict(m) for m in LIBRARY])
+    session, due = FakeSession(), []
+    window = PageWindow(None, loader=FakeLoader(), defer=lambda _fn: None)
+    vm = ReaderViewModel(controller, nav, session=session, window=window, defer=due.append)
+    _activate(nav, "Berserk", "12")
+    session.show(OPEN, pages=pages(1, 800, 400))
+    assert due == []  # no viewport, no layout
+    vm.viewport(1100, 696, 1.0)
+    assert len(due) == 1
+    session.show(OPEN, pages=pages(40))  # another chapter meanwhile
+    due[0]()
+    assert session.marks == 0
+    vm.close()
+
+
+# S57-15
+def test_paged_arrival_on_the_last_view_marks(controller):
+    r = _reader(controller, LTR)
+    vm, session, window = r.vm, r.session, r.window
+    window.go_to_view(38)
+    assert session.marks == 0  # a jump never marks
+    vm.key(RIGHT, NONE, False)
+    assert vm.viewIndex == 39 and session.marks == 1
+    vm.close()
+
+
+def test_a_single_view_chapter_marks_on_opening(controller):
+    r = _reader(controller, LTR, count=1)
+    assert r.session.marks == 1
+    r.vm.close()
+
+
+def test_a_restored_last_view_marks_on_the_first_forward(controller):
+    r = _reader(controller, LTR, saved=Saved(anchor=Anchor(39, 0.0)), neighbours=NEIGHBOURS)
+    vm, session = r.vm, r.session
+    assert vm.viewIndex == 39 and session.marks == 0
+    vm.setLayout("double")  # still the view holding the last page
+    vm.zoomIn()
+    assert session.marks == 0
+    vm.key(RIGHT, NONE, False)
+    assert session.marks == 1 and vm.boundary == "end"
+    vm.close()
+
+
+# ── the panels' values ──────────────────────────────────────────────
+
+# S57-16
+def test_strip_panel_values(controller):
+    r = _reader(controller, neighbours=NEIGHBOURS)
+    vm, session = r.vm, r.session
+    assert (vm.endPanel, vm.boundary) == (True, "")
+    assert (vm.endTitle, vm.startTitle) == ("End of Chapter 12", "Start of Chapter 12")
+    assert vm.endText == ""
+    assert (vm.nextText, vm.nextName) == ("Next: Chapter 13 ››", "Next chapter: Chapter 13")
+    assert vm.noNextText == ""
+    assert (vm.prevText, vm.prevName) == ("‹‹ Previous: Chapter 11",
+                                          "Previous chapter: Chapter 11")
+    assert (vm.endHint, vm.startHint) == ("", "")  # the strip's arrows never cross
+    assert vm.pageName == "Chapter 12"
+    assert vm.stripEnd == 40 * 1080
+    session.sync_names = ["AniList", "MyAnimeList"]
+    vm.key(END, NONE, False)
+    assert vm.endText == "Marked as read · syncing to AniList and MyAnimeList"
+    vm.close()
+    r = _reader(controller)
+    r.vm.key(END, NONE, False)
+    assert r.vm.endText == "Marked as read"
+    assert (r.vm.nextText, r.vm.noNextText) == ("", "You are caught up")
+    r.vm.close()
+    r = _reader(controller, later=True)
+    assert r.vm.noNextText == "The next chapter is not downloaded"
+    r.vm.close()
+
+
+@pytest.mark.parametrize("direction, forward, back", [("ltr", "→", "←"), ("rtl", "←", "→")])
+def test_paged_panel_values(controller, direction, forward, back):
+    options = {"mode": "single", "direction": direction}
+    r = _reader(controller, options, neighbours=NEIGHBOURS)
+    vm = r.vm
+    assert (vm.endPanel, vm.boundary) == (False, "")
+    assert vm.endHint == f"Press {forward} again to continue"
+    assert vm.startHint == f"Press {back} again to go back a chapter"
+    vm.key(_K.Key_Left.value if direction == "rtl" else RIGHT, NONE, False)
+    vm.key(HOME, NONE, False)
+    backward = RIGHT if direction == "rtl" else LEFT
+    vm.key(backward, NONE, False)
+    assert vm.boundary == "start" and vm.pageName == "Chapter 12, start of chapter"
+    assert vm.endPanel is False
+    vm.key(END, NONE, False)
+    vm.key(LEFT if direction == "rtl" else RIGHT, NONE, False)
+    assert vm.boundary == "end" and vm.endPanel is True
+    assert vm.pageName == "Chapter 12, end of chapter"
+    assert vm.endText == "Marked as read"
+    vm.close()
+
+
+def test_no_neighbours_no_hints(controller):
+    r = _reader(controller, LTR)
+    assert (r.vm.endHint, r.vm.startHint, r.vm.prevText) == ("", "", "")
+    r.vm.close()
+
+
+# ── arming ──────────────────────────────────────────────────────────
+
+def _armed(controller):
+    r = _reader(controller, neighbours=NEIGHBOURS)
+    r.vm.key(END, NONE, False)
+    r.vm.key(SPACE, NONE, False)
+    assert r.vm.noticeText == "Press again for Chapter 13"
+    return r
+
+
+# S57-17 (TestArmingNotice)
+def test_arming_shows_the_notice_and_a_calm_press_crosses(controller):
+    r = _armed(controller)
+    r.now[0] += 0.2
+    r.vm.key(SPACE, NONE, False)
+    assert _opened(r) == []
+    r.now[0] += 0.3
+    r.vm.key(SPACE, NONE, False)
+    assert _opened(r) == [("openReader", "Berserk", "13")]
+    assert r.vm.noticeText == ""
+    r.vm.close()
+
+
+@pytest.mark.parametrize("how", ["scroll", "wheel", "mouse", "relayout", "back"])
+def test_arming_is_dropped(controller, how):
+    r = _armed(controller)
+    vm, window = r.vm, r.window
+    if how == "scroll":
+        vm.scrolled(0, window.y - 100)
+    elif how == "wheel":
+        vm.wheel(0, -120, 0, 0, NONE, 500, 300)
+    elif how == "mouse":
+        vm.pointerPressed()
+    elif how == "relayout":
+        vm.panelHeight(200)
+    else:
+        vm.key(_K.Key_Up.value, NONE, False)
+    assert vm.noticeText == ""
+    r.now[0] += 0.5
+    vm.key(SPACE, NONE, False)  # arms again, never crosses
+    assert _opened(r) == []
+    vm.close()
+
+
+def test_disarming_leaves_another_notice(controller):
+    r = _armed(controller)
+    r.vm.notice.show("Saved as default")
+    r.vm.pointerPressed()
+    assert r.vm.noticeText == "Saved as default"
+    r.vm.close()
+
+
+# ── changing the chapter ────────────────────────────────────────────
+
+# S57-18
+def test_n_and_p_open_the_neighbours(controller):
+    r = _reader(controller, neighbours=NEIGHBOURS)
+    assert r.vm.key(N, NONE, False) is True
+    assert r.vm.key(P, NONE, False) is True
+    r.vm.nextChapter()
+    r.vm.previousChapter()
+    assert _opened(r) == [("openReader", "Berserk", "13"), ("openReader", "Berserk", "11")] * 2
+    r.vm.close()
+
+
+def test_n_without_a_next_chapter_says_so(controller):
+    r = _reader(controller)
+    assert r.vm.key(N, NONE, False) is True
+    assert r.vm.noticeText == "You are caught up" and _opened(r) == []
+    r.vm.nextChapter()  # the button says nothing
+    r.vm.key(P, NONE, False)
+    assert _opened(r) == []
+    r.vm.close()
+
+
+def test_n_works_on_a_failed_chapter(controller):
+    r = _reader(controller, neighbours=NEIGHBOURS)
+    r.session.show(FAILED, failure="gone")
+    r.vm.key(N, NONE, False)
+    assert _opened(r) == [("openReader", "Berserk", "13")]
+    r.vm.close()
+
+
+def test_a_download_for_the_series_shows_the_next_chapter(controller):
+    r = _reader(controller)
+    assert r.vm.nextText == ""
+    r.session.neighbours = {+1: "13"}
+    controller.events.publish("download_complete", {"title": "Akira"})
+    controller.events.poll()
+    assert r.vm.nextText == ""  # another series: nothing found again
+    controller.events.publish("download_complete", {"title": "Berserk"})
+    controller.events.poll()
+    assert r.vm.nextText == "Next: Chapter 13 ››"
+    r.session.neighbours = {}
+    controller.events.publish("chapter_removed", {"title": "Berserk", "chapter": "13"})
+    controller.events.poll()
+    assert r.vm.nextText == ""
+    r.vm.close()
+    controller.events.publish("download_complete", {"title": "Berserk"})
+    controller.events.poll()  # unsubscribed: nothing reaches the closed reader
+
+
+def test_another_chapter_keeps_the_zoom(controller):
+    r = _reader(controller, neighbours=NEIGHBOURS)
+    r.vm.zoomIn()
+    _activate(r.nav, "Berserk", "13")  # what nav.openReader does
+    assert r.vm.zoomText == "110%"
+    r.vm.close()
+
+
+# S57-19
+def test_the_panel_slots_never_raise(controller, monkeypatch, caplog):
+    r = _reader(controller, neighbours=NEIGHBOURS)
+
+    def broken(*_args, **_kw):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(r.window, "set_tail", broken)
+    monkeypatch.setattr(r.window, "reveal", broken)
+    monkeypatch.setattr(r.session, "neighbour", broken)
+    r.vm._near = None
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        r.vm.panelHeight(120)
+        r.vm.reveal(10, 20)
+        r.vm.nextChapter()
+        r.vm.previousChapter()
+        r.vm.pointerPressed()
+    messages = " ".join(rec.getMessage() for rec in caplog.records)
+    for text in ("room for the end panel", "show the focused control",
+                 "open the next chapter", "open the previous chapter"):
+        assert text in messages
+    r.vm.close()
+
+
+def test_panel_height_sets_the_tail_and_reveal_moves(controller):
+    r = _reader(controller)
+    vm, window = r.vm, r.window
+    vm.panelHeight(250)
+    assert window.content_height == 40 * 1080 + 32 + 250 + 40
+    assert vm.contentHeight == window.content_height
+    vm.panelHeight(0)
+    assert window.content_height == 40 * 1080 + 40
+    vm.reveal(2000, 40)
+    assert window.y == pytest.approx(2090 - 696)
+    vm.close()

@@ -2,8 +2,9 @@
 // (a pan once 6 px from the press), a left click (a click zone), the
 // mouse's Back and Forward buttons, a pinch, and the cursor. It reports
 // plain numbers to the view-model, which decides what moves; the pages'
-// own controls (Retry) are above it and keep their presses. Positions
-// are in this item's coordinates, which are the view's.
+// own controls (Retry, the chapter panels) are above it and keep their
+// presses. Positions are in this item's coordinates, which are the
+// view's.
 import QtQuick
 import MeManga.Backend
 
@@ -69,6 +70,8 @@ Item {
             if (pressed) {
                 root.dragged = false
                 root.pressModifiers = point.modifiers
+                // A press drops the strip's "press again" arming.
+                root.vm.pointerPressed()
             }
         }
         onTapped: (eventPoint, button) => {

@@ -8,7 +8,9 @@ pragma ComponentBehavior: Bound
 // hold or set the reading position. An axis only scrolls when its content
 // is larger than the view. It does not flick: the reader moves it (the
 // wheel, a drag and the keys, through the view-model), and so do the
-// scroll bars, which show while it moves.
+// scroll bars, which show while it moves. In the strip the chapter's end
+// panel is content too, 32 px under the last page; its height is room the
+// view-model adds to the content.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -105,6 +107,29 @@ Flickable {
             vm: root.vm
             keyTarget: root.keyTarget
         }
+    }
+
+    // After the pages: the tab order reaches its buttons after the
+    // pages' Retry buttons.
+    ChapterPanel {
+        id: endPanel
+
+        function report() {
+            root.vm.panelHeight(visible ? height : 0)
+        }
+
+        objectName: "endPanelStrip"
+        x: Math.round((root.contentWidth - width) / 2)
+        y: root.vm.stripEnd + 32
+        visible: root.vm.endPanel && !root.vm.paged
+        vm: root.vm
+        pal: root.pal
+        keyTarget: root.keyTarget
+        available: root.width
+        onHeightChanged: report()
+        onVisibleChanged: report()
+        Component.onCompleted: report()
+        onRevealed: (y, height) => root.vm.reveal(endPanel.y + y, height)
     }
 
     T.ScrollBar.vertical: ScrollBar {

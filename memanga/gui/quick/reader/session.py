@@ -17,6 +17,11 @@ the application closes. The window's place comes from ``position_source``
 
 The series' layout and reading options (``options``) are resolved when a
 chapter of a series in the library opens.
+
+Reading to the end marks the chapter read once per visit (``mark_read``,
+the widget reader's ``_mark_current_read``); the previous and next
+chapters are the downloaded ones next to it (``neighbour``, see
+chapters.py).
 """
 
 from __future__ import annotations
@@ -28,7 +33,9 @@ from typing import Any, Callable
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from ...pages.reader_pages import ChapterIndexer, FilesInUse, IndexJob, PageRef, index_chapter
+from ...tracker_texts import LABELS, PROVIDERS
 from . import artifact
+from .chapters import Order, sort_key
 from .credit import chapter_credit
 from .options import BUILT_INS, resolve
 from .position import PagedPlace, Saved, read_saved, record_for, record_for_view
@@ -82,14 +89,19 @@ class ReaderSession(QObject):
         self.serial = 0
         # The place saved for the open chapter (None: its start).
         self.saved: Saved | None = None
-        # Set once the chapter was marked read in this visit (S58): its
-        # place is not saved again.
+        # Set once the chapter was marked read in this visit: its place is
+        # not saved again.
         self.read_marked = False
+        # The trackers the read chapter is being sent to (display names),
+        # when marking it queued an update.
+        self.syncing: list[str] = []
         # The layout ("mode") and reading options of the open series.
         self.options = dict(BUILT_INS)
         # Returns the window's place (see position_source above), or None.
         self.position_source: Callable[[], tuple | None] | None = None
         self._series = ""
+        self._manga: dict | None = None
+        self._order = Order()
         self.files = files if files is not None else FilesInUse()
         # An indexer made here is retired on shutdown (see retired.py).
         self._owns_indexer = indexer is None
@@ -120,7 +132,12 @@ class ReaderSession(QObject):
         self.serial += 1
         self.saved = None
         self.read_marked = False
-        self._series = str(manga.get("title", "")) if manga is not None else ""
+        self.syncing = []
+        series = str(manga.get("title", "")) if manga is not None else ""
+        if series != self._series:
+            self._order.reset()
+        self._series = series
+        self._manga = manga
         self.options = dict(BUILT_INS)
         self._notice_timer.stop()
         self._indexer.cancel()
@@ -178,6 +195,7 @@ class ReaderSession(QObject):
         """The reader is left: the place is saved and nothing still opening
         opens."""
         self._leave_chapter()
+        self._order.reset()
         was = (self.state, self.notice, bool(self.pages))
         self._stop()
         if was != (IDLE, False, False):
@@ -229,7 +247,57 @@ class ReaderSession(QObject):
             return
         self._autosave_timer.start()
 
+    def neighbour(self, direction: int) -> str | None:
+        """The downloaded chapter after (``direction`` > 0) or before the
+        open one; None without a series or at that end."""
+        if not self._series or not self.chapter or self._controller is None:
+            return None
+        downloaded = self._controller.state.get_downloaded_chapters(self._series)
+        return self._order.neighbour(direction, [str(c) for c in downloaded or []],
+                                     self.chapter)
+
+    def has_later(self) -> bool:
+        """Whether the series has a chapter numbered above the open one
+        (downloaded or not)."""
+        current = sort_key(self.chapter)
+        if not self._series or current is None or self._controller is None:
+            return False
+        available = self._controller.state.get_available_chapters(self._series)
+        for entry in available or []:
+            number = sort_key(entry.get("number")) if isinstance(entry, dict) else None
+            if number is not None and number > current:
+                return True
+        return False
+
+    def mark_read(self) -> bool:
+        """Mark the open chapter read: once per visit. The trackers get
+        it only when it is newly read; its place is cleared and
+        ``chapter_read`` is published. Returns whether it was marked now."""
+        if self.read_marked or not self._series or not self.chapter or self._controller is None:
+            return False
+        self.read_marked = True
+        # A pending autosave must not bring back the place cleared below.
+        self._autosave_timer.stop()
+        controller = self._controller
+        state = controller.state
+        newly = state.mark_chapter_read(self._series, self.chapter)
+        trackers = getattr(controller, "trackers", None)
+        if newly and trackers is not None:
+            queued = trackers.chapter_finished(self._series, [self.chapter])
+            self.syncing = self._linked_names() if queued else []
+        state.clear_reader_position(self._series, self.chapter)
+        events = getattr(controller, "events", None)
+        if events is not None:
+            events.publish("chapter_read", {"title": self._series, "chapter": self.chapter})
+        return True
+
     # ── internals ───────────────────────────────────────────────────
+
+    def _linked_names(self) -> list[str]:
+        links = (self._manga or {}).get("trackers")
+        if not isinstance(links, dict):
+            return []
+        return [LABELS[provider] for provider in PROVIDERS if links.get(provider)]
 
     def _leave_chapter(self) -> None:
         """Before the open chapter is left, replaced or closed: no autosave

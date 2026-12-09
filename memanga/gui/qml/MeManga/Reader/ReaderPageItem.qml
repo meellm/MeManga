@@ -94,6 +94,7 @@ Item {
             page: root.page
             message: root.message
             canRetry: root.canRetry
+            contentY: root.pageY
             pal: root.pal
         }
     }

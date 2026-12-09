@@ -25,6 +25,11 @@ area reports every wheel, pinch, drag, click and mouse Back / Forward
 (``wheel``, ``pinch``, ``panned``, ``clicked``, ``mouseTurn``); a click
 on a side third turns while ``clickZones``. The slot bodies are in
 ``reader_input``.
+
+At the chapter's ends (``reader_chapters``): the chapter is marked read
+when its end is reached, a paged layout shows the end and start panels
+(``boundary``), the strip its end panel under the last page, and N, P,
+the panels' buttons and a second key press change the chapter.
 """
 
 from __future__ import annotations
@@ -34,8 +39,8 @@ import time
 from contextlib import contextmanager
 from typing import Any, Callable
 
-from PySide6.QtCore import Property, QObject, Signal, Slot
-from PySide6.QtGui import QGuiApplication, QImage
+from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
+from PySide6.QtGui import QImage
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
 from ....config import ConfigError
@@ -44,11 +49,14 @@ from ..models.reader_window import ReaderWindowModel
 from ..providers import page_maths
 from ..reader import options as reader_options
 from ..reader.notice import Notice
-from ..reader.session import FAILED, OPEN, OPENING, ReaderSession
+from ..reader.session import OPEN, ReaderSession
 from ..reader.turning import Turning
 from ..reader.window import PageWindow
 from ..reader.zoom import label as zoom_label
+from .reader_chapters import ChapterBook, ReaderChaptersMixin
 from .reader_input import Inputs, ReaderInputMixin
+from .reader_values import layout_values, logged, values, wheel_lines
+from .reader_values import value as _value
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -56,68 +64,11 @@ QML_IMPORT_MAJOR_VERSION = 1
 logger = logging.getLogger("memanga.gui.quick")
 
 PAGE = "reader"
-OPENING_TEXT = "Opening chapter…"
-FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageText",
-          "pageCount", "pageName", "controlsEnabled", "forceDark", "layout", "direction",
-          "paged", "viewCount", "viewIndex", "fit", "coverAlone", "stripWidth", "pageGap",
-          "canResetSeries", "noticeText", "zoomText", "canZoomIn", "canZoomOut",
-          "clickZones")
-
-
-def values(session: Any) -> dict:
-    """What the page shows for the session's current state."""
-    state = session.state
-    chapter = session.chapter
-    count = len(session.pages) if state == OPEN else 0
-    if state == OPENING:
-        message = OPENING_TEXT if session.notice else ""
-        page_name = f"Chapter {chapter}, opening"
-    elif state == FAILED:
-        message = session.failure
-        page_name = f"Chapter {chapter}, could not be opened"
-    elif state == OPEN:
-        # The pages are the body (a chapter without pages has failed).
-        message = ""
-        page_name = f"Chapter {chapter}"
-    else:
-        message = ""
-        page_name = f"Chapter {chapter}" if chapter else ""
-    return {
-        "state": state,
-        "title": session.title,
-        "chapterText": f"Chapter {chapter}" if chapter else "",
-        "titleTip": f"{session.title} · Chapter {chapter}" if chapter else session.title,
-        "creditText": session.credit,
-        "messageText": message,
-        "pageCount": count,
-        "pageName": page_name,
-        "controlsEnabled": state == OPEN and count > 0,
-        # The "always dark" setting arrives with the Reader settings tab.
-        "forceDark": False,
-    }
-
-
-def layout_values(window: Any) -> dict:
-    """The layout part of what the page shows."""
-    return {"layout": window.mode, "direction": window.direction, "paged": window.paged,
-            "viewCount": window.view_count(), "viewIndex": window.view_at(),
-            "fit": window.fit, "coverAlone": bool(window.cover_alone),
-            "stripWidth": window.strip_width, "pageGap": window.page_gap}
-
-
-def _wheel_lines() -> int:
-    return QGuiApplication.styleHints().wheelScrollLines()
-
-
-def _value(name: str):
-    def get(self: "ReaderViewModel") -> Any:
-        return self._values[name]
-    return get
 
 
 @QmlElement
 @QmlUncreatable("ReaderViewModel is provided by App")
-class ReaderViewModel(ReaderInputMixin, QObject):
+class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, QObject):
     """The reader's values; ``changed`` is emitted only when one of them
     differs."""
 
@@ -131,21 +82,29 @@ class ReaderViewModel(ReaderInputMixin, QObject):
                  session: ReaderSession | None = None,
                  window: PageWindow | None = None, notice: Notice | None = None,
                  clock: Callable[[], float] | None = None,
-                 lines: Callable[[], int] | None = None) -> None:
+                 lines: Callable[[], int] | None = None,
+                 defer: Callable[[Callable[[], None]], object] | None = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._clock = clock if clock is not None else time.monotonic
         # The platform's lines per wheel notch.
-        self._lines = lines if lines is not None else _wheel_lines
+        self._lines = lines if lines is not None else wheel_lines
         self._inputs = Inputs()
         self._nav = nav
         self._inside = False
         self._session = session if session is not None else ReaderSession(controller, self)
         self._window = (window if window is not None
                         else PageWindow(getattr(self._session, "files", None), self))
-        self._turning = Turning(self._window, self._user_move, self._turned)
+        self._turning = Turning(self._window, self._user_move, self._turned,
+                                ChapterBook(self))
         self._model = ReaderWindowModel(self)
         self._notice = notice if notice is not None else Notice(self)
+        # The next turn of the event loop (the "fits the view" check).
+        self._next_turn = QTimer(self)
+        self._next_turn.setSingleShot(True)
+        self._next_turn.setInterval(0)
+        self._next_turn.timeout.connect(self._on_fits_due)
+        self._chapters_init(defer if defer is not None else lambda _fn: self._next_turn.start())
         # The session serial whose pages the window shows (None: none).
         self._handed: int | None = None
         self._values = self._current_values()
@@ -190,6 +149,19 @@ class ReaderViewModel(ReaderInputMixin, QObject):
     canZoomIn = Property(bool, _value("canZoomIn"), notify=changed)
     canZoomOut = Property(bool, _value("canZoomOut"), notify=changed)
     clickZones = Property(bool, _value("clickZones"), notify=changed)
+    # The chapter's ends (see reader_chapters).
+    boundary = Property(str, _value("boundary"), notify=changed)
+    endPanel = Property(bool, _value("endPanel"), notify=changed)
+    endTitle = Property(str, _value("endTitle"), notify=changed)
+    startTitle = Property(str, _value("startTitle"), notify=changed)
+    endText = Property(str, _value("endText"), notify=changed)
+    nextText = Property(str, _value("nextText"), notify=changed)
+    nextName = Property(str, _value("nextName"), notify=changed)
+    noNextText = Property(str, _value("noNextText"), notify=changed)
+    prevText = Property(str, _value("prevText"), notify=changed)
+    prevName = Property(str, _value("prevName"), notify=changed)
+    endHint = Property(str, _value("endHint"), notify=changed)
+    startHint = Property(str, _value("startHint"), notify=changed)
 
     def _get_window(self) -> ReaderWindowModel:
         return self._model
@@ -200,10 +172,15 @@ class ReaderViewModel(ReaderInputMixin, QObject):
     def _get_content_height(self) -> int:
         return self._window.content_height
 
+    def _get_strip_end(self) -> int:
+        return self._window.strip_end()
+
     # The page items of the kept range.
     window = Property(ReaderWindowModel, _get_window, constant=True)
     contentWidth = Property(int, _get_content_width, notify=geometryChanged)
     contentHeight = Property(int, _get_content_height, notify=geometryChanged)
+    # The bottom of the strip's last page (its end panel goes under it).
+    stripEnd = Property(int, _get_strip_end, notify=geometryChanged)
 
     @property
     def session(self) -> ReaderSession:
@@ -253,6 +230,7 @@ class ReaderViewModel(ReaderInputMixin, QObject):
         """The strip's size and the screen's pixel ratio. Never raises."""
         try:
             self._window.set_viewport(width, height, ratio)
+            self._schedule_fits()
         except Exception:
             logger.exception("The reader could not take the strip's size")
 
@@ -264,91 +242,74 @@ class ReaderViewModel(ReaderInputMixin, QObject):
             by_user = not self._own
             self._window.scrolled(x, y, by_user)
             self._note_move(by_user)
+            self._after_scroll(by_user)
         except Exception:
             logger.exception("The reader could not follow the scroll")
 
     @Slot()
+    @logged("zoom in")
     def zoomIn(self) -> None:
         """One rung in (also before the chapter is open: the level then
         waits). Never raises."""
-        try:
-            self._zoom_step(+1)
-        except Exception:
-            logger.exception("The reader could not zoom in")
+        self._zoom_step(+1)
 
     @Slot()
+    @logged("zoom out")
     def zoomOut(self) -> None:
         """One rung out. Never raises."""
-        try:
-            self._zoom_step(-1)
-        except Exception:
-            logger.exception("The reader could not zoom out")
+        self._zoom_step(-1)
 
     @Slot(float, float, float, float, int, float, float)
+    @logged("take the wheel")
     def wheel(self, angleX: float, angleY: float, pixelX: float, pixelY: float,
               modifiers: int, x: float, y: float) -> None:
         """A wheel event over the pages at (``x``, ``y``). Never raises."""
-        try:
-            self._wheel(angleX, angleY, pixelX, pixelY, modifiers, x, y)
-        except Exception:
-            logger.exception("The reader could not take the wheel")
+        self._wheel(angleX, angleY, pixelX, pixelY, modifiers, x, y)
 
     @Slot()
+    @logged("start the pinch")
     def pinchStarted(self) -> None:
-        try:
-            self._pinch_started()
-        except Exception:
-            logger.exception("The reader could not start the pinch")
+        self._pinch_started()
 
     @Slot(float, float, float)
+    @logged("take the pinch")
     def pinch(self, scale: float, x: float, y: float) -> None:
         """The pinch's scale since it began, at (``x``, ``y``). Never
         raises."""
-        try:
-            self._pinch(scale, x, y)
-        except Exception:
-            logger.exception("The reader could not take the pinch")
+        self._pinch(scale, x, y)
 
     @Slot()
     def pinchEnded(self) -> None:
         self._inputs.pinch.end()
 
     @Slot()
+    @logged("start the drag")
     def panStarted(self) -> None:
-        try:
-            self._pan_started()
-        except Exception:
-            logger.exception("The reader could not start the drag")
+        self._pan_started()
 
     @Slot(float, float)
+    @logged("follow the drag")
     def panned(self, dx: float, dy: float) -> None:
         """The pointer moved (``dx``, ``dy``) since the drag's press.
         Never raises."""
-        try:
-            self._panned(dx, dy)
-        except Exception:
-            logger.exception("The reader could not follow the drag")
+        self._panned(dx, dy)
 
     @Slot()
     def panEnded(self) -> None:
         self._inputs.pan.end()
 
     @Slot(float, float, int)
+    @logged("take the click")
     def clicked(self, x: float, width: float, modifiers: int) -> None:
         """A click (no drag) at ``x`` of the page area ``width`` wide, with
         the modifiers held at the press. Never raises."""
-        try:
-            self._clicked(x, width, modifiers)
-        except Exception:
-            logger.exception("The reader could not take the click")
+        self._clicked(x, width, modifiers)
 
     @Slot(int)
+    @logged("turn by the mouse")
     def mouseTurn(self, direction: int) -> None:
         """The mouse's Back (-1) or Forward (+1) button. Never raises."""
-        try:
-            self._mouse_turn(direction)
-        except Exception:
-            logger.exception("The reader could not turn by the mouse")
+        self._mouse_turn(direction)
 
     @Slot(str)
     def setLayout(self, mode: str) -> None:
@@ -442,6 +403,38 @@ class ReaderViewModel(ReaderInputMixin, QObject):
         except Exception:
             logger.exception("The reader could not reset the series' options")
 
+    @Slot()
+    @logged("open the next chapter")
+    def nextChapter(self) -> None:
+        """The end panel's Next button."""
+        self._change_chapter(+1, say=False)
+
+    @Slot()
+    @logged("open the previous chapter")
+    def previousChapter(self) -> None:
+        """The start panel's Previous button."""
+        self._change_chapter(-1, say=False)
+
+    @Slot(float)
+    @logged("make room for the end panel")
+    def panelHeight(self, height: float) -> None:
+        """The strip's end panel is ``height`` tall (0: not shown); it
+        goes 32 px under the last page."""
+        self._window.set_tail(32 + height if height > 0 else 0)
+
+    @Slot(float, float)
+    @logged("show the focused control")
+    def reveal(self, y: float, height: float) -> None:
+        """A control at content ``y`` got focus by Tab: scroll it into
+        view (the reader's own move, which reads nothing)."""
+        self._window.reveal(y, y + height)
+
+    @Slot()
+    @logged("follow the press")
+    def pointerPressed(self) -> None:
+        """A press on the page area drops the strip's arming."""
+        self._turning.disarm()
+
     @Slot(int)
     def retry(self, page: int) -> None:
         """A page's Retry button. Never raises."""
@@ -454,6 +447,8 @@ class ReaderViewModel(ReaderInputMixin, QObject):
         """Stop following the page changes; nothing opens after this."""
         if self._nav is not None:
             self._nav.register(PAGE, None, None)
+        self._chapters_close()
+        self._next_turn.stop()
         # The session saves the place from the window first.
         self._session.shutdown()
         self._window.shutdown()
@@ -511,7 +506,10 @@ class ReaderViewModel(ReaderInputMixin, QObject):
             controller.config, self._session.title))
         window = self._window
         out, zoom_in = window.can_zoom() if self._session.state == OPEN else (False, False)
-        return {**values(self._session), **layout_values(window),
+        base = values(self._session)
+        # The panel's values first: they add to the page's name.
+        panel = self._panel_values(base)
+        return {**base, **layout_values(window), **panel,
                 "canResetSeries": can_reset, "noticeText": self._notice.text,
                 "zoomText": zoom_label(window.zoom), "canZoomIn": zoom_in, "canZoomOut": out,
                 "clickZones": self._click_zones()}
@@ -534,8 +532,10 @@ class ReaderViewModel(ReaderInputMixin, QObject):
                 self._base = None
                 self._inputs.reset()
                 self._notice.hide()
+                self._chapter_opening()
                 self._window.open(session.pages, getattr(session, "saved", None),
                                   options=getattr(session, "options", None))
+                self._schedule_fits()
                 if self._window.paged:
                     # Which way the chapter reads.
                     self._notice.show(reader_options.DIRECTION_NAMES.get(
@@ -553,6 +553,8 @@ class ReaderViewModel(ReaderInputMixin, QObject):
             logger.exception("The reader could not show its pages")
 
     def _on_geometry_changed(self) -> None:
+        # A relayout drops the strip's arming.
+        self._turning.disarm()
         # A new content size may move the strip (clamped): the reader's own.
         with self._owning():
             self.geometryChanged.emit()
