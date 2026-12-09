@@ -63,6 +63,7 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.viewmodels.downloads import DownloadsViewModel
     from memanga.gui.quick.viewmodels.edit_series import EditSeriesViewModel
     from memanga.gui.quick.viewmodels.error_details import ErrorDetailsViewModel
+    from memanga.gui.quick.viewmodels.first_run import FirstRunViewModel
     from memanga.gui.quick.viewmodels.library import LibraryViewModel
     from memanga.gui.quick.viewmodels.notifications import NotificationsViewModel
     from memanga.gui.quick.viewmodels.reader import ReaderViewModel
@@ -110,6 +111,7 @@ def quick_services(qapp, tmp_path):
     )
     services.tracker_import = TrackerImportViewModel(
         None, dialogs, services.tracker_accounts, services.edit_series.finder, services.seams)
+    services.first_run = FirstRunViewModel(None, dialogs, services.browser_install)
     runtime.uninstall()
     runtime.install(services)
     yield services
@@ -125,6 +127,7 @@ def quick_services(qapp, tmp_path):
     services.remove_series.close()
     services.notifications.close()
     services.error_details.close()
+    services.first_run.close()
     services.browser_install.close()
     services.tracker_import.close()
     services.tracker_accounts.close()

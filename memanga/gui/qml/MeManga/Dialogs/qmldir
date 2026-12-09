@@ -23,6 +23,8 @@ FixedRow 1.0 scrapers/FixedRow.qml
 AddedRow 1.0 scrapers/AddedRow.qml
 ErrorDetailsDialog 1.0 ErrorDetailsDialog.qml
 BrowserInstallDialog 1.0 BrowserInstallDialog.qml
+DownloadLocationDialog 1.0 DownloadLocationDialog.qml
+BrowserAskDialog 1.0 BrowserAskDialog.qml
 TrackerDialog 1.0 TrackerDialog.qml
 StepBody 1.0 tracker/StepBody.qml
 StepText 1.0 tracker/StepText.qml

@@ -230,3 +230,27 @@ def test_dialog_is_narrower_than_a_small_window(qtbot, quick_window, make_item, 
     assert holder.property("confirmWidth") == pytest.approx(520)
     assert holder.property("wideWidth") == pytest.approx(900 - 32)
     assert_quiet(quick_window)
+
+
+# S43 (16): a notice has one button, focused; Esc closes it too.
+@pytest.mark.parametrize("close", ["button", "escape"])
+def test_a_notice_has_one_focused_button(qtbot, quick_window, find, assert_quiet, close):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    closed = []
+    _activate(qtbot, quick_window)
+    quick_window.services.dialogs.notice("MeManga", "Some settings are not valid.",
+                                         on_close=lambda: closed.append(1))
+    dialog = _dialog(qtbot, quick_window, find)
+    assert find(dialog, "confirmCancel").property("visible") is False
+    accept = find(dialog, "confirmAccept")
+    assert accept.property("text") == "OK"
+    qtbot.waitUntil(lambda: accept.property("activeFocus") is True, timeout=2000)
+    if close == "button":
+        _click(quick_window, accept)
+    else:
+        QTest.keyClick(quick_window.window, Qt.Key.Key_Escape)
+    _closed(qtbot, quick_window)
+    assert closed == [1]
+    assert_quiet(quick_window)

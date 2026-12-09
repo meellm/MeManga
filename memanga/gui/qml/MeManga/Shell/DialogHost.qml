@@ -27,9 +27,17 @@ Item {
         browserInstallLoader.sync()
         trackerLoader.sync()
         importLoader.sync()
+        firstRunLoaders.sync()
     }
 
     Component.onCompleted: sync()
+
+    FirstRunLoaders {
+        id: firstRunLoaders
+
+        dialogs: root.dialogs
+        pal: root.pal
+    }
 
     Connections {
         target: root.dialogs

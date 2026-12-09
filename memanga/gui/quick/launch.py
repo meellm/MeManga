@@ -12,7 +12,7 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt, QTimer, QUrl
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
@@ -350,6 +350,8 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     services.chrome.attach(roots[0])
     del roots
     services.controller.start()
+    # Once the loop runs, over the window it is about.
+    QTimer.singleShot(0, services.first_run.start)
     try:
         code = qapp.exec()
     finally:

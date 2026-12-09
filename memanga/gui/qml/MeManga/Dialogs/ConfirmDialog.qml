@@ -1,6 +1,7 @@
 // A yes/no question: a message, Cancel and a confirm button (red when the
 // action destroys something). Cancel has the initial focus unless
-// confirmIsDefault.
+// confirmIsDefault. With an empty cancelLabel it is a notice: one button,
+// focused, and the whole message (the body scrolls when it is long).
 import QtQuick
 import MeManga.Controls
 import MeManga.Theme
@@ -13,10 +14,11 @@ Dialog {
     property string cancelLabel: qsTr("Cancel")
     property bool danger: false
     property bool confirmIsDefault: false
+    readonly property bool notice: cancelLabel === ""
 
     panelWidth: 520
     closeOnOutside: false
-    initialFocusItem: confirmIsDefault ? acceptButton : cancelButton
+    initialFocusItem: confirmIsDefault || notice ? acceptButton : cancelButton
 
     Label {
         objectName: "confirmMessage"
@@ -25,7 +27,7 @@ Dialog {
         text: root.message
         tone: "ink2"
         wrapMode: Text.WordWrap
-        maximumLineCount: 12
+        maximumLineCount: root.notice ? 400 : 12
     }
 
     footer: [
@@ -33,6 +35,7 @@ Dialog {
             id: cancelButton
 
             objectName: "confirmCancel"
+            visible: !root.notice
             pal: root.pal
             variant: "quiet"
             text: root.cancelLabel

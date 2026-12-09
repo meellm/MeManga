@@ -1695,3 +1695,38 @@ the result. The source cell and the editor's "Finding…" run on the
 | The editor shows only what applies | `tests/qml/test_import_editor.py::test_a_new_row_shows_its_controls`, `test_a_linked_row_shows_no_control` |
 | Closing while the import runs | `tests/qml/test_import_dialog.py::test_the_close_button_while_importing_asks_and_the_dialog_stays` |
 | D9, D10: the entry points | `tests/qml/test_import_entry_points.py::test_the_settings_row_opens_the_import`, `test_without_a_connected_account_it_opens_on_connect`, `test_the_empty_shelf_card_opens_the_import`, `tests/qml/test_settings_trackers.py::test_the_tab_loads_with_its_sections`, `tests/qml/test_library_home.py::test_first_launch_cards` |
+
+## S43
+
+The first run once the window is up: the state recovery and settings
+validation notices (the confirm dialog with one button), "Where should
+downloads go?" for a new library, and the browser components question
+with the installer of S32. Nothing runs on sample data.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| `test_first_run.py::TestBrowserInstallCanBeSkipped::test_installed_browsers_ask_nothing` | `test_first_run_vm.py::test_found_components_ask_nothing_and_forget_a_skip`, `test_an_unknown_answer_asks_nothing` |
+| `test_first_run.py::TestBrowserInstallCanBeSkipped::test_skip_opens_the_app_and_is_remembered` | `test_first_run_vm.py::test_skip_is_remembered_and_said`, `test_closing_the_question_is_a_skip`, `tests/qml/test_browser_ask_dialog.py::test_escape_skips` |
+| `test_first_run.py::TestBrowserInstallCanBeSkipped::test_after_a_skip_the_next_launch_does_not_ask` | `test_first_run_vm.py::test_skip_is_remembered_and_said` |
+| `test_first_run.py::TestBrowserInstallCanBeSkipped::test_quit_exits` | `test_first_run_vm.py::test_quit_closes_the_window_once`, `tests/qml/test_browser_ask_dialog.py::test_quit_closes_the_window` |
+| `test_first_run.py::TestBrowserInstallCanBeSkipped::test_install_success` | `test_first_run_vm.py::test_an_install_that_succeeds` |
+| `test_first_run.py::TestBrowserInstallCanBeSkipped::test_failed_install_asks_again_with_the_reason_and_can_skip` | `test_first_run_vm.py::test_a_failed_install_can_be_skipped`, `tests/qml/test_browser_ask_dialog.py::test_a_failed_install_comes_back_with_its_details` |
+| `test_first_run.py::TestBrowserInstallCanBeSkipped::test_failed_install_can_be_retried` | `test_first_run_vm.py::test_a_failed_install_asks_again_with_the_reason_and_can_be_retried` |
+| `test_first_run.py::TestBrowserInstallCanBeSkipped::test_cancelled_install_is_not_reported_as_a_failure` | `test_first_run_vm.py::test_a_cancelled_install_asks_again_without_a_failure`, `test_browser_install_vm.py::test_outcome_after_a_cancel` |
+| `test_first_run.py::TestBrowserInstallCanBeSkipped::test_browsers_found_later_clear_the_skip` | `test_browser_install_vm.py::test_a_probe_that_finds_the_components_forgets_the_skip` |
+| `test_first_run.py::TestBrowserInstallCanBeSkipped::test_works_without_a_config` | `test_first_run_vm.py::test_without_services_nothing_is_asked`, `test_first_run_core.py::test_the_plan_without_config_or_state` |
+| `test_first_run.py::TestSettingsBrowserSection::test_install_from_settings_clears_the_skip` | `test_browser_install_vm.py::test_success_marks_installed_clears_the_skip_flag_and_toasts` (unchanged) |
+| `test_first_run.py::TestDownloadLocation::test_asked_for_a_new_library_once`, `test_library_with_manga_is_left_alone` | `test_download_location.py::test_asked_for_a_new_library_once`, `test_a_library_with_manga_is_left_alone`, `test_first_run_core.py::test_the_plan_holds_what_applies_in_order` |
+| `test_first_run.py::TestDownloadLocation::test_folder_check` | `test_download_location.py::test_the_folder_check`, `test_an_unwritable_folder_is_refused`, `test_a_check_that_raises_says_why_and_restores_the_setting` |
+| `test_first_run.py::TestDownloadLocation::test_dialog_shows_the_default_and_saves_the_choice` | `test_first_run_vm.py::test_a_good_folder_is_saved_and_shown_everywhere`, `tests/qml/test_download_location_dialog.py::test_the_layout_and_the_field`, `test_use_this_folder_saves_it` |
+| `test_first_run.py::TestDownloadLocation::test_unusable_folder_keeps_the_dialog_open` | `test_first_run_vm.py::test_an_unusable_folder_keeps_the_dialog_with_the_reason`, `tests/qml/test_download_location_dialog.py::test_enter_with_an_unusable_folder_says_why_and_stays` |
+| `test_first_run.py::TestDownloadLocation::test_closing_keeps_the_folder_and_is_not_asked_again` | `test_first_run_vm.py::test_closing_keeps_the_folder_and_is_not_asked_again`, `tests/qml/test_download_location_dialog.py::test_every_way_out_keeps_the_folder_and_is_recorded` |
+| `test_first_run.py::TestDownloadLocation::test_first_run_setup_skips_the_dialog_when_not_needed`, `test_first_run_setup_refreshes_what_shows_the_folder` | `test_first_run_vm.py::test_closing_keeps_the_folder_and_is_not_asked_again` (second start), `test_a_good_folder_is_saved_and_shown_everywhere` (the reload) |
+| Browse | `test_first_run_vm.py::test_browse_fills_the_field_and_clears_the_problem`, `tests/qml/test_download_location_dialog.py::test_browse_fills_the_field` |
+| The two notices (`launch_gui`) | `test_first_run_vm.py::test_the_notices_come_one_after_the_other`, `test_dialogs.py::test_a_notice_has_one_button_and_closes_either_way`, `tests/qml/test_dialog_host.py::test_a_notice_has_one_focused_button` |
+| D3: one at a time | `test_first_run_vm.py::test_a_dialog_of_the_user_holds_the_next_step` |
+| D2: the probe answers late or early | `test_first_run_vm.py::test_a_probe_that_answers_late_still_asks`, `test_a_probe_that_answers_during_the_folder_question_waits_for_it` |
+| Offline install | `test_first_run_vm.py::test_offline_the_question_comes_back` |
+| Saves that fail; close; the lifetime | `test_first_run_vm.py::test_a_save_that_raises_does_not_stop_the_sequence`, `test_close_stops_the_sequence`, `test_a_question_closed_after_close_records_nothing`, `test_the_view_model_goes_with_its_last_reference` |
+| How an install ended | `test_browser_install_vm.py::test_outcome_failure_and_dialog_closed`, `test_outcome_after_a_cancel` |
+| `test_first_run.py::TestAboutShowsTheDownloadFolder` | mapped in the S36 section (the About tab) |
