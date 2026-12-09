@@ -55,6 +55,16 @@ def test_meta_text():
     assert meta_text(290) == "290 chapters"
 
 
+# S18 25 (the row's part)
+def test_the_meta_names_the_language():
+    assert meta_text(None, "English") == "English"
+    assert meta_text(290, "English") == "290 chapters · English"
+    row = dict(zip(SearchModel.ROLES, build_row(_result("A", "s.com"), in_library=False,
+                                                count=3, language="Spanish")))
+    assert row["meta"] == "3 chapters · Spanish"
+    assert row["a11yName"] == "A, s.com, 3 chapters · Spanish"
+
+
 # 4 (test_accessibility_names.py::test_search_result_add_says_what_it_adds)
 def test_names():
     roles = SearchModel.ROLES

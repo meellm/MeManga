@@ -1115,3 +1115,17 @@ Left for S18: `TestSearchPage::test_source_failures_open_on_request`,
 `test_search_failure_total_is_bounded` (the failure details) and
 `test_no_recent_chip_row` (the recent searches). The worker's search tests
 in `tests/unit/gui/test_workers.py` stay as they are: the worker is reused.
+
+## S18
+
+The Search page's details: why sources failed, the language filter and
+the recent searches (SR04, SR07, SR09).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_pages.py::TestSearchPage::test_source_failures_open_on_request` | `test_search_failures.py::test_the_text`, `test_errors_are_redacted`, `test_search_vm.py::test_a_failed_source_offers_the_details`, `test_the_panel_toggles_and_a_new_search_closes_it` (no notification), `tests/qml/test_search_page.py::test_the_failure_panel` |
+| `pages/test_pages.py::TestSearchPage::test_long_source_failures_are_bounded_and_marked_partial` | `test_search_failures.py::test_failures_are_kept_whole_within_the_bounds`, `test_one_error_is_cut_at_the_source_bound`, `test_the_notice`, `test_search_vm.py::test_copy_puts_the_full_text_on_the_clipboard` |
+| `pages/test_pages.py::TestSearchPage::test_search_failure_total_is_bounded` | `test_search_failures.py::test_search_failure_total_is_bounded` |
+| `pages/test_pages.py::TestSearchPage::test_no_recent_chip_row` | Replaced by design: the new page shows the recent searches. `test_search_vm.py::test_a_search_is_recorded_as_recent`, `test_a_search_without_sources_is_not_recorded`, `test_run_recent_sets_the_field_and_searches`, `tests/qml/test_search_page.py::test_recent_chips_show_when_idle_and_run` |
+| (no widget test) the language of a source and the filter | `seams/test_languages.py` (all), `test_search_vm.py::test_ticked_languages_narrow_the_sources`, `test_the_summary_text`, `test_the_choice_is_stored_and_read_back`, `test_a_malformed_stored_value_is_none`, `test_clear_unticks_everything`, `test_ticked_languages_without_a_source_refuse_the_search`, `test_the_meta_names_the_language`, `test_without_the_seam_the_pill_is_hidden`, `test_search_model.py::test_the_meta_names_the_language` |
+| (no widget test) the Language pill and panel, Install, Copy details by keyboard | `tests/qml/test_search_page.py::test_the_pills`, `test_the_language_panel_opens_under_the_pill`, `test_ticking_keeps_the_panel_open_and_updates_the_pill`, `test_the_find_field_filters_the_list`, `test_esc_closes_and_returns_focus_to_the_pill`, `test_the_list_never_passes_232`, `test_copy_details_is_reachable_by_tab_and_activates_with_return`, `test_search_vm.py::test_install_opens_settings_advanced` |

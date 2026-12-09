@@ -1,12 +1,17 @@
 """The Search page's view-model (S17): the query, streaming results, the
 stale-result guard, progress and summary, offline, chapter counts, the
-library flag, Add and the Sources pill."""
+library flag, Add and the Sources pill; (S18) the failure details, the
+language filter and the recent searches."""
 
 from __future__ import annotations
 
 import pytest
 
-from memanga.gui.quick.viewmodels.search import EMPTY_HINT, HINT, NO_SOURCES, OFFLINE
+from memanga.gui.quick.seams import Seams
+from memanga.gui.quick.seams.languages import FakeLanguages
+from memanga.gui.quick.viewmodels.search import (EMPTY_HINT, HINT, NO_LANGUAGE_SOURCES,
+                                                 NO_SOURCES, OFFLINE)
+from memanga.gui.quick.viewmodels.search_languages import LANGUAGES_KEY
 from memanga.search import compute_search_sources
 
 from .conftest import FakeNav
@@ -20,8 +25,8 @@ def search(controller):
 
     made = []
 
-    def make(nav=None):
-        vm = SearchViewModel(controller, nav or FakeNav())
+    def make(nav=None, **kw):
+        vm = SearchViewModel(controller, nav or FakeNav(), **kw)
         made.append(vm)
         return vm
 
@@ -132,7 +137,7 @@ def test_complete_gives_the_summary(controller, search):
     _send(controller, "search_complete", query="one piece", seq=seq)
     assert (vm.state, vm.headline) == ("done", "5 results")
     assert vm.summaryText == "10 of 14 sources answered"
-    assert vm.failedText == "2 failed" and vm.emptyHint == ""
+    assert vm.failedText == "2 failed · Failure details" and vm.emptyHint == ""
     seq = _started(controller, vm, total=1)
     _result(controller, seq, "A")
     _send(controller, "search_source_done", source="s", count=1, seq=seq)
@@ -386,3 +391,233 @@ def test_changed_only_when_a_value_differs(controller, search):
     assert seen == []
     _result(controller, seq, "A")
     assert seen == [True]
+
+
+# ── S18 ─────────────────────────────────────────────────────────────
+
+
+def _seams(table):
+    return Seams(languages=FakeLanguages(table))
+
+
+def _activate(vm, nav):
+    nav.hooks["search"][0]({})
+
+
+# 14
+def test_a_failed_source_offers_the_details(controller, search):
+    vm = search()
+    seq = _started(controller, vm, total=3)
+    assert vm.failedText == ""
+    _send(controller, "search_source_failed", source="a.com", error="boom", seq=seq)
+    assert vm.state == "busy" and vm.failedText == "1 failed · Failure details"
+    _send(controller, "search_complete", query="one piece", seq=seq)
+    assert vm.state == "done" and vm.failedText == "1 failed · Failure details"
+
+
+# 15
+def test_the_panel_toggles_and_a_new_search_closes_it(controller, search):
+    vm = search()
+    notifications = len(controller.state.get_notifications())
+    seq = _started(controller, vm)
+    vm.toggleFailures()
+    assert vm.failuresOpen is False
+    _send(controller, "search_source_failed", source="a.com", error="boom", seq=seq)
+    vm.toggleFailures()
+    assert vm.failuresOpen is True
+    assert vm.failures == [{"source": "a.com", "reason": "boom", "install": False}]
+    vm.toggleFailures()
+    assert vm.failuresOpen is False
+    vm.toggleFailures()
+    new = _started(controller, vm, "berserk")
+    assert (vm.failuresOpen, vm.failures, vm.failedText) == (False, [], "")
+    _send(controller, "search_source_failed", source="old.com", error="late", seq=seq)
+    assert vm.failures == []
+    _send(controller, "search_source_failed", source="b.org", error="bang", seq=new)
+    vm.toggleFailures()
+    assert vm.failuresOpen is True
+    vm.edited("")
+    assert (vm.failuresOpen, vm.failures) == (False, [])
+    assert len(controller.state.get_notifications()) == notifications
+
+
+# 16
+def test_copy_puts_the_full_text_on_the_clipboard(controller, search):
+    copied, signals = [], []
+    vm = search(clipboard=copied.append)
+    vm.copied.connect(lambda: signals.append(True))
+    vm.copyFailures()
+    assert (copied, signals, controller.toasts.shown) == ([], [], [])
+    seq = _started(controller, vm)
+    _send(controller, "search_source_failed", source="a.com", error="boom", seq=seq)
+    _send(controller, "search_source_failed", source="b.org", error="x" * 25_000, seq=seq)
+    vm.copyFailures()
+    assert len(copied) == 1 and signals == [True]
+    text = copied[0]
+    assert text.startswith("a.com: boom\n\nb.org: " + "x" * 100)
+    assert "[5000 more characters cut]" in text
+    assert text.endswith(vm.failuresNotice) and vm.failuresNotice.startswith("1 of these errors is")
+    assert controller.toasts.shown == [("Failure details copied.", "info")]
+
+
+# 17
+def test_install_opens_settings_advanced(search):
+    nav = FakeNav()
+    vm = search(nav)
+    vm.installBrowser()
+    assert nav.calls == [("openSettings", "advanced")]
+
+
+# 18
+def test_ticked_languages_narrow_the_sources(controller, search, qsettings):
+    enabled = compute_search_sources(controller.config)
+    english, spanish = enabled[0], enabled[1]
+    nav = FakeNav()
+    vm = search(nav, seams=_seams({english: "en", spanish: "es"}), settings=qsettings)
+    _activate(vm, nav)
+    assert [row["code"] for row in vm.languages] == ["en", "es"]
+    vm.toggleLanguage("es")
+    vm.search("one piece")
+    asked = controller.worker.searches[-1][1]
+    assert english not in asked and spanish in asked
+    assert asked == [domain for domain in enabled if domain != english]
+    assert vm.busyText == f"Searching {len(asked)} sources…"
+    assert vm.sourcesText.startswith(f"{len(enabled)} of ")
+
+
+# 19
+def test_the_summary_text(controller, search, qsettings):
+    enabled = compute_search_sources(controller.config)
+    table = dict(zip(enabled, ("en", "es", "fr")))
+    nav = FakeNav()
+    vm = search(nav, seams=_seams(table), settings=qsettings)
+    _activate(vm, nav)
+    assert (vm.languageSummary, vm.hasLanguages) == ("All", False)
+    assert vm.languageName == "Language, All. Opens the language list."
+    vm.toggleLanguage("en")
+    assert (vm.languageSummary, vm.hasLanguages) == ("English", True)
+    vm.toggleLanguage("fr")
+    assert vm.languageSummary == "English, French"
+    vm.toggleLanguage("es")
+    assert vm.languageSummary == "3 languages"
+    assert [row["ticked"] for row in vm.languages] == [True, True, True]
+
+
+# 20
+def test_the_choice_is_stored_and_read_back(controller, search, qsettings):
+    enabled = compute_search_sources(controller.config)
+    seams = _seams({enabled[0]: "en", enabled[1]: "es"})
+    nav = FakeNav()
+    vm = search(nav, seams=seams, settings=qsettings)
+    _activate(vm, nav)
+    vm.toggleLanguage("es")
+    again_nav = FakeNav()
+    again = search(again_nav, seams=seams, settings=qsettings)
+    _activate(again, again_nav)
+    assert again.languageSummary == "Spanish"
+
+
+@pytest.mark.parametrize("stored", ["", 7, [3, ""]])
+def test_a_malformed_stored_value_is_none(controller, search, qsettings, stored):
+    enabled = compute_search_sources(controller.config)
+    qsettings.setValue(LANGUAGES_KEY, stored)
+    nav = FakeNav()
+    vm = search(nav, seams=_seams({enabled[0]: "en"}), settings=qsettings)
+    _activate(vm, nav)
+    assert (vm.languageSummary, vm.hasLanguages) == ("All", False)
+
+
+# 21
+def test_clear_unticks_everything(controller, search, qsettings):
+    enabled = compute_search_sources(controller.config)
+    nav = FakeNav()
+    vm = search(nav, seams=_seams({enabled[0]: "en", enabled[1]: "es"}), settings=qsettings)
+    _activate(vm, nav)
+    vm.toggleLanguage("en")
+    vm.toggleLanguage("es")
+    vm.clearLanguages()
+    assert (vm.languageSummary, vm.hasLanguages) == ("All", False)
+    assert not any(row["ticked"] for row in vm.languages)
+    again_nav = FakeNav()
+    again = search(again_nav, seams=_seams({enabled[0]: "en"}), settings=qsettings)
+    _activate(again, again_nav)
+    assert again.hasLanguages is False
+
+
+# 22 (only listed ticked codes narrow a search, so the refusal is the
+# guard for a filter that leaves nothing)
+def test_ticked_languages_without_a_source_refuse_the_search(controller, search, qsettings):
+    class Nothing(FakeLanguages):
+        def filter(self, domains, codes):
+            return []
+
+    enabled = compute_search_sources(controller.config)
+    nav = FakeNav()
+    vm = search(nav, seams=Seams(languages=Nothing({enabled[0]: "en"})), settings=qsettings)
+    _activate(vm, nav)
+    vm.toggleLanguage("en")
+    vm.search("one piece")
+    assert controller.worker.searches == []
+    assert vm.state == "idle" and vm.messageText == NO_LANGUAGE_SOURCES
+    assert "one piece" not in vm.recent
+
+
+# 23
+def test_a_search_is_recorded_as_recent(controller, search):
+    vm = search()
+    vm.search("one piece")
+    vm.search("berserk")
+    assert vm.recent[:2] == ["berserk", "one piece"]
+    controller.network.is_online = False
+    _send(controller, "network_offline")
+    vm.search("offline query")
+    assert "offline query" not in vm.recent
+
+
+def test_a_search_without_sources_is_not_recorded(controller, search):
+    from memanga.scrapers import SCRAPERS
+
+    controller.config.set("sources.disabled", list(SCRAPERS))
+    vm = search()
+    vm.search("nothing on")
+    assert "nothing on" not in vm.recent
+
+
+# 24
+def test_run_recent_sets_the_field_and_searches(controller, search):
+    vm = search()
+    chosen = []
+    vm.queryChosen.connect(lambda text: chosen.append((text, len(controller.worker.searches))))
+    vm.runRecent("  one piece ")
+    assert chosen == [("one piece", 0)]
+    assert controller.worker.searches[-1][0] == "one piece" and vm.state == "busy"
+    vm.runRecent("  ")
+    assert len(chosen) == 1
+
+
+# 25
+def test_the_meta_names_the_language(controller, search, qsettings):
+    nav = FakeNav()
+    vm = search(nav, seams=_seams({"mangadex.org": "en"}), settings=qsettings)
+    seq = _started(controller, vm)
+    _result(controller, seq, "A", url="https://mangadex.org/a")
+    _result(controller, seq, "B", source="unknown.example", url="https://unknown.example/b")
+    metas = {row[1]: row[3] for row in vm.model.rows()}
+    assert metas == {"A": "English", "B": ""}
+    _send(controller, "search_chapter_count", source="mangadex.org",
+          url="https://mangadex.org/a", count=290)
+    _send(controller, "search_chapter_count", source="unknown.example",
+          url="https://unknown.example/b", count=12)
+    metas = {row[1]: row[3] for row in vm.model.rows()}
+    assert metas == {"A": "290 chapters · English", "B": "12 chapters"}
+
+
+# 26
+def test_without_the_seam_the_pill_is_hidden(controller, search):
+    nav = FakeNav()
+    vm = search(nav)
+    _activate(vm, nav)
+    assert (vm.languageAvailable, vm.languages, vm.hasLanguages) == (False, [], False)
+    vm.toggleLanguage("en")
+    vm.search("one piece")
+    assert controller.worker.searches[-1][1] == compute_search_sources(controller.config)

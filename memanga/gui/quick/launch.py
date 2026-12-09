@@ -34,6 +34,7 @@ from .platform.chrome import WindowChrome
 from .providers.icon import IconProvider
 from .providers.page import PageFillProvider, PageProvider
 from .providers.shadow import ShadowProvider
+from .seams import Seams
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.library import LibraryViewModel
 from .viewmodels.reader import ReaderViewModel
@@ -157,7 +158,9 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
     # Without a backend the view model shows its static values.
     services.shell = ShellViewModel(services.controller)
     services.library = LibraryViewModel(services.controller, services.nav)
-    services.search = SearchViewModel(services.controller, services.nav)
+    services.seams = Seams()
+    services.search = SearchViewModel(services.controller, services.nav, seams=services.seams,
+                                      settings=services.settings)
     services.detail = DetailViewModel(services.controller, services.nav,
                                       dialogs=services.dialogs)
     services.reader = ReaderViewModel(services.controller, services.nav,

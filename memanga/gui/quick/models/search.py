@@ -15,6 +15,7 @@ QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
 
 UNKNOWN_TITLE = "Unknown"
+SEP = " · "
 
 
 def row_key(source: str, url: str) -> str:
@@ -22,11 +23,15 @@ def row_key(source: str, url: str) -> str:
     return f"{source}\n{url}"
 
 
-def meta_text(count: int | None) -> str:
-    """The row's chapter count: "" until a count above 0 is known."""
-    if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
-        return ""
-    return "1 chapter" if count == 1 else f"{count} chapters"
+def meta_text(count: int | None, language: str = "") -> str:
+    """The row's meta line: the chapter count once one above 0 is known,
+    then the source's language when known, joined by " · "."""
+    parts = []
+    if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+        parts.append("1 chapter" if count == 1 else f"{count} chapters")
+    if language:
+        parts.append(str(language))
+    return SEP.join(parts)
 
 
 def _letter(title: str) -> int:
@@ -34,12 +39,14 @@ def _letter(title: str) -> int:
     return ord(letter) if letter else 0
 
 
-def build_row(result: dict, *, in_library: bool, count: int | None = None) -> tuple:
-    """One row of :class:`SearchModel` (``ROLES`` order)."""
+def build_row(result: dict, *, in_library: bool, count: int | None = None,
+              language: str = "") -> tuple:
+    """One row of :class:`SearchModel` (``ROLES`` order); ``language`` is
+    the source's language name ("" when unknown)."""
     title = str(result.get("title") or "") or UNKNOWN_TITLE
     source = str(result.get("source") or "")
     url = str(result.get("url") or "")
-    meta = meta_text(count)
+    meta = meta_text(count, language)
     name = f"{title}, {source}"
     if meta:
         name += f", {meta}"
@@ -48,6 +55,21 @@ def build_row(result: dict, *, in_library: bool, count: int | None = None) -> tu
     add_name = f"Add {title} from {source or 'unknown source'} to the library"
     return (row_key(source, url), title, source, meta, str(result.get("cover_url") or ""),
             hue_for(title), _letter(title), bool(in_library), url, name, add_name)
+
+
+def library_urls(manga_list) -> set[str]:
+    """Every source URL of every library series, without a trailing "/"."""
+    urls = set()
+    for manga in manga_list or []:
+        if not isinstance(manga, dict):
+            continue
+        candidates = [manga.get("url")]
+        for source in manga.get("sources") or []:
+            candidates.append(source.get("url") if isinstance(source, dict) else source)
+        for url in candidates:
+            if isinstance(url, str) and url.strip():
+                urls.add(url.strip().rstrip("/"))
+    return urls
 
 
 def insert_index(sources: list[str], source: str) -> int:

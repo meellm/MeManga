@@ -37,3 +37,7 @@ SearchBar 1.0 search/SearchBar.qml
 SearchStatus 1.0 search/SearchStatus.qml
 ResultRow 1.0 search/ResultRow.qml
 InfoPill 1.0 search/InfoPill.qml
+FailurePanel 1.0 search/FailurePanel.qml
+LanguagePanel 1.0 search/LanguagePanel.qml
+LanguageRow 1.0 search/LanguageRow.qml
+RecentChips 1.0 search/RecentChips.qml

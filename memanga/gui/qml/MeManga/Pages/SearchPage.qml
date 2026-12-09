@@ -4,7 +4,8 @@ pragma ComponentBehavior: Bound
 // then the hint, the progress or the summary, and the result rows (100 px,
 // 110 px apart). Results stream in while a search runs. Ctrl+F here and
 // Ctrl+K anywhere put the cursor in the field. Tab: the field, Search,
-// the pill, then each row's Add.
+// the Language and Sources pills, the recent chips or the failure links,
+// then each row's Add. A recent chip puts its query in the field.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -41,6 +42,10 @@ Item {
 
         function onFocusRequested() {
             Qt.callLater(root.focusField)
+        }
+
+        function onQueryChosen(text) {
+            bar.field.text = text
         }
     }
 
@@ -108,11 +113,38 @@ Item {
             height: 14
         }
 
-        // The language pill joins it later.
         Flow {
+            id: pills
+
             objectName: "searchPills"
             width: parent ? parent.width : 0
             spacing: 8
+
+            // The panel ignores presses on the pill, so a click while it
+            // is open closes it here and does not reopen it.
+            InfoPill {
+                id: languagePill
+
+                objectName: "languagePill"
+                visible: root.search.languageAvailable
+                pal: root.pal
+                label: qsTr("Language")
+                value: root.search.languageSummary
+                mark: "▾"
+                markPx: 10
+                a11yName: root.search.languageName
+                onClicked: languagePanel.visible ? languagePanel.close() : languagePanel.open()
+
+                LanguagePanel {
+                    id: languagePanel
+
+                    parent: languagePill
+                    pal: root.pal
+                    vm: root.search
+                    maxWidth: pills.width
+                    returnFocusTo: languagePill
+                }
+            }
 
             InfoPill {
                 objectName: "sourcesPill"
@@ -130,6 +162,8 @@ Item {
         }
 
         SearchStatus {
+            id: status
+
             objectName: "searchStatus"
             width: parent ? parent.width : 0
             pal: root.pal
@@ -138,7 +172,8 @@ Item {
 
         Item {
             width: 1
-            height: root.phase === "done" ? 12 : root.phase === "busy" ? 20 : 0
+            height: status.panelShown ? 14
+                  : root.phase === "done" ? 12 : root.phase === "busy" ? 20 : 0
         }
 
         // A Repeater keeps its rows in the model's order among the column's

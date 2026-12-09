@@ -10,6 +10,9 @@ starts; events with no seq or seq -1 (the worker's offline answer) are
 always taken. Chapter counts are matched to rows by source and URL only.
 The view-model lives for the whole run: leaving the page never stops a
 search.
+
+The failure details and recent searches are ``search_details``, the
+language filter ``search_languages``.
 """
 
 from __future__ import annotations
@@ -21,7 +24,9 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
 from ..core.guard import guarded
-from ..models.search import SearchModel, build_row, row_key
+from ..models.search import SearchModel, build_row, library_urls, row_key
+from .search_details import SearchDetailsMixin
+from .search_languages import SearchLanguagesMixin
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -32,12 +37,14 @@ HINT = "Type a title and press Enter to search."
 OFFLINE = "You're offline. Search resumes when the connection comes back."
 NO_SOURCES = "No sources are switched on. Switch some on in Sources."
 EMPTY_HINT = "Try a different title or spelling."
+NO_LANGUAGE_SOURCES = "No source is switched on for the ticked languages."
 IDLE, BUSY, DONE = "idle", "busy", "done"
 SEARCH_EVENTS = ("search_started", "search_result", "search_source_done",
                  "search_source_failed", "search_complete")
 # What QML reads, by position (see ``_current``).
 (STATE, QUERY, MESSAGE, BUSY_TEXT, PROGRESS, PROGRESS_LABEL, HEADLINE, SUMMARY, FAILED,
- EMPTY, CAN_SEARCH, TIP, SOURCES_TEXT, SOURCES_NAME) = range(14)
+ EMPTY, CAN_SEARCH, TIP, SOURCES_TEXT, SOURCES_NAME, FAILURES_OPEN, FAILURES, NOTICE, RECENT,
+ LANGUAGE_AVAILABLE, LANGUAGE_SUMMARY, LANGUAGE_NAME, LANGUAGES, HAS_LANGUAGES) = range(23)
 
 
 def _value(index: int) -> Callable[[Any], Any]:
@@ -50,33 +57,23 @@ def plural(count: int, word: str) -> str:
     return f"{count} {word}" if count == 1 else f"{count} {word}s"
 
 
-def library_urls(manga_list) -> set[str]:
-    """Every source URL of every library series, without a trailing "/"."""
-    urls = set()
-    for manga in manga_list or []:
-        if not isinstance(manga, dict):
-            continue
-        candidates = [manga.get("url")]
-        for source in manga.get("sources") or []:
-            candidates.append(source.get("url") if isinstance(source, dict) else source)
-        for url in candidates:
-            if isinstance(url, str) and url.strip():
-                urls.add(url.strip().rstrip("/"))
-    return urls
-
-
 @QmlElement
 @QmlUncreatable("SearchViewModel is provided by App")
-class SearchViewModel(QObject):
+class SearchViewModel(SearchDetailsMixin, SearchLanguagesMixin, QObject):
     """The Search page's state. Reads the controller's config at each
-    search (it can be replaced) and never caches it."""
+    search (it can be replaced) and never caches it. ``seams`` gives the
+    languages (None: no filter), ``settings`` keeps the ticked ones and
+    ``clipboard(text)`` takes copied text (None: the system clipboard)."""
 
     changed = Signal()
     focusRequested = Signal()
     addRequested = Signal(str, str, str)  # title, url, source
+    queryChosen = Signal(str)  # the page puts it in the field
+    copied = Signal()
 
     def __init__(self, controller: Any = None, nav: Any = None,
-                 parent: QObject | None = None) -> None:
+                 parent: QObject | None = None, *, seams: Any = None, settings: Any = None,
+                 clipboard: Callable[[str], None] | None = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._nav = nav
@@ -91,6 +88,8 @@ class SearchViewModel(QObject):
         self._counts: dict[str, int] = {}
         self._library: set[str] = set()
         self._sources_text = ""  # "14 of 311" once known
+        self._details_init(clipboard)
+        self._languages_init(seams, settings)
         network = getattr(controller, "network", None)
         self._online = bool(network.is_online) if network is not None else True
         if not self._online:
@@ -131,6 +130,15 @@ class SearchViewModel(QObject):
     searchTip = Property(str, _value(TIP), notify=changed)
     sourcesText = Property(str, _value(SOURCES_TEXT), notify=changed)
     sourcesName = Property(str, _value(SOURCES_NAME), notify=changed)
+    failuresOpen = Property(bool, _value(FAILURES_OPEN), notify=changed)
+    failures = Property(list, _value(FAILURES), notify=changed)
+    failuresNotice = Property(str, _value(NOTICE), notify=changed)
+    recent = Property(list, _value(RECENT), notify=changed)
+    languageAvailable = Property(bool, _value(LANGUAGE_AVAILABLE), notify=changed)
+    languageSummary = Property(str, _value(LANGUAGE_SUMMARY), notify=changed)
+    languageName = Property(str, _value(LANGUAGE_NAME), notify=changed)
+    languages = Property(list, _value(LANGUAGES), notify=changed)
+    hasLanguages = Property(bool, _value(HAS_LANGUAGES), notify=changed)
 
     # ── slots ───────────────────────────────────────────────────────
 
@@ -152,15 +160,20 @@ class SearchViewModel(QObject):
             return
         from ....search import compute_search_sources
 
-        sources = compute_search_sources(controller.config)
+        enabled = compute_search_sources(controller.config)
         self._library = library_urls(controller.config.get("manga", []))
-        self._refresh_sources(len(sources))
-        if not sources:
+        self._refresh_sources(len(enabled))
+        if not enabled:
             self._idle(NO_SOURCES)
+            return
+        sources = self._searched(enabled)
+        if not sources:
+            self._idle(NO_LANGUAGE_SOURCES)
             return
         self._total = len(sources)
         self._state = BUSY
         self._query = query
+        self._record(query)
         self._seq = controller.worker.search_manga(query, sources)
         self._announce()
 
@@ -181,6 +194,50 @@ class SearchViewModel(QObject):
         if not values or values.get("inLibrary"):
             return
         self.addRequested.emit(values["title"], values["url"], values["source"])
+
+    @Slot()
+    @guarded
+    def toggleFailures(self) -> None:
+        """Show or hide why the sources failed (nothing without failures)."""
+        self._toggle_failures()
+        self._announce()
+
+    @Slot()
+    @guarded
+    def copyFailures(self) -> None:
+        """Put every failure's whole redacted text on the clipboard."""
+        if self._copy_failures():
+            self.copied.emit()
+
+    @Slot()
+    @guarded
+    def installBrowser(self) -> None:
+        """Where the browser components are installed."""
+        if self._nav is not None:
+            self._nav.openSettings("advanced")
+
+    @Slot(str)
+    @guarded
+    def runRecent(self, text: str) -> None:
+        """Search a recent query again; the page puts it in the field."""
+        query = str(text or "").strip()
+        if not query:
+            return
+        self.queryChosen.emit(query)
+        self.search(query)
+
+    @Slot(str)
+    @guarded
+    def toggleLanguage(self, code: str) -> None:
+        """Tick or untick a language; a running search goes on as it is."""
+        self._toggle_language(code)
+        self._announce()
+
+    @Slot()
+    @guarded
+    def clearLanguages(self) -> None:
+        self._clear_languages()
+        self._announce()
 
     @Slot()
     @guarded
@@ -233,7 +290,8 @@ class SearchViewModel(QObject):
         if key in self._results:
             return
         self._results[key] = dict(data)
-        self._model.add(build_row(data, in_library=self._in_library(url)))
+        self._model.add(build_row(data, in_library=self._in_library(url),
+                                  language=self._language_label(source)))
         self._announce()
         controller = self._controller
         if controller is None or not controller.config.get("gui.search_chapter_counts", True):
@@ -256,6 +314,7 @@ class SearchViewModel(QObject):
             return
         self._answered += 1
         self._failed += 1
+        self._failures.add(data.get("source"), data.get("error"))
         self._announce()
 
     @guarded
@@ -309,7 +368,10 @@ class SearchViewModel(QObject):
                 return
             from ....search import compute_search_sources
 
-            self._refresh_sources(len(compute_search_sources(controller.config)))
+            enabled = compute_search_sources(controller.config)
+            self._refresh_sources(len(enabled))
+            self._read_languages(enabled)
+            self._read_recent()
             self._read_library()
             self._announce()
         except Exception:
@@ -333,7 +395,8 @@ class SearchViewModel(QObject):
     def _update_row(self, key: str) -> None:
         result = self._results[key]
         row = build_row(result, in_library=self._in_library(str(result.get("url") or "")),
-                        count=self._counts.get(key))
+                        count=self._counts.get(key),
+                        language=self._language_label(str(result.get("source") or "")))
         self._model.set_row(key, row)
 
     def _in_library(self, url: str) -> bool:
@@ -346,6 +409,7 @@ class SearchViewModel(QObject):
         self._results.clear()
         self._counts.clear()
         self._model.clear()
+        self._clear_failures()
 
     def _idle(self, message: str) -> None:
         self._state = IDLE
@@ -368,9 +432,10 @@ class SearchViewModel(QObject):
                 f"{answered} of {plural(total, 'source')} answered",
                 plural(rows, "result") if rows else "No results",
                 f"{answered - failed} of {plural(total, 'source')} answered",
-                f"{failed} failed" if failed else "",
+                f"{failed} failed · Failure details" if failed else "",
                 EMPTY_HINT if done and rows == 0 else "",
-                self._online, "" if self._online else OFFLINE, enabled, name)
+                self._online, "" if self._online else OFFLINE, enabled, name,
+                *self._details_values(), *self._language_values())
 
     def _announce(self) -> None:
         """``changed`` once, when a value QML reads differs."""

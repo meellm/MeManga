@@ -44,6 +44,8 @@ FILE_RULES = {
     # The fullscreen bars' policy is plain values; its mixin needs a timer.
     "reader/fullscreen.py": {},
     "viewmodels/reader_fullscreen.py": {"QtCore": ANY},
+    # Why sources failed is plain text work.
+    "core/search_failures.py": {},
 }
 # Single files that may import more than their layer.
 EXTRA = {"platform/pickers.py": {"QtWidgets": ANY}}

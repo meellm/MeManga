@@ -2,7 +2,8 @@
 with a fake worker: the top block, searching by Return and by the button,
 the busy and finished states, the result rows, "In library", Ctrl+K and
 Ctrl+F, offline, the Sources pill, Tab order, a streamed row keeping
-focus, and dark at 900 x 600."""
+focus, and dark at 900 x 600; (S18) the Language pill and its panel, the
+recent chips and the failure panel."""
 
 from __future__ import annotations
 
@@ -11,9 +12,12 @@ from types import SimpleNamespace
 import pytest
 
 from .series_fakes import Config
-from .test_library_shelf import _accessible, _activate, _click, _key, _resize, _scene, _type
+from .test_library_shelf import (_accessible, _activate, _click, _key, _one, _resize, _scene,
+                                 _type)
 
 LIBRARY_URL = "https://mangadex.org/title/kept"
+CODES = ("en", "es", "fr", "de", "it", "pt", "tr", "ru", "id", "vi", "th", "ar", "ja", "ko",
+         "zh")
 
 
 class Worker:
@@ -31,6 +35,19 @@ class Worker:
         self.counts.append(url)
 
 
+class Recent:
+    """The state's recent searches."""
+
+    def __init__(self):
+        self.queries = []
+
+    def add_search_query(self, query, limit=8):
+        self.queries = ([query] + [q for q in self.queries if q != query])[:limit]
+
+    def get_recent_searches(self, limit=8):
+        return self.queries[:limit]
+
+
 @pytest.fixture
 def searching(quick_services):
     """The Search page's view-model over a fake controller, installed
@@ -41,18 +58,46 @@ def searching(quick_services):
     events = EventBus()
     config = Config({"manga": [{"title": "Kept", "url": LIBRARY_URL + "/"}]})
     config.set("gui.search_chapter_counts", False)
+    toasts, copied = [], []
     controller = SimpleNamespace(config=config, events=events, worker=Worker(),
-                                 network=SimpleNamespace(is_online=True))
+                                 network=SimpleNamespace(is_online=True), state=Recent(),
+                                 toast=lambda text, kind="info": toasts.append((text, kind)))
     quick_services.search.close()
-    vm = SearchViewModel(controller, quick_services.nav)
-    quick_services.search = vm
+    made = SimpleNamespace(controller=controller, worker=controller.worker, toasts=toasts,
+                           copied=copied)
+
+    def build(**kw):
+        """A new view-model (``seams``, ``settings``) in place of the last."""
+        if getattr(made, "vm", None) is not None:
+            made.vm.close()
+        made.vm = SearchViewModel(controller, quick_services.nav, clipboard=copied.append, **kw)
+        quick_services.search = made.vm
 
     def send(event, **data):
         events.publish(event, data)
         events.poll()
 
-    yield SimpleNamespace(vm=vm, controller=controller, worker=controller.worker, send=send)
-    vm.close()
+    build()
+    made.build, made.send = build, send
+    yield made
+    made.vm.close()
+
+
+@pytest.fixture
+def languages(request, searching, quick_services):
+    """The view-model with a language seam: the first ``param`` (2) of the
+    enabled sources get the first languages of CODES. Ask for it before
+    ``page``."""
+    from memanga.gui.quick.seams import Seams
+    from memanga.gui.quick.seams.languages import FakeLanguages
+    from memanga.search import compute_search_sources
+
+    count = getattr(request, "param", 2)
+    domains = compute_search_sources(searching.controller.config)
+    table = dict(zip(domains, CODES[:count]))
+    searching.build(seams=Seams(languages=FakeLanguages(table)),
+                    settings=quick_services.settings)
+    return table
 
 
 @pytest.fixture
@@ -344,4 +389,235 @@ def test_dark_and_narrow_have_no_overlap(qtbot, page, searching, quick_window, f
     field, button = find(page, "searchField"), find(page, "searchButton")
     assert _box(field)[0] + _box(field)[2] <= _box(button)[0]
     quick_window.services.appearance.setTheme("light")
+    assert_quiet(quick_window)
+
+
+# ── S18 ─────────────────────────────────────────────────────────────
+
+
+def _panel(page):
+    from PySide6.QtCore import QObject
+
+    panel = page.findChild(QObject, "languagePanel")
+    assert panel is not None
+    return panel
+
+
+def _open_panel(qtbot, quick_window, page, find):
+    _click(quick_window, find(page, "languagePill"))
+    panel = _panel(page)
+    qtbot.waitUntil(lambda: panel.property("opened") is True, timeout=2000)
+    return panel
+
+
+def _shown(named_items, panel, name="languageRow"):
+    rows = [r for r in named_items(panel.property("contentItem"), name)
+            if r.property("visible")]
+    return sorted(rows, key=lambda r: _scene(r).y())
+
+
+def _failed(searching, *failures, complete=True):
+    """A search with one result and ``failures`` as (source, error)."""
+    seq = _results(searching, "Alpha", complete=False)
+    for source, error in failures:
+        searching.send("search_source_failed", source=source, error=error, seq=seq)
+    if complete:
+        searching.send("search_complete", query="query", seq=seq)
+    return seq
+
+
+# 27
+def test_the_pills(languages, page, quick_window, find, assert_quiet):
+    language, sources = find(page, "languagePill"), find(page, "sourcesPill")
+    assert language.property("visible") is True
+    x, y, width, height = _box(language)
+    assert (x, y) == pytest.approx((90, 265), abs=1)
+    assert height == pytest.approx(31, abs=2)
+    assert _box(sources)[:2] == pytest.approx((x + width + 8, y), abs=1)
+    assert find(language, "pillValue").property("text") == "All"
+    assert find(language, "pillMark").property("font").pixelSize() == 10
+    assert _accessible(language).property("name") == (
+        "Language, All. Opens the language list.")
+    assert_quiet(quick_window)
+
+
+# 28
+def test_the_language_panel_opens_under_the_pill(qtbot, languages, page, quick_window, find,
+                                                  named_items, assert_quiet):
+    _activate(qtbot, quick_window)
+    panel = _open_panel(qtbot, quick_window, page, find)
+    background = panel.property("background")
+    assert _box(background)[:3] == pytest.approx((90, 307, 280), abs=1)
+    (field,) = named_items(panel.property("contentItem"), "languageFind")
+    qtbot.waitUntil(lambda: field.property("activeFocus") is True, timeout=2000)
+    fx, fy, fwidth, _fh = _box(field)
+    assert (fx, fy, fwidth) == pytest.approx((102, 319, 256), abs=1)
+    assert [r.property("label") for r in _shown(named_items, panel)] == ["English", "Spanish"]
+    assert_quiet(quick_window)
+
+
+# 29
+def test_ticking_keeps_the_panel_open_and_updates_the_pill(qtbot, languages, page,
+                                                         quick_window, find, named_items,
+                                                         assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    panel = _open_panel(qtbot, quick_window, page, find)
+    value = find(find(page, "languagePill"), "pillValue")
+    english = _shown(named_items, panel)[0]
+    _click(quick_window, english)
+    qtbot.waitUntil(lambda: value.property("text") == "English", timeout=2000)
+    assert panel.property("visible") is True
+    assert english.property("ticked") is True
+    assert _accessible(english).property("checked") is True
+    (field,) = named_items(panel.property("contentItem"), "languageFind")
+    field.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Down)
+    (rows,) = named_items(panel.property("contentItem"), "languageList")
+    assert rows.property("activeFocus") is True and rows.property("currentIndex") == 0
+    _key(quick_window, Qt.Key.Key_Space)
+    qtbot.waitUntil(lambda: value.property("text") == "All", timeout=2000)
+    assert panel.property("visible") is True
+    _key(quick_window, Qt.Key.Key_Up)
+    assert field.property("activeFocus") is True
+    assert_quiet(quick_window)
+
+
+# 30
+def test_the_find_field_filters_the_list(qtbot, languages, page, quick_window, find,
+                                         named_items, assert_quiet):
+    _activate(qtbot, quick_window)
+    panel = _open_panel(qtbot, quick_window, page, find)
+    (field,) = named_items(panel.property("contentItem"), "languageFind")
+    qtbot.waitUntil(lambda: field.property("activeFocus") is True, timeout=2000)
+    _type(quick_window, "spa")
+    qtbot.waitUntil(lambda: len(_shown(named_items, panel)) == 1, timeout=2000)
+    assert _shown(named_items, panel)[0].property("label") == "Spanish"
+    (none,) = named_items(panel.property("contentItem"), "languageNoMatch")
+    assert none.property("visible") is False
+    _type(quick_window, "zz")
+    qtbot.waitUntil(lambda: none.property("visible") is True, timeout=2000)
+    assert none.property("text") == "No language matches."
+    assert_quiet(quick_window)
+
+
+# 31
+def test_esc_closes_and_returns_focus_to_the_pill(qtbot, languages, page, quick_window, find,
+                                                  named_items, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    pill = find(page, "languagePill")
+    pill.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Space)
+    panel = _panel(page)
+    qtbot.waitUntil(lambda: panel.property("opened") is True, timeout=2000)
+    (field,) = named_items(panel.property("contentItem"), "languageFind")
+    qtbot.waitUntil(lambda: field.property("activeFocus") is True, timeout=2000)
+    _key(quick_window, Qt.Key.Key_Escape)
+    qtbot.waitUntil(lambda: panel.property("visible") is False, timeout=2000)
+    qtbot.waitUntil(lambda: pill.property("activeFocus") is True, timeout=2000)
+    _click(quick_window, pill)
+    qtbot.waitUntil(lambda: panel.property("opened") is True, timeout=2000)
+    _click(quick_window, pill)
+    qtbot.waitUntil(lambda: panel.property("visible") is False, timeout=2000)
+    assert_quiet(quick_window)
+
+
+# 32
+@pytest.mark.parametrize("languages", [15], indirect=True)
+def test_the_list_never_passes_232(qtbot, languages, page, quick_window, find, named_items,
+                                   assert_quiet):
+    _activate(qtbot, quick_window)
+    panel = _open_panel(qtbot, quick_window, page, find)
+    (rows,) = named_items(panel.property("contentItem"), "languageList")
+    qtbot.waitUntil(lambda: rows.property("contentHeight") > 232, timeout=2000)
+    assert rows.property("height") == pytest.approx(232, abs=0.5)
+    row = _shown(named_items, panel)[0]
+    assert row.property("width") == pytest.approx(256, abs=1)
+    assert row.property("height") == pytest.approx(34, abs=2)
+    assert_quiet(quick_window)
+
+
+# 33
+def test_recent_chips_show_when_idle_and_run(qtbot, page, searching, quick_window, find,
+                                             named_items, assert_quiet):
+    vm = searching.vm
+    for query in ("alpha", "beta", "gamma"):
+        vm.search(query)
+    vm.edited("")
+    chips = find(page, "recentChips")
+    qtbot.waitUntil(lambda: chips.property("visible") is True, timeout=2000)
+    shown = sorted(named_items(chips, "recentChip"), key=lambda c: _scene(c).x())
+    assert [c.property("text") for c in shown] == ["gamma", "beta", "alpha"]
+    message, label = find(page, "searchMessage"), find(page, "recentLabel")
+    assert _box(message)[1] == pytest.approx(340, abs=1)
+    label_y = _box(message)[1] + message.property("height") + 28
+    chips_y = label_y + label.property("height") + 10
+    qtbot.waitUntil(lambda: abs(_box(label)[1] - label_y) <= 1
+                    and abs(_box(shown[0])[1] - chips_y) <= 1, timeout=2000)
+    assert _accessible(shown[0]).property("name") == "Search for gamma again"
+    _click(quick_window, shown[0])
+    field = find(page, "searchField")
+    assert field.property("text") == "gamma"
+    assert vm.property("state") == "busy" and searching.worker.searches[-1] == "gamma"
+    qtbot.waitUntil(lambda: chips.property("visible") is False, timeout=2000)
+    assert_quiet(quick_window)
+
+
+# 34
+def test_the_failure_panel(qtbot, page, searching, quick_window, find, named_items,
+                           assert_quiet):
+    _failed(searching, ("a.com", "boom"), ("b.com", "Playwright missing: playwright install"))
+    link = find(page, "searchFailed")
+    qtbot.waitUntil(lambda: link.property("visible") is True, timeout=2000)
+    assert link.property("text") == "2 failed · Failure details"
+    assert _accessible(link).property("name") == "2 failed. Show failure details"
+    _click(quick_window, link)
+    panel = find(page, "failurePanel")
+    qtbot.waitUntil(lambda: panel.property("visible") is True, timeout=2000)
+    line = find(page, "searchSummaryLine")
+    (result,) = [r for r in named_items(page, "resultRow") if r.property("visible")]
+
+    def placed():
+        _x, top, _w, tall = _box(panel)
+        return (abs(top - (_box(line)[1] + line.property("height") + 12)) <= 1
+                and abs(_box(result)[1] - (top + tall + 14)) <= 1)
+
+    qtbot.waitUntil(placed, timeout=2000)
+    x, y, width, height = _box(panel)
+    assert (x, width) == pytest.approx((90, 920), abs=1)
+    assert panel.property("radius") == pytest.approx(16)
+    rows = sorted(named_items(panel, "failureRow"), key=lambda r: _scene(r).y())
+    assert len(rows) == 2
+    assert _box(rows[0])[:2] == pytest.approx((108, y + 14), abs=1)
+    assert _box(rows[1])[1] - (_box(rows[0])[1] + rows[0].property("height")) == (
+        pytest.approx(8, abs=0.5))
+    assert [_one(named_items, r, "failureInstall").property("visible") for r in rows] == [
+        False, True]
+    assert _accessible(rows[0]).property("name") == "a.com: boom"
+    _click(quick_window, _one(named_items, rows[1], "failureInstall"))
+    assert quick_window.services.nav.page == "settings"
+    assert_quiet(quick_window)
+
+
+# 35
+def test_copy_details_is_reachable_by_tab_and_activates_with_return(
+        qtbot, page, searching, quick_window, find, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    _failed(searching, ("a.com", "boom"))
+    link = find(page, "searchFailed")
+    qtbot.waitUntil(lambda: link.property("visible") is True, timeout=2000)
+    link.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Return)
+    panel = find(page, "failurePanel")
+    qtbot.waitUntil(lambda: panel.property("visible") is True, timeout=2000)
+    _key(quick_window, Qt.Key.Key_Tab)
+    assert _focused_name(quick_window) == "failuresCopy"
+    _key(quick_window, Qt.Key.Key_Return)
+    assert searching.copied == ["a.com: boom"]
+    assert searching.toasts == [("Failure details copied.", "info")]
     assert_quiet(quick_window)

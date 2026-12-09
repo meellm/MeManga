@@ -14,6 +14,7 @@ T.AbstractButton {
     property string label
     property string value
     property string mark: "›"
+    property real markPx: 13
     property string a11yName: label
 
     topPadding: 7
@@ -65,7 +66,7 @@ T.AbstractButton {
             anchors.verticalCenter: parent.verticalCenter
             pal: root.pal
             tone: "ink3"
-            font: Theme.sans(13)
+            font: Theme.sans(root.markPx)
             text: root.mark
             Accessible.ignored: true
         }
