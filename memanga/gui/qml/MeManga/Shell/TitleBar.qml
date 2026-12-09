@@ -1,5 +1,8 @@
 // The title bar: wordmark, page tabs, the check status, the notifications
-// bell and "Add manga". Tab order follows the visual order.
+// bell and "Add manga". Tab order follows the visual order. While MeManga
+// draws its own title bar it also moves the window (a drag on its empty
+// part, a double click maximises) and ends with the window buttons, 22 px
+// after "Add manga" (`chrome.rightInset`).
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -36,6 +39,12 @@ Item {
     Rectangle {
         anchors.fill: parent
         color: root.pal.bg
+    }
+
+    // Under every control of the bar.
+    DragArea {
+        objectName: "titleDrag"
+        chrome: root.chrome
     }
 
     Heading {
@@ -140,5 +149,12 @@ Item {
         size: "m"
         text: qsTr("Add manga")
         onClicked: root.addRequested()
+    }
+
+    WindowButtons {
+        anchors.right: parent.right
+        anchors.top: parent.top
+        pal: root.pal
+        chrome: root.chrome
     }
 }

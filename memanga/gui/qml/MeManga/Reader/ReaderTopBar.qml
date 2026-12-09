@@ -7,6 +7,10 @@
 // elides, the chapter text never does. A 1 px sunk2 line closes the bar
 // at its bottom edge. Tab order: Back, Prev, Next, the layouts, View,
 // Zoom out, Zoom in, Fullscreen. `menuOpen`: the View menu is open.
+// While MeManga draws its own title bar this bar is the title bar: a
+// drag on its empty part moves the window, a double click maximises,
+// and the window buttons end it; its controls keep clear of them
+// (`chrome.readerLeftInset`, `readerRightInset`).
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -20,6 +24,7 @@ Rectangle {
     required property Scheme pal
     // The page's key item (focus after a menu opened with the pointer).
     property Item keyTarget: null
+    property WindowChrome chrome: App.chrome
     readonly property Item backButton: back
     readonly property bool menuOpen: viewMenu.visible
 
@@ -36,11 +41,17 @@ Rectangle {
         color: root.pal.sunk2
     }
 
+    // Under every control of the bar.
+    DragArea {
+        objectName: "readerDrag"
+        chrome: root.chrome
+    }
+
     ReaderBarButton {
         id: back
 
         objectName: "readerBack"
-        x: 14
+        x: 14 + root.chrome.readerLeftInset
         y: Math.round((root.height - 1 - height) / 2)
         vm: root.vm
         pal: root.pal
@@ -201,10 +212,17 @@ Rectangle {
     ReaderFullscreenButton {
         id: fullscreen
 
-        x: root.width - 14 - width
+        x: root.width - root.chrome.readerRightInset - 14 - width
         y: Math.round((root.height - 1 - height) / 2)
         vm: root.vm
         pal: root.pal
+    }
+
+    WindowButtons {
+        anchors.right: parent.right
+        anchors.top: parent.top
+        pal: root.pal
+        chrome: root.chrome
     }
 
     ViewMenu {

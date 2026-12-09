@@ -33,3 +33,6 @@ MenuItem 1.0 MenuItem.qml
 MenuSection 1.0 MenuSection.qml
 MenuSeparator 1.0 MenuSeparator.qml
 PageScroller 1.0 PageScroller.qml
+WindowButton 1.0 WindowButton.qml
+WindowButtons 1.0 WindowButtons.qml
+DragArea 1.0 DragArea.qml

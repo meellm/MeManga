@@ -2,7 +2,10 @@
 // bar), the page host below it, dialogs and toasts above both, and the
 // global shortcuts (off while a dialog is open; Ctrl is Command on macOS).
 // A close goes through App.closeFlow, which asks, saves and waits first
-// and closes the window again when it is done.
+// and closes the window again when it is done. While MeManga draws its
+// own frame (`App.chrome.frameless`, fixed for the run) the window has no
+// system frame: a 1 px line marks its edge and the resize borders lie
+// over the pages, both only while it is neither maximised nor fullscreen.
 import QtQuick
 import MeManga.Backend
 import MeManga.Theme
@@ -17,6 +20,7 @@ Window {
     signal addRequested()
 
     objectName: "appWindow"
+    flags: App.chrome.frameless ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
     visible: true
     title: App.windowTitle
     width: Metrics.windowWidth
@@ -136,6 +140,19 @@ Window {
         sequences: ["Alt+Left", "Ctrl+["]
         enabled: root.shortcutsOn && App.nav.canGoBack
         onActivated: App.nav.back()
+    }
+
+    Rectangle {
+        objectName: "windowEdge"
+        anchors.fill: parent
+        visible: App.chrome.frameless && !App.chrome.maximized && !App.chrome.fullscreen
+        color: "transparent"
+        border.width: 1
+        border.color: root.pal.line
+    }
+
+    ResizeBorders {
+        chrome: App.chrome
     }
 
     DialogHost {

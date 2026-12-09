@@ -11,3 +11,4 @@ PageHost 1.0 PageHost.qml
 PageSlot 1.0 PageSlot.qml
 StatusIndicator 1.0 StatusIndicator.qml
 OfflineBanner 1.0 OfflineBanner.qml
+ResizeBorders 1.0 ResizeBorders.qml

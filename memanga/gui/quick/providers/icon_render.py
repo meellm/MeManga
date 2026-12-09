@@ -26,7 +26,8 @@ logger = logging.getLogger("memanga.gui.quick")
 ICON_NAMES = ("bell", "check", "chevron-down", "chevron-left", "chevron-right", "close", "copy",
               "download", "external", "folder", "fullscreen", "fullscreen-exit", "grid",
               "layout-continuous", "layout-double", "layout-single", "list", "minus", "more",
-              "pencil", "plus", "retry", "search")
+              "pencil", "plus", "retry", "search", "window-close", "window-maximize",
+              "window-minimize", "window-restore")
 MAX_PX = 512
 CACHE_SIZE = 256
 
