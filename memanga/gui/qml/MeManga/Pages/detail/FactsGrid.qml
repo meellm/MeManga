@@ -63,7 +63,7 @@ Item {
             x: (index % root.columns) * (root.cellWidth + 22)
             y: Math.floor(index / root.columns) * (root.cellHeight + 12)
             width: root.cellWidth
-            height: linked ? labelLine.y + labelLine.height : root.cellHeight
+            height: linked && !link.beside ? link.y + link.height : root.cellHeight
 
             Binding {
                 when: cell.last
@@ -80,33 +80,36 @@ Item {
                 text: cell.fact.value || ""
             }
 
-            Flow {
-                id: labelLine
+            Label {
+                id: label
 
+                objectName: "factLabel"
                 y: valueProbe.implicitHeight + 2
-                width: parent.width
-                spacing: 6
+                width: Math.min(implicitWidth, parent.width)
+                pal: root.pal
+                tone: "ink3"
+                font: labelProbe.font
+                text: cell.fact.label || ""
+            }
 
-                Label {
-                    objectName: "factLabel"
-                    width: Math.min(implicitWidth, labelLine.width)
-                    // Level with the link's text beside it.
-                    topPadding: cell.linked ? 2 : 0
-                    pal: root.pal
-                    tone: "ink3"
-                    font: labelProbe.font
-                    text: cell.fact.label || ""
-                }
+            // Beside the label on its baseline when both fit, else on its
+            // own line 2 px below; its padding and ring may reach outside
+            // the cell.
+            LinkButton {
+                id: link
 
-                LinkButton {
-                    objectName: cell.linked ? "checkNow" : ""
-                    visible: cell.linked
-                    pal: root.pal
-                    px: 12
-                    text: root.checking ? qsTr("Checking…") : qsTr("Check now")
-                    enabled: !root.checking
-                    onClicked: root.checkRequested()
-                }
+                readonly property bool beside: label.implicitWidth + 6 + implicitWidth <= cell.width
+
+                objectName: cell.linked ? "checkNow" : ""
+                x: beside ? label.width + 6 : 0
+                y: beside ? label.y + label.baselineOffset - baselineOffset
+                          : label.y + label.height + 2
+                visible: cell.linked
+                pal: root.pal
+                px: 12
+                text: root.checking ? qsTr("Checking…") : qsTr("Check now")
+                enabled: !root.checking
+                onClicked: root.checkRequested()
             }
         }
     }

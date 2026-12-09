@@ -240,10 +240,87 @@ def test_back_link_and_shortcut(qtbot, page, quick_window, series, find, assert_
 def test_back_link_metrics(page, quick_window, find, named_items, assert_quiet):
     link = find(page, "backLink")
     text = _one(named_items, link, "buttonText")
-    assert link.property("y") == 4
+    # The link's own 2 px padding above and below does not count.
+    assert link.property("y") == 2
     assert text.property("leftPadding") == 18
     assert _scene_x(link) + 18 == pytest.approx(33 + 12 + 6, abs=1)
-    assert find(page, "backRow").property("height") == link.property("height") + 22
+    assert find(page, "backRow").property("height") == link.property("height") - 4 + 22
+    assert_quiet(quick_window)
+
+
+def _scene_y(item):
+    from PySide6.QtCore import QPointF
+
+    return item.mapToScene(QPointF(0, 0)).y()
+
+
+def test_the_top_follows_the_prototype(page, quick_window, find, named_items, assert_quiet):
+    """The prototype at 1100 x 750: line-height 1 for the title and the
+    progress number (a box of the CSS height, the text centred in it)."""
+    cover = find(page, "detailCover")
+    box = find(page, "detailTitleBox")
+    title = find(page, "detailTitle")
+    assert _scene_y(cover) == pytest.approx(107, abs=1)
+    assert _scene_y(box) == pytest.approx(107, abs=1)
+    assert box.property("height") == pytest.approx(62)
+    assert title.property("lineCount") == 1
+    centre = title.property("y") + title.property("height") / 2
+    assert centre == pytest.approx(31, abs=1)
+    author = find(page, "detailAuthor")
+    pills = find(page, "statusPills")
+    assert _scene_y(author) == pytest.approx(107 + 62 + 8, abs=1)
+    assert _scene_y(pills) == pytest.approx(
+        _scene_y(author) + author.property("height") + 18, abs=1)
+    card = find(page, "progressCard")
+    assert _scene_y(card) == pytest.approx(_scene_y(pills) + pills.property("height") + 22,
+                                           abs=1)
+    assert card.property("height") == pytest.approx(160, abs=2)
+    assert _scene_y(find(page, "readBar")) - _scene_y(card) == pytest.approx(80, abs=1)
+    assert _scene_y(find(page, "factsGrid")) - _scene_y(card) == pytest.approx(104, abs=1)
+    number = find(page, "readNumber")
+    assert number.property("y") + number.property("height") / 2 == pytest.approx(23, abs=1)
+    options = find(page, "optionCards")
+    assert _scene_y(options) == pytest.approx(_scene_y(card) + card.property("height") + 14,
+                                              abs=1)
+    # "Check now" fits beside its label: the last cell is no taller.
+    grid = find(page, "factsGrid")
+    cells = [_one(named_items, grid, f"fact_{i}") for i in range(3)]
+    assert cells[2].property("height") == pytest.approx(cells[0].property("height"))
+    link = find(page, "checkNow")
+    label = _one(named_items, cells[2], "factLabel")
+    assert link.property("x") == pytest.approx(label.property("width") + 6)
+    assert (_scene_y(link) + link.property("baselineOffset")
+            == pytest.approx(_scene_y(label) + label.property("baselineOffset"), abs=1))
+    assert_quiet(quick_window)
+
+
+def test_the_column_is_1208_wide_at_1600(qtbot, page, quick_window, find, assert_quiet):
+    _resize(qtbot, quick_window, 1600, 900)
+    main = find(page, "detailMain")
+    cover = find(page, "detailCover")
+    qtbot.waitUntil(lambda: _scene_x(cover) == pytest.approx(196, abs=1), timeout=2000)
+    assert _scene_x(main) + main.property("width") == pytest.approx(1404, abs=1)
+    assert_quiet(quick_window)
+
+
+def test_a_link_too_wide_for_its_cell_takes_its_own_line(quick_window, make_item, named_items,
+                                                         assert_quiet):
+    grid = make_item("""import QtQuick
+import MeManga.Pages
+import MeManga.Theme
+FactsGrid {
+    width: 150
+    pal: Theme.palette
+    checkable: true
+    facts: [{ value: "Not checked yet", label: "Last checked by hand" }]
+}""")
+    (cell,) = [_one(named_items, grid, "fact_0")]
+    link = _one(named_items, cell, "checkNow")
+    label = _one(named_items, cell, "factLabel")
+    assert link.property("x") == 0
+    assert link.property("y") == pytest.approx(label.property("y") + label.property("height") + 2)
+    assert cell.property("height") == pytest.approx(link.property("y") + link.property("height"))
+    assert grid.property("height") == pytest.approx(cell.property("height"))
     assert_quiet(quick_window)
 
 

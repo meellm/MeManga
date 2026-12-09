@@ -1,5 +1,7 @@
 // The series' progress: the chapters read in large type over the count and
-// the percentage, the read bar, then the facts with "Check now".
+// the percentage, the read bar, then the facts with "Check now". The
+// number has CSS line-height 1: the layout counts a 46 px box with the
+// number centred in it.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -29,6 +31,7 @@ Card {
             id: number
 
             objectName: "readNumber"
+            y: (46 - height) / 2
             pal: root.pal
             font: Theme.serif(46)
             lineHeightMode: Text.FixedHeight
@@ -63,7 +66,7 @@ Card {
         ReadBar {
             id: bar
 
-            y: number.height + 14
+            y: 46 + 14
             width: content.width
             pal: root.pal
             readFraction: root.progress.readFraction || 0

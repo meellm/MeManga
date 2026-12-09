@@ -5,7 +5,9 @@
 // smallest window leaves more than the 726 px they need side by side. The
 // tab order follows the items: back, read, the pills, Check now, the
 // options, then the chapters. Alt+Left / Ctrl+[ (the window's back
-// shortcut) return to the library.
+// shortcut) return to the library. A text whose CSS line height is below
+// its natural one (the title, the progress number) sits centred in an
+// item of the CSS height, which is what the layout uses.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -30,19 +32,22 @@ Item {
         objectName: "pageScroller"
         anchors.fill: parent
         pal: root.pal
-        maxWidth: Metrics.pageMaxWidth
+        // The prototype's 1280 px border box less its 36 px padding each
+        // side: min(1280, W) - 2 * pad equals this at every width.
+        maxWidth: 1208
         spacing: 0
 
         Item {
             objectName: "backRow"
             width: parent ? parent.width : 0
-            height: backLink.height + 22
+            // The link's own 2 px top and bottom padding do not count.
+            height: backLink.height - 4 + 22
 
             LinkButton {
                 id: backLink
 
                 objectName: "backLink"
-                y: 4
+                y: 2
                 pal: root.pal
                 text: qsTr("Library")
                 glyph: "chevron-left"
@@ -82,18 +87,29 @@ Item {
                 x: columns.leftWidth + 36
                 width: Math.max(0, columns.width - x)
 
-                Heading {
-                    objectName: "detailTitle"
+                // CSS line-height 1: one line is round(titlePx) high; the
+                // glyphs may reach outside the box.
+                Item {
+                    objectName: "detailTitleBox"
                     width: parent.width
-                    pal: root.pal
-                    px: root.titlePx
-                    spacing: -1.2
-                    lineHeightMode: Text.FixedHeight
-                    lineHeight: Math.round(root.titlePx)
-                    wrapMode: Text.WordWrap
-                    maximumLineCount: 3
-                    elide: Text.ElideRight
-                    text: root.vm.title
+                    height: Math.max(1, title.lineCount) * Math.round(root.titlePx)
+
+                    Heading {
+                        id: title
+
+                        objectName: "detailTitle"
+                        y: (parent.height - height) / 2
+                        width: parent.width
+                        pal: root.pal
+                        px: root.titlePx
+                        spacing: -1.2
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: Math.round(root.titlePx)
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 3
+                        elide: Text.ElideRight
+                        text: root.vm.title
+                    }
                 }
 
                 Item {
