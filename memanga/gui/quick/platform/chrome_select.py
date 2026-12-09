@@ -31,6 +31,7 @@ from .chrome import (
     FAILED_FILTER,
     FAILED_INSTALL,
     FAILED_MOVE,
+    FAILED_REAPPLY,
     FAILED_RESIZE,
     NATIVE,
     WindowChrome,
@@ -49,6 +50,7 @@ DEFAULTS = {"linux": NATIVE, "win32": NATIVE, "darwin": NATIVE}
 BACKENDS = {
     "linux": "memanga.gui.quick.platform.chrome_linux:LinuxChrome",
     "win32": "memanga.gui.quick.platform.chrome_windows:WindowsChrome",
+    "darwin": "memanga.gui.quick.platform.chrome_macos:MacChrome",
 }
 
 # Why ``decide`` chose its mode (logged once at start).
@@ -66,6 +68,8 @@ FAILURE_TEXTS = {
     FAILED_INSTALL: "MeManga's own title bar could not be started. " + NEXT_START,
     FAILED_FILTER: ("MeManga's own title bar stopped working, so the system title bar is used "
                     "from now on."),
+    FAILED_REAPPLY: "MeManga's own title bar could not be kept after a window change. "
+                    + NEXT_START,
 }
 # A run that fell back to the system frame at start.
 FALLBACK_TEXTS = {

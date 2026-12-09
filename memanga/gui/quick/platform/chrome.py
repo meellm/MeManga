@@ -3,7 +3,8 @@ with the system's window controls, and the window actions QML may call.
 
 This class is the native tier: the system frame stays, QML draws no
 window buttons and reserves no inset. A custom backend (``chrome_linux``,
-``chrome_windows``) derives from it and draws the title bar in QML;
+``chrome_windows``, ``chrome_macos``) derives from it and draws the
+title bar in QML;
 ``chrome_select`` decides,
 before the window is made, which one a run uses. A move or a resize the
 system refuses is reported once per run (``failed``), so the next start
@@ -31,6 +32,8 @@ FAILED_RESIZE = "resize"
 FAILED_INSTALL = "install"
 # A backend's handling of the system's messages kept failing.
 FAILED_FILTER = "filter"
+# A backend could not keep its window settings after a state change.
+FAILED_REAPPLY = "reapply"
 
 
 def _virtual(name: str):

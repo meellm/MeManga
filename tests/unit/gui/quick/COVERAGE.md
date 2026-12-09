@@ -1793,3 +1793,19 @@ maps here. Nothing in this slice is proven on Windows itself.
 | A filter that keeps failing, the end of the run | `test_chrome_windows.py::test_three_errors_give_the_title_bar_back_and_report_filter`, `test_release_stops_answering` |
 | Opt-in | `test_chrome_windows.py::test_windows_stays_native_without_the_switch`, `test_chrome_select.py::test_shipped_defaults_are_native_and_the_backends_exist`, `test_settings_general_vm.py::test_the_title_bar_row_is_there_only_where_a_title_bar_of_its_own_exists` |
 | The bars' regions | `tests/qml/test_title_bar_regions.py::test_the_title_bar_reports_its_controls_and_again_after_a_resize`, `test_the_reader_bar_reports_its_controls`, `test_under_the_system_caption_the_drag_area_takes_nothing` |
+
+## S47
+
+MeManga's own title bar on macOS under the system's real traffic
+lights, opt-in. New in the Qt Quick interface: the widget window always
+used the system title bar, so no widget test maps here. Nothing in this
+slice is proven on macOS itself.
+
+| Row | Qt Quick tests |
+|---|---|
+| The Objective-C bridge | `test_objc_bridge.py::test_load_raises_os_error_without_the_library`, `test_load_types_the_runtime_functions`, `test_send_casts_to_the_call_s_prototype_and_passes_the_arguments`, `test_a_null_receiver_or_a_wrong_count_raises_before_any_call`, `test_selectors_are_registered_once_and_classes_must_exist`, `test_responds_asks_respondsToSelector_with_a_boolean_result`, `test_the_module_imports_without_the_library`, `test_the_real_runtime_answers_nsobject_class` (macOS runners) |
+| Install, the toolbar and their failures | `test_chrome_macos.py::test_install_sets_the_three_values_in_order_and_attaches_the_toolbar`, `test_without_the_toolbar_calls_the_three_values_still_apply`, `test_before_macos_11_the_toolbar_has_no_style`, `test_a_null_window_changes_nothing_and_is_recorded`, `test_a_missing_runtime_is_an_install_failure`, `test_a_failure_after_the_mask_restores_the_saved_values` |
+| The insets | `test_chrome_macos.py::test_insets_windowed_and_in_fullscreen` |
+| After a state change | `test_chrome_macos.py::test_a_lost_setting_is_applied_again_after_a_state_change`, `test_three_failed_reapplies_stop_and_report` |
+| Opt-in | `test_chrome_macos.py::test_macos_stays_native_without_the_switch`, `test_chrome_select.py::test_shipped_defaults_are_native_and_the_backends_exist`, `test_settings_general_vm.py::test_the_title_bar_row_is_there_only_where_a_title_bar_of_its_own_exists` |
+| The bars under the lights | `tests/qml/test_title_bar_macos.py::test_the_app_bar_clears_the_lights`, `test_the_reader_bar_clears_the_lights`, `test_a_drag_beside_the_lights_moves_and_a_double_click_zooms`, `test_with_the_insets_at_zero_the_bars_are_as_with_the_system_frame` |
