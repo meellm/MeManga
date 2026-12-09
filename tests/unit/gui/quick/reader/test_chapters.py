@@ -4,7 +4,12 @@
 
 from __future__ import annotations
 
-from memanga.gui.quick.reader.chapters import Order, insert, sort_key
+from memanga.gui.quick.reader.chapters import (
+    Order,
+    insert,
+    reading_order,
+    sort_key,
+)
 
 
 def test_sort_key():
@@ -68,3 +73,26 @@ def test_an_unparseable_label_goes_last_and_reset_forgets():
 def test_labels_are_strings():
     order = Order()
     assert order.neighbour(+1, [1, 2], "1") == "2"
+
+
+# M4-1: the state stores the list sorted with labels counted as 0, so
+# "Extra" comes first there; the reader still reads it last.
+def test_a_label_without_a_number_is_read_after_the_numbered_chapters(tmp_path):
+    from memanga.state import State
+
+    state = State(config_dir=tmp_path)
+    for chapter in ("1", "2", "Extra"):
+        state.add_downloaded_chapter("Bravo", chapter)
+    stored = state.get_downloaded_chapters("Bravo")
+    assert stored[0] == "Extra"  # the list the reader is handed
+    order = Order()
+    assert order.sync(stored, "1") == ["1", "2", "Extra"]
+    assert order.neighbour(-1, stored, "Extra") == "2"
+    assert order.neighbour(+1, stored, "Extra") is None
+    assert order.neighbour(-1, stored, "1") is None
+    assert order.neighbour(+1, stored, "2") == "Extra"
+    # The same number: the label order of chapter_order_key, "2" first.
+    assert reading_order(["Extra", "1", "Oneshot", "2 Part 1", "2"]) == [
+        "1", "2", "2 Part 1", "Extra", "Oneshot"]
+    assert reading_order(["Oneshot", "Extra", "2 Part 1", "1"]) == [
+        "1", "2 Part 1", "Oneshot", "Extra"]

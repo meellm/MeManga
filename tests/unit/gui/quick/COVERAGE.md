@@ -1073,3 +1073,22 @@ Not ported, or left for later slices:
   audit (S61). Scrolling a focused control back into view after leaving fullscreen and placing
   the notice above a focused page control are not in S60.
 - The window buttons and title-bar insets in the reader's bar: the custom chrome slices.
+
+## M4
+
+Reader fixes after use. Where the widget reader behaves the same, it stays.
+
+| Change | Tests |
+|---|---|
+| A label without a number ("Extra") reads after the numbered chapters: the state stores the downloaded list with such labels counted as 0, so the list now goes into reading order first (the widget reader trusted the stored list) | `reader/test_chapters.py::test_a_label_without_a_number_is_read_after_the_numbered_chapters` |
+| A page the indexer can't read keeps its place as a failed page with Retry, so the page count stays right (the widget reader dropped it) | `reader/test_unreadable.py`, `tests/qml/test_reader_strip.py::test_an_unreadable_page_keeps_its_place_and_fails` |
+| B, W, H and O say the new fit ("Fit: Width"), the View menu's words (no notice in the widget reader) | `test_reader_vm.py::test_fit_keys_change_and_remember_the_fit` |
+| A strip view at the bottom stays there when the end panel grows (its read mark), so the next forward key arms and says so | `reader/test_window_boundary.py::test_a_view_at_the_bottom_stays_there_when_the_tail_changes`, `test_reader_chapters_vm.py::test_the_read_mark_growing_the_panel_keeps_the_bottom` |
+| View is at least 56 px wide and never elides its word | `tests/qml/test_reader_view_menu.py::test_the_view_button` |
+| `clickZones` holds from a paged chapter's first open values (the strip has none) | `test_reader_vm.py::test_click_zones_hold_from_the_first_open` |
+
+Kept as in the widget reader: only Ctrl+0 resets the zoom (a plain 0 does
+nothing; the widget's `pages/reader_input.py` reads `Key_0` with Ctrl
+only), and the page field goes to the nearest page for a number past
+either end (the widget's `_jump_to_page_number` clamps;
+`test_reader_seek_vm.py::test_go_to_page_clamps`).

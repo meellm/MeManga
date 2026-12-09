@@ -42,6 +42,7 @@ from .options import BUILT_INS, resolve
 from .position import PagedPlace, Saved, read_saved, record_for, record_for_view
 from .removal import Removals
 from .retired import retire
+from .unreadable import keep_unreadable
 
 logger = logging.getLogger("memanga.gui.quick")
 
@@ -86,6 +87,7 @@ class ReaderSession(QObject):
         self.chapter = ""
         self.pages: list[PageRef] = []
         self.artifact_path: Path | None = None
+        self._artifact_folder = False
         self.credit = ""
         self.failure = ""
         self.serial = 0
@@ -175,6 +177,7 @@ class ReaderSession(QObject):
             return
         path, is_folder = resolved
         self.artifact_path = path
+        self._artifact_folder = is_folder
         try:
             job = self._indexer.request(path, is_folder)
         except RuntimeError as error:
@@ -380,7 +383,8 @@ class ReaderSession(QObject):
         self._notice_timer.stop()
         self._job = None
         self.notice = False
-        self.pages = list(pages)
+        # A page the indexer could not read keeps its place (a failure).
+        self.pages = keep_unreadable(pages, self.artifact_path, self._artifact_folder)
         if self.pages and self._series:
             state = self._controller.state
             self.saved = read_saved(state.get_reader_position(self._series, self.chapter),

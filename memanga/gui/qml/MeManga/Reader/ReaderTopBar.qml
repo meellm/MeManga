@@ -149,13 +149,16 @@ Rectangle {
     }
 
     // View: DemiBold ink on sunk2 (line when hovered); ink with bg text
-    // while its menu is open. Click, Space, Return and Enter open it.
+    // while its menu is open. Click, Space, Return and Enter open it. At
+    // least 56 px wide, its text whole.
     ReaderBarButton {
         id: view
 
         readonly property bool menuOpen: viewMenu.visible
 
         objectName: "readerView"
+        implicitWidth: Math.max(56, Math.ceil(contentItem.implicitWidth) + leftPadding
+                                + rightPadding)
         x: zoom.x - 10 - width
         y: Math.round((root.height - 1 - height) / 2)
         vm: root.vm
@@ -179,6 +182,8 @@ Rectangle {
             text: view.text
             font: Theme.sans(13, Font.DemiBold)
             color: view.menuOpen ? root.pal.bg : root.pal.ink
+            elide: Text.ElideNone
+            horizontalAlignment: Text.AlignHCenter
             Accessible.ignored: true
         }
     }

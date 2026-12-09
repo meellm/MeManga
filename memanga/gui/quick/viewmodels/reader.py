@@ -574,7 +574,9 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
                 "clickZones": self._click_zones(), **self._fullscreen_values()}
 
     def _refresh(self) -> None:
-        """Announce the values when one of them differs."""
+        """Announce the values when one of them differs (not while held)."""
+        if self._held:
+            return
         new = self._current_values()
         if new != self._values:
             self._values = new

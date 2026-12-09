@@ -46,7 +46,9 @@ class BoundaryMixin:
 
     def set_tail(self, height: float) -> None:
         """The room under the strip's last page (its end panel and the gap
-        above it), holding the place."""
+        above it), holding the place; a view at the bottom stays at the
+        bottom, so the panel growing (its read mark) never leaves the next
+        forward key short of the arming."""
         height = max(0, int(round(height)))
         if height == self.tail:
             return
@@ -57,7 +59,7 @@ class BoundaryMixin:
         def change() -> None:
             self.tail = height
 
-        self._hold_position(change)
+        self._hold_position(change, keep_bottom=self.at_bottom())
 
     def strip_end(self) -> int:
         """The bottom of the strip's last page (0 otherwise)."""

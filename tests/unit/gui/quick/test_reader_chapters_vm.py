@@ -287,6 +287,25 @@ def test_arming_is_dropped(controller, how):
     vm.close()
 
 
+# M4-3: the end panel grows when End marks the chapter read (its "Marked
+# as read" line, reported by the page after the mark). A view at the
+# bottom stays there, so the next forward key arms and says so.
+def test_the_read_mark_growing_the_panel_keeps_the_bottom(controller):
+    r = _reader(controller, neighbours=NEIGHBOURS)
+    vm, window = r.vm, r.window
+    vm.panelHeight(120)
+    vm.key(END, NONE, False)
+    assert window.at_bottom()
+    vm.panelHeight(160)
+    assert window.at_bottom() and window.y == window.maximum()
+    vm.key(SPACE, NONE, False)
+    assert vm.noticeText == "Press again for Chapter 13"
+    r.now[0] += 0.5
+    vm.key(SPACE, NONE, False)
+    assert _opened(r) == [("openReader", "Berserk", "13")]
+    vm.close()
+
+
 def test_disarming_leaves_another_notice(controller):
     r = _armed(controller)
     r.vm.notice.show("Saved as default")

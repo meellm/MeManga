@@ -107,6 +107,27 @@ def test_the_tail_is_content_not_chapter(window_of):
     assert window.strip_end() == LAST_BOTTOM
 
 
+# M4-3: a view at the bottom stays at the bottom when the end panel
+# grows or shrinks; any other view keeps its page.
+def test_a_view_at_the_bottom_stays_there_when_the_tail_changes(window_of):
+    s = window_of()
+    window = s.window
+    window.set_tail(200)
+    window.scrolled(0, window.maximum())
+    assert window.at_bottom() is True
+    count = len(s.places)
+    window.set_tail(260)
+    assert window.maximum() == pytest.approx(LAST_BOTTOM + 300 - HEIGHT)
+    assert window.y == window.maximum() and window.at_bottom() is True
+    assert s.places[count:] == [(0.0, window.maximum())]
+    window.set_tail(120)
+    assert window.y == window.maximum()
+    window.scrolled(0, window.maximum() - 30)
+    before = window.y
+    window.set_tail(300)
+    assert window.y == before and window.at_bottom() is False
+
+
 def test_the_tail_stays_from_chapter_to_chapter_and_paged_ignores_it(window_of):
     s = window_of()
     window = s.window

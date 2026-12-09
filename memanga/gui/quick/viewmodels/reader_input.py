@@ -28,6 +28,7 @@ from contextlib import contextmanager
 from PySide6.QtCore import Qt
 
 from ..reader.input import PagedWheel, Pan, Pinch, ZoomWheel, key_action, wheel_pixels, zone
+from ..reader.options import FIT_NAMES
 from ..reader.session import OPEN
 from ..reader.turning import POINTER
 
@@ -68,6 +69,9 @@ class Inputs:
 class ReaderInputMixin:
     """Keys, zoom, wheel, pinch, pan, clicks and mouse buttons of the
     reader view-model."""
+
+    # Above 0 while announcements wait for the end of a change (_holding).
+    _held = 0
 
     def _is_open(self) -> bool:
         return self._values["state"] == OPEN
@@ -130,7 +134,12 @@ class ReaderInputMixin:
         elif not self._is_open():
             pass  # a reading key without a chapter: used, nothing moves
         elif name == "fit":
-            self.setOption("fit", values[0])
+            # One announcement: the relayout and the notice both refresh.
+            with self._holding():
+                before = window.fit
+                self.setOption("fit", values[0])
+                if window.fit != before:
+                    self._notice.show(FIT_NAMES.get(window.fit, ""))
         elif name == "retry":
             window.retry_visible()
         elif name == "go_to_page":
@@ -235,6 +244,16 @@ class ReaderInputMixin:
     def _on_place_requested(self, x: float, y: float) -> None:
         with self._owning():
             self.placeRequested.emit(float(x), float(y))
+
+    @contextmanager
+    def _holding(self):
+        """No announcement inside; one at the end when a value differs."""
+        self._held += 1
+        try:
+            yield
+        finally:
+            self._held -= 1
+            self._refresh()
 
     @contextmanager
     def _owning(self):

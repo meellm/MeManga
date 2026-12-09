@@ -488,9 +488,10 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
             self._set_rasters()
         self._last_window = None
 
-    def _hold_position(self, change: Callable[[], None]) -> None:
+    def _hold_position(self, change: Callable[[], None], keep_bottom: bool = False) -> None:
         """Run ``change`` (a new strip layout) keeping the page at the top
-        of the view and the point at its horizontal centre: geometry,
+        of the view and the point at its horizontal centre (a view at the
+        bottom stays at the new bottom with ``keep_bottom``): geometry,
         then the place, then the window."""
         geometry = self.geometry
         anchor = capture_anchor(geometry.offsets, geometry.heights, self.y)
@@ -500,7 +501,8 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
         geometry = self.geometry
         self.x = (0.0 if centre is None
                   else place_h_centre(centre, width, geometry.content_width))
-        self.y = float(resolve_anchor(geometry.offsets, geometry.heights, anchor))
+        self.y = (self.maximum() if keep_bottom
+                  else float(resolve_anchor(geometry.offsets, geometry.heights, anchor)))
         self._last_window = None
         self._announce_geometry()
         self.place_requested.emit(self.x, self.y)

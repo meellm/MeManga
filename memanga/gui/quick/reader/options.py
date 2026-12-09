@@ -37,6 +37,9 @@ READER_OPTIONS = {
 SERIES_KEYS = (MODE_KEY,) + tuple(series for series, *_rest in READER_OPTIONS.values())
 # The notice shown for each reading direction.
 DIRECTION_NAMES = {"rtl": "Right to left", "ltr": "Left to right"}
+# The notice of a fit key (B, W, H, O), in the View menu's words.
+FIT_NAMES = {"page": "Fit: Page", "width": "Fit: Width", "height": "Fit: Height",
+             "original": "Fit: Original"}
 # What applies with nothing stored anywhere.
 BUILT_INS = {"mode": "continuous",
              **{option: spec[2] for option, spec in READER_OPTIONS.items()}}

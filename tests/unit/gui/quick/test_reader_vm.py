@@ -861,11 +861,22 @@ def test_fit_keys_change_and_remember_the_fit(controller):
         assert window.fit == fit and session.options["fit"] == fit
         assert controller.config.get("manga")[0]["reader_fit"] == fit
     assert seen == ["width", "height", "original", "page"]
+    # M4-3: each key says the fit in the View menu's words; the fit
+    # already set changes nothing and says nothing new.
+    vm.key(LETTER["W"], NONE, False)
+    assert vm.noticeText == "Fit: Width"
+    vm.key(LETTER["B"], NONE, False)
+    assert vm.noticeText == "Fit: Page"
+    vm.setOption("direction", "ltr")
+    vm.key(LETTER["B"], NONE, False)
+    assert vm.noticeText == "Left to right"
     assert vm.key(LETTER["W"], CTRL, False) is False
     assert vm.key(LETTER["W"], NONE, True) is False
     vm.setLayout("continuous")
+    shown = vm.noticeText
     assert vm.key(LETTER["W"], NONE, False) is True  # the strip has no fit
     assert window.fit == "page"
+    assert vm.noticeText == shown
     vm.close()
 
 
@@ -980,6 +991,24 @@ def test_click_zones_value(controller):
     controller.config.set("reader.click_zones", True)
     session.show(OPENING)
     assert vm.clickZones is False
+    vm.close()
+
+
+# M4-8: a paged chapter announces clickZones true with its first open
+# values (a false one in use came from the strip, which has none).
+def test_click_zones_hold_from_the_first_open(controller):
+    nav = FakeNav()
+    vm, session, _window, _loader = _windowed(controller, nav)
+    seen = []
+    vm.changed.connect(lambda: seen.append((vm.state, vm.layout, vm.clickZones)))
+    vm.viewport(1100, 696, 1.0)
+    _activate(nav, "Berserk", "12")
+    session.options = {"mode": "single"}
+    session.show(OPEN, pages=pages(40))
+    opened = [entry for entry in seen if entry[0] == "open"]
+    assert opened and all(entry[1:] == ("single", True) for entry in opened)
+    vm.setLayout("continuous")
+    assert seen[-1] == ("open", "continuous", False)
     vm.close()
 
 

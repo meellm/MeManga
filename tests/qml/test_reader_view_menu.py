@@ -123,6 +123,9 @@ def test_the_view_button(qtbot, make_view, quick_window, find, make_item, assert
     text = find(page, "viewText")
     fill = find(page, "viewFill")
     assert text.property("text") == "View"
+    # M4-5: the prototype's 56 px, the word whole.
+    assert width == pytest.approx(56, abs=0.5)
+    assert text.property("truncated") is False
     assert _hex(fill.property("color")) == probe.property("sunk2").lower()
     assert _hex(text.property("color")) == probe.property("ink").lower()
     _click(quick_window.window, view)

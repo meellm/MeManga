@@ -496,3 +496,27 @@ def test_reading_keys_on_a_retry_button_read(qtbot, make_reader, declared_png, q
                     timeout=2000)
     assert _focused(quick_window) == "pageRetry"
     assert_quiet(quick_window)
+
+
+# M4-2: a page that can't be read at all (no image header) keeps its
+# place in the chapter and fails there, with Retry.
+def test_an_unreadable_page_keeps_its_place_and_fails(qtbot, make_reader, quick_window, find,
+                                                      named_items, assert_quiet):
+    vm = make_reader({2: b"not an image"}).vm
+    _page, strip = _open(qtbot, quick_window, find)
+    assert len(vm._session.pages) == PAGES
+    qtbot.waitUntil(lambda: _row(vm, 2).get("pageState") == "failed", timeout=10_000)
+    third = None
+
+    def failed():
+        nonlocal third
+        third = _item(strip, 2)
+        return third is not None and len(named_items(third, "pageRetry")) == 1
+
+    qtbot.waitUntil(failed, timeout=2000)
+    (text,) = named_items(third, "pageFailureText")
+    (button,) = named_items(third, "pageRetry")
+    assert text.property("text") == "Page 3 couldn't be loaded."
+    assert button.property("visible") is True
+    assert _row(vm, 3).get("pageState") != "failed"
+    assert_quiet(quick_window)

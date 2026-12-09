@@ -3,7 +3,11 @@ and next chapter (no Qt): the widget reader's
 ``_sync_navigation_chapters``, ``_insert_navigation_chapter`` and
 ``_navigation_neighbor``.
 
-The downloaded list is the order while it holds the chapter on screen.
+The downloaded list, put in reading order, is the order while it holds
+the chapter on screen: the state stores it sorted with labels without a
+number counted as 0, so "Extra" would come first. Here numbered chapters
+go by number, then by label as ``chapter_order_key`` has it ("2" before
+"2 Part 1"), and labels without a number go last, in their stored order.
 When that chapter is no longer downloaded (removed after reading), the
 last order is kept as the anchor and the chapters downloaded since are
 inserted by number, ahead of the trailing labels without a number (such
@@ -14,7 +18,7 @@ the nearest entry that way that is downloaded now.
 
 from __future__ import annotations
 
-from ....chapters import chapter_value
+from ....chapters import chapter_order_key, chapter_value
 
 
 def sort_key(number) -> float | None:
@@ -42,6 +46,16 @@ def insert(sequence: list[str], chapter: str) -> None:
     sequence.insert(after, chapter)
 
 
+def reading_order(chapters: list[str]) -> list[str]:
+    """``chapters`` by ``chapter_order_key`` (number, then label), labels
+    without a number last in their given order."""
+    def key(chapter: str) -> tuple:
+        if sort_key(chapter) is None:
+            return (True,)
+        return (False, *chapter_order_key(chapter))
+    return sorted(chapters, key=key)
+
+
 class Order:
     """The reader's order of one series' chapters."""
 
@@ -56,7 +70,7 @@ class Order:
         downloaded = [str(chapter) for chapter in downloaded]
         current = str(current)
         if current in downloaded:
-            self._order = downloaded
+            self._order = reading_order(downloaded)
             return self._order
         merged: list[str] = []
         for chapter in self._order:
