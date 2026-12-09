@@ -92,7 +92,10 @@ FocusScope {
 
             objectName: "readerCreditText"
             height: parent.height
-            width: keep.visible ? Math.max(0, Math.min(implicitWidth, credit.width - 22 - keep.width - 14))
+            // From the text's measure, not `implicitWidth`: an eliding
+            // label's implicit width moves with its width (a binding loop).
+            width: keep.visible ? Math.max(0, Math.min(Math.ceil(creditMeasure.advanceWidth) + 22,
+                                                       credit.width - 22 - keep.width - 14))
                                 : credit.width
             leftPadding: 22
             rightPadding: keep.visible ? 0 : 22
@@ -101,6 +104,13 @@ FocusScope {
             text: root.vm.creditText
             font: Theme.sans(12)
             tone: "ink3"
+        }
+
+        TextMetrics {
+            id: creditMeasure
+
+            font: creditText.font
+            text: creditText.text
         }
 
         LinkButton {

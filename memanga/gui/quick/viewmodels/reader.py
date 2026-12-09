@@ -3,7 +3,8 @@ through a :class:`ReaderSession`, and its pages through a
 :class:`PageWindow` in the series' layout: the continuous strip, single
 pages or two-page spreads (``setLayout``, stored for the series), with
 the reading options of the View menu (``setOption``, ``useAsDefault``,
-``resetSeries``) and a short notice (``noticeText``).
+``resetSeries``; the bodies are in ``reader_view_options``) and a short
+notice (``noticeText``).
 
 The page shows the top bar's title, the credit line, and either the strip
 or one message: "Opening chapter…" or why the chapter could not be opened.
@@ -45,7 +46,6 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QImage
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
-from ....config import ConfigError
 from ..core.guard import guarded
 from ..models.reader_window import ReaderWindowModel
 from ..providers import page_maths
@@ -59,6 +59,7 @@ from .reader_chapters import ChapterBook, ReaderChaptersMixin
 from .reader_fullscreen import ReaderFullscreenMixin
 from .reader_input import Inputs, ReaderInputMixin
 from .reader_online import keep_chapter
+from .reader_view_options import ReaderOptionsMixin
 from .reader_seek import ReaderSeekMixin
 from .reader_values import layout_values, library_entry, logged, values, wheel_lines
 from .reader_values import value as _value
@@ -69,12 +70,14 @@ QML_IMPORT_MAJOR_VERSION = 1
 logger = logging.getLogger("memanga.gui.quick")
 
 PAGE = "reader"
+# Announcements in a row when each delivery asks for another (a guard).
+_ANNOUNCE_ROUNDS = 8
 
 
 @QmlElement
 @QmlUncreatable("ReaderViewModel is provided by App")
 class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
-                      ReaderFullscreenMixin, QObject):
+                      ReaderFullscreenMixin, ReaderOptionsMixin, QObject):
     """The reader's values; ``changed`` is emitted only when one of them
     differs."""
 
@@ -121,6 +124,9 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
         self._fullscreen_init(chrome, fs_timer)
         # The session serial whose pages the window shows (None: none).
         self._handed: int | None = None
+        # ``changed`` is being delivered; a refresh asked meanwhile waits.
+        self._announcing = False
+        self._announce_again = False
         self._values = self._current_values()
         # True while the strip moves by the reader's own request.
         self._own = False
@@ -363,89 +369,25 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
     def setLayout(self, mode: str) -> None:
         """Show the chapter in ``mode`` at the same place and remember it
         for the series. Never raises."""
-        try:
-            if (mode not in reader_options.VIEW_MODES or mode == self._window.mode
-                    or self._values["state"] != OPEN or not self._window.pages):
-                return
-            # Stored first, as setOption does: the new layout's geometry
-            # announces the values once, the series' choice in them.
-            options = getattr(self._session, "options", None)
-            if isinstance(options, dict):
-                options["mode"] = mode
-            if self._controller is not None:
-                reader_options.store_mode(self._controller.config, self._session.title, mode)
-            self._window.set_layout(mode)
-            self._refresh()
-        except Exception:
-            logger.exception("The reader could not switch to the %s layout", mode)
+        self._set_layout(mode)
 
     @Slot(str, "QVariant")
     def setOption(self, option: str, value: Any) -> None:
         """Apply a reading option at the same place and remember it for
-        the series; the reading direction of a paged layout is
-        announced. An unknown option, an invalid or the current value do
-        nothing. Never raises."""
-        try:
-            window = self._window
-            if (option not in reader_options.READER_OPTIONS
-                    or not reader_options.valid(option, value)
-                    or getattr(window, option) == value):
-                return
-            options = getattr(self._session, "options", None)
-            if isinstance(options, dict):
-                options[option] = value
-            if self._controller is not None:
-                reader_options.store_option(self._controller.config, self._session.title,
-                                            option, value)
-            window.set_options({option: value})
-            if option == "direction" and window.paged:
-                self._notice.show(reader_options.DIRECTION_NAMES[value])
-            self._refresh()
-        except Exception:
-            logger.exception("The reader could not change its %s option", option)
+        the series. Never raises."""
+        self._set_option(option, value)
 
     @Slot()
     @logged("save its options as the default")
     def useAsDefault(self) -> None:
-        """Make the layout and options on screen the default of every
-        series (one save). A failed save says so in a toast. Never
-        raises."""
-        if self._controller is None:
-            return
-        window = self._window
-        chosen = {"mode": window.mode}
-        chosen.update({option: getattr(window, option)
-                       for option in reader_options.READER_OPTIONS})
-        try:
-            reader_options.use_as_default(self._controller.config, chosen)
-        except (ConfigError, OSError) as error:
-            self._controller.toast(
-                f"The default was not saved ({type(error).__name__}).", "error")
-            return
-        self._notice.show("Saved as default")
+        """Make the layout and options on screen every series' default."""
+        self._use_as_default()
 
     @Slot()
     @logged("reset the series' options")
     def resetSeries(self) -> None:
-        """Drop the series' own layout and options and follow the
-        defaults again at the same place. Never raises."""
-        controller, title = self._controller, self._session.title
-        if controller is None or not title:
-            return
-        reader_options.reset_series(controller.config, title)
-        resolved = reader_options.resolve(controller.config, title)
-        if isinstance(getattr(self._session, "options", None), dict):
-            self._session.options = dict(resolved)
-        changes = {option: resolved[option] for option in reader_options.READER_OPTIONS}
-        window = self._window
-        if resolved["mode"] != window.mode:
-            # Switched as by a layout button, nothing stored.
-            window.set_options(changes, relayout=False)
-            window.set_layout(resolved["mode"])
-        else:
-            window.set_options(changes)
-        self._notice.show("Reset to default")
-        self._refresh()
+        """Follow the defaults again at the same place."""
+        self._reset_series()
 
     @Slot()
     @logged("open the next chapter")
@@ -583,13 +525,30 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
                 "clickZones": self._click_zones(), **self._fullscreen_values()}
 
     def _refresh(self) -> None:
-        """Announce the values when one of them differs (not while held)."""
+        """Announce the values when one of them differs (not while held).
+        A refresh asked by a handler of ``changed`` (QML answering it: a
+        focus change pins the bars) goes out after that delivery ends: a
+        second ``changed`` inside the first reaches bindings that are still
+        being written (a binding loop)."""
         if self._announce_holds:
             return
-        new = self._current_values()
-        if new != self._values:
+        if self._announcing:
+            self._announce_again = True
+            return
+        for _round in range(_ANNOUNCE_ROUNDS):
+            self._announce_again = False
+            new = self._current_values()
+            if new == self._values:
+                return
             self._values = new
-            self.changed.emit()
+            self._announcing = True
+            try:
+                self.changed.emit()
+            finally:
+                self._announcing = False
+            if not self._announce_again:
+                return
+        logger.warning("The reader's values kept changing while announced")
 
     def _on_rows_changed(self) -> None:
         try:

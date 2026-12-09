@@ -153,17 +153,53 @@ Item {
         }
 
         // Keyboard users never lose the focused control off screen (the
-        // grid keeps its current tile in view itself).
+        // grid keeps its current tile in view itself). A tile never keeps
+        // the keys: the view gives its new current tile the focus of its
+        // scope (a filter that changes the tiles makes one), which would
+        // take them from the filter field being typed in. They go back
+        // where they were, with the reason they came there for (by then
+        // the control's own reason is the one it lost them for), so a
+        // focus ring stays. The grid is one tab stop.
         Connections {
+            id: keys
+
+            property Item was: null
+            property int wasReason: Qt.OtherFocusReason
+
             target: root.Window.window
 
             function onActiveFocusItemChanged() {
                 const item = root.Window.window ? root.Window.window.activeFocusItem : null
+                const before = keys.was
+                const beforeReason = keys.wasReason
+                keys.was = item
+                keys.wasReason = item && item.focusReason !== undefined ? item.focusReason
+                                                                       : Qt.OtherFocusReason
+                if (item && item.parent === grid.contentItem && item !== grid.headerItem
+                        && item !== grid.footerItem) {
+                    const back = before && before !== item && scroller.isInside(before)
+                               ? before : grid
+                    item.focus = false
+                    back.forceActiveFocus(back === before ? beforeReason : Qt.OtherFocusReason)
+                    return
+                }
                 if (!item || item === grid || !scroller.isInside(item))
                     return
                 const reason = item.focusReason
                 if (reason === Qt.TabFocusReason || reason === Qt.BacktabFocusReason)
                     scroller.ensureVisible(item)
+            }
+        }
+
+        // A control focused again while it has the keys (a menu closing)
+        // changes only its reason.
+        Connections {
+            target: keys.was
+            ignoreUnknownSignals: true
+
+            function onFocusReasonChanged() {
+                if (keys.was && keys.was.activeFocus)
+                    keys.wasReason = keys.was.focusReason
             }
         }
 
@@ -205,11 +241,13 @@ Item {
                     positionViewAtIndex(Math.max(0, currentIndex), GridView.Contain)
             }
 
+            // At the page's edge, not the centred grid's. The anchors
+            // follow `parent`: it is set after them while the bar is made.
             T.ScrollBar.vertical: ScrollBar {
                 parent: scroller
-                anchors.top: scroller.top
-                anchors.right: scroller.right
-                anchors.bottom: scroller.bottom
+                anchors.top: parent ? parent.top : undefined
+                anchors.right: parent ? parent.right : undefined
+                anchors.bottom: parent ? parent.bottom : undefined
                 pal: root.pal
             }
 
