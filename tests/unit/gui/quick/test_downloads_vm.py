@@ -231,7 +231,8 @@ def test_held_and_stopped_rows_follow_the_worker(vm, controller):
 
 
 # 27
-def test_many_events_cost_one_refresh(vm, controller, monkeypatch, qtbot):
+@pytest.mark.parametrize("events", [50, 500])
+def test_many_events_cost_one_refresh(vm, controller, monkeypatch, qtbot, events):
     state = controller.state
     reads, changes = [], []
     real_get = state.get
@@ -244,11 +245,14 @@ def test_many_events_cost_one_refresh(vm, controller, monkeypatch, qtbot):
     monkeypatch.setattr(state, "get", counting_get)
     _start(controller)
     vm.rows.dataChanged.connect(lambda *args: changes.append(1))
-    for n in range(1, 51):
+    for n in range(1, events + 1):
         controller.events.publish("download_progress",
-                                  {"task_id": "M:1", "current": n, "total": 50})
-    controller.events.poll()
-    assert len(changes) == 50
+                                  {"task_id": "M:1", "current": n, "total": events})
+    # A poll takes at most POLL_CAP events: a burst takes several polls,
+    # and still one refresh.
+    while controller.events.poll() == controller.events.POLL_CAP:
+        pass
+    assert len(changes) == events
     # No refresh ran inside the handlers; one is pending.
     assert reads == [] and vm._timer.isActive()
     assert vm._timer.interval() == 250 and vm._timer.isSingleShot()

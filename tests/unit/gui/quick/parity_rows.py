@@ -416,6 +416,7 @@ ROWS: dict[str, tuple[str, ...] | str] = {
     "DL01": (
         "tests/unit/gui/quick/test_downloads_vm.py::test_a_row_takes_the_library_cover_and_the_source",
         "tests/qml/test_downloads_page.py::test_a_running_row_shows_progress",
+        "tests/unit/gui/quick/test_downloads_vm.py::test_many_events_cost_one_refresh",
     ),
     "DL02": (
         "tests/unit/gui/quick/test_downloads_vm.py::test_queued_again_shows_waiting_without_old_pages",
