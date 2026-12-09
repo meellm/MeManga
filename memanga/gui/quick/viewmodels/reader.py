@@ -472,8 +472,16 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
             nav.go("library")
             controller.toast(GONE_TEXT, "info")
 
-    def close(self) -> None:
-        """Stop following the page changes; nothing opens after this."""
+    def save_reading_position(self) -> None:
+        """The close's save point: the open chapter's place is written
+        before the state is saved (nothing while no chapter is open)."""
+        if self._inside:
+            self._session.save_position()
+
+    def close(self, state_left_unsaved: bool = False) -> None:
+        """Stop following the page changes; nothing opens after this.
+        ``state_left_unsaved``: the user closed although the state could
+        not be saved, so no chapter read goes to the trash."""
         self._inside = False
         if self._nav is not None:
             self._nav.register(PAGE, None, None)
@@ -486,7 +494,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
         # The session saves the place from the window first.
         self._session.shutdown()
         self._window.shutdown()
-        self._finish_removals()
+        self._finish_removals(left_unsaved=state_left_unsaved)
 
     # ── internals ───────────────────────────────────────────────────
 

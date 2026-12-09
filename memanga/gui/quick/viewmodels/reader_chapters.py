@@ -120,15 +120,19 @@ class ReaderChaptersMixin:
             except Exception:
                 logger.exception("The reader's deferred call failed")
 
-    def _finish_removals(self) -> None:
+    def _finish_removals(self, left_unsaved: bool = False) -> None:
         """Close, after the session and the window shut down: the chapters
         read go to the trash once the state is saved (none when it cannot
-        be). The controller's final save records them."""
+        be, or when the user closed without saving it: the removal would
+        be recorded nowhere). The controller's final save records them."""
         controller = self._controller
         removals = getattr(self._session, "removals", None)
         if controller is None or removals is None:
             return
         try:
+            if left_unsaved:
+                removals.finish(saved=False)
+                return
             if not removals.waiting:
                 removals.finish(saved=True)  # nothing to save first
                 return

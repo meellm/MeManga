@@ -3,7 +3,8 @@
 // Esc, the close button and (with closeOnOutside) a press outside close it
 // and emit rejected(); accept() or Enter in the body emit accepted(). With
 // ownsClose, Esc and the close button only emit closeAsked(): the dialog
-// decides (an install that runs is cancelled first).
+// decides (an install that runs is cancelled first). Without closeShown
+// there is no close button (a wait nothing but its end may close).
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
@@ -18,6 +19,7 @@ T.Popup {
     property real titlePx: 34
     property bool closeOnOutside: false // only for dialogs with nothing to lose
     property bool ownsClose: false
+    property bool closeShown: true
     property bool primaryEnabled: true // whether Enter may accept
     property Item initialFocusItem: null // default: the close button
     default property alias content: body.data
@@ -133,6 +135,7 @@ T.Popup {
                 id: closeButton
 
                 objectName: "dialogClose"
+                visible: root.closeShown
                 Layout.alignment: Qt.AlignTop
                 pal: root.pal
                 shape: "round"

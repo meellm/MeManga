@@ -1730,3 +1730,30 @@ with the installer of S32. Nothing runs on sample data.
 | Saves that fail; close; the lifetime | `test_first_run_vm.py::test_a_save_that_raises_does_not_stop_the_sequence`, `test_close_stops_the_sequence`, `test_a_question_closed_after_close_records_nothing`, `test_the_view_model_goes_with_its_last_reference` |
 | How an install ended | `test_browser_install_vm.py::test_outcome_failure_and_dialog_closed`, `test_outcome_after_a_cancel` |
 | `test_first_run.py::TestAboutShowsTheDownloadFolder` | mapped in the S36 section (the About tab) |
+
+## S44
+
+Closing the window: the downloads question, the two save questions, the
+reading position, the closing wait and the last save's message, as the
+widget window's `closeEvent` and `_close_window`. The confirm dialog
+asks; nothing runs on sample data.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| `test_app_close_downloads.py::TestCloseQuestion::test_idle_close_asks_nothing_and_shows_no_wait` | `test_close_flow.py::test_nothing_running_closes_on_the_second_request`, `test_no_wait_is_shown_when_the_work_has_ended` |
+| `test_app_close_downloads.py::TestCloseQuestion::test_keep_downloading_changes_nothing_and_asks_again` | `test_close_flow.py::test_keep_downloading_leaves_everything_as_it_was`, `test_download_work_is_asked_about_with_its_counts` |
+| `test_app_close_downloads.py::TestCloseQuestion::test_held_chapters_only_are_asked_about_and_stop_at_once` | `test_close_flow.py::test_download_work_is_asked_about_with_its_counts`, `test_the_texts_name_both_waiting_and_held` |
+| `test_app_close_downloads.py::TestCloseQuestion::test_a_pending_download_request_is_asked_about_and_queues_nothing` | `test_close_flow.py::test_download_work_is_asked_about_with_its_counts` (listing), `test_download_work_keeps_a_listing_added_while_handling` |
+| `test_app_close_downloads.py::TestCloseQuestion::test_a_finished_request_still_in_the_bus_is_handled_first` | `test_close_flow.py::test_download_work_counts_after_the_published_events` |
+| `test_app_close_downloads.py::TestCloseDrain::test_stop_drops_the_queue_and_records_running_ones_first` | `test_close_flow.py::test_nothing_running_closes_on_the_second_request` (the order), `test_owned_settled_needs_no_job_and_an_empty_queue` |
+| `test_app_close_downloads.py::TestCloseDrain::test_a_counted_job_in_flight_is_waited_for` | `test_close_flow.py::test_the_wait_follows_the_work_and_ends_with_it` |
+| `test_app_close_downloads.py::TestCloseDrain::test_a_loop_ended_from_outside_still_waits` | Replaced by design: the flow runs no nested loop (D2); a quit without the window asks nothing and `shutdown` still waits (`test_controller.py::test_shutdown_waits_for_owned_work`) |
+| `test_app_close_downloads.py::TestCloseDrain::test_the_wait_cannot_be_dismissed_and_ends_by_itself` | `tests/qml/test_close_flow.py::test_the_wait_has_no_button_shows_its_text_and_stays_on_escape`, `test_close_flow.py::test_a_wait_closed_from_elsewhere_still_ends` |
+| `test_app_close_downloads.py::TestCloseFences::test_a_request_result_while_closing_changes_nothing`, `test_no_toast_summary_or_hold_notice_while_closing`, `test_a_failure_while_closing_keeps_its_notification` | Unchanged fences of the controller (`controller.closing`): `test_admission.py::test_nothing_is_queued_while_closing`, `test_batches.py::test_nothing_is_said_while_closing`, `test_controller_events.py::test_source_hold_is_silent_while_closing` |
+| `test_app_close_downloads.py::TestCloseFences::test_a_second_close_while_one_runs_is_refused` | `test_close_flow.py::test_a_request_while_the_flow_runs_changes_nothing` |
+| `test_app_close_downloads.py::TestCloseFailureGates::test_refused_settings_save_keeps_the_downloads` | `test_close_flow.py::test_settings_that_cannot_be_saved_keep_it_open_and_a_new_close_retries` |
+| `test_app_close_downloads.py::TestCloseFailureGates::test_refused_state_save_keeps_the_downloads` | `test_close_flow.py::test_a_state_that_cannot_be_saved_asks_and_only_closing_marks_it` |
+| `test_app_close_downloads.py::TestCloseFailureGates::test_close_without_saving_still_stops_waits_and_reports` | `test_close_flow.py::test_close_without_saving_the_settings_goes_on_without_asking_again`, `test_close_wiring.py::test_the_teardown_hands_the_answer_to_the_reader`, `test_no_chapter_goes_to_the_trash_after_close_without_saving`, `test_a_failed_last_save_is_told_with_the_chosen_text` |
+| `test_app_close_downloads.py::TestCloseFailureGates::test_a_failed_final_save_names_chapters_saved_while_closing` | `test_close_flow.py::test_the_last_save_texts`, `test_a_failed_last_save_is_recorded` |
+| The reading position (issue #106) | `test_close_flow.py::test_the_reading_position_is_saved_between_the_two_saves_once`, `test_close_wiring.py::test_the_reader_saves_the_open_chapters_place_only` |
+| The window's close | `tests/qml/test_close_flow.py::test_the_window_closes_only_when_the_flow_allows`, `test_close_wiring.py::test_the_services_build_the_flow_over_the_window_and_the_reader` |

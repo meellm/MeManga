@@ -1,6 +1,7 @@
-// The dialog host's loaders for the first run (App.firstRun): "Where
-// should downloads go?" and the browser components question. Kept apart
-// from DialogHost.qml, which calls sync() with its own loaders.
+// The dialog host's loaders for the start and the end of a run: the
+// first run's "Where should downloads go?" and browser components
+// question (App.firstRun), and the closing wait (App.closeFlow). Kept
+// apart from DialogHost.qml, which calls sync() with its own loaders.
 import QtQuick
 import MeManga.Backend
 import MeManga.Dialogs
@@ -15,6 +16,7 @@ Item {
     function sync() {
         folderLoader.sync()
         askLoader.sync()
+        closingLoader.sync()
     }
 
     RequestLoader {
@@ -55,6 +57,28 @@ Item {
                 visible: true
 
                 Component.onCompleted: serial = askLoader.serial
+                onAccepted: root.dialogs.accept(serial)
+                onRejected: root.dialogs.reject(serial)
+            }
+        }
+    }
+
+    RequestLoader {
+        id: closingLoader
+
+        objectName: "closingWaitLoader"
+        dialogs: root.dialogs
+        kind: "closingWait"
+
+        sourceComponent: Item {
+            ClosingWaitDialog {
+                property int serial: 0 // a copy, never a live binding
+
+                objectName: "closingWaitDialog"
+                pal: root.pal
+                visible: true
+
+                Component.onCompleted: serial = closingLoader.serial
                 onAccepted: root.dialogs.accept(serial)
                 onRejected: root.dialogs.reject(serial)
             }

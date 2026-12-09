@@ -15,6 +15,7 @@ from PySide6.QtQml import QmlElement, QmlSingleton
 
 from . import runtime
 from .core.appearance import Appearance
+from .core.close import CloseFlow
 from .core.covers import Covers
 from .core.dialogs import Dialogs
 from .core.nav import Nav
@@ -157,6 +158,9 @@ class App(QObject):
     def _get_first_run(self) -> FirstRunViewModel:
         return self._services.first_run
 
+    def _get_close_flow(self) -> CloseFlow:
+        return self._services.close_flow
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -192,5 +196,6 @@ class App(QObject):
     trackers = Property(TrackersViewModel, _get_trackers, constant=True)
     trackerImport = Property(TrackerImportViewModel, _get_tracker_import, constant=True)
     firstRun = Property(FirstRunViewModel, _get_first_run, constant=True)
+    closeFlow = Property(CloseFlow, _get_close_flow, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

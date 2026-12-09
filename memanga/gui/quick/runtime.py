@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .core.appearance import Appearance
+    from .core.close import CloseFlow
     from .core.controller import AppController
     from .core.dialogs import Dialogs
     from .core.nav import Nav
@@ -101,6 +102,9 @@ class Services:
     pickers: Any = None
     # What the first run asks once the window is up (``App.firstRun``).
     first_run: FirstRunViewModel | None = None
+    # Closing the window: its questions and its wait (``App.closeFlow``;
+    # None without a backend, and the window then closes at once).
+    close_flow: CloseFlow | None = None
     # What the core does not expose as such yet (a source's language).
     seams: Seams | None = None
 

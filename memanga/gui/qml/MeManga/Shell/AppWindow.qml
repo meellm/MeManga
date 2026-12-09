@@ -1,6 +1,8 @@
 // The main window: title bar on top (not in the reader, which has its own
 // bar), the page host below it, dialogs and toasts above both, and the
 // global shortcuts (off while a dialog is open; Ctrl is Command on macOS).
+// A close goes through App.closeFlow, which asks, saves and waits first
+// and closes the window again when it is done.
 import QtQuick
 import MeManga.Backend
 import MeManga.Theme
@@ -24,6 +26,9 @@ Window {
     color: pal.bg
 
     onAddRequested: App.addManga.open()
+    onClosing: close => {
+        close.accepted = App.closeFlow ? App.closeFlow.request() : true
+    }
 
     TitleBar {
         id: titleBar

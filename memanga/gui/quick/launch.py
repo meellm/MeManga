@@ -23,6 +23,7 @@ from ..tracker_service import TrackerService
 from ..workers import BackgroundWorker
 from . import runtime
 from .core.appearance import Appearance
+from .core.close import CloseFlow, last_save_text
 from .core.controller import AppController
 from .core.covers import Covers
 from .core.daily_check import DailyCheck
@@ -236,6 +237,13 @@ def build_services(config, state, settings=None, *, backend: bool = False,
                                       chrome=services.chrome,
                                       read_online=services.seams.read_online,
                                       appearance=services.appearance)
+    if services.controller is not None:
+        # Closing the window asks, saves and waits first (App.closeFlow);
+        # its last step closes the window again.
+        services.close_flow = CloseFlow(
+            services.controller, services.dialogs,
+            save_reading_position=services.reader.save_reading_position,
+            close_window=services.chrome.close)
     register_reloads(services)
     return services
 
@@ -305,6 +313,59 @@ def _dispose(engine: QQmlApplicationEngine) -> None:
     QCoreApplication.processEvents()
 
 
+def close_services(services: runtime.Services, state_left_unsaved: bool = False) -> None:
+    """The end of a run: every view-model stops (the frame first), then
+    the controller's shutdown. ``state_left_unsaved``: the user closed
+    although the state could not be saved, so the reader moves no chapter
+    read to the trash."""
+    services.shell.close()
+    services.library.close()
+    services.search.close()
+    services.downloads.close()
+    services.scraper_updates.close()
+    services.sources.close()
+    services.add_manga.close()
+    services.edit_series.close()
+    services.remove_series.close()
+    services.detail.close()
+    services.reader.close(state_left_unsaved=state_left_unsaved)
+    services.notifications.close()
+    services.error_details.close()
+    services.first_run.close()
+    services.browser_install.close()
+    services.tracker_import.close()
+    services.tracker_accounts.close()
+    services.settings_page.close()
+    services.controller.shutdown()
+
+
+def tell_last_save_failure(services: runtime.Services, warn=None) -> str:
+    """When the save after the window closed failed, the widget's message
+    in a message box (``warn(parent, title, text)``; QMessageBox.warning
+    unless given). Returns what was said ("" when nothing failed)."""
+    controller = services.controller
+    if controller is None or not controller.last_save_failed:
+        return ""
+    from .. import trash
+
+    flow = services.close_flow
+    try:
+        text = last_save_text(
+            controller.state.state_path,
+            left_unsaved=bool(flow and flow.state_left_unsaved),
+            remove_after_read=bool(controller.config.reader_remove_after_read),
+            trash_name=trash.trash_name(), late=len(controller.batches.saved_while_closing))
+        if warn is None:
+            from PySide6.QtWidgets import QMessageBox
+
+            warn = QMessageBox.warning
+        warn(None, "MeManga", text)
+    except Exception:
+        logger.exception("The failed last save could not be told")
+        return ""
+    return text
+
+
 def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     """Run the Qt Quick interface until its window closes.
 
@@ -324,25 +385,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     if not roots:
         logger.error("The Qt Quick interface did not load:\n%s", "\n".join(warnings))
         # No thread outlives the fallback to the widget interface.
-        services.shell.close()
-        services.library.close()
-        services.search.close()
-        services.downloads.close()
-        services.scraper_updates.close()
-        services.sources.close()
-        services.add_manga.close()
-        services.edit_series.close()
-        services.remove_series.close()
-        services.detail.close()
-        services.reader.close()
-        services.notifications.close()
-        services.error_details.close()
-        services.first_run.close()
-        services.browser_install.close()
-        services.tracker_import.close()
-        services.tracker_accounts.close()
-        services.settings_page.close()
-        services.controller.shutdown()
+        close_services(services)
         _dispose(engine)
         del engine
         runtime.uninstall()
@@ -357,25 +400,9 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     finally:
         # The background side ends first, while the QML it feeds still
         # exists. The frame stops following it first.
-        services.shell.close()
-        services.library.close()
-        services.search.close()
-        services.downloads.close()
-        services.scraper_updates.close()
-        services.sources.close()
-        services.add_manga.close()
-        services.edit_series.close()
-        services.remove_series.close()
-        services.detail.close()
-        services.reader.close()
-        services.notifications.close()
-        services.error_details.close()
-        services.first_run.close()
-        services.browser_install.close()
-        services.tracker_import.close()
-        services.tracker_accounts.close()
-        services.settings_page.close()
-        services.controller.shutdown()
+        flow = services.close_flow
+        close_services(services, state_left_unsaved=bool(flow and flow.state_left_unsaved))
+        tell_last_save_failure(services)
         _dispose(engine)
         del engine
         runtime.uninstall()
