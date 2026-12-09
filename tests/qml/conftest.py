@@ -48,6 +48,7 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.viewmodels.add_manga import AddMangaViewModel
     from memanga.gui.quick.viewmodels.detail import DetailViewModel
     from memanga.gui.quick.viewmodels.downloads import DownloadsViewModel
+    from memanga.gui.quick.viewmodels.edit_series import EditSeriesViewModel
     from memanga.gui.quick.viewmodels.library import LibraryViewModel
     from memanga.gui.quick.viewmodels.reader import ReaderViewModel
     from memanga.gui.quick.viewmodels.search import SearchViewModel
@@ -74,6 +75,7 @@ def quick_services(qapp, tmp_path):
         search=SearchViewModel(None, nav),
         downloads=DownloadsViewModel(None),
         add_manga=AddMangaViewModel(None, nav, dialogs),
+        edit_series=EditSeriesViewModel(None, nav, dialogs),
     )
     runtime.uninstall()
     runtime.install(services)
@@ -84,6 +86,7 @@ def quick_services(qapp, tmp_path):
     services.search.close()
     services.downloads.close()
     services.add_manga.close()
+    services.edit_series.close()
     runtime.uninstall()
 
 

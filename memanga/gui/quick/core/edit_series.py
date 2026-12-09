@@ -1,0 +1,180 @@
+"""Editing a series: the draft an entry gives, why a new title cannot be
+used, the entry an edit makes and its save, with the rename of the
+series' state and download folder.
+
+The entry shapes, the rename guards and the order of the save are the
+widget edit form's (``pages/detail.py``, ``_save_edit``); a rename is also
+refused while chapters of the series are queued or downloading, which
+would split its files between two folders. No Qt.
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+from typing import Any
+
+from . import add_series
+from .errors import summarize_error
+
+logger = logging.getLogger("memanga.gui.quick")
+
+EMPTY_TITLE = "Title cannot be empty"
+WAIT_FOR_DOWNLOADS = "Wait for this series' downloads to finish before renaming it."
+GONE = "This series is no longer in your library."
+
+
+def _address(source: Any) -> str:
+    if isinstance(source, dict):
+        return str(source.get("url") or "")
+    return str(source or "")
+
+
+def _delay(value: Any) -> int:
+    try:
+        days = int(value)
+    except (TypeError, ValueError):
+        return add_series.DEFAULT_DELAY
+    return max(0, min(add_series.MAX_DELAY, days))
+
+
+def draft_of(entry: dict) -> dict:
+    """``{title, primary, backup_on, backup, delay}`` of ``entry``."""
+    sources = entry.get("sources") or []
+    if not isinstance(sources, list):
+        sources = []
+    primary = _address(sources[0]) if sources else str(entry.get("url") or "")
+    backup = _address(sources[1]) if len(sources) > 1 else ""
+    delay = entry.get("fallback_delay_days")
+    return {
+        "title": str(entry.get("title") or ""),
+        "primary": primary,
+        "backup_on": len(sources) > 1,
+        "backup": backup,
+        "delay": add_series.DEFAULT_DELAY if delay is None else _delay(delay),
+    }
+
+
+def _library(controller: Any) -> list:
+    return [m for m in (controller.config.get("manga", []) or []) if isinstance(m, dict)]
+
+
+def _work_pending(worker: Any, title: str) -> bool:
+    tasks = getattr(worker, "active_tasks", None)
+    if callable(tasks):
+        tasks = tasks()
+    prefix = f"{title}:"
+    return any(str(key).startswith(prefix) and worker.is_pending(key)
+               for key in dict(tasks or {}))
+
+
+def title_problem(controller: Any, old_title: str, new_title: str) -> str:
+    """Why the series ``old_title`` cannot be renamed to ``new_title``
+    ("" when it can, or the title is unchanged)."""
+    new = str(new_title or "").strip()
+    if not new:
+        return EMPTY_TITLE
+    if new == old_title:
+        return ""
+    worker = getattr(controller, "worker", None)
+    if worker is not None and _work_pending(worker, old_title):
+        return WAIT_FOR_DOWNLOADS
+    for entry in _library(controller):
+        title = str(entry.get("title", ""))
+        if title != old_title and title.lower() == new.lower():
+            return f"'{new}' is already in your library"
+    if controller.state.has_manga_history(new):
+        return f"'{new}' still has history from an earlier manga"
+    return add_series.title_problem(controller.config, new, "", ignore=old_title)
+
+
+def apply_edit(entry: dict, draft: dict) -> dict:
+    """The entry ``draft`` makes of ``entry`` (a new dict; ``entry`` is
+    not changed)."""
+    from ....downloader.sources import source_host
+
+    edited = copy.deepcopy(entry)
+    old_title = edited.get("title", "")
+    title = str(draft.get("title") or "").strip()
+    primary = str(draft.get("primary") or "").strip()
+    backup = str(draft.get("backup") or "").strip() if draft.get("backup_on") else ""
+    edited["title"] = title
+    if primary:
+        first = {"url": primary, "source": source_host(primary) or ""}
+        if backup:
+            edited.pop("source", None)
+            edited.pop("url", None)
+            edited["sources"] = [first, {"url": backup, "source": source_host(backup) or ""}]
+        elif "sources" in edited:
+            # An empty list gets its first source; a list has its first
+            # replaced and is cut to it.
+            edited["sources"] = [first]
+        else:
+            edited["source"] = first["source"]
+            edited["url"] = primary
+    if backup:
+        edited["fallback_delay_days"] = _delay(draft.get("delay"))
+    else:
+        edited.pop("fallback_delay_days", None)
+    if title != old_title and not edited.get("cover_url"):
+        edited.pop("cover_lookup_failed", None)
+    return edited
+
+
+def rename_everywhere(controller: Any, old_title: str, new_title: str) -> None:
+    """Move the series' state, then its downloaded files. A failure to
+    move the files is logged and keeps the rename."""
+    from ....downloader import rename_manga_downloads
+
+    controller.state.rename_manga(old_title, new_title)
+    try:
+        rename_manga_downloads(controller.config.download_dir, old_title, new_title)
+    except Exception:
+        logger.warning("Could not move the downloads of %r", old_title, exc_info=True)
+
+
+def _put_back(config: Any, old: list) -> None:
+    config.set("manga", old)
+    try:
+        config.save()
+    except Exception:
+        logger.warning("Could not save the library again", exc_info=True)
+
+
+def save(controller: Any, old_title: str, draft: dict) -> tuple[dict | None, str]:
+    """Save ``draft`` over the series ``old_title``: ``(new entry, "")``,
+    or ``(None, problem)`` with nothing changed."""
+    from ... import tracker_texts
+    from ....downloader.sources import manga_has_source
+    from ...tracker_detail import is_auto, progress_facts
+
+    config = controller.config
+    state = controller.state
+    old = config.get("manga", []) or []
+    index = next((i for i, m in enumerate(old)
+                  if isinstance(m, dict) and m.get("title") == old_title), None)
+    if index is None:
+        return None, GONE
+    entry = old[index]
+    if (str(draft.get("primary") or "").strip() and not manga_has_source(entry)
+            and is_auto(entry) and progress_facts(entry, state).baseline):
+        try:
+            state.library.ensure_download_baseline(old_title)
+        except Exception as error:
+            return None, tracker_texts.baseline_not_saved(type(error).__name__)
+    edited = apply_edit(entry, draft)
+    try:
+        config.set("manga", [*old[:index], edited, *old[index + 1:]])
+        config.save()
+    except Exception as error:
+        logger.warning("Could not save the edit of %r", old_title, exc_info=error)
+        config.set("manga", old)
+        return None, f"Could not save your library: {summarize_error(error)}"
+    if edited["title"] != old_title:
+        try:
+            rename_everywhere(controller, old_title, edited["title"])
+        except Exception as error:
+            logger.warning("Could not rename %r", old_title, exc_info=error)
+            _put_back(config, old)
+            return None, f"The series could not be renamed: {summarize_error(error)}"
+    return edited, ""

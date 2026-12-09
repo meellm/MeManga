@@ -15,7 +15,7 @@ from typing import Any, Callable
 from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
-from ..core import add_series
+from ..core import add_series, cover_lookup
 from ..core.errors import summarize_error
 from ..core.guard import guarded
 from ..core.strings import status_label
@@ -207,35 +207,7 @@ class AddMangaViewModel(QObject):
     # ── after the write ─────────────────────────────────────────────
 
     def _find_cover(self, title: str, url: str, host: str) -> None:
-        from ...cover_fallback import find_cover
-
-        controller = self._controller
-        config = controller.config
-
-        def done(cover: Any) -> None:
-            if not cover or controller.closing:
-                return
-            changed = []
-
-            def set_cover(entry: dict) -> bool:
-                if entry.get("cover_url"):
-                    return False
-                entry["cover_url"] = cover
-                changed.append(True)
-                return True
-
-            try:
-                config.update_manga(title, set_cover)
-            except Exception:
-                logger.debug("Could not store the cover of %r", title, exc_info=True)
-                return
-            if changed:
-                controller.events.publish("library_updated", {"title": title})
-
-        def failed(error: BaseException) -> None:
-            logger.debug("No cover found for %r: %s", title, error)
-
-        controller.tasks.run(lambda: find_cover(config, host, url, title), done, failed)
+        cover_lookup.look_up(self._controller, title, url, host)
 
     def _toast(self, title: str, online: bool) -> None:
         toasts = getattr(self._controller, "toasts", None)

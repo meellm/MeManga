@@ -142,3 +142,17 @@ def test_serials_only_grow(dialogs):
     dialogs.accept(first)
     second = dialogs.confirm("B", "", "OK")
     assert second == first + 1
+
+
+# S21: a dialog stays shown under a second one while its request is held.
+def test_holds_a_request_on_top_or_under_another(dialogs):
+    edit = dialogs.open("edit")
+    finder = dialogs.open("finder")
+    assert (dialogs.holds(edit), dialogs.holds(finder)) == (True, True)
+    dialogs.reject(edit)  # not on top: not answered
+    assert dialogs.holds(edit) is True
+    dialogs.accept(finder)
+    assert (dialogs.holds(edit), dialogs.holds(finder)) == (True, False)
+    dialogs.reject(edit)
+    assert dialogs.holds(edit) is False
+    assert dialogs.holds(0) is False

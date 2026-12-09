@@ -302,3 +302,33 @@ def test_the_search_signal_opens_the_dialog(qapp, config, state, qsettings, no_t
         services.detail.close()
         services.reader.close()
         services.controller.shutdown()
+
+
+# S21: the "Edit series" view-model, made at start with its finder.
+def test_the_edit_dialog_is_made_at_start(qapp, config, state, qsettings, no_threads):
+    from memanga.gui.quick.viewmodels.edit_series import EditSeriesViewModel
+
+    config.set("manga", [{"title": "One Piece", "url": "https://mangapill.com/manga/2/one-piece",
+                          "source": "mangapill.com"}])
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        edit = services.edit_series
+        assert isinstance(edit, EditSeriesViewModel)
+        assert edit._controller is services.controller
+        assert edit._dialogs is services.dialogs
+        assert edit.finder._dialogs is services.dialogs
+        edit.open("One Piece")
+        assert services.dialogs.kind == "edit"
+        edit.find("primary")
+        assert (services.dialogs.kind, services.dialogs.depth) == ("finder", 2)
+    finally:
+        services.dialogs.close_all()
+        services.shell.close()
+        services.library.close()
+        services.search.close()
+        services.downloads.close()
+        services.add_manga.close()
+        services.edit_series.close()
+        services.detail.close()
+        services.reader.close()
+        services.controller.shutdown()

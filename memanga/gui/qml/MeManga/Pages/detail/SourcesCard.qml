@@ -1,5 +1,6 @@
 // Where the series' chapters come from: the primary source with its
-// health, then the backup with the rule for when it takes over.
+// health, then the backup with the rule for when it takes over. "Change"
+// and "Add one" ask for the "Edit series" dialog.
 import QtQuick
 import MeManga.Controls
 import MeManga.Theme
@@ -8,6 +9,11 @@ Card {
     id: root
 
     property var sources: ({}) // DetailViewModel.sources
+    readonly property alias changeLink: changeLink
+    readonly property alias addBackupLink: addBackupLink
+
+    signal changeRequested()
+    signal addBackupRequested()
 
     objectName: "sourcesCard"
     fill: "sunk"
@@ -26,13 +32,35 @@ Card {
         width: Math.max(0, root.width - 36)
         spacing: 12
 
-        Label {
-            objectName: "sourcesHeading"
+        Item {
             width: parent.width
-            pal: root.pal
-            tone: "ink3"
-            font: Theme.sans(12, Font.DemiBold)
-            text: qsTr("Sources")
+            height: Math.max(heading.implicitHeight, changeLink.implicitHeight)
+
+            Label {
+                id: heading
+
+                objectName: "sourcesHeading"
+                width: parent.width - changeLink.width - 8
+                anchors.verticalCenter: parent.verticalCenter
+                pal: root.pal
+                tone: "ink3"
+                font: Theme.sans(12, Font.DemiBold)
+                text: qsTr("Sources")
+            }
+
+            LinkButton {
+                id: changeLink
+
+                objectName: "sourcesChange"
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                pal: root.pal
+                px: 12
+                weight: Font.DemiBold
+                text: qsTr("Change")
+                Accessible.name: qsTr("Change sources")
+                onClicked: root.changeRequested()
+            }
         }
 
         Column {
@@ -127,14 +155,32 @@ Card {
             }
         }
 
-        Label {
-            objectName: "noBackup"
+        Flow {
             width: parent.width
             visible: root.sources.hasBackup !== true
-            pal: root.pal
-            tone: "ink3"
-            font: Theme.sans(12.5)
-            text: qsTr("No backup source.")
+            spacing: 4
+
+            Label {
+                objectName: "noBackup"
+                pal: root.pal
+                tone: "ink3"
+                font: Theme.sans(12.5)
+                text: qsTr("No backup source.")
+            }
+
+            LinkButton {
+                id: addBackupLink
+
+                objectName: "sourcesAddBackup"
+                topPadding: 0
+                bottomPadding: 0
+                pal: root.pal
+                px: 12.5
+                weight: Font.DemiBold
+                text: qsTr("Add one")
+                Accessible.name: qsTr("Add a backup source")
+                onClicked: root.addBackupRequested()
+            }
         }
     }
 }

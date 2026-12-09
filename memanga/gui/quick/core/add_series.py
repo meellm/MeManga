@@ -59,13 +59,15 @@ def _addresses(entry: dict) -> set[str]:
     return found
 
 
-def title_problem(config: Any, title: str, url: str) -> str:
+def title_problem(config: Any, title: str, url: str, ignore: str = "") -> str:
     """Why ``title`` at ``url`` cannot be added ("" when it can): the
     address already followed, the same title in any case, or a title that
-    shares a download folder with one in the library."""
+    shares a download folder with one in the library. The series titled
+    ``ignore`` (the one being edited) is left out."""
     from ....downloader import _download_folder_key
 
-    library = [m for m in (config.get("manga", []) or []) if isinstance(m, dict)]
+    library = [m for m in (config.get("manga", []) or [])
+               if isinstance(m, dict) and not (ignore and m.get("title") == ignore)]
     address = _bare(url)
     if address:
         for entry in library:

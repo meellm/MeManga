@@ -1201,3 +1201,37 @@ The "Add manga" dialog (DG01, DG02, DG04, SH07): `core/add_series.py`,
 | (no widget test) the address rule, the title, the duplicates, the entry and its write | `test_add_series.py` (all) |
 | (no widget test) the draft, adding, the toast with Open, offline, the cover, a failed save | `test_add_manga_vm.py` (all), `test_launch_backend.py::test_the_search_signal_opens_the_dialog` |
 | (no widget test) the dialog and its entry points | `tests/qml/test_add_manga_dialog.py` (all), `tests/qml/test_title_bar.py::test_add_button_emits_add_requested`, `tests/qml/test_navigation.py::test_shortcuts_change_pages`, `tests/qml/test_library_home.py::test_first_launch_cards` |
+
+
+## S21
+
+Series editing and the source finder (DT12 edit: title, addresses,
+delay, rename guards; DT13 choose a source by search):
+`core/edit_series.py`, `core/cover_lookup.py`, `viewmodels/edit_series.py`,
+`viewmodels/source_finder.py`, `models/found_sources.py`,
+`Dialogs/EditSeriesDialog.qml` and `Dialogs/SourceFinderDialog.qml`
+(`test_edit_series.py`, `test_edit_series_vm.py`, `test_source_finder.py`,
+`tests/qml/test_edit_series_dialog.py`,
+`tests/qml/test_source_finder_dialog.py`). Departures from the widget:
+addresses are judged as they are typed and "Save changes" waits for a
+valid one; a series with a source cannot be saved with an empty primary
+address; a rename waits while chapters of the series are queued or
+downloading; the finder has no paste field (the edit field takes a
+pasted address) and no "Other titles" list (that list belongs to the
+tracker import, S37).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_pages.py::TestDetailPage::test_source_free_entry_shows_no_source_and_takes_a_url` | `test_edit_series_vm.py`, same name |
+| `pages/test_pages.py::TestMangaRemoval::test_rename_onto_a_title_with_history_is_refused` | `test_edit_series.py::test_title_problem_order` |
+| `pages/test_detail_trackers.py::test_choose_source_writes_the_source_only` | `test_edit_series_vm.py`, same name |
+| `components/test_source_chooser.py::test_one_hit_is_never_taken_for_the_user` | `test_source_finder.py`, same name |
+| `components/test_source_chooser.py::test_addresses_pass_the_engine_rule` | `test_source_finder.py`, same name (the pasted address part: the edit field, `test_edit_series_vm.py::test_notes`) |
+| `components/test_source_chooser.py::test_failures_caps_and_late_events_change_nothing` | `test_source_finder.py`, same name |
+| `components/test_source_chooser.py::test_by_keyboard_and_back_to_the_control_that_opened_it` | `tests/qml/test_source_finder_dialog.py::test_esc_closes_the_finder_then_the_edit_dialog` |
+| `components/test_source_chooser.py::test_no_stray_window_at_any_step` | `tests/qml/test_edit_series_dialog.py`, same name |
+| The chooser's paste field and "Other titles" list | Not carried: the paste field is the edit dialog's address field; other titles belong to the tracker import (S37) |
+| (no widget test) the draft, the entry shapes, the guards, the save and its rename | `test_edit_series.py` (all) |
+| (no widget test) the notes, saving, the page, the cover, pending downloads, the finder step | `test_edit_series_vm.py` (all), `test_launch_backend.py::test_the_edit_dialog_is_made_at_start` |
+| (no widget test) the sweep, its caps and its events | `test_source_finder.py` (all) |
+| (no widget test) the dialogs, the series page's links and the stacked finder | `tests/qml/test_edit_series_dialog.py` (all), `tests/qml/test_source_finder_dialog.py` (all), `tests/qml/test_detail_cards.py::test_tab_order` |

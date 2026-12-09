@@ -13,6 +13,7 @@ T.Popup {
     property Scheme pal: Theme.palette
     property string title: ""
     property real panelWidth: 540
+    property real titlePx: 34
     property bool closeOnOutside: false // only for dialogs with nothing to lose
     property bool primaryEnabled: true // whether Enter may accept
     property Item initialFocusItem: null // default: the close button
@@ -113,7 +114,7 @@ T.Popup {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignTop
                 pal: root.pal
-                px: 34
+                px: root.titlePx
                 text: root.title
                 wrapMode: Text.WordWrap
             }

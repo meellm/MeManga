@@ -128,6 +128,12 @@ class Dialogs(QObject):
         return self._push(_Request(self._next_serial(), str(kind),
                                    on_close, on_close))
 
+    @Slot(int, result=bool)
+    def holds(self, serial: int) -> bool:
+        """Whether request ``serial`` is still open, on top or under
+        another one (a dialog that stays shown under a second one)."""
+        return any(request.serial == serial for request in self._stack)
+
     # ── answers ─────────────────────────────────────────────────────
 
     def _pop(self, serial: int) -> _Request | None:

@@ -1,5 +1,7 @@
 // The series page's left column: the cover (decorative: the title is
-// beside it), the read button and the sources card.
+// beside it), the read button, the sources card and "Edit". "Change",
+// "Add one" and "Edit" open "Edit series"; when it closes, focus returns
+// to the control that opened it.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -11,8 +13,32 @@ Column {
     required property Scheme pal
     required property DetailViewModel vm
     readonly property alias readButton: readButton
+    property Item editOpener: null
+
+    function edit(opener, backup) {
+        root.editOpener = opener
+        if (backup)
+            App.editSeries.openForBackup(root.vm.title)
+        else
+            App.editSeries.open(root.vm.title)
+        if (App.dialogs.kind !== "edit")
+            root.editOpener = null
+    }
 
     spacing: 14
+
+    Connections {
+        target: App.dialogs
+
+        function onChanged() {
+            if (root.editOpener && App.dialogs.depth === 0) {
+                const opener = root.editOpener
+                root.editOpener = null
+                if (opener.visible)
+                    opener.forceActiveFocus(Qt.PopupFocusReason)
+            }
+        }
+    }
 
     Cover {
         objectName: "detailCover"
@@ -48,8 +74,30 @@ Column {
     }
 
     SourcesCard {
+        id: sourcesCard
+
         width: root.width
         pal: root.pal
         sources: root.vm.sources
+        onChangeRequested: root.edit(sourcesCard.changeLink, false)
+        onAddBackupRequested: root.edit(sourcesCard.addBackupLink, true)
+    }
+
+    PillButton {
+        id: editButton
+
+        objectName: "detailEdit"
+        width: root.width
+        pal: root.pal
+        fill: "sunk2"
+        hoverFill: "line"
+        px: 13
+        weight: Font.Medium
+        vertPadding: 9
+        // The text is centred in the full-width pill.
+        sidePadding: Math.max(12, (width - contentItem.implicitWidth) / 2)
+        text: qsTr("Edit")
+        Accessible.name: qsTr("Edit series")
+        onClicked: root.edit(editButton, false)
     }
 }

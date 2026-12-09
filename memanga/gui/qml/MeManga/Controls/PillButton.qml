@@ -11,7 +11,7 @@ T.Button {
     property string variant: "quiet" // primary, ink, quiet, surface, danger, dangerSoft
     property string hoverVariant: "" // the variant's colours while hovered; "" keeps them
     property string fill: "" // "sunk", "sunk2" or "surface" in place of the variant's fill
-    property string hoverFill: "" // the same names, shown while hovered instead of a fade
+    property string hoverFill: "" // the same names or "line", shown while hovered instead of a fade
     property string size: "m" // s, m, l
     property real px: 0 // text size; 0 = the size's
     property int weight: -1 // text weight; -1 = the size's
@@ -26,6 +26,7 @@ T.Button {
     readonly property color fillColor: hoverFilled && hoverFill === "sunk" ? pal.sunk
                                      : hoverFilled && hoverFill === "sunk2" ? pal.sunk2
                                      : hoverFilled && hoverFill === "surface" ? pal.surface
+                                     : hoverFilled && hoverFill === "line" ? pal.line
                                      : shownVariant === variant && fill === "sunk" ? pal.sunk
                                      : shownVariant === variant && fill === "sunk2" ? pal.sunk2
                                      : shownVariant === variant && fill === "surface" ? pal.surface

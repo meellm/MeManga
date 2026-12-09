@@ -38,6 +38,7 @@ from .seams import Seams
 from .viewmodels.add_manga import AddMangaViewModel
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.downloads import DownloadsViewModel
+from .viewmodels.edit_series import EditSeriesViewModel
 from .viewmodels.library import LibraryViewModel
 from .viewmodels.reader import ReaderViewModel
 from .viewmodels.search import SearchViewModel
@@ -169,6 +170,8 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
                                             nav=services.nav)
     services.add_manga = AddMangaViewModel(services.controller, services.nav,
                                            services.dialogs)
+    services.edit_series = EditSeriesViewModel(services.controller, services.nav,
+                                               services.dialogs)
     # "Add" on a search result opens the dialog filled in.
     services.search.addRequested.connect(services.add_manga.openPrefilled)
     services.reader = ReaderViewModel(services.controller, services.nav,
@@ -241,6 +244,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.search.close()
         services.downloads.close()
         services.add_manga.close()
+        services.edit_series.close()
         services.detail.close()
         services.reader.close()
         services.controller.shutdown()
@@ -261,6 +265,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.search.close()
         services.downloads.close()
         services.add_manga.close()
+        services.edit_series.close()
         services.detail.close()
         services.reader.close()
         services.controller.shutdown()
@@ -567,6 +572,7 @@ def _verify_cleanup(services, installed: bool, engine) -> None:
         step(services.search.close)
         step(services.downloads.close)
         step(services.add_manga.close)
+        step(services.edit_series.close)
         step(services.detail.close)
         step(services.reader.close)
     if engine is not None:

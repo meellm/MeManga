@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from .viewmodels.add_manga import AddMangaViewModel
     from .viewmodels.detail import DetailViewModel
     from .viewmodels.downloads import DownloadsViewModel
+    from .viewmodels.edit_series import EditSeriesViewModel
     from .viewmodels.library import LibraryViewModel
     from .viewmodels.reader import ReaderViewModel
     from .viewmodels.search import SearchViewModel
@@ -65,6 +66,8 @@ class Services:
     downloads: DownloadsViewModel | None = None
     # The "Add manga" dialog's draft (made at start: every entry point opens it).
     add_manga: AddMangaViewModel | None = None
+    # The "Edit series" dialog's draft and its source finder.
+    edit_series: EditSeriesViewModel | None = None
     # What the core does not expose as such yet (a source's language).
     seams: Seams | None = None
 

@@ -23,6 +23,7 @@ from .platform.chrome import WindowChrome
 from .viewmodels.add_manga import AddMangaViewModel
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.downloads import DownloadsViewModel
+from .viewmodels.edit_series import EditSeriesViewModel
 from .viewmodels.library import LibraryViewModel
 from .viewmodels.reader import ReaderViewModel
 from .viewmodels.search import SearchViewModel
@@ -113,6 +114,9 @@ class App(QObject):
     def _get_add_manga(self) -> AddMangaViewModel:
         return self._services.add_manga
 
+    def _get_edit_series(self) -> EditSeriesViewModel:
+        return self._services.edit_series
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -137,5 +141,6 @@ class App(QObject):
     search = Property(SearchViewModel, _get_search, constant=True)
     downloads = Property(DownloadsViewModel, _get_downloads, constant=True)
     addManga = Property(AddMangaViewModel, _get_add_manga, constant=True)
+    editSeries = Property(EditSeriesViewModel, _get_edit_series, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

@@ -38,8 +38,10 @@ class FakeWorker:
     ``stop_downloads`` and ``shutdown`` are recorded in ``calls``;
     ``check_updates`` in ``checks``; ``fetch_cover`` in ``covers``;
     ``download_counts()`` returns ``counts``. ``search_manga`` records
-    ``(query, sources)`` in ``searches`` and returns the next seq (or
-    ``search_answer`` when set); ``count_chapters`` records ``(source,
+    ``(query, sources)`` in ``searches`` and its channel in
+    ``search_channels``, and returns the next seq (or ``search_answer``
+    when set); ``cancel_search`` records its channel in
+    ``search_cancels``; ``count_chapters`` records ``(source,
     url)`` in ``counts_asked`` and raises while ``counts_fail``.
     ``download_chapter`` records its arguments in ``downloads`` and admits
     nothing (None); ``active_tasks`` maps queued task ids to their cancel
@@ -59,6 +61,8 @@ class FakeWorker:
         self.counts = {"running": 0, "waiting": 0, "held": 0, "paused": False,
                        "listing": 0, "stopped": False}
         self.searches = []
+        self.search_channels = []
+        self.search_cancels = []
         self.search_seq = 0
         self.search_answer = None
         self.counts_asked = []
@@ -84,12 +88,16 @@ class FakeWorker:
     def fetch_cover(self, url, size=(180, 230), cache=None):
         self.covers.append((url, size, cache))
 
-    def search_manga(self, query, sources):
+    def search_manga(self, query, sources, channel="search"):
         self.searches.append((query, list(sources)))
+        self.search_channels.append(channel)
         if self.search_answer is not None:
             return self.search_answer
         self.search_seq += 1
         return self.search_seq
+
+    def cancel_search(self, channel="search"):
+        self.search_cancels.append(channel)
 
     def count_chapters(self, source, url):
         self.counts_asked.append((source, url))
