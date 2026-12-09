@@ -82,6 +82,20 @@ class RoleListModel(QAbstractListModel):
             self.countChanged.emit()
         return "reset"
 
+    def insert_row(self, index: int, row) -> None:
+        """Insert ``row`` before ``index`` (clamped to the rows) as one
+        ``rowsInserted``: the rows already shown keep their items."""
+        row = tuple(row)
+        index = max(0, min(int(index), len(self._rows)))
+        self.beginInsertRows(QModelIndex(), index, index)
+        self._rows.insert(index, row)
+        for key, at in self._rows_by_key.items():
+            if at >= index:
+                self._rows_by_key[key] = at + 1
+        self._rows_by_key.setdefault(row[self.KEY], index)
+        self.endInsertRows()
+        self.countChanged.emit()
+
     def set_row(self, key, row) -> bool:
         """Replace the row called ``key`` in place; False when there is none.
         Emits ``dataChanged`` for the changed roles only, nothing when equal.

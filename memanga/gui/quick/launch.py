@@ -37,6 +37,7 @@ from .providers.shadow import ShadowProvider
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.library import LibraryViewModel
 from .viewmodels.reader import ReaderViewModel
+from .viewmodels.search import SearchViewModel
 from .viewmodels.shell import ShellViewModel
 
 logger = logging.getLogger("memanga.gui.quick")
@@ -156,6 +157,7 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
     # Without a backend the view model shows its static values.
     services.shell = ShellViewModel(services.controller)
     services.library = LibraryViewModel(services.controller, services.nav)
+    services.search = SearchViewModel(services.controller, services.nav)
     services.detail = DetailViewModel(services.controller, services.nav,
                                       dialogs=services.dialogs)
     services.reader = ReaderViewModel(services.controller, services.nav,
@@ -225,6 +227,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         # No thread outlives the fallback to the widget interface.
         services.shell.close()
         services.library.close()
+        services.search.close()
         services.detail.close()
         services.reader.close()
         services.controller.shutdown()
@@ -242,6 +245,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         # exists. The frame stops following it first.
         services.shell.close()
         services.library.close()
+        services.search.close()
         services.detail.close()
         services.reader.close()
         services.controller.shutdown()
@@ -545,6 +549,7 @@ def _verify_cleanup(services, installed: bool, engine) -> None:
     if services is not None:
         step(services.shell.close)
         step(services.library.close)
+        step(services.search.close)
         step(services.detail.close)
         step(services.reader.close)
     if engine is not None:

@@ -92,10 +92,13 @@ Window {
         onActivated: App.nav.go("settings")
     }
     Shortcut {
-        // Focusing the query field comes with the search page.
+        // The search page puts the cursor in its query field.
         sequences: ["Ctrl+K"]
         enabled: root.shortcutsOn
-        onActivated: App.nav.go("search")
+        onActivated: {
+            App.nav.go("search")
+            App.search.requestFocus()
+        }
     }
     Shortcut {
         sequences: ["Ctrl+,"]

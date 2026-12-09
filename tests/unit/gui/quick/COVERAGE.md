@@ -1092,3 +1092,26 @@ nothing; the widget's `pages/reader_input.py` reads `Key_0` with Ctrl
 only), and the page field goes to the nearest page for a number past
 either end (the widget's `_jump_to_page_number` clamps;
 `test_reader_seek_vm.py::test_go_to_page_clamps`).
+
+## S17
+
+The Search page: the query, streaming results, progress and summary,
+offline and the Sources pill.
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_pages.py::TestSearchPage::test_renders` | `tests/qml/test_search_page.py::test_the_top_follows_the_prototype` |
+| `pages/test_pages.py::TestSearchPage::test_empty_query_does_nothing` | `test_search_vm.py::test_an_empty_query_does_nothing` |
+| `pages/test_pages.py::TestSearchPage::test_result_probes_chapter_count_by_default` | `test_search_vm.py::test_each_result_asks_for_its_chapter_count` |
+| `pages/test_pages.py::TestSearchPage::test_result_skips_chapter_count_when_off` | `test_search_vm.py::test_the_setting_off_asks_for_none` |
+| `test_accessibility_names.py::test_search_result_add_says_what_it_adds` | `test_search_model.py::test_names`, `tests/qml/test_search_page.py::test_rows_follow_the_prototype` |
+| `test_accessibility_names.py::test_search_field_is_named` | `tests/qml/test_search_page.py::test_enter_searches_and_the_button_too` |
+| (no widget test) the seq taken at once, answers between two searches, a late complete | `test_search_vm.py::test_stale_results_are_dropped`, `test_answers_between_two_searches_are_dropped`, `test_a_late_complete_of_an_old_search_changes_nothing` |
+| (no widget test) rows inserted one at a time in source order | `test_search_model.py::test_rows_keep_the_popularity_order_of_their_sources`, `test_a_row_is_inserted_not_reset`, `test_insert_row_keeps_keys_findable`, `tests/qml/test_search_page.py::test_a_streamed_row_keeps_focus_on_the_focused_add` |
+| (no widget test) offline, in library, Ctrl+K and Ctrl+F, Tab order | `test_search_vm.py::test_offline_refuses_at_once`, `test_in_library_follows_the_library`, `tests/qml/test_search_page.py::test_offline_disables_the_button`, `test_in_library_is_not_a_button`, `test_ctrl_k_from_the_library_focuses_the_field`, `test_tab_order` |
+
+Left for S18: `TestSearchPage::test_source_failures_open_on_request`,
+`test_long_source_failures_are_bounded_and_marked_partial`,
+`test_search_failure_total_is_bounded` (the failure details) and
+`test_no_recent_chip_row` (the recent searches). The worker's search tests
+in `tests/unit/gui/test_workers.py` stay as they are: the worker is reused.

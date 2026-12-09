@@ -34,7 +34,10 @@ class FakeWorker:
     ``owned_jobs()`` pops the next tuple of ``jobs``; the last one repeats.
     ``stop_downloads`` and ``shutdown`` are recorded in ``calls``;
     ``check_updates`` in ``checks``; ``fetch_cover`` in ``covers``;
-    ``download_counts()`` returns ``counts``."""
+    ``download_counts()`` returns ``counts``. ``search_manga`` records
+    ``(query, sources)`` in ``searches`` and returns the next seq (or
+    ``search_answer`` when set); ``count_chapters`` records ``(source,
+    url)`` in ``counts_asked`` and raises while ``counts_fail``."""
 
     def __init__(self, calls=None):
         self.calls = calls if calls is not None else []
@@ -46,6 +49,11 @@ class FakeWorker:
         self.covers = []
         self.counts = {"running": 0, "waiting": 0, "held": 0, "paused": False,
                        "listing": 0, "stopped": False}
+        self.searches = []
+        self.search_seq = 0
+        self.search_answer = None
+        self.counts_asked = []
+        self.counts_fail = False
 
     def submit_task(self, fn):
         if self.stopped:
@@ -61,6 +69,18 @@ class FakeWorker:
 
     def fetch_cover(self, url, size=(180, 230), cache=None):
         self.covers.append((url, size, cache))
+
+    def search_manga(self, query, sources):
+        self.searches.append((query, list(sources)))
+        if self.search_answer is not None:
+            return self.search_answer
+        self.search_seq += 1
+        return self.search_seq
+
+    def count_chapters(self, source, url):
+        self.counts_asked.append((source, url))
+        if self.counts_fail:
+            raise RuntimeError("count pool gone")
 
     def download_counts(self):
         return dict(self.counts)

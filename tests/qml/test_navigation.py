@@ -8,8 +8,9 @@ import pytest
 SLOTS = ("library", "detail", "search", "downloads", "sources", "settings", "notifications")
 TITLES = {"search": "Search", "downloads": "Downloads", "sources": "Sources",
           "settings": "Settings", "notifications": "Notifications"}
-# Pages not rebuilt yet (the library is the shelf, detail the series page).
-PLACEHOLDERS = tuple(TITLES)
+# Pages not rebuilt yet (the library is the shelf, detail the series page,
+# search the search page).
+PLACEHOLDERS = tuple(page for page in TITLES if page != "search")
 
 ADD_COUNTER = """import QtQuick
 Item {

@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from .viewmodels.detail import DetailViewModel
     from .viewmodels.library import LibraryViewModel
     from .viewmodels.reader import ReaderViewModel
+    from .viewmodels.search import SearchViewModel
     from .viewmodels.shell import ShellViewModel
 
 
@@ -55,6 +56,8 @@ class Services:
     detail: DetailViewModel | None = None
     # The reader.
     reader: ReaderViewModel | None = None
+    # The Search page.
+    search: SearchViewModel | None = None
 
 
 _installed: Services | None = None

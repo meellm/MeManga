@@ -228,3 +228,24 @@ def test_build_services_gives_a_reader_view_model(qapp, config, state, qsettings
         services.detail.close()
         services.reader.close()
         services.controller.shutdown()
+
+
+# S17: the Search page's view-model, made with the others and closed with
+# them.
+def test_build_services_gives_a_search_view_model(qapp, config, state, qsettings, no_threads):
+    from memanga.gui.quick.viewmodels.search import SearchViewModel
+
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        assert isinstance(services.search, SearchViewModel)
+        assert services.search._controller is services.controller
+        assert services.search._nav is services.nav
+        assert services.search.property("state") == "idle"
+    finally:
+        services.shell.close()
+        services.library.close()
+        services.search.close()
+        services.detail.close()
+        services.reader.close()
+        services.controller.shutdown()
+    assert services.search._subscriptions == []

@@ -33,3 +33,7 @@ ChapterList 1.0 detail/ChapterList.qml
 ChapterRow 1.0 detail/ChapterRow.qml
 ChapterActions 1.0 detail/ChapterActions.qml
 ChapterChips 1.0 detail/ChapterChips.qml
+SearchBar 1.0 search/SearchBar.qml
+SearchStatus 1.0 search/SearchStatus.qml
+ResultRow 1.0 search/ResultRow.qml
+InfoPill 1.0 search/InfoPill.qml
