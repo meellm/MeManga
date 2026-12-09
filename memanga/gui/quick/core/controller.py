@@ -132,6 +132,9 @@ class AppController(QObject):
         self._subscribe("check_complete", self.on_check_complete)
         # After the row above: the controller writes last_check first.
         self.auto_check = AutoCheck(self, self)
+        # The in-app daily check (``launch`` builds it once the shell's
+        # check action exists); None in tests.
+        self.daily_check = None
         self._subscribe("check_complete", self.auto_check.on_check_complete)
         self._subscribe("check_progress", self.auto_check.on_check_progress)
         self._on_recovered = self.auto_check.on_network_recovered
@@ -433,7 +436,8 @@ class AppController(QObject):
 
     def start(self) -> None:
         """Start the pump, the network checks, the tracker start timer, the
-        periodic save, the automatic checks and the cover backfill timer.
+        periodic save, the automatic and daily checks and the cover backfill
+        timer.
         A second call does nothing."""
         if self._started:
             return
@@ -445,6 +449,8 @@ class AppController(QObject):
         self._tracker_start_timer.start(tracker_service.START_DELAY_MS)
         self._flush_timer.start()
         self.auto_check.start()
+        if self.daily_check is not None:
+            self.daily_check.start()
         if self.covers is not None:
             self.covers.start()
 
@@ -517,6 +523,8 @@ class AppController(QObject):
                       self._tracker_online_timer, self._flush_timer):
             timer.stop()
         self.auto_check.stop()
+        if self.daily_check is not None:
+            self.daily_check.stop()
         if self.covers is not None:
             self.covers.stop()
 

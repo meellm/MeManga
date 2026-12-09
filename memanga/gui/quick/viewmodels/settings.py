@@ -28,6 +28,7 @@ from ..core import settings_fields
 from ..core.errors import summarize_error
 from ..core.guard import guarded
 from ..core.weak import WeakCall
+from .settings_advanced import AdvancedSettings
 from .settings_general import GeneralSettings
 from .settings_kindle import KindleSettings
 from .settings_reader import ReaderSettings
@@ -86,7 +87,7 @@ class SettingsViewModel(QObject):
 
     def __init__(self, controller: Any = None, nav: Any = None, dialogs: Any = None, *,
                  pickers: Any = None, appearance: Any = None, mail: dict | None = None,
-                 fields: dict | None = None,
+                 advanced: dict | None = None, fields: dict | None = None,
                  effects: Iterable[tuple[Iterable[str], Callable]] = (),
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -112,10 +113,14 @@ class SettingsViewModel(QObject):
         self._reader = ReaderSettings(self, controller, appearance, parent=self)
         # ``mail``: the Kindle tab's mail functions (tests replace them).
         self._kindle = KindleSettings(self, controller, **(mail or {}), parent=self)
+        # ``advanced``: the shell, the scraper row, the daily check and the
+        # scheduler functions of the Advanced tab.
+        self._advanced = AdvancedSettings(self, controller, **(advanced or {}), parent=self)
         if fields is None:
             self._general.attach()
             self._reader.attach()
             self._kindle.attach()
+            self._advanced.attach()
         if nav is not None:
             nav.register(PAGE, self.activate, self.deactivate)
 
@@ -144,6 +149,11 @@ class SettingsViewModel(QObject):
         return self._kindle
 
     kindle = Property(KindleSettings, _get_kindle, constant=True)
+
+    def _get_advanced(self) -> AdvancedSettings:
+        return self._advanced
+
+    advanced = Property(AdvancedSettings, _get_advanced, constant=True)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -304,6 +314,7 @@ class SettingsViewModel(QObject):
     def close(self) -> None:
         """Stop following the page; a tab's running work is dropped."""
         self._kindle.close()
+        self._advanced.close()
         if self._nav is not None:
             self._nav.register(PAGE, None, None)
             self._nav = None

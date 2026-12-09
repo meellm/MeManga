@@ -1462,5 +1462,36 @@ remove-after-reading tests are in `pages/test_pages.py::TestSettingsPage`.
 | ST15, click zones, prefetch, remove after reading | `test_settings_reader.py::test_click_zones_prefetch_and_remove_write_their_keys`, `test_settings_reader_vm.py::test_the_remove_hint_names_the_trash`, `tests/qml/test_settings_reader.py::test_tab_order_of_the_reader_tab` |
 | ST16, reader background | `test_appearance.py::test_reader_background_defaults_to_theme_and_ignores_unknown_stored_values`, `test_set_reader_background_stores_and_emits_once`, `test_settings_reader.py::test_the_background_goes_to_the_appearance_not_the_config`, `test_settings_reader_vm.py::test_reader_background_is_drafted_and_stored_outside_the_config`, `test_discard_leaves_the_reader_background_alone`, `test_reset_sets_the_reader_background_back`, `test_the_reader_follows_always_dark`, `tests/qml/test_settings_reader.py::test_a_choice_makes_the_footer_dirty_and_save_keeps_it`, `tests/qml/test_reader_open.py::test_always_dark_gives_the_reader_the_dark_palette_in_the_light_theme` |
 | ST17, read online without downloading | `test_settings_reader_vm.py::test_read_online_saves_and_publishes_the_event_only_when_it_changed` |
-| The rail order | `test_settings_reader_vm.py::test_the_rail_order_is_general_reader_kindle`, `test_launch_backend.py::test_the_settings_draft_is_made_at_start` |
+| The rail order | `test_settings_reader_vm.py::test_the_rail_order_follows_the_design`, `test_launch_backend.py::test_the_settings_draft_is_made_at_start` |
 | The view-models' lifetime | `test_settings_reader_vm.py::test_a_closed_settings_page_and_its_reader_tab_go_with_the_last_reference` |
+
+## S31
+
+The Advanced tab: the "Scraper updates" row with the count, the status
+and the buttons of the Sources page; "Check now"; the daily check, which
+saving installs, moves or removes in the system scheduler, or keeps as an
+in-app daily check on the packaged build and in containers; the
+"System schedule" row with Status and Remove; the connection check, the
+MangaDex cover fallback and the chapter counts in search; partial
+chapters and the command after each download. The widget's "Install"
+button is replaced by the switch and Save. The widget's scheduled-check,
+network, partial and post-processing tests are in
+`pages/test_pages.py::TestSettingsPage`; the crontab and Task Scheduler
+command lines stay covered by `tests/unit/test_cron.py`, whose functions
+the tab calls unchanged.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| `pages/test_pages.py::TestSettingsPage` scheduling tests (`test_scheduling_controls_enabled_when_supported`, `test_frozen_build_*`, `test_install_cron_*`, `test_cron_*`) | `test_settings_advanced_vm.py::test_saving_enabled_installs_the_schedule_with_the_time_and_folders`, `test_a_failed_install_puts_the_switch_back_and_says_so`, `test_an_unmanaged_line_gives_the_warning`, `test_saving_disabled_removes_a_schedule_that_was_on`, `test_on_the_packaged_build_nothing_is_installed_and_the_daily_check_is_rescheduled`, `test_remove_when_none_is_found_or_it_fails`, `tests/unit/test_cron.py` (the command lines) |
+| `pages/test_pages.py::TestSettingsPage` network tests (`test_network_privacy_*`, `test_turning_network_check_off_clears_offline`, `test_network_hint_names_probe_hosts`, `test_reset_turns_search_chapter_counts_back_on`) | `test_settings_advanced.py::test_fields_load_from_the_config`, `test_network_hint`, `test_settings_advanced_vm.py::test_the_network_switch_is_applied_after_the_save` |
+| `pages/test_pages.py::TestSettingsPage` partial and post-processing tests (`test_partial_*`, `test_save_writes_post_processing_settings`, `test_reset_defaults_updates_partial_controls`) | `test_settings_advanced.py::test_threshold_range`, `test_an_empty_command_refuses_the_save_only_while_enabled`, `test_settings_advanced_vm.py::test_partial_and_command_keys_are_written`, `tests/qml/test_settings_advanced.py::test_child_rows_follow_their_switches` |
+| ST18, scheduled checks | `test_daily_check.py` (all), `test_settings_advanced.py::test_a_bad_time_refuses_the_save_only_while_enabled`, `test_the_time_is_written_as_hh_mm`, `test_schedule_hints`, `test_schedule_texts`, `test_settings_advanced_vm.py::test_saving_enabled_installs_the_schedule_with_the_time_and_folders`, `test_saving_while_it_was_off_does_not_call_remove`, `test_a_new_time_installs_again`, `test_status_sets_text_tone_and_can_remove`, `test_one_schedule_call_at_a_time`, `test_a_raising_status_call_reads_as_unreadable`, `test_remove_clears_the_setting_and_reloads_the_draft`, `test_reset_removes_an_installed_schedule`, `test_a_late_answer_after_close_is_dropped`, `tests/qml/test_settings_advanced.py::test_the_schedule_row_shows_a_result_and_remove`, `test_a_bad_time_marks_its_row` |
+| The widget's "Install" button | Replaced by the "Enable daily auto-check" switch and Save: `test_settings_advanced_vm.py::test_saving_enabled_installs_the_schedule_with_the_time_and_folders` |
+| ST19, Check now | `test_settings_advanced_vm.py::test_check_now_calls_the_shell_and_the_label_follows` |
+| ST20, connection check, covers on MangaDex, chapter counts in search | `test_settings_advanced.py::test_fields_load_from_the_config`, `test_network_hint`, `test_settings_advanced_vm.py::test_the_network_switch_is_applied_after_the_save`, `test_partial_and_command_keys_are_written` |
+| ST21, partial chapters | `test_settings_advanced.py::test_fields_load_from_the_config`, `test_threshold_range`, `test_settings_advanced_vm.py::test_partial_and_command_keys_are_written`, `tests/qml/test_settings_advanced.py::test_child_rows_follow_their_switches` |
+| ST22, command after each download | `test_settings_advanced.py::test_an_empty_command_refuses_the_save_only_while_enabled`, `test_settings_advanced_vm.py::test_partial_and_command_keys_are_written`, `tests/qml/test_settings_advanced.py::test_child_rows_follow_their_switches` |
+| ST28, the scraper updates row of Advanced | `test_settings_advanced_vm.py::test_scraper_count_uses_the_catalogue`, `tests/qml/test_settings_advanced.py::test_the_scraper_row_shows_the_buttons_of_its_state` |
+| The tab's layout and focus order | `tests/qml/test_settings_advanced.py::test_the_tab_follows_the_prototype`, `test_tab_order_of_the_advanced_tab` |
+| The rail order and the daily check at start | `test_settings_reader_vm.py::test_the_rail_order_follows_the_design`, `test_launch_backend.py::test_the_settings_draft_is_made_at_start` |
+| The view-models' lifetime | `test_settings_advanced_vm.py::test_a_closed_settings_page_and_its_advanced_tab_go_with_the_last_reference` |

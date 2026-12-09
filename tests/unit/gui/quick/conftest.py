@@ -167,9 +167,13 @@ class FakeWorker:
 
 
 class FakeNetwork:
+    """``set_enabled`` records its value in ``enabled``; the rest go to
+    ``calls``."""
+
     def __init__(self, calls=None):
         self.calls = calls if calls is not None else []
         self.is_online = True
+        self.enabled = []
 
     def start(self):
         self.calls.append("network.start")
@@ -179,6 +183,9 @@ class FakeNetwork:
 
     def force_recheck(self):
         self.calls.append("network.force_recheck")
+
+    def set_enabled(self, enabled):
+        self.enabled.append(enabled)
 
 
 class FakeTrackers:

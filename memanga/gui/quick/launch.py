@@ -25,11 +25,13 @@ from . import runtime
 from .core.appearance import Appearance
 from .core.controller import AppController
 from .core.covers import Covers
+from .core.daily_check import DailyCheck
 from .core.dialogs import Dialogs
 from .core.nav import Nav
 from .core.source_defaults import (recurate_fixed_sources,
                                    seed_default_sources_if_first_launch)
 from .core.toasts import Toasts
+from .core.weak import WeakCall
 from .platform.chrome import WindowChrome
 from .providers.icon import IconProvider
 from .providers.page import PageFillProvider, PageProvider
@@ -132,10 +134,12 @@ def build_backend(config, state, toasts) -> AppController:
     return controller
 
 
-def build_services(config, state, settings=None, *, backend: bool = False) -> runtime.Services:
+def build_services(config, state, settings=None, *, backend: bool = False,
+                   explicit_config_dir=None) -> runtime.Services:
     """The services of one run of the interface. ``backend`` adds the
     background side (:func:`build_backend`); without it those fields stay
-    None (QML-only tests)."""
+    None (QML-only tests). ``explicit_config_dir`` (``--config-dir``) goes
+    into a scheduled check's command."""
     from ... import __version__
 
     if settings is None:
@@ -197,9 +201,16 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
                                                     services.dialogs, services.error_details)
     # Attached to the window the chrome follows once it exists.
     services.pickers = NativePickers(services.chrome.window)
-    services.settings_page = SettingsViewModel(services.controller, services.nav,
-                                               services.dialogs, pickers=services.pickers,
-                                               appearance=services.appearance)
+    if services.controller is not None:
+        # The in-app daily check starts what "Check now" starts.
+        services.controller.daily_check = DailyCheck(
+            services.controller, WeakCall(services.shell.checkNow), parent=services.controller)
+    services.settings_page = SettingsViewModel(
+        services.controller, services.nav, services.dialogs, pickers=services.pickers,
+        appearance=services.appearance,
+        advanced={"shell": services.shell, "scraper_updates": services.scraper_updates,
+                  "daily_check": getattr(services.controller, "daily_check", None),
+                  "explicit_config_dir": explicit_config_dir})
     # The dot on the title bar's "Settings" tab.
     services.settings_page.dirtyChanged.connect(services.shell.set_settings_dirty)
     services.reader = ReaderViewModel(services.controller, services.nav,
@@ -257,12 +268,14 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
 
     Returns the event loop's exit code, or None when the QML could not be
     loaded (the caller then starts the widget interface).
-    ``explicit_config_dir`` is accepted for the later settings pages.
+    ``explicit_config_dir`` (``--config-dir``) is kept for the scheduled
+    check the Advanced settings install.
     """
     # Before any window: sharp text at small sizes on low-dpi screens.
     QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
     load_fonts()
-    services = build_services(config, state, backend=True)
+    services = build_services(config, state, backend=True,
+                              explicit_config_dir=explicit_config_dir)
     runtime.install(services)
     engine, warnings = build_engine()
     roots = engine.rootObjects()

@@ -506,7 +506,15 @@ def test_the_settings_draft_is_made_at_start(qapp, config, state, qsettings, no_
         assert isinstance(services.pickers, NativePickers)
         assert services.pickers._window_of == services.chrome.window
         assert draft.general._pickers is services.pickers
-        assert [tab["value"] for tab in draft.tabs] == ["general", "reader", "kindle"]
+        assert [tab["value"] for tab in draft.tabs] == ["general", "reader", "kindle",
+                                                        "advanced"]
+        # The in-app daily check starts what "Check now" starts.
+        from memanga.gui.quick.core.daily_check import DailyCheck
+
+        assert isinstance(services.controller.daily_check, DailyCheck)
+        assert draft.advanced._daily is services.controller.daily_check
+        assert draft.advanced._shell is services.shell
+        assert draft.advanced._scrapers is services.scraper_updates
         # The reader background is stored with the theme and followed by the reader.
         assert draft.reader._appearance is services.appearance
         assert services.reader._appearance is services.appearance

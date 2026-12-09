@@ -6,7 +6,8 @@ SettingsFrame {
     id: root
 
     objectName: "page_settings"
-    panels: ({ general: generalPanel, reader: readerPanel, kindle: kindlePanel })
+    panels: ({ general: generalPanel, reader: readerPanel, kindle: kindlePanel,
+               advanced: advancedPanel })
 
     Component {
         id: generalPanel
@@ -28,6 +29,14 @@ SettingsFrame {
         id: kindlePanel
 
         KindlePanel {
+            pal: root.pal
+        }
+    }
+
+    Component {
+        id: advancedPanel
+
+        AdvancedPanel {
             pal: root.pal
         }
     }
