@@ -324,7 +324,8 @@ def test_the_top_follows_the_prototype(page, quick_window, find, named_items, as
     grid = find(page, "factsGrid")
     cells = [_one(named_items, grid, f"fact_{i}") for i in range(3)]
     assert cells[2].property("height") == pytest.approx(cells[0].property("height"))
-    link = find(page, "checkNow")
+    # A Repeater delegate: found in the visual tree, not by findChild.
+    link = _one(named_items, grid, "checkNow")
     label = _one(named_items, cells[2], "factLabel")
     assert link.property("x") == pytest.approx(label.property("width") + 6)
     assert (_scene_y(link) + link.property("baselineOffset")

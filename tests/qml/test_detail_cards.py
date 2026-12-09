@@ -96,7 +96,8 @@ def test_three_option_cards_at_1100(page, quick_window, find, assert_quiet):
 
 def test_card_headings_wrap_instead_of_cutting(page, quick_window, find, assert_quiet):
     # 240 px cards: "New chapters" beside the Auto / Manual control takes
-    # two lines, as in the prototype; the cards are 110 high.
+    # two lines, as in the prototype. The card's height follows its parts
+    # (the app's hint is longer than the prototype's placeholder and wraps).
     heading = find(page, "modeHeading")
     assert heading.property("lineCount") == 2
     assert heading.property("truncated") is False
@@ -106,7 +107,14 @@ def test_card_headings_wrap_instead_of_cutting(page, quick_window, find, assert_
                              - control.property("width") - 12))
     for name in ("kindleHeading", "layoutHeading"):
         assert find(page, name).property("truncated") is False
-    assert [c.property("height") for c in _cards(find, page)] == [pytest.approx(110, abs=2)] * 3
+    hint = find(page, "modeHint")
+    assert hint.property("truncated") is False
+    header = max(heading.property("height"), control.property("height"))
+    mode_height = 16 + header + 8 + hint.property("height") + 16
+    assert find(page, "modeCard").property("implicitHeight") == pytest.approx(mode_height,
+                                                                              abs=1)
+    heights = [c.property("height") for c in _cards(find, page)]
+    assert heights == [pytest.approx(max(heights))] * 3
     assert_quiet(quick_window)
 
 

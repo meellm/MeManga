@@ -22,7 +22,14 @@ Flickable {
     // The page's key item: focus goes there when a Retry hides.
     required property Item keyTarget
 
+    // Set once the strip is complete. Its first size arrives while the
+    // Loader is still creating it, before the Connections below listen: a
+    // report then would lay out and ask for the saved place unheard.
+    property bool ready: false
+
     function report() {
+        if (!ready)
+            return
         root.vm.viewport(width, height, Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)
     }
 
@@ -37,7 +44,10 @@ Flickable {
 
     onWidthChanged: report()
     onHeightChanged: report()
-    Component.onCompleted: report()
+    Component.onCompleted: {
+        ready = true
+        report()
+    }
     Screen.onDevicePixelRatioChanged: report()
     onContentXChanged: vm.scrolled(contentX, contentY)
     onContentYChanged: vm.scrolled(contentX, contentY)
