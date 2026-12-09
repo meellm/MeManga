@@ -66,6 +66,7 @@ Item {
         removeLoader.sync()
         scrapersLoader.sync()
         errorDetailsLoader.sync()
+        browserInstallLoader.sync()
     }
 
     Component.onCompleted: sync()
@@ -256,6 +257,28 @@ Item {
                 visible: true
 
                 Component.onCompleted: serial = errorDetailsLoader.serial
+                onAccepted: root.dialogs.accept(serial)
+                onRejected: root.dialogs.reject(serial)
+            }
+        }
+    }
+
+    RequestLoader {
+        id: browserInstallLoader
+
+        objectName: "browserInstallLoader"
+        dialogs: root.dialogs
+        kind: "browserInstall"
+
+        sourceComponent: Item {
+            BrowserInstallDialog {
+                property int serial: 0 // a copy, never a live binding
+
+                objectName: "browserInstallDialog"
+                pal: root.pal
+                visible: true
+
+                Component.onCompleted: serial = browserInstallLoader.serial
                 onAccepted: root.dialogs.accept(serial)
                 onRejected: root.dialogs.reject(serial)
             }

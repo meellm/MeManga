@@ -1,5 +1,7 @@
 // A thin progress bar: `value` filled, an optional lighter `secondValue`
-// right after it. Values are fractions, clamped to 0..1.
+// right after it. Values are fractions, clamped to 0..1. While the value
+// is unknown (`indeterminate`) a short segment moves along the track; it
+// stays in the middle when motion is off.
 import QtQuick
 import MeManga.Theme
 
@@ -15,12 +17,14 @@ Item {
     property string label: "" // accessible name; "" = decorative
     // The fill moves to a new value over 500 ms (CSS `width .5s linear`).
     property bool animated: false
+    property bool indeterminate: false
 
     readonly property real shown: Math.max(0, Math.min(1, value))
     readonly property real secondShown: Math.max(0, Math.min(secondValue, 1 - shown))
 
     implicitWidth: 120
     implicitHeight: thickness
+    clip: indeterminate
 
     Accessible.role: Accessible.ProgressBar
     Accessible.name: label
@@ -50,6 +54,7 @@ Item {
         id: fill
 
         objectName: "barFill"
+        visible: !root.indeterminate
         width: root.width * root.shown
         height: root.thickness
         radius: root.thickness / 2
@@ -62,6 +67,26 @@ Item {
                 duration: 500
                 easing.type: Easing.Linear
             }
+        }
+    }
+
+    Rectangle {
+        id: moving
+
+        objectName: "barMoving"
+        visible: root.indeterminate
+        width: root.width * 0.3
+        height: root.thickness
+        radius: root.thickness / 2
+        x: (root.width - width) / 2
+        color: root.pal.tone(root.tone)
+
+        NumberAnimation on x {
+            running: root.indeterminate && Theme.motion && root.visible
+            from: -moving.width
+            to: root.width
+            duration: 1400
+            loops: Animation.Infinite
         }
     }
 }

@@ -22,3 +22,4 @@ ScraperSummaryDialog 1.0 ScraperSummaryDialog.qml
 FixedRow 1.0 scrapers/FixedRow.qml
 AddedRow 1.0 scrapers/AddedRow.qml
 ErrorDetailsDialog 1.0 ErrorDetailsDialog.qml
+BrowserInstallDialog 1.0 BrowserInstallDialog.qml

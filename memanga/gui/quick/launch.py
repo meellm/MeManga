@@ -41,6 +41,7 @@ from .seams.read_online import SampleReadOnline
 from .seams.scraper_updates import SampleScraperUpdates
 from .platform.pickers import NativePickers
 from .viewmodels.add_manga import AddMangaViewModel
+from .viewmodels.browser_install import BrowserInstallViewModel
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.downloads import DownloadsViewModel
 from .viewmodels.edit_series import EditSeriesViewModel
@@ -199,6 +200,7 @@ def build_services(config, state, settings=None, *, backend: bool = False,
     services.error_details = ErrorDetailsViewModel(services.dialogs)
     services.notifications = NotificationsViewModel(services.controller, services.nav,
                                                     services.dialogs, services.error_details)
+    services.browser_install = BrowserInstallViewModel(services.controller, services.dialogs)
     # Attached to the window the chrome follows once it exists.
     services.pickers = NativePickers(services.chrome.window)
     if services.controller is not None:
@@ -318,6 +320,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.reader.close()
         services.notifications.close()
         services.error_details.close()
+        services.browser_install.close()
         services.settings_page.close()
         services.controller.shutdown()
         _dispose(engine)
@@ -345,6 +348,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.reader.close()
         services.notifications.close()
         services.error_details.close()
+        services.browser_install.close()
         services.settings_page.close()
         services.controller.shutdown()
         _dispose(engine)
@@ -658,6 +662,7 @@ def _verify_cleanup(services, installed: bool, engine) -> None:
         step(services.reader.close)
         step(services.notifications.close)
         step(services.error_details.close)
+        step(services.browser_install.close)
         step(services.settings_page.close)
     if engine is not None:
         step(close_windows)

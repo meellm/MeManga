@@ -1,7 +1,9 @@
 // A modal dialog: rounded panel over a scrim, serif title, close button,
 // a body that scrolls when tall, and a right-aligned footer of buttons.
 // Esc, the close button and (with closeOnOutside) a press outside close it
-// and emit rejected(); accept() or Enter in the body emit accepted().
+// and emit rejected(); accept() or Enter in the body emit accepted(). With
+// ownsClose, Esc and the close button only emit closeAsked(): the dialog
+// decides (an install that runs is cancelled first).
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
@@ -15,6 +17,7 @@ T.Popup {
     property real panelWidth: 540
     property real titlePx: 34
     property bool closeOnOutside: false // only for dialogs with nothing to lose
+    property bool ownsClose: false
     property bool primaryEnabled: true // whether Enter may accept
     property Item initialFocusItem: null // default: the close button
     default property alias content: body.data
@@ -25,6 +28,7 @@ T.Popup {
 
     signal accepted()
     signal rejected()
+    signal closeAsked()
 
     // Accept this opening: accepted() is emitted and the dialog closes
     // without rejected().
@@ -46,8 +50,9 @@ T.Popup {
     leftPadding: 28
     rightPadding: 28
     bottomPadding: 22
-    closePolicy: closeOnOutside ? T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
-                                : T.Popup.CloseOnEscape
+    closePolicy: ownsClose ? T.Popup.NoAutoClose
+                           : closeOnOutside ? T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutside
+                                            : T.Popup.CloseOnEscape
 
     onAccepted: root.acceptedThisOpening = true
     onAboutToShow: root.acceptedThisOpening = false
@@ -104,6 +109,11 @@ T.Popup {
 
         Keys.onReturnPressed: event => root.enterPressed(event)
         Keys.onEnterPressed: event => root.enterPressed(event)
+        Keys.onEscapePressed: event => {
+            event.accepted = root.ownsClose
+            if (root.ownsClose)
+                root.closeAsked()
+        }
 
         RowLayout {
             Layout.fillWidth: true
@@ -129,7 +139,7 @@ T.Popup {
                 diameter: 30
                 glyph: "close"
                 label: qsTr("Close")
-                onClicked: root.close()
+                onClicked: root.ownsClose ? root.closeAsked() : root.close()
             }
         }
 

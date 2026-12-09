@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from .platform.chrome import WindowChrome
     from .seams import Seams
     from .viewmodels.add_manga import AddMangaViewModel
+    from .viewmodels.browser_install import BrowserInstallViewModel
     from .viewmodels.detail import DetailViewModel
     from .viewmodels.downloads import DownloadsViewModel
     from .viewmodels.edit_series import EditSeriesViewModel
@@ -84,6 +85,8 @@ class Services:
     notifications: NotificationsViewModel | None = None
     # The full text of an error, in its dialog.
     error_details: ErrorDetailsViewModel | None = None
+    # The browser components installer, its dialog and its status.
+    browser_install: BrowserInstallViewModel | None = None
     # The Settings page's draft (``settings`` is the interface's QSettings).
     settings_page: SettingsViewModel | None = None
     # The native folder and file pickers (``platform.pickers``).

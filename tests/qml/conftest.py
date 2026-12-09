@@ -58,6 +58,7 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.core.toasts import Toasts
     from memanga.gui.quick.platform.chrome import WindowChrome
     from memanga.gui.quick.viewmodels.add_manga import AddMangaViewModel
+    from memanga.gui.quick.viewmodels.browser_install import BrowserInstallViewModel
     from memanga.gui.quick.viewmodels.detail import DetailViewModel
     from memanga.gui.quick.viewmodels.downloads import DownloadsViewModel
     from memanga.gui.quick.viewmodels.edit_series import EditSeriesViewModel
@@ -101,6 +102,7 @@ def quick_services(qapp, tmp_path):
         remove_series=RemoveSeriesViewModel(None, nav, dialogs, trash=_NoTrash()),
         notifications=NotificationsViewModel(None, nav, dialogs, error_details),
         error_details=error_details,
+        browser_install=BrowserInstallViewModel(None, dialogs),
         settings_page=SettingsViewModel(None, nav, dialogs),
     )
     runtime.uninstall()
@@ -118,6 +120,7 @@ def quick_services(qapp, tmp_path):
     services.remove_series.close()
     services.notifications.close()
     services.error_details.close()
+    services.browser_install.close()
     services.settings_page.close()
     runtime.uninstall()
 

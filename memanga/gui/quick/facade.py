@@ -21,6 +21,7 @@ from .core.nav import Nav
 from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
 from .viewmodels.add_manga import AddMangaViewModel
+from .viewmodels.browser_install import BrowserInstallViewModel
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.downloads import DownloadsViewModel
 from .viewmodels.edit_series import EditSeriesViewModel
@@ -138,6 +139,9 @@ class App(QObject):
     def _get_error_details(self) -> ErrorDetailsViewModel:
         return self._services.error_details
 
+    def _get_browser_install(self) -> BrowserInstallViewModel:
+        return self._services.browser_install
+
     def _get_settings(self) -> SettingsViewModel:
         return self._services.settings_page
 
@@ -171,6 +175,7 @@ class App(QObject):
     removeSeries = Property(RemoveSeriesViewModel, _get_remove_series, constant=True)
     notifications = Property(NotificationsViewModel, _get_notifications, constant=True)
     errorDetails = Property(ErrorDetailsViewModel, _get_error_details, constant=True)
+    browserInstall = Property(BrowserInstallViewModel, _get_browser_install, constant=True)
     settings = Property(SettingsViewModel, _get_settings, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)
