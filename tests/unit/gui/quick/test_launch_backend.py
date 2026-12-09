@@ -538,3 +538,36 @@ def test_the_settings_draft_is_made_at_start(qapp, config, state, qsettings, no_
         services.error_details.close()
         services.settings_page.close()
         services.controller.shutdown()
+
+
+def test_every_service_that_reloads_is_registered(qapp, config, state, qsettings, no_threads):
+    """Each view and cache with a ``reload`` reads again on
+    ``controller.reload``; the config itself and the controller are what
+    is reloaded, not readers of it."""
+    from dataclasses import fields
+
+    services = launch.build_services(config, state, qsettings, backend=True)
+    controller = services.controller
+    try:
+        reloader = controller.reloader
+        readers = [name for name in (f.name for f in fields(services))
+                   if name not in ("config", "controller")
+                   and callable(getattr(getattr(services, name), "reload", None))]
+        assert sorted(readers) == sorted([
+            "covers", "shell", "library", "detail", "reader", "search", "downloads",
+            "sources", "scraper_updates", "add_manga", "notifications", "settings_page"])
+        assert [name for name in readers if not reloader.holds(getattr(services, name))] == []
+        assert reloader.holds(controller.auto_check)
+        assert reloader.holds(controller.daily_check)
+        assert reloader.before == [services.dialogs.close_all, controller.undo.flush]
+        orders = {ref().__self__: order for order, _n, ref in reloader._entries}
+        # The caches, then the settings, the pages, the title bar last.
+        assert (orders[services.covers] < orders[services.settings_page]
+                < orders[services.library] < orders[services.detail]
+                < orders[services.reader] < orders[services.shell])
+    finally:
+        for name in ("shell", "library", "search", "downloads", "scraper_updates", "sources",
+                     "add_manga", "edit_series", "remove_series", "detail", "reader",
+                     "notifications", "error_details", "settings_page"):
+            getattr(services, name).close()
+        controller.shutdown()

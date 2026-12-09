@@ -30,6 +30,7 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 from ..core import source_list
 from ..core.errors import summarize_error
 from ..core.guard import guarded
+from ..core.reload import handled_by_reload
 from ..models.sources import ActiveSourcesModel, SupportedSourcesModel
 from ..seams.languages import Languages
 from . import detail_facts, sources_grid
@@ -327,7 +328,9 @@ class SourcesViewModel(QObject):
 
     def reload(self) -> None:
         """Read the count line and the rows again (after a change of the
-        scrapers or the selection elsewhere)."""
+        scrapers or the selection elsewhere, or the whole library)."""
+        if self._controller is not None and not self._subscriptions:
+            return  # closed
         self._count_stale = True
         self.refresh()
 
@@ -366,7 +369,9 @@ class SourcesViewModel(QObject):
     def _on_event(self, _data: Any = None) -> None:
         self._schedule()
 
-    def _on_library(self, _data: Any = None) -> None:
+    def _on_library(self, data: Any = None) -> None:
+        if handled_by_reload(self._controller, self, data):
+            return
         self._count_stale = True
         self._schedule()
 

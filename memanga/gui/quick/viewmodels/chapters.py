@@ -27,6 +27,7 @@ from ... import tracker_texts
 from ..core import read_marks
 from ..core.chapter_download import request_chapter
 from ..core.guard import guarded
+from ..core.reload import handled_by_reload
 from ..models.chapters import ChapterListModel
 from . import chapter_rows
 from .download_range import DownloadRangeViewModel
@@ -495,6 +496,9 @@ class ChaptersViewModel(QObject):
         self.refresh()
 
     def _on_changed(self, data=None) -> None:
+        # The series page refreshes this list in its own reload.
+        if handled_by_reload(self._controller, self.parent(), data):
+            return
         if self._about_this_series(data) and not self._refresh_timer.isActive():
             self._refresh_timer.start()
 

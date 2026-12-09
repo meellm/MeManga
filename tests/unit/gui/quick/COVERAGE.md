@@ -1495,3 +1495,24 @@ the tab calls unchanged.
 | The tab's layout and focus order | `tests/qml/test_settings_advanced.py::test_the_tab_follows_the_prototype`, `test_tab_order_of_the_advanced_tab` |
 | The rail order and the daily check at start | `test_settings_reader_vm.py::test_the_rail_order_follows_the_design`, `test_launch_backend.py::test_the_settings_draft_is_made_at_start` |
 | The view-models' lifetime | `test_settings_advanced_vm.py::test_a_closed_settings_page_and_its_advanced_tab_go_with_the_last_reference` |
+
+## S39
+
+The reload contract: after the config and the state were changed in
+place as a whole (a backup import), `controller.reload` closes open
+dialogs and Undo offers, then each registered view and cache reads them
+again in order, then publishes `library_updated` with
+`{"action": "reload"}`; a view that was refreshed skips that event.
+
+Not carried, by decision: replacing the `Config` and `State` objects by
+new ones read from disk (the widget window's `reload_data`). Nothing in
+the widget application calls it; the import writes into the objects in
+use. Its tests in `tests/unit/gui/test_app_state_flush.py` and
+`tests/unit/gui/pages/test_reader_view_options.py` have no Qt Quick
+counterpart for that reason.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| SH25, everything shown follows the data after a backup import | `test_reload.py` (all), `test_reload_views.py` (all), `test_launch_backend.py::test_every_service_that_reloads_is_registered`, `tests/qml/test_reload.py` (all) |
+| `test_app_state_flush.py::TestReload` (both), `TestPeriodicSave::test_a_tick_after_a_reload_saves_the_new_state` | Not carried (see above) |
+| `pages/test_reader_view_options.py::TestPendingSaveOnClose::test_reload_keeps_the_objects_while_a_write_hangs`, `test_reload_writes_the_waiting_choice_first`, `test_reload_keeps_the_config_when_the_write_fails` | Not carried (see above) |

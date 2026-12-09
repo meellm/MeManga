@@ -23,6 +23,7 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 from ..core.covers import hue_for, letter_for
 from ..core.errors import summarize_error
 from ..core.guard import guarded
+from ..core.reload import handled_by_reload
 from ..models.history import HistoryModel
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -227,7 +228,19 @@ class DownloadHistoryViewModel(QObject):
         self._timer.stop()
         self._active = False
 
-    def _on_event(self, *_args) -> None:
+    def reload(self) -> None:
+        """The library was replaced in place: rebuilt from the state now
+        when shown, else when next shown."""
+        if self._controller is None or not self._subscriptions:
+            return
+        self._stale = True
+        if self._active:
+            self._refresh()
+
+    def _on_event(self, *args) -> None:
+        # Its downloads page reloads it in its own reload.
+        if args and handled_by_reload(self._controller, self.parent(), args[0]):
+            return
         self._stale = True
         if self._active and not self._timer.isActive():
             self._timer.start()

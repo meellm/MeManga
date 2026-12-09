@@ -26,6 +26,7 @@ from ...tracker_detail import is_auto, progress_facts
 from ..core import strings
 from ..core.entries import write_entry
 from ..core.guard import guarded
+from ..core.reload import GONE_TEXT, handled_by_reload
 from . import detail_facts, library_home
 from .chapters import ChaptersViewModel
 from .library import OFFLINE_TOAST
@@ -99,6 +100,7 @@ class DetailViewModel(QObject):
         self._subscriptions: list[tuple[str, Callable]] = []
         self._key = ""
         self._stale = False
+        self._closed = False
         # The key the page last returned from because it was missing.
         self._left = ""
         # A check asked from this page for this series is running.
@@ -332,8 +334,27 @@ class DetailViewModel(QObject):
             self._left = self._key
             self._nav.back()
 
+    def reload(self) -> None:
+        """The library was replaced in place: the shown series is read
+        again. One that is gone is forgotten; a current page returns to
+        the library, saying so once."""
+        if self._closed or self._controller is None or not self._key:
+            return
+        if self._entry() is not None:
+            self.refresh(force=True)
+            self._chapters.refresh()
+            return
+        current = self._nav is not None and self._nav.page == PAGE
+        self._key = self._left = ""
+        self._chapters.set_series("")
+        self.refresh(force=True)
+        if current:
+            self._nav.go("library")
+            self._controller.toast(GONE_TEXT, "info")
+
     def close(self) -> None:
         """Stop following the bus, the auto-check and the page changes."""
+        self._closed = True
         self._refresh_timer.stop()
         self._chapters.close()
         controller = self._controller
@@ -457,6 +478,8 @@ class DetailViewModel(QObject):
             self._stale = True
 
     def _on_event(self, data=None) -> None:
+        if handled_by_reload(self._controller, self, data):
+            return
         if self._about_this_series(data):
             self._schedule()
 

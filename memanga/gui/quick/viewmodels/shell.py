@@ -132,6 +132,12 @@ class ShellViewModel(QObject):
             self._values = values
             self.changed.emit()
 
+    def reload(self) -> None:
+        """The library was replaced in place: the status line and the
+        badges again."""
+        if self._subscriptions:
+            self.refresh()
+
     def close(self) -> None:
         """Stop following the bus and the automatic check."""
         controller = self._controller

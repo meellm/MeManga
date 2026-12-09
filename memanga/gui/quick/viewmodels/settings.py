@@ -99,6 +99,7 @@ class SettingsViewModel(QObject):
         self._notices: list[Callable] = []
         self._resets: list[Callable] = []
         self._built: list[str] = []
+        self._closed = False
         self._tab = ""
         self._saved: dict = {}
         self._draft: dict = {}
@@ -311,8 +312,15 @@ class SettingsViewModel(QObject):
     def deactivate(self) -> None:
         """Nothing is dropped: the draft and its errors stay."""
 
+    def reload(self) -> None:
+        """The config was replaced in place: the saved values again; what
+        the user changed keeps its draft value."""
+        if not self._closed:
+            self.reload_from_config()
+
     def close(self) -> None:
         """Stop following the page; a tab's running work is dropped."""
+        self._closed = True
         self._kindle.close()
         self._advanced.close()
         if self._nav is not None:

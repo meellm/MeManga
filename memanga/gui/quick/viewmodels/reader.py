@@ -47,6 +47,7 @@ from PySide6.QtGui import QImage
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
 from ..core.guard import guarded
+from ..core.reload import GONE_TEXT
 from ..models.reader_window import ReaderWindowModel
 from ..providers import page_maths
 from ..reader import options as reader_options
@@ -462,8 +463,18 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
         """"Download this chapter" on the online strip."""
         keep_chapter(self._controller, self._session, self._notice)
 
+    def reload(self) -> None:
+        """The library was replaced in place: an open chapter of a series
+        that is gone is left for the library, saying so once."""
+        title, nav, controller = self._session.title, self._nav, self._controller
+        if (self._inside and title and nav is not None and controller is not None
+                and nav.page == PAGE and library_entry(controller, title) is None):
+            nav.go("library")
+            controller.toast(GONE_TEXT, "info")
+
     def close(self) -> None:
         """Stop following the page changes; nothing opens after this."""
+        self._inside = False
         if self._nav is not None:
             self._nav.register(PAGE, None, None)
         if self._appearance is not None:

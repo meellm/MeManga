@@ -217,7 +217,30 @@ def build_services(config, state, settings=None, *, backend: bool = False,
                                       chrome=services.chrome,
                                       read_online=services.seams.read_online,
                                       appearance=services.appearance)
+    register_reloads(services)
     return services
+
+
+def register_reloads(services: runtime.Services) -> None:
+    """What reads the config and the state again after they were changed
+    as a whole (``controller.reload``), in order: open dialogs and Undo
+    offers end first; services with caches, then the settings, then the
+    pages, then the title bar."""
+    controller = services.controller
+    if controller is None:
+        return
+    controller.reloader.before[:] = [services.dialogs.close_all, controller.undo.flush]
+    owners = [(12, services.covers.reload), (14, controller.auto_check.reschedule),
+              (20, services.settings_page.reload), (30, services.library.reload),
+              (40, services.detail.reload), (45, services.reader.reload),
+              (50, services.search.reload), (55, services.downloads.reload),
+              (60, services.sources.reload), (60, services.scraper_updates.reload),
+              (70, services.notifications.reload), (80, services.add_manga.reload),
+              (90, services.shell.reload)]
+    if controller.daily_check is not None:
+        owners.append((14, controller.daily_check.reschedule))
+    for order, method in owners:
+        controller.on_reload(method, order)
 
 
 def build_engine() -> tuple[QQmlApplicationEngine, list[str]]:

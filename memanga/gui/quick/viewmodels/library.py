@@ -24,6 +24,7 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 
 from ..core import strings
 from ..core.guard import guarded
+from ..core.reload import handled_by_reload
 from ..models.library import (SORT_KEYS, LibraryModel, build_row, filter_and_sort,
                               status_counts)
 from . import library_home
@@ -88,6 +89,7 @@ class LibraryViewModel(QObject):
         self._refreshed = False
         self._stale = False
         self._facts: dict | None = None  # computed again after a folder change
+        self._closed = False
         self._now: Callable[[], datetime] = datetime.now
         # The values QML reads (see HERO), as last announced.
         self._values = ("all", "", chip_maps({}, "all"), 0, True, False, {}, [], 0,
@@ -350,8 +352,17 @@ class LibraryViewModel(QObject):
             self._values = values
             self.changed.emit()
 
+    def reload(self) -> None:
+        """The library was replaced in place: rows, counts, the hero and
+        the new-chapters card again; sort, filter and view stay."""
+        if self._closed or self._controller is None:
+            return
+        self._facts = None
+        self.refresh()
+
     def close(self) -> None:
         """Stop following the bus and the page changes."""
+        self._closed = True
         self._filter_timer.stop()
         self._refresh_timer.stop()
         controller = self._controller
@@ -435,6 +446,8 @@ class LibraryViewModel(QObject):
         self._schedule()
 
     def _on_event(self, data=None) -> None:
+        if handled_by_reload(self._controller, self, data):
+            return
         if isinstance(data, dict) and data.get("action") == "download_dir":
             self._facts = None
         self._schedule()

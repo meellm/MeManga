@@ -193,6 +193,14 @@ class DownloadsViewModel(QObject):
     upNext = Property(str, _value(UP_NEXT), notify=changed)
     holdLines = Property(list, _value(HOLDS), notify=changed)
 
+    def reload(self) -> None:
+        """The library was replaced in place: the status, the queue
+        lines and the history again; rows of running tasks stay."""
+        if self._controller is None or not self._subscriptions:
+            return
+        self._refresh()
+        self._history.reload()
+
     def close(self) -> None:
         """Stop following the bus; no timer fires after this."""
         self._history.close()

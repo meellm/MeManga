@@ -198,6 +198,16 @@ class Covers(QObject):
         if executor is not None and hasattr(executor, "shutdown"):
             executor.shutdown(wait=False, cancel_futures=True)
 
+    def reload(self) -> None:
+        """The library was replaced in place: covers that failed and the
+        URLs already tried to replace are tried again; covers on disk and
+        the rendered images stay."""
+        if self._stopped:
+            return
+        self._failed.clear()
+        self._fallback_attempted.clear()
+        self._schedule_bump()
+
     def _closing(self) -> bool:
         return self._controller is None or self._controller.is_closing()
 

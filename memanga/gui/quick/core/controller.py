@@ -27,6 +27,7 @@ from .batches import DownloadBatches
 from .guard import guarded
 from .new_chapters import NewChapters
 from .notifier import Notifier
+from .reload import Reloader
 from .tasks import Tasks
 
 logger = logging.getLogger("memanga.gui.quick")
@@ -152,6 +153,9 @@ class AppController(QObject):
         self._tracker_timer = self._single_shot(self._drain_timer)
         self._tracker_start_timer = self._single_shot(self._drain_startup)
         self._tracker_online_timer = self._single_shot(self._drain_online)
+        # Every view reads the config and the state again after they were
+        # changed as a whole (`reload`); `launch` registers the views.
+        self.reloader = Reloader(events)
         # The periodic state save, on a background writer.
         self._flush_timer = QTimer(self)
         self._flush_timer.setInterval(FLUSH_MS)
@@ -181,6 +185,18 @@ class AppController(QObject):
         self._subscribe("cover_rendered", covers.on_cover_rendered)
         self._on_covers_recovered = covers.on_network_recovered
         self.networkRecovered.connect(self._on_covers_recovered)
+
+    def reload(self, reason: str = "") -> int:
+        """Every view reads the config and the state again (they were
+        changed in place as a whole); returns how many refreshed. Nothing
+        while closing."""
+        if self.closing:
+            return 0
+        return self.reloader.run(reason)
+
+    def on_reload(self, method: Callable[[], Any], order: int = 100) -> None:
+        """Call the bound ``method`` on each reload, by ``order``."""
+        self.reloader.register(method, order)
 
     def toast(self, text: str, kind: str = "info", duration: int | None = None) -> None:
         """A window-wide toast; nothing while closing. ``duration`` (ms)

@@ -21,6 +21,7 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 from ..core import add_series, after_add
 from ..core.errors import summarize_error
 from ..core.guard import guarded
+from ..core.reload import handled_by_reload
 from ..core.strings import status_label
 from ..seams.add_by_name import SampleAddByName
 from .add_by_name import AddByNameViewModel
@@ -261,7 +262,14 @@ class AddMangaViewModel(QObject):
         return {"url": "", "title": "", "backupOn": True, "backupUrl": "",
                 "delay": add_series.DEFAULT_DELAY, "chapter": "", "status": "reading"}
 
-    def _on_library_updated(self, _data: Any = None) -> None:
+    def reload(self) -> None:
+        """The library was replaced in place: an open dialog checks the
+        name rows and its own entry against it again."""
+        self._on_library_updated()
+
+    def _on_library_updated(self, data: Any = None) -> None:
+        if handled_by_reload(self._controller, self, data):
+            return
         if self.is_open:
             self._name.refresh_rows()
             self._announce()

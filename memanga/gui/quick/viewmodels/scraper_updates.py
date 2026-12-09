@@ -198,6 +198,12 @@ class ScraperUpdatesViewModel(QObject):
             self._values = values
             self.changed.emit()
 
+    def reload(self) -> None:
+        """The library was replaced in place: its own values again (the
+        sources page reloads itself)."""
+        if not self._closed:
+            self.refresh()
+
     def close(self) -> None:
         """Stop the seam's pending step; answers after this are dropped."""
         self._closed = True

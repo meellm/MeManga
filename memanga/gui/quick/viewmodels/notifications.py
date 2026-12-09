@@ -261,6 +261,12 @@ class NotificationsViewModel(QObject):
         if self._current() and not self._refresh_timer.isActive():
             self._refresh_timer.start()
 
+    def reload(self) -> None:
+        """The library was replaced in place: the store read again while
+        the page is shown (the visit's tint stays on what is still
+        there); a later visit reads it anyway."""
+        self._refresh()
+
     def _refresh(self) -> None:
         if self._controller is None or not self._current():
             return

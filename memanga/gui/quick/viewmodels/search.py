@@ -24,6 +24,7 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
 from ..core.guard import guarded
+from ..core.reload import handled_by_reload
 from ..models.search import SearchModel, build_row, library_urls, row_key
 from .search_details import SearchDetailsMixin
 from .search_languages import SearchLanguagesMixin
@@ -343,7 +344,14 @@ class SearchViewModel(SearchDetailsMixin, SearchLanguagesMixin, QObject):
 
     @guarded
     def _on_library_updated(self, data=None) -> None:
-        self._read_library()
+        if not handled_by_reload(self._controller, self, data):
+            self._read_library()
+
+    def reload(self) -> None:
+        """The library was replaced in place: the "in your library" marks
+        of the shown results again."""
+        if self._subscriptions:
+            self._read_library()
 
     @guarded
     def _on_offline(self, data=None) -> None:
