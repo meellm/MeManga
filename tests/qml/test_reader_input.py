@@ -209,3 +209,28 @@ def test_the_fit_rows_show_their_keys(qtbot, make_view, quick_window, find, name
     (none,) = named_items(_row(menu, "view_direction_rtl"), "menuHint")
     assert none.property("visible") is False
     assert_quiet(quick_window)
+
+
+def _button_click(window, point, back):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    button = Qt.MouseButton.BackButton if back else Qt.MouseButton.ForwardButton
+    QTest.mouseClick(window, button, Qt.KeyboardModifier.NoModifier, point)
+
+
+def test_the_back_and_forward_buttons_turn_one_view(qtbot, make_view, quick_window, find,
+                                                     assert_quiet):
+    window = _active(qtbot, quick_window)
+    vm = make_view("single").vm
+    _open(qtbot, quick_window, find)
+    vm.setOption("direction", "ltr")
+    centre = _point(0.5)
+    _click(window, centre)  # a left click in the centre turns nothing
+    _button_click(window, centre, back=False)
+    _view(qtbot, vm, 1)  # one view, not two: the left click did not turn
+    _button_click(window, centre, back=False)
+    _view(qtbot, vm, 2)
+    _button_click(window, centre, back=True)
+    _view(qtbot, vm, 1)
+    assert_quiet(quick_window)

@@ -827,6 +827,7 @@ ROWS: dict[str, tuple[str, ...] | str] = {
     ),
     "RD32": (
         "tests/unit/gui/quick/test_reader_vm.py::test_mouse_back_and_forward_turn",
+        "tests/qml/test_reader_input.py::test_the_back_and_forward_buttons_turn_one_view",
         "tests/unit/gui/quick/reader/test_input.py::test_horizontal_wheel_never_turns",
     ),
     "RD33": (
