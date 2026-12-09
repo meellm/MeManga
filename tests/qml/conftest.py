@@ -175,9 +175,15 @@ def _find(window, name):
     # it deleted when that wrapper is freed: call this on a wrapper that
     # outlives the result (the window, an item kept in a variable), never on
     # a temporary such as `loader.property("item")`.
+    # A Repeater's or a list's delegates have no QObject parent, so
+    # findChild misses them: the visual tree has them.
     from PySide6.QtCore import QObject
+    from PySide6.QtQuick import QQuickItem, QQuickWindow
 
     found = window.findChild(QObject, name)
+    if found is None and (isinstance(window, (QQuickItem, QQuickWindow))
+                          or window.property("contentItem") is not None):
+        found = next((c for c in visual_descendants(window) if c.objectName() == name), None)
     assert found is not None, f"no object named {name!r}"
     return found
 

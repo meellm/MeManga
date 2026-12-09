@@ -5,6 +5,7 @@ Titles and ids are invented; nothing is fetched."""
 
 from __future__ import annotations
 
+import copy
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -55,7 +56,7 @@ def make_session(root, items=REMOTE, manga=LOCAL):
     from memanga.trackers.model import ListItem, MangaList, MediaInfo, RemoteEntry
 
     config = Config(config_dir=root)
-    config.set("manga", [dict(m) for m in manga])
+    config.set("manga", copy.deepcopy(list(manga)))
     config.save()
     state = State(config_dir=root)
     for n, provider in enumerate(("anilist", "mal")):

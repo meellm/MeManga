@@ -5,6 +5,7 @@ resends, and download batches that record their members."""
 
 from __future__ import annotations
 
+import copy
 from types import SimpleNamespace
 
 
@@ -111,7 +112,7 @@ def install(quick_services, state, library, read_online=None, **config_options):
 
     toasts = []
     controller = SimpleNamespace(
-        config=Config({"manga": [dict(m) for m in library]}, **config_options), state=state,
+        config=Config({"manga": copy.deepcopy(list(library))}, **config_options), state=state,
         events=EventBus(), worker=Worker(), network=SimpleNamespace(is_online=True),
         batches=Batches(),
         closing=False, toast=lambda text, kind="info": toasts.append((text, kind)))

@@ -84,10 +84,25 @@ def _scene(item, x=0.0, y=0.0):
     return item.mapToScene(QPointF(x, y))
 
 
+def _laid_out(quick_window):
+    """Places every item as the window does before its next frame: rows,
+    columns, layouts and lists move their items on their next polish, so
+    a press sent right after a change would land where the old layout
+    had them. Inner items first, then the ones that place them."""
+    from .conftest import visual_descendants
+
+    window = quick_window.window
+    for _ in range(2):
+        items = [window.contentItem(), *visual_descendants(window)]
+        for item in reversed(items):
+            item.ensurePolished()
+
+
 def _click(quick_window, item):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
+    _laid_out(quick_window)
     centre = _scene(item, item.property("width") / 2, item.property("height") / 2)
     QTest.mouseClick(quick_window.window, Qt.MouseButton.LeftButton,
                      Qt.KeyboardModifier.NoModifier, centre.toPoint())
@@ -101,14 +116,15 @@ def _key(quick_window, key, modifier=None):
 
 
 def _type(quick_window, text):
-    """Types lower-case ``text`` into the focused item. (PySide 6.8 binds
-    QTest.keyClicks for widgets only; keyClick on a window with a Qt.Key
-    sends the key's character as the event text.)"""
+    """Types ``text`` (lower-case letters, digits and ":/.-") into the
+    focused item. (PySide 6.8 binds QTest.keyClicks for widgets only;
+    keyClick on a window with a Qt.Key sends the key's character as the
+    event text.)"""
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
     for char in text:
-        assert "a" <= char <= "z", char
+        assert char.isdigit() or char in ":/.-" or "a" <= char <= "z", char
         QTest.keyClick(quick_window.window, Qt.Key(ord(char.upper())))
 
 
