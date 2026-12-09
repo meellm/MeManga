@@ -86,14 +86,19 @@ def searching(quick_services):
 @pytest.fixture
 def languages(request, searching, quick_services):
     """The view-model with a language seam: the first ``param`` (2) of the
-    enabled sources get the first languages of CODES. Ask for it before
+    enabled sources get the first languages of CODES. More than the
+    default selection holds switches every source on. Ask for it before
     ``page``."""
     from memanga.gui.quick.seams import Seams
     from memanga.gui.quick.seams.languages import FakeLanguages
     from memanga.search import compute_search_sources
 
     count = getattr(request, "param", 2)
-    domains = compute_search_sources(searching.controller.config)
+    config = searching.controller.config
+    if len(compute_search_sources(config)) < count:
+        config.set("sources.disabled", [])
+    domains = compute_search_sources(config)
+    assert len(domains) >= count
     table = dict(zip(domains, CODES[:count]))
     searching.build(seams=Seams(languages=FakeLanguages(table)),
                     settings=quick_services.settings)
@@ -194,8 +199,11 @@ def test_the_busy_state(qtbot, page, searching, quick_window, find, assert_quiet
     qtbot.waitUntil(lambda: text.property("visible") is True, timeout=2000)
     pill = find(page, "sourcesPill")
     top = _box(pill)[1] + pill.property("height") + 44
+    below = top + text.property("height") + 12
+    # The column places its newly shown items on its next polish.
+    qtbot.waitUntil(lambda: abs(_box(bar)[1] - below) <= 1, timeout=2000)
     assert _box(text)[1] == pytest.approx(top, abs=1)
-    assert _box(bar) == pytest.approx((90, top + text.property("height") + 12, 920, 5), abs=1)
+    assert _box(bar) == pytest.approx((90, below, 920, 5), abs=1)
     fill = find(bar, "barFill")
     assert fill.property("width") == pytest.approx(0, abs=0.5)
     searching.send("search_source_done", source="s", count=1, seq=searching.worker.seq)
@@ -212,10 +220,12 @@ def test_rows_follow_the_prototype(qtbot, page, searching, quick_window, find, n
     qtbot.waitUntil(lambda: len(_rows(named_items, page)) == 3, timeout=2000)
     pill = find(page, "sourcesPill")
     top = _box(pill)[1] + pill.property("height") + 32
-    assert _box(summary)[1] == pytest.approx(top, abs=1)
+    first = top + summary.property("height") + 12
+    # The columns place the changed items on their next polish.
+    qtbot.waitUntil(lambda: abs(_box(summary)[1] - top) <= 1
+                    and abs(_box(_rows(named_items, page)[0])[1] - first) <= 1, timeout=2000)
     assert find(page, "searchHeadline").property("text") == "3 results"
     rows = _rows(named_items, page)
-    first = top + summary.property("height") + 12
     for i, row in enumerate(rows):
         assert _box(row) == pytest.approx((90, first + 110 * i, 920, 100), abs=1)
     row = rows[0]

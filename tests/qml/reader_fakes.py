@@ -22,13 +22,14 @@ def wide_png() -> bytes:
 
 
 class Readers:
-    """``make(mode, page=None, wide=None, chrome=None, special=None)``:
-    the reader over chapter 1 of the test series (page ``wide`` 1600 x
-    1200, pages by index replaced by the bytes of ``special``), the layout
-    ``mode`` stored for the series (nothing for None), with ``page`` a
-    saved place there, and the window ``chrome`` given to it. ``queued``
-    records the decodes queued as (page, width, height). ``close()``
-    closes every reader made."""
+    """``make(mode, page=None, wide=None, chrome=None, special=None,
+    clock=None, fs_timer=None)``: the reader over chapter 1 of the test
+    series (page ``wide`` 1600 x 1200, pages by index replaced by the
+    bytes of ``special``), the layout ``mode`` stored for the series
+    (nothing for None), with ``page`` a saved place there, the window
+    ``chrome``, and the fullscreen ``clock`` and poll ``fs_timer`` given to
+    it (the real ones for None). ``queued`` records the decodes queued as
+    (page, width, height). ``close()`` closes every reader made."""
 
     def __init__(self, quick_services, tmp_path, monkeypatch):
         from memanga.gui.pages import reader_pages
@@ -48,7 +49,8 @@ class Readers:
 
         monkeypatch.setattr(reader_pages.PageLoader, "request", request)
 
-    def make(self, mode="continuous", page=None, wide=None, chrome=None, special=None):
+    def make(self, mode="continuous", page=None, wide=None, chrome=None, special=None,
+             clock=None, fs_timer=None):
         from memanga.gui.quick.viewmodels.reader import ReaderViewModel
         from memanga.state import State
 
@@ -70,7 +72,8 @@ class Readers:
                                       page_count=PAGES)
         controller = SimpleNamespace(config=config, state=state)
         self._services.reader.close()
-        vm = ReaderViewModel(controller, self._services.nav, chrome=chrome)
+        vm = ReaderViewModel(controller, self._services.nav, chrome=chrome, clock=clock,
+                             fs_timer=fs_timer)
         self._services.reader = vm
         self._made.append(vm)
         return SimpleNamespace(vm=vm, config=config, state=state, queued=self.queued,

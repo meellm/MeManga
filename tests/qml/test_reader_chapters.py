@@ -118,14 +118,25 @@ def test_the_end_panel_replaces_the_last_view(qtbot, make_chapters, quick_window
     qtbot.waitUntil(lambda: _items(strip) == [], timeout=2000)  # no page item
     assert reader.state.is_chapter_read(TITLE, "1")
     assert reader.vm.property("pageName") == "Chapter 1, page 13 of 13, end of chapter"
-    x, y, width, height = _box(panel)
-    assert (x, width) == pytest.approx((340, 420), abs=1)
-    assert y + height / 2 == pytest.approx(BODY_CENTRE, abs=1)
     title = _one(named_items, panel, "panelTitle")
     read = _one(named_items, panel, "panelRead")
     following = _one(named_items, panel, "panelNext")
     back = _one(named_items, panel, "panelBack")
     hint = _one(named_items, panel, "panelHint")
+
+    def placed():
+        """The card's column has placed the rows shown with it (on its
+        next polish) and the card has its final height."""
+        _x, top, _w, tall = _box(panel)
+        tb, rb, hb = _box(title), _box(read), _box(hint)
+        return (abs(rb[1] - (tb[1] + tb[3] + 8)) <= 1
+                and abs(top + tall - (hb[1] + hb[3] + 32)) <= 1
+                and abs(top + tall / 2 - BODY_CENTRE) <= 1)
+
+    qtbot.waitUntil(placed, timeout=2000)
+    x, y, width, height = _box(panel)
+    assert (x, width) == pytest.approx((340, 420), abs=1)
+    assert y + height / 2 == pytest.approx(BODY_CENTRE, abs=1)
     assert title.property("text") == "End of Chapter 1"
     assert read.property("text") == "Marked as read"
     assert following.property("text") == "Next: Chapter 2 ››"

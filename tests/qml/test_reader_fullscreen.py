@@ -4,7 +4,9 @@ bars floating over it, a paged view kept, Tab into a hidden bar, the
 shields, G and the View menu, a bar withheld over the focused Retry,
 the notice over a shown or hidden bottom bar, the hidden cursor, and the
 real window going fullscreen and back. A fake chrome keeps the window's
-size, except in the last test."""
+size, except in the last test. The fullscreen clock and poll are fakes
+moved by the tests, and the resting pointer is reported by them (the
+offscreen platform delivers no hover of its own)."""
 
 from __future__ import annotations
 
@@ -17,6 +19,11 @@ from .test_reader_view_menu import _closed, _opened
 from .test_reader_zoom import _active
 
 TOP, BOTTOM = (0, 0, 1100, 54), (0, 704, 1100, 46)
+# Where the tests rest the pointer: mid-page, away from both edges.
+REST = (550, 400)
+# The continuous strip's end panel sits between the page controls and the
+# bottom bar in the tab order.
+STRIP_ORDER = [*TAB_ORDER[:-2], "panelBack", *TAB_ORDER[-2:]]
 PROBE = """import QtQuick
 import MeManga.Theme
 Item {
@@ -47,10 +54,47 @@ def _chrome():
     return FakeChrome()
 
 
+class _Clock:
+    """Seconds that pass only when a test moves ``now``."""
+
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def _poll():
+    """A poll timer that ticks only when a test emits ``timeout``."""
+    from PySide6.QtCore import QObject, Signal
+
+    class Poll(QObject):
+        timeout = Signal()
+
+        def __init__(self):
+            super().__init__()
+            self.running = False
+
+        def setInterval(self, _ms):  # noqa: N802 (QTimer's name)
+            pass
+
+        def setSingleShot(self, _on):  # noqa: N802 (QTimer's name)
+            pass
+
+        def start(self):
+            self.running = True
+
+        def stop(self):
+            self.running = False
+
+    return Poll()
+
+
 @pytest.fixture
 def make_view(quick_services, tmp_path, monkeypatch):
     """make_view(mode, ...): see ``reader_fakes.Readers``; a fake chrome
-    unless one is given."""
+    unless one is given, and a fake clock and poll (``reader.clock``,
+    ``reader.poll``)."""
     readers = Readers(quick_services, tmp_path, monkeypatch)
     chromes = []
 
@@ -58,7 +102,10 @@ def make_view(quick_services, tmp_path, monkeypatch):
         if chrome is None:
             chrome = _chrome()
             chromes.append(chrome)
-        return readers.make(mode, chrome=chrome, **values)
+        clock, poll = _Clock(), _poll()
+        reader = readers.make(mode, chrome=chrome, clock=clock, fs_timer=poll, **values)
+        reader.clock, reader.poll = clock, poll
+        return reader
 
     yield make
     readers.close()
@@ -69,7 +116,19 @@ def _rest_pointer(window):
     from PySide6.QtCore import QPoint
     from PySide6.QtTest import QTest
 
-    QTest.mouseMove(window, QPoint(550, 400))
+    QTest.mouseMove(window, QPoint(*REST))
+
+
+def _report_rest(reader):
+    """The page reports the pointer resting mid-page."""
+    reader.vm.fullscreenPointer(*REST, True, 750)
+
+
+def _pass(reader, seconds):
+    """``seconds`` go by with the pointer resting mid-page, then a poll."""
+    _report_rest(reader)
+    reader.clock.now += seconds
+    reader.poll.timeout.emit()
 
 
 def _enter(qtbot, reader, window):
@@ -78,6 +137,8 @@ def _enter(qtbot, reader, window):
     _rest_pointer(window)
     _key(window, Qt.Key.Key_F)
     qtbot.waitUntil(lambda: reader.vm.property("fullscreen") is True, timeout=2000)
+    assert reader.poll.running is True
+    _report_rest(reader)
 
 
 def _opacities(page, find):
@@ -90,8 +151,12 @@ def _until_opacities(qtbot, page, find, top, bottom):
                     timeout=3000)
 
 
-def _hidden(qtbot, reader):
-    qtbot.waitUntil(lambda: reader.vm.property("barsShown") is False, timeout=4000)
+def _hidden(reader):
+    """The bars' pause runs out with nothing wanting them."""
+    from memanga.gui.quick.reader.fullscreen import BARS_HIDE_S
+
+    _pass(reader, BARS_HIDE_S + 0.5)
+    assert reader.vm.property("barsShown") is False
 
 
 # S60-30
@@ -110,7 +175,7 @@ def test_the_button_sits_at_the_end_of_the_bar(qtbot, make_view, quick_window, f
             _enter(qtbot, reader, window)
     reader.vm.toggleFullscreen()
     qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
-    assert _tab_until(quick_window, "readerPageField") == TAB_ORDER
+    assert _tab_until(quick_window, "readerPageField") == STRIP_ORDER
     assert TAB_ORDER.index("readerFullscreen") == TAB_ORDER.index("readerZoomIn") + 1
     assert_quiet(quick_window)
 
@@ -156,7 +221,7 @@ def test_bars_float_at_the_edges(qtbot, make_view, quick_window, find, assert_qu
     _until_opacities(qtbot, page, find, 1, 1)
     shown = (_box(body), vm.property("contentHeight"))
     vm.barsPinned(False)
-    _hidden(qtbot, reader)
+    _hidden(reader)
     _until_opacities(qtbot, page, find, 0, 0)
     assert (_box(body), vm.property("contentHeight")) == shown
     assert _box(find(page, "readerTopBar")) == pytest.approx(TOP, abs=1)
@@ -193,6 +258,7 @@ def test_tab_shows_the_bars_and_keeps_the_windowed_order(qtbot, make_view, quick
     window = _active(qtbot, quick_window)
     page, _strip = _open(qtbot, quick_window, find)
     _enter(qtbot, reader, window)
+    _hidden(reader)
     _until_opacities(qtbot, page, find, 0, 0)
     qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
     _key(window, Qt.Key.Key_Tab)
@@ -200,9 +266,10 @@ def test_tab_shows_the_bars_and_keeps_the_windowed_order(qtbot, make_view, quick
     qtbot.waitUntil(lambda: reader.vm.property("barsShown") is True, timeout=2000)
     _until_opacities(qtbot, page, find, 1, 1)
     rest = _tab_until(quick_window, "readerPageField")
-    assert ["readerBack", *rest] == TAB_ORDER
+    assert ["readerBack", *rest] == STRIP_ORDER
     # Focus in a bar pins them (the pause never starts).
     assert reader.vm._fs_pinned is True
+    _pass(reader, 5)
     assert reader.vm.property("barsShown") is True
     assert_quiet(quick_window)
 
@@ -215,7 +282,7 @@ def test_a_hidden_bar_is_shielded(qtbot, make_view, quick_window, find, assert_q
     top, bottom = find(page, "topBarShield"), find(page, "bottomBarShield")
     assert (top.property("visible"), bottom.property("visible")) == (False, False)
     _enter(qtbot, reader, window)
-    _hidden(qtbot, reader)
+    _hidden(reader)
     qtbot.waitUntil(lambda: top.property("visible") is True, timeout=2000)
     assert bottom.property("visible") is True
     reader.vm.barsPinned(True)
@@ -234,7 +301,7 @@ def test_g_shows_the_bars_and_enter_returns_to_the_page(qtbot, make_view, quick_
     page, _strip = _open(qtbot, quick_window, find)
     vm = reader.vm
     _enter(qtbot, reader, window)
-    _hidden(qtbot, reader)
+    _hidden(reader)
     entry = find(page, "readerPageEntry")
     qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
     _key(window, Qt.Key.Key_G)
@@ -246,7 +313,7 @@ def test_g_shows_the_bars_and_enter_returns_to_the_page(qtbot, make_view, quick_
     qtbot.waitUntil(lambda: vm.property("viewIndex") == 4, timeout=2000)
     assert _focused(quick_window) == "readerKeys"
     assert vm.property("fullscreen") is True
-    _hidden(qtbot, reader)
+    _hidden(reader)
     assert_quiet(quick_window)
 
 
@@ -331,18 +398,20 @@ def test_the_notice_clears_a_shown_bottom_bar(qtbot, make_view, quick_window, fi
     bottom_at(680)
     _enter(qtbot, reader, window)
     vm.notice.show("Saved as default", 20_000)
-    _hidden(qtbot, reader)
+    _hidden(reader)
     bottom_at(726)
     vm.barsPinned(True)
     bottom_at(680)
     vm.barsPinned(False)
-    _hidden(qtbot, reader)
+    _hidden(reader)
     bottom_at(726)
     assert_quiet(quick_window)
 
 
 # S60-40
 def test_the_cursor_hides_on_the_page(qtbot, make_view, quick_window, find, assert_quiet):
+    from memanga.gui.quick.reader.fullscreen import CURSOR_HIDE_S
+
     reader = make_view("continuous")
     window = _active(qtbot, quick_window)
     page, _strip = _open(qtbot, quick_window, find)
@@ -351,9 +420,11 @@ def test_the_cursor_hides_on_the_page(qtbot, make_view, quick_window, find, asse
     earlier = pointer.property("cursorName")
     assert earlier != "hidden"
     _enter(qtbot, reader, window)
-    vm.fullscreenPointer(550, 400, True, 750)
-    qtbot.waitUntil(lambda: vm.property("cursorHidden") is True, timeout=6000)
-    assert pointer.property("cursorName") == "hidden"
+    _pass(reader, CURSOR_HIDE_S - 0.5)
+    assert vm.property("cursorHidden") is False
+    _pass(reader, 1)
+    assert vm.property("cursorHidden") is True
+    qtbot.waitUntil(lambda: pointer.property("cursorName") == "hidden", timeout=2000)
     vm.pointerPressed()
     assert vm.property("cursorHidden") is False
     assert pointer.property("cursorName") == earlier

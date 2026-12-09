@@ -4,8 +4,11 @@ pragma ComponentBehavior: Bound
 // a footer with Clear. Ticking keeps it open. Down from the field goes to
 // the list and Up from its first row back; Tab goes field, list, Clear.
 // Esc or a press outside the pill closes it; focus then returns to
-// `returnFocusTo` when the panel had it. A press on the pill itself never
-// closes it here, so the pill's own click can close it without reopening.
+// `returnFocusTo` when the panel had it (as the close begins, so a press
+// outside can still give it to what it lands on). Popup drops its focus
+// just before aboutToHide, so the panel notes having had it while open. A
+// press on the pill itself never closes it here, so the pill's own click
+// can close it without reopening.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -41,12 +44,16 @@ T.Popup {
     closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent
 
     onAboutToShow: {
+        hadFocus = false
         find.text = ""
         list.currentIndex = -1
     }
     onOpened: find.forceActiveFocus(Qt.PopupFocusReason)
-    onAboutToHide: hadFocus = root.activeFocus
-    onClosed: {
+    onActiveFocusChanged: {
+        if (activeFocus)
+            hadFocus = true
+    }
+    onAboutToHide: {
         if (hadFocus && returnFocusTo)
             returnFocusTo.forceActiveFocus(Qt.PopupFocusReason)
     }

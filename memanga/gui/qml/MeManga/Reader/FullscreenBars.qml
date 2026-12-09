@@ -1,11 +1,16 @@
 // What only QML knows about fullscreen's floating bars. `pinned`: a bar
 // is in use (focus in a bar, the View menu open, the page field open, the
-// slider held, the pointer over a shown bar); reported to the view-model,
-// which decides `barsShown`. `coveredTop` / `coveredBottom`: the page
-// control with focus lies under that bar, which is then withheld (unless
-// pinned). `topOn` / `bottomOn`: whether each bar is shown (always while
-// windowed). The pointer over the page is reported in fullscreen only.
-// Size 0, nothing drawn.
+// slider held); reported to the view-model, which decides `barsShown`. A
+// pointer over a shown bar is the view-model's rule (from the pointer
+// reported here), so `pinned` never depends on `barsShown`.
+// `coveredTop` / `coveredBottom`: the page control with focus lies under
+// that bar, which is then withheld (unless pinned). `topOn` / `bottomOn`:
+// whether each bar is shown (always while windowed). The pointer over the
+// page is followed all the time and reported in fullscreen only: on a
+// move, on entering (a handler enabled only then would report no point
+// until the pointer moves) and when the page's height changes (the
+// window grows into fullscreen after entering; a stale height would put
+// a resting pointer in the bottom band). Size 0, nothing drawn.
 import QtQuick
 import MeManga.Backend
 
@@ -25,8 +30,6 @@ Item {
                                    || root.within(root.focusItem, root.bottomBar)
                                    || root.topBar.menuOpen || root.bottomBar.entryOpen
                                    || root.bottomBar.seekPressed
-                                   || (root.topOn && topHover.hovered)
-                                   || (root.bottomOn && bottomHover.hovered)
     property bool coveredTop: false
     property bool coveredBottom: false
     readonly property bool topOn: !root.fullscreen || (root.vm.barsShown && !root.coveredTop)
@@ -60,9 +63,13 @@ Item {
     }
 
     function report() {
-        if (root.fullscreen)
-            root.vm.fullscreenPointer(pointer.point.position.x, pointer.point.position.y,
-                                      pointer.hovered, root.page.height)
+        if (!root.fullscreen)
+            return
+        // Away from the page the point is stale: only "outside" counts.
+        const inside = pointer.hovered
+        root.vm.fullscreenPointer(inside ? pointer.point.position.x : 0,
+                                  inside ? pointer.point.position.y : 0,
+                                  inside, root.page.height)
     }
 
     width: 0
@@ -74,6 +81,7 @@ Item {
     }
     onFullscreenChanged: {
         root.vm.barsPinned(root.pinned)
+        root.report()
         root.cover()
     }
     onFocusItemChanged: root.cover()
@@ -83,6 +91,7 @@ Item {
         target: root.page
 
         function onHeightChanged() {
+            root.report()
             root.cover()
         }
     }
@@ -96,22 +105,9 @@ Item {
     }
 
     HoverHandler {
-        id: topHover
-
-        parent: root.topBar
-    }
-
-    HoverHandler {
-        id: bottomHover
-
-        parent: root.bottomBar
-    }
-
-    HoverHandler {
         id: pointer
 
         parent: root.page
-        enabled: root.fullscreen
         onPointChanged: root.report()
         onHoveredChanged: root.report()
     }
