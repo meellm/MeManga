@@ -34,6 +34,8 @@ from .core.source_defaults import (recurate_fixed_sources,
 from .core.toasts import Toasts
 from .core.weak import WeakCall
 from .platform.chrome import WindowChrome
+from .platform.chrome_select import ChromeWatch
+from .platform.chrome_select import make as make_chrome
 from .providers.icon import IconProvider
 from .providers.page import PageFillProvider, PageProvider
 from .providers.shadow import ShadowProvider
@@ -140,11 +142,13 @@ def build_backend(config, state, toasts) -> AppController:
 
 
 def build_services(config, state, settings=None, *, backend: bool = False,
-                   explicit_config_dir=None) -> runtime.Services:
+                   explicit_config_dir=None, chrome: WindowChrome | None = None
+                   ) -> runtime.Services:
     """The services of one run of the interface. ``backend`` adds the
     background side (:func:`build_backend`); without it those fields stay
     None (QML-only tests). ``explicit_config_dir`` (``--config-dir``) goes
-    into a scheduled check's command."""
+    into a scheduled check's command. ``chrome``: the window chrome
+    chosen for this run (the native one when not given)."""
     from ... import __version__
 
     if settings is None:
@@ -157,7 +161,7 @@ def build_services(config, state, settings=None, *, backend: bool = False,
         state=state,
         settings=settings,
         appearance=appearance,
-        chrome=WindowChrome(),
+        chrome=chrome if chrome is not None else WindowChrome(),
         toasts=toasts,
         dialogs=Dialogs(),
         nav=Nav(),
@@ -217,7 +221,7 @@ def build_services(config, state, settings=None, *, backend: bool = False,
             services.controller, WeakCall(services.shell.checkNow), parent=services.controller)
     services.settings_page = SettingsViewModel(
         services.controller, services.nav, services.dialogs, pickers=services.pickers,
-        appearance=services.appearance,
+        appearance=services.appearance, app_settings=services.settings,
         advanced={"shell": services.shell, "scraper_updates": services.scraper_updates,
                   "daily_check": getattr(services.controller, "daily_check", None),
                   "explicit_config_dir": explicit_config_dir},
@@ -377,8 +381,11 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     # Before any window: sharp text at small sizes on low-dpi screens.
     QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
     load_fonts()
-    services = build_services(config, state, backend=True,
-                              explicit_config_dir=explicit_config_dir)
+    settings = QSettings(SETTINGS_ORGANIZATION, SETTINGS_APPLICATION)
+    # Decided once, before the window is made: its flags follow it.
+    chrome = make_chrome(sys.platform, os.environ, config, settings)
+    services = build_services(config, state, settings, backend=True,
+                              explicit_config_dir=explicit_config_dir, chrome=chrome)
     runtime.install(services)
     engine, warnings = build_engine()
     roots = engine.rootObjects()
@@ -390,7 +397,11 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         del engine
         runtime.uninstall()
         return None
+    # Before ``attach``: a backend whose install raises reports it there.
+    services.chrome_watch = ChromeWatch(services.chrome, services.settings,
+                                        services.toasts.warning, parent=services.chrome)
     services.chrome.attach(roots[0])
+    services.chrome_watch.watch_start(roots[0])
     del roots
     services.controller.start()
     # Once the loop runs, over the window it is about.

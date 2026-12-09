@@ -59,7 +59,8 @@ def test_fields_load_from_the_config():
     config.set("mangadex.data_saver", True)
     assert sf.load(config, FIELDS) == {
         "download_dir": "/srv/reader/Manga", "output_format": "pdf", "data_saver": True,
-        "max_concurrent": 8, "naming_template": general.DEFAULT_TEMPLATE}
+        "max_concurrent": 8, "naming_template": general.DEFAULT_TEMPLATE,
+        "native_title_bar": False}
     config.set("gui.max_concurrent_downloads", 0)
     assert sf.load(config, FIELDS)["max_concurrent"] == 1
     config.set("gui.max_concurrent_downloads", "many")
@@ -131,6 +132,16 @@ def test_kindle_notice_only_for_email_delivery_and_refused_formats():
         "but not sent to Kindle; choose PDF or EPUB to send them.")
     assert general.kindle_notice("email", "png").startswith(
         "Image folders (PNG) can't be sent to Kindle")
+
+
+# S45 6
+def test_the_system_title_bar_field_is_off_unless_set():
+    config = GeneralConfig()
+    assert "native_title_bar" not in config.data.get("gui", {})
+    assert sf.load(config, FIELDS)["native_title_bar"] is False
+    config.set("gui.native_title_bar", True)
+    assert sf.load(config, FIELDS)["native_title_bar"] is True
+    assert FIELDS["native_title_bar"].path == "gui.native_title_bar"
 
 
 def test_register_adds_the_fields_once():

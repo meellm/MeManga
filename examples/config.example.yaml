@@ -154,6 +154,14 @@ gui:
   # longest ago are removed; they are loaded again when needed.
   cover_cache_max_mb: 200
 
+  # Keep the system's title bar and window frame instead of MeManga's own
+  # title bar with its window buttons. It takes effect the next time the
+  # desktop app starts.
+  # Not in a new file. While it is missing, MeManga's own title bar is
+  # used where it is the default for your system; otherwise the system's
+  # title bar.
+  # native_title_bar: false
+
 # Reader
 reader:
   # Delete a chapter's downloaded file after you have read it in the

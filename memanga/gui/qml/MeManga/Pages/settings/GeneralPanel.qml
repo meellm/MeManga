@@ -1,6 +1,8 @@
 pragma ComponentBehavior: Bound
 // The General tab (App.settings.general): "Appearance" with the theme
-// cards (switched at once, outside the draft), "Download format", then
+// cards (switched at once, outside the draft) and, where MeManga has a
+// title bar of its own, "Use the system title bar" (read at the next
+// start), "Download format", then
 // the "Downloads" card (directory with Browse, concurrent downloads, the
 // MangaDex data saver) and the "File naming" card (template with its
 // variables, preview). Everything but the theme is saved with the footer.
@@ -49,6 +51,16 @@ Column {
         ThemeCards {
             width: parent.width
             pal: root.pal
+        }
+
+        ToggleRow {
+            objectName: "settingsTitleBarRow"
+            width: parent.width
+            pal: root.pal
+            shown: root.g !== null && root.g.titleBarRow
+            settingKey: "native_title_bar"
+            label: qsTr("Use the system title bar")
+            hint: qsTr("Takes effect the next time MeManga starts.")
         }
     }
 

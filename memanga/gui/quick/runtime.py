@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from .core.tasks import Tasks
     from .core.toasts import Toasts
     from .platform.chrome import WindowChrome
+    from .platform.chrome_select import ChromeWatch
     from .seams import Seams
     from .viewmodels.add_manga import AddMangaViewModel
     from .viewmodels.browser_install import BrowserInstallViewModel
@@ -107,6 +108,9 @@ class Services:
     close_flow: CloseFlow | None = None
     # What the core does not expose as such yet (a source's language).
     seams: Seams | None = None
+    # Records a window chrome failure for the next start and tells it
+    # (``platform.chrome_select``; made by ``launch.run``).
+    chrome_watch: ChromeWatch | None = None
 
 
 _installed: Services | None = None

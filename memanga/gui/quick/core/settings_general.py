@@ -3,7 +3,8 @@
 download directory with its check, the format, the MangaDex data saver,
 the concurrent downloads and the file name template with its preview and
 its correction; the notice when Kindle delivery meets a format Kindle
-refuses. No Qt here."""
+refuses; the choice of the system title bar (read at the next start). No
+Qt here."""
 
 from __future__ import annotations
 
@@ -24,6 +25,8 @@ DEFAULT_TEMPLATE = "{title} - Chapter {chapter}"
 VARIABLES = ("{title}", "{chapter}", "{source}", "{date}")
 CONCURRENT_LOW = 1
 CONCURRENT_HIGH = 8
+# The draft key of "Use the system title bar".
+NATIVE_TITLE_BAR = "native_title_bar"
 
 NO_DIRECTORY = "Choose a download directory."
 NOT_A_FOLDER = "This is a file, not a folder. Choose a folder."
@@ -99,6 +102,7 @@ FIELDS = (
     Field("naming_template", TAB, "delivery.naming_template", "str", default=DEFAULT_TEMPLATE,
           load=lambda config: config.delivery.naming_template,
           normalise=normalise_template),
+    Field(NATIVE_TITLE_BAR, TAB, "gui.native_title_bar", "bool", default=False),
 )
 
 

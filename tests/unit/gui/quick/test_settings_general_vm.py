@@ -232,3 +232,44 @@ def test_a_closed_settings_page_and_its_general_tab_go_with_the_last_reference(q
         assert gone_general() is None
     finally:
         gc.enable()
+
+
+# S45 6
+def test_turning_the_system_title_bar_off_forgets_a_recorded_failure(made):
+    from memanga.gui.quick.viewmodels.settings import SettingsViewModel
+
+    from .test_chrome_select import AppSettings
+
+    made.config.set("gui.native_title_bar", True)
+    app = AppSettings({"chrome/failed": "move"})
+    vm = SettingsViewModel(made.vm._controller, None, None, pickers=made.pickers,
+                           app_settings=app)
+    try:
+        assert vm.values["native_title_bar"] is True
+        vm.set("data_saver", True)  # another change keeps the failure
+        assert vm.save() is True
+        assert app.values == {"chrome/failed": "move"}
+        vm.set("native_title_bar", False)
+        assert vm.save() is True
+        assert made.config.data["gui"]["native_title_bar"] is False
+        assert app.values == {}
+        vm.set("native_title_bar", True)
+        assert vm.save() is True
+        assert made.config.data["gui"]["native_title_bar"] is True
+    finally:
+        vm.close()
+
+
+# S45 6
+@pytest.mark.parametrize("platform, shown", [("linux", True), ("win32", False),
+                                             ("darwin", False)])
+def test_the_title_bar_row_is_there_only_where_a_title_bar_of_its_own_exists(
+        made, platform, shown):
+    from memanga.gui.quick.viewmodels.settings_general import GeneralSettings
+
+    general_vm = GeneralSettings(made.vm, made.vm._controller, made.pickers, platform=platform)
+    try:
+        assert general_vm.titleBarRow is shown
+        assert made.vm.values["native_title_bar"] is False
+    finally:
+        general_vm.deleteLater()

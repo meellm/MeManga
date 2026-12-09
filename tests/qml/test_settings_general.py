@@ -215,8 +215,18 @@ def test_the_tab_follows_the_prototype(qtbot, general, quick_window, find, named
     assert px + pw - _right(pill) == pytest.approx(12, abs=1)
     assert py + ph - _bottom(pill) == pytest.approx(12, abs=1)
     assert _in(light, "themeName").property("text") == "Light"
+    # Where MeManga has a title bar of its own, its row follows the cards.
+    title_bar = find(page, "settingsTitleBarRow")
+    above = dark
+    if general.g.property("titleBarRow"):
+        assert title_bar.property("visible") is True
+        assert _scene(title_bar).y() - _bottom(dark) == pytest.approx(12, abs=1)
+        assert title_bar.property("width") == pytest.approx(cw, abs=1)
+        above = title_bar
+    else:
+        assert title_bar.property("visible") is False
     fmt_title = find(page, "formatTitle")
-    assert _scene(fmt_title).y() - _bottom(dark) == pytest.approx(26, abs=1)
+    assert _scene(fmt_title).y() - _bottom(above) == pytest.approx(26, abs=1)
     switch = find(page, "settingsFormat")
     assert _scene(switch).x() == pytest.approx(cx, abs=1)
     assert _scene(switch).y() - _bottom(fmt_title) == pytest.approx(12, abs=1)
@@ -428,14 +438,17 @@ def test_tab_order_of_the_general_tab(qtbot, general, quick_window, find, rail_t
     discard = find(page, "settingsDiscard")
     qtbot.waitUntil(lambda: discard.property("visible") is True, timeout=2000)
     rail_tab(page, "general").forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    # Where MeManga has a title bar of its own, its switch follows the cards.
+    title_bar = ["settingToggle"] if general.g.property("titleBarRow") else []
+    expected = ["themeCard_dark", *title_bar, "segment", "settingField", "settingsBrowse",
+                "settingSlider", "settingToggle", "settingField", "settingsVariable",
+                "settingsVariable", "settingsVariable", "settingsVariable",
+                "settingsReset", "settingsDiscard", "settingsSave"]
     seen = []
-    for _ in range(14):
+    for _ in expected:
         _key(quick_window, Qt.Key.Key_Tab)
         seen.append(_focused(quick_window))
-    assert seen == ["themeCard_dark", "segment", "settingField", "settingsBrowse",
-                    "settingSlider", "settingToggle", "settingField", "settingsVariable",
-                    "settingsVariable", "settingsVariable", "settingsVariable",
-                    "settingsReset", "settingsDiscard", "settingsSave"]
+    assert seen == expected
     assert_quiet(quick_window)
 
 

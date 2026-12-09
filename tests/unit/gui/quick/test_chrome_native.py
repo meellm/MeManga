@@ -55,6 +55,11 @@ def test_native_mode_draws_no_buttons_and_no_insets():
     assert chrome.leftInset == 0
     assert chrome.rightInset == 0
     assert chrome.showWindowButtons is False
+    assert chrome.frameless is False
+    assert chrome.readerLeftInset == 0
+    assert chrome.readerRightInset == 0
+    assert chrome.buttonSide == "right"
+    assert chrome.fallback == ""
     assert chrome.maximized is False
     assert chrome.fullscreen is False
     assert chrome.minimized is False
@@ -67,11 +72,15 @@ def test_slots_do_nothing_without_a_window():
     chrome.minimize()
     chrome.toggleMaximize()
     chrome.close()
-    chrome.startMove()
-    chrome.startResize(1)
+    failed = []
+    chrome.failed.connect(failed.append)
+    assert chrome.startMove() is False
+    assert chrome.startResize(1) is False
     chrome.setFullscreen(True)
     chrome.setFullscreen(False)
     assert seen == []
+    # Without a window nothing was refused.
+    assert failed == []
     assert chrome.maximized is False
 
 

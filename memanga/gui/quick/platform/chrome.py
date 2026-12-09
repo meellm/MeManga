@@ -1,12 +1,17 @@
 """Window chrome of the Qt Quick interface: how the title bar shares space
 with the system's window controls, and the window actions QML may call.
 
-This is the native tier: the system frame stays, QML draws no window
-buttons and reserves no inset. Custom chrome tiers come later behind the
-same type.
+This class is the native tier: the system frame stays, QML draws no
+window buttons and reserves no inset. A custom backend (``chrome_linux``)
+derives from it and draws the frame in QML; ``chrome_select`` decides,
+before the window is made, which one a run uses. A move or a resize the
+system refuses is reported once per run (``failed``), so the next start
+falls back to the system frame.
 """
 
 from __future__ import annotations
+
+import logging
 
 from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
 from PySide6.QtGui import QWindow
@@ -15,7 +20,22 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
 
+logger = logging.getLogger("memanga.gui.quick")
+
 NATIVE = "native"
+CUSTOM = "custom"
+# What ``failed`` reports.
+FAILED_MOVE = "move"
+FAILED_RESIZE = "resize"
+FAILED_INSTALL = "install"
+
+
+def _virtual(name: str):
+    """A property getter that calls ``name`` on the object, so a backend's
+    override is the one read."""
+    def get(self):
+        return getattr(self, name)()
+    return get
 
 
 @QmlElement
@@ -24,23 +44,47 @@ class WindowChrome(QObject):
     """Title-bar insets and window actions for one top-level window."""
 
     changed = Signal()
+    # The first refused move or resize of this run, or a backend that
+    # could not be installed (FAILED_*); emitted once per run.
+    failed = Signal(str)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._window: QWindow | None = None
         # The window was maximised when fullscreen began.
         self._was_maximized = False
+        self._failed = False
+        # Why this run uses the system frame although it was asked for
+        # another one ("" or a FAILED_* / "start"); set by chrome_select.
+        self.fallback = ""
 
     def attach(self, window: QWindow) -> None:
         """Follow ``window``: its state changes update ``maximized``,
-        ``fullscreen`` and ``minimized``, and the slots act on it."""
+        ``fullscreen`` and ``minimized``, and the slots act on it. The
+        backend's ``install`` runs once per window; one that raises is
+        reported as ``failed("install")``."""
         if self._window is window:
             return
         if self._window is not None:
             self._window.windowStateChanged.disconnect(self._on_state_changed)
         self._window = window
         window.windowStateChanged.connect(self._on_state_changed)
+        try:
+            self.install(window)
+        except Exception:
+            logger.exception("The window chrome could not be installed")
+            self._fail(FAILED_INSTALL)
         self.changed.emit()
+
+    def install(self, window: QWindow) -> None:
+        """What a backend sets up on ``window``; nothing here."""
+
+    def _fail(self, kind: str) -> None:
+        if self._failed:
+            return
+        self._failed = True
+        logger.warning("The window chrome failed: %s", kind)
+        self.failed.emit(kind)
 
     def window(self) -> QWindow | None:
         """The window followed now (None before ``attach``)."""
@@ -57,11 +101,23 @@ class WindowChrome(QObject):
     def _get_mode(self) -> str:
         return NATIVE
 
+    def _get_frameless(self) -> bool:
+        return False
+
     def _get_left_inset(self) -> int:
         return 0
 
     def _get_right_inset(self) -> int:
         return 0
+
+    def _get_reader_left_inset(self) -> int:
+        return 0
+
+    def _get_reader_right_inset(self) -> int:
+        return 0
+
+    def _get_button_side(self) -> str:
+        return "right"
 
     def _get_show_window_buttons(self) -> bool:
         return False
@@ -112,21 +168,37 @@ class WindowChrome(QObject):
         if self._window is not None:
             self._window.close()
 
-    @Slot()
-    def startMove(self) -> None:
-        if self._window is not None:
-            self._window.startSystemMove()
+    @Slot(result=bool)
+    def startMove(self) -> bool:
+        """Let the system move the window with the pointer; its answer
+        (False without a window). A refusal is reported once."""
+        if self._window is None:
+            return False
+        moved = bool(self._window.startSystemMove())
+        if not moved:
+            self._fail(FAILED_MOVE)
+        return moved
 
-    @Slot(int)
-    def startResize(self, edges: int) -> None:
-        """``edges`` is a combination of Qt.Edge values from QML."""
-        if self._window is not None:
-            self._window.startSystemResize(Qt.Edge(edges))
+    @Slot(int, result=bool)
+    def startResize(self, edges: int) -> bool:
+        """``edges`` is a combination of Qt.Edge values from QML; the
+        system's answer (False without a window). A refusal is reported
+        once."""
+        if self._window is None:
+            return False
+        resized = bool(self._window.startSystemResize(Qt.Edge(edges)))
+        if not resized:
+            self._fail(FAILED_RESIZE)
+        return resized
 
-    mode = Property(str, _get_mode, constant=True)
-    leftInset = Property(int, _get_left_inset, notify=changed)
-    rightInset = Property(int, _get_right_inset, notify=changed)
-    showWindowButtons = Property(bool, _get_show_window_buttons, notify=changed)
-    maximized = Property(bool, _get_maximized, notify=changed)
-    fullscreen = Property(bool, _get_fullscreen, notify=changed)
-    minimized = Property(bool, _get_minimized, notify=changed)
+    mode = Property(str, _virtual("_get_mode"), constant=True)
+    frameless = Property(bool, _virtual("_get_frameless"), constant=True)
+    leftInset = Property(int, _virtual("_get_left_inset"), notify=changed)
+    rightInset = Property(int, _virtual("_get_right_inset"), notify=changed)
+    readerLeftInset = Property(int, _virtual("_get_reader_left_inset"), notify=changed)
+    readerRightInset = Property(int, _virtual("_get_reader_right_inset"), notify=changed)
+    buttonSide = Property(str, _virtual("_get_button_side"), notify=changed)
+    showWindowButtons = Property(bool, _virtual("_get_show_window_buttons"), notify=changed)
+    maximized = Property(bool, _virtual("_get_maximized"), notify=changed)
+    fullscreen = Property(bool, _virtual("_get_fullscreen"), notify=changed)
+    minimized = Property(bool, _virtual("_get_minimized"), notify=changed)

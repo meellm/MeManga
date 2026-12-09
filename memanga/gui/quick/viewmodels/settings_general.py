@@ -1,7 +1,10 @@
 """The General tab of the Settings page (``App.settings.general``): the
 format as five choices with the image types under "Images", the Kindle
-notice, the directory hint and Browse, the file name preview. The values
-themselves live in the settings draft; this view-model follows it.
+notice, the directory hint and Browse, the file name preview, and whether
+the "Use the system title bar" row applies (a platform with a title bar
+of MeManga's own); turning it off clears a recorded chrome failure, so
+the next start tries MeManga's title bar again. The values themselves
+live in the settings draft; this view-model follows it.
 
 Lifetime: the settings view-model is the parent and is held weakly; the
 draft's change signal is connected to a bound method, and the effect and
@@ -11,6 +14,7 @@ the notice are kept by the draft as weak calls.
 from __future__ import annotations
 
 import logging
+import sys
 import weakref
 from datetime import date
 from typing import Any, Callable
@@ -20,6 +24,7 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 
 from ..core import settings_general as general
 from ..core.guard import guarded
+from ..platform import chrome_select
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -58,12 +63,16 @@ class GeneralSettings(QObject):
 
     def __init__(self, settings: Any, controller: Any, pickers: Any, *,
                  clock: Callable[[], date] = date.today,
+                 app_settings: Any = None, platform: str = sys.platform,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._settings = weakref.ref(settings)
         self._controller = controller
         self._pickers = pickers
         self._clock = clock
+        # The application settings that hold a recorded chrome failure.
+        self._app_settings = app_settings
+        self._title_bar_row = chrome_select.has_backend(platform)
         self._image = general.IMAGE_FORMATS[0]
         self._concurrent_hint = CONCURRENT_HINT.format(_downloads_per_source())
         self._values = self._compute()
@@ -78,6 +87,7 @@ class GeneralSettings(QObject):
         general.register()
         settings.register_tab(general.TAB)
         settings.add_effect(("max_concurrent",), self._apply_concurrency)
+        settings.add_effect((general.NATIVE_TITLE_BAR,), self._title_bar_saved)
         settings.add_notice(self._notice)
 
     # ── what QML reads ──────────────────────────────────────────────
@@ -94,10 +104,14 @@ class GeneralSettings(QObject):
     def _get_concurrent_hint(self) -> str:
         return self._concurrent_hint
 
+    def _get_title_bar_row(self) -> bool:
+        return self._title_bar_row
+
     formatChoices = Property("QVariantList", _format_choices, constant=True)
     imageChoices = Property("QVariantList", _image_choices, constant=True)
     variables = Property("QVariantList", _variables, constant=True)
     concurrentHint = Property(str, _get_concurrent_hint, constant=True)
+    titleBarRow = Property(bool, _get_title_bar_row, constant=True)
     formatChoice = Property(str, _value("formatChoice"), notify=changed)
     imageChoice = Property(str, _value("imageChoice"), notify=changed)
     showImageTypes = Property(bool, _value("showImageTypes"), notify=changed)
@@ -150,6 +164,12 @@ class GeneralSettings(QObject):
         worker = getattr(self._controller, "worker", None)
         if worker is not None and "max_concurrent" in values:
             worker.set_max_concurrent_downloads(values["max_concurrent"])
+
+    def _title_bar_saved(self, values: dict) -> None:
+        """Turned off: MeManga's own title bar is tried again at the next
+        start, a failure recorded by an earlier run forgotten."""
+        if values.get(general.NATIVE_TITLE_BAR) is False:
+            chrome_select.clear_failure(self._app_settings)
 
     def _notice(self, config: Any) -> str:
         return general.kindle_notice(config.delivery_mode, config.output_format)

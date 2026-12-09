@@ -88,7 +88,8 @@ class SettingsViewModel(QObject):
     fieldFocusRequested = Signal(str)
 
     def __init__(self, controller: Any = None, nav: Any = None, dialogs: Any = None, *,
-                 pickers: Any = None, appearance: Any = None, mail: dict | None = None,
+                 pickers: Any = None, appearance: Any = None, app_settings: Any = None,
+                 mail: dict | None = None,
                  advanced: dict | None = None, data: dict | None = None,
                  about: dict | None = None,
                  fields: dict | None = None,
@@ -114,7 +115,10 @@ class SettingsViewModel(QObject):
             self.add_effect(keys, call)
         self._values = self._compute()
         # The tabs' own view-models are children.
-        self._general = GeneralSettings(self, controller, pickers, parent=self)
+        # ``app_settings``: where the General tab clears a recorded
+        # window chrome failure.
+        self._general = GeneralSettings(self, controller, pickers, app_settings=app_settings,
+                                        parent=self)
         self._reader = ReaderSettings(self, controller, appearance, parent=self)
         # ``mail``: the Kindle tab's mail functions (tests replace them).
         self._kindle = KindleSettings(self, controller, **(mail or {}), parent=self)

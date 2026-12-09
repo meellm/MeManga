@@ -1069,6 +1069,9 @@ CONFIG_KEYS = {
     "gui.search_chapter_counts": {"kind": "bool"},
     # Bounds match MIN/MAX_DISK_LIMIT_MB in gui/cache.py.
     "gui.cover_cache_max_mb": {"kind": "int", "min": 10, "max": 10000},
+    # Not in the defaults: read once at start by the Qt Quick interface
+    # (gui/quick/platform/chrome_select.py).
+    "gui.native_title_bar": {"kind": "bool"},
     "reader.remove_after_read": {"kind": "bool"},
     # Choices match the reader's options (gui/pages/reader_layout.py).
     "reader.direction": {"kind": "choice", "choices": ("rtl", "ltr")},
