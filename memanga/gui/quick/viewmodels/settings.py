@@ -29,6 +29,7 @@ from ..core.errors import summarize_error
 from ..core.guard import guarded
 from ..core.weak import WeakCall
 from .settings_advanced import AdvancedSettings
+from .settings_data import DataSettings
 from .settings_general import GeneralSettings
 from .settings_kindle import KindleSettings
 from .settings_reader import ReaderSettings
@@ -87,7 +88,8 @@ class SettingsViewModel(QObject):
 
     def __init__(self, controller: Any = None, nav: Any = None, dialogs: Any = None, *,
                  pickers: Any = None, appearance: Any = None, mail: dict | None = None,
-                 advanced: dict | None = None, fields: dict | None = None,
+                 advanced: dict | None = None, data: dict | None = None,
+                 fields: dict | None = None,
                  effects: Iterable[tuple[Iterable[str], Callable]] = (),
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -117,11 +119,15 @@ class SettingsViewModel(QObject):
         # ``advanced``: the shell, the scraper row, the daily check and the
         # scheduler functions of the Advanced tab.
         self._advanced = AdvancedSettings(self, controller, **(advanced or {}), parent=self)
+        # ``data``: the installer and the online pages of the Data section.
+        self._data = DataSettings(self, controller, pickers, dialogs, **(data or {}),
+                                  parent=self)
         if fields is None:
             self._general.attach()
             self._reader.attach()
             self._kindle.attach()
             self._advanced.attach()
+            self._data.attach()
         if nav is not None:
             nav.register(PAGE, self.activate, self.deactivate)
 
@@ -155,6 +161,11 @@ class SettingsViewModel(QObject):
         return self._advanced
 
     advanced = Property(AdvancedSettings, _get_advanced, constant=True)
+
+    def _get_data(self) -> DataSettings:
+        return self._data
+
+    data = Property(DataSettings, _get_data, constant=True)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -323,6 +334,7 @@ class SettingsViewModel(QObject):
         self._closed = True
         self._kindle.close()
         self._advanced.close()
+        self._data.close()
         if self._nav is not None:
             self._nav.register(PAGE, None, None)
             self._nav = None

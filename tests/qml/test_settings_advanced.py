@@ -192,11 +192,13 @@ def test_tab_order_of_the_advanced_tab(qtbot, tuning, quick_window, find, rail_t
     tuning.vm.set("cron_enabled", True)
     rail_tab(page, "advanced").forceActiveFocus(Qt.FocusReason.TabFocusReason)
     seen = []
-    for _ in range(13):
+    for _ in range(20):
         _key(quick_window, Qt.Key.Key_Tab)
         seen.append(_focused(quick_window))
     assert seen == ["settingsScraperCheck", "settingToggle", "settingField",
                     "settingsScheduleStatus", "settingsCheckNow", "settingToggle",
                     "settingToggle", "settingToggle", "settingToggle", "settingToggle",
-                    "settingsReset", "settingsDiscard", "settingsSave"]
+                    "settingsExport", "settingsImportMerge", "settingsImportReplace",
+                    "settingsClearCache", "settingField", "settingsInstallBrowsers",
+                    "settingsOpenLogs", "settingsReset", "settingsDiscard", "settingsSave"]
     assert_quiet(quick_window)

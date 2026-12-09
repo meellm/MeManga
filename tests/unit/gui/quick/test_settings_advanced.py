@@ -30,7 +30,8 @@ def test_fields_load_from_the_config():
     assert sf.load(config, FIELDS) == {
         "cron_enabled": False, "cron_time": "06:00", "network_check": True,
         "cover_fallback": True, "search_counts": True, "partial_enabled": True,
-        "partial_threshold": 5, "post_enabled": False, "post_command": "", "post_fail": False}
+        "partial_threshold": 5, "post_enabled": False, "post_command": "", "post_fail": False,
+        "cover_cache_max_mb": 200}
     config.set("cron.time", 1080)  # an unquoted 18:00 in YAML
     config.set("cron.enabled", "yes")  # not a real switch
     config.set("partial_chapters.threshold_percent", 7.6)
@@ -65,6 +66,25 @@ def test_the_time_is_written_as_hh_mm():
     assert notes == []
     sf.write(config, values, FIELDS)
     assert (config.get("cron.enabled"), config.get("cron.time")) == (True, "07:05")
+
+
+# 30 (S32: the value part)
+def test_the_cache_limit_loads_held_to_its_range_and_refuses_out_of_range():
+    config = Config()
+    config.set("gui.cover_cache_max_mb", 5)
+    assert sf.load(config, FIELDS)["cover_cache_max_mb"] == advanced.CACHE_LOW
+    config.set("gui.cover_cache_max_mb", "big")
+    assert sf.load(config, FIELDS)["cover_cache_max_mb"] == advanced.CACHE_DEFAULT
+    assert sf.check(_draft(cover_cache_max_mb="500"), FIELDS) == {}
+    assert sf.check(_draft(cover_cache_max_mb=advanced.CACHE_HIGH + 1), FIELDS) == {
+        "cover_cache_max_mb": advanced.BAD_CACHE_LIMIT}
+    assert sf.check(_draft(cover_cache_max_mb="9"), FIELDS) == {
+        "cover_cache_max_mb": advanced.BAD_CACHE_LIMIT}
+    assert sf.check(_draft(cover_cache_max_mb="lots"), FIELDS) == {
+        "cover_cache_max_mb": sf.NOT_A_NUMBER}
+    values, _notes = sf.prepare(_draft(cover_cache_max_mb=" 750 "), FIELDS)
+    sf.write(config, values, FIELDS)
+    assert config.get("gui.cover_cache_max_mb") == 750
 
 
 # 10

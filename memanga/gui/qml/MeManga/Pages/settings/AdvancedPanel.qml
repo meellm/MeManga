@@ -1,8 +1,10 @@
 // The Advanced tab (App.settings.advanced): "Scrapers" with the scraper
 // updates row, "Checking" (the daily check with its time and the system
 // schedule, Check now, the connection check, covers on MangaDex, chapter
-// counts in search) and "Downloads" (partial chapters, a command after
-// each chapter). A child row shows while its switch is on in the draft.
+// counts in search), "Downloads" (partial chapters, a command after
+// each chapter) and "Data" (backup, cache, browser components, logs; the
+// cache is measured when the panel is made). A child row shows while its
+// switch is on in the draft.
 import QtQuick
 import MeManga.Backend
 import MeManga.Theme
@@ -173,4 +175,13 @@ Column {
             shown: root.values["post_enabled"] === true
         }
     }
+
+    DataSection {
+        id: dataSection
+
+        width: parent.width
+        pal: root.pal
+    }
+
+    Component.onCompleted: if (dataSection.d) dataSection.d.shown()
 }

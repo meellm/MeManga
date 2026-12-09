@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from ....config import CONFIG_KEYS
 from ....cron import ScheduleStatus, parse_schedule_time
 from ...network_status import configured_endpoints, invalid_hosts
 from . import settings_fields
@@ -18,7 +19,18 @@ from .settings_fields import Field
 TAB = "advanced"
 THRESHOLD_LOW, THRESHOLD_HIGH, DEFAULT_THRESHOLD = 0, 100, 5
 
+# The cover cache's size limit in MB (the bounds of the config reference;
+# the default of ``memanga.gui.cache``).
+CACHE_LOW = CONFIG_KEYS["gui.cover_cache_max_mb"]["min"]
+CACHE_HIGH = CONFIG_KEYS["gui.cover_cache_max_mb"]["max"]
+CACHE_DEFAULT = 200
+MB = 1024 * 1024
+
 BAD_TIME = "Enter a time as HH:MM, for example 18:00."
+BAD_CACHE_LIMIT = f"Enter {CACHE_LOW} to {CACHE_HIGH}."
+CACHE_EMPTY = "Empty"
+CACHE_HINT = ("Covers are kept on disk so the library opens without downloading them again. "
+              "Past the limit, the covers used longest ago are removed.")
 BAD_THRESHOLD = "Enter 0 to 100."
 NO_COMMAND = "Enter a command, or switch this off."
 
@@ -74,6 +86,23 @@ def _command(config: Any) -> str:
     return "" if value is None else str(value)
 
 
+def _cache_limit(config: Any) -> int:
+    """The stored limit as the cache uses it: the default for a missing
+    or invalid value, else held to the range."""
+    value = config.get("gui.cover_cache_max_mb", CACHE_DEFAULT)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return CACHE_DEFAULT
+    return int(max(CACHE_LOW, min(CACHE_HIGH, value)))
+
+
+def _cache_limit_problem(value: Any, draft: dict) -> str:
+    try:
+        number = int(str(value).strip())
+    except (TypeError, ValueError):
+        return BAD_CACHE_LIMIT
+    return "" if CACHE_LOW <= number <= CACHE_HIGH else BAD_CACHE_LIMIT
+
+
 def _time_problem(value: Any, draft: dict) -> str:
     if draft.get("cron_enabled") is True and parse_schedule_time(value) is None:
         return BAD_TIME
@@ -126,6 +155,8 @@ FIELDS = (
           normalise=_stripped, problem=_command_problem),
     Field("post_fail", TAB, "delivery.post_processing.fail_on_error", "bool", default=False,
           load=_flag("", "delivery.post_processing.fail_on_error", False)),
+    Field("cover_cache_max_mb", TAB, "gui.cover_cache_max_mb", "int", default=CACHE_DEFAULT,
+          low=CACHE_LOW, high=CACHE_HIGH, load=_cache_limit, problem=_cache_limit_problem),
 )
 SCHEDULE_KEYS = ("cron_enabled", "cron_time")
 
@@ -136,6 +167,18 @@ def register() -> None:
     if all(settings_fields.FIELDS.get(field.key) is field for field in FIELDS):
         return
     settings_fields.register(*FIELDS)
+
+
+def cache_value(total: int, limit: int) -> str:
+    """The cache row's value: ``total`` bytes against ``limit`` bytes."""
+    if total <= 0:
+        return CACHE_EMPTY
+    of = f" of {limit // MB} MB"
+    if total < MB:
+        return f"{max(1, round(total / 1024))} KB{of}"
+    megabytes = total / MB
+    shown = f"{megabytes:.0f}" if megabytes >= 10 else f"{megabytes:.1f}"
+    return f"{shown} MB{of}"
 
 
 def schedule_hint(supported: bool) -> str:

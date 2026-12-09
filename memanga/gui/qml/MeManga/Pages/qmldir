@@ -80,3 +80,5 @@ TestRow 1.0 settings/TestRow.qml
 AdvancedPanel 1.0 settings/AdvancedPanel.qml
 ScraperRow 1.0 settings/ScraperRow.qml
 ScheduleRow 1.0 settings/ScheduleRow.qml
+DataSection 1.0 settings/DataSection.qml
+BackupRow 1.0 settings/BackupRow.qml

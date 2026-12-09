@@ -212,7 +212,9 @@ def build_services(config, state, settings=None, *, backend: bool = False,
         appearance=services.appearance,
         advanced={"shell": services.shell, "scraper_updates": services.scraper_updates,
                   "daily_check": getattr(services.controller, "daily_check", None),
-                  "explicit_config_dir": explicit_config_dir})
+                  "explicit_config_dir": explicit_config_dir},
+        data={"browser_install": services.browser_install,
+              "read_online": services.seams.read_online})
     # The dot on the title bar's "Settings" tab.
     services.settings_page.dirtyChanged.connect(services.shell.set_settings_dirty)
     services.reader = ReaderViewModel(services.controller, services.nav,

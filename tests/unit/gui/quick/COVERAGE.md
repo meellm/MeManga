@@ -1516,3 +1516,29 @@ counterpart for that reason.
 | SH25, everything shown follows the data after a backup import | `test_reload.py` (all), `test_reload_views.py` (all), `test_launch_backend.py::test_every_service_that_reloads_is_registered`, `tests/qml/test_reload.py` (all) |
 | `test_app_state_flush.py::TestReload` (both), `TestPeriodicSave::test_a_tick_after_a_reload_saves_the_new_state` | Not carried (see above) |
 | `pages/test_reader_view_options.py::TestPendingSaveOnClose::test_reload_keeps_the_objects_while_a_write_hangs`, `test_reload_writes_the_waiting_choice_first`, `test_reload_keeps_the_config_when_the_write_fails` | Not carried (see above) |
+
+## S32
+
+The "Data" section of the Advanced tab and the browser components
+installer: the library backup (Export, Import (merge), Import (replace),
+the file checked before anything changes, a replace asked about first,
+the write held back while the trackers work, every view refreshed
+through `controller.reload`), the cache of covers and online pages with
+its size limit and Clear cache, the browser components with the
+installer dialog (step, bar, details, Cancel, the result kept in the
+notifications) and the logs folder. The widget's streaming install
+function (`_install_playwright_browsers_stream`) and its strategies are
+used unchanged, so `TestStreamingInstaller`, `TestCheckPlaywrightBrowsers`
+and `TestResolveInstallStrategies` keep covering them.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| ST23, library backup: `pages/test_pages.py::TestSettingsPage::test_import_accepts_versioned_backup`, `test_import_merge_deduplicates_titles_within_backup`, `test_import_merge_preserves_existing_manga_state`, `test_import_merge_keeps_added_title_state_apart_from_orphan`, `test_import_keeps_links_and_drops_remote_snapshots`, `test_export_omits_remote_snapshots` | `test_backup_io.py` (all), `test_settings_data_vm.py::test_export_asks_for_a_file_and_toasts_the_count`, `test_a_cancelled_export_picker_does_nothing`, `test_a_failed_export_notifies`, `test_import_merge_reads_writes_reloads_and_toasts`, `test_import_replace_asks_first_with_both_counts`, `test_a_rejected_replace_writes_nothing`, `test_one_backup_action_at_a_time`, `test_nothing_to_import_says_so` |
+| ST23, files that are not a backup: `pages/test_pages.py::TestSettingsPage::test_import_rejects_versionless_backup`, `test_import_rejects_newer_backup_version`, `test_import_rejects_malformed_tracker_links` | `test_backup_io.py::test_read_backup_problems`, `test_read_backup_drops_remote_snapshots`, `test_settings_data_vm.py::test_a_bad_file_never_reaches_the_question` |
+| ST23, the import beside tracker work: `pages/test_settings_trackers.py::test_import_waits_for_tracker_work_and_reset_leaves_trackers` (the import part; the reset part stays with the tracker tests) | `test_settings_data_vm.py::test_import_waits_for_a_running_tracker_sync`, `test_cancel_ends_the_wait_and_resumes_the_trackers`, `test_resume_is_called_on_every_path`, `tests/qml/test_settings_data.py::test_a_running_backup_shows_its_status_in_place_of_the_buttons` |
+| ST24, cover cache: `pages/test_settings_cover_cache.py::test_limit_is_shown_saved_and_applied`, `test_reset_restores_the_limit_and_clear_empties_the_cache` | `test_settings_advanced.py::test_the_cache_limit_loads_held_to_its_range_and_refuses_out_of_range`, `test_settings_data_vm.py::test_cache_value_texts`, `test_the_cache_value_counts_covers_and_online_pages`, `test_clear_cache_asks_clears_both_and_measures_again`, `test_a_cancelled_clear_keeps_the_cache`, `test_a_failed_clear_says_so_and_measures_again`, `test_the_cache_limit_is_drafted_refused_out_of_range_and_applied_after_the_save`, `seams/test_read_online_cache.py` (all) |
+| ST25, browser components: `components/test_firefox_install_dialog.py::TestParsePercent`, `TestDialogConstruction` | `test_browser_install.py` (all), `test_browser_install_vm.py` (all), `test_settings_data_vm.py::test_shown_measures_and_probes_once`, `test_install_opens_the_installer`, `tests/qml/test_browser_install_dialog.py` (all), `tests/qml/test_settings_data.py::test_install_opens_the_dialog` |
+| `components/test_firefox_install_dialog.py::TestStreamingInstaller`, `TestCheckPlaywrightBrowsers`, `TestResolveInstallStrategies` | Unchanged functions, covered by those tests |
+| ST26, logs folder | `test_settings_data_vm.py::test_open_logs_toasts_either_way` |
+| The section's layout and focus order | `tests/qml/test_settings_data.py::test_the_section_follows_the_prototype`, `test_tab_order_of_the_data_section`, `tests/qml/test_settings_advanced.py::test_tab_order_of_the_advanced_tab` |
+| The section's lifetime | `test_settings_data_vm.py::test_a_closed_section_does_nothing` |

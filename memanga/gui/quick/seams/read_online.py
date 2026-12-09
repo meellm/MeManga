@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import itertools
 import logging
+import os
 import shutil
+import threading
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
@@ -42,7 +44,9 @@ Run = Callable[[Callable[[], Any], Callable[[Any], None], Callable[[BaseExceptio
 class ReadOnline(Protocol):
     """``open`` returns a token and answers later through ``done(token,
     folder)`` or ``failed(token, text)``; ``cancel`` drops a pending answer;
-    ``release`` deletes a folder ``open`` gave once its pages are let go."""
+    ``release`` deletes a folder ``open`` gave once its pages are let go;
+    ``cache_bytes`` and ``clear_cache`` measure and empty the cache of
+    chapters read online (background work: never on the GUI thread)."""
 
     def enabled(self) -> bool: ...
 
@@ -57,6 +61,10 @@ class ReadOnline(Protocol):
     def cancel(self, token: int) -> None: ...
 
     def release(self, folder: Path) -> None: ...
+
+    def cache_bytes(self) -> int: ...
+
+    def clear_cache(self) -> None: ...
 
 
 def _later(ms: int, callback: Callable[[], None]) -> None:
@@ -134,6 +142,10 @@ class SampleReadOnline(_Setting):
         self._run = run
         self._tokens = itertools.count(1)
         self._pending: set[int] = set()
+        # Folders handed to a reader and not released yet: a clear keeps
+        # them (and those being written). Read from the background too.
+        self._held: set[Path] = set()
+        self._lock = threading.Lock()
         self._cleared = False
 
     @property
@@ -155,13 +167,39 @@ class SampleReadOnline(_Setting):
 
     def open(self, manga: dict, entry: dict, done: Done, failed: Failed) -> int:
         token = next(self._tokens)
-        self._pending.add(token)
+        with self._lock:
+            self._pending.add(token)
         entry = dict(entry) if isinstance(entry, dict) else {}
         self._defer(OPEN_MS, lambda: self._start(token, entry, done, failed))
         return token
 
     def cancel(self, token: int) -> None:
-        self._pending.discard(int(token))
+        with self._lock:
+            self._pending.discard(int(token))
+
+    def cache_bytes(self) -> int:
+        """Bytes the chapters read online take on disk."""
+        root = self.root
+        total = 0
+        for base, _dirs, files in os.walk(root):
+            for name in files:
+                try:
+                    total += os.path.getsize(os.path.join(base, name))
+                except OSError:
+                    pass
+        return total
+
+    def clear_cache(self) -> None:
+        """Delete the chapter folders no reader holds and none being
+        written."""
+        root = self.root
+        if not root.is_dir():
+            return
+        with self._lock:
+            keep = {path.name for path in self._held} | {str(t) for t in self._pending}
+        for child in root.iterdir():
+            if child.name not in keep:
+                self.release(child)
 
     def release(self, folder: Path) -> None:
         """Delete ``folder`` when it is one of this seam's (a folder named by
@@ -172,6 +210,9 @@ class SampleReadOnline(_Setting):
                    and path.resolve().parent == self.root.resolve())
         except (OSError, ValueError):
             return
+        if own:
+            with self._lock:
+                self._held.discard(path)
         if own and path.is_dir():
             shutil.rmtree(path, ignore_errors=True)
 
@@ -179,7 +220,8 @@ class SampleReadOnline(_Setting):
         if token not in self._pending:
             return
         if not self.online():
-            self._pending.discard(token)
+            with self._lock:
+                self._pending.discard(token)
             failed(token, OFFLINE)
             return
         if not self._cleared:
@@ -191,7 +233,9 @@ class SampleReadOnline(_Setting):
 
         def written(_result: Any) -> None:
             if token in self._pending:
-                self._pending.discard(token)
+                with self._lock:
+                    self._pending.discard(token)
+                    self._held.add(folder)
                 done(token, folder)
             else:
                 self.release(folder)
@@ -200,7 +244,8 @@ class SampleReadOnline(_Setting):
             logger.warning("Could not write the sample chapter", exc_info=error)
             self.release(folder)
             if token in self._pending:
-                self._pending.discard(token)
+                with self._lock:
+                    self._pending.discard(token)
                 failed(token, NOT_OPENED)
 
         self._background(lambda: sample_pages.write_chapter(folder, count), written, broke)
@@ -243,6 +288,9 @@ class FakeReadOnline:
         self.opens: list[tuple[str, str]] = []
         self.cancelled: list[int] = []
         self.released: list[Path] = []
+        # The cache: its size, and how often it was cleared.
+        self.cache_size = 0
+        self.clears = 0
         self._tokens = itertools.count(1)
 
     def enabled(self) -> bool:
@@ -282,3 +330,10 @@ class FakeReadOnline:
 
     def release(self, folder: Path) -> None:
         self.released.append(Path(folder))
+
+    def cache_bytes(self) -> int:
+        return self.cache_size
+
+    def clear_cache(self) -> None:
+        self.clears += 1
+        self.cache_size = 0

@@ -208,6 +208,16 @@ class Covers(QObject):
         self._fallback_attempted.clear()
         self._schedule_bump()
 
+    def forget_cached(self) -> None:
+        """The cover cache was emptied: the keys known to be on disk and
+        the images drawn from them are forgotten; covers are fetched and
+        drawn again when shown."""
+        if self._stopped:
+            return
+        self._ready.clear()
+        self._forget_renders("u/")
+        self._schedule_bump()
+
     def _closing(self) -> bool:
         return self._controller is None or self._controller.is_closing()
 
