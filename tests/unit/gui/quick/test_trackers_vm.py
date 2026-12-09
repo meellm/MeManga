@@ -38,6 +38,7 @@ class Service:
         self.account_active = False
         self.cancel_answer = True
         self.paste_answer = True
+        self.apply_answer = True
         self.drains = []
 
     def _new(self, *call):
@@ -75,6 +76,17 @@ class Service:
 
     def request_drain(self, reason):
         self.drains.append(reason)
+        return True
+
+    def sync_preview(self):
+        return self._new("sync_preview")
+
+    def sync_apply(self, rid, pull, push, held=()):
+        self.calls.append(("sync_apply", rid, pull, push, [list(key) for key in held]))
+        return self.apply_answer
+
+    def sync_stop(self, rid):
+        self.calls.append(("sync_stop", rid))
         return True
 
     def take(self, rid):

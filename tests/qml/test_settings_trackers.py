@@ -66,6 +66,17 @@ class Service:
     def request_drain(self, reason):
         return True
 
+    def sync_preview(self):
+        return self._new("sync_preview")
+
+    def sync_apply(self, rid, pull, push, held=()):
+        self.calls.append(("sync_apply", rid, pull, push, [list(key) for key in held]))
+        return True
+
+    def sync_stop(self, rid):
+        self.calls.append(("sync_stop", rid))
+        return True
+
     def take(self, rid):
         return self.mail.pop(rid, [])
 
@@ -163,9 +174,9 @@ def test_the_tab_loads_with_its_sections(qtbot, trackers, quick_window, find, na
     for name in ("trackersAccounts", "trackersSyncing", "trackersAdvanced",
                  "accountRow_anilist", "accountRow_mal", "trackersAutoSync"):
         assert find(page, name).property("visible") is True
-    # No Import and no Sync now yet.
+    # No Import yet; Sync now only with a connected tracker.
     assert named_items(page, "trackerImport") == []
-    assert named_items(page, "trackerSyncNow") == []
+    assert find(page, "trackersSyncNowRow").property("visible") is False
     assert trackers.service.last("status")  # asked when the tab is shown
     toggle = find(find(page, "trackersAutoSync"), "settingToggle")
     assert toggle.property("checked") is True

@@ -1,5 +1,7 @@
+pragma ComponentBehavior: Bound
 // The Trackers tab (App.trackers): Accounts, a row per tracker; Syncing,
-// automatic sending; and, behind its header, Advanced: the two client IDs
+// automatic sending and, while a tracker is connected, Sync now; and,
+// behind its header, Advanced: the two client IDs
 // (each with its note and "How to get a client ID") and the MyAnimeList
 // redirect address with Copy. Advanced opens by itself when something in
 // it needs a fix. The keyring facts are asked for when the panel is made.
@@ -85,6 +87,27 @@ Column {
             settingKey: "trackers.auto_sync"
             label: root.tr ? root.tr.autoSyncLabel : ""
             hint: root.tr ? root.tr.autoSyncHint : ""
+        }
+
+        // Only while a tracker is connected.
+        SettingRow {
+            objectName: "trackersSyncNowRow"
+            width: parent.width
+            pal: root.pal
+            shown: root.tr !== null && root.tr.anyConnected
+            label: qsTr("Sync now")
+            hint: qsTr("Read your trackers and review what is sent or raised before anything changes.")
+            control: syncNow
+
+            RowButton {
+                id: syncNow
+
+                objectName: "trackerSyncNow"
+                pal: root.pal
+                text: qsTr("Sync now…")
+                Accessible.name: qsTr("Sync now")
+                onClicked: root.tr.syncNow()
+            }
         }
     }
 

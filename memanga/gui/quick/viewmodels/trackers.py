@@ -1,7 +1,8 @@
 """Tracker accounts for QML (``App.trackers``; the widget page's Trackers
 tab, ``_refresh_trackers`` and its request and event handlers): one row
 per tracker with its state, the client-ID notes, the redirect address,
-and the one tracker dialog, whose steps the flows drive (``connectFlow``).
+and the one tracker dialog, whose steps the flows drive (``connectFlow``
+for an account, ``sync`` for Sync now).
 
 The keyring facts and the counts come from the tracker service's status
 request, asked when the Trackers tab is shown and again after the
@@ -29,6 +30,7 @@ from ..core import settings_trackers
 from ..core.guard import guarded
 from ..core.weak import WeakCall
 from .tracker_connect import TrackerConnectFlow, redirect_uri
+from .tracker_sync import TrackerSyncFlow
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -45,6 +47,7 @@ COPIED = "Copied"
 # A status line that ends so asks for a new sign-in.
 RECONNECT_ENDINGS = ("Reconnect.", "Reconnect before then.")
 DISCONNECT_STEPS = ("disconnect", "removing")
+SYNC_PREFIX = "sync_"
 
 
 def _open_in_browser(url: str) -> bool:
@@ -100,6 +103,7 @@ class TrackersViewModel(QObject):
         self._connect = TrackerConnectFlow(self, controller, settings,
                                            open_url=self._open_url,
                                            clipboard=self._clipboard_of, parent=self)
+        self._sync = TrackerSyncFlow(self, controller, clock=clock, parent=self)
         self._handlers: list[tuple[str, Callable]] = []
         if controller is not None:
             for event, method in ((TS.EVENT_ACCOUNTS_CHANGED, self._on_accounts_changed),
@@ -125,6 +129,7 @@ class TrackersViewModel(QObject):
     step = Property(str, _value("step"), notify=changed)
     provider = Property(str, _value("provider"), notify=changed)
     title = Property(str, _value("title"), notify=changed)
+    wide = Property(bool, _value("wide"), notify=changed)
     idPatterns = Property("QVariantMap", _constant(dict(TT.ID_PATTERNS)), constant=True)
     idHints = Property("QVariantMap", _constant(dict(TT.ID_HINTS)), constant=True)
     autoSyncLabel = Property(str, _constant(TT.AUTO_SYNC_LABEL), constant=True)
@@ -135,6 +140,11 @@ class TrackersViewModel(QObject):
 
     # Not "connect": that would hide QObject.connect.
     connectFlow = Property(TrackerConnectFlow, _get_connect, constant=True)
+
+    def _get_sync(self) -> TrackerSyncFlow:
+        return self._sync
+
+    sync = Property(TrackerSyncFlow, _get_sync, constant=True)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -201,6 +211,23 @@ class TrackersViewModel(QObject):
         self._connect.begin_setup(provider)
         self._open()
 
+    @Slot()
+    @guarded
+    def syncNow(self) -> None:
+        """Sync now: read every connected tracker in the dialog."""
+        if not self._may_open():
+            return
+        state = self._controller.state
+        providers = [p for p in TT.PROVIDERS if state.trackers.get_account(p) is not None]
+        service = getattr(self._controller, "trackers", None)
+        if not providers or service is None:
+            return
+        if service.account_active:
+            self._toast(TT.SYNC_BUSY, "info")
+            return
+        self._sync.begin(providers)
+        self._open()
+
     # ── what the flows call ─────────────────────────────────────────
 
     def set_step(self, step: str) -> None:
@@ -223,6 +250,7 @@ class TrackersViewModel(QObject):
         if self._closed:
             return
         self._connect.close()
+        self._sync.close()
         self._closed = True
         controller = self._controller
         if controller is not None:
@@ -262,6 +290,7 @@ class TrackersViewModel(QObject):
         self.refresh()
 
     def _on_finished(self, data: Any) -> None:
+        self._sync.on_finished(data)
         self._sending_since = None
         summary = data.get("summary") if isinstance(data, dict) else None
         if isinstance(summary, dict) and summary:
@@ -321,8 +350,14 @@ class TrackersViewModel(QObject):
 
     def _dialog_closed(self) -> None:
         self._serial = 0
+        syncing = self._step.startswith(SYNC_PREFIX)
         self._connect.closed()
+        self._sync.closed()
         self._step = ""
+        if syncing:
+            # The counts may have changed: the facts are asked for again.
+            self._facts = None
+            self._ask_status()
         self.refresh()
 
     def _toast(self, text: str, kind: str) -> None:
@@ -368,15 +403,18 @@ class TrackersViewModel(QObject):
         step, provider = self._step, self._connect.provider
         if not step:
             return ""
+        if step.startswith(SYNC_PREFIX):
+            return TT.SYNC_TITLE
         name = TT.label(provider)
         return f"Disconnect {name}?" if step in DISCONNECT_STEPS else name
 
     def _compute(self) -> dict:
+        syncing = self._step.startswith(SYNC_PREFIX)
         values = {"accounts": [], "anyConnected": False, "redirectUri": "",
                   "redirectProblem": "", "advancedShown": self._advanced,
                   "idNotes": {provider: "" for provider in TT.PROVIDERS}, "step": self._step,
-                  "provider": self._connect.provider if self._step else "",
-                  "title": self._title()}
+                  "provider": self._connect.provider if self._step and not syncing else "",
+                  "title": self._title(), "wide": syncing}
         controller = self._controller
         if controller is None:
             return values

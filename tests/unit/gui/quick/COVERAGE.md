@@ -1596,3 +1596,28 @@ are one dialog whose body follows the step.
 | The request router | `test_tracker_requests.py` (all) |
 | The tab's layout, the dialog's place and focus | `tests/qml/test_settings_trackers.py::test_the_tab_follows_the_prototype`, `tests/qml/test_tracker_dialog.py::test_the_panel_follows_the_prototype` and the focus checks of its step tests |
 | The view-model's lifetime | `test_trackers_vm.py::test_close_stops_following`, `test_a_deleted_view_model_ignores_events` |
+
+## S35
+
+Sync now in the tracker dialog: the row on the Trackers tab while a
+tracker is connected, the read, the review (raise, send, held updates
+with their own ticks, notes, what Apply will do), Apply and Stop, the
+results, out-of-date and failed reads, Read again, and a sync closed
+during its apply told by one notification and one toast. The widget's
+disabled Sync now button (no connection, busy) is a row present only
+with a connection and a toast when another tracker action runs.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| `components/test_tracker_sync_dialog.py::test_from_the_tab_by_keyboard_to_a_review_where_enter_applies_nothing` | `test_tracker_sync.py::test_sync_now_reads_every_connected_tracker`, `test_a_read_shows_the_review`, `tests/qml/test_tracker_sync_dialog.py::test_the_sync_now_row_needs_a_connected_tracker`, `test_enter_on_a_tick_toggles_and_never_applies` |
+| `components/test_tracker_sync_dialog.py::test_unticking_a_section_takes_its_dependent_rows_out` | `test_tracker_sync.py::test_without_the_raise_its_dependants_wait`, `test_nothing_selected`, `tests/qml/test_tracker_sync_dialog.py::test_the_review_ticks_and_held_rows` |
+| `components/test_tracker_sync_dialog.py::test_a_held_last_chapter_is_whole_and_only_a_ticked_one_is_sent` | `test_tracker_sync.py::test_a_read_shows_the_review`, `test_apply_passes_the_flags_and_exactly_the_ticked_keys`, `test_apply_with_the_send_off` |
+| `components/test_tracker_sync_dialog.py::test_stop_during_the_apply_says_what_stays` | `test_tracker_sync.py::test_stop`, `test_the_results` |
+| `components/test_tracker_sync_dialog.py::test_an_outdated_read_changes_nothing_and_a_closed_apply_is_told` | `test_tracker_sync.py::test_an_out_of_date_read`, `test_closing_during_an_apply_tells_its_outcome_once` |
+| `components/test_tracker_sync_dialog.py::test_a_long_read_fits_the_smallest_window` | `tests/qml/test_tracker_sync_dialog.py::test_a_long_list_scrolls_inside_six_rows` (the dialog's body scrolls by itself) |
+| `test_tracker_sync_requests.py::test_a_sync_job_gives_no_series_notice_and_a_closed_one_gives_one` | `test_tracker_sync.py::test_closing_before_an_apply_stores_nothing`, `test_closing_during_an_apply_tells_its_outcome_once` |
+| `test_tracker_sync_requests.py::test_a_failed_apply_is_told_as_unfinished_also_after_its_dialog_closed` | `test_tracker_sync.py::test_a_failed_apply_after_closing_is_told_as_unfinished`, `test_a_failed_read_and_a_failed_apply` |
+| The other `test_tracker_sync_requests.py` tests | The service, unchanged; covered by those tests |
+| D7, D10, the busy toast, the empty reads | `test_tracker_sync.py::test_sync_now_while_another_action_runs_is_a_toast`, `test_an_empty_read_and_a_read_of_nothing`, `test_the_duration_shows_only_over_a_minute`, `tests/qml/test_tracker_sync_dialog.py::test_the_footer_of_the_other_steps` |
+| D2, the dialog's width and footer | `tests/qml/test_tracker_sync_dialog.py::test_the_width_and_the_footer_of_each_step`, `test_a_sync_step_is_wide_and_a_connect_step_is_not` |
+| D9 and the lifetime | `test_tracker_sync.py::test_after_any_close_the_status_is_asked_again`, `test_nothing_follows_the_router_after_close` |

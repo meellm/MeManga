@@ -33,3 +33,8 @@ PasteStep 1.0 tracker/PasteStep.qml
 WorkingStep 1.0 tracker/WorkingStep.qml
 QuestionStep 1.0 tracker/QuestionStep.qml
 ResultStep 1.0 tracker/ResultStep.qml
+TrackerSteps 1.0 tracker/TrackerSteps.qml
+LineList 1.0 tracker/LineList.qml
+SyncReviewStep 1.0 tracker/SyncReviewStep.qml
+SyncHeldRow 1.0 tracker/SyncHeldRow.qml
+SyncDoneStep 1.0 tracker/SyncDoneStep.qml
