@@ -305,6 +305,30 @@ def test_the_search_signal_opens_the_dialog(qapp, config, state, qsettings, no_t
         services.controller.shutdown()
 
 
+# The completion pass: one online reading seam for the series page, its
+# chapter list and the library's Continue.
+def test_reading_online_is_shared(qapp, config, state, qsettings, no_threads):
+    from memanga.gui.quick.seams.read_online import SampleReadOnline
+
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        seam = services.seams.read_online
+        assert isinstance(seam, SampleReadOnline)
+        assert seam._controller is services.controller
+        assert services.detail._read_online is seam
+        assert services.detail.chapters._read_online is seam
+        assert services.library._read_online is seam
+    finally:
+        services.shell.close()
+        services.library.close()
+        services.search.close()
+        services.downloads.close()
+        services.add_manga.close()
+        services.detail.close()
+        services.reader.close()
+        services.controller.shutdown()
+
+
 # S21: the "Edit series" view-model, made at start with its finder.
 def test_the_edit_dialog_is_made_at_start(qapp, config, state, qsettings, no_threads):
     from memanga.gui.quick.viewmodels.edit_series import EditSeriesViewModel

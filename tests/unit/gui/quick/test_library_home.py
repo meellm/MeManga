@@ -174,6 +174,32 @@ def test_start_reading_opens_the_lowest_downloaded_chapter(state):
     assert home.resume_target(manga, state) == ("reader", "2")
 
 
+def test_continue_reads_online_when_it_can(state):
+    from memanga.gui.quick.seams.read_online import FakeReadOnline
+
+    manga = _sourced("Akira")
+    state.set_available_chapters("Akira", [
+        {"number": str(n), "url": f"https://source.test/{n}"} for n in (3, 1, 2)])
+    seam = FakeReadOnline()
+    # The reading position, not on disk: read online.
+    assert home.resume_target(manga, state, "2", seam) == ("reader", "2")
+    assert home.resume_target(manga, state, "9", seam) == ("detail", "")
+    # Not started: the first unread listed chapter, else the first listed.
+    state.mark_chapter_read("Akira", "1")
+    assert home.resume_target(manga, state, "", seam) == ("reader", "2")
+    for n in ("2", "3"):
+        state.mark_chapter_read("Akira", n)
+    assert home.resume_target(manga, state, "", seam) == ("reader", "1")
+    # A downloaded chapter wins; off or offline: the series page.
+    seam.on = False
+    assert home.resume_target(manga, state, "2", seam) == ("detail", "")
+    assert home.resume_target(manga, state, "", seam) == ("detail", "")
+    seam.on, seam.up = True, False
+    assert home.resume_target(manga, state, "", seam) == ("detail", "")
+    state.add_downloaded_chapter("Akira", "3")
+    assert home.resume_target(manga, state, "", seam) == ("reader", "3")
+
+
 # 6
 def test_new_chapter_rows(state):
     counts = {"Akira": 2, "Berserk": 5, "claymore": 2, "Dorohedoro": 1, "Eden": 3,

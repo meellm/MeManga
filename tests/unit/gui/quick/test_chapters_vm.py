@@ -302,6 +302,69 @@ def test_open_only_a_chapter_on_disk(make_vm, controller, nav):
     assert nav.calls == [("openReader", TITLE, "40")]
 
 
+def _online(controller, nav, seam, count=3):
+    controller.config.set("manga", [dict(m) for m in LIBRARY])
+    controller.state.set_available_chapters(
+        TITLE, [{"number": str(n), "url": f"https://source.test/{n}"}
+                for n in range(1, count + 1)])
+    vm = ChaptersViewModel(controller, nav, read_online=seam)
+    vm.set_series(TITLE)
+    return vm
+
+
+def test_a_chapter_that_reads_online_opens(controller, nav):
+    from memanga.gui.quick.seams.read_online import FakeReadOnline
+
+    seam = FakeReadOnline()
+    vm = _online(controller, nav, seam)
+    try:
+        row = vm.model.byKey("3")
+        assert (row["subLine"], row["canOpen"], row["action"]) == (
+            "New · reads online", True, "download")
+        vm.open("3")
+        vm.activate("2")  # Enter opens it; its Download stays a button
+        assert nav.calls == [("openReader", TITLE, "3"), ("openReader", TITLE, "2")]
+    finally:
+        vm.close()
+
+
+def test_without_online_reading_a_chapter_is_downloaded_not_opened(controller, nav,
+                                                                  monkeypatch):
+    from memanga.gui.quick.seams.read_online import FakeReadOnline
+
+    seam = FakeReadOnline(on=False)
+    vm = _online(controller, nav, seam)
+    asked = []
+    monkeypatch.setattr(vm, "download", asked.append)
+    try:
+        assert vm.model.byKey("3")["subLine"] == "New · not downloaded"
+        vm.open("3")
+        vm.activate("3")
+        assert nav.calls == []
+        assert asked == ["3"]
+    finally:
+        vm.close()
+
+
+@pytest.mark.parametrize("event", ["network_offline", "network_online",
+                                   "read_online_changed"])
+def test_the_rows_follow_the_network_and_the_setting(controller, nav, event):
+    from memanga.gui.quick.seams.read_online import FakeReadOnline
+
+    seam = FakeReadOnline()
+    vm = _online(controller, nav, seam)
+    try:
+        controller.network.is_online = event != "network_offline"
+        seam.on = event != "read_online_changed"
+        _handler(vm, event)(None)
+        assert vm._refresh_timer.isActive()
+        vm._on_refresh_timeout()
+        expected = "New · reads online" if event == "network_online" else "New · not downloaded"
+        assert vm.model.byKey("1")["subLine"] == expected
+    finally:
+        vm.close()
+
+
 # 17
 def test_empty_texts(make_vm):
     vm = make_vm(0)

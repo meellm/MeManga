@@ -180,7 +180,8 @@ def test_set_mode(make_vm, controller, monkeypatch):
     vm.setMode("manual")
     assert _entry(controller, "Berserk")["mode"] == "manual"
     assert vm.property("mode") == "manual"
-    assert vm.property("modeHint") == tracker_texts.MANUAL_HINT
+    # No online reading here: chapters are downloaded one by one.
+    assert vm.property("modeHint") == df.MANUAL_HINT
     assert controller.toasts.shown == [(tracker_texts.MANUAL_TOAST, "info")]
 
 

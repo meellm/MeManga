@@ -20,6 +20,9 @@ SEP = " · "
 READ_START = "Start reading"
 CAUGHT_UP = "Caught up"
 NOTHING_DOWNLOADED = "Nothing downloaded yet"
+READ_ONLINE = "Chapters read online"
+MANUAL_ONLINE = "Read online, or download chapters below."
+MANUAL_HINT = "Download chapters individually below."
 AUTO_OFF = "Auto-check is off"
 NO_CHAPTERS = "No chapters yet"
 HEALTH = {"ok": ("Working", "ink3"), "warning": ("Slow or failing", "amber"),
@@ -112,9 +115,11 @@ def progress(read: int, total: int, new: int) -> dict:
 
 
 def facts(*, read: int, total: int, last_chapter: Any, last_updated: Any, downloaded: int,
-          output_format: str, last_check: Any, next_due: Any, now: datetime) -> list[dict]:
+          output_format: str, last_check: Any, next_due: Any, now: datetime,
+          online: bool = False) -> list[dict]:
     """The three facts under the progress bar: what is unread and the
-    latest chapter, what is on this device, the last and next check."""
+    latest chapter, what is on this device (``online``: chapters are read
+    online), the last and next check."""
     if total <= 0:
         unread = NO_CHAPTERS
     else:
@@ -128,12 +133,18 @@ def facts(*, read: int, total: int, last_chapter: Any, last_updated: Any, downlo
         if age:
             latest += f", {age}"
     downloaded = max(0, int(downloaded))
-    device = str(output_format or "").upper() if downloaded > 0 else NOTHING_DOWNLOADED
+    device = (str(output_format or "").upper() if downloaded > 0
+              else READ_ONLINE if online else NOTHING_DOWNLOADED)
     next_check = (f"Next check {next_due:%H:%M}" if isinstance(next_due, datetime)
                   else AUTO_OFF)
     return [{"value": unread, "label": latest},
             {"value": f"{downloaded} on this device", "label": device},
             {"value": library_home.caught_up_text(last_check, now), "label": next_check}]
+
+
+def manual_hint(online: bool) -> str:
+    """The Manual mode's hint: chapters are read online or downloaded."""
+    return MANUAL_ONLINE if online else MANUAL_HINT
 
 
 def status_pills(current: Any) -> list[dict]:

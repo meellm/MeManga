@@ -4,7 +4,7 @@ pragma ComponentBehavior: Bound
 // more, its items at the right, ChapterActions). Every value comes from
 // the model; the row keeps nothing of its own, so a recycled row shows its
 // new chapter at once. A click outside the buttons opens the reader when
-// the chapter is on disk.
+// the chapter is on disk or reads online.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -47,8 +47,9 @@ Item {
         objectName: "chapterRowFill"
         anchors.fill: parent
         radius: 14
+        // The hover fill marks a row that opens (on disk or read online).
         color: root.kind === "current" ? root.pal.accentSoft
-             : hover.hovered ? root.pal.sunk : "transparent"
+             : hover.hovered && root.canOpen ? root.pal.sunk : "transparent"
     }
 
     HoverHandler {

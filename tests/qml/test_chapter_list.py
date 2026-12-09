@@ -25,9 +25,16 @@ def count():
 
 
 @pytest.fixture
-def series(quick_services, tmp_path, count):
+def online():
+    """Whether the page reads chapters online (a fake seam)."""
+    return False
+
+
+@pytest.fixture
+def series(quick_services, tmp_path, count, online):
     """Berserk: the newest chapter on disk and unread, the one before it
     being read (current), the third read, the rest not downloaded."""
+    from memanga.gui.quick.seams.read_online import FakeReadOnline
     from memanga.state import State
 
     state = State(config_dir=tmp_path / "state")
@@ -40,7 +47,8 @@ def series(quick_services, tmp_path, count):
         state.mark_chapter_read("Berserk", str(newest - 2))
         state.set_reading_progress("Berserk", str(newest - 1))
     state.set_available_chapters("Berserk", entries)
-    made = install(quick_services, state, LIBRARY)
+    made = install(quick_services, state, LIBRARY,
+                   read_online=FakeReadOnline() if online else None)
     yield made
     made.vm.close()
 
@@ -270,6 +278,68 @@ def test_clicking_a_row_not_on_disk_does_nothing(qtbot, page, series, quick_wind
     assert row.property("kind") == "remote"
     _click(quick_window, row)  # the tap is handled within the click
     assert series.nav.page == "detail"
+    assert_quiet(quick_window)
+
+
+def _hover(qtbot, quick_window, row):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtTest import QTest
+
+    centre = row.mapToScene(QPointF(row.property("width") / 2, row.property("height") / 2))
+    QTest.mouseMove(quick_window.window, centre.toPoint())
+    qtbot.wait(50)
+
+
+def _fill_alpha(named_items, row):
+    return _one(named_items, row, "chapterRowFill").property("color").alpha()
+
+
+@pytest.mark.parametrize("online", [True])
+def test_a_row_that_reads_online_opens_on_click(qtbot, page, series, quick_window, find,
+                                                named_items, assert_quiet):
+    _activate(qtbot, quick_window)
+    row = _show_row(qtbot, series, find, page, 5)  # chapter 35
+    assert (row.property("kind"), row.property("subLine"), row.property("canOpen")) == (
+        "remote", "New · reads online", True)
+    assert _one(named_items, row, "chapterDownload").property("visible") is True
+    assert _one(named_items, row, "chapterChevron").property("visible") is False
+    _hover(qtbot, quick_window, row)
+    qtbot.waitUntil(lambda: _fill_alpha(named_items, row) > 0, timeout=2000)
+    _click(quick_window, row)
+    nav = series.nav
+    qtbot.waitUntil(lambda: nav.page == "reader", timeout=2000)
+    assert (nav.mangaKey, nav.chapter) == ("Berserk", "35")
+    assert_quiet(quick_window)
+
+
+@pytest.mark.parametrize("online", [True])
+def test_enter_opens_a_row_that_reads_online(qtbot, page, series, quick_window, find,
+                                             named_items, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    view = find(page, "chapterRows")
+    chips = sorted(named_items(page, "chapterChip"), key=lambda c: _scene(c).x())
+    chips[-1].forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Tab)
+    qtbot.waitUntil(lambda: view.property("activeFocus") is True, timeout=2000)
+    for _ in range(5):
+        _key(quick_window, Qt.Key.Key_Down)
+    assert view.property("currentIndex") == 5
+    _key(quick_window, Qt.Key.Key_Return)
+    qtbot.waitUntil(lambda: series.nav.page == "reader", timeout=2000)
+    assert series.nav.chapter == "35"
+    assert_quiet(quick_window)
+
+
+def test_a_row_not_on_disk_has_no_hover_fill(qtbot, page, series, quick_window, find,
+                                             named_items, assert_quiet):
+    _activate(qtbot, quick_window)
+    row = _show_row(qtbot, series, find, page, 5)
+    assert (row.property("subLine"), row.property("canOpen")) == ("New · not downloaded",
+                                                                  False)
+    _hover(qtbot, quick_window, row)
+    assert _fill_alpha(named_items, row) == 0
     assert_quiet(quick_window)
 
 

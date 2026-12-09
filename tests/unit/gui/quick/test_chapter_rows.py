@@ -101,6 +101,46 @@ def test_context_current_and_position(state, config):
     assert ctx["position"] is None
 
 
+def test_context_knows_what_reads_online(state, config):
+    from memanga.gui.quick.seams.read_online import FakeReadOnline
+
+    state.set_available_chapters(TITLE, [
+        {"number": "1", "url": "https://source.test/1"}, {"number": "2"},
+        {"number": "3", "url": "https://source.test/3"}])
+    state.add_downloaded_chapter(TITLE, "3")
+    seam = FakeReadOnline()
+    ctx = chapter_rows.context({"title": TITLE}, state, config, lambda _id: False, seam)
+    # 2 has no address; 3 is on disk.
+    assert (ctx["online"], ctx["openable"]) == (True, {"1"})
+    for on, up in ((False, True), (True, False)):
+        seam.on = on
+        ctx = chapter_rows.context({"title": TITLE}, state, config, lambda _id: False, seam,
+                                   network_up=up)
+        assert (ctx["online"], ctx["openable"]) == (False, set())
+    ctx = chapter_rows.context({"title": TITLE}, state, config, lambda _id: False)
+    assert (ctx["online"], ctx["openable"]) == (False, set())
+
+
+# The completion pass: chapters that are not on disk, read online or not.
+@pytest.mark.parametrize("over, sub, can_open", [
+    ({"merged": {"1": {"number": "1"}}, "openable": {"1"}}, "New · reads online", True),
+    ({"merged": {"1": {"number": "1"}}}, "New · not downloaded", False),
+    ({"read": {"1"}, "merged": {"1": {"number": "1"}}, "openable": {"1"}},
+     "Read · reads online", True),
+    ({"read": {"1"}, "merged": {"1": {"number": "1"}}}, "Read · not on this device", False),
+    ({"external": {"1"}, "openable": {"1"}}, "Read elsewhere · reads online", True),
+    ({"external": {"1"}}, "Read elsewhere", False),
+    # A failed or queued chapter is not opened online.
+    ({"failed": {"1": {"error": "x"}}, "openable": {"1"}}, "Download failed", False),
+    ({"pending": {"1"}, "openable": {"1"}}, "Waiting to download", False),
+])
+def test_rows_that_read_online(over, sub, can_open):
+    row = _row(_ctx(**over), "1")
+    assert (row["subLine"], row["canOpen"]) == (sub, can_open)
+    if row["kind"] in ("remote", "readRemote", "external"):
+        assert row["action"] == "download"
+
+
 def test_context_without_a_source(state, config):
     ctx = chapter_rows.context({"title": TITLE, "sources": []}, state, config,
                                lambda _id: False)
@@ -164,7 +204,7 @@ def test_order_follows_the_library_rule():
     ({"read": {"1"}, "merged": {"1": {"number": "1"}}}, "1", {},
      ("readRemote", "download", "", "Read · not on this device", "ink3")),
     ({"merged": {"1": {"number": "1"}}}, "1", {},
-     ("remote", "download", "", "Not downloaded", "ink3")),
+     ("remote", "download", "", "New · not downloaded", "ink3")),
     # Precedence: a partial being retried is downloading, a failed one
     # that is queued is queued.
     ({"downloaded": {"1"}, "partials": {"1": {"total_pages": 2}}}, "1",
@@ -251,7 +291,9 @@ def test_accessible_names():
     ctx = _ctx(downloaded={"12"}, merged={"12": {"number": "12", "title": "Eclipse"}})
     assert _row(ctx, "12")["a11yName"] == "Chapter 12 · Eclipse, Unread, on this device"
     assert _row(_ctx(merged={"3": {"number": "3"}}), "3")["a11yName"] == \
-        "Chapter 3, Not downloaded"
+        "Chapter 3, New, not downloaded"
+    assert _row(_ctx(merged={"3": {"number": "3"}}, openable={"3"}), "3")["a11yName"] == \
+        "Chapter 3, New, reads online"
 
 
 def test_percent():

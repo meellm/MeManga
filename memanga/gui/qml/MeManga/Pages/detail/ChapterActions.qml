@@ -2,7 +2,8 @@ pragma ComponentBehavior: Bound
 // A chapter row's actions, at the right and 4 px apart:
 // - Send to Kindle again, first;
 // - then Continue, Download, Retry or the queued / percentage text;
-// - then the chevron of a chapter on disk.
+// - then the chevron of a chapter on disk (one read online keeps its
+//   Download and has none).
 // Only the list's current row has tab stops. A focused Download or Retry
 // hands focus back to the list as soon as its request is made
 // (focusLost()); Send does so when the action hides or disables it. The
@@ -180,7 +181,7 @@ Row {
         width: 34
         height: 34
         anchors.verticalCenter: parent.verticalCenter
-        visible: root.canOpen && root.action !== "continue"
+        visible: root.canOpen && root.action !== "continue" && root.action !== "download"
 
         Icon {
             anchors.centerIn: parent

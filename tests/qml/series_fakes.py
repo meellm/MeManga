@@ -102,9 +102,10 @@ def chapters(*numbers):
              "url": f"https://mangadex.org/chapter/{n}"} for n in numbers]
 
 
-def install(quick_services, state, library, **config_options):
+def install(quick_services, state, library, read_online=None, **config_options):
     """A DetailViewModel over a fake controller, in place of the services'
-    one (before the window loads)."""
+    one (before the window loads); ``read_online``: its online reading
+    seam."""
     from memanga.gui.events import EventBus
     from memanga.gui.quick.viewmodels.detail import DetailViewModel
 
@@ -115,7 +116,8 @@ def install(quick_services, state, library, **config_options):
         batches=Batches(),
         closing=False, toast=lambda text, kind="info": toasts.append((text, kind)))
     quick_services.detail.close()
-    vm = DetailViewModel(controller, quick_services.nav, dialogs=quick_services.dialogs)
+    vm = DetailViewModel(controller, quick_services.nav, dialogs=quick_services.dialogs,
+                         read_online=read_online)
     quick_services.detail = vm
     return SimpleNamespace(vm=vm, controller=controller, toasts=toasts,
                            nav=quick_services.nav)

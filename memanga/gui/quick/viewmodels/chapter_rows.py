@@ -4,7 +4,9 @@ refresh, then counts, the shown numbers and one row tuple per chapter
 
 The merging, counting and filter rules are the widget series page's
 (``_chapter_context``, ``_chapter_row_visible``); sorting uses the
-library's chapter order. No Qt and no state call per row.
+library's chapter order. A chapter that is not on disk opens in the
+reader when it can be read online (the ``read_online`` seam). No Qt and
+no state call per row.
 """
 
 from __future__ import annotations
@@ -23,6 +25,9 @@ SORTS = ("newest", "oldest")
 SORT_LABELS = {"newest": "Newest first", "oldest": "Oldest first"}
 SEP = " · "
 TIP_CHARS = 600
+READS_ONLINE = "reads online"
+# The kinds a chapter that is not on disk has; read online when it can be.
+ONLINE_KINDS = ("remote", "readRemote", "external")
 
 
 def _strings(values: Any) -> list[str]:
@@ -58,8 +63,11 @@ def _position(state: Any, title: str, chapter: str) -> tuple[int, int] | None:
     return (min(index + 1, count), count)
 
 
-def context(manga: dict, state: Any, config: Any, is_pending: Callable[[str], bool]) -> dict:
-    """Everything the rows are built from, read once."""
+def context(manga: dict, state: Any, config: Any, is_pending: Callable[[str], bool],
+            read_online: Any = None, network_up: bool = True) -> dict:
+    """Everything the rows are built from, read once. ``online``: reading
+    online is on and the network is up; ``openable``: the chapters not on
+    disk that can be read online."""
     title = str(manga.get("title") or "")
     downloaded = _strings(state.get_downloaded_chapters(title))
     external = _strings(state.get_external_chapters(title))
@@ -89,7 +97,11 @@ def context(manga: dict, state: Any, config: Any, is_pending: Callable[[str], bo
     pending = {num for num in merged
                if (num not in downloaded_set or partials.get(num))
                and is_pending(f"{title}:{num}")}
-    return {"title": title, "merged": merged, "downloaded": downloaded_set, "read": read,
+    online = read_online is not None and network_up and bool(read_online.enabled())
+    openable = {num for num, entry in merged.items()
+                if num not in downloaded_set and read_online.can_read(manga, entry)
+                } if online else set()
+    return {"title": title, "online": online, "openable": openable, "merged": merged, "downloaded": downloaded_set, "read": read,
             "external": set(external), "partials": partials,
             "failed": _dict(state.get_failed_chapters(title)),
             "undelivered": _dict(state.failures.get_undelivered(title)),
@@ -185,6 +197,7 @@ def row(ctx: dict, num: str, live: dict, sending: set | None, now: datetime) -> 
     title = ctx["title"]
     entry = ctx["merged"].get(num) or {"number": num}
     on_disk = num in ctx["downloaded"]
+    online = num in (ctx.get("openable") or ())
     is_read = num in ctx["read"]
     mark, strong = ("read", False) if is_read else ("unread", True)
     phase, pct = live.get(num) or ("", 0)
@@ -213,10 +226,14 @@ def row(ctx: dict, num: str, live: dict, sending: set | None, now: datetime) -> 
         kind, action, sub = "unread", "open", f"Unread{SEP}on this device"
     elif num in ctx["external"]:
         kind, action, sub, mark, strong = "external", "download", "Read elsewhere", "read", False
+        sub += f"{SEP}{READS_ONLINE}" if online else ""
     elif is_read:
-        kind, action, sub = "readRemote", "download", f"Read{SEP}not on this device"
+        kind, action = "readRemote", "download"
+        sub = f"Read{SEP}" + (READS_ONLINE if online else "not on this device")
     else:
-        kind, action, sub, mark, strong = "remote", "download", "Not downloaded", "unread", True
+        kind, action, mark, strong = "remote", "download", "unread", True
+        sub = f"New{SEP}" + (READS_ONLINE if online else "not downloaded")
+    can_open = on_disk or (kind in ONLINE_KINDS and online)
     send = ""
     undelivered = ctx["undelivered"].get(num) if on_disk else None
     if undelivered and action != "busy":
@@ -226,7 +243,7 @@ def row(ctx: dict, num: str, live: dict, sending: set | None, now: datetime) -> 
             send = "sending" if (title, num) in sending else "send"
     name = row_title(num, entry.get("title"))
     return (num, name, kind, mark, strong, sub, tone, tip, row_date(entry.get("date"), now),
-            on_disk, action, busy, send, f"{name}, {sub.replace(SEP, ', ')}")
+            can_open, action, busy, send, f"{name}, {sub.replace(SEP, ', ')}")
 
 
 def rows(ctx: dict, nums: list[str], live: dict, sending: set | None,

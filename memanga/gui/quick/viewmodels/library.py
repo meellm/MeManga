@@ -76,10 +76,11 @@ class LibraryViewModel(QObject):
     changed = Signal()
 
     def __init__(self, controller: Any = None, nav: Any = None,
-                 parent: QObject | None = None) -> None:
+                 parent: QObject | None = None, read_online: Any = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._nav = nav
+        self._read_online = read_online
         self._model = LibraryModel(self)
         self._subscriptions: list[tuple[str, Callable]] = []
         self._status_filter = "all"
@@ -407,7 +408,8 @@ class LibraryViewModel(QObject):
         manga = self._entry(key)
         if manga is None or self._nav is None:
             return
-        page, chapter = library_home.resume_target(manga, self._controller.state, chapter)
+        page, chapter = library_home.resume_target(manga, self._controller.state, chapter,
+                                                   self._read_online)
         if page == "reader":
             self._nav.openReader(manga["title"], chapter)
         else:

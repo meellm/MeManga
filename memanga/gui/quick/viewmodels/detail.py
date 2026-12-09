@@ -39,7 +39,9 @@ PAGE = "detail"
 REFRESH_MS = 300
 REFRESH_EVENTS = ("check_complete", "check_complete_silent", "download_complete",
                   "chapter_read", "chapter_removed", "library_updated",
-                  "kindle_resend_done", "sources_health_updated", "check_error")
+                  "kindle_resend_done", "sources_health_updated", "check_error",
+                  # The facts and the hint say whether chapters read online.
+                  "network_online", "network_offline", "read_online_changed")
 NOTHING_TO_READ = "Nothing downloaded yet. Download a chapter to start reading."
 CHECKING = "Checking for updates..."
 MODE_CHOICES = ({"value": "auto", "label": "Auto"}, {"value": "manual", "label": "Manual"})
@@ -88,10 +90,12 @@ class DetailViewModel(QObject):
     changed = Signal()
 
     def __init__(self, controller: Any = None, nav: Any = None,
-                 parent: QObject | None = None, dialogs: Any = None) -> None:
+                 parent: QObject | None = None, dialogs: Any = None,
+                 read_online: Any = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._nav = nav
+        self._read_online = read_online
         self._subscriptions: list[tuple[str, Callable]] = []
         self._key = ""
         self._stale = False
@@ -106,7 +110,7 @@ class DetailViewModel(QObject):
         self._refresh_timer.setInterval(REFRESH_MS)
         self._refresh_timer.timeout.connect(self._on_refresh_timeout)
         self._auto_check = None
-        self._chapters = ChaptersViewModel(controller, nav, self, dialogs)
+        self._chapters = ChaptersViewModel(controller, nav, self, dialogs, read_online)
         if controller is not None:
             special = {"check_complete": self._on_check_complete,
                        "check_error": self._on_check_error}
@@ -169,14 +173,15 @@ class DetailViewModel(QObject):
     @guarded
     def read(self) -> None:
         """The reader at the reading position when that chapter is on
-        disk (a series not started: the first downloaded chapter)."""
+        disk or reads online (a series not started: the first downloaded
+        chapter, else the first unread one read online)."""
         manga = self._entry()
         if manga is None:
             return
         state = self._controller.state
         chapter = (state.get_reading_progress(manga["title"]) or {}).get("last_chapter")
         page, chapter = library_home.resume_target(
-            manga, state, "" if chapter is None else str(chapter))
+            manga, state, "" if chapter is None else str(chapter), self._read_online)
         if page == "reader" and self._nav is not None:
             self._nav.openReader(manga["title"], chapter)
         else:
@@ -354,6 +359,13 @@ class DetailViewModel(QObject):
         self._controller.toast(text, "error")
         self.refresh(force=True)
 
+    def _reads_online(self) -> bool:
+        """Reading online is on and the network is up."""
+        seam = self._read_online
+        network = getattr(self._controller, "network", None)
+        return (seam is not None and bool(seam.enabled())
+                and (network is None or bool(network.is_online)))
+
     def _next_due(self) -> datetime | None:
         auto_check = getattr(self._controller, "auto_check", None)
         if auto_check is None:
@@ -379,7 +391,8 @@ class DetailViewModel(QObject):
             last_updated=record.get("last_updated"),
             downloaded=len(state.get_downloaded_chapters(title) or []),
             output_format=getattr(controller.config, "output_format", "") or "",
-            last_check=state.get("last_check"), next_due=self._next_due(), now=now)
+            last_check=state.get("last_check"), next_due=self._next_due(), now=now,
+            online=self._reads_online())
         config = controller.config
         return {"key": self._key, "found": True, "title": title,
                 "author": str(manga.get("author") or ""),
@@ -389,7 +402,9 @@ class DetailViewModel(QObject):
                 "progress": detail_facts.progress(read, total, new), "facts": facts,
                 "sources": detail_facts.sources(manga, state.get_source_health, now),
                 "mode": "auto" if is_auto(manga) else "manual",
-                "modeHint": tracker_texts.mode_hint(progress_facts(manga, state)),
+                "modeHint": (tracker_texts.mode_hint(progress_facts(manga, state))
+                             if is_auto(manga)
+                             else detail_facts.manual_hint(self._reads_online())),
                 "kindle": kindle_state(manga, config), "layout": stored_layout(manga, config),
                 "checking": self._checking}
 

@@ -35,6 +35,7 @@ from .providers.icon import IconProvider
 from .providers.page import PageFillProvider, PageProvider
 from .providers.shadow import ShadowProvider
 from .seams import Seams
+from .seams.read_online import SampleReadOnline
 from .viewmodels.add_manga import AddMangaViewModel
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.downloads import DownloadsViewModel
@@ -160,13 +161,15 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
         # No cache: every cover shows its placeholder.
         services.covers = Covers()
     # Without a backend the view model shows its static values.
+    services.seams = Seams(read_online=SampleReadOnline(services.controller))
     services.shell = ShellViewModel(services.controller)
-    services.library = LibraryViewModel(services.controller, services.nav)
-    services.seams = Seams()
+    services.library = LibraryViewModel(services.controller, services.nav,
+                                        read_online=services.seams.read_online)
     services.search = SearchViewModel(services.controller, services.nav, seams=services.seams,
                                       settings=services.settings)
     services.detail = DetailViewModel(services.controller, services.nav,
-                                      dialogs=services.dialogs)
+                                      dialogs=services.dialogs,
+                                      read_online=services.seams.read_online)
     services.downloads = DownloadsViewModel(services.controller, dialogs=services.dialogs,
                                             nav=services.nav)
     services.add_manga = AddMangaViewModel(services.controller, services.nav,

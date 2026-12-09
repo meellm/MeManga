@@ -129,18 +129,36 @@ def _hero_map(manga: dict, state, eyebrow: str, line: str, progress: float,
             "progress": float(progress), "button": button, "chapter": chapter}
 
 
-def resume_target(manga: dict, state, chapter: str = "") -> tuple[str, str]:
+def resume_target(manga: dict, state, chapter: str = "",
+                  read_online: Any = None) -> tuple[str, str]:
     """Where resuming ``chapter`` goes: ("reader", chapter) when it is on
-    disk, else ("detail", ""). Without a chapter (a series not started):
-    the lowest downloaded chapter, else the series page."""
+    disk or can be read online (``read_online``, the seam), else ("detail",
+    ""). Without a chapter (a series not started): the lowest downloaded
+    chapter; else, read online, the first unread listed chapter (the first
+    listed when all are read); else the series page."""
     title = _title(manga)
+    listed = {}
+    if read_online is not None:
+        for entry in state.get_available_chapters(title) or []:
+            if isinstance(entry, dict) and str(entry.get("number", "")):
+                listed[str(entry["number"])] = entry
+
+    def online(num: str) -> bool:
+        return num in listed and bool(read_online.can_read(manga, listed[num]))
+
     if chapter:
-        if state.is_chapter_downloaded(title, chapter):
+        if state.is_chapter_downloaded(title, chapter) or online(chapter):
             return "reader", chapter
         return "detail", ""
     downloaded = [str(c) for c in state.get_downloaded_chapters(title) or []]
     if downloaded:
         return "reader", min(downloaded, key=chapter_order_key)
+    if listed:
+        read = {str(c) for c in state.get_read_chapters(title) or []}
+        numbers = sorted(listed, key=chapter_order_key)
+        first = next((num for num in numbers if num not in read), numbers[0])
+        if online(first):
+            return "reader", first
     return "detail", ""
 
 

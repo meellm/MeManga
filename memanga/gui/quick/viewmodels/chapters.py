@@ -39,7 +39,9 @@ logger = logging.getLogger("memanga.gui.quick")
 PAGE = "detail"
 REFRESH_MS = 200
 REFRESH_EVENTS = ("chapter_read", "chapter_removed", "check_complete",
-                  "check_complete_silent", "library_updated")
+                  "check_complete_silent", "library_updated",
+                  # What reads online follows the network and the setting.
+                  "network_online", "network_offline", "read_online_changed")
 FINISH_EVENTS = ("download_complete", "download_error", "download_cancelled")
 NO_CHAPTERS = "No chapters yet. Use Check now to see what's available."
 NO_MATCH = "No chapters match this filter."
@@ -72,11 +74,13 @@ class ChaptersViewModel(QObject):
     changed = Signal()
 
     def __init__(self, controller: Any = None, nav: Any = None,
-                 parent: QObject | None = None, dialogs: Any = None) -> None:
+                 parent: QObject | None = None, dialogs: Any = None,
+                 read_online: Any = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._nav = nav
         self._dialogs = dialogs
+        self._read_online = read_online
         self._model = ChapterListModel(self)
         self._range = DownloadRangeViewModel(controller, self, self)
         self._subscriptions: list[tuple[str, Callable]] = []
@@ -171,11 +175,13 @@ class ChaptersViewModel(QObject):
     @Slot(str)
     @guarded
     def open(self, num: str) -> None:
-        """The reader at chapter ``num`` when it is on disk; else nothing."""
+        """The reader at chapter ``num`` when it is on disk or reads online;
+        else nothing."""
         num = str(num)
-        if self._ctx is None or num not in self._ctx["downloaded"] or self._nav is None:
+        if self._ctx is None or self._nav is None:
             return
-        self._nav.openReader(self._title, num)
+        if num in self._ctx["downloaded"] or num in self._ctx["openable"]:
+            self._nav.openReader(self._title, num)
 
     @Slot(str)
     @guarded
@@ -239,8 +245,10 @@ class ChaptersViewModel(QObject):
     def activate(self, num: str) -> None:
         """The row's main action (Enter on the list)."""
         num = str(num)
-        action = self._row_values(num).get("action")
-        if action in ("continue", "open"):
+        values = self._row_values(num)
+        action = values.get("action")
+        if action in ("continue", "open") or (action == "download" and values.get("canOpen")):
+            # A chapter that reads online opens; its Download stays a button.
             self.open(num)
         elif action == "download":
             self.download(num)
@@ -308,7 +316,10 @@ class ChaptersViewModel(QObject):
         if is_pending is None:
             def is_pending(_task_id: str) -> bool:
                 return False
-        return self._read_context(manga, controller.state, controller.config, is_pending)
+        network = getattr(controller, "network", None)
+        return self._read_context(manga, controller.state, controller.config, is_pending,
+                                  self._read_online,
+                                  network is None or bool(network.is_online))
 
     def _sending(self) -> set | None:
         """Kindle resends running."""

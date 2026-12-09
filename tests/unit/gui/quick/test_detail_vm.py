@@ -307,3 +307,81 @@ def test_the_timer_slot_logs_failures(make_vm, monkeypatch, caplog):
         vm._on_refresh_timeout()
     assert [r.getMessage() for r in caplog.records if r.name == "memanga.gui.quick"] == [
         "Series page refresh failed"]
+
+
+# ── the completion pass: reading online from the series page ────────
+
+
+def _online_vm(controller, nav, seam, manual=True):
+    entry = {"title": "Berserk", "status": "reading"}
+    if manual:
+        entry["mode"] = "manual"
+    controller.config.set("manga", [entry])
+    controller.state.set_available_chapters("Berserk", [
+        {"number": str(n), "url": f"https://source.test/{n}"} for n in (1, 2, 3)])
+    vm = DetailViewModel(controller, nav, read_online=seam)
+    nav.open("Berserk")
+    return vm
+
+
+def test_the_facts_and_hint_follow_reading_online(controller, nav):
+    from memanga.gui.quick.seams.read_online import FakeReadOnline
+
+    seam = FakeReadOnline()
+    vm = _online_vm(controller, nav, seam)
+    try:
+        assert vm.property("facts")[1] == {"value": "0 on this device",
+                                           "label": "Chapters read online"}
+        assert vm.property("modeHint") == "Read online, or download chapters below."
+        controller.network.is_online = False
+        _handler(vm, "network_offline")(None)
+        assert vm._refresh_timer.isActive()
+        vm._on_refresh_timeout()
+        assert vm.property("facts")[1]["label"] == "Nothing downloaded yet"
+        assert vm.property("modeHint") == "Download chapters individually below."
+        controller.network.is_online = True
+        seam.on = False
+        _handler(vm, "read_online_changed")({"on": False})
+        vm._on_refresh_timeout()
+        assert vm.property("facts")[1]["label"] == "Nothing downloaded yet"
+        seam.on = True
+        _handler(vm, "network_online")(None)
+        vm._on_refresh_timeout()
+        assert vm.property("modeHint") == "Read online, or download chapters below."
+    finally:
+        vm.close()
+
+
+def test_the_read_button_opens_the_next_chapter_online(controller, nav):
+    from memanga.gui.quick.seams.read_online import FakeReadOnline
+
+    seam = FakeReadOnline()
+    vm = _online_vm(controller, nav, seam, manual=False)
+    try:
+        controller.state.mark_chapter_read("Berserk", "1")
+        vm.read()
+        assert nav.calls == [("openReader", "Berserk", "2")]
+        controller.state.set_reading_progress("Berserk", "3")
+        vm.read()
+        assert nav.calls[-1] == ("openReader", "Berserk", "3")
+        seam.on = False
+        vm.read()
+        assert len(nav.calls) == 2
+        assert controller.toasts.shown == [
+            ("Nothing downloaded yet. Download a chapter to start reading.", "info")]
+    finally:
+        vm.close()
+
+
+def test_the_chapter_list_gets_the_seam(controller, nav):
+    from memanga.gui.quick.seams.read_online import FakeReadOnline
+
+    seam = FakeReadOnline()
+    vm = _online_vm(controller, nav, seam)
+    try:
+        assert vm.chapters._read_online is seam
+        row = vm.chapters.model.byKey("2")
+        assert (row["subLine"], row["canOpen"]) == ("New · reads online", True)
+    finally:
+        vm.close()
+
