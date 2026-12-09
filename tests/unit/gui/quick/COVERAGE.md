@@ -1674,3 +1674,24 @@ window cases are mapped to the behaviour they check.
 | The sample seam: matching new series | `test_tracker_import_edit.py::test_a_known_title_gets_the_seam_source`, `test_an_unknown_title_reads_no_source_found`, `test_rows_waiting_for_their_lookup_read_finding`, `test_a_user_source_is_never_overwritten`, `test_a_removed_source_is_not_matched_again`, `test_a_new_plan_cancels_the_pending_lookup_and_its_late_answer_is_ignored`, `test_a_close_cancels_the_pending_lookup`, `test_a_refused_address_counts_as_none` |
 | The finder answers its owner only | `test_tracker_import_edit.py::test_a_pasted_source_and_the_finder`, `test_the_finder_chosen_for_the_edit_dialog_changes_no_import_row`, `test_edit_series_vm.py::test_the_finder_chosen_for_an_import_row_changes_no_edit_dialog` |
 | No row key or id in a sentence; the lifetime | `test_tracker_import.py::test_no_row_key_or_id_in_a_sentence`, `test_close_leaves_the_bus_and_a_deleted_view_model_ignores_events` |
+
+## S38
+
+The "Import a list" dialog over the S37 view-model, opened from
+Settings → Trackers → Import and from the empty shelf's third card:
+the account switch, each step's body and footer, the list of series
+with its filter, menus and keys, a row's editor, the confirm step and
+the result. The source cell and the editor's "Finding…" run on the
+`add_by_name` sample seam of S37.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| `components/test_tracker_import_dialog.py::test_from_the_tab_by_keyboard_to_a_review_and_out` | `tests/qml/test_import_dialog.py::test_the_tab_order_on_the_review`, `test_enter_on_arrival_never_imports`, `tests/qml/test_import_entry_points.py::test_the_settings_row_opens_the_import` |
+| `components/test_tracker_import_dialog.py::test_2000_rows_in_the_window` | `tests/qml/test_import_dialog.py::test_a_long_list_scrolls_and_follows_the_asked_row`, `test_the_dialog_is_720_wide_and_narrower_in_a_small_window` |
+| `components/test_tracker_import_dialog.py::test_the_table_toggles_once_and_filters_only_on_apply` | `tests/qml/test_import_dialog.py::test_a_click_and_space_tick_and_return_and_the_pencil_open`, `test_the_filter_applies_after_the_pause`, `test_each_choice_menu` |
+| `components/test_tracker_import_dialog.py::test_edit_row_renames_links_and_follows` | `tests/qml/test_import_editor.py::test_import_title_and_the_finder`, `test_link_and_follow_choices`, `test_the_address_then_auto_download_then_removing_the_source` |
+| D3-D8: steps, footer and lines | `tests/qml/test_import_dialog.py::test_each_step_and_its_footer`, `test_the_steps_that_only_say_something`, `test_without_anything_to_import_the_primary_is_absent`, `test_tracker_import.py::test_the_footer_note`, `test_with_nothing_to_do_the_footer_says_so`, `test_back_from_the_confirm_step` |
+| Rows: geometry, dimmed rows, the account switch | `tests/qml/test_import_dialog.py::test_row_geometry`, `test_a_row_without_a_box_is_dimmed_and_opens`, `test_the_account_switch` |
+| The editor shows only what applies | `tests/qml/test_import_editor.py::test_a_new_row_shows_its_controls`, `test_a_linked_row_shows_no_control` |
+| Closing while the import runs | `tests/qml/test_import_dialog.py::test_the_close_button_while_importing_asks_and_the_dialog_stays` |
+| D9, D10: the entry points | `tests/qml/test_import_entry_points.py::test_the_settings_row_opens_the_import`, `test_without_a_connected_account_it_opens_on_connect`, `test_the_empty_shelf_card_opens_the_import`, `tests/qml/test_settings_trackers.py::test_the_tab_loads_with_its_sections`, `tests/qml/test_library_home.py::test_first_launch_cards` |

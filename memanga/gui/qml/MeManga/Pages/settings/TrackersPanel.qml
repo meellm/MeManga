@@ -1,9 +1,9 @@
 pragma ComponentBehavior: Bound
 // The Trackers tab (App.trackers): Accounts, a row per tracker; Syncing,
-// automatic sending and, while a tracker is connected, Sync now; and,
-// behind its header, Advanced: the two client IDs
-// (each with its note and "How to get a client ID") and the MyAnimeList
-// redirect address with Copy. Advanced opens by itself when something in
+// automatic sending and, while a tracker is connected, Sync now; Import,
+// which opens "Import a list"; and, behind its header, Advanced: the two
+// client IDs (each with its note and "How to get a client ID") and the
+// MyAnimeList redirect address with Copy. Advanced opens by itself when something in
 // it needs a fix. The keyring facts are asked for when the panel is made.
 import QtQuick
 import MeManga.Backend
@@ -107,6 +107,34 @@ Column {
                 text: qsTr("Sync now…")
                 Accessible.name: qsTr("Sync now")
                 onClicked: root.tr.syncNow()
+            }
+        }
+    }
+
+    // Always shown: with no account connected the dialog opens on its
+    // connect step. The focus comes back to the button when it closes.
+    SettingsSection {
+        objectName: "trackersImport"
+        width: parent.width
+        pal: root.pal
+        title: qsTr("Import")
+
+        SettingRow {
+            objectName: "trackersImportRow"
+            width: parent.width
+            pal: root.pal
+            label: qsTr("Import a list")
+            hint: qsTr("Bring in your AniList or MyAnimeList reading list and match each series to a source.")
+            control: importButton
+
+            RowButton {
+                id: importButton
+
+                objectName: "trackerImport"
+                pal: root.pal
+                text: qsTr("Import…")
+                Accessible.name: qsTr("Import a list")
+                onClicked: App.trackerImport.open()
             }
         }
     }

@@ -85,7 +85,7 @@ Item {
             facts: root.library.facts
             onAddClicked: root.addRequested()
             onLinkClicked: App.addManga.openLink()
-            onImportClicked: App.nav.openSettings("trackers")
+            onImportClicked: App.trackerImport.open()
         }
 
         HomeCards {

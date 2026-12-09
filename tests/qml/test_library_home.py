@@ -430,7 +430,9 @@ def test_first_launch_cards(qtbot, page, quick_window, make_item, named_items, a
     # opens the link mode itself.
     assert counter.property("adds") == 1
     _click(quick_window, cards[2], 40, 40)
-    assert (nav.page, nav.settingsTab) == ("settings", "trackers")
+    # "Import a list" opens the import (tests/qml/test_import_entry_points.py),
+    # not the Trackers tab.
+    assert nav.page == "library"
     assert_quiet(quick_window)
 
 

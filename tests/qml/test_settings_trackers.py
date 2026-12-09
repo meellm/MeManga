@@ -166,11 +166,11 @@ def open_tab(qtbot, quick_window, find):
 def test_the_tab_loads_with_its_sections(qtbot, trackers, quick_window, find, named_items,
                                          assert_quiet):
     page = open_tab(qtbot, quick_window, find)
-    for name in ("trackersAccounts", "trackersSyncing", "trackersAdvanced",
+    for name in ("trackersAccounts", "trackersSyncing", "trackersImport", "trackersAdvanced",
                  "accountRow_anilist", "accountRow_mal", "trackersAutoSync"):
         assert find(page, name).property("visible") is True
-    # No Import yet; Sync now only with a connected tracker.
-    assert named_items(page, "trackerImport") == []
+    # Import always; Sync now only with a connected tracker.
+    assert find(page, "trackerImport").property("text") == "Import…"
     assert find(page, "trackersSyncNowRow").property("visible") is False
     assert trackers.service.last("status")  # asked when the tab is shown
     toggle = find(find(page, "trackersAutoSync"), "settingToggle")
