@@ -359,6 +359,11 @@ KEYS: Dict[str, KeyDoc] = {
         "In the single-page and two-page layouts of the built-in reader, "
         "clicking the left or right third of the reading area, margins beside "
         "the page included, turns the page."),
+    "reader.read_online": KeyDoc(
+        "Let the desktop app open a chapter that is not downloaded by reading "
+        "it from its source while the network is up.",
+        kind="`true` or `false`",
+        missing="Missing until it is changed; chapters can be read online."),
 
     # ── MangaDex ───────────────────────────────────────────────────────
     "mangadex.data_saver": KeyDoc(
@@ -417,6 +422,12 @@ KEYS: Dict[str, KeyDoc] = {
     "sources.first_run_seeded": KeyDoc(
         "Records that the desktop app has set up `sources.disabled` for the "
         "first time.",
+        managed=True,
+        kind="`true` or `false`",
+        missing="Missing until the desktop app first starts."),
+    "sources.adult_default_off": KeyDoc(
+        "Records that the desktop app has turned the adult sources off once; "
+        "after that they stay as you set them.",
         managed=True,
         kind="`true` or `false`",
         missing="Missing until the desktop app first starts."),

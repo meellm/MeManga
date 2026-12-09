@@ -6,11 +6,11 @@
 - **[Email and Kindle](#email-and-kindle):** [`email.kindle_email`](#email-kindle-email) · [`email.sender_email`](#email-sender-email) · [`email.smtp_server`](#email-smtp-server) · [`email.smtp_port`](#email-smtp-port) · [`email.smtp_tls`](#email-smtp-tls) · [`email.smtp_timeout`](#email-smtp-timeout) · [`email.max_email_mb`](#email-max-email-mb) · [`email.app_password`](#email-app-password) · [`email.kindle_scope`](#email-kindle-scope)
 - **[Scheduled checks](#scheduled-checks):** [`cron.enabled`](#cron-enabled) · [`cron.time`](#cron-time)
 - **[Desktop app](#desktop-app):** [`gui.sort_by`](#gui-sort-by) · [`gui.auto_check`](#gui-auto-check) · [`gui.auto_check_interval`](#gui-auto-check-interval) · [`gui.reader_prefetch_next`](#gui-reader-prefetch-next) · [`gui.network_check`](#gui-network-check) · [`gui.network_check_hosts`](#gui-network-check-hosts) · [`gui.mangadex_cover_fallback`](#gui-mangadex-cover-fallback) · [`gui.search_chapter_counts`](#gui-search-chapter-counts) · [`gui.cover_cache_max_mb`](#gui-cover-cache-max-mb) · [`gui.max_concurrent_downloads`](#gui-max-concurrent-downloads) · [`gui.view_mode`](#gui-view-mode) · [`gui.reader_view_mode`](#gui-reader-view-mode) · [`gui.reader_dual_page`](#gui-reader-dual-page) · [`gui.browser_install_skipped`](#gui-browser-install-skipped) · [`gui.download_dir_confirmed`](#gui-download-dir-confirmed)
-- **[Reader](#reader):** [`reader.remove_after_read`](#reader-remove-after-read) · [`reader.direction`](#reader-direction) · [`reader.fit`](#reader-fit) · [`reader.cover_alone`](#reader-cover-alone) · [`reader.strip_width`](#reader-strip-width) · [`reader.page_gap`](#reader-page-gap) · [`reader.click_zones`](#reader-click-zones)
+- **[Reader](#reader):** [`reader.remove_after_read`](#reader-remove-after-read) · [`reader.direction`](#reader-direction) · [`reader.fit`](#reader-fit) · [`reader.cover_alone`](#reader-cover-alone) · [`reader.strip_width`](#reader-strip-width) · [`reader.page_gap`](#reader-page-gap) · [`reader.click_zones`](#reader-click-zones) · [`reader.read_online`](#reader-read-online)
 - **[MangaDex](#mangadex):** [`mangadex.data_saver`](#mangadex-data-saver) · [`mangadex.removed_group_ids`](#mangadex-removed-group-ids)
 - **[Partial chapters](#partial-chapters):** [`partial_chapters.enabled`](#partial-chapters-enabled) · [`partial_chapters.threshold_percent`](#partial-chapters-threshold-percent)
 - **[Trackers](#trackers):** [`trackers.auto_sync`](#trackers-auto-sync) · [`trackers.anilist.client_id`](#trackers-anilist-client-id) · [`trackers.mal.client_id`](#trackers-mal-client-id) · [`trackers.mal.redirect_uri`](#trackers-mal-redirect-uri)
-- **[Sources](#sources):** [`sources.disabled`](#sources-disabled) · [`sources.first_run_seeded`](#sources-first-run-seeded) · [`sources.recurated_asura`](#sources-recurated-asura)
+- **[Sources](#sources):** [`sources.disabled`](#sources-disabled) · [`sources.first_run_seeded`](#sources-first-run-seeded) · [`sources.adult_default_off`](#sources-adult-default-off) · [`sources.recurated_asura`](#sources-recurated-asura)
 - **[Library and file layout](#library-and-file-layout):** [`schema_version`](#schema-version) · [`manga`](#manga)
 
 ## Delivery
@@ -362,6 +362,16 @@ In the single-page and two-page layouts of the built-in reader, clicking the lef
 - **Default:** `true`
 - **Change it:** `memanga config set reader.click_zones VALUE`.
 
+### reader.read_online
+
+<Badge type="info" text="Not in v0.6.0" />
+
+Let the desktop app open a chapter that is not downloaded by reading it from its source while the network is up.
+
+- **Type:** `true` or `false`
+- **Default:** not in a new config file. Missing until it is changed; chapters can be read online.
+- **Change it:** by editing `config.yaml`.
+
 ## MangaDex
 
 Options for chapters from MangaDex.
@@ -453,6 +463,16 @@ Sources that are turned off, by domain. Search and the cover look-up skip them.
 ### sources.first_run_seeded
 
 Records that the desktop app has set up `sources.disabled` for the first time.
+
+- **Type:** `true` or `false`
+- **Default:** not in a new config file. Missing until the desktop app first starts.
+- **Change it:** MeManga sets it; leave it as it is.
+
+### sources.adult_default_off
+
+<Badge type="info" text="Not in v0.6.0" />
+
+Records that the desktop app has turned the adult sources off once; after that they stay as you set them.
 
 - **Type:** `true` or `false`
 - **Default:** not in a new config file. Missing until the desktop app first starts.
