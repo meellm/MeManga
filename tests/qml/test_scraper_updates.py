@@ -63,12 +63,16 @@ def _shown(page, find):
 
 
 def _placed(qtbot, page, find):
-    """Waits until the card's buttons are laid out in their row."""
+    """Waits until the card's buttons are laid out in their row, and the
+    row has the width of the buttons now shown (it is laid out again
+    after one hides or shows)."""
     def placed():
         shown = [find(page, name) for name in _shown(page, find)]
         boxes = [(b.property("x"), b.property("width")) for b in shown]
-        return all(after[0] >= before[0] + before[1]
-                   for before, after in zip(boxes, boxes[1:]))
+        width = sum(w for _x, w in boxes) + 10 * max(0, len(boxes) - 1)
+        row = find(page, "scraperButtons").property("width")
+        return row == pytest.approx(width, abs=0.5) and all(
+            after[0] >= before[0] + before[1] for before, after in zip(boxes, boxes[1:]))
 
     qtbot.waitUntil(placed, timeout=2000)
 

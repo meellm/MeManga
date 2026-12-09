@@ -262,7 +262,13 @@ def make_item(quick_window):
 
 
 def visual_descendants(item):
-    """Every item below ``item`` in the visual tree."""
+    """Every item below ``item`` in the visual tree. A popup is no item
+    (older bindings hand it over as a plain QObject): its tree hangs from
+    the item that holds its content."""
+    from PySide6.QtQuick import QQuickItem
+
+    if not isinstance(item, QQuickItem):
+        item = item.property("contentItem").parentItem()
     for child in item.childItems():
         yield child
         yield from visual_descendants(child)

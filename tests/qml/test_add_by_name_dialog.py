@@ -51,7 +51,12 @@ def _one_soon(qtbot, named_items, item, name):
 
 
 def _focused(quick_window):
-    return quick_window.window.activeFocusItem().objectName()
+    """The focused item's name; the matches list answers for its rows (a
+    list keeps the focus itself or gives it to its current row)."""
+    item = quick_window.window.activeFocusItem()
+    if item.objectName() == "matchRow":
+        return "addMatches"
+    return item.objectName()
 
 
 def _picked(qtbot, quick_window, named_items, dialog):

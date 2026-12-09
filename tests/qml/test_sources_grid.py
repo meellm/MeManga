@@ -378,10 +378,15 @@ def test_a_narrow_window_has_fewer_columns(qtbot, page, quick_window, find, name
 
 # 30
 def test_the_active_section_still_scrolls_with_the_page(qtbot, page, quick_window, find,
-                                                       assert_quiet):
+                                                       named_items, assert_quiet):
     grid = find(page, "sourcesGrid")
     heading = find(page, "sourcesHeading")
     card = find(page, "sourcesActiveCard")
+    # From the page's top, once the active row is in and the header has
+    # its final height.
+    qtbot.waitUntil(lambda: len(named_items(page, "sourceRow")) == 1, timeout=2000)
+    _scroll_to(qtbot, grid, 0)
+    qtbot.waitUntil(lambda: _box(heading)[1] > 0, timeout=2000)
     heading_y = _box(heading)[1]
     card_y = _box(card)[1]
     _scroll_to(qtbot, grid, 100)

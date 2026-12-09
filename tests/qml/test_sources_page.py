@@ -143,7 +143,8 @@ def test_layout_follows_the_prototype(page, quick_window, find, named_items, ass
     first, second = _rows(named_items, page)
     fx, fy, fwidth, fheight = _box(first)
     assert (fx, fy, fwidth) == pytest.approx((53, ky + 6, 994), abs=1)
-    assert fheight == pytest.approx(45, abs=3)
+    # 13 above and below the 28 px "more" button, and the line under it.
+    assert fheight == pytest.approx(55, abs=1)
     assert second.property("last") is True
     dot = _one(named_items, first, "rowDot")
     assert _box(dot)[0] == pytest.approx(53, abs=1)
@@ -240,7 +241,12 @@ def test_exclude_marks_the_row_and_the_menu_item_changes(qtbot, page, sourcing, 
     assert sourcing.toasts[-1] == ("mangapill.com is excluded from search", "info")
     qtbot.waitUntil(lambda: excluded.property("visible") is True, timeout=2000)
     assert excluded.property("text") == "Excluded from search"
-    assert second.property("height") == pytest.approx(height + 16, abs=3)
+    # The line grows the domain column past the button; the row follows
+    # once the column is laid out again.
+    column = _one(named_items, second, "rowDomainColumn")
+    qtbot.waitUntil(lambda: second.property("height") > height, timeout=2000)
+    assert second.property("height") == pytest.approx(13 + column.property("height") + 13,
+                                                      abs=1)
     assert find(page, "sourcesCounts").property("text") \
         == "246 scrapers / 311 domains · 13 included in search"
     _click(quick_window, _one(named_items, second, "rowMore"))
@@ -280,6 +286,9 @@ def test_empty_active_card(qtbot, page, sourcing, quick_window, find, named_item
     assert empty.property("visible") is True
     assert empty.property("text") == "No active sources yet. Add a manga to get started."
     card = find(page, "sourcesActiveCard")
+    # The card's column is laid out again after the rows go.
+    qtbot.waitUntil(lambda: card.property("height") == pytest.approx(
+        empty.property("height") + 40 + 12, abs=1), timeout=2000)
     ex, ey, ewidth, eheight = _box(empty)
     kx, ky, kwidth, kheight = _box(card)
     assert ex + ewidth / 2 == pytest.approx(kx + kwidth / 2, abs=1)

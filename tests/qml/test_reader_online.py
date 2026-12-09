@@ -13,7 +13,7 @@ import pytest
 from .series_fakes import Config
 from .test_reader_bottom_bar import TAB_ORDER, _key, _tab_until
 from .test_reader_fullscreen import _chrome, _Clock, _poll
-from .test_reader_open import _click
+from .test_reader_open import _click, _focused
 from .test_reader_strip import _box, _until_sharp
 from .test_reader_zoom import _active
 
@@ -96,7 +96,8 @@ def test_the_link_by_tab_and_click(qtbot, online_reader, quick_window, find, ass
 
     window = _active(qtbot, quick_window)
     page = _open(qtbot, quick_window, find)
-    find(page, "readerKeys").forceActiveFocus()
+    # The reader puts the keys on the page once it is shown.
+    qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
     visited = _tab_until(quick_window, "readerKeepChapter")
     last_bar = TAB_ORDER.index("readerFullscreen")
     assert visited == [*TAB_ORDER[:last_bar + 1], "readerKeepChapter"]

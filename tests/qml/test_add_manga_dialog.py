@@ -326,6 +326,7 @@ def test_esc_and_cancel_close_without_adding(qtbot, adding, quick_window, find, 
 # 33
 def test_add_from_a_search_row_is_prefilled(qtbot, adding, searching, page, quick_window,
                                             find, named_items, assert_quiet):
+    _activate(qtbot, quick_window)
     searching.vm.addRequested.connect(adding.vm.openPrefilled)
     _results(searching, "alpha")
     qtbot.waitUntil(lambda: len(_rows(named_items, page)) == 1, timeout=2000)

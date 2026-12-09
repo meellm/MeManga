@@ -153,10 +153,20 @@ def test_swap_with_primary_exchanges_the_two_fields(qtbot, editing, quick_window
     dialog = open_edit(qtbot, quick_window, find, editing)
     swap = find(dialog, "editSwap")
     assert (swap.property("visible"), swap.property("text")) == (True, "Swap with primary")
-    card = find(dialog, "editBackupCard")
-    cx, _cy, cw, _ch = _box(card)
-    sx, _sy, sw, _sh = _box(swap)
-    assert sx + sw == pytest.approx(cx + cw - 16, abs=1)
+    row, delay = find(dialog, "editDelayRow"), find(dialog, "editDelay")
+
+    def placed():
+        # As in the prototype's wrapping row: at the row's end beside the
+        # days, or first on the next line when the row is too narrow (the
+        # 520 px dialog's row is, with these fonts).
+        rx, _ry, rw, _rh = _box(row)
+        sx, sy, sw, _sh = _box(swap)
+        _dx, dy, _dw, dh = _box(delay)
+        if sy >= dy + dh:
+            return sx == pytest.approx(rx, abs=1)
+        return sx + sw == pytest.approx(rx + rw, abs=1)
+
+    qtbot.waitUntil(placed, timeout=2000)
     _click(quick_window, swap)
     primary, backup = find(dialog, "editPrimary"), find(dialog, "editBackup")
     qtbot.waitUntil(lambda: primary.property("text") == PILL, timeout=2000)

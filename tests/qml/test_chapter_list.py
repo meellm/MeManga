@@ -282,10 +282,16 @@ def test_clicking_a_row_not_on_disk_does_nothing(qtbot, page, series, quick_wind
 
 
 def _hover(qtbot, quick_window, row):
+    """The pointer moves onto the row's centre from just above the row
+    (a move that starts on the row may bring no hover)."""
     from PySide6.QtCore import QPointF
     from PySide6.QtTest import QTest
 
-    centre = row.mapToScene(QPointF(row.property("width") / 2, row.property("height") / 2))
+    half = row.property("width") / 2
+    above = row.mapToScene(QPointF(half, -8))
+    centre = row.mapToScene(QPointF(half, row.property("height") / 2))
+    QTest.mouseMove(quick_window.window, above.toPoint())
+    qtbot.wait(50)
     QTest.mouseMove(quick_window.window, centre.toPoint())
     qtbot.wait(50)
 

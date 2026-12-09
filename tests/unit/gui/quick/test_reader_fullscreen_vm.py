@@ -271,6 +271,27 @@ def test_entering_asks_for_the_pointer_after_its_values(controller):
     r.vm.close()
 
 
+def test_a_change_asked_while_announcing_follows_it(controller):
+    """QML answering ``changed`` (a focus change pins the bars) gets a
+    second ``changed`` after the first is delivered, never inside it."""
+    r = _reader(controller)
+    seen = []
+    depth = [0]
+
+    def changed():
+        depth[0] += 1
+        seen.append((depth[0], _on(r), r.vm.property("barsShown")))
+        if _on(r) and not r.vm.property("barsShown"):
+            r.vm.barsPinned(True)
+        depth[0] -= 1
+
+    r.vm.changed.connect(changed)
+    _press(r, F)
+    assert seen == [(1, True, False), (1, True, True)]
+    assert r.vm.property("barsShown") is True
+    r.vm.close()
+
+
 # S60-20
 def test_the_page_field_and_a_held_slider_keep_them(controller):
     r = _reader(controller)
