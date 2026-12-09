@@ -270,3 +270,37 @@ def test_letters_cannot_be_typed(qtbot, page, series, quick_window, find, assert
     _type(quick_window, "1.5x")
     assert source.property("text") == "1.5"
     assert_quiet(quick_window)
+
+
+def test_a_reversed_range_says_so(qtbot, page, quick_window, find, assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = _open(qtbot, quick_window, find, page)
+    source = find(dialog, "fromFieldInput")
+    qtbot.waitUntil(lambda: source.property("activeFocus") is True, timeout=2000)
+    _type(quick_window, "45")  # replaces the selected "21"; the last is 40
+    note = find(dialog, "rangeNoteText")
+    qtbot.waitUntil(lambda: note.property("text")
+                    == "The first chapter must not be after the last.", timeout=2000)
+    assert find(dialog, "rangeAccept").property("enabled") is False
+    assert_quiet(quick_window)
+
+
+def test_a_field_ring_fits_inside_the_scrolling_body(qtbot, page, quick_window, find,
+                                                      assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = _open(qtbot, quick_window, find, page)
+    source = find(dialog, "fromFieldInput")
+    qtbot.waitUntil(lambda: source.property("activeFocus") is True, timeout=2000)
+    body = find(dialog, "dialogBody")
+    ring = find(source, "focusRing")
+    assert body.property("clip") is True
+    assert ring.property("visible") is True
+    left, top = _scene(ring).x(), _scene(ring).y()
+    assert left >= _scene(body).x() - 0.5
+    assert top >= _scene(body).y() - 0.5
+    assert _right(ring) <= _right(body) + 0.5
+    assert _bottom(ring) <= _bottom(body) + 0.5
+    # The content did not move: the field starts at the panel's padding.
+    panel = find(dialog, "dialogPanel")
+    assert _scene(find(dialog, "fromField")).x() == pytest.approx(_scene(panel).x() + 28, abs=1)
+    assert_quiet(quick_window)

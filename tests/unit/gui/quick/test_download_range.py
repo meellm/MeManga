@@ -97,7 +97,9 @@ def test_note():
     assert dr.note(ctx, 1, 20, 5, True) == (dr.OFFLINE_NOTE, "plain")
     assert dr.note(None, 1, 20, 0, False) == (dr.NO_LIST_NOTE, "plain")
     assert dr.note(ctx, None, 20, 0, False) == ("Enter a range between 1 and 20.", "plain")
-    assert dr.note(ctx, 12, 3, 0, False) == ("Enter a range between 1 and 20.", "plain")
+    assert dr.note(ctx, 12, 3, 0, False) == (dr.REVERSED_NOTE, "plain")
+    assert dr.REVERSED_NOTE == "The first chapter must not be after the last."
+    assert dr.note(ctx, 12, None, 0, False) == ("Enter a range between 1 and 20.", "plain")
     assert dr.note(ctx, 1, 20, 1, False) == ("1 chapter will be queued.", "accent")
     assert dr.note(ctx, 1, 20, 12, False) == ("12 chapters will be queued.", "accent")
     assert dr.note(ctx, 1, 20, 0, False) == (dr.NOTHING_NOTE, "plain")

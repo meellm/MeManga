@@ -390,8 +390,10 @@ class ChaptersViewModel(QObject):
                 "unreadText": f"{counts['unread']} unread" if total else "",
                 "sort": self._sort, "sortLabel": chapter_rows.SORT_LABELS[self._sort],
                 "collapsed": collapsed, "hasMore": has_more,
-                "listNote": (f"Showing the latest {chapter_rows.COLLAPSED_ROWS} ·" if collapsed
-                             else f"Showing all {total} ·"),
+                # Only the footer shows it: "" while the footer is not drawn.
+                "listNote": ("" if not has_more
+                             else f"Showing the latest {chapter_rows.COLLAPSED_ROWS} ·"
+                             if collapsed else f"Showing all {total} ·"),
                 "listLink": f"Show all {total}" if collapsed else "Show fewer",
                 "emptyText": empty, "filter": self._filter,
                 "canOpenRange": ctx is not None,

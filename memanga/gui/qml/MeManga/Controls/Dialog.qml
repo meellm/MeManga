@@ -132,24 +132,38 @@ T.Popup {
             }
         }
 
-        Flickable {
-            id: flick
-
+        // The body's place in the column. The scrolling body reaches
+        // `ring` px beyond it on every side and its content sits `ring` px
+        // in, so nothing moves and a focus ring at the content's edge
+        // stays inside the clip.
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: body.implicitHeight
             Layout.minimumHeight: Math.min(body.implicitHeight, 48)
-            contentWidth: width
-            contentHeight: body.implicitHeight
-            boundsBehavior: Flickable.StopAtBounds
-            interactive: contentHeight > height
-            clip: true
 
-            Column {
-                id: body
+            Flickable {
+                id: flick
 
-                width: flick.width
-                spacing: 12
+                readonly property real ring: 4
+
+                objectName: "dialogBody"
+                anchors.fill: parent
+                anchors.margins: -ring
+                contentWidth: width
+                contentHeight: body.implicitHeight + 2 * ring
+                boundsBehavior: Flickable.StopAtBounds
+                interactive: contentHeight > height
+                clip: true
+
+                Column {
+                    id: body
+
+                    x: flick.ring
+                    y: flick.ring
+                    width: flick.width - 2 * flick.ring
+                    spacing: 12
+                }
             }
         }
 

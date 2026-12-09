@@ -31,6 +31,7 @@ LATEST = 10
 OFFLINE_NOTE = "You're offline. Connect to download chapters."
 NO_LIST_NOTE = "No chapter list yet. Use Check now on the series page first."
 NOTHING_NOTE = "Every chapter in that range is already on this device or queued."
+REVERSED_NOTE = "The first chapter must not be after the last."
 PICK_LABELS = {"unread": "All unread", "latest": f"Latest {LATEST}", "all": "Everything"}
 
 
@@ -142,9 +143,11 @@ def note(ctx: dict | None, low: float | None, high: float | None,
         return (OFFLINE_NOTE, "plain")
     if span is None:
         return (NO_LIST_NOTE, "plain")
-    if low is None or high is None or high < low:
+    if low is None or high is None:
         return (f"Enter a range between {format_chapter_value(span[0])} and "
                 f"{format_chapter_value(span[1])}.", "plain")
+    if high < low:
+        return (REVERSED_NOTE, "plain")
     if count > 0:
         noun = "chapter" if count == 1 else "chapters"
         return (f"{count} {noun} will be queued.", "accent")

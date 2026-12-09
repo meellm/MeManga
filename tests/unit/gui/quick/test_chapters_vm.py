@@ -113,10 +113,20 @@ def test_a_long_series_shows_the_latest_twelve(make_vm):
     assert vm.property("count") == 12
 
 
+def test_the_list_note_is_empty_while_the_footer_is_not_drawn(make_vm):
+    vm = make_vm(40)
+    vm.setFilter("unread")
+    assert vm.property("hasMore") is False
+    assert vm.property("listNote") == ""
+    vm.setFilter("all")
+    assert vm.property("listNote") == "Showing the latest 12 ·"
+
+
 def test_a_series_of_twelve_has_no_footer(make_vm):
     vm = make_vm(12)
     assert vm.property("count") == 12
     assert vm.property("hasMore") is False
+    assert vm.property("listNote") == ""
     vm.toggleAll()  # nothing to show or hide
     assert vm.property("collapsed") is True
 
