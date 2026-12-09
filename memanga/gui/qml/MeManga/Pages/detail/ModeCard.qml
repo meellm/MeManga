@@ -27,10 +27,14 @@ Card {
         Label {
             id: heading
 
+            objectName: "modeHeading"
             anchors.verticalCenter: parent.verticalCenter
-            width: Math.max(0, parent.width - modes.width - 10)
+            // Wraps rather than cutting the heading (12 px from the control).
+            width: Math.max(0, parent.width - modes.width - 12)
             pal: root.pal
             font: Theme.sans(14, Font.DemiBold)
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
             text: qsTr("New chapters")
         }
 

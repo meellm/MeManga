@@ -18,11 +18,14 @@ Card {
     Label {
         id: heading
 
+        objectName: "layoutHeading"
         x: 18
         y: 16
         width: Math.max(0, root.width - 36)
         pal: root.pal
         font: Theme.sans(14, Font.DemiBold)
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
         text: qsTr("Reader layout")
     }
 

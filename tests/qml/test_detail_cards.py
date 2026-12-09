@@ -94,6 +94,22 @@ def test_three_option_cards_at_1100(page, quick_window, find, assert_quiet):
     assert_quiet(quick_window)
 
 
+def test_card_headings_wrap_instead_of_cutting(page, quick_window, find, assert_quiet):
+    # 240 px cards: "New chapters" beside the Auto / Manual control takes
+    # two lines, as in the prototype; the cards are 110 high.
+    heading = find(page, "modeHeading")
+    assert heading.property("lineCount") == 2
+    assert heading.property("truncated") is False
+    control = find(page, "modeSegmented")
+    assert (heading.property("width")
+            == pytest.approx(find(page, "modeCard").property("width") - 36
+                             - control.property("width") - 12))
+    for name in ("kindleHeading", "layoutHeading"):
+        assert find(page, name).property("truncated") is False
+    assert [c.property("height") for c in _cards(find, page)] == [pytest.approx(110, abs=2)] * 3
+    assert_quiet(quick_window)
+
+
 def test_two_option_columns_at_900(qtbot, page, quick_window, find, assert_quiet):
     _resize(qtbot, quick_window, 900)
     grid = find(page, "optionCards")

@@ -218,6 +218,44 @@ FactsGrid {
     assert_quiet(quick_window)
 
 
+def test_facts_wrap_and_rows_take_the_tallest_cell(quick_window, make_item, named_items,
+                                                  assert_quiet):
+    # The progress card's content at 900 x 600: 516 px, three cells.
+    grid = make_item("""import QtQuick
+import MeManga.Pages
+import MeManga.Theme
+FactsGrid {
+    width: 516
+    pal: Theme.palette
+    checkable: true
+    facts: [{ value: "74 unread", label: "of 86" },
+            { value: "Latest: Chapter 300, 12 minutes ago", label: "MangaDex" },
+            { value: "Not checked yet", label: "Last checked" },
+            { value: "1 on this device", label: "EPUB" }]
+}""")
+    cells = [_one(named_items, grid, f"fact_{i}") for i in range(4)]
+    assert grid.property("columns") == 3
+    latest = _one(named_items, cells[1], "factValue")
+    assert latest.property("lineCount") == 2
+    texts = [_one(named_items, c, n) for c in cells for n in ("factValue", "factLabel")]
+    assert not [t.property("text") for t in texts if t.property("truncated")]
+    tallest = max(c.property("height") for c in cells[:3])
+    assert tallest == pytest.approx(cells[1].property("height"))
+    assert [c.property("y") for c in cells[:3]] == [0, 0, 0]
+    assert cells[3].property("y") == pytest.approx(tallest + 12)
+    assert grid.property("height") == pytest.approx(tallest + 12 + cells[3].property("height"))
+    assert_quiet(quick_window)
+
+
+def test_no_fact_is_cut_at_900(qtbot, page, quick_window, find, named_items, assert_quiet):
+    _resize(qtbot, quick_window, 900, 600)
+    grid = find(page, "factsGrid")
+    qtbot.waitUntil(lambda: grid.property("width") == pytest.approx(516, abs=1), timeout=2000)
+    texts = named_items(grid, "factValue") + named_items(grid, "factLabel")
+    assert texts and not [t.property("text") for t in texts if t.property("truncated")]
+    assert_quiet(quick_window)
+
+
 # 32
 def test_back_link_and_shortcut(qtbot, page, quick_window, series, find, assert_quiet):
     from PySide6.QtCore import Qt

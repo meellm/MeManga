@@ -1,9 +1,11 @@
 pragma ComponentBehavior: Bound
 // The facts under the read bar: a value over a label in each cell, in as
-// many columns of at least 150 px as fit (22 px apart, rows 12 px apart).
-// With `checkable`, the last label is followed by a "Check now" link (on
-// its own line when both do not fit). The cells are built once per count,
-// so a refresh only changes texts and keeps the link's focus.
+// many columns of at least 150 px as fit (22 px apart). Values and labels
+// wrap at the cell's width; a row is as high as its tallest cell and rows
+// are 12 px apart. With `checkable`, the last label is followed by a
+// "Check now" link (on its own line when both do not fit). The cells are
+// built once per count, so a refresh only changes texts and keeps the
+// link's focus.
 import QtQuick
 import MeManga.Controls
 import MeManga.Theme
@@ -15,8 +17,6 @@ Item {
     property var facts: [] // DetailViewModel.facts: [{ value, label }]
     property bool checkable: false
     property bool checking: false
-    // The last cell's height (taller when the link has its own line).
-    property real lastCellHeight: cellHeight
 
     signal checkRequested()
 
@@ -24,31 +24,34 @@ Item {
     readonly property int columns: Math.max(1, Math.min(count, Math.floor((width + 22) / 172)))
     readonly property real cellWidth: (width - 22 * (columns - 1)) / columns
     readonly property int rows: Math.ceil(count / columns)
-    // One value line, 2 px, one label line.
-    readonly property real cellHeight: valueProbe.implicitHeight + 2 + labelProbe.implicitHeight
+    // The top of each row, then the grid's height (the last entry).
+    readonly property var rowTops: layOut(cells.count, columns)
+
+    // Row tops from the cells' heights (the arguments make the binding
+    // follow the cell count and the column count).
+    function layOut(built, perRow) {
+        const tops = []
+        let y = 0
+        for (let first = 0; first < built; first += perRow) {
+            tops.push(y)
+            let tallest = 0
+            for (let i = first; i < Math.min(built, first + perRow); i++) {
+                const cell = cells.itemAt(i)
+                if (cell)
+                    tallest = Math.max(tallest, cell.implicitHeight)
+            }
+            y += tallest + 12
+        }
+        tops.push(tops.length > 0 ? y - 12 : 0)
+        return tops
+    }
 
     objectName: "factsGrid"
-    height: rows > 0 ? (rows - 1) * (cellHeight + 12) + Math.max(cellHeight, lastCellHeight) : 0
-
-    Label {
-        id: valueProbe
-
-        visible: false
-        font: Theme.sans(14, Font.DemiBold)
-        text: "0"
-        Accessible.ignored: true
-    }
-
-    Label {
-        id: labelProbe
-
-        visible: false
-        font: Theme.sans(12)
-        text: "0"
-        Accessible.ignored: true
-    }
+    height: rowTops[rowTops.length - 1]
 
     Repeater {
+        id: cells
+
         model: root.count
 
         Item {
@@ -56,27 +59,25 @@ Item {
 
             required property int index
             readonly property var fact: root.facts[index] || ({})
-            readonly property bool last: index === root.count - 1
-            readonly property bool linked: last && root.checkable
+            readonly property bool linked: index === root.count - 1 && root.checkable
 
             objectName: "fact_" + index
             x: (index % root.columns) * (root.cellWidth + 22)
-            y: Math.floor(index / root.columns) * (root.cellHeight + 12)
+            y: root.rowTops[Math.floor(index / root.columns)] || 0
             width: root.cellWidth
-            height: linked && !link.beside ? link.y + link.height : root.cellHeight
-
-            Binding {
-                when: cell.last
-                target: root
-                property: "lastCellHeight"
-                value: cell.height
-            }
+            implicitHeight: linked && !link.beside ? link.y + link.height
+                                                   : label.y + label.height
+            height: implicitHeight
 
             Label {
+                id: value
+
                 objectName: "factValue"
                 width: parent.width
                 pal: root.pal
-                font: valueProbe.font
+                font: Theme.sans(14, Font.DemiBold)
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
                 text: cell.fact.value || ""
             }
 
@@ -84,17 +85,19 @@ Item {
                 id: label
 
                 objectName: "factLabel"
-                y: valueProbe.implicitHeight + 2
+                y: value.height + 2
                 width: Math.min(implicitWidth, parent.width)
                 pal: root.pal
                 tone: "ink3"
-                font: labelProbe.font
+                font: Theme.sans(12)
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
                 text: cell.fact.label || ""
             }
 
-            // Beside the label on its baseline when both fit, else on its
-            // own line 2 px below; its padding and ring may reach outside
-            // the cell.
+            // Beside the label on its baseline when both fit on one line,
+            // else on its own line 2 px below; its padding and ring may
+            // reach outside the cell.
             LinkButton {
                 id: link
 
