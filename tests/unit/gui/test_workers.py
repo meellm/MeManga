@@ -2921,8 +2921,17 @@ class TestWriterJobs:
         assert _wait(lambda: worker.owned_jobs() == (0, 0))
 
     def test_a_queued_job_never_runs_after_the_stop(self, worker):
-        gate = threading.Event()
-        busy = [worker.submit_task(lambda: gate.wait(5.0)) for _ in range(3)]
+        gate, started = threading.Event(), threading.Semaphore(0)
+
+        def _busy():
+            started.release()
+            gate.wait(5.0)
+
+        # The pool's three threads are all inside a job before the stop:
+        # a job that has not started by then ends without its work and
+        # would leave the count early.
+        busy = [worker.submit_task(_busy) for _ in range(3)]
+        assert all(started.acquire(timeout=5.0) for _ in range(3))
         ran = []
         try:
             assert worker.submit_task(lambda: ran.append(1)) is not None

@@ -295,7 +295,9 @@ def reveal(qtbot):
     """reveal(item): scrolls the page scroller that holds ``item`` the
     least distance that shows it with a 12 px margin (the scroller's own
     rule for a control reached with Tab) and waits until it is in view.
-    A click lands only on what the window shows."""
+    A click lands only on what the window shows. Measured on the laid-out
+    window, as a click measures it: rows just shown or changed move the
+    item, and the scroller's end, only on their next polish."""
     from PySide6.QtCore import QPointF
 
     def show(item):
@@ -303,21 +305,36 @@ def reveal(qtbot):
         while scroller is not None and scroller.objectName() != "pageScroller":
             scroller = scroller.parentItem()
         assert scroller is not None, "no page scroller holds " + item.objectName()
+        window = item.window()
+
+        def laid_out():
+            # As test_library_shelf._laid_out: inner items first.
+            for _ in range(2):
+                for each in reversed([window.contentItem(), *visual_descendants(window)]):
+                    each.ensurePolished()
 
         def span():
             # In the scroller's own coordinates: where the item shows now.
             top = item.mapToItem(scroller, QPointF(0, 0)).y()
             return top, top + item.height()
 
-        top, bottom = span()
-        offset, height = scroller.property("contentY"), scroller.height()
-        target = offset
-        if top - 12 < 0:
-            target = max(0.0, offset + top - 12)
-        elif bottom + 12 > height:
-            target = min(scroller.property("maxContentY"), offset + bottom + 12 - height)
-        scroller.setProperty("contentY", target)
-        qtbot.waitUntil(lambda: span()[0] >= 0 and span()[1] <= height, timeout=2000)
+        def shown():
+            laid_out()
+            top, bottom = span()
+            height = scroller.height()
+            if top >= 0 and bottom <= height:
+                return True
+            offset = scroller.property("contentY")
+            if top - 12 < 0:
+                target = max(0.0, offset + top - 12)
+            else:
+                target = min(scroller.property("maxContentY"), offset + bottom + 12 - height)
+            scroller.setProperty("contentY", target)
+            laid_out()
+            top, bottom = span()
+            return top >= 0 and bottom <= height
+
+        qtbot.waitUntil(shown, timeout=2000)
     return show
 
 

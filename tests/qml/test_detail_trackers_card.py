@@ -92,6 +92,13 @@ def show_page(qtbot, links, quick_window, find):
     return page, card
 
 
+def _closed(dialog):
+    """The dialog is hidden, or already gone with its request."""
+    from shiboken6 import isValid
+
+    return not isValid(dialog) or dialog.property("visible") is False
+
+
 def open_dialog(qtbot, quick_window, find, named_items, reveal, links, provider):
     """The tracker dialog opened from the card's button for ``provider``
     (the card starts below the window at 1100 x 750)."""
@@ -177,6 +184,8 @@ def test_the_focus_returns_to_the_pressed_button(qtbot, links, quick_window, fin
                                         links, "mal")
     assert links.vm.step == "link_manage"
     _click(quick_window, find(dialog, "trackerDone"))
-    qtbot.waitUntil(lambda: dialog.property("visible") is False, timeout=2000)
+    loader = find(quick_window.window, "trackerLoader")
+    # Each request has its own dialog: closed, it goes with its request.
+    qtbot.waitUntil(lambda: loader.property("item") is None and _closed(dialog), timeout=2000)
     qtbot.waitUntil(lambda: _focused(quick_window) == "trackerOpen_mal", timeout=2000)
     assert button.property("activeFocus") is True
