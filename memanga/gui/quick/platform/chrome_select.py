@@ -26,7 +26,15 @@ from typing import Any, Callable, Mapping
 from PySide6.QtCore import QObject, Qt, Slot
 
 from ..core.guard import guarded
-from .chrome import CUSTOM, FAILED_INSTALL, FAILED_MOVE, FAILED_RESIZE, NATIVE, WindowChrome
+from .chrome import (
+    CUSTOM,
+    FAILED_FILTER,
+    FAILED_INSTALL,
+    FAILED_MOVE,
+    FAILED_RESIZE,
+    NATIVE,
+    WindowChrome,
+)
 
 logger = logging.getLogger("memanga.gui.quick")
 
@@ -38,7 +46,10 @@ STARTING_KEY = "chrome/starting"
 FAILED_START = "start"
 
 DEFAULTS = {"linux": NATIVE, "win32": NATIVE, "darwin": NATIVE}
-BACKENDS = {"linux": "memanga.gui.quick.platform.chrome_linux:LinuxChrome"}
+BACKENDS = {
+    "linux": "memanga.gui.quick.platform.chrome_linux:LinuxChrome",
+    "win32": "memanga.gui.quick.platform.chrome_windows:WindowsChrome",
+}
 
 # Why ``decide`` chose its mode (logged once at start).
 REASON_ENV = "env"
@@ -53,6 +64,8 @@ FAILURE_TEXTS = {
     FAILED_MOVE: "The window could not be moved by MeManga's own title bar. " + NEXT_START,
     FAILED_RESIZE: "The window could not be resized by MeManga's own borders. " + NEXT_START,
     FAILED_INSTALL: "MeManga's own title bar could not be started. " + NEXT_START,
+    FAILED_FILTER: ("MeManga's own title bar stopped working, so the system title bar is used "
+                    "from now on."),
 }
 # A run that fell back to the system frame at start.
 FALLBACK_TEXTS = {

@@ -2,8 +2,9 @@
 with the system's window controls, and the window actions QML may call.
 
 This class is the native tier: the system frame stays, QML draws no
-window buttons and reserves no inset. A custom backend (``chrome_linux``)
-derives from it and draws the frame in QML; ``chrome_select`` decides,
+window buttons and reserves no inset. A custom backend (``chrome_linux``,
+``chrome_windows``) derives from it and draws the title bar in QML;
+``chrome_select`` decides,
 before the window is made, which one a run uses. A move or a resize the
 system refuses is reported once per run (``failed``), so the next start
 falls back to the system frame.
@@ -28,6 +29,8 @@ CUSTOM = "custom"
 FAILED_MOVE = "move"
 FAILED_RESIZE = "resize"
 FAILED_INSTALL = "install"
+# A backend's handling of the system's messages kept failing.
+FAILED_FILTER = "filter"
 
 
 def _virtual(name: str):
@@ -122,6 +125,15 @@ class WindowChrome(QObject):
     def _get_show_window_buttons(self) -> bool:
         return False
 
+    def _get_system_caption(self) -> bool:
+        return False
+
+    def _get_max_hovered(self) -> bool:
+        return False
+
+    def _get_max_pressed(self) -> bool:
+        return False
+
     def _get_maximized(self) -> bool:
         return self._has_state(Qt.WindowState.WindowMaximized)
 
@@ -168,6 +180,22 @@ class WindowChrome(QObject):
         if self._window is not None:
             self._window.close()
 
+    @Slot(float, "QVariantList", "QVariantList")
+    def setBar(self, height: float, exclusions: list, max_button: list) -> None:
+        """The shown bar's layout, in logical pixels of the window: its
+        ``height``, the ``[x, y, width, height]`` of each control on it
+        (``exclusions``) and of the maximise button (``max_button``, empty
+        without one). Used by a backend whose caption is the system's
+        (``systemCaption``); ignored here."""
+        self._store_bar(height, exclusions, max_button)
+
+    def _store_bar(self, height: float, exclusions: list, max_button: list) -> None:
+        """What a backend keeps of ``setBar``; nothing here."""
+
+    def release(self) -> None:
+        """Undo what ``install`` set up, at the end of the run; nothing
+        here. Never raises."""
+
     @Slot(result=bool)
     def startMove(self) -> bool:
         """Let the system move the window with the pointer; its answer
@@ -191,7 +219,8 @@ class WindowChrome(QObject):
             self._fail(FAILED_RESIZE)
         return resized
 
-    mode = Property(str, _virtual("_get_mode"), constant=True)
+    # A backend that could not be installed reports "native" from then on.
+    mode = Property(str, _virtual("_get_mode"), notify=changed)
     frameless = Property(bool, _virtual("_get_frameless"), constant=True)
     leftInset = Property(int, _virtual("_get_left_inset"), notify=changed)
     rightInset = Property(int, _virtual("_get_right_inset"), notify=changed)
@@ -202,3 +231,10 @@ class WindowChrome(QObject):
     maximized = Property(bool, _virtual("_get_maximized"), notify=changed)
     fullscreen = Property(bool, _virtual("_get_fullscreen"), notify=changed)
     minimized = Property(bool, _virtual("_get_minimized"), notify=changed)
+    # The system moves the window from the bar and maximises it on a double
+    # click (the bar is its caption), so QML's own drag area takes nothing.
+    systemCaption = Property(bool, _virtual("_get_system_caption"), notify=changed)
+    # The maximise button is the system's area: its hover and press as the
+    # system reports them (``systemCaption`` only).
+    maxHovered = Property(bool, _virtual("_get_max_hovered"), notify=changed)
+    maxPressed = Property(bool, _virtual("_get_max_pressed"), notify=changed)

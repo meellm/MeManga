@@ -17,18 +17,32 @@ from .test_library_shelf import _activate, _click, _key, _laid_out, _scene
 class FakeChrome(WindowChrome):
     """Custom (or native) mode with the Linux insets; ``maximized`` and
     ``fullscreen`` are set by the test; the actions are recorded in
-    ``calls`` and moves and resizes answer True."""
+    ``calls`` and moves and resizes answer True. ``system``: the bar is
+    the system's caption (Windows): not frameless, the maximise button's
+    hover and press set by the test (``set_max``), and each ``setBar`` is
+    recorded in ``bars``."""
 
-    def __init__(self, custom=True):
+    def __init__(self, custom=True, system=False):
         super().__init__()
         self.custom = custom
+        self.system = system
         self.is_maximized = False
         self.is_fullscreen = False
+        self.max_hovered = False
+        self.max_pressed = False
         self.calls = []
+        self.bars = []
 
     def set_states(self, maximized=False, fullscreen=False):
         self.is_maximized, self.is_fullscreen = maximized, fullscreen
         self.changed.emit()
+
+    def set_max(self, hovered=False, pressed=False):
+        self.max_hovered, self.max_pressed = hovered, pressed
+        self.changed.emit()
+
+    def _store_bar(self, height, exclusions, max_button):
+        self.bars.append((height, [list(box) for box in exclusions], list(max_button)))
 
     def _bar(self, inset):
         return inset if self.custom and not self.is_fullscreen else 0
@@ -37,7 +51,16 @@ class FakeChrome(WindowChrome):
         return "custom" if self.custom else "native"
 
     def _get_frameless(self):
-        return self.custom
+        return self.custom and not self.system
+
+    def _get_system_caption(self):
+        return self.custom and self.system
+
+    def _get_max_hovered(self):
+        return self.max_hovered
+
+    def _get_max_pressed(self):
+        return self.max_pressed
 
     def _get_right_inset(self):
         return self._bar(134)

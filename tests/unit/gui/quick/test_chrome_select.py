@@ -108,9 +108,10 @@ def test_decide_over_every_row(platform, monkeypatch):
             assert got == want, (platform, default, env, native, failed, starting)
 
 
-def test_shipped_defaults_are_native_and_linux_has_a_backend():
+def test_shipped_defaults_are_native_and_the_backends_exist():
     assert cs.DEFAULTS == {"linux": "native", "win32": "native", "darwin": "native"}
-    assert cs.has_backend("linux") and not cs.has_backend("win32")
+    assert cs.has_backend("linux") and cs.has_backend("win32")
+    assert not cs.has_backend("darwin")
     assert cs.decide("linux", {}, False, False, False) == (cs.NATIVE, "default")
     assert cs.decide("linux", {cs.ENV: " Custom "}, False, False, False) == (cs.CUSTOM, "env")
 

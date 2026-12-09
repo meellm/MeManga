@@ -10,7 +10,9 @@
 // While MeManga draws its own title bar this bar is the title bar: a
 // drag on its empty part moves the window, a double click maximises,
 // and the window buttons end it; its controls keep clear of them
-// (`chrome.readerLeftInset`, `readerRightInset`).
+// (`chrome.readerLeftInset`, `readerRightInset`). When it is the system's
+// caption (Windows) the chrome is told where its controls are; the title
+// block moves the window there.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -219,10 +221,21 @@ Rectangle {
     }
 
     WindowButtons {
+        id: windowButtons
+
         anchors.right: parent.right
         anchors.top: parent.top
         pal: root.pal
         chrome: root.chrome
+    }
+
+    BarRegions {
+        objectName: "readerRegions"
+        chrome: root.chrome
+        bar: root
+        items: [back, previous, next, layouts, view, zoom, fullscreen,
+            windowButtons.minimizeButton, windowButtons.closeButton]
+        maxButton: windowButtons.maximizeButton
     }
 
     ViewMenu {

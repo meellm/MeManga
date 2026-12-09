@@ -2,7 +2,9 @@
 // bell and "Add manga". Tab order follows the visual order. While MeManga
 // draws its own title bar it also moves the window (a drag on its empty
 // part, a double click maximises) and ends with the window buttons, 22 px
-// after "Add manga" (`chrome.rightInset`).
+// after "Add manga" (`chrome.rightInset`). When it is the system's caption
+// (Windows) the chrome is told where its controls are; the rest of it,
+// the wordmark included, moves the window.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -83,6 +85,8 @@ Item {
         height: parent.height
 
         StatusIndicator {
+            id: status
+
             objectName: "statusIndicator"
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
@@ -152,9 +156,20 @@ Item {
     }
 
     WindowButtons {
+        id: windowButtons
+
         anchors.right: parent.right
         anchors.top: parent.top
         pal: root.pal
         chrome: root.chrome
+    }
+
+    BarRegions {
+        objectName: "titleRegions"
+        chrome: root.chrome
+        bar: root
+        items: [tabBar, status, bell, addButton, windowButtons.minimizeButton,
+            windowButtons.closeButton]
+        maxButton: windowButtons.maximizeButton
     }
 }

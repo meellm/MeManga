@@ -1766,7 +1766,7 @@ widget window always used the system frame, so no widget test maps here.
 
 | Row | Qt Quick tests |
 |---|---|
-| The choice over the switch, the setting, a failure, the marker and the default | `test_chrome_select.py::test_decide_over_every_row`, `test_shipped_defaults_are_native_and_linux_has_a_backend` |
+| The choice over the switch, the setting, a failure, the marker and the default | `test_chrome_select.py::test_decide_over_every_row`, `test_shipped_defaults_are_native_and_the_backends_exist` |
 | A backend that cannot be made or installed | `test_chrome_select.py::test_a_backend_that_cannot_be_made_gives_the_native_chrome`, `test_an_install_that_raises_is_reported`, `test_a_fallback_made_at_start_is_told_once` |
 | The start marker | `test_chrome_select.py::test_make_returns_the_backend_and_sets_the_marker`, `test_the_marker_is_set_cleared_and_read`, `test_a_marker_found_at_start_gives_native_mode_and_records_start`, `test_the_first_frame_clears_the_marker` |
 | A refused move or resize | `test_chrome_select.py::test_a_refused_move_or_resize_is_recorded_and_told_once`, `test_an_accepted_move_and_resize_report_nothing` |
@@ -1775,3 +1775,21 @@ widget window always used the system frame, so no widget test maps here.
 | "Use the system title bar" | `test_settings_general.py::test_the_system_title_bar_field_is_off_unless_set`, `test_settings_general_vm.py::test_turning_the_system_title_bar_off_forgets_a_recorded_failure`, `test_the_title_bar_row_is_there_only_where_a_title_bar_of_its_own_exists`, `tests/qml/test_settings_general.py::test_the_tab_follows_the_prototype`, `test_tab_order_of_the_general_tab` |
 | The window buttons | `tests/qml/test_window_buttons.py::test_custom_mode_puts_three_buttons_at_the_right_edge`, `test_each_button_calls_its_action_and_maximise_shows_restore`, `test_tab_never_reaches_the_window_buttons` |
 | The bars, the borders and the native mode | `tests/qml/test_title_bar_chrome.py::test_native_mode_draws_no_window_parts`, `test_a_drag_on_the_empty_bar_moves_the_window`, `test_a_double_click_on_the_empty_bar_maximises`, `test_each_resize_border_asks_for_its_edges`, `test_the_reader_bar_ends_with_the_buttons` |
+
+## S46
+
+MeManga's own title bar on Windows over the system frame (the frame's
+styles stay; the title bar goes), opt-in. New in the Qt Quick interface:
+the widget window always used the system title bar, so no widget test
+maps here. Nothing in this slice is proven on Windows itself.
+
+| Row | Qt Quick tests |
+|---|---|
+| The hit-test maths | `test_hit_test.py::test_signed_word`, `test_point_from_lparam_on_a_screen_left_of_and_above_the_primary`, `test_each_edge_and_corner`, `test_the_top_border_wins_over_the_caption_then_the_bar_is_caption`, `test_the_bar_s_regions`, `test_client_rect_is_inset_only_when_maximised`, `test_scale_rounds_to_whole_pixels` |
+| The module on any system, its structures | `test_chrome_windows.py::test_the_module_imports_and_its_structures_have_the_windows_layout`, `test_the_real_user32_functions_and_structures` (Windows runner) |
+| Install and its failure | `test_chrome_windows.py::test_install_installs_the_filter_and_asks_for_the_frame_again`, `test_an_install_that_raises_leaves_the_system_title_bar`, `test_without_user32_the_install_fails_and_the_title_bar_stays` |
+| The messages | `test_chrome_windows.py::test_only_this_window_s_messages_are_answered`, `test_the_hit_test_follows_the_bar_and_the_scale`, `test_maximised_the_client_area_is_inset_by_the_frame`, `test_bar_values_from_qml_are_checked` |
+| The maximise button | `test_chrome_windows.py::test_the_maximise_button_hovers_presses_and_toggles_once`, `tests/qml/test_title_bar_regions.py::test_the_maximise_button_shows_the_system_s_hover_and_press` |
+| A filter that keeps failing, the end of the run | `test_chrome_windows.py::test_three_errors_give_the_title_bar_back_and_report_filter`, `test_release_stops_answering` |
+| Opt-in | `test_chrome_windows.py::test_windows_stays_native_without_the_switch`, `test_chrome_select.py::test_shipped_defaults_are_native_and_the_backends_exist`, `test_settings_general_vm.py::test_the_title_bar_row_is_there_only_where_a_title_bar_of_its_own_exists` |
+| The bars' regions | `tests/qml/test_title_bar_regions.py::test_the_title_bar_reports_its_controls_and_again_after_a_resize`, `test_the_reader_bar_reports_its_controls`, `test_under_the_system_caption_the_drag_area_takes_nothing` |

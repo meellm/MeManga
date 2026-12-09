@@ -2,8 +2,9 @@
 // and a move of 4 px or more lets the system move the window (asked
 // inside the press, once per press); a double click maximises or
 // restores. Placed under the bar's controls, which take their own
-// presses. Takes nothing with the system frame (native mode) or in
-// fullscreen.
+// presses. Takes nothing with the system frame (native mode), when the
+// system moves the window from the bar itself (`chrome.systemCaption`)
+// or in fullscreen.
 import QtQuick
 import MeManga.Backend
 
@@ -15,7 +16,7 @@ MouseArea {
     property bool moving: false
 
     anchors.fill: parent
-    enabled: root.chrome.frameless && !root.chrome.fullscreen
+    enabled: root.chrome.mode === "custom" && !root.chrome.systemCaption && !root.chrome.fullscreen
     acceptedButtons: Qt.LeftButton
 
     onPressed: mouse => {

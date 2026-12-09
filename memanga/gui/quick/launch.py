@@ -409,6 +409,8 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     try:
         code = qapp.exec()
     finally:
+        # The chrome stops answering the window's messages first.
+        services.chrome.release()
         # The background side ends first, while the QML it feeds still
         # exists. The frame stops following it first.
         flow = services.close_flow

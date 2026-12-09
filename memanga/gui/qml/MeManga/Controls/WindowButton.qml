@@ -2,7 +2,10 @@
 // in ink2. Hovered, minimise and maximise fill sunk2 and close fills red
 // with a white glyph; pressed, the same fill at 80 %. Not in the Tab
 // order (the system's own buttons are not); its name is said and shown
-// as a tool tip under it.
+// as a tool tip under it. `systemArea`: the system owns the pointer over
+// it (the maximise button on Windows, where Windows 11 shows its snap
+// layouts there instead of the tool tip): hover and press come from
+// `systemHovered` and `systemPressed`, and the click from the system.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Theme
@@ -13,8 +16,13 @@ T.AbstractButton {
     required property Scheme pal
     // "minimize", "maximize", "restore" or "close".
     required property string kind
+    property bool systemArea: false
+    property bool systemHovered: false
+    property bool systemPressed: false
     readonly property bool closing: root.kind === "close"
-    readonly property bool lit: root.hovered || root.down
+    readonly property bool sunk: root.systemArea ? root.systemPressed : root.down
+    readonly property bool lit: root.systemArea ? (root.systemHovered || root.systemPressed)
+                                                : (root.hovered || root.down)
     readonly property string label: root.kind === "minimize" ? qsTr("Minimise")
                                   : root.kind === "maximize" ? qsTr("Maximise")
                                   : root.kind === "restore" ? qsTr("Restore")
@@ -23,7 +31,7 @@ T.AbstractButton {
     implicitWidth: 44
     implicitHeight: 54
     padding: 0
-    hoverEnabled: true
+    hoverEnabled: !root.systemArea
     focusPolicy: Qt.NoFocus
     activeFocusOnTab: false
 
@@ -33,7 +41,7 @@ T.AbstractButton {
     background: Rectangle {
         objectName: "windowButtonFill"
         visible: root.lit
-        opacity: root.down ? 0.8 : 1
+        opacity: root.sunk ? 0.8 : 1
         color: root.closing ? root.pal.red : root.pal.sunk2
     }
 
@@ -51,7 +59,7 @@ T.AbstractButton {
     // Under the button: above it would leave the window.
     Loader {
         objectName: "toolTipLoader"
-        active: root.hovered
+        active: root.hovered && !root.systemArea
 
         sourceComponent: Item {
             width: root.width

@@ -261,7 +261,7 @@ def test_turning_the_system_title_bar_off_forgets_a_recorded_failure(made):
 
 
 # S45 6
-@pytest.mark.parametrize("platform, shown", [("linux", True), ("win32", False),
+@pytest.mark.parametrize("platform, shown", [("linux", True), ("win32", True),
                                              ("darwin", False)])
 def test_the_title_bar_row_is_there_only_where_a_title_bar_of_its_own_exists(
         made, platform, shown):
