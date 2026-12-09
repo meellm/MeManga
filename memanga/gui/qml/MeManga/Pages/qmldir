@@ -60,3 +60,14 @@ LanguageMenu 1.0 sources/LanguageMenu.qml
 NotificationsHeader 1.0 notifications/NotificationsHeader.qml
 NotificationList 1.0 notifications/NotificationList.qml
 NotificationRow 1.0 notifications/NotificationRow.qml
+SettingsFrame 1.0 settings/SettingsFrame.qml
+SettingsRail 1.0 settings/SettingsRail.qml
+SettingsSection 1.0 settings/SettingsSection.qml
+SettingsFooter 1.0 settings/SettingsFooter.qml
+SettingRow 1.0 settings/SettingRow.qml
+ToggleRow 1.0 settings/ToggleRow.qml
+FieldRow 1.0 settings/FieldRow.qml
+SegmentRow 1.0 settings/SegmentRow.qml
+ValueRow 1.0 settings/ValueRow.qml
+SliderRow 1.0 settings/SliderRow.qml
+RowButton 1.0 settings/RowButton.qml

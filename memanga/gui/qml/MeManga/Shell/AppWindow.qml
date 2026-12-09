@@ -108,6 +108,12 @@ Window {
         onActivated: App.nav.openSettings("")
     }
     Shortcut {
+        // Saves the settings draft while the settings page is shown.
+        sequences: [StandardKey.Save]
+        enabled: root.shortcutsOn && App.nav.page === "settings"
+        onActivated: App.settings.save()
+    }
+    Shortcut {
         sequences: ["F5", "Ctrl+R"]
         enabled: root.shortcutsOn
         onActivated: App.shell.checkNow()

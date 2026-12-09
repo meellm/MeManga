@@ -48,6 +48,7 @@ from .viewmodels.reader import ReaderViewModel
 from .viewmodels.remove import RemoveSeriesViewModel
 from .viewmodels.scraper_updates import ScraperUpdatesViewModel
 from .viewmodels.search import SearchViewModel
+from .viewmodels.settings import SettingsViewModel
 from .viewmodels.shell import ShellViewModel
 from .viewmodels.sources import SourcesViewModel
 
@@ -193,6 +194,10 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
     services.error_details = ErrorDetailsViewModel(services.dialogs)
     services.notifications = NotificationsViewModel(services.controller, services.nav,
                                                     services.dialogs, services.error_details)
+    services.settings_page = SettingsViewModel(services.controller, services.nav,
+                                               services.dialogs)
+    # The dot on the title bar's "Settings" tab.
+    services.settings_page.dirtyChanged.connect(services.shell.set_settings_dirty)
     services.reader = ReaderViewModel(services.controller, services.nav,
                                       chrome=services.chrome,
                                       read_online=services.seams.read_online)
@@ -272,6 +277,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.reader.close()
         services.notifications.close()
         services.error_details.close()
+        services.settings_page.close()
         services.controller.shutdown()
         _dispose(engine)
         del engine
@@ -298,6 +304,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.reader.close()
         services.notifications.close()
         services.error_details.close()
+        services.settings_page.close()
         services.controller.shutdown()
         _dispose(engine)
         del engine
@@ -610,6 +617,7 @@ def _verify_cleanup(services, installed: bool, engine) -> None:
         step(services.reader.close)
         step(services.notifications.close)
         step(services.error_details.close)
+        step(services.settings_page.close)
     if engine is not None:
         step(close_windows)
         step(lambda: _dispose(engine))

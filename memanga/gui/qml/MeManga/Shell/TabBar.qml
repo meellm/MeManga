@@ -13,6 +13,7 @@ Item {
     required property Scheme pal
     property string current: "" // the highlighted page; "" for none
     property string downloadsBadge: "" // empty = no badge
+    property bool settingsDot: false // unsaved settings: an amber dot after "Settings"
 
     readonly property var tabs: [
         { page: "library", label: qsTr("Library") },
@@ -81,7 +82,9 @@ Item {
                 Accessible.role: Accessible.PageTab
                 Accessible.name: page === "downloads" && root.downloadsBadge !== ""
                                  ? qsTr("Downloads, %1 in progress").arg(root.downloadsBadge)
-                                 : modelData.label
+                                 : page === "settings" && root.settingsDot
+                                   ? qsTr("Settings, unsaved changes")
+                                   : modelData.label
                 Accessible.checkable: true
                 Accessible.checked: selected
 
@@ -113,6 +116,8 @@ Item {
                         spacing: 7
 
                         Label {
+                            id: tabLabel
+
                             objectName: "tabLabel"
                             anchors.verticalCenter: parent.verticalCenter
                             text: tab.modelData.label
@@ -129,6 +134,18 @@ Item {
                             pal: root.pal
                             text: tab.page === "downloads" ? root.downloadsBadge : ""
                         }
+                    }
+
+                    // In the gap after the label: the tab keeps its width.
+                    Rectangle {
+                        objectName: "tabDot"
+                        visible: tab.page === "settings" && root.settingsDot
+                        x: labelRow.x + tabLabel.width + 6
+                        y: Math.round((parent.height - height) / 2)
+                        width: 6
+                        height: 6
+                        radius: 3
+                        color: root.pal.amber
                     }
                 }
 

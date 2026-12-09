@@ -179,11 +179,15 @@ class AppController(QObject):
         self._on_covers_recovered = covers.on_network_recovered
         self.networkRecovered.connect(self._on_covers_recovered)
 
-    def toast(self, text: str, kind: str = "info") -> None:
-        """A window-wide toast; nothing while closing."""
+    def toast(self, text: str, kind: str = "info", duration: int | None = None) -> None:
+        """A window-wide toast; nothing while closing. ``duration`` (ms)
+        replaces the time the text and kind give."""
         if self.closing or self.toasts is None:
             return
-        self.toasts.show(text, kind)
+        if duration is None:
+            self.toasts.show(text, kind)
+        else:
+            self.toasts.show(text, kind, duration=duration)
 
     # ── events ──────────────────────────────────────────────────────
 

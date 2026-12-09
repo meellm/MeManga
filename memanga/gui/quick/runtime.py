@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from .viewmodels.remove import RemoveSeriesViewModel
     from .viewmodels.scraper_updates import ScraperUpdatesViewModel
     from .viewmodels.search import SearchViewModel
+    from .viewmodels.settings import SettingsViewModel
     from .viewmodels.shell import ShellViewModel
     from .viewmodels.sources import SourcesViewModel
 
@@ -83,6 +84,8 @@ class Services:
     notifications: NotificationsViewModel | None = None
     # The full text of an error, in its dialog.
     error_details: ErrorDetailsViewModel | None = None
+    # The Settings page's draft (``settings`` is the interface's QSettings).
+    settings_page: SettingsViewModel | None = None
     # What the core does not expose as such yet (a source's language).
     seams: Seams | None = None
 

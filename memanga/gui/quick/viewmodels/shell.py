@@ -49,6 +49,7 @@ class ShellViewModel(QObject):
         self._controller = controller
         self._subscriptions: list[tuple[str, Callable]] = []
         self._offline = False
+        self._settings_dirty = False
         self._values = (OFF_CAUGHT_UP, "accent", False, False, "", 0, bell_label(0))
         if controller is None:
             return
@@ -93,6 +94,19 @@ class ShellViewModel(QObject):
     downloadsBadge = Property(str, _get_downloads_badge, notify=changed)
     unread = Property(int, _get_unread, notify=changed)
     bellLabel = Property(str, _get_bell_label, notify=changed)
+
+    def _get_settings_dirty(self) -> bool:
+        return self._settings_dirty
+
+    # The settings draft has unsaved changes (the dot on "Settings").
+    settingsDirty = Property(bool, _get_settings_dirty, notify=changed)
+
+    def set_settings_dirty(self, dirty: bool) -> None:
+        """Follow the settings draft (connected to its ``dirtyChanged``)."""
+        dirty = bool(dirty)
+        if dirty != self._settings_dirty:
+            self._settings_dirty = dirty
+            self.changed.emit()
 
     # ── actions ─────────────────────────────────────────────────────
 

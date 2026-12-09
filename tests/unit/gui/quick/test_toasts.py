@@ -303,3 +303,24 @@ def test_a_failing_on_close_is_logged(toasts, caplog):
     assert toasts.visible is False
     assert any("broken" in r.getMessage() or "Unhandled" in r.getMessage()
                for r in caplog.records)
+
+
+# S27: the settings' long save and reset toasts.
+def test_a_given_duration_replaces_the_computed_one(toasts):
+    toasts.show("Settings saved. The folder was created.", "warning", duration=10_000)
+    assert toasts.durationMs == 10_000
+    assert toasts.timer.interval() == 10_000
+
+
+def test_the_controller_passes_a_duration_on(controller):
+    shown = []
+
+    class Recorder:
+        def show(self, text, kind="info", **kw):
+            shown.append((text, kind, kw))
+
+    controller.toasts = Recorder()
+    controller.toast("Settings saved.", "warning", duration=10_000)
+    controller.toast("Saved")
+    assert shown == [("Settings saved.", "warning", {"duration": 10_000}),
+                     ("Saved", "info", {})]

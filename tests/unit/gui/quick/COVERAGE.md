@@ -1362,3 +1362,31 @@ mouse is not carried: the whole error is selectable in the details dialog.
 | NT03, an error row opens the full error, with Copy | `test_error_details_vm.py` (all), `tests/qml/test_error_details_dialog.py` (all), `tests/qml/test_notifications_page.py::test_details_opens_the_dialog`, `test_tab_order` |
 | Selecting a row's message with the mouse | not carried (the details dialog's text is selectable) |
 | The view-models' lifetime | `test_notifications_vm.py::test_a_closed_view_model_goes_with_its_last_reference`, `test_error_details_vm.py::test_a_dropped_view_model_goes_with_its_last_reference` |
+
+## S27
+
+The settings frame without a real tab yet: one draft for every tab, the
+save bar, discard, reset to defaults after a question, the tab rail and the
+row kinds every tab is written with. One draft for all tabs replaces the
+widget page's widgets as the draft; a field the save refuses (the widget's
+rule for the tracker IDs) is a rule for every field; values the widget
+corrects silently are corrected the same way and said in the save toast.
+The reset asks first; the "Settings" tab carries a dot while the draft is
+not saved; Ctrl+S saves on the settings page. Tests of one tab's fields
+come with that tab.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| `pages/test_pages.py::TestSettingsPage::test_renders`, `test_tab_switch_visibility` | `test_settings_vm.py::test_tabs_list_only_built_tabs_in_order`, `test_an_unbuilt_tab_falls_back_to_the_first`, `test_the_footer_belongs_to_tabs_with_fields`, `tests/qml/test_settings_frame.py::test_the_frame_follows_the_prototype`, `test_the_rail_takes_arrow_keys_and_tab_enters_the_panel` |
+| `pages/test_pages.py::TestSettingsPage::test_save_writes_config` | `test_settings_fields.py::test_write_sets_every_field_then_saves_once`, `test_settings_vm.py::test_save_writes_runs_the_effects_of_changed_keys_only_and_toasts`, `tests/qml/test_settings_frame.py::test_the_save_button_is_dim_while_clean` |
+| `pages/test_pages.py::TestSettingsPage::test_reset_clears_custom_hosts_and_refreshes_hint`, `test_reset_without_custom_hosts_keeps_plain_toast` | `test_settings_fields.py::test_reset_reports_cleared_probe_hosts`, `test_settings_vm.py::test_a_reset_that_cleared_the_probe_hosts_says_so`, `test_reset_asks_first` |
+| `pages/test_pages.py::TestSettingsPage::test_reset_defaults_keeps_removed_mangadex_groups` | `test_settings_fields.py::test_reset_replaces_the_sections_and_keeps_the_blocked_groups` |
+| `pages/test_pages.py::TestSettingsPage::test_malformed_flags_and_time_survive_reload`, `test_malformed_flags_and_time_survive_construction` | `test_settings_fields.py::test_load_types_values_by_kind`, `test_settings_vm.py::test_reload_keeps_the_users_changes_and_takes_the_rest` |
+| The other `TestSettingsPage` tests (one tab's fields) | the slices of their tabs (S28 for General) |
+| ST01, the tabs | `test_settings_vm.py::test_tabs_list_only_built_tabs_in_order`, `test_an_unbuilt_tab_falls_back_to_the_first`, `test_the_draft_survives_another_tab_and_another_page`, `tests/qml/test_settings_frame.py::test_the_rail_takes_arrow_keys_and_tab_enters_the_panel` |
+| ST02, the save bar and unsaved changes | `test_settings_vm.py::test_the_draft_starts_clean`, `test_a_change_makes_it_dirty_and_changing_back_makes_it_clean`, `test_an_unknown_key_is_ignored`, `test_save_when_clean_does_nothing`, `test_a_refused_field_stops_the_save_opens_its_tab_and_asks_for_focus`, `test_changing_a_refused_field_clears_its_reason`, `test_notes_and_notices_make_a_long_warning_toast`, `test_a_failing_save_says_so_and_stays_dirty`, `test_a_failing_effect_is_logged_and_the_others_run`, `test_discard_returns_to_the_saved_values_and_toasts`, `test_the_shell_follows_dirty`, `test_settings_fields.py` (check, prepare, write, a failed save), `test_toasts.py::test_a_given_duration_replaces_the_computed_one`, `test_the_controller_passes_a_duration_on`, `tests/qml/test_settings_frame.py::test_typing_in_a_field_makes_the_footer_dirty_and_discard_puts_the_text_back`, `test_discard_is_present_only_while_dirty`, `test_a_refused_save_marks_the_row_and_focuses_its_field`, `test_the_settings_tab_shows_a_dot_while_dirty`, `test_ctrl_s_saves_on_the_settings_page_only` |
+| ST03, reset to defaults | `test_settings_fields.py::test_reset_replaces_the_sections_and_keeps_the_blocked_groups`, `test_reset_reports_cleared_probe_hosts`, `test_a_failed_reset_restores_the_sections`, `test_settings_vm.py::test_reset_asks_first`, `test_a_reset_that_cleared_the_probe_hosts_says_so`, `test_a_rejected_or_failing_reset_changes_nothing` |
+| ST30, dependent rows | `tests/qml/test_settings_frame.py::test_a_child_row_is_indented_and_follows_its_parent`, `test_settings_fields.py::test_a_field_that_does_not_apply_is_not_written` |
+| ST31, accessible names of fields | `tests/qml/test_settings_frame.py::test_fields_carry_their_labels_as_accessible_names` |
+| The row kinds and wrapping | `tests/qml/test_settings_frame.py::test_each_row_kind_follows_the_prototype`, `test_controls_wrap_under_the_label_when_narrow` |
+| The view-model's lifetime | `test_settings_vm.py::test_a_closed_view_model_goes_with_its_last_reference` |

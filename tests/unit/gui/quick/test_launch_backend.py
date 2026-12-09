@@ -487,3 +487,36 @@ def test_the_notifications_page_is_made_at_start(qapp, config, state, qsettings,
         services.notifications.close()
         services.error_details.close()
         services.controller.shutdown()
+
+
+# S27: the settings draft, made at start; the shell follows it.
+def test_the_settings_draft_is_made_at_start(qapp, config, state, qsettings, no_threads):
+    from memanga.gui.quick.viewmodels.settings import SettingsViewModel
+
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        draft = services.settings_page
+        assert isinstance(draft, SettingsViewModel)
+        assert draft._controller is services.controller
+        assert draft._dialogs is services.dialogs
+        assert services.settings is qsettings
+        draft.dirtyChanged.emit(True)
+        assert services.shell.settingsDirty is True
+        draft.dirtyChanged.emit(False)
+        assert services.shell.settingsDirty is False
+    finally:
+        services.shell.close()
+        services.library.close()
+        services.search.close()
+        services.downloads.close()
+        services.scraper_updates.close()
+        services.sources.close()
+        services.add_manga.close()
+        services.edit_series.close()
+        services.remove_series.close()
+        services.detail.close()
+        services.reader.close()
+        services.notifications.close()
+        services.error_details.close()
+        services.settings_page.close()
+        services.controller.shutdown()

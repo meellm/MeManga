@@ -69,6 +69,7 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.viewmodels.remove import RemoveSeriesViewModel
     from memanga.gui.quick.viewmodels.scraper_updates import ScraperUpdatesViewModel
     from memanga.gui.quick.viewmodels.search import SearchViewModel
+    from memanga.gui.quick.viewmodels.settings import SettingsViewModel
     from memanga.gui.quick.viewmodels.shell import ShellViewModel
     from memanga.gui.quick.viewmodels.sources import SourcesViewModel
 
@@ -100,6 +101,7 @@ def quick_services(qapp, tmp_path):
         remove_series=RemoveSeriesViewModel(None, nav, dialogs, trash=_NoTrash()),
         notifications=NotificationsViewModel(None, nav, dialogs, error_details),
         error_details=error_details,
+        settings_page=SettingsViewModel(None, nav, dialogs),
     )
     runtime.uninstall()
     runtime.install(services)
@@ -116,6 +118,7 @@ def quick_services(qapp, tmp_path):
     services.remove_series.close()
     services.notifications.close()
     services.error_details.close()
+    services.settings_page.close()
     runtime.uninstall()
 
 

@@ -31,6 +31,7 @@ from .viewmodels.reader import ReaderViewModel
 from .viewmodels.remove import RemoveSeriesViewModel
 from .viewmodels.scraper_updates import ScraperUpdatesViewModel
 from .viewmodels.search import SearchViewModel
+from .viewmodels.settings import SettingsViewModel
 from .viewmodels.shell import ShellViewModel
 from .viewmodels.sources import SourcesViewModel
 
@@ -137,6 +138,9 @@ class App(QObject):
     def _get_error_details(self) -> ErrorDetailsViewModel:
         return self._services.error_details
 
+    def _get_settings(self) -> SettingsViewModel:
+        return self._services.settings_page
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -167,5 +171,6 @@ class App(QObject):
     removeSeries = Property(RemoveSeriesViewModel, _get_remove_series, constant=True)
     notifications = Property(NotificationsViewModel, _get_notifications, constant=True)
     errorDetails = Property(ErrorDetailsViewModel, _get_error_details, constant=True)
+    settings = Property(SettingsViewModel, _get_settings, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

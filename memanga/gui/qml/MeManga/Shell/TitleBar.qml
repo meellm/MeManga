@@ -61,6 +61,7 @@ Item {
         pal: root.pal
         current: root.nav.tab
         downloadsBadge: root.shell.downloadsBadge
+        settingsDot: root.shell.settingsDirty
         onPicked: page => root.nav.go(page)
     }
 

@@ -1,0 +1,370 @@
+"""The Settings page's draft (``App.settings``; the widget page's ``_save``,
+``_reset_to_defaults`` and ``reload_from_config``): one draft of every
+registered setting for all tabs, kept across tabs and pages until it is
+saved or discarded; a save that refuses a field opens its tab and asks for
+its field; effects after a save; a reset after a question.
+
+The rail lists a tab once its content is registered (``register_tab``).
+
+Lifetime: effects and notices given as bound methods are kept as weak
+calls, the dialog stack holds only a weak call back, and close() removes
+the page hooks, so no reference cycle leads back to the view-model.
+"""
+
+from __future__ import annotations
+
+import copy
+import inspect
+import logging
+from typing import Any, Callable, Iterable
+
+from PySide6.QtCore import Property, QObject, Signal, Slot
+from PySide6.QtQml import QmlElement, QmlUncreatable
+
+from ..core import settings_fields
+from ..core.errors import summarize_error
+from ..core.guard import guarded
+from ..core.weak import WeakCall
+
+QML_IMPORT_NAME = "MeManga.Backend"
+QML_IMPORT_MAJOR_VERSION = 1
+
+logger = logging.getLogger("memanga.gui.quick")
+
+PAGE = "settings"
+TABS = (("general", "General"), ("reader", "Reader"), ("kindle", "Kindle & email"),
+        ("trackers", "Trackers"), ("advanced", "Advanced"), ("about", "About"))
+UNSAVED = "Unsaved changes"
+SAVED = "All changes saved"
+LONG_MS = 10_000
+REFUSED = "Settings were not saved. {}"
+SAVE_FAILED = "The settings could not be saved: {}"
+SAVED_TOAST = "Settings saved"
+SAVED_WITH = "Settings saved."
+DISCARDED = "Changes discarded"
+RESET_TITLE = "Reset settings to defaults?"
+RESET_MESSAGE = ("Every setting on these tabs goes back to its default. Your library, your "
+                 "accounts and your blocked groups are kept.")
+RESET_LABEL = "Reset"
+RESET_DONE = "Settings reset to defaults"
+RESET_HOSTS = ("Settings reset to defaults.\nYour connection-check hosts were cleared; the "
+               "built-in hosts are used after a restart.")
+RESET_FAILED = "The settings could not be reset: {}"
+
+
+def _weak(call: Callable) -> Callable:
+    """A bound method kept without keeping its object."""
+    return WeakCall(call) if inspect.ismethod(call) else call
+
+
+def _value(name: str) -> Callable[[Any], Any]:
+    def get(self: "SettingsViewModel") -> Any:
+        return self._values[name]
+    return get
+
+
+@QmlElement
+@QmlUncreatable("SettingsViewModel is provided by App")
+class SettingsViewModel(QObject):
+    """The draft, the tabs and the footer's values."""
+
+    changed = Signal()
+    # Only when a tab is built: the rail is not rebuilt for every change.
+    tabsChanged = Signal()
+    dirtyChanged = Signal(bool)
+    # The key whose field should take the focus (a refused save).
+    fieldFocusRequested = Signal(str)
+
+    def __init__(self, controller: Any = None, nav: Any = None, dialogs: Any = None, *,
+                 fields: dict | None = None,
+                 effects: Iterable[tuple[Iterable[str], Callable]] = (),
+                 parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._controller = controller
+        self._nav = nav
+        self._dialogs = dialogs
+        self._fields = settings_fields.FIELDS if fields is None else fields
+        self._effects: list[tuple[frozenset, Callable]] = []
+        self._notices: list[Callable] = []
+        self._built: list[str] = []
+        self._tab = ""
+        self._saved: dict = {}
+        self._draft: dict = {}
+        self._errors: dict = {}
+        self._dirty = False
+        self._read_new()
+        for keys, call in effects:
+            self.add_effect(keys, call)
+        self._values = self._compute()
+        if nav is not None:
+            nav.register(PAGE, self.activate, self.deactivate)
+
+    # ── what QML reads ──────────────────────────────────────────────
+
+    tabs = Property("QVariantList", _value("tabs"), notify=tabsChanged)
+    tab = Property(str, _value("tab"), notify=changed)
+    hasFooter = Property(bool, _value("hasFooter"), notify=changed)
+    values = Property("QVariantMap", _value("values"), notify=changed)
+    errors = Property("QVariantMap", _value("errors"), notify=changed)
+    dirty = Property(bool, _value("dirty"), notify=changed)
+    saveText = Property(str, _value("saveText"), notify=changed)
+    saveTone = Property(str, _value("saveTone"), notify=changed)
+
+    # ── actions ─────────────────────────────────────────────────────
+
+    @Slot(str)
+    @guarded
+    def setTab(self, value: str) -> None:
+        """Show a built tab."""
+        value = str(value)
+        if value not in self._built:
+            return
+        if self._nav is not None:
+            self._nav.openSettings(value)
+        if self._tab != value:
+            self._tab = value
+            self._publish()
+
+    @Slot(str, "QVariant")
+    @guarded
+    def set(self, key: str, value: Any) -> None:
+        """Change one setting in the draft."""
+        key = str(key)
+        field = self._fields.get(key)
+        if field is None or key not in self._draft:
+            return
+        if field.kind == "choice" and value not in field.choices:
+            return
+        value = self._typed_while_editing(field, value)
+        if self._draft[key] == value:
+            return
+        self._draft = {**self._draft, key: value}
+        self._errors.pop(key, None)
+        self._publish()
+
+    @Slot(result=bool)
+    @guarded
+    def save(self) -> bool:
+        """Write the draft; False when nothing was written."""
+        if not self._dirty:
+            return True
+        controller = self._controller
+        fields = self._live_fields()
+        refused = settings_fields.check(self._draft, fields)
+        if refused:
+            self._errors = dict(refused)
+            key = next(iter(refused))
+            self.setTab(fields[key].tab)
+            self._publish()
+            self.fieldFocusRequested.emit(key)
+            self._toast(REFUSED.format(refused[key]), "error")
+            return False
+        values, notes = settings_fields.prepare(self._draft, fields)
+        before = self._saved
+        try:
+            settings_fields.write(controller.config, values, fields)
+        except Exception as error:
+            logger.exception("The settings could not be saved")
+            self._toast(SAVE_FAILED.format(summarize_error(error)), "error")
+            return False
+        self._saved = settings_fields.load(controller.config, fields)
+        self._draft = dict(self._saved)
+        self._errors = {}
+        self._publish()
+        changed = {key for key in self._saved if before.get(key) != self._saved[key]}
+        self._run_effects(changed)
+        extra = notes + self._notice_texts()
+        if extra:
+            self._toast(" ".join([SAVED_WITH, *extra]), "warning", LONG_MS)
+        else:
+            self._toast(SAVED_TOAST, "success")
+        return True
+
+    @Slot()
+    @guarded
+    def discard(self) -> None:
+        """Back to the saved values."""
+        if not self._dirty:
+            return
+        self._draft = dict(self._saved)
+        self._errors = {}
+        self._publish()
+        self._toast(DISCARDED, "info")
+
+    @Slot()
+    @guarded
+    def resetToDefaults(self) -> None:
+        """Ask, then put every setting back to its default."""
+        if self._controller is None:
+            return
+        if self._dialogs is None:
+            self._reset()
+            return
+        self._dialogs.confirm(RESET_TITLE, RESET_MESSAGE, RESET_LABEL, danger=True,
+                              on_confirm=WeakCall(self._reset))
+
+    # ── what the tabs call ──────────────────────────────────────────
+
+    def register_tab(self, value: str) -> None:
+        """List tab ``value`` (its content exists); its fields join the
+        draft with their saved values."""
+        if value not in dict(TABS) or value in self._built:
+            return
+        self._built.append(value)
+        self._read_new()
+        self._publish()
+        self.tabsChanged.emit()
+
+    def add_effect(self, keys: Iterable[str], call: Callable[[dict], Any]) -> None:
+        """``call(values)`` after a save that changed one of ``keys`` (and
+        after a reset)."""
+        self._effects.append((frozenset(keys), _weak(call)))
+
+    def add_notice(self, call: Callable[[Any], str]) -> None:
+        """``call(config)`` -> "" or a sentence for the save toast."""
+        self._notices.append(_weak(call))
+
+    def reload_from_config(self) -> None:
+        """Read the saved values again; the keys the user changed keep
+        their draft value."""
+        if self._controller is None:
+            return
+        fields = self._live_fields()
+        saved = settings_fields.load(self._controller.config, fields)
+        draft = {key: (self._draft[key] if key in self._draft
+                       and not self._same(key, self._draft[key]) else value)
+                 for key, value in saved.items()}
+        self._saved, self._draft = saved, draft
+        self._publish()
+
+    # ── the page ────────────────────────────────────────────────────
+
+    def activate(self, params: Any = None) -> None:
+        tab = params.get("settingsTab", "") if isinstance(params, dict) else ""
+        tab = tab if tab in self._built else (self._built[0] if self._built else "")
+        if tab != self._tab:
+            self._tab = tab
+            self._publish()
+
+    def deactivate(self) -> None:
+        """Nothing is dropped: the draft and its errors stay."""
+
+    def close(self) -> None:
+        """Stop following the page."""
+        if self._nav is not None:
+            self._nav.register(PAGE, None, None)
+            self._nav = None
+
+    # ── internals ───────────────────────────────────────────────────
+
+    def _live_fields(self) -> dict:
+        """The fields of the built tabs."""
+        built = set(self._built)
+        return {key: field for key, field in self._fields.items() if field.tab in built}
+
+    def _read_new(self) -> None:
+        if self._controller is None:
+            return
+        fields = {key: field for key, field in self._live_fields().items()
+                  if key not in self._saved}
+        if not fields:
+            return
+        loaded = settings_fields.load(self._controller.config, fields)
+        self._saved = {**self._saved, **loaded}
+        self._draft = {**self._draft, **loaded}
+
+    @staticmethod
+    def _typed_while_editing(field: settings_fields.Field, value: Any) -> Any:
+        # Text of a number field stays text while it is typed; it is read
+        # when saved.
+        if field.kind != "int":
+            return settings_fields.typed(field, value)
+        if isinstance(value, float) and value.is_integer():
+            return int(value)
+        return value
+
+    def _same(self, key: str, value: Any) -> bool:
+        """Whether the draft's ``value`` is the saved one (typed text of a
+        number counts as that number)."""
+        saved = self._saved.get(key)
+        field = self._fields.get(key)
+        if field is not None and field.kind == "int" and isinstance(value, str):
+            try:
+                return int(value.strip()) == saved
+            except ValueError:
+                return False
+        return value == saved
+
+    def _run_effects(self, changed: set) -> None:
+        values = dict(self._saved)
+        for keys, call in list(self._effects):
+            if keys & changed:
+                try:
+                    call(values)
+                except Exception:
+                    logger.exception("A setting could not be applied")
+
+    def _notice_texts(self) -> list[str]:
+        texts = []
+        for call in list(self._notices):
+            try:
+                text = call(self._controller.config)
+            except Exception:
+                logger.exception("A settings notice failed")
+                continue
+            if text:
+                texts.append(str(text))
+        return texts
+
+    def _reset(self) -> None:
+        controller = self._controller
+        try:
+            had_hosts = settings_fields.reset(controller.config)
+        except Exception as error:
+            logger.exception("The settings could not be reset")
+            self._toast(RESET_FAILED.format(summarize_error(error)), "error")
+            return
+        self._saved = settings_fields.load(controller.config, self._live_fields())
+        self._draft = dict(self._saved)
+        self._errors = {}
+        self._publish()
+        self._run_effects(set().union(*(keys for keys, _call in self._effects)))
+        if had_hosts:
+            self._toast(RESET_HOSTS, "success", LONG_MS)
+        else:
+            self._toast(RESET_DONE, "success")
+
+    def _toast(self, text: str, kind: str, duration: int | None = None) -> None:
+        controller = self._controller
+        if controller is None:
+            return
+        if duration is None:
+            controller.toast(text, kind)
+        else:
+            controller.toast(text, kind, duration=duration)
+
+    def _publish(self) -> None:
+        values = self._compute()
+        if values != self._values:
+            dirty_before = self._values["dirty"]
+            self._values = values
+            self.changed.emit()
+            if values["dirty"] != dirty_before:
+                self.dirtyChanged.emit(values["dirty"])
+
+    def _compute(self) -> dict:
+        self._dirty = any(not self._same(key, self._draft.get(key)) for key in self._saved)
+        tab = self._tab if self._tab in self._built else (self._built[0] if self._built else "")
+        has_fields = any(field.tab == tab for field in self._fields.values())
+        labels = dict(TABS)
+        return {
+            "tabs": [{"value": value, "label": labels[value]}
+                     for value, _label in TABS if value in self._built],
+            "tab": tab,
+            "hasFooter": bool(tab) and has_fields,
+            "values": copy.deepcopy(self._draft),
+            "errors": dict(self._errors),
+            "dirty": self._dirty,
+            "saveText": UNSAVED if self._dirty else SAVED,
+            "saveTone": "amber" if self._dirty else "accent",
+        }

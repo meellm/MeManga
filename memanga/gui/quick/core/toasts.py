@@ -130,9 +130,11 @@ class Toasts(QObject):
 
     def show(self, text, kind: str = "info", action_label: str = "",
              action: Callable[[], object] | None = None,
-             on_close: Callable[[], object] | None = None) -> None:
+             on_close: Callable[[], object] | None = None,
+             duration: int | None = None) -> None:
         """Show ``text`` now, or after the toasts already queued;
-        ``on_close`` runs when it is no longer offered (see the module)."""
+        ``on_close`` runs when it is no longer offered (see the module).
+        ``duration`` (ms) replaces the time the text and kind give."""
         text = tidy(text)
         if not text:
             _closed_now(on_close)
@@ -142,8 +144,8 @@ class Toasts(QObject):
             kind = "info"
         action_label = " ".join(str(action_label or "").split())
         has_action = bool(action_label)
-        toast = _Toast(text, kind, action_label, action if has_action else None,
-                       duration_ms(text, kind, has_action), on_close)
+        ms = duration_ms(text, kind, has_action) if duration is None else max(0, int(duration))
+        toast = _Toast(text, kind, action_label, action if has_action else None, ms, on_close)
         if not self._shown:
             self._present(toast)
             return
