@@ -18,8 +18,10 @@ T.TextField {
     property bool elevated: false // card shadow under the field
     property string glyph: "" // leading icon
     property bool clearable: false
+    property real cornerRadius: -1 // -1 = the shape and size's
 
-    readonly property real radius: shape === "pill" ? height / 2 : size === "s" ? 10 : 14
+    readonly property real radius: cornerRadius >= 0 ? cornerRadius
+                                 : shape === "pill" ? height / 2 : size === "s" ? 10 : 14
     readonly property bool clearShown: clearable && text !== ""
     readonly property real padV: mono ? 8 : size === "l" ? 15 : size === "m" ? 12 : 8
     readonly property real padH: mono ? 12 : size === "l" ? 22 : size === "m" ? 16 : 14

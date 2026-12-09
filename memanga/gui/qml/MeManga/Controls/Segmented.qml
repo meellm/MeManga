@@ -3,7 +3,9 @@ pragma ComponentBehavior: Bound
 // segment and left by Tab / Backtab from any segment; arrows, Home and End pick a neighbour. The owner binds `value`
 // and applies `picked`; the control never changes `value` itself. A
 // segment with a `glyph` shows that 14 px icon in place of its label (the
-// label stays its accessible name).
+// label stays its accessible name). A segment with `enabled: false` cannot
+// be picked yet: dimmed, never a tab stop, skipped by the keys, and its
+// `toolTip` shows on hover.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Theme
@@ -13,12 +15,12 @@ T.Control {
 
     required property string label
     property Scheme pal: Theme.palette
-    property var model: [] // [{ value, label, glyph (optional) }]
+    property var model: [] // [{ value, label, glyph, enabled, toolTip (optional) }]
     property string value: ""
     property bool compact: false
     property bool fill: false // segments share the width equally
     property bool pill: false
-    property string track: "sunk" // "sunk" or "sunk2"
+    property string track: "sunk" // "sunk", "sunk2" or "surface"
     property string currentDescription: "" // accessible description of the selected segment
     property real segmentPadH: -1 // a segment's left and right padding; -1 = the size's
     property real segmentPadV: -1 // a segment's top and bottom padding; -1 = the size's
@@ -36,13 +38,26 @@ T.Control {
         }
         return -1
     }
-    // Pick the segment `delta` away from the selected one (no wrap).
+    function available(index) {
+        return index >= 0 && index < model.length && model[index].enabled !== false
+    }
+    // The first (`delta` 1) or last (`delta` -1) segment that can be picked.
+    function edge(delta) {
+        let i = delta > 0 ? 0 : model.length - 1
+        while (i >= 0 && i < model.length && !available(i))
+            i += delta
+        return i
+    }
+    // Pick the next segment that can be picked `delta` away from the
+    // selected one (no wrap).
     function step(delta) {
-        const from = Math.max(0, selectedIndex)
-        moveTo(Math.max(0, Math.min(model.length - 1, from + delta)))
+        let i = Math.max(0, selectedIndex) + delta
+        while (i >= 0 && i < model.length && !available(i))
+            i += delta
+        moveTo(i)
     }
     function moveTo(index) {
-        if (index >= 0 && index < model.length && index !== selectedIndex)
+        if (available(index) && index !== selectedIndex)
             root.picked(model[index].value)
     }
     // Tab and Backtab leave the group from any segment: a value outside the
@@ -85,7 +100,8 @@ T.Control {
     background: Rectangle {
         objectName: "segTrack"
         radius: root.pill ? height / 2 : 14
-        color: root.track === "sunk2" ? root.pal.sunk2 : root.pal.sunk
+        color: root.track === "sunk2" ? root.pal.sunk2
+             : root.track === "surface" ? root.pal.surface : root.pal.sunk
     }
 
     contentItem: Item {
@@ -115,6 +131,7 @@ T.Control {
                     required property var modelData
                     required property int index
                     readonly property bool selected: modelData.value === root.value
+                    readonly property bool available: modelData.enabled !== false
                     readonly property string glyph: modelData.glyph || ""
 
                     objectName: "segment"
@@ -129,19 +146,21 @@ T.Control {
                     // The focused segment stays a tab stop until the focus
                     // has moved: Qt 6.8 refuses (with a warning) to take
                     // activeFocusOnTab from the active focus item.
-                    focusPolicy: selected || activeFocus
-                                 || (root.selectedIndex < 0 && index === 0)
+                    focusPolicy: available && (selected || activeFocus
+                                 || (root.selectedIndex < 0 && index === root.edge(1)))
                                  ? Qt.StrongFocus : Qt.NoFocus
+                    opacity: available ? 1 : 0.45
                     text: modelData.label
 
                     Accessible.role: Accessible.RadioButton
                     Accessible.name: modelData.label
                     Accessible.checkable: true
                     Accessible.checked: selected
-                    Accessible.description: selected ? root.currentDescription : ""
+                    Accessible.description: !available ? (modelData.toolTip || "")
+                                          : selected ? root.currentDescription : ""
 
                     onClicked: {
-                        if (!selected)
+                        if (!selected && available)
                             root.picked(modelData.value)
                     }
 
@@ -156,10 +175,10 @@ T.Control {
                             root.step(1)
                             break
                         case Qt.Key_Home:
-                            root.moveTo(0)
+                            root.moveTo(root.edge(1))
                             break
                         case Qt.Key_End:
-                            root.moveTo(root.model.length - 1)
+                            root.moveTo(root.edge(-1))
                             break
                         case Qt.Key_Return:
                         case Qt.Key_Enter:
@@ -180,9 +199,11 @@ T.Control {
                     background: Rectangle {
                         objectName: "segmentFill"
                         radius: root.pill ? height / 2 : 11
-                        color: segment.selected ? root.pal.surface
-                             : segment.hovered ? (root.track === "sunk2" ? root.pal.line : root.pal.sunk2)
-                             : "transparent"
+                        color: segment.selected ? (root.track === "surface" ? root.pal.sunk2
+                                                                            : root.pal.surface)
+                             : !segment.available || !segment.hovered ? "transparent"
+                             : root.track === "sunk2" ? root.pal.line
+                             : root.track === "surface" ? root.pal.sunk : root.pal.sunk2
                     }
 
                     contentItem: Item {
@@ -218,7 +239,13 @@ T.Control {
                     }
 
                     HoverHandler {
-                        cursorShape: Qt.PointingHandCursor
+                        cursorShape: segment.available ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    }
+
+                    TooltipLoader {
+                        owner: segment
+                        pal: root.pal
+                        text: segment.modelData.toolTip || ""
                     }
 
                     FocusRing {

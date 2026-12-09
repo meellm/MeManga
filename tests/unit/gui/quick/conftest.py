@@ -7,13 +7,16 @@ import pytest
 
 
 class FakeToasts:
-    """Records ``(text, kind)`` in ``shown``."""
+    """Records ``(text, kind)`` in ``shown`` and, for each, ``(action_label,
+    action)`` in ``actions``."""
 
     def __init__(self):
         self.shown = []
+        self.actions = []
 
-    def show(self, text, kind="info", **_kw):
+    def show(self, text, kind="info", action_label="", action=None, **_kw):
         self.shown.append((text, kind))
+        self.actions.append((action_label, action))
 
     def info(self, text, **kw):
         self.show(text, "info", **kw)

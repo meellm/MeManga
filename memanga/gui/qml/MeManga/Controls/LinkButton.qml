@@ -15,6 +15,7 @@ T.AbstractButton {
     property string glyph: ""
     property string hoverTone: ""
     property string toolTip: ""
+    property bool underline: false
 
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
@@ -36,7 +37,11 @@ T.AbstractButton {
         text: root.text
         pal: root.pal
         leftPadding: root.glyph !== "" ? 12 + 6 : 0
-        font: Theme.sans(root.px, root.weight)
+        font: {
+            const f = Theme.sans(root.px, root.weight)
+            f.underline = root.underline
+            return f
+        }
         color: root.pal.tone(root.hoverTone !== "" && root.hovered ? root.hoverTone : root.tone)
         opacity: root.down ? Theme.pressedOpacity
                : root.hovered && root.hoverTone === "" ? Theme.hoverOpacity : 1

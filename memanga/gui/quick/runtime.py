@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from .core.toasts import Toasts
     from .platform.chrome import WindowChrome
     from .seams import Seams
+    from .viewmodels.add_manga import AddMangaViewModel
     from .viewmodels.detail import DetailViewModel
     from .viewmodels.downloads import DownloadsViewModel
     from .viewmodels.library import LibraryViewModel
@@ -62,6 +63,8 @@ class Services:
     search: SearchViewModel | None = None
     # The Downloads page (made at start: rows exist before it is opened).
     downloads: DownloadsViewModel | None = None
+    # The "Add manga" dialog's draft (made at start: every entry point opens it).
+    add_manga: AddMangaViewModel | None = None
     # What the core does not expose as such yet (a source's language).
     seams: Seams | None = None
 

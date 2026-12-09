@@ -1,3 +1,9 @@
 module MeManga.Dialogs
 ConfirmDialog 1.0 ConfirmDialog.qml
 DownloadRangeDialog 1.0 DownloadRangeDialog.qml
+AddMangaDialog 1.0 AddMangaDialog.qml
+BackupCard 1.0 add/BackupCard.qml
+Callout 1.0 add/Callout.qml
+FieldLabel 1.0 add/FieldLabel.qml
+LinkFields 1.0 add/LinkFields.qml
+ProgressFields 1.0 add/ProgressFields.qml

@@ -20,6 +20,7 @@ from .core.dialogs import Dialogs
 from .core.nav import Nav
 from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
+from .viewmodels.add_manga import AddMangaViewModel
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.downloads import DownloadsViewModel
 from .viewmodels.library import LibraryViewModel
@@ -109,6 +110,9 @@ class App(QObject):
     def _get_downloads(self) -> DownloadsViewModel:
         return self._services.downloads
 
+    def _get_add_manga(self) -> AddMangaViewModel:
+        return self._services.add_manga
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -132,5 +136,6 @@ class App(QObject):
     reader = Property(ReaderViewModel, _get_reader, constant=True)
     search = Property(SearchViewModel, _get_search, constant=True)
     downloads = Property(DownloadsViewModel, _get_downloads, constant=True)
+    addManga = Property(AddMangaViewModel, _get_add_manga, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

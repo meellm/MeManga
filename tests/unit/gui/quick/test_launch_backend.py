@@ -273,3 +273,32 @@ def test_build_services_gives_a_downloads_view_model(qapp, config, state, qsetti
         services.reader.close()
         services.controller.shutdown()
     assert services.downloads._subscriptions == []
+
+
+# S20: the "Add manga" view-model, made at start; "Add" on a search result
+# opens its dialog filled in.
+def test_the_search_signal_opens_the_dialog(qapp, config, state, qsettings, no_threads):
+    from memanga.gui.quick.viewmodels.add_manga import AddMangaViewModel
+
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        add = services.add_manga
+        assert isinstance(add, AddMangaViewModel)
+        assert add._controller is services.controller
+        assert add._dialogs is services.dialogs
+        services.search.addRequested.emit("One Piece",
+                                          "https://mangapill.com/manga/2/one-piece",
+                                          "mangapill.com")
+        assert services.dialogs.kind == "add"
+        assert add.property("title") == "One Piece"
+        assert add.property("url") == "https://mangapill.com/manga/2/one-piece"
+        assert add.property("canAdd") is True
+    finally:
+        services.shell.close()
+        services.library.close()
+        services.search.close()
+        services.downloads.close()
+        services.add_manga.close()
+        services.detail.close()
+        services.reader.close()
+        services.controller.shutdown()

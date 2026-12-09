@@ -38,6 +38,7 @@ Item {
     function sync() {
         confirmLoader.sync()
         rangeLoader.sync()
+        addLoader.sync()
     }
 
     Component.onCompleted: sync()
@@ -95,6 +96,29 @@ Item {
                 range: App.detail.chapters.range
 
                 Component.onCompleted: serial = rangeLoader.serial
+                onAccepted: root.dialogs.accept(serial)
+                onRejected: root.dialogs.reject(serial)
+            }
+        }
+    }
+
+    RequestLoader {
+        id: addLoader
+
+        objectName: "addLoader"
+        dialogs: root.dialogs
+        kind: "add"
+
+        sourceComponent: Item {
+            AddMangaDialog {
+                property int serial: 0 // a copy, never a live binding
+
+                objectName: "addDialog"
+                pal: root.pal
+                visible: true
+                vm: App.addManga
+
+                Component.onCompleted: serial = addLoader.serial
                 onAccepted: root.dialogs.accept(serial)
                 onRejected: root.dialogs.reject(serial)
             }

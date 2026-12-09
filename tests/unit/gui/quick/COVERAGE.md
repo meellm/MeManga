@@ -1167,3 +1167,19 @@ The Downloads page's active downloads (DL01-DL06, DL10): `models/downloads.py`,
 Left for S19b: `pages/test_downloads_page.py::test_retry_failed_button_follows_the_records`
 and `test_history_shows_kindle_and_deletion_status`.
 
+
+## S20
+
+The "Add manga" dialog (DG01, DG02, DG04, SH07): `core/add_series.py`,
+`viewmodels/add_manga.py` and `Dialogs/AddMangaDialog.qml`
+(`test_add_series.py`, `test_add_manga_vm.py`,
+`tests/qml/test_add_manga_dialog.py`).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_pages.py::TestAddMangaModal::test_constructs` | `test_add_manga_vm.py::test_constructs` |
+| `pages/test_pages.py::TestAddMangaModal::test_unknown_url_does_not_show_callout` | `test_add_manga_vm.py::test_unknown_url_does_not_show_callout` (the address is refused and named in a red callout: decision 2), `tests/qml/test_add_manga_dialog.py::test_typing_an_address_shows_the_callout` |
+| `test_cover_fallback_policy.py::TestAddManga::test_blocked_skips_mangadex`, `test_allowed_uses_mangadex` | `test_add_manga_vm.py`, same names |
+| (no widget test) the address rule, the title, the duplicates, the entry and its write | `test_add_series.py` (all) |
+| (no widget test) the draft, adding, the toast with Open, offline, the cover, a failed save | `test_add_manga_vm.py` (all), `test_launch_backend.py::test_the_search_signal_opens_the_dialog` |
+| (no widget test) the dialog and its entry points | `tests/qml/test_add_manga_dialog.py` (all), `tests/qml/test_title_bar.py::test_add_button_emits_add_requested`, `tests/qml/test_navigation.py::test_shortcuts_change_pages`, `tests/qml/test_library_home.py::test_first_launch_cards` |

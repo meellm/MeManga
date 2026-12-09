@@ -45,6 +45,7 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.core.nav import Nav
     from memanga.gui.quick.core.toasts import Toasts
     from memanga.gui.quick.platform.chrome import WindowChrome
+    from memanga.gui.quick.viewmodels.add_manga import AddMangaViewModel
     from memanga.gui.quick.viewmodels.detail import DetailViewModel
     from memanga.gui.quick.viewmodels.downloads import DownloadsViewModel
     from memanga.gui.quick.viewmodels.library import LibraryViewModel
@@ -54,6 +55,7 @@ def quick_services(qapp, tmp_path):
 
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     nav = Nav()
+    dialogs = Dialogs()
     services = runtime.Services(
         config=None,
         state=None,
@@ -61,7 +63,7 @@ def quick_services(qapp, tmp_path):
         appearance=Appearance(settings, motion=False),
         chrome=WindowChrome(),
         toasts=Toasts(),
-        dialogs=Dialogs(),
+        dialogs=dialogs,
         nav=nav,
         version="9.9.9",
         shell=ShellViewModel(None),
@@ -71,6 +73,7 @@ def quick_services(qapp, tmp_path):
         reader=ReaderViewModel(None, nav),
         search=SearchViewModel(None, nav),
         downloads=DownloadsViewModel(None),
+        add_manga=AddMangaViewModel(None, nav, dialogs),
     )
     runtime.uninstall()
     runtime.install(services)
@@ -80,6 +83,7 @@ def quick_services(qapp, tmp_path):
     services.reader.close()
     services.search.close()
     services.downloads.close()
+    services.add_manga.close()
     runtime.uninstall()
 
 

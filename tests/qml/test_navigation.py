@@ -203,6 +203,7 @@ def test_shortcuts_change_pages(qtbot, quick_window, make_item, assert_quiet):
     _ctrl(quick_window, Qt.Key.Key_N)
     assert counter.property("adds") == 1
     assert nav.page == "settings"
+    assert quick_window.services.dialogs.kind == "add"
     assert_quiet(quick_window)
 
 

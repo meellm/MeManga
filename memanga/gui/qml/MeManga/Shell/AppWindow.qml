@@ -11,7 +11,7 @@ Window {
     readonly property Scheme pal: Theme.palette
     readonly property bool shortcutsOn: App.dialogs.depth === 0
 
-    // "Add manga" and Ctrl+N; the add dialog connects to it.
+    // "Add manga", Ctrl+N and the first-launch cards: the add dialog.
     signal addRequested()
 
     objectName: "appWindow"
@@ -22,6 +22,8 @@ Window {
     minimumWidth: Metrics.windowMinWidth
     minimumHeight: Metrics.windowMinHeight
     color: pal.bg
+
+    onAddRequested: App.addManga.open()
 
     TitleBar {
         id: titleBar
