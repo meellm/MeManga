@@ -1809,3 +1809,142 @@ slice is proven on macOS itself.
 | After a state change | `test_chrome_macos.py::test_a_lost_setting_is_applied_again_after_a_state_change`, `test_three_failed_reapplies_stop_and_report` |
 | Opt-in | `test_chrome_macos.py::test_macos_stays_native_without_the_switch`, `test_chrome_select.py::test_shipped_defaults_are_native_and_the_backends_exist`, `test_settings_general_vm.py::test_the_title_bar_row_is_there_only_where_a_title_bar_of_its_own_exists` |
 | The bars under the lights | `tests/qml/test_title_bar_macos.py::test_the_app_bar_clears_the_lights`, `test_the_reader_bar_clears_the_lights`, `test_a_drag_beside_the_lights_moves_and_a_double_click_zooms`, `test_with_the_insets_at_zero_the_bars_are_as_with_the_system_frame` |
+
+## S61
+
+The widget tests no slice named yet, and every test under
+`tests/integration/`. "Kept" means the test checks code both interfaces
+use and stays when the widget interface goes; "retired" means it checks
+only the widget interface. Every interface feature and its tests are
+listed in `parity_rows.py`, checked by `test_parity_rows.py`.
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `test_events.py` | kept: the event bus (`memanga/gui/events.py`) |
+| `test_subprocess.py` | kept: `memanga/gui/_subprocess.py` |
+| `test_trash.py` | kept: the system trash, used by the reader's removal |
+| `test_tracker_service.py` | kept: the tracker service; `test_the_app_shows_what_needs_the_user_and_arms_the_retry_timer` uses the widget window, its counterpart is `test_controller_trackers.py::test_finished_job_arms_the_retry_timer`, `test_finished_job_without_due_stops_the_timer` |
+| `test_tracker_import_requests.py` | kept: the service's import requests; it borrows `SHOWS`, `STATUSES` and `big_library` from the widget import model, which go with the test when the widget interface goes |
+| `components/test_flow.py` | retired: the widget flow layout (Qt Quick uses `Flow`) |
+| `pages/test_page_modules.py` | retired: the widget page modules |
+| `pages/test_settings_layout.py` | retired: the widget settings layout; `tests/qml/test_settings_frame.py::test_the_frame_follows_the_prototype` |
+| `theme/test_qss_builder.py` | retired: the widget style sheet; `tests/qml/test_theme_tokens.py::test_scheme_values_light`, `test_scheme_values_dark` |
+| `theme/test_subscriptions.py` | retired: the widget theme subscribers; QML binds to `Theme`, `test_appearance.py::test_set_theme_stores_and_signals_once` |
+| `theme/test_tokens.py` | retired: the widget tokens; status labels and order are pinned by `test_strings.py::test_status_order_and_labels_match_the_current_interface` |
+
+`test_launch_gui_state.py` checks `launch_gui`, which stays. The tests
+that name the window check what `launch_gui` hands to it; when the widget
+window goes they are pointed at the Qt Quick start. The notices shown
+after the window are the Qt Quick first-run sequence.
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `test_broken_config_shows_error_instead_of_crashing` | kept |
+| `test_invalid_setting_is_shown_and_the_app_starts` | `test_first_run_core.py::test_the_plan_holds_what_applies_in_order`, `test_first_run_vm.py::test_the_notices_come_one_after_the_other` |
+| `test_unloadable_state_shows_error_and_keeps_file` | kept |
+| `test_damaged_state_warns_once_window_is_shown` | `test_first_run_core.py::test_the_plan_holds_what_applies_in_order`, `test_first_run_vm.py::test_the_notices_come_one_after_the_other` |
+| `test_healthy_files_show_no_dialog` | `test_first_run_core.py::test_the_plan_holds_what_applies_in_order` |
+| `test_desktop_file_name_is_set_before_the_application` | kept |
+| `test_desktop_file_name_reaches_qt` | kept |
+| `test_passed_objects_reach_the_window` | kept |
+| `test_window_keeps_passed_config_and_state` | kept |
+| `test_startup_problem_none_for_healthy_objects` | kept |
+| `test_locked_config_dir_shows_error_and_loads_nothing` | kept |
+| `test_window_holds_the_config_dir_lock` | kept |
+| `test_direct_launch_uses_the_cli_default_folder` | kept |
+| `test_direct_launch_uses_env_config_dir` | kept |
+| `test_explicit_argument_wins_over_env` | kept |
+| `test_cli_explicit_dir_reaches_the_window` | kept |
+| `test_window_loads_and_locks_platform_folder` | kept |
+| `test_runtime_log_and_lock_follow_the_window` | kept |
+| `test_busy_platform_folder_shows_error_and_loads_nothing` | kept |
+| `test_explicit_legacy_path_is_kept` | kept |
+| `test_console_script_is_launch_gui` | kept |
+| `test_direct_launch_redacts_url_credentials_in_logs` | kept |
+| `test_launch_keeps_logging_set_up_by_the_caller` | kept |
+| `test_repeated_direct_launch_adds_no_handlers` | kept |
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `components/test_tracker_dialogs.py::test_anilist_masked_field_browser_and_connect` | `test_tracker_connect.py::test_anilist_opens_its_page_and_takes_the_token`, `test_pasted_text_is_kept_nowhere`, `tests/qml/test_tracker_dialog.py::test_the_paste_step_hands_over_and_empties_the_field` |
+| `components/test_tracker_dialogs.py::test_anilist_escape_before_and_during_the_identity_request` | `tests/qml/test_tracker_dialog.py::test_cancel_closes_and_cancels_the_request`, `test_tracker_connect.py::test_results_of_another_request_are_ignored` |
+| `components/test_tracker_dialogs.py::test_myanimelist_listener_cancel_escape_paste_form_and_a_held_port` | `test_tracker_connect.py::test_myanimelist_waits_for_the_browser`, `test_myanimelist_can_take_the_address_instead`, `test_a_busy_port_falls_back_to_pasting` |
+| `components/test_tracker_dialogs.py::test_an_account_switch_defaults_to_cancel` | `tests/qml/test_tracker_dialog.py::test_confirm_saving_and_connected` |
+| `components/test_tracker_dialogs.py::test_disconnect_defaults_to_cancel_and_says_how_to_revoke` | `tests/qml/test_tracker_dialog.py::test_the_disconnect_step`, `test_tracker_connect.py::test_disconnect_without_links_has_no_checkbox` |
+| `components/test_tracker_dialogs.py::test_a_keyboard_only_anilist_connect` | `tests/qml/test_tracker_dialog.py::test_enter_in_the_paste_field_hands_over_too`, `test_the_paste_step_hands_over_and_empties_the_field` |
+| `components/test_tracker_import_model.py::test_2000_rows_answer_every_role_from_the_cached_views` | `test_import_rows_model.py::test_refresh_draws_shown_rows_only` |
+| `components/test_tracker_import_model.py::test_defaults_no_source_and_no_auto_download_on_any_row` | `test_import_rows_model.py::test_a_new_series_row` |
+| `components/test_tracker_import_model.py::test_check_boxes_by_state` | `test_import_rows_model.py::test_a_skipped_row_has_no_box_and_no_source`, `test_a_suggested_row_and_a_row_on_both_lists` |
+| `components/test_tracker_import_model.py::test_a_row_is_its_key_under_sort_and_filter` | `test_import_rows_model.py::test_a_filter_or_a_sort_changes_the_rows` |
+| `components/test_tracker_import_model.py::test_the_filter_is_frozen_until_it_is_set_again` | `test_import_filter.py::test_what_the_filter_hides` |
+| `components/test_tracker_import_model.py::test_an_edit_never_moves_a_row_and_ties_keep_the_plan_order` | `test_import_rows_model.py::test_an_edit_redraws_its_row_and_never_moves_one`, `test_import_filter.py::test_titles_sort_both_ways_and_equal_rows_keep_the_plan_order` |
+| `components/test_tracker_import_model.py::test_a_source_enables_auto_download_and_unselecting_turns_it_off` | `test_tracker_import_edit.py::test_removing_the_source_switches_auto_download_off_and_says_so`, `tests/qml/test_import_editor.py::test_the_address_then_auto_download_then_removing_the_source` |
+| `components/test_tracker_import_model.py::test_every_cell_has_a_sentence_and_the_headers_have_text` | retired: the widget table's cells and headers; the rows' texts: `test_import_rows_model.py::test_every_row_shows_in_list_order` |
+| `components/test_tracker_import_model.py::test_a_bulk_edit_is_one_model_reset` | `test_import_rows_model.py::test_refresh_draws_shown_rows_only` |
+| `components/test_tracker_import_model.py::test_a_sort_stays_when_the_filter_is_narrowed_and_widened` | `test_import_rows_model.py::test_a_filter_or_a_sort_changes_the_rows` |
+| `components/test_tracker_import_model.py::test_refresh_all_is_one_change_and_keeps_the_order` | `test_import_rows_model.py::test_refresh_draws_shown_rows_only` |
+| `components/test_tracker_import_model.py::test_cached_sort_values_equal_fresh_ones` | `test_import_filter.py::test_sort_values_of_the_import_and_auto_columns` |
+| `components/test_tracker_import_model.py::test_the_view_sets_its_columns_once_the_header_has_them` | retired: the widget table header |
+
+Every test under `tests/integration/`. The reader tests below are under
+`reader/` unless named otherwise.
+
+| Integration test | Qt Quick counterpart |
+|---|---|
+| `test_issue_regressions.py::test_issue_13_palette_matches_token` | `tests/qml/test_theme_tokens.py::test_scheme_values_dark`, `test_palette_follows_the_theme` |
+| `test_issue_regressions.py::test_issue_14_cancel_all_drains_queue` | `test_downloads_vm.py::test_cancel_all_drops_queued_flags` |
+| `test_issue_regressions.py::test_issue_15_preserves_downloaded_list` | `test_library_vm.py::test_menu_requests`, `test_admission.py::test_explicit_download_skips_already_downloaded` |
+| `test_issue_regressions.py::test_library_download_all_carries_its_range` | `test_library_vm.py::test_menu_requests`, `tests/qml/test_library_tools.py::test_menu_requests` |
+| `test_issue_regressions.py::test_issue_16_ctrl_wheel_zooms` | `test_reader_vm.py::test_ctrl_wheel_zooms_at_the_pointer`, `tests/qml/test_reader_zoom.py::test_ctrl_wheel_zooms_at_the_pointer` |
+| `test_issue_regressions.py::test_issue_16_plain_wheel_does_not_zoom` | `tests/qml/test_reader_zoom.py::test_a_plain_wheel_scrolls_the_strip_at_once`, `test_reader_vm.py::test_a_plain_wheel_scrolls_as_the_users_move` |
+| `test_issue_regressions.py::test_issue_18_chapter_read_state_persists` | kept: the state only |
+| `test_issue_regressions.py::test_issue_18_library_card_shows_read_count` | `test_library_model.py::test_build_row_fills_every_role` |
+| `test_issue_regressions.py::test_issue_20_from_chapter_threshold` | `test_download_range.py::test_accept`, `test_selection` |
+| `test_issue_regressions.py::test_issue_21_drag_pans_when_zoomed` | `test_reader_vm.py::test_a_drag_pans_from_where_it_began`, `tests/qml/test_reader_zoom.py::test_a_left_drag_pans_past_the_threshold` |
+| `test_issue_regressions.py::test_issue_23_all_formats_under_manga_subfolder` | kept: the downloader only |
+| `test_issue_regressions.py::test_issue_40_pause_resume_keeps_queue` | kept for the worker (`tests/unit/gui/test_workers.py::test_pause_resume_drains_everything`, `test_resume_refills_all_free_slots`); `test_downloads_vm.py::test_pause_all_toggles_worker_flag` |
+| `test_issue_regressions.py::test_issue_43_down_up_arrows_scroll` | `test_reader_vm.py::test_reading_keys_scroll_the_strip_as_the_users_move` |
+| `test_issue_regressions.py::test_issue_43_left_right_arrows_keep_the_chapter` | `test_turning.py::test_page_keys_move_most_of_a_screen_and_arrows_stay`, `test_reader_chapters_vm.py::test_n_and_p_open_the_neighbours` |
+| `test_issue_regressions.py::test_issue_43_right_arrow_pans_when_zoomed` | `test_turning.py::test_page_keys_move_most_of_a_screen_and_arrows_stay` |
+| `test_issue_regressions.py::test_issue_45_reader_does_not_mark_middle_as_read` | `test_reader_chapters_vm.py::test_the_readers_own_move_to_the_end_never_marks`, `test_a_restored_place_is_not_marked_on_opening` |
+| `test_issue_regressions.py::test_issue_45_reader_marks_read_at_end` | `test_reader_chapters_vm.py::test_the_user_scrolling_to_the_end_marks_once` |
+| `test_issue_regressions.py::test_issue_104_removes_chapter_after_read` | `test_removal.py::test_leaving_removes_at_the_first_idle_tick` |
+| `test_issue_regressions.py::test_issue_104_next_survives_current_download_cleanup` | `test_session.py::test_the_next_chapter_queues_the_finished_one`, `test_removal.py::test_a_chapter_opened_again_keeps_its_file` |
+| `test_issue_regressions.py::test_issue_104_107_prefetch_keeps_immediate_next_after_cleanup` | `test_prefetch.py::test_stale_cache_forces_lookup_then_prefetches_successor`, `test_prefetch_resolves_labelled_successor` |
+| `test_issue_regressions.py::test_issue_104_disabled_keeps_chapter` | `test_removal.py::test_the_setting_turned_off_removes_nothing` |
+| `test_issue_regressions.py::test_issue_293_malformed_flag_keeps_chapter` | `test_removal.py::test_only_a_real_true_removes` |
+| `test_issue_regressions.py::test_issue_104_deletion_failure_keeps_downloaded` | `test_removal.py::test_a_refusing_trash_keeps_the_file_and_the_record` |
+| `test_issue_regressions.py::test_issue_32_single_mode_arrows_turn_pages` | `test_reader_vm.py::test_reading_keys_turn_left_to_right_and_page_up_lands_at_the_bottom` |
+| `test_issue_regressions.py::test_issue_32_single_mode_space_pgdn_home_end` | `test_turning.py::test_space_scrolls_the_page_then_turns`, `test_first_and_last_view`, `test_home_and_end_leave_a_panel_and_never_show_one` |
+| `test_issue_regressions.py::test_issue_32_double_mode_steps_by_spread` | `test_paged.py::test_views`, `tests/qml/test_reader_paged.py::test_a_wide_page_is_alone_in_double` |
+| `test_issue_regressions.py::test_issue_32_right_at_last_page_stays_in_chapter` | `test_turning.py::test_end_panel_then_a_calm_second_press_crosses`, `test_held_keys_stop_at_the_first_and_last_view` |
+| `test_issue_regressions.py::test_issue_32_up_down_scroll_within_page_when_zoomed` | `test_turning.py::test_space_scrolls_the_page_then_turns` |
+| `test_issue_regressions.py::test_issue_32_last_page_marks_chapter_read` | `test_reader_chapters_vm.py::test_paged_arrival_on_the_last_view_marks` |
+| `test_issue_regressions.py::test_issue_32_mode_persists_per_manga` | `test_reader_vm.py::test_set_layout_switches_stores_and_announces_once`, `test_options.py::test_each_option_follows_series_global_then_built_in` |
+| `test_issue_regressions.py::test_issue_32_legacy_dual_page_config_maps_to_double` | `test_options.py::test_the_layout_follows_series_global_then_the_old_boolean` |
+| `test_issue_regressions.py::test_issue_32_detail_layout_dropdown_persists` | `test_detail_cards.py::test_set_layout`, `tests/qml/test_detail_cards.py::test_layout_segmented` |
+| `test_issue_regressions.py::test_issue_49_next_chapter_label_legible` | retired: a widget style sheet cascade, which QML has not; the panel: `tests/qml/test_reader_chapters.py::test_the_end_panel_replaces_the_last_view` |
+| `test_issue_regressions.py::test_issue_55_detail_renders_with_email_delivery` | `test_detail_cards.py::test_kindle_follows_the_scope_without_a_choice`, `tests/qml/test_detail_cards.py::test_kindle_toggle` |
+| `test_issue_regressions.py::test_issue_55_email_enabled_is_bool` | kept: the config only |
+| `test_issue_regressions.py::test_issue_111_sanitized_title_folder` | `test_artifact.py::test_a_title_that_needs_sanitising_uses_the_sanitised_folder` |
+| `test_issue_regressions.py::test_issue_111_part_style_chapter_label` | `test_artifact.py::test_the_older_label_forms_are_found` |
+| `test_issue_regressions.py::test_issue_241_reader_opens_padded_and_legacy_chapter_files` | `test_artifact.py::test_the_older_label_forms_are_found`, `test_the_current_label_wins_over_older_forms` |
+| `test_issue_regressions.py::test_issue_241_reader_opens_long_title_chapter_files` | `test_artifact.py::test_a_long_title_uses_the_shortened_current_name` |
+| `test_issue_regressions.py::test_issue_111_raw_locations_still_load` | `test_artifact.py::test_the_raw_title_folder_is_a_fallback` |
+| `test_issue_regressions.py::test_invalid_legacy_title_folder_is_ignored` | `test_artifact.py::test_a_series_link_leaving_the_download_directory_is_ignored`, `test_containment` |
+| `test_issue_regressions.py::test_invalid_chapter_image_folder_is_ignored` | `test_artifact.py::test_an_invalid_chapter_label_folder_is_ignored` |
+| `test_download_flow.py::test_download_writes_under_manga_subfolder` | kept: the downloader only |
+| `test_download_flow.py::test_check_then_download_loop` | `test_library_vm.py::test_menu_requests`, `test_admission.py::test_explicit_download_skips_already_downloaded` |
+| `test_keyboard_shortcuts.py::test_cmd_k_shortcut_registered` | `tests/qml/test_search_page.py::test_ctrl_k_from_the_library_focuses_the_field` |
+| `test_keyboard_shortcuts.py::test_focus_search_navigates_and_focuses` | `tests/qml/test_search_page.py::test_ctrl_k_from_the_library_focuses_the_field`, `tests/qml/test_navigation.py::test_shortcuts_change_pages` |
+| `test_modal_flow.py::test_add_manga_modal_writes_config` | `test_add_manga_vm.py::test_add_writes_the_entry_and_closes`, `test_add_series.py::test_add_entry_appends_and_saves` |
+| `test_modal_flow.py::test_download_from_modal_passes_value_to_callback` | `test_download_range.py::test_accept`, `tests/qml/test_download_range.py::test_the_check_box_skips_chapters_on_this_device` |
+| `test_theme_switch.py::test_palette_flips_on_theme_switch` | `tests/qml/test_theme_tokens.py::test_palette_follows_the_theme` |
+| `test_theme_switch.py::test_subscribers_called_in_order` | retired: the widget theme subscribers; `test_appearance.py::test_set_theme_stores_and_signals_once` |
+| `test_theme_switch.py::test_persists_across_restarts` | `test_appearance.py::test_stored_theme_is_used`, `tests/qml/test_theme_tokens.py::test_theme_choice_is_stored` |
+| `test_theme_switch.py::test_pages_render_in_both_themes` | retired: the widget pages; `tests/qml/test_search_page.py::test_dark_and_narrow_have_no_overlap`, `tests/qml/test_theme_tokens.py::test_palette_follows_the_theme` |
+
+New in this slice: the Qt Quick tests for three assistive-technology
+rows that had none (`tests/qml/test_toast_host.py::test_each_toast_is_announced_once`,
+`tests/qml/test_downloads_page.py::test_a_row_and_its_button_are_named`,
+`tests/qml/test_sources_grid.py::test_a_tile_is_named_by_its_domain`).

@@ -94,3 +94,20 @@ def test_long_text_wraps_inside_the_window(qtbot, quick_window, find, assert_qui
     assert width <= 520 + 0.5
     assert find(toast, "toastText").property("lineCount") > 1
     assert_quiet(quick_window)
+
+
+def test_each_toast_is_announced_once(qtbot, quick_window, find, assert_quiet):
+    toasts = quick_window.services.toasts
+    _show(quick_window, "Library updated")
+    toast = _toast(quick_window, find, qtbot)
+    host = toast.parentItem()
+    first = toasts.serial
+    qtbot.waitUntil(lambda: host.property("announcedSerial") == first, timeout=2000)
+    # The toast's text is its accessible name and what is announced.
+    assert toast.property("text") == "Library updated"
+    _show(quick_window, "Source is slow", "warning")
+    assert host.property("announcedSerial") == first  # it waits its turn
+    toasts.expire()
+    qtbot.waitUntil(lambda: host.property("announcedSerial") == first + 1, timeout=2000)
+    assert toast.property("text") == "Source is slow"
+    assert_quiet(quick_window)

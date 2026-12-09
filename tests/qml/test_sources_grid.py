@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from .test_library_shelf import _activate, _click, _key, _resize, _scene, _type
+from .test_library_shelf import _accessible, _activate, _click, _key, _resize, _scene, _type
 from .test_library_tools import Menu, _wait_closed
 from .test_sources_page import Config, State, Worker
 
@@ -259,6 +259,19 @@ def test_a_click_on_a_switch_changes_it_and_the_count_line(qtbot, page, sourcing
     assert domain not in sourcing.controller.config.values["sources.disabled"]
     assert counts.property("text") == before
     assert sourcing.toasts == []
+    assert_quiet(quick_window)
+
+
+def test_a_tile_is_named_by_its_domain(qtbot, page, sourcing, quick_window, find, named_items,
+                                       assert_quiet):
+    _activate(qtbot, quick_window)
+    _show_grid_top(qtbot, page, find)
+    tiles = _tiles(named_items, page)
+    assert tiles
+    for tile in tiles:
+        name = _accessible(tile).property("name")
+        assert name == tile.property("a11yName")
+        assert name.startswith(tile.property("domain") + ", ")
     assert_quiet(quick_window)
 
 

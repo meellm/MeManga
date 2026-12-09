@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from .series_fakes import Config
-from .test_library_shelf import _activate, _click, _key, _scene
+from .test_library_shelf import _accessible, _activate, _click, _key, _scene
 
 
 class Worker:
@@ -220,6 +220,22 @@ def test_the_row_cancel_button_cancels(qtbot, page, downloading, quick_window, n
     (button,) = named_items(page, "rowCancel")
     _click(quick_window, button)
     assert downloading.worker.actions == [("cancel_download", "Berserk:12")]
+    assert_quiet(quick_window)
+
+
+def test_a_row_and_its_button_are_named(qtbot, page, downloading, quick_window, named_items,
+                                        assert_quiet):
+    _running(downloading, current=24)
+    _failed(downloading)
+    qtbot.waitUntil(lambda: len(named_items(page, "downloadRow")) == 2, timeout=2000)
+    names = {}
+    for row in named_items(page, "downloadRow"):
+        (button,) = named_items(row, "rowCancel")
+        names[_accessible(row).property("name")] = _accessible(button).property("name")
+    assert names == {
+        "Berserk, chapter 12, 24 / 48 pages": "Cancel this download",
+        "Berserk, chapter 13, Error: HTTP 503": "Dismiss",
+    }
     assert_quiet(quick_window)
 
 
