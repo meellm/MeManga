@@ -36,6 +36,7 @@ from .providers.page import PageFillProvider, PageProvider
 from .providers.shadow import ShadowProvider
 from .seams import Seams
 from .seams.read_online import SampleReadOnline
+from .seams.scraper_updates import SampleScraperUpdates
 from .viewmodels.add_manga import AddMangaViewModel
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.downloads import DownloadsViewModel
@@ -43,6 +44,7 @@ from .viewmodels.edit_series import EditSeriesViewModel
 from .viewmodels.library import LibraryViewModel
 from .viewmodels.reader import ReaderViewModel
 from .viewmodels.remove import RemoveSeriesViewModel
+from .viewmodels.scraper_updates import ScraperUpdatesViewModel
 from .viewmodels.search import SearchViewModel
 from .viewmodels.shell import ShellViewModel
 from .viewmodels.sources import SourcesViewModel
@@ -162,7 +164,8 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
         # No cache: every cover shows its placeholder.
         services.covers = Covers()
     # Without a backend the view model shows its static values.
-    services.seams = Seams(read_online=SampleReadOnline(services.controller))
+    services.seams = Seams(read_online=SampleReadOnline(services.controller),
+                           scraper_updates=SampleScraperUpdates(services.controller))
     services.shell = ShellViewModel(services.controller)
     services.library = LibraryViewModel(services.controller, services.nav,
                                         read_online=services.seams.read_online)
@@ -174,6 +177,8 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
     services.downloads = DownloadsViewModel(services.controller, dialogs=services.dialogs,
                                             nav=services.nav)
     services.sources = SourcesViewModel(services.controller, services.nav)
+    services.scraper_updates = ScraperUpdatesViewModel(
+        services.controller, services.seams.scraper_updates, services.dialogs, services.sources)
     services.add_manga = AddMangaViewModel(services.controller, services.nav,
                                            services.dialogs,
                                            by_name=services.seams.add_by_name)
@@ -253,6 +258,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.library.close()
         services.search.close()
         services.downloads.close()
+        services.scraper_updates.close()
         services.sources.close()
         services.add_manga.close()
         services.edit_series.close()
@@ -276,6 +282,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.library.close()
         services.search.close()
         services.downloads.close()
+        services.scraper_updates.close()
         services.sources.close()
         services.add_manga.close()
         services.edit_series.close()
@@ -585,6 +592,7 @@ def _verify_cleanup(services, installed: bool, engine) -> None:
         step(services.library.close)
         step(services.search.close)
         step(services.downloads.close)
+        step(services.scraper_updates.close)
         step(services.sources.close)
         step(services.add_manga.close)
         step(services.edit_series.close)

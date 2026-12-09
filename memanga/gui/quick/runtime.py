@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from .viewmodels.library import LibraryViewModel
     from .viewmodels.reader import ReaderViewModel
     from .viewmodels.remove import RemoveSeriesViewModel
+    from .viewmodels.scraper_updates import ScraperUpdatesViewModel
     from .viewmodels.search import SearchViewModel
     from .viewmodels.shell import ShellViewModel
     from .viewmodels.sources import SourcesViewModel
@@ -68,6 +69,8 @@ class Services:
     downloads: DownloadsViewModel | None = None
     # The Sources page.
     sources: SourcesViewModel | None = None
+    # Scraper updates, on the Sources page.
+    scraper_updates: ScraperUpdatesViewModel | None = None
     # The "Add manga" dialog's draft (made at start: every entry point opens it).
     add_manga: AddMangaViewModel | None = None
     # The "Edit series" dialog's draft and its source finder.

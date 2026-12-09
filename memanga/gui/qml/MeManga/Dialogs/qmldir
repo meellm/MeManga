@@ -18,3 +18,6 @@ EditBackupCard 1.0 edit/EditBackupCard.qml
 FoundRow 1.0 edit/FoundRow.qml
 SourceField 1.0 edit/SourceField.qml
 OptionBox 1.0 remove/OptionBox.qml
+ScraperSummaryDialog 1.0 ScraperSummaryDialog.qml
+FixedRow 1.0 scrapers/FixedRow.qml
+AddedRow 1.0 scrapers/AddedRow.qml

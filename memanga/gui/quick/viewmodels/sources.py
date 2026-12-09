@@ -93,6 +93,9 @@ class SourcesViewModel(QObject):
     """The page's values and its rows."""
 
     changed = Signal()
+    # Once a minute while the page is shown, and when it is shown: times
+    # shown elsewhere on the page age with it.
+    minuteTick = Signal()
 
     def __init__(self, controller: Any = None, nav: Any = None, parent: QObject | None = None,
                  *, catalog: Callable[[], list] | None = None,
@@ -145,7 +148,7 @@ class SourcesViewModel(QObject):
 
     @_logged
     def _minute_due(self) -> None:
-        self.refresh()
+        self._tick()
 
     @_logged
     def _busy_due(self) -> None:
@@ -241,6 +244,11 @@ class SourcesViewModel(QObject):
     def _activate(self, _params: Any = None) -> None:
         self._minute_timer.start()
         self.reload()
+        self.minuteTick.emit()
+
+    def _tick(self) -> None:
+        self.refresh()
+        self.minuteTick.emit()
 
     def _deactivate(self) -> None:
         self._minute_timer.stop()

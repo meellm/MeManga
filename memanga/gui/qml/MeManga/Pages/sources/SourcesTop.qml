@@ -1,7 +1,8 @@
 // The top of the Sources page: the heading, the count line 10 px under
-// it, then 30 px lower the "Active" heading with its sub-heading at the
-// left and "Recheck all" at the right, bottom-aligned, and 12 px under
-// them the card of active sources. One menu serves every row. Tab: Recheck
+// it, the scraper updates card 22 px lower, then 30 px lower the "Active"
+// heading with its sub-heading at the left and "Recheck all" at the
+// right, bottom-aligned, and 12 px under them the card of active sources.
+// One menu serves every row. Tab: the scraper card's buttons, Recheck
 // all, then each row's "more" button.
 import QtQuick
 import MeManga.Backend
@@ -46,6 +47,17 @@ Column {
         tone: "ink2"
         font: Theme.sans(14)
         text: root.vm ? root.vm.countLine : ""
+    }
+
+    Item {
+        width: 1
+        height: 22
+    }
+
+    ScraperCard {
+        objectName: "scraperCard"
+        width: root.width
+        pal: root.pal
     }
 
     Item {

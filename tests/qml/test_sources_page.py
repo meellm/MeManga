@@ -125,7 +125,9 @@ def test_layout_follows_the_prototype(page, quick_window, find, named_items, ass
     assert counts.property("font").pixelSize() == 14
     title = find(page, "sourcesActiveTitle")
     tx, ty, _w, _h = _box(title)
-    assert (tx, ty) == pytest.approx((33, cy + cheight + 30), abs=2)
+    _sx, scy, _w, scheight = _box(find(page, "scraperCard"))
+    assert scy == pytest.approx(cy + cheight + 22, abs=1)
+    assert (tx, ty) == pytest.approx((33, scy + scheight + 30), abs=2)
     assert title.property("font").pixelSize() == 28
     sub = find(page, "sourcesActiveSub")
     assert sub.property("text") == "Used by manga in your library"

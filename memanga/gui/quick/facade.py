@@ -27,6 +27,7 @@ from .viewmodels.edit_series import EditSeriesViewModel
 from .viewmodels.library import LibraryViewModel
 from .viewmodels.reader import ReaderViewModel
 from .viewmodels.remove import RemoveSeriesViewModel
+from .viewmodels.scraper_updates import ScraperUpdatesViewModel
 from .viewmodels.search import SearchViewModel
 from .viewmodels.shell import ShellViewModel
 from .viewmodels.sources import SourcesViewModel
@@ -116,6 +117,9 @@ class App(QObject):
     def _get_sources(self) -> SourcesViewModel:
         return self._services.sources
 
+    def _get_scraper_updates(self) -> ScraperUpdatesViewModel:
+        return self._services.scraper_updates
+
     def _get_add_manga(self) -> AddMangaViewModel:
         return self._services.add_manga
 
@@ -149,6 +153,7 @@ class App(QObject):
     search = Property(SearchViewModel, _get_search, constant=True)
     downloads = Property(DownloadsViewModel, _get_downloads, constant=True)
     sources = Property(SourcesViewModel, _get_sources, constant=True)
+    scraperUpdates = Property(ScraperUpdatesViewModel, _get_scraper_updates, constant=True)
     addManga = Property(AddMangaViewModel, _get_add_manga, constant=True)
     editSeries = Property(EditSeriesViewModel, _get_edit_series, constant=True)
     removeSeries = Property(RemoveSeriesViewModel, _get_remove_series, constant=True)

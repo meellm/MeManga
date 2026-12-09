@@ -63,7 +63,9 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.viewmodels.edit_series import EditSeriesViewModel
     from memanga.gui.quick.viewmodels.library import LibraryViewModel
     from memanga.gui.quick.viewmodels.reader import ReaderViewModel
+    from memanga.gui.quick.seams.scraper_updates import FakeScraperUpdates
     from memanga.gui.quick.viewmodels.remove import RemoveSeriesViewModel
+    from memanga.gui.quick.viewmodels.scraper_updates import ScraperUpdatesViewModel
     from memanga.gui.quick.viewmodels.search import SearchViewModel
     from memanga.gui.quick.viewmodels.shell import ShellViewModel
     from memanga.gui.quick.viewmodels.sources import SourcesViewModel
@@ -89,6 +91,7 @@ def quick_services(qapp, tmp_path):
         search=SearchViewModel(None, nav),
         downloads=DownloadsViewModel(None),
         sources=SourcesViewModel(None, nav),
+        scraper_updates=ScraperUpdatesViewModel(None, FakeScraperUpdates(), dialogs),
         add_manga=AddMangaViewModel(None, nav, dialogs),
         edit_series=EditSeriesViewModel(None, nav, dialogs),
         remove_series=RemoveSeriesViewModel(None, nav, dialogs, trash=_NoTrash()),
@@ -101,6 +104,7 @@ def quick_services(qapp, tmp_path):
     services.reader.close()
     services.search.close()
     services.downloads.close()
+    services.scraper_updates.close()
     services.sources.close()
     services.add_manga.close()
     services.edit_series.close()

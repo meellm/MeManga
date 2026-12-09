@@ -390,6 +390,36 @@ def test_the_remove_dialog_is_made_at_start(qapp, config, state, qsettings, no_t
         services.controller.shutdown()
 
 
+def test_scraper_updates_are_made_at_start_on_the_sample(qapp, config, state, qsettings,
+                                                         no_threads):
+    from memanga.gui.quick.seams.scraper_updates import SampleScraperUpdates
+    from memanga.gui.quick.viewmodels.scraper_updates import ScraperUpdatesViewModel
+
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        updates = services.scraper_updates
+        assert isinstance(updates, ScraperUpdatesViewModel)
+        assert isinstance(services.seams.scraper_updates, SampleScraperUpdates)
+        assert updates._seam is services.seams.scraper_updates
+        assert updates._dialogs is services.dialogs
+        assert updates._sources is services.sources
+        assert updates.canCheck is True
+        assert updates.statusText == "Last checked 6 days ago"
+    finally:
+        services.shell.close()
+        services.library.close()
+        services.search.close()
+        services.downloads.close()
+        services.scraper_updates.close()
+        services.sources.close()
+        services.add_manga.close()
+        services.edit_series.close()
+        services.remove_series.close()
+        services.detail.close()
+        services.reader.close()
+        services.controller.shutdown()
+
+
 def test_the_sources_page_is_made_at_start(qapp, config, state, qsettings, no_threads):
     from memanga.gui.quick.viewmodels.sources import SourcesViewModel
 
@@ -408,6 +438,7 @@ def test_the_sources_page_is_made_at_start(qapp, config, state, qsettings, no_th
         services.library.close()
         services.search.close()
         services.downloads.close()
+        services.scraper_updates.close()
         services.sources.close()
         services.add_manga.close()
         services.edit_series.close()

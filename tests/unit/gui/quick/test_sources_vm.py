@@ -357,6 +357,16 @@ def test_the_minute_timer_runs_only_while_the_page_is_current(made):
     assert made.vm._minute_timer.isActive() is True
 
 
+def test_the_minute_tick_is_sent_when_shown_and_each_minute(made):
+    ticks = []
+    made.vm.minuteTick.connect(lambda: ticks.append(True))
+    _leave(made)
+    _enter(made)
+    assert ticks == [True]
+    made.vm._minute_timer.fire()
+    assert ticks == [True, True]
+
+
 # 21
 def test_a_series_added_inserts_a_row_and_a_removed_one_leaves(made):
     model = made.vm.active
