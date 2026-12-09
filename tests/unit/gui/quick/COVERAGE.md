@@ -1567,3 +1567,32 @@ disabled Copy button is replaced by the "Collecting…" state.
 | ST28, the scraper updates row of About | `tests/qml/test_settings_about.py::test_the_scraper_row_is_the_same_as_in_advanced` |
 | The tab's layout and focus order | `tests/qml/test_settings_about.py::test_the_tab_follows_the_prototype`, `test_tab_order_of_the_about_tab` |
 | The view-model's lifetime | `test_settings_about_vm.py::test_close_stops_the_timer_and_drops_a_late_probe`, `test_close_stops_a_running_copied_timer` |
+
+## S34
+
+The Trackers tab and the tracker dialog: the account rows with their
+states and buttons, automatic sending, Advanced (the client IDs with
+their notes and "How to get a client ID", the redirect address with
+Copy), and one dialog for setup, sign-in, switch, disconnect and their
+outcomes. The service's request results reach the dialog through the
+request router. The widget's separate connect and disconnect dialogs
+are one dialog whose body follows the step.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| `test_tracker_accounts.py::test_status_runs_on_the_tracker_thread_and_one_waits_at_most` (the page side) | `test_trackers_vm.py::test_the_status_is_asked_while_the_tab_is_shown`, `test_only_the_latest_status_answer_is_applied`, `test_account_changes_ask_again_only_while_shown` |
+| `test_tracker_accounts.py::test_every_sentence_of_the_tab_and_the_dialogs` | `test_trackers_vm.py` (rows), `test_tracker_connect.py` (every step's sentences) |
+| `test_tracker_accounts.py::test_one_sign_in_at_a_time` (the page side) | `test_trackers_vm.py::test_connect_opens_one_tracker_dialog`, `test_another_sign_in_in_progress_is_a_toast` |
+| `test_tracker_accounts.py::test_another_account_is_asked_about_and_only_a_confirm_saves_it` (the dialog side) | `test_tracker_connect.py::test_anilist_opens_its_page_and_takes_the_token`, `tests/qml/test_tracker_dialog.py::test_confirm_saving_and_connected` |
+| `test_tracker_accounts.py::test_the_paste_form_closes_the_port_and_checks_the_state_first` (the dialog side) | `test_tracker_connect.py::test_myanimelist_can_take_the_address_instead`, `test_a_busy_port_falls_back_to_pasting` |
+| `test_tracker_accounts.py::test_a_cancel_before_the_save_stores_nothing_and_after_it_lets_it_finish` (the dialog side) | `test_trackers_vm.py::test_a_closed_dialog_before_its_save_leaves_no_toast`, `test_a_save_that_outlives_its_dialog_ends_in_a_toast`, `tests/qml/test_tracker_dialog.py::test_cancel_closes_and_cancels_the_request` |
+| `test_tracker_accounts.py::test_the_page_and_the_app_tell_a_save_outcome_after_the_dialog_closed` | `test_trackers_vm.py::test_a_save_that_outlives_its_dialog_ends_in_a_toast`, `test_a_failed_save_after_closing_is_an_error_toast` |
+| `test_tracker_accounts.py::test_no_secret_or_account_detail_reaches_events_logs_or_reprs` (the front-end side) | `test_tracker_connect.py::test_pasted_text_is_kept_nowhere`, `test_tracker_requests.py::test_a_failing_receiver_is_logged_without_its_text` |
+| `test_tracker_accounts.py::test_disconnect_removes_tokens_then_state_and_keeps_links` (the dialog side) | `test_tracker_connect.py::test_disconnect_with_links_offers_to_remove_them`, `test_disconnect_without_links_has_no_checkbox`, `test_a_failed_disconnect_asks_again`, `tests/qml/test_tracker_dialog.py::test_the_disconnect_step` |
+| The other `test_tracker_accounts.py` tests | The service, unchanged; covered by those tests |
+| TR02, ST29, the fields: automatic sending and the client IDs | `test_settings_trackers.py` (all) |
+| D5, D6, D7, setup and the bad redirect address | `test_tracker_connect.py::test_without_a_client_id_a_connect_starts_on_setup`, `test_an_unsaved_edit_of_the_id_starts_on_setup_with_it`, `test_saving_the_id_saves_it_alone_and_goes_on`, `test_a_bad_redirect_address_blocks_myanimelist`, `tests/qml/test_tracker_dialog.py::test_saving_the_id_goes_on_to_intro`, `test_a_bad_redirect_address_is_blocked` |
+| D14, Advanced | `test_trackers_vm.py::test_an_unusable_saved_id_opens_advanced`, `test_a_bad_redirect_address_opens_advanced`, `test_a_client_id_error_opens_advanced`, `tests/qml/test_settings_trackers.py::test_advanced_opens_on_a_press_and_on_space` |
+| The request router | `test_tracker_requests.py` (all) |
+| The tab's layout, the dialog's place and focus | `tests/qml/test_settings_trackers.py::test_the_tab_follows_the_prototype`, `tests/qml/test_tracker_dialog.py::test_the_panel_follows_the_prototype` and the focus checks of its step tests |
+| The view-model's lifetime | `test_trackers_vm.py::test_close_stops_following`, `test_a_deleted_view_model_ignores_events` |

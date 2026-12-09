@@ -85,3 +85,6 @@ BackupRow 1.0 settings/BackupRow.qml
 AboutPanel 1.0 settings/AboutPanel.qml
 DiagnosticsRow 1.0 settings/DiagnosticsRow.qml
 PathRow 1.0 settings/PathRow.qml
+TrackersPanel 1.0 settings/TrackersPanel.qml
+AccountRow 1.0 settings/AccountRow.qml
+DisclosureHeader 1.0 settings/DisclosureHeader.qml
