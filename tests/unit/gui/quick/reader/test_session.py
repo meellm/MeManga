@@ -1,7 +1,8 @@
 """Opening a chapter (the widget reader's test_reader_open: opening, only
 the last asked, leaving while opening, failures, the enter grace and the
 index thread). Slow opens hold the index at a gate; timer slots are called
-directly; nothing sleeps."""
+directly; nothing sleeps. Tests that only need an open chapter index it in
+place (quick_open): no worker thread outlives them."""
 
 from __future__ import annotations
 
@@ -14,6 +15,8 @@ import pytest
 from PySide6.QtCore import QObject, Signal
 
 from memanga.gui.pages.reader_layout import Anchor
+from memanga.gui.pages.reader_pages import IndexJob, index_chapter
+from memanga.gui.quick.reader import retired
 from memanga.gui.quick.reader import session as session_module
 from memanga.gui.quick.reader.position import PagedPlace, Saved
 from memanga.gui.quick.reader.session import (FAILED, IDLE, NOT_IN_LIBRARY, OPEN, OPENING,
@@ -378,9 +381,40 @@ class FakeTimer(QObject):
         self.timeout.emit()
 
 
+class InPlaceIndexer(QObject):
+    """The chapter indexer without threads: request() indexes on the
+    calling thread and returns the job done, so open() finishes at once
+    and nothing emits later."""
+
+    indexed = Signal(int)
+
+    def __init__(self, files=None, parent=None):
+        super().__init__(parent)
+        self.token = 0
+        self.closed = False
+
+    def request(self, path, is_folder):
+        if self.closed:
+            return None
+        self.cancel()
+        job = IndexJob(self.token, Path(path), bool(is_folder))
+        job.pages = index_chapter(job.path, job.is_folder)
+        job.done.set()
+        return job
+
+    def cancel(self):
+        self.token += 1
+
+    def shutdown(self):
+        self.closed = True
+        self.cancel()
+
+
 @pytest.fixture
 def quick_open(monkeypatch):
+    """Every open finishes in its call, indexed on this thread."""
     monkeypatch.setattr(session_module, "OPEN_GRACE_MS", 30_000)
+    monkeypatch.setattr(session_module, "ChapterIndexer", InPlaceIndexer)
 
 
 def _source(session, place=(Anchor(1, 0.5), 1620.0, 2000.0, False), calls=None):
@@ -527,3 +561,25 @@ def test_a_paged_place_saves_its_view(make_session, library, state, quick_open):
     _source(session, PagedPlace("double", views, 0))
     session.save_position()
     assert state.get_reader_position(TITLE, "3") is None  # the first view clears
+
+
+# ── the indexer outlives the session (a worker may still emit) ──────
+
+def test_shutdown_retires_the_indexer_it_made(make_session, library):
+    session = make_session()
+    indexer = session._indexer
+    assert indexer.parent() is session
+    session.shutdown()
+    session.shutdown()
+    assert indexer.parent() is None
+    assert sum(owner is indexer for owner in retired._RETIRED) == 1
+    assert not indexer.isSignalConnected(
+        indexer.metaObject().method(indexer.metaObject().indexOfSignal("indexed(int)")))
+
+
+def test_an_indexer_given_is_left_to_its_owner(make_session, library):
+    indexer = InPlaceIndexer()
+    session = make_session(indexer=indexer)
+    session.shutdown()
+    assert indexer.closed
+    assert all(owner is not indexer for owner in retired._RETIRED)

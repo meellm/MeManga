@@ -32,6 +32,7 @@ from . import artifact
 from .credit import chapter_credit
 from .options import BUILT_INS, resolve
 from .position import PagedPlace, Saved, read_saved, record_for, record_for_view
+from .retired import retire
 
 logger = logging.getLogger("memanga.gui.quick")
 
@@ -90,6 +91,8 @@ class ReaderSession(QObject):
         self.position_source: Callable[[], tuple | None] | None = None
         self._series = ""
         self.files = files if files is not None else FilesInUse()
+        # An indexer made here is retired on shutdown (see retired.py).
+        self._owns_indexer = indexer is None
         self._indexer = indexer if indexer is not None else ChapterIndexer(self.files, parent=self)
         self._indexer.indexed.connect(self._on_indexed)
         self._job: IndexJob | None = None
@@ -182,12 +185,16 @@ class ReaderSession(QObject):
 
     def shutdown(self) -> None:
         """Application close: the place is saved, then nothing opens after
-        this; no worker is waited for."""
+        this; no worker is waited for. The indexer is retired: a worker
+        still finishing an emit never meets a deleted object."""
         if not self._closed:
             self._leave_chapter()
         self._closed = True
         self._stop()
         self._indexer.shutdown()
+        if self._owns_indexer:
+            self._owns_indexer = False
+            retire(self._indexer, self._indexer.indexed, self._on_indexed)
 
     def save_position(self) -> None:
         """Write the open chapter's place (clear it at the start). Nothing

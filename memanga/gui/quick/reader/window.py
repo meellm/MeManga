@@ -34,6 +34,7 @@ from . import paged
 from .image_cache import ImageCache
 from .options import BUILT_INS, PAGED_MODES, VIEW_MODES
 from .position import PagedPlace, Saved
+from .retired import retire
 from .strip import StripGeometry, column_width, lay_out, shape_sizes, with_minimums
 from .window_layouts import LayoutsMixin
 from .window_plan import paged_plan, strip_plan
@@ -65,6 +66,8 @@ class PageWindow(LayoutsMixin, QObject):
                  loader: PageLoader | None = None, cache: ImageCache | None = None,
                  defer: Callable[[Callable[[], None]], object] | None = None) -> None:
         super().__init__(parent)
+        # A loader made here is retired on shutdown (see retired.py).
+        self._owns_loader = loader is None
         self._loader = loader if loader is not None else PageLoader(parent=self, files=files)
         self._loader.page_ready.connect(self._on_page_ready)
         self._cache = cache if cache is not None else ImageCache(PAGE_CACHE_BYTES)
@@ -211,9 +214,13 @@ class PageWindow(LayoutsMixin, QObject):
 
     def shutdown(self) -> None:
         """Application close: :meth:`close` without signals, and the
-        workers stop."""
+        workers stop. The loader is retired: a worker still finishing an
+        emit never meets a deleted object."""
         self._clear()
         self._loader.shutdown()
+        if self._owns_loader:
+            self._owns_loader = False
+            retire(self._loader, self._loader.page_ready, self._on_page_ready)
 
     def set_viewport(self, width: float, height: float, ratio: float) -> None:
         """The view's size and the screen's pixel ratio. A size of 0

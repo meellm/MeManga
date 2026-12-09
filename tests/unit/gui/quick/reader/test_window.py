@@ -14,6 +14,7 @@ from memanga.gui.pages.reader_layout import Anchor
 from memanga.gui.pages.reader_pages import DECODE_TOO_LARGE
 from memanga.gui.quick.reader.image_cache import ImageCache
 from memanga.gui.quick.reader import paged as paged_module
+from memanga.gui.quick.reader import retired
 from memanga.gui.quick.reader import window as window_module
 from memanga.gui.quick.reader.position import PagedPlace, Saved
 from memanga.gui.quick.reader.window import (EMPTY, FAILED, PREVIEW, SHARP, TOO_LARGE,
@@ -893,3 +894,21 @@ def test_options_without_a_relayout_are_only_stored(strip):
     s.window.set_options({"fit": "width", "unknown": 1}, relayout=False)
     assert s.window.fit == "width" and s.window.geometry is geometry
     assert not hasattr(s.window, "unknown")
+
+
+# ── the loader outlives the window (a worker may still emit) ────────
+
+def test_shutdown_retires_the_loader_it_made(qapp):
+    window = PageWindow(None)
+    loader = window._loader
+    assert loader.parent() is window
+    window.shutdown()
+    window.shutdown()
+    assert loader.parent() is None
+    assert sum(owner is loader for owner in retired._RETIRED) == 1
+
+
+def test_a_loader_given_is_left_to_its_owner(strip):
+    s = strip()
+    s.window.shutdown()
+    assert all(owner is not s.loader for owner in retired._RETIRED)
