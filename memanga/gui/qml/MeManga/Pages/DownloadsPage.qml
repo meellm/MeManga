@@ -3,8 +3,10 @@ pragma ComponentBehavior: Bound
 // with the status line under it and, while there is work, "Pause all" and
 // "Cancel all" (only failed rows left: "Clear failed") at the right; then
 // one card with a row per chapter being downloaded, the "Up next" line and
-// a line per source that asked to wait. Tab: the header buttons, each
-// row's cancel, then each Resume link.
+// a line per source that asked to wait; then the history (its header 36
+// px under the card, the rows 6 px under the header). Tab: the header
+// buttons, each row's cancel, each Resume link, then the history's
+// filter, buttons, rows and "Show all".
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -17,6 +19,7 @@ Item {
     property alias scroller: scroller
     readonly property Item initialFocusItem: null
     readonly property DownloadsViewModel vm: App.downloads
+    readonly property DownloadHistoryViewModel history: vm ? vm.history : null
     // CSS clamp(40px, 5.6vw, 60px) and line-height 1.
     readonly property real headingPx: Math.max(40, Math.min(60, 0.056 * Window.width))
 
@@ -119,6 +122,30 @@ Item {
             width: parent ? parent.width : 0
             pal: root.pal
             vm: root.vm
+        }
+
+        Item {
+            width: 1
+            height: 36
+        }
+
+        HistoryHeader {
+            objectName: "historyHeader"
+            width: parent ? parent.width : 0
+            pal: root.pal
+            history: root.history
+        }
+
+        Item {
+            width: 1
+            height: 6
+        }
+
+        HistoryList {
+            objectName: "historyList"
+            width: parent ? parent.width : 0
+            pal: root.pal
+            history: root.history
         }
     }
 }

@@ -165,7 +165,8 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
                                       settings=services.settings)
     services.detail = DetailViewModel(services.controller, services.nav,
                                       dialogs=services.dialogs)
-    services.downloads = DownloadsViewModel(services.controller, dialogs=services.dialogs)
+    services.downloads = DownloadsViewModel(services.controller, dialogs=services.dialogs,
+                                            nav=services.nav)
     services.add_manga = AddMangaViewModel(services.controller, services.nav,
                                            services.dialogs)
     # "Add" on a search result opens the dialog filled in.

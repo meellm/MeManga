@@ -45,3 +45,6 @@ HeaderActions 1.0 downloading/HeaderActions.qml
 ActiveCard 1.0 downloading/ActiveCard.qml
 DownloadRow 1.0 downloading/DownloadRow.qml
 QueueLines 1.0 downloading/QueueLines.qml
+HistoryHeader 1.0 downloading/HistoryHeader.qml
+HistoryList 1.0 downloading/HistoryList.qml
+HistoryRow 1.0 downloading/HistoryRow.qml

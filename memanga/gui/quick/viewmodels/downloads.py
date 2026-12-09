@@ -8,7 +8,8 @@ source. Events carry an attempt id: an event of an attempt older than
 the one known for its chapter changes nothing. Counts, holds and the
 lines are refreshed together at most every ``REFRESH_MS``; row progress
 is applied at once. The view-model lives for the whole run, so rows
-exist before the page is first opened.
+exist before the page is first opened. It owns the page's history
+(``download_history``), which it tells when the page shows and hides.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from ..core.covers import hue_for, letter_for
 from ..core.errors import summarize_error
 from ..core.guard import guarded
 from ..models.downloads import ActiveDownloadsModel
+from .download_history import DownloadHistoryViewModel, size_text
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -55,11 +57,6 @@ def partial_text(partial: dict) -> str:
     total = partial.get("total") or 0
     return f"Saved · {missing} of {total} pages missing" if total \
         else f"Saved · {missing} pages missing"
-
-
-def size_text(mb: float) -> str:
-    """Megabytes under 1024, else gigabytes with one decimal."""
-    return f"{mb:.0f} MB" if mb < 1024 else f"{mb / 1024:.1f} GB"
 
 
 def history_totals(history, now: datetime) -> tuple[int, float]:
@@ -137,11 +134,13 @@ class DownloadsViewModel(QObject):
     emptied = Signal()  # the last row left
 
     def __init__(self, controller: Any = None, parent: QObject | None = None, *,
-                 dialogs: Any = None) -> None:
+                 dialogs: Any = None, nav: Any = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._dialogs = dialogs
+        self._nav = nav
         self._rows = ActiveDownloadsModel(self)
+        self._history = DownloadHistoryViewModel(controller, nav, self)
         # The newest attempt per chapter; outlives its row.
         self._attempts: dict[str, int] = {}
         # Waiting chapters in their order: task id -> (title, chapter).
@@ -168,16 +167,24 @@ class DownloadsViewModel(QObject):
                 self._subscriptions.append((event, handler))
                 controller.events.subscribe(event, handler)
             self._refresh()
+        if nav is not None:
+            nav.register("downloads", self._activate, self._deactivate)
+            if getattr(nav, "page", "") == "downloads":
+                self._history.activate()
 
     # ── what QML reads ──────────────────────────────────────────────
 
     def _get_rows(self) -> ActiveDownloadsModel:
         return self._rows
 
+    def _get_history(self) -> DownloadHistoryViewModel:
+        return self._history
+
     def _get_pause_label(self) -> str:
         return "Resume all" if self._values[PAUSED] else "Pause all"
 
     rows = Property(ActiveDownloadsModel, _get_rows, constant=True)
+    history = Property(DownloadHistoryViewModel, _get_history, constant=True)
     statusLine = Property(str, _value(STATUS), notify=changed)
     hasLiveWork = Property(bool, _value(LIVE), notify=changed)
     paused = Property(bool, _value(PAUSED), notify=changed)
@@ -188,6 +195,10 @@ class DownloadsViewModel(QObject):
 
     def close(self) -> None:
         """Stop following the bus; no timer fires after this."""
+        self._history.close()
+        if self._nav is not None:
+            self._nav.register("downloads", None, None)
+            self._nav = None
         controller = self._controller
         if controller is not None:
             for event, handler in self._subscriptions:
@@ -197,6 +208,14 @@ class DownloadsViewModel(QObject):
         for timer in list(self._lingers):
             timer.stop()
         self._lingers.clear()
+
+    # ── the page ────────────────────────────────────────────────────
+
+    def _activate(self, _params=None) -> None:
+        self._history.activate()
+
+    def _deactivate(self) -> None:
+        self._history.deactivate()
 
     # ── the bus ─────────────────────────────────────────────────────
 

@@ -1167,6 +1167,24 @@ The Downloads page's active downloads (DL01-DL06, DL10): `models/downloads.py`,
 Left for S19b: `pages/test_downloads_page.py::test_retry_failed_button_follows_the_records`
 and `test_history_shows_kindle_and_deletion_status`.
 
+## S19b
+
+The Downloads page's history (DL07 history by day, DL08 filter and retry
+failed, DL09 open folder, MO06 "Sent to Kindle"): `models/history.py`,
+`viewmodels/download_history.py` and the page's history section
+(`test_download_history.py`, `tests/qml/test_downloads_history.py`).
+Departures from the widget: failed records are rows of the history, a
+failed row's Retry lists its series again, the list shows the newest 50
+until "Show all", and history rows are never dismissed.
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_downloads_page.py::test_history_shows_kindle_and_deletion_status` | `test_download_history.py`, same name (the tag and "local copy deleted" in place of "Sent · deleted"; no "Read" for a deleted copy) |
+| `pages/test_downloads_page.py::test_retry_failed_button_follows_the_records` | `test_download_history.py`, same name (the label is "Retry n failed") |
+| The widget page's Completed tab (`_move_to_completed`; the "completed" rows of `pages/test_downloads_page.py` and `pages/test_pages.py::TestDownloadsPage`) | Replaced by design: saved chapters leave the active card and are rows of the history; `tests/qml/test_downloads_history.py::test_a_saved_row_offers_read` |
+| (no widget test) the merge, day labels, meta texts, filter, collapse, read, the folder and the refresh rules | `test_download_history.py` (all) |
+| (no widget test) the section | `tests/qml/test_downloads_history.py` (all) |
+
 
 ## S20
 
