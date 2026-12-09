@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import pytest
 
-from .test_add_manga_dialog import (BACKUP, PRIMARY, _box, _segments, _type, _wait_open,
-                                    adding)  # noqa: F401  (fixture)
+from .test_add_manga_dialog import (BACKUP, PRIMARY, _box, _group, _segments, _type,
+                                    _wait_open, adding)  # noqa: F401  (fixture)
 from .test_download_range import _flush
 from .test_library_shelf import _activate, _click, _key, _scene
 
@@ -258,7 +258,10 @@ def test_the_tab_walk_stays_in_the_name_dialog(qtbot, adding, quick_window, find
                                                assert_quiet):
     _activate(qtbot, quick_window)
     dialog = _open(qtbot, quick_window, find, adding)
-    names = dialog_walk(quick_window, dialog)
-    assert names[0] == "addName"
-    assert "dialogClose" in names and "addMode" in names
+    # Nothing picked yet, so "Add to library" is off; a segmented
+    # control's stop is its selected segment.
+    assert dialog_walk(quick_window, dialog) == [
+        "addName", "addChapter", "segment", "addCancel", "dialogClose", "segment"]
+    # The walk ends on its last stop (Shift+Tab from the first).
+    assert _group(quick_window.window.activeFocusItem()) == "addMode"
     assert_quiet(quick_window)

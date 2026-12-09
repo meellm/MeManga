@@ -379,13 +379,30 @@ def test_a_small_window_scrolls_the_panel(qtbot, adding, quick_window, find, ass
     assert_quiet(quick_window)
 
 
+def _group(item):
+    """The object name of the group that holds ``item`` (a segment's
+    segmented control)."""
+    item = item.parentItem()
+    while item is not None and not item.objectName():
+        item = item.parentItem()
+    return item.objectName() if item is not None else None
+
+
 def test_the_tab_walk_stays_in_the_link_dialog(qtbot, adding, quick_window, find, dialog_walk,
                                                assert_quiet):
+    from PySide6.QtCore import Qt
+
     _activate(qtbot, quick_window)
     dialog = _open(qtbot, quick_window, find, adding, ("One Piece", SUPPORTED, ""))
     qtbot.waitUntil(lambda: find(dialog, "addUrl").property("activeFocus") is True,
                     timeout=2000)
+    # A segmented control's stop is its selected segment.
     assert dialog_walk(quick_window, dialog) == [
         "addUrl", "addTitle", "addBackupToggle", "addBackupUrl", "addDelay", "addChapter",
-        "addStatus", "addCancel", "addConfirm", "dialogClose", "addMode"]
+        "segment", "addCancel", "addConfirm", "dialogClose", "segment"]
+    # The walk ends on its last stop (Shift+Tab from the first).
+    assert _group(quick_window.window.activeFocusItem()) == "addMode"
+    find(dialog, "addChapter").forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Tab)
+    assert _group(quick_window.window.activeFocusItem()) == "addStatus"
     assert_quiet(quick_window)
