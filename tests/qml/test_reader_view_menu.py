@@ -17,6 +17,11 @@ Item {
     property string ink: Theme.palette.ink
     property string bg: Theme.palette.bg
     property string off: Theme.palette.off
+    // The border of `target`, read here: Python has no converter for the
+    // border group.
+    property QtObject target: null
+    property color targetBorder: target ? target.border.color : "transparent"
+    property real targetBorderWidth: target ? target.border.width : -1
 }
 """
 DIRECTION = {"view_direction_rtl", "view_direction_ltr"}
@@ -86,6 +91,14 @@ def _closed(qtbot, menu):
     qtbot.waitUntil(lambda: menu.property("visible") is False, timeout=2000)
 
 
+def _escape(qtbot, quick_window, menu):
+    """Escape closes the open menu and nothing else: the reader stays (an
+    Escape the menu missed would go back and delete the page and menu)."""
+    _press(quick_window.window, _key("Key_Escape"))
+    assert quick_window.services.nav.property("page") == "reader"
+    _closed(qtbot, menu)
+
+
 def _active(qtbot, quick_window):
     window = quick_window.window
     window.requestActivate()
@@ -96,6 +109,9 @@ def _active(qtbot, quick_window):
 # 16
 def test_the_view_button(qtbot, make_view, quick_window, find, make_item, assert_quiet):
     probe = make_item(PROBE)
+    # Active, so Escape reaches the open menu (a macOS window is not
+    # active by itself).
+    _active(qtbot, quick_window)
     make_view("single")
     page, _strip = _open(qtbot, quick_window, find)
     view = find(page, "readerView")
@@ -112,14 +128,14 @@ def test_the_view_button(qtbot, make_view, quick_window, find, make_item, assert
     menu = _opened(qtbot, quick_window, find)
     assert _hex(fill.property("color")) == probe.property("ink").lower()
     assert _hex(text.property("color")) == probe.property("bg").lower()
-    _press(quick_window.window, _key("Key_Escape"))
-    _closed(qtbot, menu)
+    _escape(qtbot, quick_window, menu)
     assert_quiet(quick_window)
 
 
 # 17, 18
 def test_the_sections_follow_the_layout_and_the_menu_sits_below_view(
         qtbot, make_view, quick_window, find, assert_quiet):
+    _active(qtbot, quick_window)
     reader = make_view("continuous")
     page, _strip = _open(qtbot, quick_window, find)
     view = find(page, "readerView")
@@ -140,8 +156,7 @@ def test_the_sections_follow_the_layout_and_the_menu_sits_below_view(
         assert panel[0] + panel[2] == pytest.approx(_box(view)[0] + _box(view)[2], abs=1)
         assert panel[1] == pytest.approx(_box(view)[1] + 40, abs=1)
         assert panel[1] + panel[3] <= 750
-        _press(quick_window.window, _key("Key_Escape"))
-        _closed(qtbot, menu)
+        _escape(qtbot, quick_window, menu)
     assert_quiet(quick_window)
 
 
@@ -220,6 +235,7 @@ def test_the_menu_by_keyboard(qtbot, make_view, quick_window, find, assert_quiet
 # 22
 def test_first_page_alone_shows_and_changes_the_pairing(qtbot, make_view, quick_window, find,
                                                         named_items, assert_quiet):
+    _active(qtbot, quick_window)
     reader = make_view("double")
     page, _strip = _open(qtbot, quick_window, find)
     view = find(page, "readerView")
@@ -235,14 +251,14 @@ def test_first_page_alone_shows_and_changes_the_pairing(qtbot, make_view, quick_
     _click(quick_window.window, view)
     menu = _opened(qtbot, quick_window, find)
     assert toggle.property("checked") is False
-    _press(quick_window.window, _key("Key_Escape"))
-    _closed(qtbot, menu)
+    _escape(qtbot, quick_window, menu)
     assert_quiet(quick_window)
 
 
 # 23
 def test_reset_is_enabled_only_with_a_series_value(qtbot, make_view, quick_window, find,
                                                    assert_quiet):
+    _active(qtbot, quick_window)
     reader = make_view(None)
     page, _strip = _open(qtbot, quick_window, find)
     view = find(page, "readerView")
@@ -264,8 +280,7 @@ def test_reset_is_enabled_only_with_a_series_value(qtbot, make_view, quick_windo
     _click(quick_window.window, view)
     menu = _opened(qtbot, quick_window, find)
     assert _row(menu, "view_reset").property("enabled") is False
-    _press(quick_window.window, _key("Key_Escape"))
-    _closed(qtbot, menu)
+    _escape(qtbot, quick_window, menu)
     assert_quiet(quick_window)
 
 
@@ -286,7 +301,9 @@ def test_the_notice(qtbot, make_view, quick_window, find, make_item, assert_quie
     assert x + width / 2 == pytest.approx(550, abs=1)
     assert height == pytest.approx(text.property("implicitHeight") + 14, abs=2)
     assert _hex(notice.property("color")) == probe.property("sunk2").lower()
-    assert _hex(notice.property("border").property("color")) == probe.property("off").lower()
+    probe.setProperty("target", notice)
+    assert _hex(probe.property("targetBorder")) == probe.property("off").lower()
+    assert probe.property("targetBorderWidth") == pytest.approx(1)
     assert _hex(text.property("color")) == probe.property("ink").lower()
     # Its time is up: the timer's slot hides it.
     reader.vm.notice._on_timeout()

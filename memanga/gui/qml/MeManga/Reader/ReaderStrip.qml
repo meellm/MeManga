@@ -22,9 +22,13 @@ Flickable {
     // The page's key item: focus goes there when a Retry hides.
     required property Item keyTarget
 
-    // Set once the strip is complete. Its first size arrives while the
-    // Loader is still creating it, before the Connections below listen: a
-    // report then would lay out and ask for the saved place unheard.
+    // Set once the strip is complete and the change that made it has
+    // settled. Its first size arrives while the Loader is still creating
+    // it, before the Connections below listen: a report then would lay out
+    // and ask for the saved place unheard. And the page it is made in can
+    // still be changing size in the same pass (the title bar hides when
+    // the reader opens): a first layout then would fit the pages to a body
+    // 54 px short and fit them again after the resize pause.
     property bool ready: false
 
     function report() {
@@ -44,7 +48,9 @@ Flickable {
 
     onWidthChanged: report()
     onHeightChanged: report()
-    Component.onCompleted: {
+    Component.onCompleted: Qt.callLater(root.start)
+
+    function start() {
         ready = true
         report()
     }

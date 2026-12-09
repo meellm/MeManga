@@ -57,6 +57,21 @@ def _page_box(page, x):
     return pytest.approx((x, BODY_TOP + 18, *FITTED), abs=1)
 
 
+def _until_at(qtbot, strip, page, box):
+    """Wait until ``page``'s item is at ``box``: an item can be shown
+    before the last fit (a size change refits after the resize pause)."""
+    def at():
+        item = _item(strip, page)
+        return item is not None and _box(item) == box
+
+    try:
+        qtbot.waitUntil(at, timeout=2000)
+    except AssertionError:
+        item = _item(strip, page)
+        found = None if item is None else _box(item)
+        raise AssertionError(f"page {page} at {found}, body {_box(strip)}, not {box}") from None
+
+
 # 24
 def test_the_layout_buttons_sit_at_the_bars_right(qtbot, make_paged, quick_window, find,
                                                  named_items, make_item, assert_quiet):
@@ -111,7 +126,7 @@ def test_the_layout_buttons_switch_and_turn_by_keyboard(qtbot, make_paged, quick
     qtbot.waitUntil(lambda: vm.property("layout") == "single", timeout=2000)
     assert reader.config.entry(TITLE)["reader_mode"] == "single"
     _shown(qtbot, strip, [0])
-    assert _box(_item(strip, 0)) == _page_box(0, 330)
+    _until_at(qtbot, strip, 0, _page_box(0, 330))
     assert _focused(quick_window) == "layout_single"
     # Return on "Two-page spread": the cover alone, then a pair.
     _press(window, Qt.Key.Key_Tab)
@@ -150,7 +165,7 @@ def test_a_resize_centres_the_page_again(qtbot, make_paged, quick_window, find, 
     reader = make_paged("single")
     _page, strip = _open(qtbot, quick_window, find)
     _shown(qtbot, strip, [0])
-    assert _box(_item(strip, 0)) == _page_box(0, 330)
+    _until_at(qtbot, strip, 0, _page_box(0, 330))
     with qtbot.waitSignal(reader.vm.geometryChanged, timeout=3000):
         quick_window.window.resize(900, 750)
     qtbot.waitUntil(lambda: strip.property("contentWidth") == pytest.approx(900), timeout=2000)
@@ -165,7 +180,7 @@ def test_a_paged_chapter_reopens_at_its_saved_view(qtbot, make_paged, quick_wind
     _page, strip = _open(qtbot, quick_window, find)
     assert reader.vm.property("viewIndex") == 5
     _shown(qtbot, strip, [5])
-    assert _box(_item(strip, 5)) == _page_box(5, 330)
+    _until_at(qtbot, strip, 5, _page_box(5, 330))
     _until_sharp(qtbot, reader.vm, 5)
     assert 0 not in [page for page, _w, _h in reader.queued]
     assert_quiet(quick_window)
@@ -176,7 +191,7 @@ def test_a_wide_page_is_alone_in_double(qtbot, make_paged, quick_window, find, a
     _page, strip = _open(qtbot, quick_window, find)
     assert reader.vm.property("viewIndex") == 2  # (0), (1, 2), (3)
     _shown(qtbot, strip, [3])
-    assert _box(_item(strip, 3)) == pytest.approx((110, BODY_TOP + 18, 880, 660), abs=1)
+    _until_at(qtbot, strip, 3, pytest.approx((110, BODY_TOP + 18, 880, 660), abs=1))
     assert_quiet(quick_window)
 
 
