@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from .reader_fakes import Readers
-from .test_library_shelf import _activate, _laid_out, _scene
+from .test_library_shelf import _activate, _laid_out, _resize, _scene
 from .test_reader_strip import _open
 from .test_title_bar_chrome import _drag, _gap_after_brand
 from .test_window_buttons import FakeChrome, _box
@@ -66,8 +66,9 @@ def test_the_title_bar_reports_its_controls_and_again_after_a_resize(qtbot, syst
     _laid_out(quick_window)
     for width in (window.width(), window.width() + 200):
         if width != window.width():
-            window.resize(width, window.height())
-            qtbot.waitUntil(lambda w=width: window.width() == w, timeout=2000)
+            # The window's own width changes at once; the bars follow when
+            # the resize event reaches the content item.
+            _resize(qtbot, quick_window, width, window.height())
         _laid_out(quick_window)
         items = [find(window, name) for name in TITLE_ITEMS]
         want = [_box(item) for item in items if _shown(item)]
