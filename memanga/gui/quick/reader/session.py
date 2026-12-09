@@ -8,19 +8,25 @@ a slower one is ``opening`` and opens when the indexer reports back, with
 "Opening chapter…" due once ``OPENING_NOTICE_MS`` have passed. Only the
 chapter asked for last ever opens; leaving or shutting down waits for
 nothing.
+
+The place in the chapter: an open reads the saved one (``saved``); the
+place is saved ``AUTOSAVE_MS`` after the user moved it (a throttle, never
+restarted while it runs), and when the chapter is left, another opens or
+the application closes. The window's place comes from ``position_source``.
 """
 
 from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from ...pages.reader_pages import ChapterIndexer, FilesInUse, IndexJob, PageRef, index_chapter
 from . import artifact
 from .credit import chapter_credit
+from .position import Saved, read_saved, record_for
 
 logger = logging.getLogger("memanga.gui.quick")
 
@@ -30,6 +36,8 @@ logger = logging.getLogger("memanga.gui.quick")
 OPEN_GRACE_MS = 50
 OPENING_NOTICE_MS = 150
 ENTER_GRACE_MS = 0
+# The place is saved this long after the user's first unsaved move.
+AUTOSAVE_MS = 2000
 
 IDLE, OPENING, OPEN, FAILED = "idle", "opening", "open", "failed"
 
@@ -49,10 +57,12 @@ class ReaderSession(QObject):
     ``changed``, which is emitted once per transition."""
 
     changed = Signal()
+    position_saved = Signal()  # a save wrote (or cleared) the place
 
     def __init__(self, controller: Any = None, parent: QObject | None = None, *,
                  files: FilesInUse | None = None,
-                 indexer: ChapterIndexer | None = None) -> None:
+                 indexer: ChapterIndexer | None = None,
+                 autosave_timer: Any = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self.state = IDLE
@@ -64,6 +74,14 @@ class ReaderSession(QObject):
         self.credit = ""
         self.failure = ""
         self.serial = 0
+        # The place saved for the open chapter (None: its start).
+        self.saved: Saved | None = None
+        # Set once the chapter was marked read in this visit (S58): its
+        # place is not saved again.
+        self.read_marked = False
+        # Returns (anchor, y, maximum, restoring) of the window, or None.
+        self.position_source: Callable[[], tuple | None] | None = None
+        self._series = ""
         self.files = files if files is not None else FilesInUse()
         self._indexer = indexer if indexer is not None else ChapterIndexer(self.files, parent=self)
         self._indexer.indexed.connect(self._on_indexed)
@@ -73,6 +91,12 @@ class ReaderSession(QObject):
         self._notice_timer = QTimer(self)
         self._notice_timer.setSingleShot(True)
         self._notice_timer.timeout.connect(self._on_notice_timeout)
+        if autosave_timer is None:
+            autosave_timer = QTimer(self)
+            autosave_timer.setSingleShot(True)
+            autosave_timer.setInterval(AUTOSAVE_MS)
+        self._autosave_timer = autosave_timer
+        self._autosave_timer.timeout.connect(self._on_autosave)
 
     # ── requests ────────────────────────────────────────────────────
 
@@ -82,7 +106,11 @@ class ReaderSession(QObject):
         series is not in the library). ``entering``: from another page."""
         if self._closed:
             return
+        self._leave_chapter()
         self.serial += 1
+        self.saved = None
+        self.read_marked = False
+        self._series = str(manga.get("title", "")) if manga is not None else ""
         self._notice_timer.stop()
         self._indexer.cancel()
         self._job = None
@@ -135,20 +163,71 @@ class ReaderSession(QObject):
         self.changed.emit()
 
     def leave(self) -> None:
-        """The reader is left: nothing still opening opens."""
+        """The reader is left: the place is saved and nothing still opening
+        opens."""
+        self._leave_chapter()
         was = (self.state, self.notice, bool(self.pages))
         self._stop()
         if was != (IDLE, False, False):
             self.changed.emit()
 
     def shutdown(self) -> None:
-        """Application close: nothing opens after this; no worker is
-        waited for."""
+        """Application close: the place is saved, then nothing opens after
+        this; no worker is waited for."""
+        if not self._closed:
+            self._leave_chapter()
         self._closed = True
         self._stop()
         self._indexer.shutdown()
 
+    def save_position(self) -> None:
+        """Write the open chapter's place (clear it at the start). Nothing
+        for a chapter without pages or read in this visit, without a place,
+        or while the saved place is still being restored (never left)."""
+        if (self.state != OPEN or not self.pages or self.read_marked or not self._series
+                or self.position_source is None or self._controller is None):
+            return
+        place = self.position_source()
+        if place is None:
+            return
+        anchor, y, maximum, restoring = place
+        if restoring:
+            return
+        state = self._controller.state
+        record = record_for(anchor, y, maximum, len(self.pages))
+        if record is None:
+            state.clear_reader_position(self._series, self.chapter)
+        else:
+            state.set_reader_position(self._series, self.chapter, **record)
+        self.position_saved.emit()
+
+    def note_position_change(self) -> None:
+        """The user moved the place: save it within AUTOSAVE_MS of the first
+        unsaved move (the timer is not restarted while it runs)."""
+        if (self.read_marked or not self.pages or self._closed
+                or self._autosave_timer.isActive()):
+            return
+        self._autosave_timer.start()
+
     # ── internals ───────────────────────────────────────────────────
+
+    def _leave_chapter(self) -> None:
+        """Before the open chapter is left, replaced or closed: no autosave
+        is due any more, and its place is saved now."""
+        self._autosave_timer.stop()
+        try:
+            self.save_position()
+        except Exception:
+            logger.exception("The reading position of chapter %s could not be saved",
+                             self.chapter)
+
+    def _on_autosave(self) -> None:
+        try:
+            if not self._closed and not self.read_marked and self.pages:
+                self.save_position()
+        except Exception:
+            logger.exception("The reading position of chapter %s could not be saved",
+                             self.chapter)
 
     def _stop(self) -> None:
         self._notice_timer.stop()
@@ -188,6 +267,10 @@ class ReaderSession(QObject):
         self._job = None
         self.notice = False
         self.pages = list(pages)
+        if self.pages and self._series:
+            state = self._controller.state
+            self.saved = read_saved(state.get_reader_position(self._series, self.chapter),
+                                    len(self.pages))
         if not self.pages:
             self.state = FAILED
             if self._unavailable:

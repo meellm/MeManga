@@ -698,3 +698,34 @@ Not needed:
 - `pages/test_reader_lazy_loading.py::TestPixmapCache::test_decodes_off_thread_and_delivers_on_gui_thread`
   and `test_reset_makes_results_stale`: they test `PageLoader`, which
   is reused unchanged (its widget tests stay).
+
+## S52
+
+The place in the chapter (restore, save, autosave) and failed pages
+(slot, Retry, R).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_reader_lazy_loading.py::TestReaderLazyLoading::test_continuous_resume_decodes_restored_position` | `reader/test_window.py::test_continuous_resume_decodes_restored_position`, `tests/qml/test_reader_strip.py::test_a_chapter_reopens_where_it_was_left` |
+| `pages/test_reader_lazy_loading.py::TestAnchoredPosition::test_position_saves_and_restores_as_an_anchor` | `reader/test_position.py::test_position_saves_and_restores_as_an_anchor`, `tests/qml/test_reader_strip.py::test_the_place_is_saved_on_leaving_and_cleared_at_the_top` |
+| `pages/test_reader_lazy_loading.py::TestAnchoredPosition::test_legacy_and_stale_records` | `reader/test_position.py::test_legacy_and_stale_records`, `reader/test_window.py::test_a_ratio_record_resolves_through_the_real_layout` |
+| `pages/test_reader_lazy_loading.py::TestAnchoredPosition::test_late_size_correction_above_keeps_the_place` | `reader/test_window.py::test_real_sizes_lay_out_again_once_holding_the_position` (S51) |
+| `pages/test_reader_lazy_loading.py::TestReaderLazyLoading::test_failed_small_page_keeps_its_message_readable` | `reader/test_window.py::test_failed_small_page_keeps_its_message_readable`, `test_a_too_large_small_page_gets_the_smaller_slot` |
+| `pages/test_reader_lazy_loading.py::TestRetry::test_failed_page_retries_once_per_request` | `reader/test_window.py::test_failed_page_retries_once_per_request` |
+| `pages/test_reader_lazy_loading.py::TestRetry::test_retry_keeps_the_reading_position` | `reader/test_window.py::test_retry_keeps_the_reading_position` |
+| `pages/test_reader_lazy_loading.py::TestRetry::test_page_over_the_limit_is_known_at_layout_and_never_decoded` | `reader/test_window.py::test_over_limit_page_says_it_is_too_large` (S51), `test_a_too_large_page_is_never_retried` |
+| `pages/test_reader_lazy_loading.py::TestRetry::test_stale_raster_failure_keeps_the_page` | `reader/test_window.py::test_a_failure_at_a_raster_no_longer_wanted_is_ignored` (S51) |
+| `pages/test_reader_seek.py::TestAutosave::test_a_turn_is_saved_within_the_interval_without_a_flush` | `reader/test_session.py::test_the_autosave_starts_once_and_saves` |
+| `pages/test_reader_seek.py::TestAutosave::test_resting_on_the_first_view_writes_nothing` | `reader/test_session.py::test_nothing_is_saved_while_restoring_read_or_without_pages`, `test_a_save_at_the_start_clears_the_record` |
+| `pages/test_reader_seek.py::TestAutosave::test_scrolling_inside_one_tall_page_saves` | `test_reader_vm.py::test_only_the_users_moves_start_the_autosave` (a viewport height inside one page) |
+| `pages/test_reader_seek.py::TestAutosave::test_teardown_never_writes_for_an_old_or_finished_chapter` | `reader/test_session.py::test_leaving_another_open_and_shutdown_save_the_chapter_left`, `test_nothing_is_saved_while_restoring_read_or_without_pages` |
+| `pages/test_reader_boundary.py::TestRetryButtonsAndTabOrder::test_a_chapter_opens_without_retry_buttons`, `test_the_first_failure_makes_one_button`, `test_a_page_over_the_limit_gets_no_button`, `test_tab_reaches_retry_in_page_order_before_the_panel` (the page order part) | `tests/qml/test_reader_strip.py::test_a_failed_page_says_so_and_retries` |
+| `pages/test_reader_boundary.py::TestFocusParking::test_space_on_a_retry_that_fails_again`, `test_r_with_a_retry_focused` | `tests/qml/test_reader_strip.py::test_a_failed_page_says_so_and_retries` (Enter on Retry, then R; focus stays on the page) |
+| `pages/test_reader_boundary.py::TestRetryKeys` (R) | `test_reader_vm.py::test_r_retries_the_failed_pages_on_screen` |
+
+Left for later slices:
+- `pages/test_reader_lazy_loading.py::TestAnchoredPosition::test_zoom_keeps_the_page_and_offset_at_the_top`: S55.
+- `pages/test_reader_lazy_loading.py::TestAnchoredPosition::test_layout_switch_keeps_the_page`: S53.
+- `pages/test_reader_boundary.py::TestRetryButtonsAndTabOrder` (the panel and paged parts),
+  `TestFocusParking` (panels, zoom, chapter change, paged): S53, S55, S58.
+- `pages/test_reader_boundary.py::TestRetryKeys` (the other reading keys): S56.

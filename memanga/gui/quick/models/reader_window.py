@@ -14,7 +14,7 @@ QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
 
 ROLES = ("key", "page", "pageX", "pageY", "pageWidth", "pageHeight", "pageState", "tiles",
-         "label", "message", "a11yDescription")
+         "label", "message", "a11yDescription", "canRetry")
 PAGE = 1
 
 

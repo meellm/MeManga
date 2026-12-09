@@ -1,10 +1,12 @@
 pragma ComponentBehavior: Bound
 // One page of the strip (a row of App.reader.window). Until its pixels
 // are in memory it is the stand-in: diagonal bands of pg1 / pg2 with
-// "Page N" (or why the page is not shown) in the mono face. Its pixels
-// are one image per tile, placed so tiles meet without a seam and stretch
-// with the page while a sharper raster is on its way.
+// "Page N" in the mono face; a page that is not shown says why over it
+// (ReaderPageFailure). Its pixels are one image per tile, placed so tiles
+// meet without a seam and stretch with the page while a sharper raster is
+// on its way.
 import QtQuick
+import MeManga.Backend
 import MeManga.Controls
 import MeManga.Theme
 
@@ -21,7 +23,11 @@ Item {
     required property string label
     required property string message
     required property string a11yDescription
+    required property bool canRetry
+    required property ReaderViewModel vm
+    required property Item keyTarget
     property Scheme pal: Theme.palette
+    readonly property bool failed: pageState === "failed" || pageState === "tooLarge"
 
     // "#rrggbb" without the "#", for the band tile's id.
     function hex(colour) {
@@ -65,8 +71,9 @@ Item {
             objectName: "pageStandInText"
             anchors.fill: parent
             anchors.margins: 8
+            visible: !root.failed
             pal: root.pal
-            text: root.message !== "" ? root.message : root.label
+            text: root.label
             font: Theme.mono(13)
             tone: "ink3"
             wrapMode: Text.Wrap
@@ -74,6 +81,20 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             verticalAlignment: Text.AlignVCenter
             Accessible.ignored: true
+        }
+    }
+
+    Loader {
+        objectName: "pageFailureLoader"
+        anchors.fill: parent
+        active: root.failed
+        sourceComponent: ReaderPageFailure {
+            vm: root.vm
+            keyTarget: root.keyTarget
+            page: root.page
+            message: root.message
+            canRetry: root.canRetry
+            pal: root.pal
         }
     }
 

@@ -7,6 +7,11 @@ continuous strip: the visible pages, ``PAGE_PREFETCH_AHEAD`` ahead and
 slack each side. Pages are decoded on the worker pool of the reused
 ``PageLoader``; only the kept range has rows (``rows()``), and only shown
 pages hold pixels besides the cache.
+
+A chapter opens at its saved place (``open(pages, saved)``), resolved at
+the first layout. A page that could not be loaded keeps a slot of at least
+``FAILED_SLOT`` (``TOO_LARGE_SLOT`` without Retry) for its message; a slot
+that grew is restacked with the reading position held.
 """
 
 from __future__ import annotations
@@ -18,12 +23,13 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QImage
 
 from ....image_limits import exceeds_pixel_limit
-from ...pages.reader_layout import (capture_anchor, dominant_page, prefetch_window, raster_size,
-                                     resolve_anchor, visible_range)
+from ...pages.reader_layout import (Anchor, capture_anchor, dominant_page, prefetch_window,
+                                     raster_size, resolve_anchor, visible_range)
 from ...pages.reader_pages import DECODE_TOO_LARGE, FilesInUse, PageLoader, PageRef
 from ..providers.page_maths import page_id, tile_rects
 from .image_cache import ImageCache
-from .strip import StripGeometry, column_width, lay_out, shape_sizes
+from .position import Saved
+from .strip import StripGeometry, column_width, lay_out, shape_sizes, with_minimums
 
 logger = logging.getLogger("memanga.gui.quick")
 
@@ -35,6 +41,10 @@ EMPTY, SHARP, PREVIEW, FAILED, TOO_LARGE = "empty", "sharp", "preview", "failed"
 DESCRIPTIONS = {EMPTY: "Loading", SHARP: "Shown", PREVIEW: "Shown, sharpening",
                 FAILED: "Couldn't be loaded", TOO_LARGE: "Too large to show"}
 PAGE_SOURCE = "image://page/"
+# The smallest slot of a page that could not be loaded: its message over a
+# Retry button, or the message alone for a page too large to show.
+FAILED_SLOT = (240, 96)
+TOO_LARGE_SLOT = (240, 64)
 
 
 def _defer(fn: Callable[[], None]) -> None:
@@ -90,6 +100,49 @@ class PageWindow(QObject):
             return []
         return [self._row(page, geometry) for page in range(low, high + 1)]
 
+    def viewport_height(self) -> int:
+        return self._viewport[1] if self._viewport is not None else 0
+
+    def maximum(self) -> float:
+        """The largest scroll position: the content less the viewport."""
+        if self.geometry is None or self._viewport is None:
+            return 0.0
+        return float(max(0, self.geometry.content_height - self._viewport[1]))
+
+    def anchor(self) -> Anchor | None:
+        """The page at the top of the view and the fraction of it scrolled
+        past; while restoring, the saved place (None for an older ratio
+        record not yet resolved)."""
+        if self.restoring:
+            return self._start.anchor if self._start is not None else None
+        geometry = self.geometry
+        if geometry is None or not self.pages:
+            return None
+        return capture_anchor(geometry.offsets, geometry.heights, self.y)
+
+    def place(self) -> tuple[int, float] | None:
+        """(anchor page, scroll position) of the view; None without one."""
+        anchor = self.anchor()
+        if anchor is None or self.geometry is None:
+            return None
+        return (anchor.page, self.y)
+
+    def position(self) -> tuple[Anchor, float, float, bool] | None:
+        """What a save needs: the anchor, its scroll position, the largest
+        scroll position and whether the saved place is still being
+        restored. None when there is no place."""
+        if not self.pages:
+            return None
+        if self.restoring:
+            anchor = self._start.anchor if self._start is not None else None
+            return (anchor or Anchor(0, 0.0), 0.0, 0.0, True)
+        anchor = self.anchor()
+        if anchor is None:
+            return None
+        geometry = self.geometry
+        y = float(resolve_anchor(geometry.offsets, geometry.heights, anchor))
+        return (anchor, y, self.maximum(), False)
+
     def image(self, serial: int, page: int, width: int, height: int) -> QImage | None:
         """The pixels of ``page`` at a ``width`` x ``height`` raster of
         chapter ``serial``: what the page shows, else the cache's."""
@@ -103,13 +156,18 @@ class PageWindow(QObject):
 
     # ── requests ────────────────────────────────────────────────────
 
-    def open(self, pages: list[PageRef]) -> None:
-        """Show ``pages`` (a new chapter) from its top."""
+    def open(self, pages: list[PageRef], saved: Saved | None = None) -> None:
+        """Show ``pages`` (a new chapter) from its top, or from ``saved``
+        once the first layout can resolve it."""
         self._loader.reset()
         self._cache.clear()
         self._resize_timer.stop()
         self._reset_state()
         self.pages = list(pages)
+        if saved is not None and (saved.ratio is not None or (
+                saved.anchor is not None and (saved.anchor.page, saved.anchor.offset) != (0, 0.0))):
+            self._start = saved
+            self.restoring = True
         self.page_sizes = shape_sizes(self.pages)
         # A page whose header declares more than the pixel limit is never
         # decoded: it shows its message from the start.
@@ -119,7 +177,8 @@ class PageWindow(QObject):
         if self._viewport is not None:
             self._lay_out()
             self._announce_geometry()
-            self.scroll_requested.emit(0.0)
+            # The first decodes are those of the restored place.
+            self.scroll_requested.emit(self._resolve_start())
             self._update()
         self._announce()
 
@@ -152,6 +211,8 @@ class PageWindow(QObject):
         if old is None or self.geometry is None:
             self._lay_out()
             self._announce_geometry()
+            if self._start is not None:
+                self.scroll_requested.emit(self._resolve_start())
             self._update()
             self._announce()
             return
@@ -168,9 +229,14 @@ class PageWindow(QObject):
         self._update()
         self._announce()
 
-    def scrolled(self, y: float) -> None:
-        """The strip's top is at ``y``. Returns at once when neither the
-        visible pages nor the travel changed."""
+    def scrolled(self, y: float, by_user: bool = False) -> None:
+        """The strip's top is at ``y`` (``by_user``: not the reader's own
+        move). Returns at once when neither the visible pages nor the
+        travel changed. The user scrolling before the saved place could be
+        resolved wins over it."""
+        if by_user and self._start is not None:
+            self._start = None
+            self.restoring = False
         self.y = float(y)
         geometry = self.geometry
         if geometry is None or self._viewport is None:
@@ -188,6 +254,35 @@ class PageWindow(QObject):
         self._update()
         self._announce()
 
+    def retry(self, page: int) -> bool:
+        """Try a page that could not be loaded once more: back to its
+        stand-in at its layout size (restacked with the position held when
+        its slot had grown), one request. Never a page too large to show.
+        True when asked."""
+        if (page not in self.failed or page in self.too_large
+                or not 0 <= page < len(self.pages)):
+            return False
+        self.failed.discard(page)
+        self.shown.pop(page, None)
+        if not self._restack():
+            self._announce()
+        raster = self.rasters.get(page)
+        if raster is not None:
+            self._loader.request(page, self.pages[page], raster[0], raster[1])
+        return True
+
+    def retry_visible(self) -> int:
+        """Retry every such page on screen; how many were asked."""
+        geometry = self.geometry
+        if geometry is None or self._viewport is None or not self.pages:
+            return 0
+        visible = visible_range(geometry.offsets, geometry.heights, int(self.y),
+                                self._viewport[1])
+        if visible is None:
+            return 0
+        return sum(self.retry(page) for page in range(visible[0], visible[1] + 1)
+                   if page in self.failed and page not in self.too_large)
+
     # ── internals ───────────────────────────────────────────────────
 
     def _reset_state(self) -> None:
@@ -196,6 +291,10 @@ class PageWindow(QObject):
         self.too_large: set[int] = set()
         self.failed: set[int] = set()
         self.geometry: StripGeometry | None = None
+        # The layout before failed pages' slots grew (rasters follow it).
+        self._base: StripGeometry | None = None
+        self._start: Saved | None = None
+        self.restoring = False
         self.rasters: dict[int, tuple[int, int]] = {}
         # page -> (cache key, image) of what its item displays.
         self.shown: dict[int, tuple[tuple, QImage]] = {}
@@ -213,18 +312,60 @@ class PageWindow(QObject):
         self._reset_state()
 
     def _lay_out(self) -> None:
-        self.geometry = lay_out(self.page_sizes, self._viewport[0])
+        self._base = lay_out(self.page_sizes, self._viewport[0])
+        self.geometry = with_minimums(self._base, self._minimums())
         self._set_rasters()
 
+    def _minimums(self) -> dict[int, tuple[int, int]]:
+        return {page: TOO_LARGE_SLOT if page in self.too_large else FAILED_SLOT
+                for page in self.failed}
+
+    def _restack(self) -> bool:
+        """Lay the slots out again after a page failed or was retried,
+        holding the position; False when no slot changed."""
+        if self._base is None or self.geometry is None:
+            return False
+        geometry = with_minimums(self._base, self._minimums())
+        if geometry == self.geometry:
+            return False
+
+        def change() -> None:
+            self.geometry = geometry
+
+        self._hold_position(change)
+        return True
+
+    def _resolve_start(self) -> float:
+        """The scroll position of the saved place at the first layout
+        (0 without one); the place is then no longer being restored."""
+        start, self._start = self._start, None
+        self.restoring = False
+        geometry = self.geometry
+        y = 0.0
+        if start is not None and geometry is not None:
+            anchor = start.anchor
+            if anchor is None and start.ratio is not None and self.maximum() > 0:
+                # An older record: a fraction of the scroll range.
+                anchor = capture_anchor(geometry.offsets, geometry.heights,
+                                        start.ratio * self.maximum())
+            if anchor is not None and (anchor.page, anchor.offset) != (0, 0.0):
+                y = min(float(resolve_anchor(geometry.offsets, geometry.heights, anchor)),
+                        self.maximum())
+        self.y = y
+        if self._viewport is not None and geometry is not None:
+            self.travel_page = dominant_page(geometry.offsets, geometry.heights, int(y),
+                                             self._viewport[1])
+        return y
+
     def _set_rasters(self) -> None:
-        sizes = self.geometry.sizes
+        sizes = self._base.sizes
         self.rasters = {i: raster_size(sizes[i], self.page_sizes[i], self._ratio)
                         for i in range(len(sizes))}
 
     def _refresh_rasters(self) -> None:
         """Another pixel ratio: same layout, new rasters; the pixels on
         screen stay (as previews) until the new ones arrive."""
-        if self.geometry is not None:
+        if self._base is not None:
             self._set_rasters()
             self._last_window = None
 
@@ -317,7 +458,8 @@ class PageWindow(QObject):
             if reason == DECODE_TOO_LARGE:
                 self.too_large.add(page)
             self.shown.pop(page, None)
-            self._announce()
+            if not self._restack():
+                self._announce()
             return
         if self._correct_page_size(page, natural_w, natural_h):
             return  # laid out again at the real size; requested anew
@@ -392,7 +534,7 @@ class PageWindow(QObject):
         width, height = geometry.sizes[page]
         return (str(page), page, geometry.x(page), geometry.offsets[page], width, height,
                 state, self._tiles(page), f"Page {page + 1}", self._message(page, state),
-                DESCRIPTIONS[state])
+                DESCRIPTIONS[state], state == FAILED)
 
     def _announce_geometry(self) -> None:
         size = (self.content_width, self.content_height)

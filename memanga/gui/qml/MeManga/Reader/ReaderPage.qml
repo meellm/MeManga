@@ -92,6 +92,7 @@ FocusScope {
             sourceComponent: ReaderStrip {
                 vm: root.vm
                 pal: root.pal
+                keyTarget: root.initialFocusItem
             }
         }
 

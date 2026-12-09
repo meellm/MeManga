@@ -8,11 +8,18 @@ Esc goes back to the series through :meth:`key`, the entry point every
 reading key goes through. The strip reports its size (:meth:`viewport`)
 and every scroll (:meth:`scrolled`); page pixels reach it through the
 ``page`` image provider, which calls :meth:`page_image`.
+
+A scroll the reader asks for itself (``scrollRequested``, a new content
+size) is its own; every other one is the user's, and only the user's moves
+start the position autosave. The place is saved before the window lets go
+of the chapter (leaving, another chapter, closing). ``R`` and a page's
+Retry button try failed pages again.
 """
 
 from __future__ import annotations
 
 import logging
+from contextlib import contextmanager
 from typing import Any
 
 from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
@@ -101,6 +108,12 @@ class ReaderViewModel(QObject):
         # The session serial whose pages the window shows (None: none).
         self._handed: int | None = None
         self._values = values(self._session)
+        # True while the strip moves by the reader's own request.
+        self._own = False
+        # (anchor page, y) of the last save or own move: the autosave base.
+        self._base: tuple[int, float] | None = None
+        self._session.position_source = self._window.position
+        self._session.position_saved.connect(self._on_position_saved)
         self._window.rows_changed.connect(self._on_rows_changed)
         self._window.geometry_changed.connect(self._on_geometry_changed)
         self._window.scroll_requested.connect(self._on_scroll_requested)
@@ -169,9 +182,13 @@ class ReaderViewModel(QObject):
         """A key pressed on the reader; True when it was used. Never
         raises."""
         try:
-            if (key == Qt.Key.Key_Escape.value and not autoRepeat
-                    and modifiers == Qt.KeyboardModifier.NoModifier.value):
+            plain = not autoRepeat and modifiers == Qt.KeyboardModifier.NoModifier.value
+            if key == Qt.Key.Key_Escape.value and plain:
                 self.back()
+                return True
+            if key == Qt.Key.Key_R.value and plain:
+                # The failed pages on screen (S56 moves this to the key map).
+                self._window.retry_visible()
                 return True
             return False
         except Exception:
@@ -191,16 +208,27 @@ class ReaderViewModel(QObject):
         """The strip's top is at ``y`` (once per scroll frame). Never
         raises."""
         try:
-            self._window.scrolled(y)
+            by_user = not self._own
+            self._window.scrolled(y, by_user)
+            self._note_move(by_user)
         except Exception:
             logger.exception("The reader could not follow the scroll")
+
+    @Slot(int)
+    def retry(self, page: int) -> None:
+        """A page's Retry button. Never raises."""
+        try:
+            self._window.retry(page)
+        except Exception:
+            logger.exception("The reader could not retry page %s", page)
 
     def close(self) -> None:
         """Stop following the page changes; nothing opens after this."""
         if self._nav is not None:
             self._nav.register(PAGE, None, None)
-        self._window.shutdown()
+        # The session saves the place from the window first.
         self._session.shutdown()
+        self._window.shutdown()
 
     # ── internals ───────────────────────────────────────────────────
 
@@ -227,6 +255,7 @@ class ReaderViewModel(QObject):
 
     def _deactivate(self) -> None:
         self._inside = False
+        # Saves the place while the window still holds it.
         self._session.leave()
         # The strip goes with the page; the next visit reports its own.
         self._window.set_viewport(0, 0, 1)
@@ -249,7 +278,8 @@ class ReaderViewModel(QObject):
         if session.state == OPEN:
             if self._handed != serial:
                 self._handed = serial
-                self._window.open(session.pages)
+                self._base = None
+                self._window.open(session.pages, getattr(session, "saved", None))
         elif self._handed is not None:
             self._handed = None
             self._window.close()
@@ -261,7 +291,36 @@ class ReaderViewModel(QObject):
             logger.exception("The reader could not show its pages")
 
     def _on_geometry_changed(self) -> None:
-        self.geometryChanged.emit()
+        # A new content size may move the strip (clamped): the reader's own.
+        with self._owning():
+            self.geometryChanged.emit()
 
     def _on_scroll_requested(self, y: float) -> None:
-        self.scrollRequested.emit(float(y))
+        with self._owning():
+            self.scrollRequested.emit(float(y))
+
+    @contextmanager
+    def _owning(self):
+        previous, self._own = self._own, True
+        try:
+            yield
+        finally:
+            self._own = previous
+
+    def _note_move(self, by_user: bool) -> None:
+        """The widget's ``_note_strip_move``: a user's move to another
+        anchor page, or a viewport height or more from the base, starts
+        the autosave; the reader's own moves set the base."""
+        place = self._window.place()
+        if place is None:
+            return
+        base = self._base
+        if not by_user or base is None:
+            self._base = place
+            return
+        if (place[0] != base[0]
+                or abs(place[1] - base[1]) >= max(1, self._window.viewport_height())):
+            self._session.note_position_change()
+
+    def _on_position_saved(self) -> None:
+        self._base = self._window.place()

@@ -10,15 +10,18 @@ from dataclasses import replace
 
 import pytest
 
+from memanga.gui.pages.reader_layout import Anchor
 from memanga.gui.pages.reader_pages import DECODE_TOO_LARGE
 from memanga.gui.quick.reader.image_cache import ImageCache
-from memanga.gui.quick.reader.window import EMPTY, FAILED, PREVIEW, SHARP, TOO_LARGE, PageWindow
+from memanga.gui.quick.reader.position import Saved
+from memanga.gui.quick.reader.window import (EMPTY, FAILED, PREVIEW, SHARP, TOO_LARGE,
+                                             PageWindow)
 
 from .page_fakes import FakeLoader, deliver, image, pages
 
 WIDTH, HEIGHT = 1100, 696
 RASTER = (720, 1080)  # an 800 x 1200 page in the medium column, ratio 1
-STATE, TILES, MESSAGE, DESCRIPTION = 6, 7, 9, 10
+STATE, TILES, MESSAGE, DESCRIPTION, CAN_RETRY = 6, 7, 9, 10, 11
 
 
 def key(page, raster=RASTER):
@@ -28,7 +31,7 @@ def key(page, raster=RASTER):
 class Strip:
     """A window on a fake loader, its deferred passes and its signals."""
 
-    def __init__(self, refs, *, cache=None, ratio=1.0, viewport=(WIDTH, HEIGHT)):
+    def __init__(self, refs, *, cache=None, ratio=1.0, viewport=(WIDTH, HEIGHT), saved=None):
         self.loader = FakeLoader()
         self.deferred = []
         self.window = PageWindow(None, loader=self.loader, cache=cache,
@@ -41,7 +44,7 @@ class Strip:
         self.window.rows_changed.connect(lambda: self.signals.append("rows"))
         if viewport is not None:
             self.window.set_viewport(viewport[0], viewport[1], ratio)
-        self.window.open(refs)
+        self.window.open(refs, saved)
 
     def row(self, page):
         for row in self.window.rows():
@@ -406,3 +409,161 @@ def test_reader_never_scales_images_on_the_interface_thread():
     assert len(sources) >= 6
     for source in sources:
         assert "scaled(" not in source.read_text(encoding="utf-8"), source.name
+
+
+# ── S52: the saved place, failed slots, Retry ───────────────────────
+
+CHAPTER_HEIGHT = 40 * 1080 + 40
+MAXIMUM = CHAPTER_HEIGHT - HEIGHT
+
+
+# 5
+def test_continuous_resume_decodes_restored_position(strip):
+    s = strip(saved=Saved(anchor=Anchor(12, 0.4)))
+    y = 12 * 1080 + 0.4 * 1080
+    assert s.scrolls == [pytest.approx(y)]
+    assert s.signals.index("geometry") < s.signals.index("scroll")
+    assert s.loader.requests[:2] == [key(12), key(13)]
+    assert all(request[0] >= 11 for request in s.loader.requests)
+    assert s.window.restoring is False
+    assert s.window.anchor() == Anchor(12, pytest.approx(0.4))
+
+
+def test_a_saved_place_past_the_range_stops_at_its_end(strip):
+    s = strip(saved=Saved(anchor=Anchor(39, 0.9)))
+    assert s.scrolls == [pytest.approx(MAXIMUM)]
+
+
+# 6
+def test_a_ratio_record_resolves_through_the_real_layout(strip):
+    s = strip(viewport=None, saved=Saved(ratio=0.5))
+    assert s.scrolls == []
+    s.window.set_viewport(WIDTH, HEIGHT, 1.0)
+    assert s.scrolls == [pytest.approx(0.5 * MAXIMUM, abs=1)]
+    assert s.window.anchor().page == int(0.5 * MAXIMUM) // 1080
+
+
+# 7
+def test_the_user_scrolling_first_drops_the_saved_place(strip):
+    s = strip(viewport=None, saved=Saved(anchor=Anchor(12, 0.4)))
+    s.window.scrolled(0.0, True)
+    assert s.window.restoring is False
+    s.window.set_viewport(WIDTH, HEIGHT, 1.0)
+    assert s.scrolls == []
+    assert s.loader.requests[0] == key(0)
+
+
+def test_the_readers_own_scroll_keeps_the_saved_place(strip):
+    s = strip(viewport=None, saved=Saved(anchor=Anchor(12, 0.4)))
+    s.window.scrolled(0.0, False)
+    assert s.window.restoring is True
+
+
+# 8
+def test_anchor_is_the_saved_place_while_restoring(strip):
+    s = strip(viewport=None, saved=Saved(anchor=Anchor(12, 0.4)))
+    assert s.window.restoring is True
+    assert s.window.anchor() == Anchor(12, 0.4)
+    assert s.window.position() == (Anchor(12, 0.4), 0.0, 0.0, True)
+    assert s.window.place() is None
+    s.window.set_viewport(WIDTH, HEIGHT, 1.0)
+    anchor, y, maximum, restoring = s.window.position()
+    assert (anchor.page, restoring) == (12, False)
+    assert y == pytest.approx(12 * 1080 + 432)
+    assert maximum == pytest.approx(MAXIMUM)
+    assert s.window.place() == (12, pytest.approx(y))
+
+
+def test_a_start_at_the_top_is_no_restore(strip):
+    s = strip(saved=Saved(anchor=Anchor(0, 0.0)))
+    assert s.window.restoring is False
+    assert s.scrolls == [0.0]
+
+
+def _small_third_page():
+    refs = pages(40)
+    refs[3] = replace(refs[3], width=200, height=30)
+    return refs
+
+
+SMALL = (200, 30)
+BELOW = 3 * 1080 + 30 + 1080 + 540  # half way down page 6 (index 5)
+
+
+# 9
+def test_failed_small_page_keeps_its_message_readable(strip):
+    s = strip(_small_third_page())
+    assert key(3, SMALL) in s.loader.requests
+    s.window.scrolled(BELOW)
+    s.scrolls.clear()
+    deliver(s.window, s.loader, key(3, SMALL), failed=True)
+    row = s.row(3)
+    assert row[4:6] == (240, 96)
+    assert row[STATE] == FAILED and row[CAN_RETRY] is True
+    assert s.window.geometry.offsets[4] == 3 * 1080 + 96
+    assert s.scrolls == [pytest.approx(BELOW + 96 - 30)]
+    assert row[2] == (1100 - 240) // 2
+
+
+def test_a_too_large_small_page_gets_the_smaller_slot(strip):
+    s = strip(_small_third_page())
+    deliver(s.window, s.loader, key(3, SMALL), failed=True, reason=DECODE_TOO_LARGE)
+    row = s.row(3)
+    assert row[4:6] == (240, 64)
+    assert row[STATE] == TOO_LARGE and row[CAN_RETRY] is False
+
+
+def test_a_failed_page_of_full_size_moves_nothing(strip):
+    s = strip()
+    s.window.scrolled(2 * 1080)
+    s.scrolls.clear()
+    deliver(s.window, s.loader, key(2), failed=True)
+    assert s.scrolls == []
+    assert s.row(2)[4:6] == RASTER
+
+
+# 10
+def test_failed_page_retries_once_per_request(strip):
+    s = strip(_small_third_page())
+    s.window.scrolled(BELOW)
+    deliver(s.window, s.loader, key(3, SMALL), failed=True)
+    mark = len(s.loader.requests)
+    s.scrolls.clear()
+    assert s.window.retry(3) is True
+    assert s.new_requests(mark) == [key(3, SMALL)]
+    assert s.row(3)[STATE] == EMPTY and s.row(3)[4:6] == SMALL
+    assert s.window.retry(3) is False
+    assert s.new_requests(mark) == [key(3, SMALL)]
+
+
+def test_retry_keeps_the_reading_position(strip):
+    s = strip(_small_third_page())
+    s.window.scrolled(BELOW)
+    deliver(s.window, s.loader, key(3, SMALL), failed=True)
+    s.scrolls.clear()
+    s.window.retry(3)
+    assert s.scrolls == [pytest.approx(BELOW)]
+    assert s.window.geometry.offsets[4] == 3 * 1080 + 30
+
+
+def test_a_too_large_page_is_never_retried(strip):
+    refs = pages(10)
+    refs[0] = replace(refs[0], width=70000, height=70000)
+    s = strip(refs)
+    mark = len(s.loader.requests)
+    assert s.window.retry(0) is False
+    deliver(s.window, s.loader, key(1), failed=True, reason=DECODE_TOO_LARGE)
+    assert s.window.retry(1) is False
+    assert s.new_requests(mark) == []
+    assert s.window.retry(99) is False
+
+
+# 11
+def test_retry_visible_retries_only_failed_pages_on_screen(strip):
+    s = strip()
+    deliver(s.window, s.loader, key(0), failed=True)
+    deliver(s.window, s.loader, key(1), failed=True)
+    mark = len(s.loader.requests)
+    assert s.window.retry_visible() == 1  # only the first page is on screen
+    assert s.new_requests(mark) == [key(0)]
+    assert 1 in s.window.failed and 0 not in s.window.failed

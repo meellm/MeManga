@@ -11,8 +11,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import QObject, Signal
 
+from memanga.gui.pages.reader_layout import Anchor
 from memanga.gui.quick.reader import session as session_module
+from memanga.gui.quick.reader.position import Saved
 from memanga.gui.quick.reader.session import (FAILED, IDLE, NOT_IN_LIBRARY, OPEN, OPENING,
                                               UNAVAILABLE, ReaderSession)
 
@@ -344,3 +347,155 @@ def test_changed_once_per_transition(make_session, library, held, qtbot):
     assert seen == [OPENING, OPENING, OPEN, IDLE]
     session.open(MANGA, TITLE, "9", entering=False)
     assert seen[-1:] == [FAILED] and len(seen) == 5
+
+
+# ── S52: the place in the chapter ───────────────────────────────────
+
+class FakeTimer(QObject):
+    """A single-shot timer the test fires itself (``timeout.emit()``)."""
+
+    timeout = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.active = False
+        self.starts = 0
+        self.stops = 0
+
+    def start(self):
+        self.active = True
+        self.starts += 1
+
+    def stop(self):
+        self.active = False
+        self.stops += 1
+
+    def isActive(self):  # noqa: N802 (QTimer's name)
+        return self.active
+
+    def fire(self):
+        self.active = False
+        self.timeout.emit()
+
+
+@pytest.fixture
+def quick_open(monkeypatch):
+    monkeypatch.setattr(session_module, "OPEN_GRACE_MS", 30_000)
+
+
+def _source(session, place=(Anchor(1, 0.5), 1620.0, 2000.0, False), calls=None):
+    def source():
+        if calls is not None:
+            calls.append((session.chapter, len(session.pages)))
+        return place
+    session.position_source = source
+
+
+def test_the_autosave_constant_is_the_widget_readers():
+    assert session_module.AUTOSAVE_MS == 2000
+
+
+# 12
+def test_open_reads_the_saved_place(make_session, library, state, quick_open):
+    state.set_reader_position(TITLE, "2", mode="continuous", page_index=1, page_offset=0.5,
+                              page_count=3)
+    session = make_session()
+    session.open(MANGA, TITLE, "2", entering=False)
+    assert session.state == OPEN
+    assert session.saved == Saved(anchor=Anchor(1, 0.5))
+    session.open(MANGA, TITLE, "1", entering=False)
+    assert session.saved is None
+    session.open(MANGA, TITLE, "9", entering=False)  # not on disk
+    assert session.state == FAILED and session.saved is None
+
+
+# 13
+def test_the_autosave_starts_once_and_saves(make_session, library, state, quick_open):
+    timer = FakeTimer()
+    session = make_session(autosave_timer=timer)
+    session.open(MANGA, TITLE, "2", entering=False)
+    _source(session)
+    saves = []
+    session.position_saved.connect(lambda: saves.append(1))
+    session.note_position_change()
+    session.note_position_change()
+    assert timer.starts == 1
+    timer.fire()
+    record = state.get_reader_position(TITLE, "2")
+    assert (record["page_index"], record["page_offset"], record["page_count"]) == (1, 0.5, 3)
+    assert record["scroll_ratio"] == pytest.approx(1620 / 2000)
+    assert saves == [1]
+    session.note_position_change()
+    assert timer.starts == 2
+
+
+def test_an_autosave_error_is_logged(make_session, library, quick_open, caplog):
+    timer = FakeTimer()
+    session = make_session(autosave_timer=timer)
+    session.open(MANGA, TITLE, "2", entering=False)
+
+    def broken():
+        raise RuntimeError("no window")
+
+    session.position_source = broken
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        timer.fire()
+    assert any("could not be saved" in r.getMessage() for r in caplog.records)
+
+
+# 14
+def test_nothing_is_saved_while_restoring_read_or_without_pages(make_session, library, state,
+                                                               quick_open):
+    timer = FakeTimer()
+    session = make_session(autosave_timer=timer)
+    session.open(MANGA, TITLE, "2", entering=False)
+    _source(session, (Anchor(1, 0.5), 1620.0, 2000.0, True))
+    session.save_position()
+    assert state.get_reader_position(TITLE, "2") is None
+    _source(session)
+    session.read_marked = True
+    session.save_position()
+    session.note_position_change()
+    assert state.get_reader_position(TITLE, "2") is None
+    assert timer.starts == 0
+    session.open(MANGA, TITLE, "9", entering=False)
+    _source(session)
+    session.save_position()
+    session.note_position_change()
+    assert state.get_reader_position(TITLE, "9") is None
+    assert timer.starts == 0
+
+
+# 15
+def test_leaving_another_open_and_shutdown_save_the_chapter_left(make_session, library, state,
+                                                                quick_open):
+    timer = FakeTimer()
+    session = make_session(autosave_timer=timer)
+    calls = []
+    session.open(MANGA, TITLE, "1", entering=False)
+    _source(session, calls=calls)
+    timer.start()
+    session.leave()
+    assert calls == [("1", 2)]
+    assert not timer.isActive()
+    assert state.get_reader_position(TITLE, "1")["page_count"] == 2
+    session.open(MANGA, TITLE, "2", entering=False)
+    session.open(MANGA, TITLE, "3", entering=False)
+    assert calls == [("1", 2), ("2", 3)]
+    assert state.get_reader_position(TITLE, "2")["page_count"] == 3
+    session.shutdown()
+    assert calls == [("1", 2), ("2", 3), ("3", 4)]
+    assert state.get_reader_position(TITLE, "3")["page_count"] == 4
+    session.open(MANGA, TITLE, "1", entering=False)  # closed: nothing
+    session.save_position()
+    assert calls == [("1", 2), ("2", 3), ("3", 4)]
+
+
+# 16
+def test_a_save_at_the_start_clears_the_record(make_session, library, state, quick_open):
+    state.set_reader_position(TITLE, "2", mode="continuous", page_index=2, page_count=3)
+    session = make_session()
+    session.open(MANGA, TITLE, "2", entering=False)
+    _source(session, (Anchor(0, 0.01), 7.0, 2000.0, False))
+    session.save_position()
+    assert state.get_reader_position(TITLE, "2") is None

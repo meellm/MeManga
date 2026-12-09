@@ -21,16 +21,27 @@ NONE = Qt.KeyboardModifier.NoModifier.value
 
 class FakeSession(QObject):
     """Records ``open`` / ``leave`` / ``shutdown``; tests set the state.
-    Showing new pages counts a new ``serial``, as a new open does."""
+    Showing new pages counts a new ``serial``, as a new open does.
+    ``places`` records whether the window still had a place at ``leave``
+    and ``shutdown``; ``autosaves`` counts ``note_position_change``."""
 
     changed = Signal()
+    position_saved = Signal()
 
     def __init__(self):
         super().__init__()
         self.state, self.notice, self.title, self.chapter = IDLE, False, "", ""
         self.pages, self.credit, self.failure = [], "", ""
-        self.serial, self.files = 0, None
-        self.calls = []
+        self.serial, self.files, self.saved = 0, None, None
+        self.position_source = None
+        self.calls, self.places = [], []
+        self.autosaves = 0
+
+    def _place(self, name):
+        self.places.append((name, self.position_source() is not None))
+
+    def note_position_change(self):
+        self.autosaves += 1
 
     def open(self, manga, title, chapter, *, entering):
         self.calls.append(("open", manga and manga["title"], title, chapter, entering))
@@ -38,9 +49,11 @@ class FakeSession(QObject):
 
     def leave(self):
         self.calls.append(("leave",))
+        self._place("leave")
 
     def shutdown(self):
         self.calls.append(("shutdown",))
+        self._place("shutdown")
 
     def show(self, state, **values):
         self.state = state
@@ -263,4 +276,96 @@ def test_page_image(controller):
     assert vm.page_image(f"{serial}/3/720/1080/0") is None
     tile = vm.page_image(f"{serial}/0/720/1080/1")  # past the only tile
     assert (tile.width(), tile.height()) == (1, 1)
+    vm.close()
+
+
+# ── S52 ─────────────────────────────────────────────────────────────
+
+R = Qt.Key.Key_R.value
+
+
+def _reading(controller, nav=None):
+    """A windowed view model at the top of a 40-page chapter; the strip's
+    answer to scrollRequested (a synchronous scroll) is simulated."""
+    vm, session, window, loader = _windowed(controller, nav)
+    vm.scrollRequested.connect(lambda y: vm.scrolled(y))
+    vm.viewport(1100, 696, 1.0)
+    session.show(OPEN, pages=pages(40))
+    return vm, session, window, loader
+
+
+# 17
+def test_only_the_users_moves_start_the_autosave(controller):
+    vm, session, window, _loader = _reading(controller)
+    assert session.autosaves == 0  # the open's own scroll set the base
+    vm.scrolled(300.0)
+    assert session.autosaves == 0  # same page, under one viewport height
+    vm.scrolled(700.0)
+    assert session.autosaves == 1  # a viewport height away
+    session.position_saved.emit()  # a save sets the base
+    vm.scrolled(1000.0)
+    assert session.autosaves == 1
+    vm.scrolled(1100.0)
+    assert session.autosaves == 2  # another anchor page
+    window.scroll_requested.emit(5000.0)  # the reader's own move
+    assert session.autosaves == 2
+    assert window.place() == (4, 5000.0)
+    vm.scrolled(5100.0)
+    assert session.autosaves == 2
+    vm.close()
+
+
+def test_the_window_gives_the_session_its_place(controller):
+    _vm, session, window, _loader = _reading(controller)
+    assert session.position_source == window.position
+    _vm.close()
+
+
+# 18
+def test_deactivation_saves_before_the_window_closes(controller):
+    nav = FakeNav()
+    vm, session, window, _loader = _reading(controller, nav)
+    _activate(nav, "Berserk", "12")
+    nav.hooks["reader"][1]()
+    assert session.places == [("leave", True)]
+    assert window.viewport_height() == 0
+    vm.close()
+    assert session.places[-1][0] == "shutdown"
+
+
+def test_close_saves_before_the_window_shuts_down(controller):
+    vm, session, _window, _loader = _reading(controller)
+    vm.close()
+    assert session.places == [("shutdown", True)]
+
+
+# 19
+def test_r_retries_the_failed_pages_on_screen(controller):
+    vm, _session, window, loader = _reading(controller)
+    deliver(window, loader, (0, 720, 1080), failed=True)
+    mark = len(loader.requests)
+    ctrl = Qt.KeyboardModifier.ControlModifier.value
+    assert vm.key(R, ctrl, False) is False
+    assert vm.key(R, NONE, True) is False
+    assert loader.requests[mark:] == []
+    assert vm.key(R, NONE, False) is True
+    assert loader.requests[mark:] == [(0, 720, 1080)]
+    vm.close()
+
+
+# 20
+def test_retry_never_raises(controller, monkeypatch, caplog):
+    vm, _session, window, loader = _reading(controller)
+    deliver(window, loader, (1, 720, 1080), failed=True)
+    mark = len(loader.requests)
+    vm.retry(1)
+    assert loader.requests[mark:] == [(1, 720, 1080)]
+
+    def broken(_page):
+        raise RuntimeError("no page")
+
+    monkeypatch.setattr(window, "retry", broken)
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        vm.retry(2)
+    assert any("retry page 2" in r.getMessage() for r in caplog.records)
     vm.close()

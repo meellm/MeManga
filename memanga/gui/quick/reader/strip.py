@@ -69,3 +69,25 @@ def lay_out(sizes: Sequence, viewport_width: int, *, preset: str = DEFAULT_PRESE
     content_height = offsets[-1] + heights[-1] + STRIP_BOTTOM if boxes else 0
     return StripGeometry(column, boxes, offsets, heights, spacing, content_width,
                          content_height)
+
+
+def with_minimums(geometry: StripGeometry, minimums: dict) -> StripGeometry:
+    """``geometry`` with the pages of ``minimums`` (page → (width,
+    height)) at least that large, the strip restacked below them (the
+    widget reader's ``_recompute_page_offsets``)."""
+    if not minimums:
+        return geometry
+    sizes = list(geometry.sizes)
+    for page, (width, height) in minimums.items():
+        if 0 <= page < len(sizes):
+            sizes[page] = (max(sizes[page][0], int(width)), max(sizes[page][1], int(height)))
+    sizes = tuple(sizes)
+    if sizes == geometry.sizes:
+        return geometry
+    heights = tuple(height for _width, height in sizes)
+    offsets = tuple(strip_offsets(heights, geometry.gap, 0))
+    widest = max(width for width, _height in sizes)
+    content_width = max(geometry.content_width, widest + 2 * STRIP_SIDE)
+    content_height = offsets[-1] + heights[-1] + STRIP_BOTTOM
+    return StripGeometry(geometry.column, sizes, offsets, heights, geometry.gap, content_width,
+                         content_height)

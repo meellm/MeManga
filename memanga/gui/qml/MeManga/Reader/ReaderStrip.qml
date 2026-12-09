@@ -16,6 +16,8 @@ Flickable {
 
     required property ReaderViewModel vm
     required property Scheme pal
+    // The page's key item: focus goes there when a Retry hides.
+    required property Item keyTarget
 
     function report() {
         root.vm.viewport(width, height, Screen.devicePixelRatio > 0 ? Screen.devicePixelRatio : 1)
@@ -49,6 +51,8 @@ Flickable {
 
         delegate: ReaderPageItem {
             pal: root.pal
+            vm: root.vm
+            keyTarget: root.keyTarget
         }
     }
 

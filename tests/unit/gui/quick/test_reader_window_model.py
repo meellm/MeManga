@@ -11,7 +11,7 @@ STATE = ROLES.index("pageState")
 
 def row(page, state="empty"):
     return (str(page), page, 190, page * 1080, 720, 1080, state, [], f"Page {page + 1}", "",
-            "Loading")
+            "Loading", state == "failed")
 
 
 def rows(low, high, **states):
@@ -84,4 +84,4 @@ def test_roles_are_the_page_items_required_properties(qapp_session):
     names = set(ReaderWindowModel().roleNames().values())
     assert names == {name.encode() for name in (
         "key", "page", "pageX", "pageY", "pageWidth", "pageHeight", "pageState", "tiles",
-        "label", "message", "a11yDescription")}
+        "label", "message", "a11yDescription", "canRetry")}

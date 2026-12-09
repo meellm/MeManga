@@ -1,7 +1,8 @@
 """The reader's continuous strip: page items for the kept range only, the
 stand-in until a page's pixels are in memory, the pixels themselves
 (looked up on the interface thread, tiled when tall), scrolling, focus,
-a resize holding the position, and the stand-in colours."""
+a resize holding the position, and the stand-in colours. Then the place
+in the chapter (restored, saved, cleared) and failed pages with Retry."""
 
 from __future__ import annotations
 
@@ -31,11 +32,16 @@ Item {
 """
 
 
-def _cbz(path: Path) -> None:
+def _cbz(path: Path, special: dict | None = None) -> None:
+    """The test chapter; ``special`` replaces pages by index with bytes."""
     from PIL import Image
 
+    special = special or {}
     with zipfile.ZipFile(path, "w") as archive:
         for i, colour in enumerate(COLOURS):
+            if i in special:
+                archive.writestr(f"page{i:03d}.png", special[i])
+                continue
             size = (800, 12000) if i == TALL else (800, 1200)
             buffer = io.BytesIO()
             Image.new("RGB", size, colour).save(buffer, "PNG")
@@ -61,33 +67,56 @@ class Gate:
 
 
 @pytest.fixture
-def strip_reader(quick_services, tmp_path):
-    """The reader over one series whose chapter 1 is the test CBZ; the page
-    lookups record their thread."""
+def make_reader(quick_services, tmp_path, monkeypatch):
+    """make_reader(special=None): the reader over one series whose chapter
+    1 is the test CBZ; the page lookups record their thread and the page
+    requests their index (``requested``)."""
+    from memanga.gui.pages import reader_pages
     from memanga.gui.quick.viewmodels.reader import ReaderViewModel
     from memanga.state import State
 
-    config = Config({"manga": [dict(m) for m in LIBRARY]})
-    config.download_dir = str(tmp_path / "downloads")
-    state = State(config_dir=tmp_path / "state")
-    folder = Path(config.download_dir) / TITLE
-    folder.mkdir(parents=True)
-    _cbz(folder / f"{TITLE} - Chapter 1.cbz")
-    state.add_downloaded_chapter(TITLE, "1")
-    controller = SimpleNamespace(config=config, state=state)
-    quick_services.reader.close()
-    vm = ReaderViewModel(controller, quick_services.nav)
-    quick_services.reader = vm
-    threads = []
-    lookup = vm.page_image
+    made = []
+    requested = []
+    real_request = reader_pages.PageLoader.request
 
-    def recording(id):  # noqa: A002 (the provider's id)
-        threads.append(threading.current_thread())
-        return lookup(id)
+    def request(self, index, ref, width, height):
+        requested.append(index)
+        return real_request(self, index, ref, width, height)
 
-    vm.page_image = recording
-    yield SimpleNamespace(vm=vm, nav=quick_services.nav, threads=threads)
-    vm.close()
+    monkeypatch.setattr(reader_pages.PageLoader, "request", request)
+
+    def make(special=None):
+        config = Config({"manga": [dict(m) for m in LIBRARY]})
+        config.download_dir = str(tmp_path / "downloads")
+        state = State(config_dir=tmp_path / "state")
+        folder = Path(config.download_dir) / TITLE
+        folder.mkdir(parents=True)
+        _cbz(folder / f"{TITLE} - Chapter 1.cbz", special)
+        state.add_downloaded_chapter(TITLE, "1")
+        controller = SimpleNamespace(config=config, state=state)
+        quick_services.reader.close()
+        vm = ReaderViewModel(controller, quick_services.nav)
+        quick_services.reader = vm
+        threads = []
+        lookup = vm.page_image
+
+        def recording(id):  # noqa: A002 (the provider's id)
+            threads.append(threading.current_thread())
+            return lookup(id)
+
+        vm.page_image = recording
+        made.append(vm)
+        return SimpleNamespace(vm=vm, nav=quick_services.nav, threads=threads, state=state,
+                               requested=requested)
+
+    yield make
+    for vm in made:
+        vm.close()
+
+
+@pytest.fixture
+def strip_reader(make_reader):
+    return make_reader()
 
 
 def _open(qtbot, quick_window, find):
@@ -320,4 +349,103 @@ def test_stand_in_colours(qtbot, strip_reader, quick_window, find, make_item, mo
             "image://pagefill/" + probe.property("pg1").lower().lstrip("#"))
     finally:
         gate.release()
+    assert_quiet(quick_window)
+
+
+# ── S52: the place in the chapter, failed pages ─────────────────────
+
+def _focused(quick_window):
+    item = quick_window.window.activeFocusItem()
+    return item.objectName() if item is not None else ""
+
+
+# 21
+def test_a_chapter_reopens_where_it_was_left(qtbot, make_reader, quick_window, find,
+                                             assert_quiet):
+    reader = make_reader()
+    reader.state.set_reader_position(TITLE, "1", mode="continuous", page_index=6,
+                                     page_offset=0.0, page_count=PAGES)
+    _page, strip = _open(qtbot, quick_window, find)
+    qtbot.waitUntil(lambda: strip.property("contentY") == pytest.approx(6 * 1080, abs=1),
+                    timeout=2000)
+    sixth = _item(strip, 6)
+    assert sixth is not None
+    assert sixth.property("y") == pytest.approx(strip.property("contentY"), abs=1)
+    _until_sharp(qtbot, reader.vm, 6)
+    assert 0 not in reader.requested
+    assert_quiet(quick_window)
+
+
+# 22
+def test_the_place_is_saved_on_leaving_and_cleared_at_the_top(qtbot, make_reader, quick_window,
+                                                              find, assert_quiet):
+    reader = make_reader()
+    _page, strip = _open(qtbot, quick_window, find)
+    strip.setProperty("contentY", 3 * 1080 + 540)  # as the user
+    reader.nav.back()
+    record = reader.state.get_reader_position(TITLE, "1")
+    assert (record["mode"], record["page_index"], record["page_count"]) == (
+        "continuous", 3, PAGES)
+    assert record["page_offset"] == pytest.approx(0.5, abs=0.01)
+    _page, strip = _open(qtbot, quick_window, find)
+    qtbot.waitUntil(lambda: strip.property("contentY") == pytest.approx(3 * 1080 + 540, abs=1),
+                    timeout=2000)
+    strip.setProperty("contentY", 0)
+    reader.nav.back()
+    assert reader.state.get_reader_position(TITLE, "1") is None
+    assert_quiet(quick_window)
+
+
+def _failing(make_reader, declared_png):
+    # Page 3: a header with no pixels behind it (fails to decode);
+    # page 4: a header over the pixel limit (never decoded).
+    return make_reader({2: declared_png(800, 1200), 3: declared_png(70000, 70000)})
+
+
+# 23
+def test_a_failed_page_says_so_and_retries(qtbot, make_reader, declared_png, quick_window, find,
+                                           named_items, assert_quiet):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window = quick_window.window
+    window.requestActivate()
+    qtbot.waitUntil(window.isActive, timeout=2000)
+    reader = _failing(make_reader, declared_png)
+    vm = reader.vm
+    _page, strip = _open(qtbot, quick_window, find)
+    qtbot.waitUntil(lambda: _row(vm, 2).get("pageState") == "failed", timeout=10_000)
+    third = _item(strip, 2)
+    qtbot.waitUntil(lambda: len(named_items(third, "pageRetry")) == 1, timeout=2000)
+    (text,) = named_items(third, "pageFailureText")
+    (button,) = named_items(third, "pageRetry")
+    assert text.property("text") == "Page 3 couldn't be loaded."
+    assert text.property("font").pixelSize() == 13
+    assert button.property("visible") is True
+    bottom = button.property("y") + button.property("height")
+    assert bottom == pytest.approx(third.property("height") - 8, abs=1)
+    fourth = _item(strip, 3)
+    (large,) = named_items(fourth, "pageFailureText")
+    assert large.property("text") == "Page 4 is too large to show (70000 x 70000 pixels)."
+    assert not [b for b in named_items(fourth, "pageRetry") if b.property("visible")]
+    # Tab reaches Retry after the bar.
+    qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
+    for _ in range(6):
+        QTest.keyClick(window, Qt.Key.Key_Tab, Qt.KeyboardModifier.NoModifier)
+        if _focused(quick_window) == "pageRetry":
+            break
+    assert _focused(quick_window) == "pageRetry"
+    before = reader.requested.count(2)
+    QTest.keyClick(window, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier)
+    assert reader.requested.count(2) == before + 1
+    # 24: it fails again; focus is on the page, nothing else took it.
+    qtbot.waitUntil(lambda: _row(vm, 2).get("pageState") == "failed", timeout=10_000)
+    assert _focused(quick_window) == "readerKeys"
+    # R retries the failed pages on screen: bring page 3 into view.
+    strip.setProperty("contentY", 2 * 1080)
+    before = reader.requested.count(2)
+    QTest.keyClick(window, Qt.Key.Key_R, Qt.KeyboardModifier.NoModifier)
+    assert reader.requested.count(2) == before + 1
+    assert 3 not in reader.requested
+    qtbot.waitUntil(lambda: _row(vm, 2).get("pageState") == "failed", timeout=10_000)
     assert_quiet(quick_window)
