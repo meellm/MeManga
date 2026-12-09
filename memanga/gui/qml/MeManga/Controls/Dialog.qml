@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 // A modal dialog: rounded panel over a scrim, serif title, close button,
 // a body that scrolls when tall, and a right-aligned footer of buttons.
 // Esc, the close button and (with closeOnOutside) a press outside close it

@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 // Shows the dialog request on top of the dialog stack. Each request gets
 // its own dialog object, created when it reaches the top and answered by
 // its serial. Each dialog kind has a RequestLoader here (RequestLoader.qml);

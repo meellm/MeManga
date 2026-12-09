@@ -50,6 +50,12 @@ Item {
         }
     }
 
+    // The reason a control or a text field took the focus; other items
+    // have none (undefined). Untyped: the focus item may be any of them.
+    function focusReasonOf(item) {
+        return item.focusReason
+    }
+
     function focusFilter() {
         const top = grid.headerItem as PageTop
         const field = top ? top.filterField : null
@@ -173,8 +179,8 @@ Item {
                 const before = keys.was
                 const beforeReason = keys.wasReason
                 keys.was = item
-                keys.wasReason = item && item.focusReason !== undefined ? item.focusReason
-                                                                       : Qt.OtherFocusReason
+                const reason = item ? root.focusReasonOf(item) : undefined
+                keys.wasReason = reason !== undefined ? reason : Qt.OtherFocusReason
                 if (item && item.parent === grid.contentItem && item !== grid.headerItem
                         && item !== grid.footerItem) {
                     const back = before && before !== item && scroller.isInside(before)
@@ -185,7 +191,6 @@ Item {
                 }
                 if (!item || item === grid || !scroller.isInside(item))
                     return
-                const reason = item.focusReason
                 if (reason === Qt.TabFocusReason || reason === Qt.BacktabFocusReason)
                     scroller.ensureVisible(item)
             }
@@ -199,7 +204,7 @@ Item {
 
             function onFocusReasonChanged() {
                 if (keys.was && keys.was.activeFocus)
-                    keys.wasReason = keys.was.focusReason
+                    keys.wasReason = root.focusReasonOf(keys.was)
             }
         }
 

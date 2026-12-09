@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 // Loads a Tooltip for `owner` only while it is hovered or has keyboard
 // focus, so idle controls own no tooltip object. A Loader cannot load a
 // popup directly; the tooltip lives in an item covering the owner.

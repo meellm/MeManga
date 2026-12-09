@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 // The pages below the title bar, one slot each; the slot of `nav.page`
 // is shown. When keyboard focus was inside the page being left (a card
 // opened with Enter, a Back button), it follows into the new page; the
@@ -45,6 +46,12 @@ FocusScope {
         default: return null
         }
     }
+    // A property only some pages (or focus items) have: undefined on the
+    // others. Untyped: a page is any of the page types.
+    function pageValue(item, name) {
+        return item[name]
+    }
+
     function pageOf(item) {
         for (let p = item; p && p !== root; p = p.parent) {
             if (p.parent === root && p.page !== undefined)
@@ -63,7 +70,7 @@ FocusScope {
     // PageUp / PageDown / Home / End for the current page; returns whether
     // a page took them.
     function scrollKey(key) {
-        const scroller = currentPage ? currentPage.scroller : null
+        const scroller = currentPage ? root.pageValue(currentPage, "scroller") : null
         if (!scroller)
             return false
         switch (key) {
@@ -89,10 +96,10 @@ FocusScope {
         const page = currentPage
         if (!page)
             return
-        let target = page.initialFocusItem
+        let target = root.pageValue(page, "initialFocusItem")
         if (!target) {
             const next = page.nextItemInFocusChain(true)
-            target = next && isInside(next, page) ? next : page.scroller
+            target = next && isInside(next, page) ? next : root.pageValue(page, "scroller")
         }
         if (target)
             target.forceActiveFocus(focusByKeyboard ? Qt.TabFocusReason : Qt.OtherFocusReason)
@@ -125,7 +132,7 @@ FocusScope {
             root.focusPage = root.pageOf(item)
             // Only controls report a reason in Qt 6.8; focus handed to a
             // page scroller keeps the mode it was handed over with.
-            const reason = item.focusReason
+            const reason = root.pageValue(item, "focusReason")
             if (reason !== undefined)
                 root.focusByKeyboard = reason === Qt.TabFocusReason
                                    || reason === Qt.BacktabFocusReason

@@ -299,19 +299,22 @@ def test_qt_packages_cover_what_the_offscreen_platform_loads(ci):
 
 
 
-def test_qml_lint_is_advisory(ci):
-    # The Python-registered QML types have no type information for qmllint
-    # yet; its findings are reported without failing the run.
+def test_qml_lint_fails_on_any_warning(ci):
+    # The backend types come from the checked-in packaging/qmltypes copy,
+    # so a QML warning fails the run like any other check.
     job = ci["jobs"]["qmllint"]
-    assert job["continue-on-error"] is True
     assert isinstance(job["timeout-minutes"], int)
     runs = "\n".join(_runs(job))
     assert "python -m pip install --require-hashes -r requirements/dev.txt" in runs
-    assert "pyside6-qmllint -I memanga/gui/qml" in runs
+    assert re.search(r"pyside6-qmllint -I memanga/gui/qml -I packaging/qmltypes"
+                     r" \\\s+--max-warnings 0", runs)
     assert "git ls-files -z 'memanga/gui/qml/*.qml'" in runs
-    others = [name for name, other in ci["jobs"].items()
-              if name != "qmllint" and "continue-on-error" in other]
-    assert others == []
+    assert [name for name, other in ci["jobs"].items()
+            if "continue-on-error" in other] == []
+    ini = (ROOT / ".qmllint.ini").read_text(encoding="utf-8")
+    for category in ("ImportFailure", "MissingType", "UnqualifiedAccess",
+                     "UnresolvedType"):
+        assert f"{category}=warning" in ini, category
 
 def test_lint_installs_ruff_from_its_hashed_wheel(ci):
     (run,) = [r for r in _runs(ci["jobs"]["lint"]) if "ruff" in r]

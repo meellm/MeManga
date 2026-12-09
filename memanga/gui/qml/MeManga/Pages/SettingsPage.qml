@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 // The Settings page (App.settings): the frame with the panel of each
 // tab that is built. The first focus is the rail's current tab.
 import QtQuick

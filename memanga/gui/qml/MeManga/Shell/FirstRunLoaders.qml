@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 // The dialog host's loaders for the start and the end of a run: the
 // first run's "Where should downloads go?" and browser components
 // question (App.firstRun), and the closing wait (App.closeFlow). Kept

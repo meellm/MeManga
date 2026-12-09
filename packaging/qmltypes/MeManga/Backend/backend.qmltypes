@@ -1,0 +1,5454 @@
+import QtQuick.tooling 1.2
+
+// The types of MeManga.Backend, read from the registered classes by
+// scripts/qml_types.py, for the QML linter only. Do not edit;
+// run the script after changing a registered class.
+
+Module {
+    Component {
+        name: "AboutSettings"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/AboutSettings 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "versionText"
+            type: "QString"
+            isReadonly: true
+            index: 0
+        }
+        Property {
+            name: "rows"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "detailsShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "detailsLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "copyLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "downloadDir"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "configPath"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "license"
+            type: "QString"
+            isReadonly: true
+            index: 7
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "announced"
+            Parameter { name: "arg0"; type: "QString" }
+        }
+        Method {
+            name: "shown"
+        }
+        Method {
+            name: "copy"
+        }
+        Method {
+            name: "toggleDetails"
+        }
+        Method {
+            name: "openDownloads"
+        }
+        Method {
+            name: "openConfigFolder"
+        }
+    }
+    Component {
+        name: "ActiveDownloadsModel"
+        accessSemantics: "reference"
+        prototype: "RoleListModel"
+        exports: ["MeManga.Backend/ActiveDownloadsModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+    }
+    Component {
+        name: "ActiveSourcesModel"
+        accessSemantics: "reference"
+        prototype: "RoleListModel"
+        exports: ["MeManga.Backend/ActiveSourcesModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+    }
+    Component {
+        name: "AddByNameViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/AddByNameViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "query"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "state"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "pick"
+            type: "QVariantMap"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "matches"
+            type: "MatchesModel"
+            isPointer: true
+            isReadonly: true
+            index: 3
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "setQuery"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "pickMatch"
+            Parameter { name: "row"; type: "int" }
+        }
+        Method {
+            name: "clearPick"
+        }
+    }
+    Component {
+        name: "AddMangaViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/AddMangaViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "url"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "title"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "backupOn"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "backupUrl"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "delay"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "chapter"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "status"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "urlState"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "host"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "titlePlaceholder"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "shownTitle"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "titleProblem"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "backupProblem"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Property {
+            name: "saveError"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 13
+        }
+        Property {
+            name: "canAdd"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 14
+        }
+        Property {
+            name: "statuses"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 15
+        }
+        Property {
+            name: "mode"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 16
+        }
+        Property {
+            name: "name"
+            type: "AddByNameViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 17
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "open"
+        }
+        Method {
+            name: "openLink"
+        }
+        Method {
+            name: "openPrefilled"
+            Parameter { name: "title"; type: "QString" }
+            Parameter { name: "url"; type: "QString" }
+            Parameter { name: "source"; type: "QString" }
+        }
+        Method {
+            name: "setMode"
+            Parameter { name: "mode"; type: "QString" }
+        }
+        Method {
+            name: "toLink"
+        }
+        Method {
+            name: "chooseMyself"
+        }
+        Method {
+            name: "setUrl"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "setTitle"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "setBackupUrl"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "setChapter"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "setStatus"
+            Parameter { name: "value"; type: "QString" }
+        }
+        Method {
+            name: "setBackupOn"
+            Parameter { name: "on"; type: "bool" }
+        }
+        Method {
+            name: "setDelay"
+            Parameter { name: "days"; type: "int" }
+        }
+        Method {
+            name: "add"
+            type: "bool"
+        }
+        Method {
+            name: "seeSources"
+        }
+    }
+    Component {
+        name: "AdvancedSettings"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/AdvancedSettings 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "scheduleHint"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "networkHint"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "scheduleText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "scheduleTone"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "scheduleBusy"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "statusLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "canRemove"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "checkLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "commandHint"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "scraperCount"
+            type: "QString"
+            isReadonly: true
+            notify: "countChanged"
+            index: 9
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "countChanged"
+        }
+        Method {
+            name: "checkNow"
+        }
+        Method {
+            name: "scheduleStatus"
+        }
+        Method {
+            name: "removeSchedule"
+        }
+    }
+    Component {
+        name: "App"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/App 1.0"]
+        isCreatable: false
+        isSingleton: true
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "appearance"
+            type: "Appearance"
+            isPointer: true
+            isReadonly: true
+            index: 0
+        }
+        Property {
+            name: "chrome"
+            type: "WindowChrome"
+            isPointer: true
+            isReadonly: true
+            index: 1
+        }
+        Property {
+            name: "toasts"
+            type: "Toasts"
+            isPointer: true
+            isReadonly: true
+            index: 2
+        }
+        Property {
+            name: "dialogs"
+            type: "Dialogs"
+            isPointer: true
+            isReadonly: true
+            index: 3
+        }
+        Property {
+            name: "nav"
+            type: "Nav"
+            isPointer: true
+            isReadonly: true
+            index: 4
+        }
+        Property {
+            name: "shell"
+            type: "ShellViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 5
+        }
+        Property {
+            name: "covers"
+            type: "Covers"
+            isPointer: true
+            isReadonly: true
+            index: 6
+        }
+        Property {
+            name: "library"
+            type: "LibraryViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 7
+        }
+        Property {
+            name: "detail"
+            type: "DetailViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 8
+        }
+        Property {
+            name: "reader"
+            type: "ReaderViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 9
+        }
+        Property {
+            name: "search"
+            type: "SearchViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 10
+        }
+        Property {
+            name: "downloads"
+            type: "DownloadsViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 11
+        }
+        Property {
+            name: "sources"
+            type: "SourcesViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 12
+        }
+        Property {
+            name: "scraperUpdates"
+            type: "ScraperUpdatesViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 13
+        }
+        Property {
+            name: "addManga"
+            type: "AddMangaViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 14
+        }
+        Property {
+            name: "editSeries"
+            type: "EditSeriesViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 15
+        }
+        Property {
+            name: "removeSeries"
+            type: "RemoveSeriesViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 16
+        }
+        Property {
+            name: "notifications"
+            type: "NotificationsViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 17
+        }
+        Property {
+            name: "errorDetails"
+            type: "ErrorDetailsViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 18
+        }
+        Property {
+            name: "browserInstall"
+            type: "BrowserInstallViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 19
+        }
+        Property {
+            name: "settings"
+            type: "SettingsViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 20
+        }
+        Property {
+            name: "trackers"
+            type: "TrackersViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 21
+        }
+        Property {
+            name: "trackerImport"
+            type: "TrackerImportViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 22
+        }
+        Property {
+            name: "firstRun"
+            type: "FirstRunViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 23
+        }
+        Property {
+            name: "closeFlow"
+            type: "CloseFlow"
+            isPointer: true
+            isReadonly: true
+            index: 24
+        }
+        Property {
+            name: "version"
+            type: "QString"
+            isReadonly: true
+            index: 25
+        }
+        Property {
+            name: "windowTitle"
+            type: "QString"
+            isReadonly: true
+            index: 26
+        }
+        Method {
+            name: "font"
+            type: "QFont"
+            Parameter { name: "family"; type: "QString" }
+            Parameter { name: "px"; type: "double" }
+            Parameter { name: "weight"; type: "int" }
+            Parameter { name: "spacing"; type: "double" }
+        }
+    }
+    Component {
+        name: "Appearance"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/Appearance 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "theme"
+            type: "QString"
+            isReadonly: true
+            notify: "themeChanged"
+            index: 0
+        }
+        Property {
+            name: "dark"
+            type: "bool"
+            isReadonly: true
+            notify: "themeChanged"
+            index: 1
+        }
+        Property {
+            name: "motion"
+            type: "bool"
+            isReadonly: true
+            index: 2
+        }
+        Property {
+            name: "readerBackground"
+            type: "QString"
+            isReadonly: true
+            notify: "readerBackgroundChanged"
+            index: 3
+        }
+        Property {
+            name: "readerDark"
+            type: "bool"
+            isReadonly: true
+            notify: "readerBackgroundChanged"
+            index: 4
+        }
+        Signal {
+            name: "themeChanged"
+        }
+        Signal {
+            name: "readerBackgroundChanged"
+        }
+        Method {
+            name: "setTheme"
+            Parameter { name: "name"; type: "QString" }
+        }
+        Method {
+            name: "setReaderBackground"
+            Parameter { name: "name"; type: "QString" }
+        }
+    }
+    Component {
+        name: "BrowserInstallViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/BrowserInstallViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "installed"
+            type: "QVariant"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "statusText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "phase"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "running"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "stepText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "percent"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "log"
+            type: "QString"
+            isReadonly: true
+            notify: "logChanged"
+            index: 6
+        }
+        Property {
+            name: "logShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "errorText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "closeLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "logChanged"
+        }
+        Signal {
+            name: "probed"
+        }
+        Signal {
+            name: "dialogClosed"
+        }
+        Method {
+            name: "open"
+        }
+        Method {
+            name: "cancel"
+        }
+        Method {
+            name: "close_dialog"
+        }
+        Method {
+            name: "toggleLog"
+        }
+    }
+    Component {
+        name: "ChapterListModel"
+        accessSemantics: "reference"
+        prototype: "RoleListModel"
+        exports: ["MeManga.Backend/ChapterListModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+    }
+    Component {
+        name: "ChaptersViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/ChaptersViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "model"
+            type: "ChapterListModel"
+            isPointer: true
+            isReadonly: true
+            index: 0
+        }
+        Property {
+            name: "range"
+            type: "DownloadRangeViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 1
+        }
+        Property {
+            name: "sortChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 2
+        }
+        Property {
+            name: "count"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "total"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "unreadText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "sort"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "sortLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "collapsed"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "hasMore"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "listNote"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "listLink"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "emptyText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Property {
+            name: "filter"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 13
+        }
+        Property {
+            name: "chips"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 14
+        }
+        Property {
+            name: "canOpenRange"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 15
+        }
+        Property {
+            name: "canMarkAllRead"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 16
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "setSort"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "toggleAll"
+        }
+        Method {
+            name: "setFilter"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "open"
+            Parameter { name: "num"; type: "QString" }
+        }
+        Method {
+            name: "download"
+            Parameter { name: "num"; type: "QString" }
+        }
+        Method {
+            name: "retry"
+            Parameter { name: "num"; type: "QString" }
+        }
+        Method {
+            name: "send"
+            Parameter { name: "num"; type: "QString" }
+        }
+        Method {
+            name: "markAllRead"
+        }
+        Method {
+            name: "openRange"
+        }
+        Method {
+            name: "activate"
+            Parameter { name: "num"; type: "QString" }
+        }
+    }
+    Component {
+        name: "CloseFlow"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/CloseFlow 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "state"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "waitText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "request"
+            type: "bool"
+        }
+        Method {
+            name: "_tick"
+        }
+        Method {
+            name: "_close_now"
+        }
+    }
+    Component {
+        name: "Covers"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/Covers 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "revision"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "key"
+            type: "QString"
+            Parameter { name: "url"; type: "QString" }
+        }
+        Method {
+            name: "file"
+            type: "QString"
+            Parameter { name: "image_id"; type: "QString" }
+        }
+        Method {
+            name: "tint"
+            type: "QString"
+            Parameter { name: "hue"; type: "int" }
+            Parameter { name: "dark"; type: "bool" }
+        }
+        Method {
+            name: "hue"
+            type: "int"
+            Parameter { name: "title"; type: "QString" }
+        }
+        Method {
+            name: "letter"
+            type: "int"
+            Parameter { name: "title"; type: "QString" }
+        }
+    }
+    Component {
+        name: "DataSettings"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/DataSettings 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "backupBusy"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "backupText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "canCancelBackup"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "cacheValue"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "cacheBusy"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "cacheHint"
+            type: "QString"
+            isReadonly: true
+            index: 5
+        }
+        Property {
+            name: "browserHint"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "exportBackup"
+        }
+        Method {
+            name: "importMerge"
+        }
+        Method {
+            name: "importReplace"
+        }
+        Method {
+            name: "cancelBackup"
+        }
+        Method {
+            name: "shown"
+        }
+        Method {
+            name: "clearCache"
+        }
+        Method {
+            name: "installBrowsers"
+        }
+        Method {
+            name: "openLogs"
+        }
+    }
+    Component {
+        name: "DetailViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/DetailViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "key"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "found"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "title"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "author"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "coverUrl"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "readLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "status"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "statusPills"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "progress"
+            type: "QVariantMap"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "facts"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "sources"
+            type: "QVariantMap"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "mode"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "modeHint"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Property {
+            name: "kindle"
+            type: "QVariantMap"
+            isReadonly: true
+            notify: "changed"
+            index: 13
+        }
+        Property {
+            name: "layout"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 14
+        }
+        Property {
+            name: "checking"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 15
+        }
+        Property {
+            name: "layoutChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 16
+        }
+        Property {
+            name: "modeChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 17
+        }
+        Property {
+            name: "chapters"
+            type: "ChaptersViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 18
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "read"
+        }
+        Method {
+            name: "setStatus"
+            Parameter { name: "status"; type: "QString" }
+        }
+        Method {
+            name: "setMode"
+            Parameter { name: "mode"; type: "QString" }
+        }
+        Method {
+            name: "setKindle"
+            Parameter { name: "on"; type: "bool" }
+        }
+        Method {
+            name: "setLayout"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "makePrimary"
+        }
+        Method {
+            name: "openKindleSettings"
+        }
+        Method {
+            name: "checkNow"
+        }
+        Method {
+            name: "refresh"
+        }
+    }
+    Component {
+        name: "Dialogs"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/Dialogs 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "kind"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "serial"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "depth"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "confirmTitle"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "confirmMessage"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "confirmLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "cancelLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "confirmDanger"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "confirmIsDefault"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "holds"
+            type: "bool"
+            Parameter { name: "serial"; type: "int" }
+        }
+        Method {
+            name: "accept"
+            Parameter { name: "serial"; type: "int" }
+        }
+        Method {
+            name: "reject"
+            Parameter { name: "serial"; type: "int" }
+        }
+    }
+    Component {
+        name: "DownloadHistoryViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/DownloadHistoryViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "rows"
+            type: "HistoryModel"
+            isPointer: true
+            isReadonly: true
+            index: 0
+        }
+        Property {
+            name: "filter"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "filters"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "failedCount"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "retryLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "retryBusy"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "total"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "collapsed"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "moreText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "moreLink"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "emptyText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "setFilter"
+            Parameter { name: "value"; type: "QString" }
+        }
+        Method {
+            name: "toggleAll"
+        }
+        Method {
+            name: "retryFailed"
+        }
+        Method {
+            name: "retryRow"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "read"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "openFolder"
+        }
+    }
+    Component {
+        name: "DownloadRangeViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/DownloadRangeViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "title"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "fromText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "toText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "skip"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "quick"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "note"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "noteTone"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "count"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "buttonText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "canAccept"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "setFrom"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "setTo"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "setSkip"
+            Parameter { name: "on"; type: "bool" }
+        }
+        Method {
+            name: "pick"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "accept"
+            type: "bool"
+        }
+    }
+    Component {
+        name: "DownloadsViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/DownloadsViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "rows"
+            type: "ActiveDownloadsModel"
+            isPointer: true
+            isReadonly: true
+            index: 0
+        }
+        Property {
+            name: "history"
+            type: "DownloadHistoryViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 1
+        }
+        Property {
+            name: "statusLine"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "hasLiveWork"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "paused"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "pauseLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "failedOnly"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "upNext"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "holdLines"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "emptied"
+        }
+        Method {
+            name: "_linger_done"
+        }
+        Method {
+            name: "cancel"
+            Parameter { name: "task_id"; type: "QString" }
+        }
+        Method {
+            name: "togglePause"
+        }
+        Method {
+            name: "cancelAll"
+        }
+        Method {
+            name: "clearFailed"
+        }
+        Method {
+            name: "resumeSource"
+            Parameter { name: "key"; type: "QString" }
+        }
+    }
+    Component {
+        name: "EditSeriesViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/EditSeriesViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "title"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "primary"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "backupOn"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "backup"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "delay"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "focusField"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "primaryNote"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "primaryTone"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "backupNote"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "backupTone"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "titleProblem"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "saveError"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "canSave"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Property {
+            name: "canSwap"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 13
+        }
+        Property {
+            name: "finder"
+            type: "SourceFinderViewModel"
+            isPointer: true
+            isReadonly: true
+            index: 14
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "fieldFilled"
+            Parameter { name: "arg0"; type: "QString" }
+            Parameter { name: "arg1"; type: "QString" }
+        }
+        Method {
+            name: "open"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "openForBackup"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "setTitle"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "setPrimary"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "setBackup"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "setBackupOn"
+            Parameter { name: "on"; type: "bool" }
+        }
+        Method {
+            name: "setDelay"
+            Parameter { name: "days"; type: "int" }
+        }
+        Method {
+            name: "find"
+            Parameter { name: "field"; type: "QString" }
+        }
+        Method {
+            name: "swap"
+        }
+        Method {
+            name: "save"
+            type: "bool"
+        }
+    }
+    Component {
+        name: "ErrorDetailsViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/ErrorDetailsViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "title"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "summary"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "text"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "notice"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "textName"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "copyLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "announced"
+            Parameter { name: "arg0"; type: "QString" }
+        }
+        Method {
+            name: "copy"
+        }
+    }
+    Component {
+        name: "FirstRunViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/FirstRunViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "folderText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "folderProblem"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "askTitle"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "askText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "askPrimary"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "askDetails"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "askDetailsShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "folderFocusRequested"
+        }
+        Method {
+            name: "setFolderText"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "browseFolder"
+        }
+        Method {
+            name: "useFolder"
+        }
+        Method {
+            name: "installBrowsers"
+        }
+        Method {
+            name: "skipBrowsers"
+        }
+        Method {
+            name: "quitApp"
+        }
+        Method {
+            name: "toggleAskDetails"
+        }
+    }
+    Component {
+        name: "FoundSourcesModel"
+        accessSemantics: "reference"
+        prototype: "RoleListModel"
+        exports: ["MeManga.Backend/FoundSourcesModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+    }
+    Component {
+        name: "GeneralSettings"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/GeneralSettings 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "formatChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 0
+        }
+        Property {
+            name: "imageChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 1
+        }
+        Property {
+            name: "variables"
+            type: "QVariantList"
+            isReadonly: true
+            index: 2
+        }
+        Property {
+            name: "concurrentHint"
+            type: "QString"
+            isReadonly: true
+            index: 3
+        }
+        Property {
+            name: "titleBarRow"
+            type: "bool"
+            isReadonly: true
+            index: 4
+        }
+        Property {
+            name: "formatChoice"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "imageChoice"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "showImageTypes"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "formatNote"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "directoryHint"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "namingPreview"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "setFormat"
+            Parameter { name: "choice"; type: "QString" }
+        }
+        Method {
+            name: "setImageType"
+            Parameter { name: "value"; type: "QString" }
+        }
+        Method {
+            name: "browse"
+        }
+    }
+    Component {
+        name: "HistoryModel"
+        accessSemantics: "reference"
+        prototype: "RoleListModel"
+        exports: ["MeManga.Backend/HistoryModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+    }
+    Component {
+        name: "ImportRowEditor"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/ImportRowEditor 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "key"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "heading"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "facts"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "resultText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "importShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "importOn"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "titleShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "title"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "linkChoices"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "linkNote"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "followChoices"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "sourceShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "sourceText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Property {
+            name: "removeSourceShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 13
+        }
+        Property {
+            name: "finding"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 14
+        }
+        Property {
+            name: "autoShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 15
+        }
+        Property {
+            name: "autoOn"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 16
+        }
+        Property {
+            name: "autoReason"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 17
+        }
+        Property {
+            name: "droppedText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 18
+        }
+        Property {
+            name: "message"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 19
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "setImport"
+            Parameter { name: "on"; type: "bool" }
+        }
+        Method {
+            name: "setTitle"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "setLink"
+            Parameter { name: "value"; type: "QString" }
+        }
+        Method {
+            name: "setFollow"
+            Parameter { name: "provider"; type: "QString" }
+        }
+        Method {
+            name: "findSource"
+        }
+        Method {
+            name: "setSource"
+            Parameter { name: "address"; type: "QString" }
+        }
+        Method {
+            name: "removeSource"
+        }
+        Method {
+            name: "setAuto"
+            Parameter { name: "on"; type: "bool" }
+        }
+    }
+    Component {
+        name: "ImportRowsModel"
+        accessSemantics: "reference"
+        prototype: "RoleListModel"
+        exports: ["MeManga.Backend/ImportRowsModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+    }
+    Component {
+        name: "KindleSettings"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/KindleSettings 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "modeChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 0
+        }
+        Property {
+            name: "loginTexts"
+            type: "QVariantList"
+            isReadonly: true
+            index: 1
+        }
+        Property {
+            name: "sendTexts"
+            type: "QVariantList"
+            isReadonly: true
+            index: 2
+        }
+        Property {
+            name: "scopeChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 3
+        }
+        Property {
+            name: "tlsChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 4
+        }
+        Property {
+            name: "kindleOn"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "modeHint"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "passwordHint"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "testText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "testTone"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "testing"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "loginLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "sendLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "checkLogin"
+        }
+        Method {
+            name: "sendTest"
+        }
+    }
+    Component {
+        name: "LibraryModel"
+        accessSemantics: "reference"
+        prototype: "RoleListModel"
+        exports: ["MeManga.Backend/LibraryModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+    }
+    Component {
+        name: "LibraryViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/LibraryViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "model"
+            type: "LibraryModel"
+            isPointer: true
+            isReadonly: true
+            index: 0
+        }
+        Property {
+            name: "chips"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "statusFilter"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "query"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "total"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "empty"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "noMatches"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "hero"
+            type: "QVariantMap"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "newRows"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "newTotal"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "caughtUpText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "facts"
+            type: "QVariantMap"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "sortBy"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Property {
+            name: "sortLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 13
+        }
+        Property {
+            name: "sortChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 14
+        }
+        Property {
+            name: "viewMode"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 15
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "setStatusFilter"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "setQuery"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "clearFilters"
+        }
+        Method {
+            name: "open"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "resume"
+        }
+        Method {
+            name: "getNew"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "getAllNew"
+        }
+        Method {
+            name: "setSort"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "setViewMode"
+            Parameter { name: "mode"; type: "QString" }
+        }
+        Method {
+            name: "continueReading"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "checkSeries"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "downloadAll"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "setStatus"
+            Parameter { name: "key"; type: "QString" }
+            Parameter { name: "status"; type: "QString" }
+        }
+    }
+    Component {
+        name: "MatchesModel"
+        accessSemantics: "reference"
+        prototype: "RoleListModel"
+        exports: ["MeManga.Backend/MatchesModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+    }
+    Component {
+        name: "Nav"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/Nav 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "page"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "tab"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "mangaKey"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "chapter"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "settingsTab"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "canGoBack"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "serial"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "go"
+            Parameter { name: "page"; type: "QString" }
+        }
+        Method {
+            name: "openDetail"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "openReader"
+            Parameter { name: "key"; type: "QString" }
+            Parameter { name: "chapter"; type: "QString" }
+        }
+        Method {
+            name: "openSettings"
+            Parameter { name: "tab"; type: "QString" }
+        }
+        Method {
+            name: "back"
+        }
+    }
+    Component {
+        name: "NotificationsModel"
+        accessSemantics: "reference"
+        prototype: "RoleListModel"
+        exports: ["MeManga.Backend/NotificationsModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+    }
+    Component {
+        name: "NotificationsViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/NotificationsViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "rows"
+            type: "NotificationsModel"
+            isPointer: true
+            isReadonly: true
+            index: 0
+        }
+        Property {
+            name: "filter"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "filters"
+            type: "QVariantList"
+            isReadonly: true
+            index: 2
+        }
+        Property {
+            name: "total"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "unreadShown"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "statusText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "emptyText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "canMarkRead"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "canClear"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "announced"
+            Parameter { name: "arg0"; type: "QString" }
+        }
+        Method {
+            name: "setFilter"
+            Parameter { name: "value"; type: "QString" }
+        }
+        Method {
+            name: "markAllRead"
+        }
+        Method {
+            name: "clearAll"
+        }
+        Method {
+            name: "showDetails"
+            Parameter { name: "key"; type: "QString" }
+        }
+    }
+    Component {
+        name: "ReaderSettings"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/ReaderSettings 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "modeChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 0
+        }
+        Property {
+            name: "directionChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 1
+        }
+        Property {
+            name: "fitChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 2
+        }
+        Property {
+            name: "stripChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 3
+        }
+        Property {
+            name: "gapChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 4
+        }
+        Property {
+            name: "backgroundChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 5
+        }
+        Property {
+            name: "removeHint"
+            type: "QString"
+            isReadonly: true
+            index: 6
+        }
+    }
+    Component {
+        name: "ReaderViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/ReaderViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "state"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "title"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "chapterText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "titleTip"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "creditText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "readOnline"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "messageText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "pageCount"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "pageName"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "controlsEnabled"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "forceDark"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "layout"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "direction"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Property {
+            name: "paged"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 13
+        }
+        Property {
+            name: "viewCount"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 14
+        }
+        Property {
+            name: "viewIndex"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 15
+        }
+        Property {
+            name: "fit"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 16
+        }
+        Property {
+            name: "coverAlone"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 17
+        }
+        Property {
+            name: "stripWidth"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 18
+        }
+        Property {
+            name: "pageGap"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 19
+        }
+        Property {
+            name: "canResetSeries"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 20
+        }
+        Property {
+            name: "noticeText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 21
+        }
+        Property {
+            name: "zoomText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 22
+        }
+        Property {
+            name: "canZoomIn"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 23
+        }
+        Property {
+            name: "canZoomOut"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 24
+        }
+        Property {
+            name: "clickZones"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 25
+        }
+        Property {
+            name: "boundary"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 26
+        }
+        Property {
+            name: "endPanel"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 27
+        }
+        Property {
+            name: "endTitle"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 28
+        }
+        Property {
+            name: "startTitle"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 29
+        }
+        Property {
+            name: "endText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 30
+        }
+        Property {
+            name: "nextText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 31
+        }
+        Property {
+            name: "nextName"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 32
+        }
+        Property {
+            name: "noNextText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 33
+        }
+        Property {
+            name: "prevText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 34
+        }
+        Property {
+            name: "prevName"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 35
+        }
+        Property {
+            name: "endHint"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 36
+        }
+        Property {
+            name: "startHint"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 37
+        }
+        Property {
+            name: "pageText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 38
+        }
+        Property {
+            name: "pageDescription"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 39
+        }
+        Property {
+            name: "percentText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 40
+        }
+        Property {
+            name: "seekUnits"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 41
+        }
+        Property {
+            name: "seekUnit"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 42
+        }
+        Property {
+            name: "seekEnabled"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 43
+        }
+        Property {
+            name: "seekMirrored"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 44
+        }
+        Property {
+            name: "pageNumber"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 45
+        }
+        Property {
+            name: "hasPrevious"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 46
+        }
+        Property {
+            name: "hasNext"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 47
+        }
+        Property {
+            name: "fullscreen"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 48
+        }
+        Property {
+            name: "barsShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 49
+        }
+        Property {
+            name: "cursorHidden"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 50
+        }
+        Property {
+            name: "window"
+            type: "ReaderWindowModel"
+            isPointer: true
+            isReadonly: true
+            index: 51
+        }
+        Property {
+            name: "contentWidth"
+            type: "int"
+            isReadonly: true
+            notify: "geometryChanged"
+            index: 52
+        }
+        Property {
+            name: "contentHeight"
+            type: "int"
+            isReadonly: true
+            notify: "geometryChanged"
+            index: 53
+        }
+        Property {
+            name: "stripEnd"
+            type: "int"
+            isReadonly: true
+            notify: "geometryChanged"
+            index: 54
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "geometryChanged"
+        }
+        Signal {
+            name: "placeRequested"
+            Parameter { name: "arg0"; type: "double" }
+            Parameter { name: "arg1"; type: "double" }
+        }
+        Signal {
+            name: "pageEntryRequested"
+        }
+        Signal {
+            name: "pointerWanted"
+        }
+        Method {
+            name: "back"
+        }
+        Method {
+            name: "toggleFullscreen"
+        }
+        Method {
+            name: "fullscreenPointer"
+            Parameter { name: "x"; type: "double" }
+            Parameter { name: "y"; type: "double" }
+            Parameter { name: "inside"; type: "bool" }
+            Parameter { name: "height"; type: "double" }
+        }
+        Method {
+            name: "barsPinned"
+            Parameter { name: "pinned"; type: "bool" }
+        }
+        Method {
+            name: "key"
+            type: "bool"
+            Parameter { name: "key"; type: "int" }
+            Parameter { name: "modifiers"; type: "int" }
+            Parameter { name: "autoRepeat"; type: "bool" }
+        }
+        Method {
+            name: "viewport"
+            Parameter { name: "width"; type: "double" }
+            Parameter { name: "height"; type: "double" }
+            Parameter { name: "ratio"; type: "double" }
+        }
+        Method {
+            name: "scrolled"
+            Parameter { name: "x"; type: "double" }
+            Parameter { name: "y"; type: "double" }
+        }
+        Method {
+            name: "zoomIn"
+        }
+        Method {
+            name: "zoomOut"
+        }
+        Method {
+            name: "wheel"
+            Parameter { name: "angleX"; type: "double" }
+            Parameter { name: "angleY"; type: "double" }
+            Parameter { name: "pixelX"; type: "double" }
+            Parameter { name: "pixelY"; type: "double" }
+            Parameter { name: "modifiers"; type: "int" }
+            Parameter { name: "x"; type: "double" }
+            Parameter { name: "y"; type: "double" }
+        }
+        Method {
+            name: "pinchStarted"
+        }
+        Method {
+            name: "pinch"
+            Parameter { name: "scale"; type: "double" }
+            Parameter { name: "x"; type: "double" }
+            Parameter { name: "y"; type: "double" }
+        }
+        Method {
+            name: "pinchEnded"
+        }
+        Method {
+            name: "panStarted"
+        }
+        Method {
+            name: "panned"
+            Parameter { name: "dx"; type: "double" }
+            Parameter { name: "dy"; type: "double" }
+        }
+        Method {
+            name: "panEnded"
+        }
+        Method {
+            name: "clicked"
+            Parameter { name: "x"; type: "double" }
+            Parameter { name: "width"; type: "double" }
+            Parameter { name: "modifiers"; type: "int" }
+        }
+        Method {
+            name: "mouseTurn"
+            Parameter { name: "direction"; type: "int" }
+        }
+        Method {
+            name: "setLayout"
+            Parameter { name: "mode"; type: "QString" }
+        }
+        Method {
+            name: "setOption"
+            Parameter { name: "option"; type: "QString" }
+            Parameter { name: "value"; type: "QVariant" }
+        }
+        Method {
+            name: "useAsDefault"
+        }
+        Method {
+            name: "resetSeries"
+        }
+        Method {
+            name: "nextChapter"
+        }
+        Method {
+            name: "previousChapter"
+        }
+        Method {
+            name: "panelHeight"
+            Parameter { name: "height"; type: "double" }
+        }
+        Method {
+            name: "reveal"
+            Parameter { name: "y"; type: "double" }
+            Parameter { name: "height"; type: "double" }
+        }
+        Method {
+            name: "pointerPressed"
+        }
+        Method {
+            name: "seekPressed"
+            Parameter { name: "unit"; type: "int" }
+        }
+        Method {
+            name: "seekMoved"
+            Parameter { name: "unit"; type: "int" }
+        }
+        Method {
+            name: "seekReleased"
+            Parameter { name: "unit"; type: "int" }
+        }
+        Method {
+            name: "goToPage"
+            Parameter { name: "number"; type: "int" }
+        }
+        Method {
+            name: "retry"
+            Parameter { name: "page"; type: "int" }
+        }
+        Method {
+            name: "keepChapter"
+        }
+    }
+    Component {
+        name: "ReaderWindowModel"
+        accessSemantics: "reference"
+        prototype: "RoleListModel"
+        exports: ["MeManga.Backend/ReaderWindowModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+    }
+    Component {
+        name: "RemoveSeriesViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/RemoveSeriesViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "title"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "dialogTitle"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "question"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "effects"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "hasFiles"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "filesLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "purgeLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "deleteFiles"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "purge"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "saveError"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "open"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "setDeleteFiles"
+            Parameter { name: "on"; type: "bool" }
+        }
+        Method {
+            name: "setPurge"
+            Parameter { name: "on"; type: "bool" }
+        }
+        Method {
+            name: "remove"
+            type: "bool"
+        }
+    }
+    Component {
+        name: "RoleListModel"
+        accessSemantics: "reference"
+        prototype: "QAbstractListModel"
+        Property {
+            name: "count"
+            type: "int"
+            isReadonly: true
+            notify: "countChanged"
+            index: 0
+        }
+        Signal {
+            name: "countChanged"
+        }
+        Method {
+            name: "get"
+            type: "QVariantMap"
+            Parameter { name: "row"; type: "int" }
+        }
+        Method {
+            name: "rowOf"
+            type: "int"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "byKey"
+            type: "QVariantMap"
+            Parameter { name: "key"; type: "QString" }
+        }
+    }
+    Component {
+        name: "ScraperUpdatesViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/ScraperUpdatesViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "statusText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "statusTone"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "canCheck"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "canUpdate"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "canShowChanges"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "busy"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "summaryText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "fixedLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "addedLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "fixed"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "added"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "check"
+        }
+        Method {
+            name: "update"
+        }
+        Method {
+            name: "showChanges"
+        }
+        Method {
+            name: "setIncluded"
+            Parameter { name: "domain"; type: "QString" }
+            Parameter { name: "on"; type: "bool" }
+        }
+    }
+    Component {
+        name: "SearchModel"
+        accessSemantics: "reference"
+        prototype: "RoleListModel"
+        exports: ["MeManga.Backend/SearchModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+    }
+    Component {
+        name: "SearchViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/SearchViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "model"
+            type: "SearchModel"
+            isPointer: true
+            isReadonly: true
+            index: 0
+        }
+        Property {
+            name: "state"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "query"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "messageText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "busyText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "progress"
+            type: "double"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "progressLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "headline"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "summaryText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "failedText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "emptyHint"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "canSearch"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "searchTip"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Property {
+            name: "sourcesText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 13
+        }
+        Property {
+            name: "sourcesName"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 14
+        }
+        Property {
+            name: "failuresOpen"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 15
+        }
+        Property {
+            name: "failures"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 16
+        }
+        Property {
+            name: "failuresNotice"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 17
+        }
+        Property {
+            name: "recent"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 18
+        }
+        Property {
+            name: "languageAvailable"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 19
+        }
+        Property {
+            name: "languageSummary"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 20
+        }
+        Property {
+            name: "languageName"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 21
+        }
+        Property {
+            name: "languages"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 22
+        }
+        Property {
+            name: "hasLanguages"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 23
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "focusRequested"
+        }
+        Signal {
+            name: "addRequested"
+            Parameter { name: "arg0"; type: "QString" }
+            Parameter { name: "arg1"; type: "QString" }
+            Parameter { name: "arg2"; type: "QString" }
+        }
+        Signal {
+            name: "queryChosen"
+            Parameter { name: "arg0"; type: "QString" }
+        }
+        Signal {
+            name: "copied"
+        }
+        Method {
+            name: "search"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "edited"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "add"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "toggleFailures"
+        }
+        Method {
+            name: "copyFailures"
+        }
+        Method {
+            name: "installBrowser"
+        }
+        Method {
+            name: "runRecent"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "toggleLanguage"
+            Parameter { name: "code"; type: "QString" }
+        }
+        Method {
+            name: "clearLanguages"
+        }
+        Method {
+            name: "openSources"
+        }
+        Method {
+            name: "requestFocus"
+        }
+    }
+    Component {
+        name: "SettingsViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/SettingsViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "tabs"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "tabsChanged"
+            index: 0
+        }
+        Property {
+            name: "tab"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "hasFooter"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "values"
+            type: "QVariantMap"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "errors"
+            type: "QVariantMap"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "dirty"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "saveText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "saveTone"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "general"
+            type: "GeneralSettings"
+            isPointer: true
+            isReadonly: true
+            index: 8
+        }
+        Property {
+            name: "reader"
+            type: "ReaderSettings"
+            isPointer: true
+            isReadonly: true
+            index: 9
+        }
+        Property {
+            name: "kindle"
+            type: "KindleSettings"
+            isPointer: true
+            isReadonly: true
+            index: 10
+        }
+        Property {
+            name: "advanced"
+            type: "AdvancedSettings"
+            isPointer: true
+            isReadonly: true
+            index: 11
+        }
+        Property {
+            name: "data"
+            type: "DataSettings"
+            isPointer: true
+            isReadonly: true
+            index: 12
+        }
+        Property {
+            name: "about"
+            type: "AboutSettings"
+            isPointer: true
+            isReadonly: true
+            index: 13
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "tabsChanged"
+        }
+        Signal {
+            name: "dirtyChanged"
+            Parameter { name: "arg0"; type: "bool" }
+        }
+        Signal {
+            name: "fieldFocusRequested"
+            Parameter { name: "arg0"; type: "QString" }
+        }
+        Method {
+            name: "setTab"
+            Parameter { name: "value"; type: "QString" }
+        }
+        Method {
+            name: "set"
+            Parameter { name: "key"; type: "QString" }
+            Parameter { name: "value"; type: "QVariant" }
+        }
+        Method {
+            name: "save"
+            type: "bool"
+        }
+        Method {
+            name: "discard"
+        }
+        Method {
+            name: "resetToDefaults"
+        }
+    }
+    Component {
+        name: "ShellViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/ShellViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "statusText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "statusTone"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "checking"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "offline"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "downloadsBadge"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "unread"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "bellLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "settingsDirty"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "checkNow"
+        }
+    }
+    Component {
+        name: "SourceFinderViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/SourceFinderViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "query"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "running"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "progressText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "message"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "refused"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "results"
+            type: "FoundSourcesModel"
+            isPointer: true
+            isReadonly: true
+            index: 5
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "chosen"
+            Parameter { name: "arg0"; type: "QString" }
+        }
+        Method {
+            name: "setQuery"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "search"
+        }
+        Method {
+            name: "stop"
+        }
+        Method {
+            name: "choose"
+            Parameter { name: "row"; type: "int" }
+        }
+    }
+    Component {
+        name: "SourcesViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/SourcesViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "active"
+            type: "ActiveSourcesModel"
+            isPointer: true
+            isReadonly: true
+            index: 0
+        }
+        Property {
+            name: "countLine"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "activeEmpty"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "activeEmptyText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "rechecking"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "supported"
+            type: "SupportedSourcesModel"
+            isPointer: true
+            isReadonly: true
+            index: 5
+        }
+        Property {
+            name: "query"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "language"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "languageLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "languageChoices"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "showAdult"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "adultCount"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "adultLink"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Property {
+            name: "shownText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 13
+        }
+        Property {
+            name: "supportedEmptyText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 14
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "minuteTick"
+        }
+        Method {
+            name: "recheckAll"
+        }
+        Method {
+            name: "recheck"
+            Parameter { name: "domain"; type: "QString" }
+        }
+        Method {
+            name: "setExcluded"
+            Parameter { name: "domain"; type: "QString" }
+            Parameter { name: "excluded"; type: "bool" }
+        }
+        Method {
+            name: "setQuery"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "clearQuery"
+        }
+        Method {
+            name: "setLanguage"
+            Parameter { name: "value"; type: "QString" }
+        }
+        Method {
+            name: "toggleAdult"
+        }
+        Method {
+            name: "setOn"
+            Parameter { name: "domain"; type: "QString" }
+            Parameter { name: "on"; type: "bool" }
+        }
+    }
+    Component {
+        name: "SupportedSourcesModel"
+        accessSemantics: "reference"
+        prototype: "RoleListModel"
+        exports: ["MeManga.Backend/SupportedSourcesModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+    }
+    Component {
+        name: "Toasts"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/Toasts 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "text"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "kind"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "actionLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "visible"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "serial"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "durationMs"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "dismiss"
+        }
+        Method {
+            name: "triggerAction"
+        }
+        Method {
+            name: "setHeld"
+            Parameter { name: "held"; type: "bool" }
+        }
+    }
+    Component {
+        name: "TrackerConnectFlow"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/TrackerConnectFlow 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "text"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "paragraphs"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "howTo"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "problem"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "primaryLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "fieldLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "fieldHint"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "fieldPattern"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "fieldText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "copyShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "pasteInsteadShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "openShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "forgetShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Property {
+            name: "forgetLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 13
+        }
+        Property {
+            name: "forget"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 14
+        }
+        Property {
+            name: "restart"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 15
+        }
+        Property {
+            name: "continueLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 16
+        }
+        Property {
+            name: "linkInsteadShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 17
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "saveClientId"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "start"
+        }
+        Method {
+            name: "pasteInstead"
+        }
+        Method {
+            name: "openPage"
+        }
+        Method {
+            name: "copyAddress"
+        }
+        Method {
+            name: "submit"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "switchAccount"
+        }
+        Method {
+            name: "setForget"
+            Parameter { name: "value"; type: "bool" }
+        }
+        Method {
+            name: "disconnect"
+        }
+        Method {
+            name: "done"
+        }
+    }
+    Component {
+        name: "TrackerImportViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/TrackerImportViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "step"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "account"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "accounts"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "connectText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "connectLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "readingLines"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "filterText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "show"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "status"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "sort"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "showChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 10
+        }
+        Property {
+            name: "statusChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 11
+        }
+        Property {
+            name: "sortChoices"
+            type: "QVariantList"
+            isReadonly: true
+            index: 12
+        }
+        Property {
+            name: "showing"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 13
+        }
+        Property {
+            name: "hiddenLine"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 14
+        }
+        Property {
+            name: "totalsLine"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 15
+        }
+        Property {
+            name: "truncatedLine"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 16
+        }
+        Property {
+            name: "note"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 17
+        }
+        Property {
+            name: "footerNote"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 18
+        }
+        Property {
+            name: "readingHint"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 19
+        }
+        Property {
+            name: "primaryLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 20
+        }
+        Property {
+            name: "message"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 21
+        }
+        Property {
+            name: "text"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 22
+        }
+        Property {
+            name: "againShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 23
+        }
+        Property {
+            name: "backShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 24
+        }
+        Property {
+            name: "confirm"
+            type: "QVariantMap"
+            isReadonly: true
+            notify: "changed"
+            index: 25
+        }
+        Property {
+            name: "result"
+            type: "QVariantMap"
+            isReadonly: true
+            notify: "changed"
+            index: 26
+        }
+        Property {
+            name: "holdsClose"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 27
+        }
+        Property {
+            name: "rows"
+            type: "ImportRowsModel"
+            isPointer: true
+            isReadonly: true
+            index: 28
+        }
+        Property {
+            name: "editor"
+            type: "ImportRowEditor"
+            isPointer: true
+            isReadonly: true
+            index: 29
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "currentKeyRequested"
+            Parameter { name: "arg0"; type: "QString" }
+        }
+        Method {
+            name: "open"
+        }
+        Method {
+            name: "setAccount"
+            Parameter { name: "value"; type: "QString" }
+        }
+        Method {
+            name: "connectAccount"
+        }
+        Method {
+            name: "readAgain"
+        }
+        Method {
+            name: "discardAndRead"
+        }
+        Method {
+            name: "backToList"
+        }
+        Method {
+            name: "closeAsked"
+        }
+        Method {
+            name: "setFilter"
+            Parameter { name: "text"; type: "QString" }
+            Parameter { name: "show"; type: "QString" }
+            Parameter { name: "status"; type: "QString" }
+        }
+        Method {
+            name: "clearFilter"
+        }
+        Method {
+            name: "setSort"
+            Parameter { name: "index"; type: "int" }
+        }
+        Method {
+            name: "toggle"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "selectShown"
+        }
+        Method {
+            name: "unselectShown"
+        }
+        Method {
+            name: "unselectAll"
+        }
+        Method {
+            name: "edit"
+            Parameter { name: "key"; type: "QString" }
+        }
+        Method {
+            name: "primary"
+        }
+        Method {
+            name: "importNow"
+        }
+    }
+    Component {
+        name: "TrackerLinksFlow"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/TrackerLinksFlow 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "rows"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "series"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "provider"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "name"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "text"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "note"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "message"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "matches"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "searching"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "fieldName"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "card"
+            type: "QVariantMap"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "holdsClose"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "cancelShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "watch"
+            Parameter { name: "title"; type: "QString" }
+        }
+        Method {
+            name: "open"
+            Parameter { name: "provider"; type: "QString" }
+        }
+        Method {
+            name: "pick"
+            Parameter { name: "index"; type: "int" }
+        }
+        Method {
+            name: "enterInstead"
+        }
+        Method {
+            name: "link"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "replace"
+        }
+        Method {
+            name: "back"
+        }
+        Method {
+            name: "askUnlink"
+        }
+        Method {
+            name: "unlink"
+        }
+        Method {
+            name: "openSite"
+        }
+        Method {
+            name: "syncNow"
+        }
+        Method {
+            name: "connectFirst"
+        }
+        Method {
+            name: "closeAsked"
+        }
+        Method {
+            name: "closed"
+        }
+    }
+    Component {
+        name: "TrackerSyncFlow"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/TrackerSyncFlow 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "text"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "status"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "duration"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "readAt"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "raiseShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "raiseLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "raiseOn"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "raiseLines"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "sendShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "sendLabel"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "sendOn"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "sendLines"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "heldHeading"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Property {
+            name: "held"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 13
+        }
+        Property {
+            name: "notesHeading"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 14
+        }
+        Property {
+            name: "noteLines"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 15
+        }
+        Property {
+            name: "summary"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 16
+        }
+        Property {
+            name: "canApply"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 17
+        }
+        Property {
+            name: "stopShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 18
+        }
+        Property {
+            name: "resultText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 19
+        }
+        Property {
+            name: "outcome"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 20
+        }
+        Property {
+            name: "resultLines"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 21
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "setRaise"
+            Parameter { name: "on"; type: "bool" }
+        }
+        Method {
+            name: "setSend"
+            Parameter { name: "on"; type: "bool" }
+        }
+        Method {
+            name: "setHeld"
+            Parameter { name: "key"; type: "QString" }
+            Parameter { name: "on"; type: "bool" }
+        }
+        Method {
+            name: "readAgain"
+        }
+        Method {
+            name: "apply"
+        }
+        Method {
+            name: "stop"
+        }
+    }
+    Component {
+        name: "TrackersViewModel"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/TrackersViewModel 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "accounts"
+            type: "QVariantList"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "anyConnected"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 1
+        }
+        Property {
+            name: "redirectUri"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "redirectProblem"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "advancedShown"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "idNotes"
+            type: "QVariantMap"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "step"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "provider"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "title"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "wide"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "idPatterns"
+            type: "QVariantMap"
+            isReadonly: true
+            index: 10
+        }
+        Property {
+            name: "idHints"
+            type: "QVariantMap"
+            isReadonly: true
+            index: 11
+        }
+        Property {
+            name: "autoSyncLabel"
+            type: "QString"
+            isReadonly: true
+            index: 12
+        }
+        Property {
+            name: "autoSyncHint"
+            type: "QString"
+            isReadonly: true
+            index: 13
+        }
+        Property {
+            name: "connectFlow"
+            type: "TrackerConnectFlow"
+            isPointer: true
+            isReadonly: true
+            index: 14
+        }
+        Property {
+            name: "sync"
+            type: "TrackerSyncFlow"
+            isPointer: true
+            isReadonly: true
+            index: 15
+        }
+        Property {
+            name: "links"
+            type: "TrackerLinksFlow"
+            isPointer: true
+            isReadonly: true
+            index: 16
+        }
+        Property {
+            name: "holdsClose"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 17
+        }
+        Signal {
+            name: "changed"
+        }
+        Method {
+            name: "tabShown"
+        }
+        Method {
+            name: "tabHidden"
+        }
+        Method {
+            name: "refresh"
+        }
+        Method {
+            name: "toggleAdvanced"
+        }
+        Method {
+            name: "copyRedirect"
+        }
+        Method {
+            name: "connectAccount"
+            Parameter { name: "provider"; type: "QString" }
+        }
+        Method {
+            name: "disconnectAccount"
+            Parameter { name: "provider"; type: "QString" }
+        }
+        Method {
+            name: "setupAccount"
+            Parameter { name: "provider"; type: "QString" }
+        }
+        Method {
+            name: "syncNow"
+        }
+        Method {
+            name: "closeAsked"
+        }
+    }
+    Component {
+        name: "WindowChrome"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/WindowChrome 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "mode"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 0
+        }
+        Property {
+            name: "frameless"
+            type: "bool"
+            isReadonly: true
+            index: 1
+        }
+        Property {
+            name: "leftInset"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
+            name: "rightInset"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
+            name: "readerLeftInset"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 4
+        }
+        Property {
+            name: "readerRightInset"
+            type: "int"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
+            name: "buttonSide"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 6
+        }
+        Property {
+            name: "showWindowButtons"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
+            name: "maximized"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 8
+        }
+        Property {
+            name: "fullscreen"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 9
+        }
+        Property {
+            name: "minimized"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 10
+        }
+        Property {
+            name: "systemCaption"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 11
+        }
+        Property {
+            name: "maxHovered"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 12
+        }
+        Property {
+            name: "maxPressed"
+            type: "bool"
+            isReadonly: true
+            notify: "changed"
+            index: 13
+        }
+        Signal {
+            name: "changed"
+        }
+        Signal {
+            name: "failed"
+            Parameter { name: "arg0"; type: "QString" }
+        }
+        Method {
+            name: "setFullscreen"
+            Parameter { name: "on"; type: "bool" }
+        }
+        Method {
+            name: "minimize"
+        }
+        Method {
+            name: "toggleMaximize"
+        }
+        Method {
+            name: "close"
+        }
+        Method {
+            name: "setBar"
+            Parameter { name: "height"; type: "double" }
+            Parameter { name: "exclusions"; type: "QVariantList" }
+            Parameter { name: "max_button"; type: "QVariantList" }
+        }
+        Method {
+            name: "startMove"
+            type: "bool"
+        }
+        Method {
+            name: "startResize"
+            type: "bool"
+            Parameter { name: "edges"; type: "int" }
+        }
+    }
+}

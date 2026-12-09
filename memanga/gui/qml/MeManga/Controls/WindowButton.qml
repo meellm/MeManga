@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 // One window button of MeManga's own title bar: 44 x 54, a 13 px glyph
 // in ink2. Hovered, minimise and maximise fill sunk2 and close fills red
 // with a white glyph; pressed, the same fill at 80 %. Not in the Tab

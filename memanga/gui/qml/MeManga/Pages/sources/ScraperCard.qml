@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 // The "Scraper updates" card (App.scraperUpdates): the title and the
 // status line at the left (amber while updates wait), the buttons at the
 // right: "What changed", "Check for updates" and "Update now", each

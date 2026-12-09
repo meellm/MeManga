@@ -45,6 +45,12 @@ Flickable {
         else if (bottom + margin > contentY + height)
             contentY = Math.min(maxContentY, bottom + margin - height)
     }
+    // The reason a control or a text field took the focus; other items
+    // have none (undefined). Untyped: the focus item may be any of them.
+    function focusReasonOf(item) {
+        return item.focusReason
+    }
+
     function isInside(item) {
         for (let p = item; p; p = p.parent) {
             if (p === column)
@@ -105,7 +111,7 @@ Flickable {
             const item = root.Window.window ? root.Window.window.activeFocusItem : null
             if (!item || !root.isInside(item))
                 return
-            const reason = item.focusReason
+            const reason = root.focusReasonOf(item)
             if (reason === Qt.TabFocusReason || reason === Qt.BacktabFocusReason)
                 root.ensureVisible(item)
         }
