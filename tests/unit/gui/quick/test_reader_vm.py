@@ -151,7 +151,7 @@ def test_texts_per_state(controller):
     session.show(OPEN, pages=pages(1))
     assert vm.property("messageText") == ""  # the pages are the body
     assert vm.property("pageCount") == 1
-    assert vm.property("pageName") == "Chapter 12"
+    assert vm.property("pageName") == "Chapter 12, page 1 of 1"
     assert vm.property("controlsEnabled") is True
     session.show(OPEN, pages=pages(21), credit="MangaDex · Group A")
     assert vm.property("messageText") == ""
@@ -872,7 +872,7 @@ def test_fit_keys_change_and_remember_the_fit(controller):
 # S56-14 (N and P have handlers since S57)
 def test_later_letters_are_not_used_yet(controller):
     vm, _session, _window, _saves = _paged(controller, {"mode": "single"})
-    for letter in "GF":
+    for letter in "F":
         assert vm.key(LETTER[letter], NONE, False) is False
     assert vm.key(F11, NONE, False) is False
     assert vm.viewIndex == 0

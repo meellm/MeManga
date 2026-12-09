@@ -1,6 +1,6 @@
 """The reader's single-page and two-page layouts: the layout buttons in
 the top bar (place, tab order, Space and Return), a view's pages in the
-1100 x 696 body (440 x 660 at 18 px padding; a pair touching, the lower
+1100 x 650 body (409 x 614 at 18 px padding; a pair touching, the lower
 page on the right under right to left), the turn keys on a focused
 button, back to the strip at the same page, a resize, a reopened
 chapter at its saved view, and a turn showing what was decoded ahead."""
@@ -14,7 +14,9 @@ from .test_reader_strip import TITLE, _box, _focused, _item, _items, _open, _unt
 
 MODES = ("continuous", "single", "double")
 BODY_TOP = 54  # the bar's height; no credit line
-FITTED = (440, 660)  # an 800 x 1200 page fitted to the 1100 x 696 body
+FITTED = (409, 614)  # an 800 x 1200 page fitted to the 1100 x 650 body
+SINGLE_X = (1100 - 409) / 2
+PAIR_X = (1100 - 2 * 409) / 2
 PROBE = """import QtQuick
 import MeManga.Theme
 Item {
@@ -127,7 +129,7 @@ def test_the_layout_buttons_switch_and_turn_by_keyboard(qtbot, make_paged, quick
     qtbot.waitUntil(lambda: vm.property("layout") == "single", timeout=2000)
     assert reader.config.entry(TITLE)["reader_mode"] == "single"
     _shown(qtbot, strip, [0])
-    _until_at(qtbot, strip, 0, _page_box(0, 330))
+    _until_at(qtbot, strip, 0, _page_box(0, SINGLE_X))
     assert _focused(quick_window) == "layout_single"
     # Return on "Two-page spread": the cover alone, then a pair.
     _press(window, Qt.Key.Key_Tab)
@@ -139,8 +141,8 @@ def test_the_layout_buttons_switch_and_turn_by_keyboard(qtbot, make_paged, quick
     _press(window, Qt.Key.Key_Left)
     assert vm.property("viewIndex") == 1
     _shown(qtbot, strip, [1, 2])
-    assert _box(_item(strip, 2)) == _page_box(2, 110)
-    assert _box(_item(strip, 1)) == _page_box(1, 550)
+    assert _box(_item(strip, 2)) == _page_box(2, PAIR_X)
+    assert _box(_item(strip, 1)) == _page_box(1, PAIR_X + 409)
     assert _focused(quick_window) == "layout_double"
     _press(window, Qt.Key.Key_End)
     assert vm.property("viewIndex") == vm.property("viewCount") - 1
@@ -166,11 +168,11 @@ def test_a_resize_centres_the_page_again(qtbot, make_paged, quick_window, find, 
     reader = make_paged("single")
     _page, strip = _open(qtbot, quick_window, find)
     _shown(qtbot, strip, [0])
-    _until_at(qtbot, strip, 0, _page_box(0, 330))
+    _until_at(qtbot, strip, 0, _page_box(0, SINGLE_X))
     with qtbot.waitSignal(reader.vm.geometryChanged, timeout=3000):
         quick_window.window.resize(900, 750)
     qtbot.waitUntil(lambda: strip.property("contentWidth") == pytest.approx(900), timeout=2000)
-    assert _box(_item(strip, 0)) == _page_box(0, 230)
+    assert _box(_item(strip, 0)) == _page_box(0, (900 - 409) / 2)
     assert_quiet(quick_window)
 
 
@@ -181,7 +183,7 @@ def test_a_paged_chapter_reopens_at_its_saved_view(qtbot, make_paged, quick_wind
     _page, strip = _open(qtbot, quick_window, find)
     assert reader.vm.property("viewIndex") == 5
     _shown(qtbot, strip, [5])
-    _until_at(qtbot, strip, 5, _page_box(5, 330))
+    _until_at(qtbot, strip, 5, _page_box(5, SINGLE_X))
     _until_sharp(qtbot, reader.vm, 5)
     assert 0 not in [page for page, _w, _h in reader.queued]
     assert_quiet(quick_window)
@@ -192,7 +194,7 @@ def test_a_wide_page_is_alone_in_double(qtbot, make_paged, quick_window, find, a
     _page, strip = _open(qtbot, quick_window, find)
     assert reader.vm.property("viewIndex") == 2  # (0), (1, 2), (3)
     _shown(qtbot, strip, [3])
-    _until_at(qtbot, strip, 3, pytest.approx((110, BODY_TOP + 18, 880, 660), abs=1))
+    _until_at(qtbot, strip, 3, pytest.approx((PAIR_X, BODY_TOP + 18, 818, 614), abs=1))
     assert_quiet(quick_window)
 
 

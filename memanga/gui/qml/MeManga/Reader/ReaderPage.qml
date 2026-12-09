@@ -1,11 +1,12 @@
 pragma ComponentBehavior: Bound
 // The reader (App.reader): its own top bar at the top of the window, the
-// MangaDex credit line when there is one, and the body (the strip of
-// pages while a chapter is open, else one message; the wheel, drag and
-// pinch over it go to the view-model; a paged layout's end and start
-// panels show in place of the view), with the short notice over the
-// body's bottom. Built again for
-// each visit; every state lives in the view-model. The page takes the
+// MangaDex credit line when there is one, the bottom bar at the bottom
+// (the place, the seek slider, go to page), and between them the body
+// (the strip of pages while a chapter is open, else one message; the
+// wheel, drag and pinch over it go to the view-model; a paged layout's
+// end and start panels show in place of the view), with the short
+// notice over the body's bottom. Built again for each visit; every
+// state lives in the view-model. The page takes the
 // keys (Esc goes back to the series) and comes first in the tab order,
 // then Back. Its colours come from `pal`, never from Theme.palette.
 import QtQuick
@@ -82,7 +83,7 @@ FocusScope {
         objectName: "readerBody"
         y: credit.y + credit.height
         width: parent.width
-        height: Math.max(0, parent.height - y)
+        height: Math.max(0, bottomBar.y - y)
 
         TapHandler {
             onTapped: keyTarget.forceActiveFocus(Qt.MouseFocusReason)
@@ -138,6 +139,19 @@ FocusScope {
             keyTarget: root.initialFocusItem
             available: body.width
         }
+    }
+
+    // After the body: the tab order reaches the slider and the page field
+    // after the pages' controls and panels.
+    ReaderBottomBar {
+        id: bottomBar
+
+        y: root.height - height
+        width: parent.width
+        height: implicitHeight
+        vm: root.vm
+        pal: root.pal
+        keyTarget: root.initialFocusItem
     }
 
     // Over the pages and the message: centred in the body, 24 px above

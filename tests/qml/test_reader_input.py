@@ -177,8 +177,8 @@ def test_up_down_on_a_layout_button_scroll_the_strip(qtbot, make_view, quick_win
     for _ in range(2):
         _press(window, Qt.Key.Key_Tab)
     assert _focused(quick_window) == "layout_continuous"
-    _press(window, Qt.Key.Key_Down)  # half the view: 696 // 2
-    qtbot.waitUntil(lambda: strip.property("contentY") == pytest.approx(348, abs=1),
+    _press(window, Qt.Key.Key_Down)  # half the view: 650 // 2
+    qtbot.waitUntil(lambda: strip.property("contentY") == pytest.approx(325, abs=1),
                     timeout=2000)
     _press(window, Qt.Key.Key_Up)
     qtbot.waitUntil(lambda: strip.property("contentY") == pytest.approx(0, abs=1),

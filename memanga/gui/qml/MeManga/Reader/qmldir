@@ -16,3 +16,6 @@ ReaderZoom 1.0 ReaderZoom.qml
 ChapterPanel 1.0 ChapterPanel.qml
 PanelButton 1.0 PanelButton.qml
 PanelSlot 1.0 PanelSlot.qml
+ReaderBottomBar 1.0 ReaderBottomBar.qml
+PageEntry 1.0 PageEntry.qml
+ReaderChapterButton 1.0 ReaderChapterButton.qml

@@ -8,14 +8,20 @@ user's: their place is asked for outside it, so the view's scroll
 reports count for the autosave and drop a saved place still waiting. A
 page turn notes a position change itself.
 
+The reader's own moves happen inside ``_owning``; ``_note_move`` starts
+the autosave for the user's.
+
 A mixin of :class:`reader.ReaderViewModel`, which holds ``_window``,
 ``_values``, ``_session``, ``_controller``, ``_inputs``, ``_turning``,
-``_clock`` and ``_lines`` and provides ``back``, ``setOption``,
-``_refresh``, ``placeRequested`` and the chapter ends
-(``reader_chapters``: ``_change_chapter``, ``_forward_at_end``).
+``_own``, ``_base``, ``_clock`` and ``_lines`` and provides ``back``,
+``setOption``, ``_refresh``, ``placeRequested``,
+``pageEntryRequested`` and the chapter ends (``reader_chapters``:
+``_change_chapter``, ``_forward_at_end``).
 """
 
 from __future__ import annotations
+
+from contextlib import contextmanager
 
 from PySide6.QtCore import Qt
 
@@ -38,7 +44,7 @@ READING = {
     "pan": lambda turning, step: turning.pan(step),
 }
 # Actions that act on an open chapter only (and are used without one).
-NEEDS_OPEN = {"fit", "retry", *READING}
+NEEDS_OPEN = {"fit", "retry", "go_to_page", *READING}
 
 
 class Inputs:
@@ -95,8 +101,7 @@ class ReaderInputMixin:
 
     def _key(self, key: int, modifiers: int, auto_repeat: bool) -> bool:
         """Run the key map's action for ``key``; True when the key is the
-        reader's, moved or not. Actions of later features (fullscreen, go
-        to page) have no handler yet: False."""
+        reader's, moved or not. Fullscreen has no handler yet: False."""
         window = self._window
         action = key_action(int(key), int(modifiers), bool(auto_repeat),
                             paged=window.paged, direction=window.direction)
@@ -121,6 +126,9 @@ class ReaderInputMixin:
             self.setOption("fit", values[0])
         elif name == "retry":
             window.retry_visible()
+        elif name == "go_to_page":
+            if window.pages:
+                self.pageEntryRequested.emit()
         else:
             READING[name](self._turning, *values)
         return True
@@ -204,3 +212,29 @@ class ReaderInputMixin:
         """The mouse's Back (-1) and Forward (+1) buttons."""
         if self._is_open() and direction:
             self._turning.page_step(1 if direction > 0 else -1, POINTER)
+
+    @contextmanager
+    def _owning(self):
+        previous, self._own = self._own, True
+        try:
+            yield
+        finally:
+            self._own = previous
+
+    def _note_move(self, by_user: bool) -> None:
+        """The widget's ``_note_strip_move``: a user's move to another
+        anchor page, or a viewport height or more from the base, starts
+        the autosave; the reader's own moves set the base."""
+        place = self._window.place()
+        if place is None:
+            return
+        base = self._base
+        if not by_user or base is None:
+            self._base = place
+            return
+        if (place[0] != base[0]
+                or abs(place[1] - base[1]) >= max(1, self._window.viewport_height())):
+            self._session.note_position_change()
+
+    def _on_position_saved(self) -> None:
+        self._base = self._window.place()

@@ -2,7 +2,8 @@
 (its metrics, Tab and Return, a click on Next, the crossing by a second
 key press, its presses, focus parking) and under the strip's last page
 (its place, the content's height, Tab scrolling a button into view
-without reading). The test series has chapters 1 and 2."""
+without reading), and the top bar's Prev and Next. The test series has
+chapters 1 and 2."""
 
 from __future__ import annotations
 
@@ -16,8 +17,10 @@ from .test_reader_paged import _active
 from .test_reader_strip import (LIBRARY, TAB_ORDER, TITLE, _box, _cbz, _focused, _items,
                                 _open)
 
-BAR = TAB_ORDER[:-1]  # the bar's controls, without a page's Retry
-BODY_CENTRE = 54 + 696 / 2  # the body is 54 to 750
+# The bar's controls in chapter 1 (Next shows: chapter 2 is downloaded),
+# without a page's Retry.
+BAR = [TAB_ORDER[0], "readerNext", *TAB_ORDER[1:-1]]
+BODY_CENTRE = 54 + 650 / 2  # the body is 54 to 704 (the bottom bar)
 
 
 @pytest.fixture
@@ -114,7 +117,7 @@ def test_the_end_panel_replaces_the_last_view(qtbot, make_chapters, quick_window
     panel = _to_end_panel(qtbot, reader, window, page, named_items)
     qtbot.waitUntil(lambda: _items(strip) == [], timeout=2000)  # no page item
     assert reader.state.is_chapter_read(TITLE, "1")
-    assert reader.vm.property("pageName") == "Chapter 1, end of chapter"
+    assert reader.vm.property("pageName") == "Chapter 1, page 13 of 13, end of chapter"
     x, y, width, height = _box(panel)
     assert (x, width) == pytest.approx((340, 420), abs=1)
     assert y + height / 2 == pytest.approx(BODY_CENTRE, abs=1)
@@ -198,7 +201,7 @@ def test_arrows_from_a_layout_button_reach_the_panel_and_cross(qtbot, make_chapt
     _open(qtbot, quick_window, find)
     vm = reader.vm
     qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
-    for _ in range(3):
+    for _ in range(4):  # Back, Next, Continuous, Single
         _key(window, Qt.Key.Key_Tab)
     assert _focused(quick_window) == "layout_single"
     for _ in range(vm.property("viewCount")):
@@ -287,7 +290,7 @@ def test_tab_onto_the_strip_panel_shows_it_without_reading(qtbot, make_chapters,
 
     def shown(item):
         top = _box(item)[1]
-        return top >= 54 and top + item.property("height") <= 750
+        return top >= 54 and top + item.property("height") <= 704
 
     qtbot.waitUntil(lambda: shown(button), timeout=2000)
     assert vm.property("endText") == ""
@@ -296,4 +299,58 @@ def test_tab_onto_the_strip_panel_shows_it_without_reading(qtbot, make_chapters,
     assert _focused(quick_window) == "panelBack"
     qtbot.waitUntil(lambda: shown(_one(named_items, panel, "panelBack")), timeout=2000)
     assert not reader.state.is_chapter_read(TITLE, "1")
+    assert_quiet(quick_window)
+
+
+# S58 7.2-8: Prev and Next in the top bar
+def test_prev_and_next_sit_before_the_layouts(qtbot, make_chapters, quick_window, find,
+                                              named_items, assert_quiet):
+    reader = make_chapters()
+    window = _active(qtbot, quick_window)
+    page, _strip = _open(qtbot, quick_window, find)
+    vm = reader.vm
+    prev, following = find(page, "readerPrev"), find(page, "readerNext")
+    layouts, title = find(page, "readerLayouts"), find(page, "readerTitleBlock")
+    assert prev.property("visible") is False and following.property("visible") is True
+    text = _one(named_items, following, "chapterButtonText")
+    assert text.property("text") == "Next ›"
+    x, y, width, height = _box(following)
+    assert x + width == pytest.approx(_box(layouts)[0] - 12, abs=1)
+    assert width == pytest.approx(text.property("implicitWidth") + 22, abs=1)
+    assert height == pytest.approx(text.property("implicitHeight") + 12, abs=1)
+    assert y + height / 2 == pytest.approx(53 / 2, abs=1)
+    assert _box(title)[0] + title.property("width") == pytest.approx(x - 6, abs=1)
+    assert _one(named_items, following, "chapterButtonFill").property("radius") == 8
+    qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
+    _click_at(window, *_centre_of(following))
+    qtbot.waitUntil(lambda: vm.property("chapterText") == "Chapter 2", timeout=10_000)
+    qtbot.waitUntil(lambda: vm.property("state") == "open", timeout=10_000)
+    assert prev.property("visible") is True and following.property("visible") is False
+    x, _y, width, _h = _box(prev)
+    assert x + width == pytest.approx(_box(layouts)[0] - 12, abs=1)
+    assert _box(title)[0] + title.property("width") == pytest.approx(x - 6, abs=1)
+    assert _one(named_items, prev, "chapterButtonText").property("text") == "‹ Prev"
+    assert _focused(quick_window) == "readerKeys"
+    assert_quiet(quick_window)
+
+
+# S58 7.2-7 (TestGoToPage::test_a_chapter_change_closes_the_field)
+def test_a_chapter_change_closes_the_page_entry(qtbot, make_chapters, quick_window, find,
+                                                assert_quiet):
+    from PySide6.QtCore import Qt
+
+    reader = make_chapters()
+    window = _active(qtbot, quick_window)
+    page, _strip = _open(qtbot, quick_window, find)
+    vm = reader.vm
+    entry = find(page, "readerPageEntry")
+    qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
+    _key(window, Qt.Key.Key_G)
+    qtbot.waitUntil(lambda: entry.property("visible") is True, timeout=2000)
+    _click_at(window, *_centre_of(find(page, "readerNext")))
+    qtbot.waitUntil(lambda: vm.property("chapterText") == "Chapter 2", timeout=10_000)
+    qtbot.waitUntil(lambda: entry.property("visible") is False, timeout=2000)
+    qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
+    qtbot.waitUntil(lambda: vm.property("state") == "open", timeout=10_000)
+    assert vm.property("viewIndex") == 0
     assert_quiet(quick_window)

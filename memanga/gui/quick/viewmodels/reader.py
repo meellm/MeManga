@@ -29,14 +29,15 @@ on a side third turns while ``clickZones``. The slot bodies are in
 At the chapter's ends (``reader_chapters``): the chapter is marked read
 when its end is reached, a paged layout shows the end and start panels
 (``boundary``), the strip its end panel under the last page, and N, P,
-the panels' buttons and a second key press change the chapter.
+the bar's and panels' buttons and a second key press change the
+chapter. The bottom bar (``reader_seek``) shows the place, seeks and
+goes to a page.
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from contextlib import contextmanager
 from typing import Any, Callable
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
@@ -55,7 +56,8 @@ from ..reader.window import PageWindow
 from ..reader.zoom import label as zoom_label
 from .reader_chapters import ChapterBook, ReaderChaptersMixin
 from .reader_input import Inputs, ReaderInputMixin
-from .reader_values import layout_values, logged, values, wheel_lines
+from .reader_seek import ReaderSeekMixin
+from .reader_values import layout_values, library_entry, logged, values, wheel_lines
 from .reader_values import value as _value
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -68,7 +70,7 @@ PAGE = "reader"
 
 @QmlElement
 @QmlUncreatable("ReaderViewModel is provided by App")
-class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, QObject):
+class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin, QObject):
     """The reader's values; ``changed`` is emitted only when one of them
     differs."""
 
@@ -76,6 +78,8 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, QObject):
     geometryChanged = Signal()
     # Put the view's top left at (x, y) (after geometryChanged).
     placeRequested = Signal(float, float)
+    # G: the page field becomes a number entry.
+    pageEntryRequested = Signal()
 
     def __init__(self, controller: Any = None, nav: Any = None,
                  parent: QObject | None = None, *,
@@ -105,6 +109,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, QObject):
         self._next_turn.setInterval(0)
         self._next_turn.timeout.connect(self._on_fits_due)
         self._chapters_init(defer if defer is not None else lambda _fn: self._next_turn.start())
+        self._seek_init()
         # The session serial whose pages the window shows (None: none).
         self._handed: int | None = None
         self._values = self._current_values()
@@ -162,6 +167,17 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, QObject):
     prevName = Property(str, _value("prevName"), notify=changed)
     endHint = Property(str, _value("endHint"), notify=changed)
     startHint = Property(str, _value("startHint"), notify=changed)
+    # The bottom bar and the bar's chapter buttons (see reader_seek).
+    pageText = Property(str, _value("pageText"), notify=changed)
+    pageDescription = Property(str, _value("pageDescription"), notify=changed)
+    percentText = Property(str, _value("percentText"), notify=changed)
+    seekUnits = Property(int, _value("seekUnits"), notify=changed)
+    seekUnit = Property(int, _value("seekUnit"), notify=changed)
+    seekEnabled = Property(bool, _value("seekEnabled"), notify=changed)
+    seekMirrored = Property(bool, _value("seekMirrored"), notify=changed)
+    pageNumber = Property(int, _value("pageNumber"), notify=changed)
+    hasPrevious = Property(bool, _value("hasPrevious"), notify=changed)
+    hasNext = Property(bool, _value("hasNext"), notify=changed)
 
     def _get_window(self) -> ReaderWindowModel:
         return self._model
@@ -243,6 +259,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, QObject):
             self._window.scrolled(x, y, by_user)
             self._note_move(by_user)
             self._after_scroll(by_user)
+            self._after_seek_scroll()
         except Exception:
             logger.exception("The reader could not follow the scroll")
 
@@ -357,51 +374,47 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, QObject):
             logger.exception("The reader could not change its %s option", option)
 
     @Slot()
+    @logged("save its options as the default")
     def useAsDefault(self) -> None:
         """Make the layout and options on screen the default of every
         series (one save). A failed save says so in a toast. Never
         raises."""
+        if self._controller is None:
+            return
+        window = self._window
+        chosen = {"mode": window.mode}
+        chosen.update({option: getattr(window, option)
+                       for option in reader_options.READER_OPTIONS})
         try:
-            if self._controller is None:
-                return
-            window = self._window
-            chosen = {"mode": window.mode}
-            chosen.update({option: getattr(window, option)
-                           for option in reader_options.READER_OPTIONS})
-            try:
-                reader_options.use_as_default(self._controller.config, chosen)
-            except (ConfigError, OSError) as error:
-                self._controller.toast(
-                    f"The default was not saved ({type(error).__name__}).", "error")
-                return
-            self._notice.show("Saved as default")
-        except Exception:
-            logger.exception("The reader could not save its options as the default")
+            reader_options.use_as_default(self._controller.config, chosen)
+        except (ConfigError, OSError) as error:
+            self._controller.toast(
+                f"The default was not saved ({type(error).__name__}).", "error")
+            return
+        self._notice.show("Saved as default")
 
     @Slot()
+    @logged("reset the series' options")
     def resetSeries(self) -> None:
         """Drop the series' own layout and options and follow the
         defaults again at the same place. Never raises."""
-        try:
-            controller, title = self._controller, self._session.title
-            if controller is None or not title:
-                return
-            reader_options.reset_series(controller.config, title)
-            resolved = reader_options.resolve(controller.config, title)
-            if isinstance(getattr(self._session, "options", None), dict):
-                self._session.options = dict(resolved)
-            changes = {option: resolved[option] for option in reader_options.READER_OPTIONS}
-            window = self._window
-            if resolved["mode"] != window.mode:
-                # Switched as by a layout button, nothing stored.
-                window.set_options(changes, relayout=False)
-                window.set_layout(resolved["mode"])
-            else:
-                window.set_options(changes)
-            self._notice.show("Reset to default")
-            self._refresh()
-        except Exception:
-            logger.exception("The reader could not reset the series' options")
+        controller, title = self._controller, self._session.title
+        if controller is None or not title:
+            return
+        reader_options.reset_series(controller.config, title)
+        resolved = reader_options.resolve(controller.config, title)
+        if isinstance(getattr(self._session, "options", None), dict):
+            self._session.options = dict(resolved)
+        changes = {option: resolved[option] for option in reader_options.READER_OPTIONS}
+        window = self._window
+        if resolved["mode"] != window.mode:
+            # Switched as by a layout button, nothing stored.
+            window.set_options(changes, relayout=False)
+            window.set_layout(resolved["mode"])
+        else:
+            window.set_options(changes)
+        self._notice.show("Reset to default")
+        self._refresh()
 
     @Slot()
     @logged("open the next chapter")
@@ -436,6 +449,29 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, QObject):
         self._turning.disarm()
 
     @Slot(int)
+    @logged("hold the slider")
+    def seekPressed(self, unit: int) -> None:
+        """The slider is pressed at step ``unit`` (the page field shows it)."""
+        self._seek_pressed(unit)
+
+    @Slot(int)
+    @logged("follow the slider")
+    def seekMoved(self, unit: int) -> None:
+        self._seek_moved(unit)
+
+    @Slot(int)
+    @logged("jump to the slider's place")
+    def seekReleased(self, unit: int) -> None:
+        """Let go at step ``unit``: one jump there."""
+        self._seek_released(unit)
+
+    @Slot(int)
+    @logged("go to the page")
+    def goToPage(self, number: int) -> None:
+        """The page entry's number (1-based, clamped)."""
+        self._go_to_page(number)
+
+    @Slot(int)
     def retry(self, page: int) -> None:
         """A page's Retry button. Never raises."""
         try:
@@ -455,19 +491,11 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, QObject):
 
     # ── internals ───────────────────────────────────────────────────
 
-    def _entry(self, title: str) -> dict | None:
-        """The library entry named ``title``."""
-        if self._controller is None or not title:
-            return None
-        manga_list = self._controller.config.get("manga", []) or []
-        return next((m for m in manga_list
-                     if isinstance(m, dict) and m.get("title") == title), None)
-
     def _activate(self, params: dict | None = None) -> None:
         params = params or {}
         title = str(params.get("mangaKey") or "")
         chapter = str(params.get("chapter") or "")
-        manga = self._entry(title)
+        manga = library_entry(self._controller, title)
         entering = not self._inside
         self._inside = True
         if entering:
@@ -507,9 +535,10 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, QObject):
         window = self._window
         out, zoom_in = window.can_zoom() if self._session.state == OPEN else (False, False)
         base = values(self._session)
-        # The panel's values first: they add to the page's name.
+        # These first: they add the place and the panel to the page's name.
+        bar = self._seek_values(base)
         panel = self._panel_values(base)
-        return {**base, **layout_values(window), **panel,
+        return {**base, **layout_values(window), **panel, **bar,
                 "canResetSeries": can_reset, "noticeText": self._notice.text,
                 "zoomText": zoom_label(window.zoom), "canZoomIn": zoom_in, "canZoomOut": out,
                 "clickZones": self._click_zones()}
@@ -564,29 +593,3 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, QObject):
     def _on_place_requested(self, x: float, y: float) -> None:
         with self._owning():
             self.placeRequested.emit(float(x), float(y))
-
-    @contextmanager
-    def _owning(self):
-        previous, self._own = self._own, True
-        try:
-            yield
-        finally:
-            self._own = previous
-
-    def _note_move(self, by_user: bool) -> None:
-        """The widget's ``_note_strip_move``: a user's move to another
-        anchor page, or a viewport height or more from the base, starts
-        the autosave; the reader's own moves set the base."""
-        place = self._window.place()
-        if place is None:
-            return
-        base = self._base
-        if not by_user or base is None:
-            self._base = place
-            return
-        if (place[0] != base[0]
-                or abs(place[1] - base[1]) >= max(1, self._window.viewport_height())):
-            self._session.note_position_change()
-
-    def _on_position_saved(self) -> None:
-        self._base = self._window.place()

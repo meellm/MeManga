@@ -21,7 +21,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from ..reader.session import FAILED, OPEN
+from ..reader.session import FAILED, OPEN, OPENING
 from ..reader.turning import ARM_WINDOW_S, Book
 
 logger = logging.getLogger("memanga.gui.quick")
@@ -128,10 +128,11 @@ class ReaderChaptersMixin:
         }
 
     def _near_values(self) -> tuple:
-        """(previous, next, a later chapter exists) of an open or failed
-        chapter, found once per chapter and after a download or removal."""
+        """(previous, next, a later chapter exists) of the chapter shown
+        (opening, open or failed), found once per chapter and after a
+        download or removal."""
         session = self._session
-        if session.state not in (OPEN, FAILED) or not session.chapter:
+        if session.state not in (OPENING, OPEN, FAILED) or not session.chapter:
             return (None, None, False)
         serial = getattr(session, "serial", 0)
         if self._near is None or self._near[0] != serial:

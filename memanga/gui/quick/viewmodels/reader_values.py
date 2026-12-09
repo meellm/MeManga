@@ -21,7 +21,9 @@ FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageTex
           "canResetSeries", "noticeText", "zoomText", "canZoomIn", "canZoomOut",
           "clickZones", "boundary", "endPanel", "endTitle", "startTitle", "endText",
           "nextText", "nextName", "noNextText", "prevText", "prevName", "endHint",
-          "startHint")
+          "startHint", "pageText", "pageDescription", "percentText", "seekUnits",
+          "seekUnit", "seekEnabled", "seekMirrored", "pageNumber", "hasPrevious",
+          "hasNext")
 
 
 def values(session: Any) -> dict:
@@ -63,6 +65,15 @@ def layout_values(window: Any) -> dict:
             "viewCount": window.view_count(), "viewIndex": window.view_at(),
             "fit": window.fit, "coverAlone": bool(window.cover_alone),
             "stripWidth": window.strip_width, "pageGap": window.page_gap}
+
+
+def library_entry(controller: Any, title: str) -> dict | None:
+    """The library entry named ``title``."""
+    if controller is None or not title:
+        return None
+    manga_list = controller.config.get("manga", []) or []
+    return next((m for m in manga_list
+                 if isinstance(m, dict) and m.get("title") == title), None)
 
 
 def wheel_lines() -> int:

@@ -163,9 +163,9 @@ def test_a_paged_page_zooms_with_the_keys(qtbot, make_view, quick_window, find,
     reader = make_view("single")
     _page, strip = _open(qtbot, quick_window, find)
     qtbot.waitUntil(lambda: _item(strip, 0) is not None
-                    and _box(_item(strip, 0))[3] == pytest.approx(660, abs=1), timeout=2000)
+                    and _box(_item(strip, 0))[3] == pytest.approx(614, abs=1), timeout=2000)
     reader.vm.zoomIn()
-    qtbot.waitUntil(lambda: _box(_item(strip, 0))[2:] == pytest.approx((484, 726), abs=1),
+    qtbot.waitUntil(lambda: _box(_item(strip, 0))[2:] == pytest.approx((450, 675), abs=1),
                     timeout=2000)
     assert _box(_item(strip, 0))[1] == pytest.approx(BODY_TOP + 18 - strip.property("contentY"),
                                                      abs=1)

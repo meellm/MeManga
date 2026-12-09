@@ -144,6 +144,48 @@ class LayoutsMixin:
         return self.go_to_view(step_view(self.views, self.view_at(), direction),
                                land_bottom=land_bottom)
 
+    def dominant_page(self) -> int:
+        """The strip's page filling most of the view (the saved place's
+        page while it is being restored); 0 in a paged layout."""
+        return 0 if self.paged else self._dominant()
+
+    def jump_to_view(self, index: int) -> bool:
+        """A paged jump (the slider, go to page): view ``index``
+        (clamped) at its reading corner, out of a panel. True when the
+        view changed."""
+        if not self.paged or not self.views:
+            return False
+        before = self.view_at()
+        self.go_to_view(index)
+        return self.view_at() != before
+
+    def jump_to_page(self, page: int) -> bool:
+        """A strip jump: the top of ``page`` (clamped) at the top of the
+        view, as the reader's own place; a saved place still waiting is
+        dropped. The pages there are requested once. True when the
+        position changed."""
+        geometry = self.geometry
+        if (self.paged or not self.pages or not isinstance(geometry, StripGeometry)
+                or self._viewport is None):
+            return False
+        page = max(0, min(len(self.pages) - 1, int(page)))
+        self._start = None
+        self.restoring = False
+        y = min(float(resolve_anchor(geometry.offsets, geometry.heights, Anchor(page, 0.0))),
+                self.maximum())
+        moved = abs(y - self.y) >= 0.5
+        if page != self.travel_page:
+            self.travel = 1 if page > self.travel_page else -1
+            self.travel_page = page
+        self.y = y
+        self._last_window = None
+        # The pages first: the view's report of the move then finds them
+        # requested.
+        self._update()
+        self._announce()
+        self.place_requested.emit(self.x, self.y)
+        return moved
+
     # ── internals ───────────────────────────────────────────────────
 
     def _saved_page(self, saved: Saved | None) -> int:

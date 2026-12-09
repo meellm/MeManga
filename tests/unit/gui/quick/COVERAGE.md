@@ -942,3 +942,49 @@ Not ported, or left for later slices:
 - `pages/test_reader_boundary.py::TestFocusParking::test_r_leaves_a_focused_panel_button`,
   `test_strip_relayout_returns_focus_to_the_panel`, `test_inactive_window_is_parked_too`: not ported
   yet (the parking itself is covered by `test_leaving_a_paged_panel_parks_on_the_page`).
+
+## S58
+
+The bottom bar (the page field, the percentage, the seek slider, go to
+page) and the top bar's Prev and Next.
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_reader_seek.py::TestSeekSlider::test_range_follows_the_views` | `test_reader_seek_vm.py::test_range_follows_the_views`, `reader/test_seek.py::test_paged_progress_names_the_view` |
+| `pages/test_reader_seek.py::TestSeekSlider::test_drag_previews_only_then_jumps_once_on_release` | `test_reader_seek_vm.py::test_drag_previews_only_then_jumps_once_on_release`, `test_a_release_without_a_press_does_nothing`, `tests/qml/test_reader_bottom_bar.py::test_held_click_previews_then_a_drag_ends_in_one_jump` |
+| `pages/test_reader_seek.py::TestSeekSlider::test_a_release_from_an_earlier_chapter_does_nothing` | `test_reader_seek_vm.py::test_a_release_from_an_earlier_chapter_does_nothing` |
+| `pages/test_reader_seek.py::TestSeekSlider::test_right_to_left_mirrors_the_slider`, `test_the_accent_stays_on_the_read_side` | `test_reader_seek_vm.py::test_right_to_left_mirrors_the_slider`, `tests/qml/test_reader_bottom_bar.py::test_the_accent_stays_on_the_read_side` |
+| `pages/test_reader_seek.py::TestGrooveClicks::test_every_click_between_steps_jumps_once`, `TestSeekSlider::test_groove_click_jumps_there` | `tests/qml/test_reader_bottom_bar.py::test_every_click_between_steps_jumps_once` |
+| `pages/test_reader_seek.py::TestGrooveClicks::test_same_spot_twice_jumps_twice_and_a_turn_never_jumps` | `tests/qml/test_reader_bottom_bar.py::test_same_spot_twice_jumps_twice_and_a_turn_never_jumps` |
+| `pages/test_reader_seek.py::TestGrooveClicks::test_a_click_leaves_focus_where_it_was` | `tests/qml/test_reader_bottom_bar.py::test_every_click_between_steps_jumps_once` (the slider), `test_a_click_on_the_field_gives_the_focus_back` (the page field) |
+| `pages/test_reader_seek.py::TestSeekSlider::test_keys_on_the_slider_read_and_the_wheel_is_ignored` | `tests/qml/test_reader_bottom_bar.py::test_keys_on_the_slider_read_and_the_wheel_is_ignored` |
+| `pages/test_reader_seek.py::TestJumpsNeverRead::test_paged_jump_to_the_last_view_leaves_it_unread` | `test_reader_seek_vm.py::test_paged_jump_to_the_last_view_leaves_it_unread` |
+| `pages/test_reader_seek.py::TestJumpsNeverRead::test_continuous_jump_to_the_end_leaves_it_unread` | `test_reader_seek_vm.py::test_continuous_jump_to_the_end_leaves_it_unread` |
+| `pages/test_reader_seek.py::TestJumpsNeverRead::test_a_jump_leaves_the_end_panel` | `reader/test_window_jumps.py::test_a_jump_leaves_the_end_panel` |
+| `pages/test_reader_seek.py::TestJumpsNeverRead::test_continuous_jump_puts_the_page_top_at_the_top` | `reader/test_window_jumps.py::test_continuous_jump_puts_the_page_top_at_the_top`, `test_a_jump_drops_a_saved_place_still_waiting` |
+| `pages/test_reader_seek.py::TestGoToPage::test_g_opens_the_field_and_enter_jumps` | `tests/qml/test_reader_bottom_bar.py::test_g_opens_the_field_and_enter_jumps`, `test_reader_seek_vm.py::test_g_asks_for_the_page_entry_only_with_pages` |
+| `pages/test_reader_seek.py::TestGoToPage::test_empty_input_and_esc_change_nothing` | `tests/qml/test_reader_bottom_bar.py::test_empty_input_and_esc_change_nothing` |
+| `pages/test_reader_seek.py::TestGoToPage::test_the_open_field_owns_every_key` | `tests/qml/test_reader_bottom_bar.py::test_the_open_field_owns_every_key` |
+| `pages/test_reader_seek.py::TestGoToPage::test_keyboard_activation_returns_focus_to_the_field` | `tests/qml/test_reader_bottom_bar.py::test_keyboard_activation_returns_focus_to_the_field` |
+| `pages/test_reader_seek.py::TestGoToPage::test_a_chapter_change_closes_the_field` | `tests/qml/test_reader_chapters.py::test_a_chapter_change_closes_the_page_entry` |
+| `pages/test_reader_seek.py::TestGoToPage::test_two_page_opens_the_view_holding_the_page` | `test_reader_seek_vm.py::test_two_page_opens_the_view_holding_the_page` |
+| (no widget test) go to page clamps | `test_reader_seek_vm.py::test_go_to_page_clamps`, `reader/test_seek.py::test_empty_unit_text_and_page_index` |
+| `pages/test_reader_seek.py::TestDisplayBounds::test_paged_views_and_panels` | `test_reader_seek_vm.py::test_paged_views_and_panels` |
+| `pages/test_reader_seek.py::TestDisplayBounds::test_one_unit_and_an_unopenable_chapter` | `test_reader_seek_vm.py::test_one_unit_and_an_unopenable_chapter`, `tests/qml/test_reader_bottom_bar.py::test_a_chapter_without_pages_skips_the_slider_and_field` |
+| `pages/test_reader_seek.py::TestDisplayBounds::test_continuous_read_rule_puts_the_slider_at_its_end` | `reader/test_seek.py::test_strip_progress_and_the_read_rule` |
+| `pages/test_reader_seek.py::TestDisplayBounds::test_nothing_in_either_bar_moves` | `tests/qml/test_reader_bottom_bar.py::test_nothing_in_either_bar_moves` |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_tab_visits_every_control_once_in_order` | `tests/qml/test_reader_bottom_bar.py::test_keyboard_activation_returns_focus_to_the_field` (the page's whole order), `tests/qml/test_reader_chapters.py::test_panel_buttons_take_tab_focus_and_activate_with_return` (with Next) |
+| `pages/test_reader_boundary.py::TestFocusIsNotReading::test_tab_from_the_toolbar_to_the_page_field`, `test_go_to_page_from_the_page_keeps_the_view` | `tests/qml/test_reader_bottom_bar.py::test_keys_on_the_slider_read_and_the_wheel_is_ignored`, `test_g_opens_the_field_and_enter_jumps` |
+| `pages/test_reader_open.py::TestTabOrderWithoutPages` | `tests/qml/test_reader_bottom_bar.py::test_a_chapter_without_pages_skips_the_slider_and_field` |
+| `pages/test_reader_view_options.py::TestCompactToolbar::test_narrow_window_keeps_every_control_whole` | `tests/qml/test_reader_bottom_bar.py::test_narrow_window_keeps_every_control_whole` |
+| `pages/test_reader_boundary.py::TestPagedBoundary::test_no_next_chapter_then_a_download_reveals_it` (the bar's Next button) | `test_reader_seek_vm.py::test_prev_and_next_follow_the_downloads`, `tests/qml/test_reader_chapters.py::test_prev_and_next_sit_before_the_layouts` |
+| (no widget test) the page's name with its place | `test_reader_seek_vm.py::test_the_page_name_follows_the_place` |
+| (no widget test) the autosave after a jump | `test_reader_seek_vm.py::test_a_jump_to_the_current_place_starts_no_autosave`, `test_drag_previews_only_then_jumps_once_on_release` |
+| (no widget test) the slots never raise | `test_reader_seek_vm.py::test_the_bar_slots_never_raise` |
+| (no widget test) the bars' boxes | `tests/qml/test_reader_bottom_bar.py::test_the_bar_boxes` |
+
+Not ported, or left for later slices:
+- `pages/test_reader_boundary.py::TestHudPlacement`: not ported, decision 5.
+- `TestDisplayBounds::test_nothing_in_either_bar_moves` with three-digit page counts: the engine
+  test chapter has 13 pages; the page field and the percentage have fixed widths, so a longer
+  text cannot move a control.

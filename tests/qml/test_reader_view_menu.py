@@ -297,7 +297,7 @@ def test_the_notice(qtbot, make_view, quick_window, find, make_item, assert_quie
     reader.vm.setOption("direction", "ltr")
     assert text.property("text") == "Left to right"
     x, y, width, height = _box(notice)
-    assert y + height == pytest.approx(750 - 24, abs=1)
+    assert y + height == pytest.approx(704 - 24, abs=1)  # over the bottom bar
     assert x + width / 2 == pytest.approx(550, abs=1)
     assert height == pytest.approx(text.property("implicitHeight") + 14, abs=2)
     assert _hex(notice.property("color")) == probe.property("sunk2").lower()

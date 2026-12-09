@@ -198,7 +198,7 @@ def test_strip_panel_values(controller):
     assert (vm.prevText, vm.prevName) == ("‹‹ Previous: Chapter 11",
                                           "Previous chapter: Chapter 11")
     assert (vm.endHint, vm.startHint) == ("", "")  # the strip's arrows never cross
-    assert vm.pageName == "Chapter 12"
+    assert vm.pageName == "Chapter 12, page 1 of 40"
     assert vm.stripEnd == 40 * 1080
     session.sync_names = ["AniList", "MyAnimeList"]
     vm.key(END, NONE, False)
@@ -226,12 +226,12 @@ def test_paged_panel_values(controller, direction, forward, back):
     vm.key(HOME, NONE, False)
     backward = RIGHT if direction == "rtl" else LEFT
     vm.key(backward, NONE, False)
-    assert vm.boundary == "start" and vm.pageName == "Chapter 12, start of chapter"
+    assert vm.boundary == "start" and vm.pageName == "Chapter 12, page 1 of 40, start of chapter"
     assert vm.endPanel is False
     vm.key(END, NONE, False)
     vm.key(LEFT if direction == "rtl" else RIGHT, NONE, False)
     assert vm.boundary == "end" and vm.endPanel is True
-    assert vm.pageName == "Chapter 12, end of chapter"
+    assert vm.pageName == "Chapter 12, page 40 of 40, end of chapter"
     assert vm.endText == "Marked as read"
     vm.close()
 

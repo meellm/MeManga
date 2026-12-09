@@ -200,7 +200,7 @@ def test_the_strip_is_shown_and_pages_are_looked_up_on_the_interface_thread(
 def test_geometry(qtbot, strip_reader, quick_window, find, assert_quiet):
     vm = strip_reader.vm
     page, strip = _open(qtbot, quick_window, find)
-    assert _box(strip) == pytest.approx((0, 54, 1100, 696), abs=1)
+    assert _box(strip) == pytest.approx((0, 54, 1100, 650), abs=1)
     first = _item(strip, 0)
     assert _box(first) == pytest.approx((190, 54, 720, 1080), abs=1)
     assert first.property("y") == pytest.approx(0)

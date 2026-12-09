@@ -1,10 +1,12 @@
 // The reader's top bar, 54 px: Back, then "Title · Chapter N" on one
-// baseline, then the layout buttons, 6 px after them View (its menu below
-// it), and 10 px after View the zoom group, 14 px from the right edge.
-// The title block takes the width between; the title elides, the chapter
-// text never does. A 1 px sunk2 line closes the bar at its bottom edge.
-// Tab order: Back, the layouts, View, Zoom out, Zoom in. Later slices
-// add Prev, Next and fullscreen.
+// baseline, then "‹ Prev" and "Next ›" (each only when that chapter is
+// downloaded; 6 px apart, 12 px before the layout buttons), the layout
+// buttons, 6 px after them View (its menu below it), and 10 px after
+// View the zoom group, 14 px from the right edge. The title block takes
+// the width between; the title elides, the chapter text never does. A
+// 1 px sunk2 line closes the bar at its bottom edge. Tab order: Back,
+// Prev, Next, the layouts, View, Zoom out, Zoom in. A later slice adds
+// fullscreen.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -52,9 +54,12 @@ Rectangle {
     T.Control {
         id: titleBlock
 
+        readonly property real end: previous.visible ? previous.x - 6
+                                    : next.visible ? next.x - 6 : layouts.x - 6
+
         objectName: "readerTitleBlock"
         x: back.x + back.width + 6
-        width: Math.max(0, layouts.x - 6 - x)
+        width: Math.max(0, end - x)
         height: root.height - 1
         hoverEnabled: true
         focusPolicy: Qt.NoFocus
@@ -99,6 +104,36 @@ Rectangle {
             pal: root.pal
             text: root.vm.titleTip
         }
+    }
+
+    ReaderChapterButton {
+        id: previous
+
+        objectName: "readerPrev"
+        x: (next.visible ? next.x - 6 : layouts.x - 12) - width
+        y: Math.round((root.height - 1 - height) / 2)
+        visible: root.vm.hasPrevious
+        vm: root.vm
+        pal: root.pal
+        text: qsTr("‹ Prev")
+        toolTip: qsTr("Previous chapter (P)")
+        Accessible.name: qsTr("Previous chapter")
+        onClicked: root.vm.previousChapter()
+    }
+
+    ReaderChapterButton {
+        id: next
+
+        objectName: "readerNext"
+        x: layouts.x - 12 - width
+        y: Math.round((root.height - 1 - height) / 2)
+        visible: root.vm.hasNext
+        vm: root.vm
+        pal: root.pal
+        text: qsTr("Next ›")
+        toolTip: qsTr("Next chapter (N)")
+        Accessible.name: qsTr("Next chapter")
+        onClicked: root.vm.nextChapter()
     }
 
     ReaderLayoutButtons {

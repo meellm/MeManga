@@ -248,7 +248,7 @@ def test_the_credit_strip(qtbot, reader, quick_window, find, assert_quiet):
     body = find(page, "readerBody")
     assert credit.property("visible") is False
     assert _scene(body).y() == pytest.approx(54, abs=1)
-    assert body.property("height") == pytest.approx(750 - 54, abs=1)
+    assert body.property("height") == pytest.approx(704 - 54, abs=1)  # to the bottom bar
     assert_quiet(quick_window)
 
 
@@ -260,7 +260,7 @@ def test_the_opened_chapter_shows_its_pages(qtbot, reader, quick_window, find, a
     loader = find(page, "readerStripLoader")
     # The strip is loaded (Loader.status is an enum Python cannot read).
     qtbot.waitUntil(lambda: loader.property("item") is not None, timeout=2000)
-    assert reader.vm.property("pageName") == "Chapter 1"
+    assert reader.vm.property("pageName") == "Chapter 1, page 1 of 3"
     assert reader.state.get_reading_progress("Akira")["last_chapter"] == "1"
     assert_quiet(quick_window)
 
