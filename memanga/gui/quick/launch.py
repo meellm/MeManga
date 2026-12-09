@@ -299,12 +299,13 @@ def _graphics_line(window=None) -> str:
 
 
 def _choose_graphics() -> bool:
-    """On macOS without a Metal device, draw the self-test with Qt Quick's
-    software renderer (see ``platform.graphics``). A backend chosen through
-    Qt's own variables is kept. Returns whether the renderer was set."""
+    """On an Intel Mac, or a Mac without a Metal device, draw the self-test
+    with Qt Quick's software renderer (see ``platform.graphics``). A backend
+    chosen through Qt's own variables is kept. Returns whether the renderer
+    was set."""
     from PySide6.QtQuick import QSGRendererInterface
 
-    from .platform.graphics import metal_device_available
+    from .platform.graphics import metal_device_available, software_reason
 
     if sys.platform != "darwin":
         return False
@@ -313,10 +314,11 @@ def _choose_graphics() -> bool:
         return False
     metal = metal_device_available()
     _say(f"metal_device={metal}")
-    if metal is not False:
+    reason = software_reason(metal)
+    if reason is None:
         return False
     QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.Software)
-    _say("no Metal device: the self-test draws with the software renderer")
+    _say(f"{reason}: the self-test draws with the software renderer")
     return True
 
 

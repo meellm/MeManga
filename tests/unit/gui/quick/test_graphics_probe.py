@@ -53,3 +53,22 @@ def test_no_device(monkeypatch):
 def test_metal_that_cannot_be_loaded(monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     assert graphics.metal_device_available(_loader(OSError("no framework"), [])) is None
+
+
+def test_the_software_renderer_without_metal_or_on_intel():
+    assert graphics.software_reason(False, "arm64") == "no Metal device"
+    assert graphics.software_reason(False, "x86_64") == "no Metal device"
+    # The hosted Intel runners report a Metal device whose first frame
+    # never comes back.
+    assert graphics.software_reason(True, "x86_64") == "an Intel Mac"
+    assert graphics.software_reason(None, "x86_64") == "an Intel Mac"
+
+
+def test_qt_chooses_on_apple_silicon():
+    assert graphics.software_reason(True, "arm64") is None
+    assert graphics.software_reason(None, "arm64") is None
+
+
+def test_the_processor_defaults_to_this_machine(monkeypatch):
+    monkeypatch.setattr(graphics.platform, "machine", lambda: "x86_64")
+    assert graphics.software_reason(True) == "an Intel Mac"
