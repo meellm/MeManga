@@ -112,6 +112,9 @@ class AppController(QObject):
         self.closing = False
         self._started = False
         self._shut_down = False
+        # The save after the window closed failed (``shutdown``): the
+        # launcher tells the user.
+        self.last_save_failed = False
         self._subscriptions: list[tuple[str, Callable]] = []
         self.pump = EventPump(events, self)
         self.tasks = Tasks(events, worker)
@@ -474,11 +477,40 @@ class AppController(QObject):
         if self.covers is not None:
             self.covers.start()
 
+    # ── closing (the close flow asks; ``shutdown`` ends) ────────────
+
+    def download_work(self) -> dict:
+        """The download work to ask about at close, after handling every
+        event already published: a download request whose listing has
+        finished has queued its chapters by then, so they are counted."""
+        counts = self.worker.download_counts()
+        while True:
+            before = counts["listing"]
+            self.pump.drain()
+            counts = self.worker.download_counts()
+            # Listings are added on this thread only: a handler that
+            # added one during the polls keeps it counted.
+            if counts["listing"] >= before:
+                return counts
+
+    def owned_settled(self) -> bool:
+        """No chapter and no counted job left (read first), then every
+        event they published handled: a tick that handled fewer than its
+        cap found the queue empty."""
+        if sum(self.owned_jobs()):
+            return False
+        return self.pump.tick() < EventBus.POLL_CAP
+
+    def owned_jobs(self) -> tuple[int, int]:
+        """(chapters, counted jobs) still running."""
+        return tuple(self.worker.owned_jobs()) if self.worker is not None else (0, 0)
+
     def shutdown(self) -> None:
         """End the run: save, stop downloads, wait for owned work, stop
-        everything, save once more. Asks nothing (the close questions come
-        later); every step runs even when an earlier one fails. A second
-        call does nothing."""
+        everything, save once more. Asks nothing (the close flow asked
+        before the window closed, and waited for the work then); every
+        step runs even when an earlier one fails. A second call does
+        nothing."""
         if self._shut_down:
             return
         self._shut_down = True
@@ -519,15 +551,12 @@ class AppController(QObject):
         if self.worker is not None:
             self.worker.stop_downloads()
 
-    def _owned_jobs(self) -> tuple[int, int]:
-        return tuple(self.worker.owned_jobs()) if self.worker is not None else (0, 0)
-
     def _wait_for_owned_work(self) -> None:
         """Until no chapter and no counted job is left and their events are
         handled, at most ``SHUTDOWN_WAIT_S``."""
         deadline = self._monotonic() + SHUTDOWN_WAIT_S
         while True:
-            jobs = self._owned_jobs()
+            jobs = self.owned_jobs()
             if sum(jobs) == 0 and self.pump.tick() < EventBus.POLL_CAP:
                 return
             if self._monotonic() >= deadline:
@@ -556,6 +585,7 @@ class AppController(QObject):
     def _final_save(self) -> None:
         state = self.state
         if not state.load_error and not state.flush_pending():
+            self.last_save_failed = True
             logger.error("The last changes could not be saved to %s", state.state_path.name)
             late = len(self.batches.saved_while_closing)
             if late:

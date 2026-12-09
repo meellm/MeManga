@@ -1,0 +1,483 @@
+"""Closing the window (S44: SH21, SH22, SH23, SH24, RD58): the close flow
+over a fake controller, the real dialog stack and fake timers, and the
+controller's close helpers. Ported from
+`tests/unit/gui/test_app_close_downloads.py` and the close cases of the
+reader-settings and state-save tests that go through `_close_window`."""
+
+from __future__ import annotations
+
+import logging
+from types import SimpleNamespace
+
+import pytest
+from PySide6.QtCore import QObject, Signal
+
+from memanga.gui.quick.core import close as close_mod
+from memanga.gui.quick.core.close import (
+    ALLOWED, ASKING_DOWNLOADS, ASKING_SETTINGS, ASKING_STATE, IDLE, WAIT_KIND, WAITING,
+    CloseFlow, last_save_text, settings_text, state_text)
+from memanga.gui.quick.core.dialogs import Dialogs
+from memanga.gui.workers import close_downloads_text, closing_wait_text
+
+NO_WORK = {"running": 0, "waiting": 0, "held": 0, "paused": False, "listing": 0,
+           "stopped": False}
+SAVED = ["download work", "save settings", "save position", "save state", "stop downloads",
+         "close dialogs", "settled?"]
+
+
+class FakeTimer(QObject):
+    """A QTimer stand-in (the flow's child, as the real one): ``fire()``
+    sends ``timeout`` as the real timer would."""
+
+    timeout = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._ms = -1
+        self._single = False
+        self._active = False
+
+    def setSingleShot(self, single):
+        self._single = bool(single)
+
+    def isSingleShot(self):
+        return self._single
+
+    def setInterval(self, ms):
+        self._ms = int(ms)
+
+    def interval(self):
+        return self._ms
+
+    def start(self):
+        self._active = True
+
+    def stop(self):
+        self._active = False
+
+    def isActive(self):
+        return self._active
+
+    def fire(self):
+        assert self._active, "the timer is not running"
+        if self._single:
+            self._active = False
+        self.timeout.emit()
+
+
+def _next(answers):
+    """The next answer; the last one repeats."""
+    return answers.pop(0) if len(answers) > 1 else answers[0]
+
+
+class Saver:
+    """A config or a state: ``flush_pending`` records ``name`` and answers
+    from ``answers`` (an exception is raised)."""
+
+    def __init__(self, calls, name, path):
+        self.calls = calls
+        self.name = name
+        self.answers = [True]
+        self.load_error = None
+        self.config_path = self.state_path = path
+
+    def flush_pending(self):
+        self.calls.append(self.name)
+        answer = _next(self.answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+class FakeController:
+    """What the flow uses of the controller, recorded in ``calls``."""
+
+    def __init__(self):
+        self.calls = []
+        self.config = Saver(self.calls, "save settings", "settings.yaml")
+        self.state = Saver(self.calls, "save state", "state.json")
+        self.counts = dict(NO_WORK)
+        self.jobs = [(0, 0)]
+        self.settled = [True]
+        self.closing = False
+        self.worker = SimpleNamespace(stop_downloads=self._stop)
+
+    def _stop(self):
+        self.calls.append("stop downloads")
+
+    def download_work(self):
+        self.calls.append("download work")
+        return dict(self.counts)
+
+    def owned_settled(self):
+        self.calls.append("settled?")
+        return _next(self.settled)
+
+    def owned_jobs(self):
+        return _next(self.jobs)
+
+
+class RecordingDialogs(Dialogs):
+    """The real stack; ``close_all`` and ``open`` are recorded too."""
+
+    def __init__(self, calls):
+        super().__init__()
+        self.calls = calls
+
+    def close_all(self):
+        self.calls.append("close dialogs")
+        super().close_all()
+
+    def open(self, kind, on_close=None):
+        self.calls.append("open " + kind)
+        return super().open(kind, on_close)
+
+
+@pytest.fixture
+def made(qapp):
+    controller = FakeController()
+    dialogs = RecordingDialogs(controller.calls)
+    timers = []
+
+    def make(parent):
+        timer = FakeTimer(parent)
+        timers.append(timer)
+        return timer
+
+    flow = CloseFlow(controller, dialogs,
+                     save_reading_position=lambda: controller.calls.append("save position"),
+                     close_window=lambda: controller.calls.append("close window"),
+                     timers=make)
+    tick, closer = timers
+    return SimpleNamespace(flow=flow, controller=controller, dialogs=dialogs,
+                           calls=controller.calls, tick=tick, closer=closer)
+
+
+def _state(made):
+    return made.flow.property("state")
+
+
+def _answer(made, close):
+    """Answers the question on top: its closing button, or the keeping one."""
+    dialogs = made.dialogs
+    assert dialogs.kind == "confirm"
+    (dialogs.accept if close else dialogs.reject)(dialogs.serial)
+
+
+def _question(made):
+    d = made.dialogs
+    return (d.confirmTitle, d.confirmMessage, d.cancelLabel, d.confirmLabel, d.confirmDanger,
+            d.confirmIsDefault)
+
+
+# 1, 11
+def test_nothing_running_closes_on_the_second_request(made):
+    assert (made.tick.interval(), made.tick.isSingleShot()) == (100, False)
+    assert (made.closer.interval(), made.closer.isSingleShot()) == (0, True)
+    assert made.flow.request() is False
+    assert _state(made) == ALLOWED
+    assert made.calls == SAVED
+    assert made.controller.closing is True
+    assert made.dialogs.depth == 0
+    # The window is closed again once the asking handler returned.
+    assert made.closer.isActive() and "close window" not in made.calls
+    made.closer.fire()
+    assert made.calls.count("close window") == 1
+    assert made.flow.request() is True
+    assert made.calls.count("close window") == 1
+
+
+# 2
+@pytest.mark.parametrize("counts", [
+    {"running": 2},
+    {"waiting": 3},
+    {"listing": 1},
+    {"running": 1, "waiting": 4, "held": 2, "paused": True},
+])
+def test_download_work_is_asked_about_with_its_counts(made, counts):
+    made.controller.counts.update(counts)
+    assert made.flow.request() is False
+    assert _state(made) == ASKING_DOWNLOADS
+    expected = close_downloads_text(dict(NO_WORK, **counts))
+    assert _question(made) == ("MeManga", expected, "Keep downloading", "Stop and close",
+                               True, False)
+    assert made.calls == ["download work"]
+    _answer(made, close=True)
+    assert _state(made) == ALLOWED
+    assert made.calls == SAVED
+
+
+def test_a_stopped_worker_is_not_asked_about(made):
+    made.controller.counts.update(running=2, waiting=1, stopped=True)
+    made.flow.request()
+    assert _state(made) == ALLOWED
+    assert made.calls == SAVED
+
+
+def test_the_texts_name_both_waiting_and_held(made):
+    text = close_downloads_text(dict(NO_WORK, running=1, waiting=4, held=2, paused=True))
+    assert text.startswith("1 chapter(s) are downloading and 4 are waiting. 2 of the "
+                           "waiting ones are held because a source asked to wait. "
+                           "Downloads are paused.")
+
+
+# 3
+def test_keep_downloading_leaves_everything_as_it_was(made):
+    made.controller.counts["running"] = 1
+    made.flow.request()
+    _answer(made, close=False)
+    assert _state(made) == IDLE
+    assert made.calls == ["download work"]
+    assert made.controller.closing is False
+    assert not made.closer.isActive()
+
+
+# 4
+def test_settings_that_cannot_be_saved_keep_it_open_and_a_new_close_retries(made):
+    made.controller.config.answers = [False, True]
+    made.flow.request()
+    assert _state(made) == ASKING_SETTINGS
+    assert _question(made) == ("MeManga", settings_text("settings.yaml"), "Keep MeManga open",
+                               "Close without saving", True, False)
+    assert "settings.yaml" in made.dialogs.confirmMessage
+    _answer(made, close=False)
+    assert _state(made) == IDLE
+    assert made.calls == ["download work", "save settings"]
+    made.flow.request()
+    assert _state(made) == ALLOWED
+    assert made.calls == ["download work", "save settings"] + SAVED
+
+
+def test_close_without_saving_the_settings_goes_on_without_asking_again(made):
+    made.controller.config.answers = [False]
+    made.flow.request()
+    _answer(made, close=True)
+    assert _state(made) == ALLOWED
+    assert made.calls == SAVED
+    assert made.flow.state_left_unsaved is False
+
+
+# 5
+def test_a_state_that_cannot_be_saved_asks_and_only_closing_marks_it(made):
+    made.controller.state.answers = [False]
+    made.flow.request()
+    assert _state(made) == ASKING_STATE
+    assert _question(made) == ("MeManga", state_text("state.json"), "Keep MeManga open",
+                               "Close without saving", True, False)
+    _answer(made, close=False)
+    assert (_state(made), made.flow.state_left_unsaved) == (IDLE, False)
+    assert "stop downloads" not in made.calls
+    made.flow.request()
+    assert _state(made) == ASKING_STATE
+    _answer(made, close=True)
+    assert (_state(made), made.flow.state_left_unsaved) == (ALLOWED, True)
+
+
+def test_a_state_that_did_not_load_is_neither_saved_nor_asked_about(made):
+    made.controller.state.load_error = "unreadable"
+    made.controller.state.answers = [False]
+    made.flow.request()
+    assert _state(made) == ALLOWED
+    assert "save state" not in made.calls
+
+
+# 6
+def test_the_reading_position_is_saved_between_the_two_saves_once(made):
+    made.controller.config.answers = [False]
+    made.controller.state.answers = [False]
+    made.flow.request()
+    assert "save position" not in made.calls
+    _answer(made, close=True)
+    assert made.calls == ["download work", "save settings", "save position", "save state"]
+    _answer(made, close=True)
+    assert made.calls.count("save position") == 1
+
+
+# 7
+def test_a_request_while_the_flow_runs_changes_nothing(made):
+    made.controller.counts["running"] = 1
+    made.controller.config.answers = [False]
+    made.controller.state.answers = [False]
+    made.controller.settled = [False]
+    made.flow.request()
+    for expected in (ASKING_DOWNLOADS, ASKING_SETTINGS, ASKING_STATE):
+        assert _state(made) == expected
+        before, serial, depth = list(made.calls), made.dialogs.serial, made.dialogs.depth
+        assert made.flow.request() is False
+        assert (made.calls, made.dialogs.serial, made.dialogs.depth) == (before, serial, depth)
+        _answer(made, close=True)
+    assert _state(made) == WAITING
+    before = list(made.calls)
+    assert made.flow.request() is False
+    assert made.calls == before and made.dialogs.kind == WAIT_KIND
+
+
+# 8, 9
+def test_the_wait_follows_the_work_and_ends_with_it(made):
+    controller = made.controller
+    controller.settled = [False, False, True]
+    controller.jobs = [(2, 1), (1, 0)]
+    made.flow.request()
+    assert _state(made) == WAITING
+    assert made.calls.index("close dialogs") < made.calls.index("open " + WAIT_KIND)
+    assert made.dialogs.kind == WAIT_KIND
+    assert made.flow.property("waitText") == closing_wait_text(2, 1)
+    assert made.tick.isActive() and not made.closer.isActive()
+    made.tick.fire()
+    assert made.flow.property("waitText") == closing_wait_text(1, 0)
+    assert made.dialogs.kind == WAIT_KIND
+    made.tick.fire()
+    assert (_state(made), made.dialogs.depth) == (ALLOWED, 0)
+    assert not made.tick.isActive() and made.closer.isActive()
+    made.closer.fire()
+    assert made.calls[-1] == "close window"
+
+
+def test_no_wait_is_shown_when_the_work_has_ended(made):
+    made.flow.request()
+    assert "open " + WAIT_KIND not in made.calls
+    assert not made.tick.isActive()
+
+
+def test_a_wait_closed_from_elsewhere_still_ends(made):
+    made.controller.settled = [False, True]
+    made.flow.request()
+    made.dialogs.close_all()
+    made.tick.fire()
+    assert _state(made) == ALLOWED and made.dialogs.depth == 0
+
+
+# 9 (D5)
+def test_the_question_stacks_on_an_open_dialog_which_closes_before_the_wait(made):
+    closed = []
+    made.dialogs.open("edit", on_close=lambda: closed.append("edit"))
+    made.controller.counts["waiting"] = 2
+    made.flow.request()
+    assert (made.dialogs.depth, made.dialogs.kind) == (2, "confirm")
+    _answer(made, close=True)
+    assert closed == ["edit"]
+    assert made.dialogs.depth == 0
+
+
+# 10
+def test_a_step_that_raises_is_logged_and_the_close_goes_on(made, caplog):
+    def broken():
+        raise RuntimeError("boom")
+
+    controller = made.controller
+    controller.download_work = broken
+    controller.config.answers = [OSError("disk")]
+    controller.state.answers = [OSError("disk")]
+    controller.owned_settled = broken
+    controller.worker.stop_downloads = broken
+    made.flow._save_reading_position = broken
+    made.flow._close_window = broken
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        assert made.flow.request() is False
+        made.closer.fire()
+    assert _state(made) == ALLOWED
+    failed = [r.getMessage() for r in caplog.records]
+    for what in ("reading the downloads", "saving the settings", "saving the reading position",
+                 "saving the state", "stopping the downloads", "waiting for the work",
+                 "closing the window"):
+        assert f"Closing: {what} failed" in failed
+
+
+def test_a_question_that_cannot_be_asked_goes_on(made, monkeypatch, caplog):
+    def broken(*args, **kwargs):
+        raise RuntimeError("no dialogs")
+
+    made.controller.counts["running"] = 1
+    monkeypatch.setattr(made.dialogs, "confirm", broken)
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        made.flow.request()
+    assert _state(made) == ALLOWED
+    assert "Closing: asking failed" in [r.getMessage() for r in caplog.records]
+
+
+def test_a_tick_after_the_wait_stops_its_timer(made):
+    made.tick.start()
+    made.tick.fire()
+    assert not made.tick.isActive() and _state(made) == IDLE
+
+
+# The final message (shown by the launcher)
+def test_the_last_save_texts():
+    chosen = last_save_text("state.json", left_unsaved=True, remove_after_read=True,
+                            trash_name="Trash", late=0)
+    assert chosen == ("Your latest library and reading changes could not be saved to "
+                      "state.json. MeManga closes now, as you chose; those changes may be lost.")
+    plain = last_save_text("state.json", left_unsaved=False, remove_after_read=False,
+                           trash_name="Trash", late=0)
+    assert plain == ("The last changes could not be saved to state.json. MeManga closes now; "
+                     "the library and reading changes made before closing were saved, but not "
+                     "those made while closing.")
+    removal = last_save_text("state.json", left_unsaved=False, remove_after_read=True,
+                             trash_name="Recycle Bin", late=2)
+    assert "moved to the Recycle Bin while closing" in removal
+    assert removal.endswith(" 2 chapter(s) finished downloading while closing; their files "
+                            "are saved, but that could not be recorded, so MeManga may "
+                            "download them again.")
+
+
+def test_the_module_texts_and_labels():
+    assert (close_mod.KEEP_DOWNLOADING_LABEL, close_mod.STOP_AND_CLOSE_LABEL,
+            close_mod.KEEP_OPEN_LABEL, close_mod.CLOSE_UNSAVED_LABEL) == (
+        "Keep downloading", "Stop and close", "Keep MeManga open", "Close without saving")
+    assert state_text("s.json").startswith(
+        "MeManga could not finish saving your latest library and reading changes to s.json:")
+    assert settings_text("c.yaml").startswith(
+        "Your latest reader settings could not be saved to c.yaml.")
+
+
+# ── the controller's close helpers ─────────────────────────────────
+
+def test_download_work_counts_after_the_published_events(controller, event_bus):
+    worker = controller.worker
+    worker.counts["listing"] = 1
+
+    def listed(_data=None):
+        worker.counts.update(listing=0, waiting=3)
+
+    event_bus.subscribe("listed", listed)
+    event_bus.publish("listed", {})
+    assert controller.download_work() == dict(NO_WORK, waiting=3)
+
+
+def test_download_work_keeps_a_listing_added_while_handling(controller, event_bus):
+    worker = controller.worker
+    rounds = []
+
+    def added(_data=None):
+        rounds.append(1)
+        worker.counts["listing"] = 1
+
+    event_bus.subscribe("added", added)
+    event_bus.publish("added", {})
+    assert controller.download_work()["listing"] == 1
+    assert rounds == [1]
+
+
+def test_owned_settled_needs_no_job_and_an_empty_queue(controller, event_bus):
+    worker = controller.worker
+    worker.jobs = [(1, 0), (0, 2), (0, 0)]
+    assert controller.owned_jobs() == (1, 0)
+    assert controller.owned_settled() is False
+    assert controller.owned_settled() is True
+    handled = []
+    event_bus.subscribe("late", lambda _data=None: handled.append(1))
+    event_bus.publish("late", {})
+    assert controller.owned_settled() is True and handled == [1]
+
+
+def test_a_failed_last_save_is_recorded(controller, state, monkeypatch, caplog):
+    assert controller.last_save_failed is False
+    monkeypatch.setattr(state, "flush_pending", lambda: False)
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        controller.shutdown()
+    assert controller.last_save_failed is True
+
+
+def test_a_good_last_save_is_not_a_failure(controller):
+    controller.shutdown()
+    assert controller.last_save_failed is False
