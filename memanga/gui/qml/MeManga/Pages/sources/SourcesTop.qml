@@ -5,7 +5,7 @@
 // One menu serves every row. Last, the heading of the grid of every
 // supported source with its filter and language (SupportedHeader). Tab:
 // the scraper card's buttons, Recheck all, each row's "more" button, the
-// filter and the language pill.
+// filter, the language pill, then the grid (gridStop).
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -19,6 +19,18 @@ Column {
     // CSS clamp(40px, 5.6vw, 60px) and line-height 1.
     readonly property real headingPx: Math.max(40, Math.min(60, 0.056 * Window.width))
     readonly property alias filterField: supportedHeader.filterField
+    readonly property alias gridStop: gridStop
+
+    // Tab or Backtab reached the grid's stop: the grid takes the keys.
+    signal gridEntered()
+
+    // Tab or Backtab from the grid: on from its stop. Whether one moved.
+    function leaveGrid(forward) {
+        const next = gridStop.nextItemInFocusChain(forward)
+        if (next)
+            next.forceActiveFocus(forward ? Qt.TabFocusReason : Qt.BacktabFocusReason)
+        return next !== null
+    }
 
     spacing: 0
 
@@ -142,6 +154,27 @@ Column {
         width: root.width
         pal: root.pal
         vm: root.vm
+    }
+
+    // The grid's tab stop, after the language pill. The grid holds this
+    // column, so the grid itself would come before it in the focus chain,
+    // and as a focus scope it would hand the keys back to the control of
+    // this column focused last. Reached, the stop passes them on.
+    Item {
+        id: gridStop
+
+        objectName: "sourcesGridStop"
+        width: 1
+        height: 0
+        activeFocusOnTab: true
+        Accessible.ignored: true
+
+        onActiveFocusChanged: {
+            if (activeFocus) {
+                focus = false
+                root.gridEntered()
+            }
+        }
     }
 
     ActiveSourceMenu {

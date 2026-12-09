@@ -4,8 +4,9 @@ pragma ComponentBehavior: Bound
 // whose footer is the line under the grid. Only the tiles in view are
 // built, and the page scrolls as one, as the other pages do: by the wheel,
 // PageUp / PageDown / Home / End and the scroll bar at the page's edge.
-// The grid is one tab stop: arrows move between tiles, Space and Enter
-// flip the current tile's switch. Ctrl+F focuses the filter.
+// The grid is one tab stop, after the language pill (SourcesTop.gridStop):
+// arrows move between tiles, Space and Enter flip the current tile's
+// switch. Ctrl+F focuses the filter.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -27,6 +28,9 @@ Item {
         required property Scheme pal
         required property SourcesViewModel vm
         readonly property TextField filterField: top.filterField
+        readonly property SourcesTop sourcesTop: top
+
+        signal gridEntered()
 
         objectName: "pageColumn"
 
@@ -47,6 +51,7 @@ Item {
             width: pageTop.width
             pal: pageTop.pal
             vm: pageTop.vm
+            onGridEntered: pageTop.gridEntered()
         }
     }
 
@@ -64,6 +69,14 @@ Item {
         field.forceActiveFocus(Qt.ShortcutFocusReason)
         field.selectAll()
         scroller.ensureVisible(field)
+    }
+
+    // Tab and Backtab with the grid itself focused go on from its stop.
+    function leaveGrid(event, forward) {
+        const top = grid.headerItem as PageTop
+        event.accepted = top !== null && root.Window.activeFocusItem === grid
+                && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier))
+                && top.sourcesTop.leaveGrid(forward)
     }
 
     // Flips the current tile's switch (Space and Enter in the grid).
@@ -227,12 +240,15 @@ Item {
             boundsBehavior: Flickable.StopAtBounds
             reuseItems: true
             keyNavigationEnabled: true
-            activeFocusOnTab: true
+            // Its stop is SourcesTop.gridStop.
+            activeFocusOnTab: false
             model: root.vm ? root.vm.supported : null
 
             Accessible.role: Accessible.List
             Accessible.name: qsTr("All supported sources")
 
+            Keys.onTabPressed: event => root.leaveGrid(event, !(event.modifiers & Qt.ShiftModifier))
+            Keys.onBacktabPressed: event => root.leaveGrid(event, false)
             Keys.onSpacePressed: root.flipCurrent()
             Keys.onReturnPressed: root.flipCurrent()
             Keys.onEnterPressed: root.flipCurrent()
@@ -260,6 +276,7 @@ Item {
                 width: grid.pageWidth
                 pal: root.pal
                 vm: root.vm
+                onGridEntered: grid.forceActiveFocus(Qt.TabFocusReason)
             }
 
             delegate: SourceTile {

@@ -317,6 +317,9 @@ def test_the_tab_walk_closes(qtbot, page, quick_window, find, tab_walk, assert_q
     _activate(qtbot, quick_window)
     names = tab_walk(quick_window, find(page, "sourcesRecheckAll"))
     assert names[:3] == ["sourcesRecheckAll", "rowMore", "rowMore"]
+    # The grid holds the controls above it; its stop still follows them.
+    assert names.count("sourcesGrid") == 1
+    assert names.index("sourcesGrid") == names.index("sourcesLanguage") + 1
     assert_quiet(quick_window)
 
 
