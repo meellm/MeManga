@@ -206,7 +206,13 @@ def test_geometry(qtbot, strip_reader, quick_window, find, assert_quiet):
     assert first.property("y") == pytest.approx(0)
     assert strip.property("contentWidth") == pytest.approx(vm.property("contentWidth"))
     assert strip.property("contentHeight") == pytest.approx(vm.property("contentHeight"))
-    assert vm.property("contentHeight") == 12 * 1080 + 10800 + 40
+    # The pages, then the end panel ("You are caught up") 32 px under the
+    # last page, then the 40 px bottom margin.
+    assert vm.property("stripEnd") == 12 * 1080 + 10800
+    panel = find(page, "endPanelStrip")
+    qtbot.waitUntil(lambda: panel.property("visible") is True, timeout=2000)
+    qtbot.waitUntil(lambda: vm.property("contentHeight") == pytest.approx(
+        12 * 1080 + 10800 + 32 + panel.property("height") + 40, abs=1), timeout=2000)
     assert len(_items(strip)) == vm.window.count == 5 < PAGES
     assert _row(vm, 0)["label"] == "Page 1"
     assert_quiet(quick_window)
@@ -473,6 +479,8 @@ def test_reading_keys_on_a_retry_button_read(qtbot, make_reader, declared_png, q
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
+    from memanga.gui.quick.reader.turning import smart_step
+
     window = quick_window.window
     window.requestActivate()
     qtbot.waitUntil(window.isActive, timeout=2000)
@@ -482,8 +490,9 @@ def test_reading_keys_on_a_retry_button_read(qtbot, make_reader, declared_png, q
     qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
     _tab_to_retry(quick_window)
     before = strip.property("contentY")
+    step = smart_step(strip.property("height"))  # 552 in the 650 px body
     QTest.keyClick(window, Qt.Key.Key_PageDown, Qt.KeyboardModifier.NoModifier)
-    qtbot.waitUntil(lambda: strip.property("contentY") == pytest.approx(before + 591, abs=1),
+    qtbot.waitUntil(lambda: strip.property("contentY") == pytest.approx(before + step, abs=1),
                     timeout=2000)
     assert _focused(quick_window) == "pageRetry"
     assert_quiet(quick_window)

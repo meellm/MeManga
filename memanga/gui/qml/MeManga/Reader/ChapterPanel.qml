@@ -4,7 +4,8 @@
 // the next (or previous) chapter or why there is none, "Back to series"
 // (end) and the key hint. Each item sits its margin under the one before;
 // an item without text takes no room. Presses on the card are its own.
-// When it hides while one of its buttons has focus, the page takes it.
+// When it hides while one of its buttons has focus (or the focus was
+// dropped with it), the page takes it.
 // `revealed(y, height)`: Tab brought focus to a button at that place in
 // the card.
 import QtQuick
@@ -23,11 +24,22 @@ Rectangle {
     readonly property real inner: Math.max(0, width - 64)
     readonly property bool holdsFocus: next.activeFocus || back.activeFocus
                                        || previous.activeFocus
+    // A button had the focus while the panel showed.
+    property bool hadFocus: false
 
     signal revealed(real y, real height)
 
+    // Hidden: the page takes the focus when it is still on a button here,
+    // when the hide dropped it (nothing, or an item above the panel has
+    // it) or when it sits on an item that is hidden too.
     function park() {
-        if (!root.visible && root.keyTarget)
+        if (root.visible || !root.keyTarget)
+            return
+        const item = root.Window.activeFocusItem
+        let lost = root.holdsFocus || !item || !item.visible
+        for (let above = root.parent; !lost && above; above = above.parent)
+            lost = above === item
+        if (lost)
             root.keyTarget.forceActiveFocus(Qt.OtherFocusReason)
     }
 
@@ -36,8 +48,16 @@ Rectangle {
     radius: 24
     color: pal.surface
     onHoldsFocusChanged: {
-        if (!holdsFocus && !visible)
+        if (holdsFocus)
+            hadFocus = true
+        else if (!visible)
             Qt.callLater(root.park)
+    }
+    // Hidden with the focus on a button (Qt may keep it there, or drop it).
+    onVisibleChanged: {
+        if (!visible && hadFocus)
+            Qt.callLater(root.park)
+        hadFocus = holdsFocus
     }
 
     Accessible.role: Accessible.Grouping
@@ -64,12 +84,17 @@ Rectangle {
             width: root.inner
             pal: root.pal
             px: 34
+            // ceil(34 * 1.05) = 36 per line, the glyphs centred in it:
+            // a fixed line height alone leaves a one-line text at the
+            // font's own height.
+            height: Math.max(1, lineCount) * 36
             text: root.start ? root.vm.startTitle : root.vm.endTitle
             wrapMode: Text.Wrap
             elide: Text.ElideNone
-            lineHeight: 36 // ceil(34 * 1.05) per line
+            lineHeight: 36
             lineHeightMode: Text.FixedHeight
             horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
         }
 
         PanelSlot {
