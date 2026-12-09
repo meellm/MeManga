@@ -222,3 +222,84 @@ def test_waiting_toast_shortens_the_current_one(toasts, clock):
     toasts.show("Third")
     assert toasts.timer.interval() == 0
     assert toasts.text == "Second"
+
+
+# ── on_close (S23: the undo offer ends with its toast) ─────────────
+
+def _closes():
+    seen = []
+    return seen, (lambda: seen.append(1))
+
+
+def test_on_close_runs_once_when_the_toast_times_out(toasts):
+    seen, on_close = _closes()
+    toasts.show("Removed 'A'.", "success", "Undo", lambda: None, on_close=on_close)
+    assert seen == []
+    toasts.expire()
+    assert seen == [1]
+    toasts.expire()
+    assert seen == [1]
+
+
+def test_on_close_runs_once_when_the_toast_is_dismissed(toasts):
+    seen, on_close = _closes()
+    toasts.show("Removed 'A'.", "success", "Undo", lambda: None, on_close=on_close)
+    toasts.dismiss()
+    toasts.dismiss()
+    assert seen == [1]
+
+
+def test_on_close_runs_once_when_the_toast_is_replaced(toasts):
+    seen, on_close = _closes()
+    toasts.show("Removed 'A'.", "success", "Undo", lambda: None, on_close=on_close)
+    toasts.show("Something else")
+    assert seen == []  # still on screen, cut short
+    toasts.expire()
+    assert toasts.text == "Something else" and seen == [1]
+
+
+def test_on_close_runs_when_the_toast_is_dropped_unshown(toasts):
+    seen, on_close = _closes()
+    toasts.show("First")
+    toasts.show("First", on_close=on_close)  # the same text: dropped
+    assert seen == [1]
+    dropped, on_dropped = _closes()
+    toasts.show("Second", on_close=on_dropped)
+    for text in ("Third", "Fourth", "Fifth"):
+        toasts.show(text)
+    assert dropped == [1]  # the oldest waiting toast went
+    empty, on_empty = _closes()
+    toasts.show("   ", on_close=on_empty)
+    assert empty == [1]
+
+
+def test_on_close_runs_when_the_service_closes(toasts):
+    shown, on_shown = _closes()
+    waiting, on_waiting = _closes()
+    toasts.show("Shown", on_close=on_shown)
+    toasts.show("Waiting", on_close=on_waiting)
+    toasts.close()
+    assert (shown, waiting) == ([1], [1])
+    assert toasts.visible is False
+
+
+def test_on_close_does_not_run_after_the_action(toasts):
+    seen, on_close = _closes()
+    ran = []
+    toasts.show("Removed 'A'.", "success", "Undo", lambda: ran.append(1), on_close=on_close)
+    toasts.triggerAction()
+    assert ran == [1] and seen == []
+    toasts.close()
+    assert seen == []
+
+
+def test_a_failing_on_close_is_logged(toasts, caplog):
+    def broken():
+        raise RuntimeError("boom")
+
+    caplog.set_level(logging.ERROR, logger="memanga.gui.quick")
+    toasts.show("A", on_close=broken)
+    toasts.expire()
+    assert toasts.visible is False
+    assert any("broken" in r.getMessage() or "Unhandled" in r.getMessage()
+               for r in caplog.records)

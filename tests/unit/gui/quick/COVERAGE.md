@@ -1267,6 +1267,24 @@ downloads are cancelled; the effects text names both boxes.
 | (no widget test) the dialog, the page row and the card menu item | `tests/qml/test_remove_dialog.py` (all), `tests/qml/test_library_tools.py::test_right_click_opens_the_card_menu_at_the_pointer`, `tests/qml/test_detail_cards.py::test_tab_order`, `tests/qml/test_edit_series_dialog.py::test_the_panel_follows_the_prototype` |
 
 
+## S23
+
+Undo, the primary swap and mark all read; all four are real, without a
+widget counterpart. The undo offer (`seams/undo.py`) lives as long as its
+toast (`Toasts.show(..., on_close=)`); a removal's chosen deletions and a
+mark's tracker update wait until the offer ends. The swap exchanges the
+first two usable stored sources and clears the pending-backup records
+(so does an edit that changes the primary address); a new primary that
+lists far more chapters may make the suspicious-batch guard hold the next
+automatic batch, as changing the primary address always could.
+
+| Row | Qt Quick tests |
+|---|---|
+| DT07, "Make primary" on the sources card | `test_primary_swap.py` (all), `test_detail_cards.py::test_sources_map`, `tests/qml/test_detail_swap_and_marks.py::test_make_primary_swaps_the_card` |
+| DT15, Undo after Remove | `test_undo.py` (all), `test_toasts.py::test_on_close_runs_once_when_the_toast_times_out` and the other `on_close` tests, `test_remove_series.py::test_nothing_is_deleted_while_the_offer_stands` to `test_cancelled_downloads_are_named_not_restarted`, `test_remove_vm.py::test_remove_toasts_and_closes`, `test_a_refused_trash_at_the_end_says_the_files_stayed`, `test_undo_is_offered_for_every_removal`, `test_nothing_is_deleted_while_the_offer_stands`, `test_the_offer_ending_carries_out_the_chosen_deletions`, `test_closing_carries_out_a_pending_deletion`, `test_undo_after_both_boxes_restores_everything`, `tests/qml/test_detail_swap_and_marks.py::test_remove_then_undo_shows_the_series_again` |
+| DT26, "Mark all read" with Undo | `test_read_marks.py` (all), `tests/qml/test_detail_swap_and_marks.py::test_mark_all_read_updates_the_rows_and_undo_brings_them_back`, `test_mark_all_read_is_disabled_when_all_are_read`, `test_the_header_pills_follow_the_prototype` |
+| MO02, "Swap with primary" in Edit | `test_edit_series_vm.py::test_the_draft_swap_swaps_fields_only`, `test_swap_needs_the_backup_on_and_both_addresses`, `test_an_edit_that_keeps_the_primary_keeps_the_pending_records`, `tests/qml/test_detail_swap_and_marks.py::test_swap_with_primary_exchanges_the_two_fields` |
+
 ## Completion pass
 
 Features of the design without their real backend yet are built in full

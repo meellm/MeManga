@@ -24,6 +24,7 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 
 from ....email_settings import kindle_delivery_settings, kindle_scope, manga_sends_to_kindle
 from ... import tracker_texts
+from ..core import read_marks
 from ..core.chapter_download import request_chapter
 from ..core.guard import guarded
 from ..models.chapters import ChapterListModel
@@ -141,6 +142,8 @@ class ChaptersViewModel(QObject):
     # One map per filter: key, label, count (text), selected, a11yName.
     chips = Property("QVariantList", _value("chips"), notify=changed)
     canOpenRange = Property(bool, _value("canOpenRange"), notify=changed)
+    # "Mark all read": a list is shown and a listed chapter is unread.
+    canMarkAllRead = Property(bool, _value("canMarkAllRead"), notify=changed)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -223,6 +226,17 @@ class ChaptersViewModel(QObject):
             self._update_row(num)
             raise
         controller.toast(f"Sending Chapter {num} to Kindle", "info")
+
+    @Slot()
+    @guarded
+    def markAllRead(self) -> None:
+        """Mark every listed chapter read (not only the shown rows), with
+        Undo; nothing when all are read."""
+        ctx = self._ctx
+        if ctx is None or not self._title or self._controller is None:
+            return
+        unread = [num for num in ctx["merged"] if num not in ctx["read"]]
+        read_marks.offer_mark_all(self._controller, self._title, unread, self.refresh)
 
     @Slot()
     @guarded
@@ -408,6 +422,7 @@ class ChaptersViewModel(QObject):
                 "listLink": f"Show all {total}" if collapsed else "Show fewer",
                 "emptyText": empty, "filter": self._filter,
                 "canOpenRange": ctx is not None,
+                "canMarkAllRead": ctx is not None and counts["unread"] > 0,
                 "chips": [_chip(key, counts[key], key == self._filter)
                           for key in chapter_rows.FILTERS]}
 

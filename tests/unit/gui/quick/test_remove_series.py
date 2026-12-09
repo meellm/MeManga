@@ -274,3 +274,128 @@ def test_downloaded_count(controller, tracked):
     controller.state.add_downloaded_chapter(TITLE, "2")
     assert rs.downloaded_count(controller, TITLE) == 2
     assert rs.downloaded_count(controller, "Nothing Here") == 0
+
+
+# ── S23: deletions held back for Undo ──────────────────────────────
+
+def _deferred(controller, trash, title=TITLE, purge=True, files=True):
+    removal, problem = rs.remove(controller, title, purge=purge, delete_files=files,
+                                 trash=trash, defer=True)
+    assert problem == ""
+    return removal
+
+
+def test_nothing_is_deleted_while_the_offer_stands(controller, tracked, trash, published,
+                                                   event_bus):
+    removal = _deferred(controller, trash)
+    assert _titles(controller) == ["Other"]
+    assert (removal.purged, removal.files) == (False, "kept")
+    assert (removal.pending_purge, removal.pending_files) == (True, True)
+    assert controller.state.get_downloaded_chapters(TITLE) == ["1"]
+    assert controller.state.is_chapter_read(TITLE, "1")
+    assert sorted(_history(controller)) == [("Other", "1"), (TITLE, "1")]
+    assert (tracked / TITLE / "Chapter 1.pdf").exists()
+    assert trash.moved == []
+    event_bus.poll()
+    assert published == [{"title": TITLE, "action": "remove"}]
+
+
+def test_finish_carries_out_the_chosen_deletions(controller, tracked, trash):
+    done = rs.finish(controller, _deferred(controller, trash), trash)
+    assert (done.purged, done.files) == (True, "moved")
+    assert (done.pending_purge, done.pending_files) == (False, False)
+    assert _history(controller) == [("Other", "1")]
+    assert not controller.state.is_chapter_read(TITLE, "1")
+    assert trash.moved == [tracked / TITLE]
+
+
+def test_finish_with_files_only_drops_the_downloaded_records(controller, tracked, trash):
+    done = rs.finish(controller, _deferred(controller, trash, purge=False), trash)
+    assert (done.purged, done.files) == (False, "moved")
+    assert controller.state.get_downloaded_chapters(TITLE) == []
+    assert controller.state.is_chapter_read(TITLE, "1")
+
+
+def test_finish_with_a_refused_trash_keeps_the_files(controller, tracked, trash):
+    trash.refuse = True
+    done = rs.finish(controller, _deferred(controller, trash, purge=False), trash)
+    assert done.files == "refused"
+    assert (tracked / TITLE / "Chapter 1.pdf").exists()
+
+
+def test_pending_deletions_are_dropped_when_the_title_is_back(controller, tracked, trash):
+    removal = _deferred(controller, trash)
+    controller.config.set("manga", [*controller.config.get("manga"),
+                                    {"title": TITLE.upper()}])
+    done = rs.finish(controller, removal, trash)
+    assert (done.purged, done.files, done.pending_purge, done.pending_files) == (
+        False, "kept", False, False)
+    assert sorted(_history(controller)) == [("Other", "1"), (TITLE, "1")]
+    assert trash.moved == []
+
+
+@pytest.mark.parametrize("position", [0, 1, 2])
+def test_restore_puts_the_entry_back_in_its_place(controller, tracked, trash, published,
+                                                  event_bus, position):
+    titles = ["A", "B"]
+    titles.insert(position, TITLE)
+    entries = {m["title"]: m for m in controller.config.get("manga")}
+    controller.config.set("manga", [dict(entries.get(t, {"title": t})) for t in titles])
+    removal = _deferred(controller, trash)
+    assert rs.restore(controller, removal) == (f"Restored '{TITLE}'.", "success")
+    assert _titles(controller) == titles
+    assert controller.config.get("manga")[position] == removal.entry
+    event_bus.poll()
+    assert published[-1] == {"title": TITLE, "action": "add"}
+
+
+def test_restore_into_a_shorter_list_goes_last(controller, tracked, trash):
+    controller.config.set("manga", [{"title": "A"}, {"title": "B"},
+                                    dict(controller.config.get("manga")[0])])
+    removal = _deferred(controller, trash)
+    rs.remove(controller, "A", purge=False, delete_files=False, trash=trash)
+    rs.remove(controller, "B", purge=False, delete_files=False, trash=trash)
+    rs.restore(controller, removal)
+    assert _titles(controller) == [TITLE]
+
+
+def test_restore_refuses_when_the_title_is_back(controller, tracked, trash):
+    removal = _deferred(controller, trash)
+    controller.config.set("manga", [*controller.config.get("manga"), {"title": TITLE.lower()}])
+    assert rs.restore(controller, removal) == (
+        f"'{TITLE}' is already in your library again.", "warning")
+    assert _titles(controller) == ["Other", TITLE.lower()]
+
+
+def test_restore_with_a_failed_save_changes_nothing(controller, tracked, trash, monkeypatch):
+    removal = _deferred(controller, trash)
+
+    def broken():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(controller.config, "save", broken)
+    assert rs.restore(controller, removal) == ("Could not save your library: disk full",
+                                               "error")
+    assert _titles(controller) == ["Other"]
+
+
+def test_the_restored_series_keeps_its_progress(controller, tracked, trash):
+    state = controller.state
+    state.set_reading_progress(TITLE, "1")
+    removal = _deferred(controller, trash)
+    rs.restore(controller, removal)
+    assert state.is_chapter_read(TITLE, "1")
+    assert state.get_downloaded_chapters(TITLE) == ["1"]
+    assert state.get_reading_progress(TITLE)["last_chapter"] == "1"
+    assert (tracked / TITLE / "Chapter 1.pdf").exists()
+
+
+def test_cancelled_downloads_are_named_not_restarted(controller, tracked, trash):
+    worker = controller.worker
+    worker.active_tasks[f"{TITLE}:2"] = threading.Event()
+    removal = _deferred(controller, trash, purge=False, files=False)
+    assert removal.cancelled == 1
+    assert rs.restore(controller, removal) == (
+        f"Restored '{TITLE}'. Its cancelled downloads were not restarted.", "success")
+    assert worker.actions == [("cancel_download", f"{TITLE}:2")]
+    assert worker.downloads == []

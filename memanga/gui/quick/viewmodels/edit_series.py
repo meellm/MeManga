@@ -129,6 +129,8 @@ class EditSeriesViewModel(QObject):
     titleProblem = Property(str, _value("titleProblem"), notify=changed)
     saveError = Property(str, _value("saveError"), notify=changed)
     canSave = Property(bool, _value("canSave"), notify=changed)
+    # "Swap with primary": the backup is on and both addresses are filled.
+    canSwap = Property(bool, _value("canSwap"), notify=changed)
 
     def _get_finder(self) -> SourceFinderViewModel:
         return self._finder
@@ -233,6 +235,18 @@ class EditSeriesViewModel(QObject):
             return
         self._draft[field] = str(url)
         self.fieldFilled.emit(field, str(url))
+        self._announce()
+
+    @Slot()
+    @guarded
+    def swap(self) -> None:
+        """The two address fields change places; "Save changes" writes it."""
+        if not self.is_open or not self._values["canSwap"]:
+            return
+        draft = self._draft
+        draft["primary"], draft["backup"] = draft["backup"], draft["primary"]
+        self.fieldFilled.emit("primary", draft["primary"])
+        self.fieldFilled.emit("backup", draft["backup"])
         self._announce()
 
     # ── saving ──────────────────────────────────────────────────────
@@ -341,6 +355,8 @@ class EditSeriesViewModel(QObject):
             "titleProblem": title_problem,
             "saveError": self._save_error,
             "canSave": bool(can_save),
+            "canSwap": bool(draft["backup_on"] and draft["primary"].strip()
+                            and draft["backup"].strip()),
         }
 
     def _announce(self) -> None:

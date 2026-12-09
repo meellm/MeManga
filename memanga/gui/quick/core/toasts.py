@@ -5,6 +5,11 @@ Reading time grows with the text (the widget interface's rule), errors and
 toasts with an action stay longer, and a toast with others waiting behind
 it is cut short (but stays at least MIN_SHOWN_MS). Time is read through an
 injected clock so tests never wait.
+
+A toast's ``on_close`` runs once when it stops being offered for any
+reason but its action having run: it timed out, was dismissed, was
+replaced by the next toast, was dropped unshown, or the service closed
+(the undo offer, ``seams/undo.py``, ends with it).
 """
 
 from __future__ import annotations
@@ -16,6 +21,8 @@ from typing import Callable
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
+
+from .guard import guarded
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -42,6 +49,7 @@ class _Toast:
     action_label: str
     action: Callable[[], object] | None
     duration_ms: int
+    on_close: Callable[[], object] | None = None
 
 
 def tidy(text) -> str:
@@ -56,6 +64,16 @@ def duration_ms(text: str, kind: str, has_action: bool) -> int:
     """How long a toast stays: base time plus reading time, capped."""
     base = LONG_MS if kind == "error" or has_action else BASE_MS
     return min(MAX_MS, base + MS_PER_CHAR * max(0, len(text) - FREE_CHARS))
+
+
+def _closed(toast: _Toast) -> None:
+    on_close, toast.on_close = toast.on_close, None
+    _closed_now(on_close)
+
+
+def _closed_now(on_close: Callable[[], object] | None) -> None:
+    if on_close is not None:
+        guarded(on_close)()
 
 
 @QmlElement
@@ -111,10 +129,13 @@ class Toasts(QObject):
     # ── showing ─────────────────────────────────────────────────────
 
     def show(self, text, kind: str = "info", action_label: str = "",
-             action: Callable[[], object] | None = None) -> None:
-        """Show ``text`` now, or after the toasts already queued."""
+             action: Callable[[], object] | None = None,
+             on_close: Callable[[], object] | None = None) -> None:
+        """Show ``text`` now, or after the toasts already queued;
+        ``on_close`` runs when it is no longer offered (see the module)."""
         text = tidy(text)
         if not text:
+            _closed_now(on_close)
             return
         kind = KIND_ALIASES.get(kind, kind)
         if kind not in KINDS:
@@ -122,11 +143,12 @@ class Toasts(QObject):
         action_label = " ".join(str(action_label or "").split())
         has_action = bool(action_label)
         toast = _Toast(text, kind, action_label, action if has_action else None,
-                       duration_ms(text, kind, has_action))
+                       duration_ms(text, kind, has_action), on_close)
         if not self._shown:
             self._present(toast)
             return
         if text == self._current.text or (self._waiting and text == self._waiting[-1].text):
+            _closed_now(on_close)
             return
         self._waiting.append(toast)
         if len(self._waiting) > MAX_WAITING:
@@ -151,8 +173,9 @@ class Toasts(QObject):
         for index, toast in enumerate(self._waiting):
             if toast.kind != "error":
                 del self._waiting[index]
+                _closed(toast)
                 return
-        del self._waiting[0]
+        _closed(self._waiting.pop(0))
 
     def _present(self, toast: _Toast) -> None:
         self._current = toast
@@ -193,13 +216,29 @@ class Toasts(QObject):
     def expire(self) -> None:
         """Show the next waiting toast, or hide. Called by the timer."""
         self.timer.stop()
+        leaving = self._current if self._shown else None
         if self._waiting:
             self._present(self._waiting.pop(0))
-            return
+        else:
+            if self._current is not None:
+                self._current.action = None
+            self._shown = False
+            self.changed.emit()
+        if leaving is not None:
+            _closed(leaving)
+
+    def close(self) -> None:
+        """End of the run: no toast is offered any more."""
+        self.timer.stop()
+        leaving = ([self._current] if self._shown and self._current is not None else [])
+        leaving += self._waiting
+        self._waiting = []
         if self._current is not None:
             self._current.action = None
         self._shown = False
         self.changed.emit()
+        for toast in leaving:
+            _closed(toast)
 
     @Slot()
     def dismiss(self) -> None:
@@ -213,6 +252,8 @@ class Toasts(QObject):
         action = self._current.action if self._shown and self._current else None
         if action is not None:
             self._current.action = None
+            # The action ran: the toast's on_close does not.
+            self._current.on_close = None
             try:
                 action()
             except Exception:

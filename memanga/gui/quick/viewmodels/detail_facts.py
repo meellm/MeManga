@@ -194,7 +194,8 @@ def backup_line(days: Any) -> str:
     return f"Takes over if the primary fails for {span} in a row."
 
 
-def sources(manga: dict, health_of: Callable[[str], dict], now: datetime) -> dict:
+def sources(manga: dict, health_of: Callable[[str], dict], now: datetime,
+            can_swap: bool = False) -> dict:
     """The sources card: the primary with its health, the backup with its
     rule."""
     primary, backup = source_pair(manga)
@@ -205,4 +206,4 @@ def sources(manga: dict, health_of: Callable[[str], dict], now: datetime) -> dic
     return {"primary": primary or NO_SOURCE, "primaryHealth": health, "primaryTone": tone,
             "hasPrimary": bool(primary), "backup": backup,
             "backupLine": backup_line(manga.get("fallback_delay_days")) if backup else "",
-            "hasBackup": bool(backup)}
+            "hasBackup": bool(backup), "canSwap": bool(backup) and can_swap}

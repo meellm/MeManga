@@ -418,3 +418,50 @@ def test_without_a_backend_nothing_opens(qapp):
     assert made.is_open is False
     assert made.property("canSave") is False
     made.close()
+
+
+# ── S23: "Swap with primary" (MO02) and decision 8 ─────────────────
+
+TWO = {"title": "One Piece", "status": "reading", "mode": "manual",
+       "sources": [{"url": PILL, "source": "mangapill.com"},
+                   {"url": DEX, "source": "mangadex.org"}], "fallback_delay_days": 3}
+
+
+def test_the_draft_swap_swaps_fields_only(vm, controller, dialogs):
+    _library(controller, dict(TWO))
+    controller.state.set_pending_backup("One Piece", "7", "mangadex.org", DEX + "/7")
+    vm.open("One Piece")
+    assert _p(vm, "canSwap") is True
+    filled = []
+    vm.fieldFilled.connect(lambda field, url: filled.append((field, url)))
+    vm.swap()
+    assert (_p(vm, "primary"), _p(vm, "backup")) == (DEX, PILL)
+    assert filled == [("primary", DEX), ("backup", PILL)]
+    assert _entry(controller, "One Piece")["sources"][0]["url"] == PILL  # nothing written
+    assert list(controller.state.get_all_pending_backups("One Piece")) == ["7"]
+    assert vm.save() is True
+    assert [s["url"] for s in _entry(controller, "One Piece")["sources"]] == [DEX, PILL]
+    assert controller.state.get_all_pending_backups("One Piece") == {}
+
+
+def test_swap_needs_the_backup_on_and_both_addresses(vm, controller):
+    _library(controller, dict(ONE_PIECE))
+    vm.open("One Piece")
+    assert _p(vm, "canSwap") is False
+    vm.setBackupOn(True)
+    assert _p(vm, "canSwap") is False
+    vm.setBackup(DEX)
+    assert _p(vm, "canSwap") is True
+    vm.setBackupOn(False)
+    assert _p(vm, "canSwap") is False
+    vm.swap()
+    assert _p(vm, "primary") == PILL
+
+
+def test_an_edit_that_keeps_the_primary_keeps_the_pending_records(vm, controller):
+    _library(controller, dict(TWO))
+    controller.state.set_pending_backup("One Piece", "7", "mangadex.org", DEX + "/7")
+    vm.open("One Piece")
+    vm.setDelay(5)
+    assert vm.save() is True
+    assert list(controller.state.get_all_pending_backups("One Piece")) == ["7"]

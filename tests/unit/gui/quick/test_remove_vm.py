@@ -156,27 +156,102 @@ def test_remove_from_the_library_keeps_the_page(vm, controller, tracked, nav):
     assert (nav.page, nav.mangaKey) == ("detail", "Other")
 
 
-# 19
+# 19 (S23: the toast offers Undo; the files go when the offer ends)
 def test_remove_toasts_and_closes(vm, controller, tracked, dialogs, trash):
     vm.open(TITLE)
     vm.setDeleteFiles(True)
     assert vm.remove() is True
     assert dialogs.depth == 0 and vm.is_open is False
     assert _titles(controller) == ["Other"]
+    assert controller.toasts.shown == [(f"Removed '{TITLE}'.", "success")]
+    assert controller.toasts.actions[0][0] == "Undo"
+    assert trash.moved == []
+    controller.toasts.leave()
     assert trash.moved == [tracked / TITLE]
-    assert controller.toasts.shown == [
-        (f"Removed '{TITLE}'. Its files are in the Trash; its history was kept.", "success")]
 
 
-def test_a_refused_trash_warns(vm, controller, tracked, trash):
+def test_a_refused_trash_at_the_end_says_the_files_stayed(vm, controller, tracked, trash):
     trash.refuse = True
     vm.open(TITLE)
     vm.setDeleteFiles(True)
     vm.setPurge(True)
     assert vm.remove() is True
-    assert controller.toasts.shown == [(
-        f"Removed '{TITLE}' and the history saved under that title. Its files could not be "
-        "moved to the Trash and stay in your download folder.", "warning")]
+    controller.toasts.leave()
+    assert controller.toasts.shown[-1] == (
+        f"The files of '{TITLE}' could not be moved to the Trash and stay in your "
+        "download folder.", "warning")
+    assert (tracked / TITLE / "Chapter 1.pdf").exists()
+
+
+@pytest.mark.parametrize("purge, files", [(False, False), (True, False), (False, True),
+                                          (True, True)])
+def test_undo_is_offered_for_every_removal(vm, controller, tracked, purge, files):
+    vm.open(TITLE)
+    vm.setPurge(purge)
+    vm.setDeleteFiles(files)
+    assert vm.remove() is True
+    assert controller.toasts.shown == [(f"Removed '{TITLE}'.", "success")]
+    assert controller.toasts.actions[0][0] == "Undo"
+    assert controller.undo.pending() is True
+
+
+def test_nothing_is_deleted_while_the_offer_stands(vm, controller, tracked, trash):
+    vm.open(TITLE)
+    vm.setPurge(True)
+    vm.setDeleteFiles(True)
+    vm.remove()
+    state = controller.state
+    assert state.get_downloaded_chapters(TITLE) == ["1"] and state.is_chapter_read(TITLE, "1")
+    assert any(h["title"] == TITLE for h in state.get_download_history(200))
+    assert (tracked / TITLE / "Chapter 1.pdf").exists()
+    assert trash.moved == []
+
+
+@pytest.mark.parametrize("end", ["timeout", "replaced", "flush"])
+def test_the_offer_ending_carries_out_the_chosen_deletions(vm, controller, tracked, trash,
+                                                           end):
+    vm.open(TITLE)
+    vm.setPurge(True)
+    vm.setDeleteFiles(True)
+    vm.remove()
+    if end == "timeout":
+        controller.toasts.leave()
+    elif end == "replaced":
+        controller.undo.offer("Another", "info", restore=lambda: "")
+    else:
+        controller.undo.flush()
+    state = controller.state
+    assert not state.is_chapter_read(TITLE, "1")
+    assert all(h["title"] != TITLE for h in state.get_download_history(200))
+    assert trash.moved == [tracked / TITLE]
+
+
+def test_closing_carries_out_a_pending_deletion(controller, nav, dialogs, trash, tracked):
+    made = RemoveSeriesViewModel(controller, nav, dialogs, trash=trash)
+    made.open(TITLE)
+    made.setDeleteFiles(True)
+    made.remove()
+    controller.shutdown()
+    assert trash.moved == [tracked / TITLE]
+    made.close()
+
+
+def test_undo_after_both_boxes_restores_everything(vm, controller, tracked, trash, nav):
+    controller.state.set_reading_progress(TITLE, "1")
+    vm.open(TITLE)
+    vm.setPurge(True)
+    vm.setDeleteFiles(True)
+    vm.remove()
+    controller.toasts.act()
+    assert _titles(controller) == [TITLE, "Other"]
+    assert controller.toasts.shown[-1] == (f"Restored '{TITLE}'.", "success")
+    state = controller.state
+    assert state.is_chapter_read(TITLE, "1") and state.get_downloaded_chapters(TITLE) == ["1"]
+    assert state.get_reading_progress(TITLE)["last_chapter"] == "1"
+    assert any(h["title"] == TITLE for h in state.get_download_history(200))
+    assert (tracked / TITLE / "Chapter 1.pdf").exists()
+    controller.undo.flush()
+    assert trash.moved == []
 
 
 def test_a_failed_save_keeps_the_dialog_open(vm, controller, tracked, dialogs, monkeypatch):

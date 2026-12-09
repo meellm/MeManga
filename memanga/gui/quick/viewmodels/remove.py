@@ -4,8 +4,9 @@ removal.
 
 The series page's "Remove" and the library card menu open the same
 dialog. Both boxes start off: history and files are kept unless asked.
-After a removal from the series page the library is shown; a toast says
-what was kept.
+After a removal from the series page the library is shown. The toast
+"Removed '{title}'." offers Undo (``controller.undo``): the chosen
+deletions are carried out only when that offer has ended.
 """
 
 from __future__ import annotations
@@ -35,6 +36,11 @@ def purged_text(title: str) -> str:
 
 def files_moved_text(trash_name: str) -> str:
     return f"Its downloaded files are moved to the {trash_name}."
+
+
+def refused_text(title: str, trash_name: str) -> str:
+    return (f"The files of '{title}' could not be moved to the {trash_name} "
+            "and stay in your download folder.")
 
 
 def files_label(count: int) -> str:
@@ -148,7 +154,8 @@ class RemoveSeriesViewModel(QObject):
         title = self._title
         removal, problem = remove_series.remove(
             controller, title, purge=self._purge,
-            delete_files=self._delete_files and self._has_files, trash=self._trash)
+            delete_files=self._delete_files and self._has_files, trash=self._trash,
+            defer=True)
         if removal is None:
             self._save_error = problem
             self._announce()
@@ -157,9 +164,23 @@ class RemoveSeriesViewModel(QObject):
         nav = self._nav
         if nav is not None and nav.page == "detail" and nav.mangaKey == title:
             nav.go("library")
-        text, kind = remove_series.removed_text(removal, self._trash.trash_name())
-        controller.toast(text, kind)
+        undo = getattr(controller, "undo", None)
+        if undo is None:
+            # Nothing can be undone: carried out now, the toast says what.
+            done = remove_series.finish(controller, removal, self._trash)
+            controller.toast(*remove_series.removed_text(done, self._trash.trash_name()))
+            return True
+        undo.offer(f"Removed '{title}'.", "success",
+                   restore=lambda: remove_series.restore(controller, removal),
+                   commit=lambda: self._finish(removal))
         return True
+
+    def _finish(self, removal: remove_series.Removal) -> None:
+        """The undo offer ended: the held-back deletions are carried out."""
+        controller = self._controller
+        done = remove_series.finish(controller, removal, self._trash)
+        if done.files == remove_series.REFUSED:
+            controller.toast(refused_text(done.title, self._trash.trash_name()), "warning")
 
     # ── internals ───────────────────────────────────────────────────
 

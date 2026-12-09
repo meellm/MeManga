@@ -8,15 +8,29 @@ import pytest
 
 class FakeToasts:
     """Records ``(text, kind)`` in ``shown`` and, for each, ``(action_label,
-    action)`` in ``actions``."""
+    action)`` in ``actions`` and its ``on_close`` (or None) in
+    ``on_closes``; ``leave()`` ends the last toast as a timeout would."""
 
     def __init__(self):
         self.shown = []
         self.actions = []
+        self.on_closes = []
 
-    def show(self, text, kind="info", action_label="", action=None, **_kw):
+    def show(self, text, kind="info", action_label="", action=None, on_close=None, **_kw):
         self.shown.append((text, kind))
         self.actions.append((action_label, action))
+        self.on_closes.append(on_close)
+
+    def act(self, index=-1):
+        """A toast's action runs (its on_close then never does)."""
+        self.on_closes[index] = None
+        self.actions[index][1]()
+
+    def leave(self, index=-1):
+        """A toast leaves without its action."""
+        on_close, self.on_closes[index] = self.on_closes[index], None
+        if on_close is not None:
+            on_close()
 
     def info(self, text, **kw):
         self.show(text, "info", **kw)

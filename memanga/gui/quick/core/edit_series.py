@@ -143,7 +143,8 @@ def _put_back(config: Any, old: list) -> None:
 
 def save(controller: Any, old_title: str, draft: dict) -> tuple[dict | None, str]:
     """Save ``draft`` over the series ``old_title``: ``(new entry, "")``,
-    or ``(None, problem)`` with nothing changed."""
+    or ``(None, problem)`` with nothing changed. A new primary address
+    clears the series' pending-backup records."""
     from ... import tracker_texts
     from ....downloader.sources import manga_has_source
     from ...tracker_detail import is_auto, progress_facts
@@ -177,4 +178,10 @@ def save(controller: Any, old_title: str, draft: dict) -> tuple[dict | None, str
             logger.warning("Could not rename %r", old_title, exc_info=error)
             _put_back(config, old)
             return None, f"The series could not be renamed: {summarize_error(error)}"
+    if draft_of(edited)["primary"] != draft_of(entry)["primary"]:
+        # The waits of the backup were for the old primary (as after a swap).
+        try:
+            state.clear_all_pending_backups(edited["title"])
+        except Exception:
+            logger.exception("Could not clear the backup waits of %r", edited["title"])
     return edited, ""

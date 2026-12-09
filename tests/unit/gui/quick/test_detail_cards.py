@@ -99,8 +99,10 @@ def test_sources_map():
     assert card == {"primary": "mangadex.org", "primaryHealth": "Working · checked just now",
                     "primaryTone": "ink3", "hasPrimary": True, "backup": "mangakakalot.com",
                     "backupLine": "Takes over if the primary fails for 3 days in a row.",
-                    "hasBackup": True}
+                    "hasBackup": True, "canSwap": False}
+    assert df.sources(LIBRARY[0], lambda domain: {}, NOW, True)["canSwap"] is True
     none = df.sources({}, lambda domain: {}, NOW)
+    assert df.sources({}, lambda domain: {}, NOW, True)["canSwap"] is False
     assert (none["primary"], none["primaryHealth"], none["hasPrimary"], none["hasBackup"]) == (
         "No source", "Choose a source to check for chapters.", False, False)
 

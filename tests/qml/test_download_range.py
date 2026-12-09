@@ -112,7 +112,10 @@ def test_the_header_pill_opens_the_dialog(qtbot, page, quick_window, find, asser
     pill = find(page, "downloadRange")
     sort = find(page, "chapterSort")
     assert pill.property("text") == "Download from chapter…"
-    assert _scene(sort).x() - _right(pill) == pytest.approx(8, abs=1)
+    # S23: "Mark all read" sits between the two pills.
+    mark = find(page, "markAllRead")
+    assert _scene(mark).x() - _right(pill) == pytest.approx(8, abs=1)
+    assert _scene(sort).x() - _right(mark) == pytest.approx(8, abs=1)
     assert _scene(pill).y() == pytest.approx(_scene(sort).y(), abs=1)
     dialog = _open(qtbot, quick_window, find, page)
     assert find(dialog, "dialogTitle").property("text") == "Download chapters"

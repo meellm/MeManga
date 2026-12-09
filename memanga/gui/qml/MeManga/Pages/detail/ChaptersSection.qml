@@ -1,11 +1,11 @@
 pragma ComponentBehavior: Bound
 // The series page's chapters, below the option cards: a header with the
-// unread count, "Download from chapter…" and the sort pill (the two pills
-// on their own line, right-aligned, when the header does not fit), the
-// filter chips, the list, a text when there is nothing to list, and under
-// a long list "Showing the latest 12 · Show all N". Tab order: the
-// download pill, the sort pill, the chips, the list, the current row's
-// buttons, the link.
+// unread count, "Download from chapter…", "Mark all read" and the sort
+// pill (the pills on their own line, right-aligned, when the header does
+// not fit), the filter chips, the list, a text when there is nothing to
+// list, and under a long list "Showing the latest 12 · Show all N". Tab
+// order: the download pill, "Mark all read", the sort pill, the chips,
+// the list, the current row's buttons, the link.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -22,6 +22,7 @@ Column {
 
     readonly property alias sortPill: pill
     readonly property alias rangePill: rangePill
+    readonly property alias markAllPill: markAll
     readonly property alias sortMenu: menu
     readonly property alias list: chapterList
     property bool openedByKey: false
@@ -44,10 +45,15 @@ Column {
     Item {
         id: header
 
-        // The two pills and the 8 px between them, as far as they are shown.
-        readonly property real pillsWidth: (rangePill.visible ? rangePill.implicitWidth : 0)
-                                           + (rangePill.visible && pill.visible ? 8 : 0)
-                                           + (pill.visible ? pill.implicitWidth : 0)
+        // The pills shown and the 8 px between them.
+        readonly property real pillsWidth: {
+            const shown = [rangePill, markAll, pill].filter(p => p.visible)
+            return shown.reduce((sum, p) => sum + p.implicitWidth, 0)
+                   + Math.max(0, shown.length - 1) * 8
+        }
+        // Where the pill left of the sort pill ends, and left of "Mark all read".
+        readonly property real sortLeft: pill.visible ? pill.x - 8 : width
+        readonly property real markLeft: markAll.visible ? markAll.x - 8 : sortLeft
         readonly property bool wraps: heading.implicitWidth + 16 + unread.implicitWidth + 16
                                       + pillsWidth > width
 
@@ -82,7 +88,7 @@ Column {
             id: rangePill
 
             objectName: "downloadRange"
-            x: (pill.visible ? pill.x - 8 : header.width) - width
+            x: header.markLeft - width
             y: header.wraps ? heading.height + 8 : (heading.height - height) / 2
             visible: root.chapters.canOpenRange
             pal: root.pal
@@ -93,6 +99,24 @@ Column {
             vertPadding: 7
             text: qsTr("Download from chapter…")
             onClicked: root.chapters.openRange()
+        }
+
+        PillButton {
+            id: markAll
+
+            objectName: "markAllRead"
+            x: header.sortLeft - width
+            y: header.wraps ? heading.height + 8 : (heading.height - height) / 2
+            visible: root.chapters.total > 0
+            enabled: root.chapters.canMarkAllRead
+            pal: root.pal
+            fill: "sunk2"
+            px: 13
+            weight: Font.Medium
+            sidePadding: 14
+            vertPadding: 7
+            text: qsTr("Mark all read")
+            onClicked: root.chapters.markAllRead()
         }
 
         PillButton {

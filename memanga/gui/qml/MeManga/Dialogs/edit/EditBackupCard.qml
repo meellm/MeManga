@@ -1,7 +1,8 @@
 pragma ComponentBehavior: Bound
 // The backup source of "Edit series": a toggle and, while it is on, the
 // backup address with its note and "Find a source…", and the days of
-// failures before the backup takes over.
+// failures before the backup takes over, with "Swap with primary" at the
+// row's end (under the words when the row is too narrow).
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -107,6 +108,8 @@ Rectangle {
                 spacing: 8
 
                 Label {
+                    id: delayBefore
+
                     height: delay.height
                     verticalAlignment: Text.AlignVCenter
                     pal: root.pal
@@ -135,6 +138,8 @@ Rectangle {
                 }
 
                 Label {
+                    id: delayAfter
+
                     height: delay.height
                     verticalAlignment: Text.AlignVCenter
                     pal: root.pal
@@ -142,6 +147,35 @@ Rectangle {
                     font: Theme.sans(13)
                     text: qsTr("days of failures")
                     Accessible.ignored: true
+                }
+
+                // Pushes the link to the row's end; nothing when it wraps.
+                Item {
+                    width: Math.max(0, parent.width - delayBefore.implicitWidth - delay.width
+                                       - delayAfter.implicitWidth - swapBox.width - 4 * 8)
+                    height: 1
+                    visible: swapBox.visible
+                }
+
+                Item {
+                    id: swapBox
+
+                    width: swapLink.implicitWidth
+                    height: delay.height
+                    visible: root.vm.canSwap
+
+                    LinkButton {
+                        id: swapLink
+
+                        objectName: "editSwap"
+                        anchors.verticalCenter: parent.verticalCenter
+                        pal: root.pal
+                        px: 13
+                        weight: Font.DemiBold
+                        text: qsTr("Swap with primary")
+                        Accessible.name: qsTr("Swap the backup with the primary source")
+                        onClicked: root.vm.swap()
+                    }
                 }
             }
         }

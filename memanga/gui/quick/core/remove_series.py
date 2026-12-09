@@ -7,12 +7,16 @@ read progress and download history are kept unless asked. Files are
 never deleted: the only file operation is ``trash.move_to_trash`` on the
 series' own managed folder, and a trash that refuses keeps the files
 without undoing the removal. The trash module is passed in. No Qt.
+
+With ``defer`` the series only leaves the library: the chosen deletions
+wait in the :class:`Removal` until :func:`finish` (the undo offer ended),
+and :func:`restore` puts the entry back until then.
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +30,9 @@ KEPT, MOVED, REFUSED = "kept", "moved", "refused"
 
 @dataclass(frozen=True)
 class Removal:
-    """What a removal did; ``entry`` and ``index`` put the series back."""
+    """What a removal did; ``entry`` and ``index`` put the series back.
+    ``pending_purge`` and ``pending_files``: deletions waiting for
+    :func:`finish`."""
 
     title: str
     entry: dict
@@ -34,6 +40,8 @@ class Removal:
     purged: bool
     files: str  # "kept", "moved" or "refused"
     cancelled: int
+    pending_purge: bool = False
+    pending_files: bool = False
 
 
 def downloaded_count(controller: Any, title: str) -> int:
@@ -93,9 +101,10 @@ def _move_files(controller: Any, title: str, purge: bool, trash: Any) -> str:
 
 
 def remove(controller: Any, title: str, *, purge: bool, delete_files: bool,
-           trash: Any) -> tuple[Removal | None, str]:
+           trash: Any, defer: bool = False) -> tuple[Removal | None, str]:
     """Remove the series ``title``: ``(removal, "")``, or ``(None,
-    problem)`` with the library unchanged."""
+    problem)`` with the library unchanged. ``defer``: the history and the
+    files wait for :func:`finish`."""
     config = controller.config
     old = config.get("manga", []) or []
     index = next((i for i, m in enumerate(old)
@@ -111,6 +120,10 @@ def remove(controller: Any, title: str, *, purge: bool, delete_files: bool,
         logger.warning("Could not remove %r from the library", title, exc_info=error)
         config.set("manga", old)
         return None, f"Could not save your library: {summarize_error(error)}"
+    if defer:
+        controller.events.publish("library_updated", {"title": title, "action": "remove"})
+        return Removal(title, dict(entry), index, False, KEPT, cancelled,
+                       bool(purge), bool(delete_files)), ""
     if purge:
         try:
             _forget(controller, title)
@@ -124,6 +137,59 @@ def remove(controller: Any, title: str, *, purge: bool, delete_files: bool,
             logger.exception("Could not move the files of %r", title)
     controller.events.publish("library_updated", {"title": title, "action": "remove"})
     return Removal(title, dict(entry), index, bool(purge), files, cancelled), ""
+
+
+def _in_library(controller: Any, title: str) -> bool:
+    """Whether a series titled ``title`` (any case) is in the library."""
+    folded = title.casefold()
+    return any(isinstance(m, dict) and str(m.get("title") or "").casefold() == folded
+               for m in controller.config.get("manga", []) or [])
+
+
+def finish(controller: Any, removal: Removal, trash: Any) -> Removal:
+    """Carry out the deletions ``removal`` held back; the removal as done.
+    Nothing when a series with that title is in the library again."""
+    title = removal.title
+    if _in_library(controller, title):
+        return replace(removal, pending_purge=False, pending_files=False)
+    purged, files = False, KEPT
+    if removal.pending_purge:
+        try:
+            _forget(controller, title)
+            purged = True
+        except Exception:
+            logger.exception("Could not delete the history of %r", title)
+    if removal.pending_files:
+        try:
+            files = _move_files(controller, title, purged, trash)
+        except Exception:
+            logger.exception("Could not move the files of %r", title)
+    return replace(removal, purged=purged, files=files, pending_purge=False,
+                   pending_files=False)
+
+
+def restore(controller: Any, removal: Removal) -> tuple[str, str]:
+    """Put the removed series back at its place: the toast ``(text,
+    kind)``. Nothing was deleted yet, so history, progress and files are
+    as they were."""
+    title = removal.title
+    if _in_library(controller, title):
+        return f"'{title}' is already in your library again.", "warning"
+    config = controller.config
+    old = list(config.get("manga", []) or [])
+    index = min(removal.index, len(old))
+    try:
+        config.set("manga", [*old[:index], dict(removal.entry), *old[index:]])
+        config.save()
+    except Exception as error:
+        logger.warning("Could not put %r back in the library", title, exc_info=error)
+        config.set("manga", old)
+        return f"Could not save your library: {summarize_error(error)}", "error"
+    controller.events.publish("library_updated", {"title": title, "action": "add"})
+    text = f"Restored '{title}'."
+    if removal.cancelled > 0:
+        text += " Its cancelled downloads were not restarted."
+    return text, "success"
 
 
 def removed_text(removal: Removal, trash_name: str) -> tuple[str, str]:

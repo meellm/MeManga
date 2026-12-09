@@ -274,6 +274,17 @@ class DetailViewModel(QObject):
 
     @Slot()
     @guarded
+    def makePrimary(self) -> None:
+        """"Make primary": the backup source becomes the primary one."""
+        swap = getattr(self._controller, "primary_swap", None)
+        if swap is None or self._entry() is None:
+            return
+        done, text = swap.swap(self._key)
+        self._controller.toast(text, "success" if done else "error")
+        self.refresh(force=not done)
+
+    @Slot()
+    @guarded
     def openKindleSettings(self) -> None:
         if self._nav is not None:
             self._nav.openSettings("kindle")
@@ -359,6 +370,10 @@ class DetailViewModel(QObject):
         self._controller.toast(text, "error")
         self.refresh(force=True)
 
+    def _can_swap(self, manga: dict) -> bool:
+        swap = getattr(self._controller, "primary_swap", None)
+        return swap is not None and bool(swap.available) and swap.can_swap(manga)
+
     def _reads_online(self) -> bool:
         """Reading online is on and the network is up."""
         seam = self._read_online
@@ -400,7 +415,8 @@ class DetailViewModel(QObject):
                 "readLabel": detail_facts.read_label(reading), "status": status,
                 "statusPills": detail_facts.status_pills(status),
                 "progress": detail_facts.progress(read, total, new), "facts": facts,
-                "sources": detail_facts.sources(manga, state.get_source_health, now),
+                "sources": detail_facts.sources(manga, state.get_source_health, now,
+                                                self._can_swap(manga)),
                 "mode": "auto" if is_auto(manga) else "manual",
                 "modeHint": (tracker_texts.mode_hint(progress_facts(manga, state))
                              if is_auto(manga)

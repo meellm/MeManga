@@ -19,6 +19,8 @@ from ... import tracker_service
 from ...events import EventBus
 from ...workers import check_failed_outright, source_hold_message
 from ....perf import timed
+from ..seams.primary_swap import PrimarySwap
+from ..seams.undo import Undo
 from .admission import Admission
 from .auto_check import AutoCheck
 from .batches import DownloadBatches
@@ -109,6 +111,9 @@ class AppController(QObject):
         self._subscriptions: list[tuple[str, Callable]] = []
         self.pump = EventPump(events, self)
         self.tasks = Tasks(events, worker)
+        # The one undo offer of the window's toasts, and "Make primary".
+        self.undo = Undo(toasts)
+        self.primary_swap = PrimarySwap(self)
         self.notifier = Notifier(lambda: self.state, events)
         self.new_chapters = NewChapters(config_of=lambda: self.config,
                                         state_of=lambda: self.state)
@@ -447,6 +452,8 @@ class AppController(QObject):
         if self._shut_down:
             return
         self._shut_down = True
+        # A pending deletion or tracker update is carried out first.
+        self._step("ending the undo offer", self.undo.flush)
         self._step("saving the settings", self._save_config)
         self._step("saving the state", self._save_state)
         self.closing = True

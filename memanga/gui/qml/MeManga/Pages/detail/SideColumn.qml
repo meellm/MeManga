@@ -88,6 +88,7 @@ Column {
         sources: root.vm.sources
         onChangeRequested: root.edit(sourcesCard.changeLink, false)
         onAddBackupRequested: root.edit(sourcesCard.addBackupLink, true)
+        onMakePrimaryRequested: root.vm.makePrimary()
     }
 
     Row {

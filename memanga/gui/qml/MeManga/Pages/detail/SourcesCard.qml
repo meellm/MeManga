@@ -1,6 +1,7 @@
 // Where the series' chapters come from: the primary source with its
 // health, then the backup with the rule for when it takes over. "Change"
-// and "Add one" ask for the "Edit series" dialog.
+// and "Add one" ask for the "Edit series" dialog; "Make primary" (on the
+// backup's label line) swaps the two sources.
 import QtQuick
 import MeManga.Controls
 import MeManga.Theme
@@ -11,9 +12,11 @@ Card {
     property var sources: ({}) // DetailViewModel.sources
     readonly property alias changeLink: changeLink
     readonly property alias addBackupLink: addBackupLink
+    readonly property alias makePrimaryLink: makePrimaryLink
 
     signal changeRequested()
     signal addBackupRequested()
+    signal makePrimaryRequested()
 
     objectName: "sourcesCard"
     fill: "sunk"
@@ -123,12 +126,37 @@ Card {
             spacing: 3
             visible: root.sources.hasBackup === true
 
-            Label {
+            Item {
                 width: parent.width
-                pal: root.pal
-                tone: "ink2"
-                font: Theme.sans(11.5, Font.DemiBold)
-                text: qsTr("Backup")
+                height: Math.max(backupLabel.implicitHeight,
+                                 makePrimaryLink.visible ? makePrimaryLink.implicitHeight : 0)
+
+                Label {
+                    id: backupLabel
+
+                    objectName: "backupLabel"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width - (makePrimaryLink.visible ? makePrimaryLink.width + 8 : 0)
+                    pal: root.pal
+                    tone: "ink2"
+                    font: Theme.sans(11.5, Font.DemiBold)
+                    text: qsTr("Backup")
+                }
+
+                LinkButton {
+                    id: makePrimaryLink
+
+                    objectName: "sourcesMakePrimary"
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: root.sources.canSwap === true
+                    pal: root.pal
+                    px: 12
+                    weight: Font.DemiBold
+                    text: qsTr("Make primary")
+                    Accessible.name: qsTr("Make the backup the primary source")
+                    onClicked: root.makePrimaryRequested()
+                }
             }
 
             Mono {
