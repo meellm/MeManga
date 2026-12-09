@@ -1,8 +1,8 @@
 """Starts the Qt Quick interface: registers the fonts, builds the services,
 loads the QML and runs the event loop.
 
-The widget interface stays the default; :func:`memanga.gui.launch_gui` calls
-:func:`run` only when ``MEMANGA_UI=qml``.
+It is the default interface: :func:`memanga.gui.launch_gui` calls :func:`run`
+unless ``MEMANGA_UI=widgets``.
 """
 
 from __future__ import annotations

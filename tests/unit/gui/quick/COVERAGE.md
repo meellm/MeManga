@@ -1949,3 +1949,15 @@ New in this slice: the Qt Quick tests for three assistive-technology
 rows that had none (`tests/qml/test_toast_host.py::test_each_toast_is_announced_once`,
 `tests/qml/test_downloads_page.py::test_a_row_and_its_button_are_named`,
 `tests/qml/test_sources_grid.py::test_a_tile_is_named_by_its_domain`).
+
+## S62
+
+Qt Quick is the default interface (`test_ui_switch.py::test_qml_is_the_default`,
+`test_widgets_are_chosen_by_the_variable`, `test_other_values_keep_qml`,
+`test_the_fallback_logs_the_hand_over`). The start-up tests in
+`test_launch_gui_state.py` run on the default path; the three that check
+the widget warning box (`test_invalid_setting_is_shown_and_the_app_starts`,
+`test_damaged_state_warns_once_window_is_shown`,
+`test_passed_objects_reach_the_window`) set `MEMANGA_UI=widgets`. Qt Quick
+shows the same notices in its first run sequence (`test_first_run_core.py`,
+`test_first_run_vm.py`).

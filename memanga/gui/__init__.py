@@ -624,9 +624,9 @@ def _require_desktop_build():
 
 
 def _ui_choice() -> str:
-    """Which interface to start: "qml" when MEMANGA_UI=qml, else "widgets"."""
+    """Which interface to start: "widgets" when MEMANGA_UI=widgets, else "qml"."""
     import os
-    return "qml" if os.environ.get("MEMANGA_UI", "").strip().lower() == "qml" else "widgets"
+    return "widgets" if os.environ.get("MEMANGA_UI", "").strip().lower() == "widgets" else "qml"
 
 
 def _style_widgets(qapp) -> None:
@@ -670,10 +670,10 @@ def launch_gui(config=None, state=None, explicit_config_dir=None):
     # The messages shown before a window use it, whatever the interface.
     qapp.setStyle("Fusion")
 
-    # Read once. The Qt Quick interface takes none of the widget steps
-    # (the widget style sheet, the browser install dialog, the widget
-    # window); they run for the widget interface, or once Qt Quick has
-    # failed to start.
+    # Read once. The Qt Quick interface (the default) takes none of the
+    # widget steps (the widget style sheet, the browser install dialog,
+    # the widget window); they run for MEMANGA_UI=widgets, or once Qt
+    # Quick has failed to start.
     quick = _ui_choice() == "qml"
     if not quick:
         _style_widgets(qapp)
@@ -737,8 +737,10 @@ def launch_gui(config=None, state=None, explicit_config_dir=None):
         code = _run_quick(qapp, config, state, explicit_config_dir)
         if code is not None:
             sys.exit(code)
-        # The Qt Quick interface could not start; the log says why. The
+        # The Qt Quick interface could not start; run() logged why. The
         # widget interface takes over with the steps it skipped.
+        logger.warning("The Qt Quick interface could not start; "
+                       "opening the previous interface.")
         _style_widgets(qapp)
 
     browsers_installed = _ensure_browsers(config)
