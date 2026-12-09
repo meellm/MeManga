@@ -65,6 +65,7 @@ Item {
         finderLoader.sync()
         removeLoader.sync()
         scrapersLoader.sync()
+        errorDetailsLoader.sync()
     }
 
     Component.onCompleted: sync()
@@ -233,6 +234,28 @@ Item {
                 visible: true
 
                 Component.onCompleted: serial = scrapersLoader.serial
+                onAccepted: root.dialogs.accept(serial)
+                onRejected: root.dialogs.reject(serial)
+            }
+        }
+    }
+
+    RequestLoader {
+        id: errorDetailsLoader
+
+        objectName: "errorDetailsLoader"
+        dialogs: root.dialogs
+        kind: "errorDetails"
+
+        sourceComponent: Item {
+            ErrorDetailsDialog {
+                property int serial: 0 // a copy, never a live binding
+
+                objectName: "errorDetailsDialog"
+                pal: root.pal
+                visible: true
+
+                Component.onCompleted: serial = errorDetailsLoader.serial
                 onAccepted: root.dialogs.accept(serial)
                 onRejected: root.dialogs.reject(serial)
             }

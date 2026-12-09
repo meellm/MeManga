@@ -24,7 +24,9 @@ from .viewmodels.add_manga import AddMangaViewModel
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.downloads import DownloadsViewModel
 from .viewmodels.edit_series import EditSeriesViewModel
+from .viewmodels.error_details import ErrorDetailsViewModel
 from .viewmodels.library import LibraryViewModel
+from .viewmodels.notifications import NotificationsViewModel
 from .viewmodels.reader import ReaderViewModel
 from .viewmodels.remove import RemoveSeriesViewModel
 from .viewmodels.scraper_updates import ScraperUpdatesViewModel
@@ -129,6 +131,12 @@ class App(QObject):
     def _get_remove_series(self) -> RemoveSeriesViewModel:
         return self._services.remove_series
 
+    def _get_notifications(self) -> NotificationsViewModel:
+        return self._services.notifications
+
+    def _get_error_details(self) -> ErrorDetailsViewModel:
+        return self._services.error_details
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -157,5 +165,7 @@ class App(QObject):
     addManga = Property(AddMangaViewModel, _get_add_manga, constant=True)
     editSeries = Property(EditSeriesViewModel, _get_edit_series, constant=True)
     removeSeries = Property(RemoveSeriesViewModel, _get_remove_series, constant=True)
+    notifications = Property(NotificationsViewModel, _get_notifications, constant=True)
+    errorDetails = Property(ErrorDetailsViewModel, _get_error_details, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

@@ -20,7 +20,9 @@ QtObject {
     readonly property color lilac: dark ? "#BDAEE0" : "#62548F"         // Plan to read
     readonly property color lilacSoft: dark ? "#24BDAEE0" : "#1F62548F" // lilac tint
     readonly property color teal: dark ? "#91C8D6" : "#246876"          // Completed
+    readonly property color tealSoft: dark ? "#2491C8D6" : "#1F246876"  // teal tint
     readonly property color amber: dark ? "#E0AD68" : "#7A4E12"         // On hold, warnings
+    readonly property color amberSoft: dark ? "#24E0AD68" : "#1F7A4E12" // amber tint
     readonly property color red: dark ? "#E08377" : "#A23F35"           // Dropped, errors
     readonly property color redSoft: dark ? "#21E08377" : "#1AA23F35"   // red tint
     readonly property color pg1: dark ? "#2B261F" : "#DDD6C4"           // page stand-in A
@@ -55,6 +57,8 @@ QtObject {
         switch (name) {
         case "accent": return accentSoft
         case "lilac": return lilacSoft
+        case "teal": return tealSoft
+        case "amber": return amberSoft
         case "red": return redSoft
         default: return sunk2
         }

@@ -61,7 +61,9 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.viewmodels.detail import DetailViewModel
     from memanga.gui.quick.viewmodels.downloads import DownloadsViewModel
     from memanga.gui.quick.viewmodels.edit_series import EditSeriesViewModel
+    from memanga.gui.quick.viewmodels.error_details import ErrorDetailsViewModel
     from memanga.gui.quick.viewmodels.library import LibraryViewModel
+    from memanga.gui.quick.viewmodels.notifications import NotificationsViewModel
     from memanga.gui.quick.viewmodels.reader import ReaderViewModel
     from memanga.gui.quick.seams.scraper_updates import FakeScraperUpdates
     from memanga.gui.quick.viewmodels.remove import RemoveSeriesViewModel
@@ -73,6 +75,7 @@ def quick_services(qapp, tmp_path):
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     nav = Nav()
     dialogs = Dialogs()
+    error_details = ErrorDetailsViewModel(dialogs)
     services = runtime.Services(
         config=None,
         state=None,
@@ -95,6 +98,8 @@ def quick_services(qapp, tmp_path):
         add_manga=AddMangaViewModel(None, nav, dialogs),
         edit_series=EditSeriesViewModel(None, nav, dialogs),
         remove_series=RemoveSeriesViewModel(None, nav, dialogs, trash=_NoTrash()),
+        notifications=NotificationsViewModel(None, nav, dialogs, error_details),
+        error_details=error_details,
     )
     runtime.uninstall()
     runtime.install(services)
@@ -109,6 +114,8 @@ def quick_services(qapp, tmp_path):
     services.add_manga.close()
     services.edit_series.close()
     services.remove_series.close()
+    services.notifications.close()
+    services.error_details.close()
     runtime.uninstall()
 
 

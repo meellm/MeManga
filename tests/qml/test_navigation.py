@@ -9,9 +9,10 @@ SLOTS = ("library", "detail", "search", "downloads", "sources", "settings", "not
 TITLES = {"search": "Search", "downloads": "Downloads", "sources": "Sources",
           "settings": "Settings", "notifications": "Notifications"}
 # Pages not rebuilt yet (the library is the shelf, detail the series page,
-# search, downloads and sources their own pages, named by their heading).
+# search, downloads, sources and notifications their own pages, named by
+# their heading).
 HEADINGS = {"search": "searchHeading", "downloads": "downloadsHeading",
-            "sources": "sourcesHeading"}
+            "sources": "sourcesHeading", "notifications": "notificationsHeading"}
 PLACEHOLDERS = tuple(page for page in TITLES if page not in HEADINGS)
 
 ADD_COUNTER = """import QtQuick

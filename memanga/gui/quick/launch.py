@@ -41,7 +41,9 @@ from .viewmodels.add_manga import AddMangaViewModel
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.downloads import DownloadsViewModel
 from .viewmodels.edit_series import EditSeriesViewModel
+from .viewmodels.error_details import ErrorDetailsViewModel
 from .viewmodels.library import LibraryViewModel
+from .viewmodels.notifications import NotificationsViewModel
 from .viewmodels.reader import ReaderViewModel
 from .viewmodels.remove import RemoveSeriesViewModel
 from .viewmodels.scraper_updates import ScraperUpdatesViewModel
@@ -188,6 +190,9 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
                                                    services.dialogs)
     # "Add" on a search result opens the dialog filled in.
     services.search.addRequested.connect(services.add_manga.openPrefilled)
+    services.error_details = ErrorDetailsViewModel(services.dialogs)
+    services.notifications = NotificationsViewModel(services.controller, services.nav,
+                                                    services.dialogs, services.error_details)
     services.reader = ReaderViewModel(services.controller, services.nav,
                                       chrome=services.chrome,
                                       read_online=services.seams.read_online)
@@ -265,6 +270,8 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.remove_series.close()
         services.detail.close()
         services.reader.close()
+        services.notifications.close()
+        services.error_details.close()
         services.controller.shutdown()
         _dispose(engine)
         del engine
@@ -289,6 +296,8 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.remove_series.close()
         services.detail.close()
         services.reader.close()
+        services.notifications.close()
+        services.error_details.close()
         services.controller.shutdown()
         _dispose(engine)
         del engine
@@ -599,6 +608,8 @@ def _verify_cleanup(services, installed: bool, engine) -> None:
         step(services.remove_series.close)
         step(services.detail.close)
         step(services.reader.close)
+        step(services.notifications.close)
+        step(services.error_details.close)
     if engine is not None:
         step(close_windows)
         step(lambda: _dispose(engine))

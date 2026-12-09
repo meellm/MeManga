@@ -57,3 +57,6 @@ SupportedHeader 1.0 sources/SupportedHeader.qml
 SourceTile 1.0 sources/SourceTile.qml
 SupportedFooter 1.0 sources/SupportedFooter.qml
 LanguageMenu 1.0 sources/LanguageMenu.qml
+NotificationsHeader 1.0 notifications/NotificationsHeader.qml
+NotificationList 1.0 notifications/NotificationList.qml
+NotificationRow 1.0 notifications/NotificationRow.qml

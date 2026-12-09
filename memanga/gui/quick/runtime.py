@@ -23,7 +23,9 @@ if TYPE_CHECKING:
     from .viewmodels.detail import DetailViewModel
     from .viewmodels.downloads import DownloadsViewModel
     from .viewmodels.edit_series import EditSeriesViewModel
+    from .viewmodels.error_details import ErrorDetailsViewModel
     from .viewmodels.library import LibraryViewModel
+    from .viewmodels.notifications import NotificationsViewModel
     from .viewmodels.reader import ReaderViewModel
     from .viewmodels.remove import RemoveSeriesViewModel
     from .viewmodels.scraper_updates import ScraperUpdatesViewModel
@@ -77,6 +79,10 @@ class Services:
     edit_series: EditSeriesViewModel | None = None
     # The "Remove series" dialog.
     remove_series: RemoveSeriesViewModel | None = None
+    # The Notifications page.
+    notifications: NotificationsViewModel | None = None
+    # The full text of an error, in its dialog.
+    error_details: ErrorDetailsViewModel | None = None
     # What the core does not expose as such yet (a source's language).
     seams: Seams | None = None
 

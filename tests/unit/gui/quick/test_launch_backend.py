@@ -446,3 +446,44 @@ def test_the_sources_page_is_made_at_start(qapp, config, state, qsettings, no_th
         services.detail.close()
         services.reader.close()
         services.controller.shutdown()
+
+
+# S26: the Notifications page and the error details, made at start.
+def test_the_notifications_page_is_made_at_start(qapp, config, state, qsettings, no_threads):
+    from memanga.gui.quick.viewmodels.error_details import ErrorDetailsViewModel
+    from memanga.gui.quick.viewmodels.notifications import NotificationsViewModel
+
+    state.add_notification("error", "Check failed: One Piece - timed out",
+                           details="Traceback: timed out after 30 s")
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        page = services.notifications
+        details = services.error_details
+        assert isinstance(page, NotificationsViewModel)
+        assert isinstance(details, ErrorDetailsViewModel)
+        assert page._controller is services.controller
+        assert page._dialogs is services.dialogs
+        assert page._error_details is details
+        assert details._dialogs is services.dialogs
+        services.nav.go("notifications")
+        assert (page.total, page.unreadShown) == (1, 1)
+        assert state.get_unread_count() == 0
+        page.showDetails(page.rows.get(0)["rowKey"])
+        assert services.dialogs.kind == "errorDetails"
+        assert details.text == "Traceback: timed out after 30 s"
+    finally:
+        services.dialogs.close_all()
+        services.shell.close()
+        services.library.close()
+        services.search.close()
+        services.downloads.close()
+        services.scraper_updates.close()
+        services.sources.close()
+        services.add_manga.close()
+        services.edit_series.close()
+        services.remove_series.close()
+        services.detail.close()
+        services.reader.close()
+        services.notifications.close()
+        services.error_details.close()
+        services.controller.shutdown()
