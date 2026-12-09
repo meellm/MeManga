@@ -449,3 +449,29 @@ def test_a_failed_page_says_so_and_retries(qtbot, make_reader, declared_png, qui
     assert 3 not in reader.requested
     qtbot.waitUntil(lambda: _row(vm, 2).get("pageState") == "failed", timeout=10_000)
     assert_quiet(quick_window)
+
+
+# S56 7.2-6 (TestRetryKeys::test_arrows_read)
+def test_reading_keys_on_a_retry_button_read(qtbot, make_reader, declared_png, quick_window,
+                                             find, assert_quiet):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window = quick_window.window
+    window.requestActivate()
+    qtbot.waitUntil(window.isActive, timeout=2000)
+    vm = _failing(make_reader, declared_png).vm
+    _page, strip = _open(qtbot, quick_window, find)
+    qtbot.waitUntil(lambda: _row(vm, 2).get("pageState") == "failed", timeout=10_000)
+    qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
+    for _ in range(6):
+        QTest.keyClick(window, Qt.Key.Key_Tab, Qt.KeyboardModifier.NoModifier)
+        if _focused(quick_window) == "pageRetry":
+            break
+    assert _focused(quick_window) == "pageRetry"
+    before = strip.property("contentY")
+    QTest.keyClick(window, Qt.Key.Key_PageDown, Qt.KeyboardModifier.NoModifier)
+    qtbot.waitUntil(lambda: strip.property("contentY") == pytest.approx(before + 591, abs=1),
+                    timeout=2000)
+    assert _focused(quick_window) == "pageRetry"
+    assert_quiet(quick_window)

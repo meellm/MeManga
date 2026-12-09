@@ -87,11 +87,12 @@ FocusScope {
             onTapped: keyTarget.forceActiveFocus(Qt.MouseFocusReason)
         }
 
-        // Under the pages: the wheel, drag and pinch over them.
+        // Under the pages: the wheel, drag, clicks and pinch over them.
         ReaderInput {
             anchors.fill: parent
             vm: root.vm
             overflow: stripLoader.item ? (stripLoader.item as ReaderStrip).overflow : false
+            zones: root.vm.clickZones
         }
 
         // The open chapter's pages; the message otherwise.

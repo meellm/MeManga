@@ -1,12 +1,16 @@
-"""The reader's pointer input as numbers (no Qt): wheel distances, the
-Ctrl+wheel counter, the pinch and the pan (the widget reader's
-TestZoomInput counting)."""
+"""The reader's input as values: wheel distances, the Ctrl+wheel
+counter, the pinch and the pan (the widget reader's TestZoomInput
+counting), the key map, the click zones and the paged wheel
+(``TestPagedWheel``)."""
 
 from __future__ import annotations
 
 import pytest
+from PySide6.QtCore import Qt
 
-from memanga.gui.quick.reader.input import Pan, Pinch, ZoomWheel, wheel_pixels
+from memanga.gui.quick.reader.input import (PagedWheel, Pan, Pinch, ZoomWheel, key_action,
+                                            wheel_pixels, zone)
+from memanga.gui.quick.reader.turning import KEY, REPEAT
 
 
 # 6
@@ -50,3 +54,122 @@ def test_pan_moves_the_other_way_from_its_start():
     assert pan.to(-20, -30) == (120, 230)
     pan.end()
     assert pan.to(1, 1) is None
+
+
+# ── S56: the key map, the click zones, the paged wheel ──────────────
+
+_K = Qt.Key
+_M = Qt.KeyboardModifier
+NO = 0
+SHIFT, CTRL = _M.ShiftModifier.value, _M.ControlModifier.value
+ALT, META, KEYPAD = _M.AltModifier.value, _M.MetaModifier.value, _M.KeypadModifier.value
+
+# key, modifiers, paged left to right, paged right to left, the strip
+KEY_MAP = [
+    (_K.Key_Escape, NO, ("back",), ("back",), ("back",)),
+    (_K.Key_Plus, NO, ("zoom", 1), ("zoom", 1), ("zoom", 1)),
+    (_K.Key_Equal, NO, ("zoom", 1), ("zoom", 1), ("zoom", 1)),
+    (_K.Key_Minus, NO, ("zoom", -1), ("zoom", -1), ("zoom", -1)),
+    (_K.Key_0, CTRL, ("zoom_reset",), ("zoom_reset",), ("zoom_reset",)),
+    (_K.Key_0, NO, None, None, None),
+    (_K.Key_F11, NO, ("fullscreen",), ("fullscreen",), ("fullscreen",)),
+    (_K.Key_F, NO, ("fullscreen",), ("fullscreen",), ("fullscreen",)),
+    (_K.Key_B, NO, ("fit", "page"), ("fit", "page"), ("none",)),
+    (_K.Key_W, NO, ("fit", "width"), ("fit", "width"), ("none",)),
+    (_K.Key_H, NO, ("fit", "height"), ("fit", "height"), ("none",)),
+    (_K.Key_O, NO, ("fit", "original"), ("fit", "original"), ("none",)),
+    (_K.Key_W, SHIFT, ("fit", "width"), ("fit", "width"), ("none",)),
+    (_K.Key_R, NO, ("retry",), ("retry",), ("retry",)),
+    (_K.Key_N, NO, ("next_chapter",), ("next_chapter",), ("next_chapter",)),
+    (_K.Key_P, NO, ("prev_chapter",), ("prev_chapter",), ("prev_chapter",)),
+    (_K.Key_G, NO, ("go_to_page",), ("go_to_page",), ("go_to_page",)),
+    (_K.Key_W, CTRL, None, None, None),
+    (_K.Key_N, ALT, None, None, None),
+    (_K.Key_R, META, None, None, None),
+    (_K.Key_PageDown, NO, ("smart", 1, KEY), ("smart", 1, KEY), ("screen", 1, KEY)),
+    (_K.Key_Space, NO, ("smart", 1, KEY), ("smart", 1, KEY), ("screen", 1, KEY)),
+    (_K.Key_PageUp, NO, ("smart", -1, KEY), ("smart", -1, KEY), ("screen", -1, KEY)),
+    (_K.Key_Space, SHIFT, ("smart", -1, KEY), ("smart", -1, KEY), ("screen", -1, KEY)),
+    (_K.Key_Right, NO, ("turn", 1, KEY), ("turn", -1, KEY), ("pan", 1)),
+    (_K.Key_Left, NO, ("turn", -1, KEY), ("turn", 1, KEY), ("pan", -1)),
+    (_K.Key_Right, KEYPAD, ("turn", 1, KEY), ("turn", -1, KEY), ("pan", 1)),
+    (_K.Key_Right, CTRL, ("turn", 1, KEY), ("turn", -1, KEY), ("pan", 1)),
+    (_K.Key_Home, NO, ("view", "first"), ("view", "first"), ("edge", "top")),
+    (_K.Key_End, NO, ("view", "last"), ("view", "last"), ("edge", "bottom")),
+    (_K.Key_Down, NO, ("inside", 1), ("inside", 1), ("half", 1, KEY)),
+    (_K.Key_Up, KEYPAD, ("inside", -1), ("inside", -1), ("half", -1, KEY)),
+    (_K.Key_X, NO, None, None, None),
+]
+
+
+# S56-1
+@pytest.mark.parametrize("key, modifiers, ltr, rtl, strip", KEY_MAP)
+def test_the_key_map(key, modifiers, ltr, rtl, strip):
+    def action(paged, direction):
+        return key_action(key.value, modifiers, False, paged=paged, direction=direction)
+
+    assert action(True, "ltr") == ltr
+    assert action(True, "rtl") == rtl
+    assert action(False, "ltr") == strip
+    assert action(False, "rtl") == strip
+
+
+def test_held_keys_read_and_letters_wait():
+    def held(key, modifiers=NO, paged=True):
+        return key_action(key.value, modifiers, True, paged=paged, direction="ltr")
+
+    assert held(_K.Key_PageDown) == ("smart", 1, REPEAT)
+    assert held(_K.Key_Space, SHIFT, paged=False) == ("screen", -1, REPEAT)
+    assert held(_K.Key_Right) == ("turn", 1, REPEAT)
+    assert held(_K.Key_Down, paged=False) == ("half", 1, REPEAT)
+    assert held(_K.Key_Plus) == ("zoom", 1)
+    for key in (_K.Key_B, _K.Key_R, _K.Key_N, _K.Key_F, _K.Key_F11, _K.Key_Escape):
+        assert held(key) is None
+
+
+# S56-2
+def test_the_click_zones():
+    assert zone(90, 900) == -1
+    assert zone(450, 900) == 0
+    assert zone(810, 900) == 1
+    assert zone(299.9, 900) == -1
+    assert zone(300, 900) == 0  # the exact thirds: centre, then right
+    assert zone(600, 900) == 1
+    assert zone(10, 0) == 0
+
+
+def _feed(wheel, dy, now, dx=0, can_forward=False, can_back=False):
+    return wheel.feed(dx, dy, now, can_forward=can_forward, can_back=can_back)
+
+
+# S56-3 (TestPagedWheel::test_wheel_turns_once_per_notch_and_once_per_fine_gesture)
+def test_wheel_turns_once_per_notch_and_once_per_fine_gesture():
+    wheel = PagedWheel()
+    assert _feed(wheel, -120, 0.0) == "forward"
+    assert [_feed(wheel, -60, 1.0), _feed(wheel, -60, 1.05)] == ["swallow", "forward"]
+    fine = [_feed(wheel, -30, 2.0 + i * 0.05) for i in range(10)]
+    assert fine.count("forward") == 1 and fine[3] == "forward"
+    after = [_feed(wheel, -30, 5.0 + i * 0.05) for i in range(4)]
+    assert after == ["swallow", "swallow", "swallow", "forward"]
+    assert [_feed(wheel, -120, 7.0), _feed(wheel, -120, 7.05)] == ["forward", "forward"]
+    assert _feed(wheel, 120, 9.0) == "back"
+
+
+# S56-4
+def test_wheel_stops_at_the_page_edge_and_turns_after_a_pause():
+    wheel = PagedWheel()
+    assert _feed(wheel, -120, 0.0, can_forward=True) == "scroll"
+    assert _feed(wheel, -120, 0.05, can_forward=True) == "scroll"
+    assert _feed(wheel, -120, 0.1) == "swallow"  # the same gesture reached the edge
+    assert _feed(wheel, -120, 0.15) == "swallow"
+    assert _feed(wheel, -120, 0.5) == "forward"
+    assert _feed(wheel, 120, 1.0, can_back=False) == "back"
+    wheel.reset()
+    assert _feed(wheel, 0, 2.0) == "scroll"  # pixels only: no angle to count
+
+
+# S56-5
+def test_horizontal_wheel_never_turns():
+    wheel = PagedWheel()
+    for i in range(3):
+        assert _feed(wheel, -40, i * 0.05, dx=-120) == "scroll"

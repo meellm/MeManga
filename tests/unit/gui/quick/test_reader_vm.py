@@ -153,7 +153,9 @@ def test_escape_goes_back(controller):
     shift = Qt.KeyboardModifier.ShiftModifier.value
     assert vm.key(ESC, shift, False) is False
     assert vm.key(ESC, NONE, True) is False
-    assert vm.key(Qt.Key.Key_Right.value, NONE, False) is False
+    assert vm.key(Qt.Key.Key_X.value, NONE, False) is False
+    # A reading key without a chapter is still the reader's.
+    assert vm.key(Qt.Key.Key_Right.value, NONE, False) is True
     assert nav.calls == [("back",)]
     vm.close()
 
@@ -372,7 +374,7 @@ def test_retry_never_raises(controller, monkeypatch, caplog):
     vm.close()
 
 
-# ── S53: the layouts and the interim page-turn keys ─────────────────
+# ── S53: the layouts ────────────────────────────────────────────────
 
 _K = Qt.Key
 LEFT, RIGHT, SPACE = _K.Key_Left.value, _K.Key_Right.value, _K.Key_Space.value
@@ -435,48 +437,6 @@ def test_set_layout_never_raises(controller, monkeypatch, caplog):
     with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
         vm.setLayout("single")
     assert any("single layout" in r.getMessage() for r in caplog.records)
-    vm.close()
-
-
-# 22
-def test_turn_keys_follow_right_to_left(controller):
-    vm, session, _window, _saves = _paged(controller, {"mode": "single"})
-    assert (vm.layout, vm.direction, vm.viewIndex) == ("single", "rtl", 0)
-    assert vm.key(LEFT, NONE, False) is True  # forward under right to left
-    assert vm.viewIndex == 1 and session.autosaves == 1
-    assert vm.key(RIGHT, NONE, False) is True
-    assert vm.viewIndex == 0 and session.autosaves == 2
-    assert vm.key(RIGHT, NONE, False) is True  # used, though it cannot move
-    assert vm.viewIndex == 0 and session.autosaves == 2
-    assert vm.key(PAGE_DOWN, NONE, True) is True  # auto-repeat turns too
-    assert vm.key(SPACE, NONE, False) is True
-    assert vm.viewIndex == 2
-    assert vm.key(SPACE, SHIFT, False) is True
-    assert vm.key(PAGE_UP, NONE, False) is True
-    assert vm.viewIndex == 0
-    assert vm.key(END, NONE, False) is True
-    assert vm.viewIndex == 39
-    assert vm.key(HOME, NONE, False) is True
-    assert vm.viewIndex == 0
-    assert vm.key(RIGHT, CTRL, False) is False
-    assert vm.key(PAGE_DOWN, SHIFT, False) is False
-    vm.close()
-
-
-def test_turn_keys_follow_left_to_right(controller):
-    vm, _session, _window, _saves = _paged(controller, {"mode": "double", "direction": "ltr"})
-    assert vm.key(RIGHT, NONE, False) is True
-    assert vm.viewIndex == 1
-    assert vm.key(LEFT, NONE, False) is True
-    assert vm.viewIndex == 0
-    vm.close()
-
-
-def test_turn_keys_are_unused_in_the_strip(controller):
-    vm, session, _window, _loader = _reading(controller)
-    for key in (LEFT, RIGHT, PAGE_DOWN, PAGE_UP, SPACE, HOME, END):
-        assert vm.key(key, NONE, False) is False
-    assert session.autosaves == 0
     vm.close()
 
 
@@ -612,10 +572,11 @@ PLUS, EQUAL, MINUS, ZERO = (_K.Key_Plus.value, _K.Key_Equal.value, _K.Key_Minus.
                             _K.Key_0.value)
 
 
-def _zooming(controller, nav=None):
-    """A windowed view model on an open 40-page chapter in the strip,
-    three lines per wheel notch and a clock the test moves; the strip's
-    answer to placeRequested is simulated and recorded in ``places``."""
+def _zooming(controller, nav=None, options=None):
+    """A windowed view model on an open 40-page chapter in the strip (or
+    as ``options`` say), three lines per wheel notch and a clock the test
+    moves (``vm.now``); the strip's answer to placeRequested is simulated
+    and recorded in ``places``."""
     nav = nav or FakeNav()
     controller.config.set("manga", [dict(m) for m in LIBRARY])
     session = FakeSession()
@@ -629,7 +590,10 @@ def _zooming(controller, nav=None):
     vm.placeRequested.connect(lambda x, y: vm.scrolled(x, y))
     vm.viewport(1100, 696, 1.0)
     _activate(nav, "Berserk", "12")
+    if options is not None:
+        session.options = dict(options)
     session.show(OPEN, pages=pages(40))
+    vm.now = now
     return vm, session, window, places
 
 
@@ -789,5 +753,222 @@ def test_the_input_slots_never_raise(controller, monkeypatch, caplog):
     messages = " ".join(r.getMessage() for r in caplog.records)
     for text in ("zoom in", "zoom out", "take the wheel", "take the pinch",
                  "follow the drag", "Reader key"):
+        assert text in messages
+    vm.close()
+
+
+# ── S56: the key map, wheel turns, click zones, mouse buttons ───────
+
+DOWN, UP = _K.Key_Down.value, _K.Key_Up.value
+LETTER = {name: getattr(_K, f"Key_{name}").value for name in "BWHONPGF"}
+F11 = _K.Key_F11.value
+
+
+# S56-11
+def test_reading_keys_turn_right_to_left(controller):
+    vm, session, _window, _saves = _paged(controller, {"mode": "single"})
+    assert (vm.layout, vm.direction, vm.viewIndex) == ("single", "rtl", 0)
+    assert vm.key(LEFT, NONE, False) is True  # forward under right to left
+    assert vm.viewIndex == 1 and session.autosaves == 1
+    assert vm.key(RIGHT, NONE, False) is True
+    assert vm.viewIndex == 0 and session.autosaves == 2
+    assert vm.key(RIGHT, NONE, False) is True  # used, though it cannot move
+    assert vm.viewIndex == 0 and session.autosaves == 2
+    assert vm.key(PAGE_DOWN, NONE, True) is True  # auto-repeat turns too
+    assert vm.key(SPACE, NONE, False) is True  # the page fits: Space turns
+    assert vm.viewIndex == 2
+    assert vm.key(SPACE, SHIFT, False) is True
+    assert vm.key(PAGE_UP, NONE, False) is True
+    assert vm.viewIndex == 0
+    assert vm.key(END, NONE, False) is True
+    assert vm.viewIndex == 39
+    assert vm.key(HOME, NONE, False) is True
+    assert vm.viewIndex == 0
+    assert vm.key(LEFT, CTRL, False) is True  # the reading keys ignore modifiers
+    assert vm.viewIndex == 1 and session.autosaves == 9
+    vm.close()
+
+
+def test_reading_keys_turn_left_to_right_and_page_up_lands_at_the_bottom(controller):
+    options = {"mode": "single", "fit": "width", "direction": "ltr"}
+    vm, session, window, _saves = _paged(controller, options)
+    assert vm.key(RIGHT, NONE, False) is True
+    assert vm.viewIndex == 1 and window.y == 0
+    assert vm.key(LEFT, NONE, False) is True
+    assert vm.viewIndex == 0
+    assert vm.key(RIGHT, NONE, False) is True
+    assert vm.key(PAGE_UP, NONE, False) is True  # at the top: back, to the bottom
+    assert vm.viewIndex == 0 and window.y == pytest.approx(window.maximum())
+    assert vm.key(DOWN, NONE, False) is True  # at the bottom: Down never turns
+    assert vm.viewIndex == 0
+    assert vm.key(UP, NONE, False) is True
+    assert window.y == pytest.approx(window.maximum() - 348)
+    assert session.autosaves == 4
+    vm.close()
+
+
+# S56-12
+def test_reading_keys_scroll_the_strip_as_the_users_move(controller):
+    vm, session, window, _loader = _reading(controller)
+    places = []
+    vm.placeRequested.connect(lambda x, y: places.append((x, y)))
+    assert vm.key(SPACE, NONE, False) is True
+    assert vm.key(PAGE_DOWN, NONE, False) is True
+    assert vm.key(DOWN, NONE, False) is True
+    assert places == [(0.0, 591.0), (0.0, 1182.0), (0.0, 1530.0)]
+    assert vm.key(UP, NONE, True) is True
+    assert vm.key(SPACE, SHIFT, False) is True
+    assert window.y == pytest.approx(591)
+    assert vm.key(END, NONE, False) is True
+    assert window.y == pytest.approx(window.maximum())
+    assert vm.key(HOME, NONE, False) is True
+    assert window.y == 0
+    count = len(places)
+    assert vm.key(LEFT, NONE, False) is True
+    assert vm.key(RIGHT, NONE, False) is True  # the strip fits: nothing to pan
+    assert places[count:] == [] and window.x == 0
+    assert session.autosaves >= 1  # the user's moves of a screen and more
+    vm.close()
+
+
+# S56-13 (TestPagedFit::test_fit_keys_change_and_remember_the_fit)
+def test_fit_keys_change_and_remember_the_fit(controller):
+    vm, session, window, _saves = _paged(controller, {"mode": "single"})
+    seen = []
+    vm.changed.connect(lambda: seen.append(vm.fit))
+    for letter, fit in (("W", "width"), ("H", "height"), ("O", "original"), ("B", "page")):
+        assert vm.key(LETTER[letter], NONE, False) is True
+        assert window.fit == fit and session.options["fit"] == fit
+        assert controller.config.get("manga")[0]["reader_fit"] == fit
+    assert seen == ["width", "height", "original", "page"]
+    assert vm.key(LETTER["W"], CTRL, False) is False
+    assert vm.key(LETTER["W"], NONE, True) is False
+    vm.setLayout("continuous")
+    assert vm.key(LETTER["W"], NONE, False) is True  # the strip has no fit
+    assert window.fit == "page"
+    vm.close()
+
+
+# S56-14
+def test_later_letters_are_not_used_yet(controller):
+    vm, _session, _window, _saves = _paged(controller, {"mode": "single"})
+    for letter in "NPGF":
+        assert vm.key(LETTER[letter], NONE, False) is False
+    assert vm.key(F11, NONE, False) is False
+    assert vm.viewIndex == 0
+    vm.close()
+
+
+# S56-15 (TestClicks::test_zones_follow_the_visual_direction)
+def test_zones_follow_the_visual_direction(controller):
+    vm, session, _window, _saves = _paged(controller, {"mode": "single"})
+    vm.clicked(90, 900, NONE)  # the left third reads forward right to left
+    assert vm.viewIndex == 1 and session.autosaves == 1
+    vm.clicked(810, 900, NONE)
+    assert vm.viewIndex == 0
+    vm.clicked(450, 900, NONE)
+    vm.clicked(90, 900, SHIFT)  # a modifier: no turn
+    assert vm.viewIndex == 0 and session.autosaves == 2
+    vm.setOption("direction", "ltr")
+    vm.clicked(810, 900, NONE)
+    assert vm.viewIndex == 1
+    vm.clicked(90, 900, NONE)
+    assert vm.viewIndex == 0
+    vm.close()
+
+
+def test_click_zones_off_and_continuous_never_turn(controller):
+    vm, _session, window, _saves = _paged(controller, {"mode": "single"})
+    controller.config.set("reader.click_zones", False)
+    vm.clicked(90, 900, NONE)
+    assert vm.viewIndex == 0
+    controller.config.set("reader.click_zones", True)
+    vm.setLayout("continuous")
+    places = []
+    vm.placeRequested.connect(lambda x, y: places.append((x, y)))
+    vm.clicked(90, 900, NONE)
+    vm.clicked(810, 900, NONE)
+    assert places == [] and window.y == 0
+    vm.close()
+
+
+# S56-16 (test_mouse_back_and_forward_turn_but_never_cross, the turning part)
+def test_mouse_back_and_forward_turn(controller):
+    vm, session, _window, _saves = _paged(controller, {"mode": "single"})
+    vm.mouseTurn(1)
+    assert vm.viewIndex == 1
+    vm.mouseTurn(-1)
+    vm.mouseTurn(-1)  # the first view: nothing
+    assert vm.viewIndex == 0 and session.autosaves == 2
+    vm.key(END, NONE, False)
+    vm.mouseTurn(1)
+    assert vm.viewIndex == 39
+    vm.setLayout("continuous")
+    places = []
+    vm.placeRequested.connect(lambda x, y: places.append((x, y)))
+    vm.mouseTurn(1)
+    assert places == []
+    vm.close()
+
+
+# S56-17
+def test_the_paged_wheel_turns_at_the_edge(controller):
+    options = {"mode": "single", "fit": "width", "direction": "ltr"}
+    vm, session, window, places = _zooming(controller, options=options)
+    vm.wheel(0, -120, 0, 0, NONE, 500, 300)  # the tall page scrolls first
+    assert vm.viewIndex == 0 and places[-1] == (0.0, 60.0)
+    vm.key(RIGHT, NONE, False)
+    vm.now[0] += 1
+    vm.wheel(0, 120, 0, 0, NONE, 500, 300)  # at the top: back, to the bottom
+    assert vm.viewIndex == 0 and window.y == pytest.approx(window.maximum())
+    vm.wheel(0, 120, 0, 0, CTRL, 500, 300)
+    assert vm.zoomText == "110%"
+    vm.close()
+
+
+def test_a_notch_over_a_fitting_page_turns(controller):
+    vm, session, _window, _places = _zooming(controller, options={"mode": "single"})
+    vm.wheel(0, -120, 0, 0, NONE, 500, 300)
+    assert vm.viewIndex == 1 and session.autosaves == 1
+    vm.wheel(0, -120, 0, 0, NONE, 500, 300)  # a notch each: one turn each
+    assert vm.viewIndex == 2
+    vm.now[0] += 1
+    vm.wheel(-120, -40, 0, 0, NONE, 500, 300)  # mostly sideways: never a turn
+    assert vm.viewIndex == 2
+    vm.close()
+
+
+# S56-18
+def test_click_zones_value(controller):
+    vm, session = _make(controller)
+    assert vm.clickZones is False
+    vm.close()
+    vm, session, _window, _saves = _paged(controller, {"mode": "single"})
+    assert vm.clickZones is True
+    vm.setLayout("continuous")
+    assert vm.clickZones is False
+    controller.config.set("reader.click_zones", False)
+    vm.setLayout("double")
+    assert vm.clickZones is False
+    controller.config.set("reader.click_zones", True)
+    session.show(OPENING)
+    assert vm.clickZones is False
+    vm.close()
+
+
+# S56-19
+def test_keys_clicks_and_buttons_never_raise(controller, monkeypatch, caplog):
+    vm, _session, window, _saves = _paged(controller, {"mode": "single"})
+
+    def broken(*_args, **_kw):
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(window, "step", broken)
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        assert vm.key(LEFT, NONE, False) is False
+        vm.clicked(90, 900, NONE)
+        vm.mouseTurn(1)
+    messages = " ".join(r.getMessage() for r in caplog.records)
+    for text in ("Reader key", "take the click", "turn by the mouse"):
         assert text in messages
     vm.close()

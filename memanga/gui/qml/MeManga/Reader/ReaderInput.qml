@@ -1,5 +1,6 @@
 // The page area's pointer input, under the pages: the wheel, a left drag
-// (a pan once 6 px from the press), a pinch, and the cursor. It reports
+// (a pan once 6 px from the press), a left click (a click zone), the
+// mouse's Back and Forward buttons, a pinch, and the cursor. It reports
 // plain numbers to the view-model, which decides what moves; the pages'
 // own controls (Retry) are above it and keep their presses. Positions
 // are in this item's coordinates, which are the view's.
@@ -12,9 +13,16 @@ Item {
     required property ReaderViewModel vm
     // The content is larger than the view on either axis (set by the page).
     property bool overflow: false
+    // A click on a side third turns (set by the page).
+    property bool zones: false
+    // The press became a drag: its release is no click.
+    property bool dragged: false
+    // The modifiers held at the press, for its click.
+    property int pressModifiers: 0
     // "closed" while panning, "open" when there is something to pan,
-    // else "arrow".
-    readonly property string cursorName: drag.active ? "closed" : overflow ? "open" : "arrow"
+    // "pointer" when a click turns, else "arrow".
+    readonly property string cursorName: drag.active ? "closed" : overflow ? "open"
+                                         : zones ? "pointer" : "arrow"
 
     objectName: "readerInput"
 
@@ -34,16 +42,40 @@ Item {
         dragThreshold: 6
         cursorShape: Qt.ClosedHandCursor
         onActiveChanged: {
-            if (active)
+            if (active) {
+                root.dragged = true
                 root.vm.panStarted()
-            else
+            } else {
                 root.vm.panEnded()
+            }
         }
         onCentroidChanged: {
             if (active)
                 root.vm.panned(centroid.scenePosition.x - centroid.scenePressPosition.x,
                                centroid.scenePosition.y - centroid.scenePressPosition.y)
         }
+    }
+
+    TapHandler {
+        id: tap
+
+        acceptedButtons: Qt.LeftButton
+        dragThreshold: 6
+        onPressedChanged: {
+            if (pressed) {
+                root.dragged = false
+                root.pressModifiers = point.modifiers
+            }
+        }
+        onTapped: (eventPoint, button) => {
+            if (!root.dragged)
+                root.vm.clicked(eventPoint.position.x, root.width, root.pressModifiers)
+        }
+    }
+
+    TapHandler {
+        acceptedButtons: Qt.BackButton | Qt.ForwardButton
+        onTapped: (eventPoint, button) => root.vm.mouseTurn(button === Qt.BackButton ? -1 : 1)
     }
 
     PinchHandler {
@@ -61,6 +93,7 @@ Item {
 
     HoverHandler {
         cursorShape: root.cursorName === "closed" ? Qt.ClosedHandCursor
-                     : root.cursorName === "open" ? Qt.OpenHandCursor : Qt.ArrowCursor
+                     : root.cursorName === "open" ? Qt.OpenHandCursor
+                     : root.cursorName === "pointer" ? Qt.PointingHandCursor : Qt.ArrowCursor
     }
 }

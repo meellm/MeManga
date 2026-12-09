@@ -1,13 +1,16 @@
-"""The reader view-model's zoom and pointer input: the bodies of its
-zoom, wheel, pinch and pan slots.
+"""The reader view-model's input: the bodies of its key, zoom, wheel,
+pinch, pan, click and mouse-button slots.
 
-A zoom is the reader's own move (its place reaches the view inside
-``_owning``); a wheel scroll and a drag are the user's: their place is
-asked for outside it, so the view's scroll reports count for the
-autosave and drop a saved place still waiting.
+Every key goes through the key map (``input.key_action``); the action it
+names runs here. A zoom is the reader's own move (its place reaches the
+view inside ``_owning``); a key scroll, a wheel scroll and a drag are the
+user's: their place is asked for outside it, so the view's scroll
+reports count for the autosave and drop a saved place still waiting. A
+page turn notes a position change itself.
 
 A mixin of :class:`reader.ReaderViewModel`, which holds ``_window``,
-``_values``, ``_inputs``, ``_clock`` and ``_lines`` and provides
+``_values``, ``_session``, ``_controller``, ``_inputs``, ``_turning``,
+``_clock`` and ``_lines`` and provides ``back``, ``setOption``,
 ``_refresh`` and ``placeRequested``.
 """
 
@@ -15,16 +18,26 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 
-from ..reader.input import Pan, Pinch, ZoomWheel, wheel_pixels
+from ..reader.input import PagedWheel, Pan, Pinch, ZoomWheel, key_action, wheel_pixels, zone
 from ..reader.session import OPEN
+from ..reader.turning import POINTER
 
 _MODIFIER = Qt.KeyboardModifier
 # Ctrl (Command on macOS) or Meta (Control on macOS) makes a wheel zoom.
 ZOOM_MODIFIERS = _MODIFIER.ControlModifier.value | _MODIFIER.MetaModifier.value
-_KEY = Qt.Key
-# The interim page-turn keys of a paged layout: key -> (step, land at the
-# bottom); the arrows follow the reading direction (see ``_turn``).
-TURN_KEYS = {_KEY.Key_PageDown.value: (1, False), _KEY.Key_PageUp.value: (-1, True)}
+# The reading moves: action name -> the ``Turning`` call with its values.
+READING = {
+    "turn": lambda turning, step, source: turning.page_step(step, source),
+    "smart": lambda turning, step, source: turning.smart_page(step, source),
+    "inside": lambda turning, step: turning.inside(step),
+    "view": lambda turning, which: turning.view(which == "last"),
+    "screen": lambda turning, step, source: turning.screen(step, source),
+    "half": lambda turning, step, source: turning.half(step, source),
+    "edge": lambda turning, which: turning.edge(which == "bottom"),
+    "pan": lambda turning, step: turning.pan(step),
+}
+# Actions that act on an open chapter only (and are used without one).
+NEEDS_OPEN = {"fit", "retry", *READING}
 
 
 class Inputs:
@@ -32,21 +45,34 @@ class Inputs:
 
     def __init__(self) -> None:
         self.zoom_wheel = ZoomWheel()
+        self.paged_wheel = PagedWheel()
         self.pinch = Pinch()
         self.pan = Pan()
 
     def reset(self) -> None:
         self.zoom_wheel.reset()
+        self.paged_wheel.reset()
         self.pinch.end()
         self.pan.end()
 
 
 class ReaderInputMixin:
-    """Zoom, wheel, pinch, pan and the interim turn keys of the reader
-    view-model."""
+    """Keys, zoom, wheel, pinch, pan, clicks and mouse buttons of the
+    reader view-model."""
 
     def _is_open(self) -> bool:
         return self._values["state"] == OPEN
+
+    def _click_zones(self) -> bool:
+        """An open paged chapter with the click-zones setting on (only a
+        real ``True``)."""
+        config = getattr(self._controller, "config", None)
+        return (self._session.state == OPEN and self._window.paged
+                and getattr(config, "reader_click_zones", False) is True)
+
+    def _turned(self) -> None:
+        self._session.note_position_change()
+        self._refresh()
 
     def _user_move(self, x: float, y: float) -> bool:
         """Ask the view to put its top left at (``x``, ``y``), clamped, as
@@ -66,23 +92,41 @@ class ReaderInputMixin:
         self._window.set_zoom(1.0)
         self._refresh()
 
-    def _zoom_key(self, key: int, modifiers: int) -> bool:
-        """+ / = and - step the zoom (any modifiers, held or not); Ctrl+0
-        is 100 %. True when the key was one of them."""
-        if key in (_KEY.Key_Plus.value, _KEY.Key_Equal.value):
-            self._zoom_step(+1)
-        elif key == _KEY.Key_Minus.value:
-            self._zoom_step(-1)
-        elif key == _KEY.Key_0.value and modifiers & _MODIFIER.ControlModifier.value:
-            self._zoom_reset()
-        else:
+    def _key(self, key: int, modifiers: int, auto_repeat: bool) -> bool:
+        """Run the key map's action for ``key``; True when the key is the
+        reader's, moved or not. Actions of later features (chapters,
+        fullscreen, go to page) have no handler yet: False."""
+        window = self._window
+        action = key_action(int(key), int(modifiers), bool(auto_repeat),
+                            paged=window.paged, direction=window.direction)
+        if action is None:
             return False
+        name, values = action[0], action[1:]
+        if name == "back":
+            self.back()
+        elif name == "zoom":
+            self._zoom_step(values[0])
+        elif name == "zoom_reset":
+            self._zoom_reset()
+        elif name == "none":
+            pass
+        elif name not in NEEDS_OPEN:
+            return False
+        elif not self._is_open():
+            pass  # a reading key without a chapter: used, nothing moves
+        elif name == "fit":
+            self.setOption("fit", values[0])
+        elif name == "retry":
+            window.retry_visible()
+        else:
+            READING[name](self._turning, *values)
         return True
 
     def _wheel(self, angle_x: float, angle_y: float, pixel_x: float, pixel_y: float,
                modifiers: int, x: float, y: float) -> None:
         """With Ctrl or Meta, every 120 units is a zoom step at the
-        pointer; else the view scrolls at once."""
+        pointer. Else the view scrolls at once; in a paged layout, at the
+        page's edge, the wheel turns (``PagedWheel``)."""
         if not self._is_open():
             return
         window = self._window
@@ -92,6 +136,16 @@ class ReaderInputMixin:
                 window.step_zoom(1 if steps > 0 else -1, (x, y), gesture=True)
             self._refresh()
             return
+        if window.paged:
+            verdict = self._inputs.paged_wheel.feed(
+                angle_x, angle_y, self._clock(),
+                can_forward=window.y < window.maximum() - 0.5, can_back=window.y > 0.5)
+            if verdict == "forward":
+                self._turning.page_step(+1, POINTER)
+            elif verdict == "back":
+                self._turning.page_step(-1, POINTER, land_bottom=True)
+            if verdict != "scroll":
+                return
         self._wheel_scroll(angle_x, angle_y, pixel_x, pixel_y)
 
     def _wheel_scroll(self, angle_x: float, angle_y: float, pixel_x: float,
@@ -124,32 +178,17 @@ class ReaderInputMixin:
         if place is not None:
             self._user_move(*place)
 
-    def _turn(self, key: int, modifiers: int) -> bool:
-        """The interim page-turn keys of a paged layout (an open chapter
-        only); True when the key was one of them, moved or not."""
-        if not self._window.paged or self._values["state"] != OPEN:
-            return False
-        modifiers &= ~Qt.KeyboardModifier.KeypadModifier.value
-        plain = modifiers == Qt.KeyboardModifier.NoModifier.value
-        shift = modifiers == Qt.KeyboardModifier.ShiftModifier.value
-        window = self._window
-        forward = 1 if window.direction == "ltr" else -1
-        if key == _KEY.Key_Right.value and plain:
-            moved = window.step(forward)
-        elif key == _KEY.Key_Left.value and plain:
-            moved = window.step(-forward)
-        elif key in TURN_KEYS and plain:
-            step, bottom = TURN_KEYS[key]
-            moved = window.step(step, land_bottom=bottom)
-        elif key == _KEY.Key_Space.value and (plain or shift):
-            moved = window.step(-1, land_bottom=True) if shift else window.step(1)
-        elif key == _KEY.Key_Home.value and plain:
-            moved = window.go_to_view(0)
-        elif key == _KEY.Key_End.value and plain:
-            moved = window.go_to_view(window.view_count() - 1)
-        else:
-            return False
-        if moved:
-            self._session.note_position_change()
-            self._refresh()
-        return True
+    def _clicked(self, x: float, width: float, modifiers: int) -> None:
+        """A click on the left or right third turns (the left one forward
+        right to left), with the setting on and no modifier held."""
+        if int(modifiers) or not self._click_zones():
+            return
+        side = zone(x, width)
+        if side:
+            forward = -1 if self._window.direction == "rtl" else 1
+            self._turning.page_step(side * forward, POINTER)
+
+    def _mouse_turn(self, direction: int) -> None:
+        """The mouse's Back (-1) and Forward (+1) buttons."""
+        if self._is_open() and direction:
+            self._turning.page_step(1 if direction > 0 else -1, POINTER)

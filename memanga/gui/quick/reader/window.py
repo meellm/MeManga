@@ -142,6 +142,13 @@ class PageWindow(LayoutsMixin, ZoomMixin, QObject):
             return 0.0
         return float(max(0, self.geometry.content_height - self._viewport[1]))
 
+    def max_x(self) -> float:
+        """The largest horizontal scroll position (0 while the content
+        fits the view's width)."""
+        if self.geometry is None or self._viewport is None:
+            return 0.0
+        return float(max(0, self.geometry.content_width - self._viewport[0]))
+
     def anchor(self) -> Anchor | None:
         """The page at the top of the strip and the fraction of it scrolled
         past; while restoring, the saved place (None for an older ratio

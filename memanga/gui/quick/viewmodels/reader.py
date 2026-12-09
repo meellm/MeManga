@@ -16,15 +16,15 @@ A move the reader asks for itself (``placeRequested``, a new content
 size) is its own; every other one is the user's, and only the user's moves
 (and page turns) start the position autosave. The place is saved before
 the window lets go of the chapter (leaving, another chapter, closing).
-``R`` and a page's Retry button try failed pages again. In a paged layout
-the arrows (following the reading direction), Page Up / Down, Space,
-Shift+Space, Home and End turn the views (an interim set: the full key map
-replaces it).
+Every key runs the key map (``R`` and a page's Retry button try failed
+pages again; the reading keys scroll and turn, ``reader.turning``).
 
 The zoom (``zoomText``, ``zoomIn``, ``zoomOut``; + / = / - and Ctrl+0) is
 100 % on entering the reader and kept from chapter to chapter. The page
-area reports every wheel, pinch and drag (``wheel``, ``pinch``,
-``panned``); the bodies of those slots are in ``reader_input``.
+area reports every wheel, pinch, drag, click and mouse Back / Forward
+(``wheel``, ``pinch``, ``panned``, ``clicked``, ``mouseTurn``); a click
+on a side third turns while ``clickZones``. The slot bodies are in
+``reader_input``.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ import time
 from contextlib import contextmanager
 from typing import Any, Callable
 
-from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
+from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtGui import QGuiApplication, QImage
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
@@ -45,6 +45,7 @@ from ..providers import page_maths
 from ..reader import options as reader_options
 from ..reader.notice import Notice
 from ..reader.session import FAILED, OPEN, OPENING, ReaderSession
+from ..reader.turning import Turning
 from ..reader.window import PageWindow
 from ..reader.zoom import label as zoom_label
 from .reader_input import Inputs, ReaderInputMixin
@@ -59,7 +60,8 @@ OPENING_TEXT = "Opening chapter…"
 FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageText",
           "pageCount", "pageName", "controlsEnabled", "forceDark", "layout", "direction",
           "paged", "viewCount", "viewIndex", "fit", "coverAlone", "stripWidth", "pageGap",
-          "canResetSeries", "noticeText", "zoomText", "canZoomIn", "canZoomOut")
+          "canResetSeries", "noticeText", "zoomText", "canZoomIn", "canZoomOut",
+          "clickZones")
 
 
 def values(session: Any) -> dict:
@@ -141,6 +143,7 @@ class ReaderViewModel(ReaderInputMixin, QObject):
         self._session = session if session is not None else ReaderSession(controller, self)
         self._window = (window if window is not None
                         else PageWindow(getattr(self._session, "files", None), self))
+        self._turning = Turning(self._window, self._user_move, self._turned)
         self._model = ReaderWindowModel(self)
         self._notice = notice if notice is not None else Notice(self)
         # The session serial whose pages the window shows (None: none).
@@ -186,6 +189,7 @@ class ReaderViewModel(ReaderInputMixin, QObject):
     zoomText = Property(str, _value("zoomText"), notify=changed)
     canZoomIn = Property(bool, _value("canZoomIn"), notify=changed)
     canZoomOut = Property(bool, _value("canZoomOut"), notify=changed)
+    clickZones = Property(bool, _value("clickZones"), notify=changed)
 
     def _get_window(self) -> ReaderWindowModel:
         return self._model
@@ -239,17 +243,7 @@ class ReaderViewModel(ReaderInputMixin, QObject):
         """A key pressed on the reader; True when it was used. Never
         raises."""
         try:
-            plain = not autoRepeat and modifiers == Qt.KeyboardModifier.NoModifier.value
-            if key == Qt.Key.Key_Escape.value and plain:
-                self.back()
-                return True
-            if key == Qt.Key.Key_R.value and plain:
-                # The failed pages on screen (S56 moves this to the key map).
-                self._window.retry_visible()
-                return True
-            if self._zoom_key(key, modifiers):
-                return True
-            return self._turn(key, modifiers)
+            return self._key(key, modifiers, autoRepeat)
         except Exception:
             logger.exception("Reader key %s failed", key)
             return False
@@ -338,6 +332,23 @@ class ReaderViewModel(ReaderInputMixin, QObject):
     @Slot()
     def panEnded(self) -> None:
         self._inputs.pan.end()
+
+    @Slot(float, float, int)
+    def clicked(self, x: float, width: float, modifiers: int) -> None:
+        """A click (no drag) at ``x`` of the page area ``width`` wide, with
+        the modifiers held at the press. Never raises."""
+        try:
+            self._clicked(x, width, modifiers)
+        except Exception:
+            logger.exception("The reader could not take the click")
+
+    @Slot(int)
+    def mouseTurn(self, direction: int) -> None:
+        """The mouse's Back (-1) or Forward (+1) button. Never raises."""
+        try:
+            self._mouse_turn(direction)
+        except Exception:
+            logger.exception("The reader could not turn by the mouse")
 
     @Slot(str)
     def setLayout(self, mode: str) -> None:
@@ -502,7 +513,8 @@ class ReaderViewModel(ReaderInputMixin, QObject):
         out, zoom_in = window.can_zoom() if self._session.state == OPEN else (False, False)
         return {**values(self._session), **layout_values(window),
                 "canResetSeries": can_reset, "noticeText": self._notice.text,
-                "zoomText": zoom_label(window.zoom), "canZoomIn": zoom_in, "canZoomOut": out}
+                "zoomText": zoom_label(window.zoom), "canZoomIn": zoom_in, "canZoomOut": out,
+                "clickZones": self._click_zones()}
 
     def _refresh(self) -> None:
         """Announce the values when one of them differs."""

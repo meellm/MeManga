@@ -848,3 +848,38 @@ Not ported, or left for later slices:
 - `pages/test_reader_boundary.py::TestFocusParking::test_zoom_with_a_paged_retry_focused`: not
   applicable (a zoom keeps the Retry item and its focus; its keys reach the reader), covered by
   `tests/qml/test_reader_zoom.py::test_the_zoom_keys_on_the_page_and_on_a_bar_control`.
+
+## S56
+
+The key map, the paged wheel's turns, the click zones and the mouse's Back
+and Forward buttons.
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_reader_boundary.py::TestSmartKeys::test_space_scrolls_the_page_then_turns` | `reader/test_turning.py::test_space_scrolls_the_page_then_turns`, `test_the_steps`, `test_reader_vm.py::test_reading_keys_turn_left_to_right_and_page_up_lands_at_the_bottom` |
+| `pages/test_reader_boundary.py::TestPagedBoundary::test_held_keys_stop_at_the_first_and_last_view` | `reader/test_turning.py::test_held_keys_stop_at_the_first_and_last_view`, `reader/test_input.py::test_held_keys_read_and_letters_wait` |
+| `pages/test_reader_boundary.py::TestContinuousBoundary::test_page_keys_move_most_of_a_screen_and_arrows_stay` (without N and P) | `reader/test_turning.py::test_page_keys_move_most_of_a_screen_and_arrows_stay`, `test_edges_and_half_steps`, `test_reader_vm.py::test_reading_keys_scroll_the_strip_as_the_users_move` |
+| `pages/test_reader_boundary.py::TestPagedWheel::test_wheel_turns_once_per_notch_and_once_per_fine_gesture` | `reader/test_input.py::test_wheel_turns_once_per_notch_and_once_per_fine_gesture`, `test_reader_vm.py::test_a_notch_over_a_fitting_page_turns`, `tests/qml/test_reader_input.py::test_a_wheel_notch_turns_a_fitting_page_and_the_cursor` |
+| `pages/test_reader_boundary.py::TestPagedWheel::test_wheel_stops_at_the_page_edge_and_turns_after_a_pause` (without the end panel) | `reader/test_input.py::test_wheel_stops_at_the_page_edge_and_turns_after_a_pause`, `test_reader_vm.py::test_the_paged_wheel_turns_at_the_edge` |
+| `pages/test_reader_boundary.py::TestPagedWheel::test_horizontal_wheel_never_turns` | `reader/test_input.py::test_horizontal_wheel_never_turns`, `test_reader_vm.py::test_a_notch_over_a_fitting_page_turns` |
+| `pages/test_reader_boundary.py::TestClicks::test_zones_follow_the_visual_direction` | `reader/test_input.py::test_the_click_zones`, `test_reader_vm.py::test_zones_follow_the_visual_direction`, `tests/qml/test_reader_input.py::test_a_click_on_a_side_third_turns` |
+| `pages/test_reader_boundary.py::TestClicks::test_two_fast_clicks_turn_two_views` | `tests/qml/test_reader_input.py::test_two_fast_clicks_turn_two_views` |
+| `pages/test_reader_boundary.py::TestClicks::test_a_drag_pans_and_never_turns` | `tests/qml/test_reader_input.py::test_a_drag_pans_and_never_turns` |
+| `pages/test_reader_boundary.py::TestClicks::test_click_zones_off_and_continuous_never_turn` | `test_reader_vm.py::test_click_zones_off_and_continuous_never_turn`, `test_click_zones_value` |
+| `pages/test_reader_boundary.py::TestClicks::test_mouse_back_and_forward_turn_but_never_cross` (the turning part) | `test_reader_vm.py::test_mouse_back_and_forward_turn` (the buttons themselves: live check) |
+| `pages/test_reader_boundary.py::TestClickZonesSetting::test_click_zones_reads_only_a_real_boolean` | stays with the configuration's own test; `test_reader_vm.py::test_click_zones_value` (the reader reads only a real `True`) |
+| `pages/test_reader_boundary.py::TestRetryKeys::test_arrows_read` | `tests/qml/test_reader_strip.py::test_reading_keys_on_a_retry_button_read` |
+| `pages/test_reader_lazy_loading.py::TestPagedFit::test_fit_keys_change_and_remember_the_fit` | `test_reader_vm.py::test_fit_keys_change_and_remember_the_fit`, `tests/qml/test_reader_input.py::test_the_fit_rows_show_their_keys` |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_arrows_on_a_layout_button_read_and_change_nothing` | `tests/qml/test_reader_input.py::test_arrows_on_a_layout_button_read_and_change_nothing` |
+| `pages/test_reader_view_options.py::TestToolbarKeyboard::test_up_down_on_a_layout_button_scroll_the_strip` | `tests/qml/test_reader_input.py::test_up_down_on_a_layout_button_scroll_the_strip` |
+| (no widget test) the key map as one table | `reader/test_input.py::test_the_key_map`, `test_reader_vm.py::test_reading_keys_turn_right_to_left`, `test_later_letters_are_not_used_yet`, `test_escape_goes_back` |
+| (no widget test) the slots never raise | `test_reader_vm.py::test_keys_clicks_and_buttons_never_raise` |
+
+Not ported, or left for later slices:
+- `pages/test_reader_boundary.py::TestClicks::test_zone_clicks_show_the_panel_and_never_cross`: S57 (chapter panels).
+- The crossing parts of `pages/test_reader_boundary.py::TestClicks::test_mouse_back_and_forward_turn_but_never_cross` and of
+  `TestPagedWheel` (the end panel): S57.
+- `pages/test_reader_boundary.py::TestContinuousBoundary::test_held_keys_end_and_wheel_never_arm_or_cross`
+  and `test_arming_is_dropped`: S57.
+- N and P in `TestContinuousBoundary::test_page_keys_move_most_of_a_screen_and_arrows_stay`, and G:
+  S58; F and F11: the fullscreen slice. Their keys are in the map and report the key unused.

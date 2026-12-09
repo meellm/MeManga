@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 // The reader's View menu (the shared Menu, 264 wide): the options of the
-// current layout (Direction, Fit and, for spreads, "First page alone"; or
-// the strip's width and page gap), then "Use as default for all series"
+// current layout (Direction, Fit with its keys B, W, H and O, and, for
+// spreads, "First page alone"; or the strip's width and page gap), then "Use as default for all series"
 // and "Reset this series". Every row is declared; the rows and sections of
 // the other layout are hidden with no height. A choice applies at once
 // and closes the menu; focus then goes back to the View button when it was
@@ -64,18 +64,22 @@ Menu {
     ViewMenuChoice {
         pal: root.pal; vm: root.vm; shown: root.paged; current: root.vm.fit
         option: "fit"; value: "page"; text: qsTr("Page")
+        hint: "B"
     }
     ViewMenuChoice {
         pal: root.pal; vm: root.vm; shown: root.paged; current: root.vm.fit
         option: "fit"; value: "width"; text: qsTr("Width")
+        hint: "W"
     }
     ViewMenuChoice {
         pal: root.pal; vm: root.vm; shown: root.paged; current: root.vm.fit
         option: "fit"; value: "height"; text: qsTr("Height")
+        hint: "H"
     }
     ViewMenuChoice {
         pal: root.pal; vm: root.vm; shown: root.paged; current: root.vm.fit
         option: "fit"; value: "original"; text: qsTr("Original")
+        hint: "O"
     }
     ViewMenuGap { shown: root.paged }
 

@@ -54,6 +54,7 @@ class Readers:
         config = Config({"manga": [dict(m, **entry) for m in LIBRARY]})
         config.save_later = lambda: None
         config.download_dir = str(self._tmp_path / "downloads")
+        config.reader_click_zones = True  # the real default
         state = State(config_dir=self._tmp_path / "state")
         folder = Path(config.download_dir) / TITLE
         folder.mkdir(parents=True)
