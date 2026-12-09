@@ -481,7 +481,9 @@ def test_a_client_id_error_opens_advanced(qapp):
 # ── lifetime ────────────────────────────────────────────────────────
 
 def test_it_refreshes_on_reload(made):
-    assert [order for _method, order in made.reloads] == [25]
+    # The series page's link flow (26) is made first, then the rows (25).
+    assert [order for _method, order in made.reloads] == [26, 25]
+    assert made.reloads[1][0] == made.vm.refresh
 
 
 def test_close_stops_following(qapp):

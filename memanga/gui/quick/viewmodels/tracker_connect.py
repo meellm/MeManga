@@ -44,6 +44,10 @@ PASTE_HINTS = {"anilist": TT.ANILIST_PASTE_HINT, "mal": TT.MAL_PASTE_HINT}
 STEPS = ("setup", "intro", "waiting", "paste", "checking", "confirm", "saving", "connected",
          "disconnect", "removing", "disconnected", "blocked")
 CONNECT, DISCONNECT = "connect", "disconnect"
+# Where a connect started from a series' Trackers card goes on to.
+THEN = ("link", "manage")
+CONTINUE = "Continue"
+BEFORE_SIGN_IN = ("setup", "intro", "blocked")
 
 
 def _redirect_problem(config: Any) -> bool:
@@ -105,6 +109,11 @@ class TrackerConnectFlow(QObject):
     # On a MyAnimeList paste step after its sign-in ended: the primary
     # starts a new sign-in instead of taking the field's text.
     restart = Property(bool, _value("restart"), notify=changed)
+    # Opened from a series' Trackers card: "Continue" on ``connected``
+    # leads back to linking; "Link by id or address instead" is offered
+    # before the sign-in (a link needs no connection).
+    continueLabel = Property(str, _value("continueLabel"), notify=changed)
+    linkInsteadShown = Property(bool, _value("linkInsteadShown"), notify=changed)
 
     # ── what the view-model calls ───────────────────────────────────
 
@@ -121,9 +130,11 @@ class TrackerConnectFlow(QObject):
         """A sign-in request of this flow is open."""
         return self._rid is not None and self._kind == CONNECT
 
-    def begin(self, provider: str) -> None:
-        """Start a connect: ``blocked``, ``setup`` or ``intro``."""
+    def begin(self, provider: str, then: str = "") -> None:
+        """Start a connect: ``blocked``, ``setup`` or ``intro``. ``then``
+        ("link" or "manage") goes on to the series' link steps after."""
         self._reset(provider, CONNECT)
+        self._then = then if then in THEN else ""
         config = self._controller.config
         if provider == "mal" and _redirect_problem(config):
             self._go("blocked")
@@ -278,7 +289,11 @@ class TrackerConnectFlow(QObject):
     @guarded
     def done(self) -> None:
         owner = self._owner()
-        if owner is not None:
+        if owner is None:
+            return
+        if self._then and self._step == "connected":
+            owner.continue_after_connect()
+        else:
             owner.close_dialog()
 
     def closed(self) -> None:
@@ -352,6 +367,7 @@ class TrackerConnectFlow(QObject):
         self._name: str | None = None
         self._forget = False
         self._field_text = ""
+        self._then = ""
 
     def _service(self) -> Any:
         return getattr(self._controller, "trackers", None)
@@ -423,7 +439,9 @@ class TrackerConnectFlow(QObject):
                   "fieldLabel": "", "fieldHint": "", "fieldPattern": "", "fieldText": "",
                   "copyShown": False, "pasteInsteadShown": False, "openShown": False,
                   "forgetShown": False, "forgetLabel": "", "forget": self._forget,
-                  "restart": False}
+                  "restart": False,
+                  "continueLabel": CONTINUE if self._then and step == "connected" else "",
+                  "linkInsteadShown": self._then == "link" and step in BEFORE_SIGN_IN}
         mal = p == "mal"
         if step == "setup":
             from ....trackers.auth import registration_steps

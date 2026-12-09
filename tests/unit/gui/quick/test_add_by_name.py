@@ -126,14 +126,15 @@ def test_a_cancelled_sample_answer_never_comes():
 def test_the_seams_name_their_samples():
     from memanga.gui.quick.seams.read_online import FakeReadOnline
     from memanga.gui.quick.seams.scraper_updates import FakeScraperUpdates
+    from memanga.gui.quick.seams.tracker_matches import FakeTrackerMatches
 
     # The seams still shipped as samples; each real backend takes its name off.
-    assert Seams().stubs() == ["add_by_name", "read_online", "scraper_updates"]
+    samples = ["add_by_name", "read_online", "scraper_updates", "tracker_matches"]
+    assert Seams().stubs() == samples
     assert Seams(add_by_name=FakeAddByName(), read_online=FakeReadOnline(),
-                 scraper_updates=FakeScraperUpdates()).stubs() == []
-    assert runtime.stub_seams(SimpleNamespace(seams=Seams())) == ["add_by_name",
-                                                                  "read_online",
-                                                                  "scraper_updates"]
+                 scraper_updates=FakeScraperUpdates(),
+                 tracker_matches=FakeTrackerMatches()).stubs() == []
+    assert runtime.stub_seams(SimpleNamespace(seams=Seams())) == samples
     assert runtime.stub_seams(SimpleNamespace(seams=None)) == []
 
 

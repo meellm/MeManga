@@ -218,8 +218,10 @@ def build_services(config, state, settings=None, *, backend: bool = False,
               "read_online": services.seams.read_online})
     # The dot on the title bar's "Settings" tab.
     services.settings_page.dirtyChanged.connect(services.shell.set_settings_dirty)
-    services.tracker_accounts = TrackersViewModel(services.controller, services.dialogs,
-                                                  services.settings_page)
+    services.tracker_accounts = TrackersViewModel(
+        services.controller, services.dialogs, services.settings_page,
+        matches=services.seams.tracker_matches)
+    services.detail.set_tracker_links(services.tracker_accounts.links_flow())
     services.reader = ReaderViewModel(services.controller, services.nav,
                                       chrome=services.chrome,
                                       read_online=services.seams.read_online,

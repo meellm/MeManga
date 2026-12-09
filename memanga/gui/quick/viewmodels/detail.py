@@ -14,6 +14,7 @@ shown only mark the page stale.
 from __future__ import annotations
 
 import logging
+import weakref
 from datetime import datetime
 from typing import Any, Callable
 
@@ -112,6 +113,8 @@ class DetailViewModel(QObject):
         self._refresh_timer.setInterval(REFRESH_MS)
         self._refresh_timer.timeout.connect(self._on_refresh_timeout)
         self._auto_check = None
+        # The Trackers card's flow, told which series is shown.
+        self._links: Callable[[], Any] | None = None
         self._chapters = ChaptersViewModel(controller, nav, self, dialogs, read_online)
         if controller is not None:
             special = {"check_complete": self._on_check_complete,
@@ -347,10 +350,18 @@ class DetailViewModel(QObject):
         current = self._nav is not None and self._nav.page == PAGE
         self._key = self._left = ""
         self._chapters.set_series("")
+        self._watch_links("")
         self.refresh(force=True)
         if current:
             self._nav.go("library")
             self._controller.toast(GONE_TEXT, "info")
+
+    def set_tracker_links(self, links: Any) -> None:
+        """The Trackers card's flow (held weakly): it is told the shown
+        series on activate and reload, and "" when the page is left."""
+        self._links = weakref.ref(links) if links is not None else None
+        self._watch_links(self._key if self._nav is not None and self._nav.page == PAGE
+                          else "")
 
     def close(self) -> None:
         """Stop following the bus, the auto-check and the page changes."""
@@ -465,6 +476,13 @@ class DetailViewModel(QObject):
             self._checking = False
         self.refresh()
         self._follow_chapters()
+        self._watch_links(self._key)
+
+    @guarded
+    def _watch_links(self, key: str) -> None:
+        links = self._links() if self._links is not None else None
+        if links is not None:
+            links.watch(key if self._values["found"] else "")
 
     @guarded
     def _follow_chapters(self) -> None:
@@ -472,6 +490,7 @@ class DetailViewModel(QObject):
         self._chapters.set_series(self._key if self._values["found"] else "")
 
     def _deactivate(self) -> None:
+        self._watch_links("")
         # The values stay: the page may still be drawn during the change.
         if self._refresh_timer.isActive():
             self._refresh_timer.stop()

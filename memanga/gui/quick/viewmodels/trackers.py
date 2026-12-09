@@ -2,7 +2,8 @@
 tab, ``_refresh_trackers`` and its request and event handlers): one row
 per tracker with its state, the client-ID notes, the redirect address,
 and the one tracker dialog, whose steps the flows drive (``connectFlow``
-for an account, ``sync`` for Sync now).
+for an account, ``sync`` for Sync now, ``links`` for a series' trackers
+on its page).
 
 The keyring facts and the counts come from the tracker service's status
 request, asked when the Trackers tab is shown and again after the
@@ -29,7 +30,10 @@ from ... import tracker_texts as TT
 from ..core import settings_trackers
 from ..core.guard import guarded
 from ..core.weak import WeakCall
+from ..seams.tracker_matches import SampleTrackerMatches
 from .tracker_connect import TrackerConnectFlow, redirect_uri
+from .tracker_links import TrackerLinksFlow
+from .tracker_links import PREFIX as LINK_PREFIX
 from .tracker_sync import TrackerSyncFlow
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -80,7 +84,7 @@ class TrackersViewModel(QObject):
     def __init__(self, controller: Any, dialogs: Any, settings: Any = None, *,
                  clock: Callable[[], float] = time.time,
                  open_url: Callable[[str], Any] | None = None, clipboard: Any = None,
-                 parent: QObject | None = None) -> None:
+                 matches: Any = None, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._dialogs = dialogs
@@ -104,6 +108,9 @@ class TrackersViewModel(QObject):
                                            open_url=self._open_url,
                                            clipboard=self._clipboard_of, parent=self)
         self._sync = TrackerSyncFlow(self, controller, clock=clock, parent=self)
+        self._links = TrackerLinksFlow(
+            self, controller, matches if matches is not None else SampleTrackerMatches(),
+            clock=clock, open_url=self._open_url, parent=self)
         self._handlers: list[tuple[str, Callable]] = []
         if controller is not None:
             for event, method in ((TS.EVENT_ACCOUNTS_CHANGED, self._on_accounts_changed),
@@ -145,6 +152,13 @@ class TrackersViewModel(QObject):
         return self._sync
 
     sync = Property(TrackerSyncFlow, _get_sync, constant=True)
+
+    def _get_links(self) -> TrackerLinksFlow:
+        return self._links
+
+    links = Property(TrackerLinksFlow, _get_links, constant=True)
+    # The dialog's close button and Esc ask first (a link job waits).
+    holdsClose = Property(bool, _value("holdsClose"), notify=changed)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -215,18 +229,17 @@ class TrackersViewModel(QObject):
     @guarded
     def syncNow(self) -> None:
         """Sync now: read every connected tracker in the dialog."""
-        if not self._may_open():
-            return
-        state = self._controller.state
-        providers = [p for p in TT.PROVIDERS if state.trackers.get_account(p) is not None]
-        service = getattr(self._controller, "trackers", None)
-        if not providers or service is None:
-            return
-        if service.account_active:
-            self._toast(TT.SYNC_BUSY, "info")
-            return
-        self._sync.begin(providers)
-        self._open()
+        if self._may_open() and self.start_sync():
+            self._open()
+
+    @Slot()
+    @guarded
+    def closeAsked(self) -> None:
+        """The dialog's close button or Esc while it holds its close."""
+        if self._step.startswith(LINK_PREFIX):
+            self._links.closeAsked()
+        else:
+            self.close_dialog()
 
     # ── what the flows call ─────────────────────────────────────────
 
@@ -240,6 +253,54 @@ class TrackersViewModel(QObject):
         if self._serial and self._dialogs is not None:
             self._dialogs.accept(self._serial)
 
+    def links_flow(self) -> TrackerLinksFlow:
+        """The series page's flow (the Detail view-model tells it the
+        shown series)."""
+        return self._links
+
+    def may_open(self) -> bool:
+        """No tracker dialog is open and one may open."""
+        return self._may_open()
+
+    def open_dialog(self) -> None:
+        """Open the tracker dialog on the step a flow set."""
+        if self._may_open():
+            self._open()
+
+    def begin_connect(self, provider: str, then: str) -> bool:
+        """The connect steps for a series' card (open or about to open);
+        False when the service is busy (a toast says so)."""
+        if provider not in TT.PROVIDERS or self._busy():
+            return False
+        self._connect.begin(provider, then)
+        return True
+
+    def leave_connect(self) -> None:
+        """The link steps take over from the connect steps: an open
+        sign-in is ended."""
+        if self._connect.step:
+            self._connect.closed()
+
+    def continue_after_connect(self) -> None:
+        self._connect.closed()
+        self._links.after_connect()
+
+    def start_sync(self) -> bool:
+        """The sync steps, in the open dialog or the one about to open;
+        False when nothing is connected or the service is busy."""
+        if self._closed or self._controller is None:
+            return False
+        state = self._controller.state
+        providers = [p for p in TT.PROVIDERS if state.trackers.get_account(p) is not None]
+        service = getattr(self._controller, "trackers", None)
+        if not providers or service is None:
+            return False
+        if service.account_active:
+            self._toast(TT.SYNC_BUSY, "info")
+            return False
+        self._sync.begin(providers)
+        return True
+
     def save_pending(self, provider: str) -> None:
         """A save went on after the dialog closed: its outcome is a toast."""
         self._pending.add(provider)
@@ -251,6 +312,7 @@ class TrackersViewModel(QObject):
             return
         self._connect.close()
         self._sync.close()
+        self._links.close()
         self._closed = True
         controller = self._controller
         if controller is not None:
@@ -353,6 +415,7 @@ class TrackersViewModel(QObject):
         syncing = self._step.startswith(SYNC_PREFIX)
         self._connect.closed()
         self._sync.closed()
+        self._links.closed()
         self._step = ""
         if syncing:
             # The counts may have changed: the facts are asked for again.
@@ -405,16 +468,21 @@ class TrackersViewModel(QObject):
             return ""
         if step.startswith(SYNC_PREFIX):
             return TT.SYNC_TITLE
+        if step.startswith(LINK_PREFIX):
+            return self._links.dialog_title()
         name = TT.label(provider)
         return f"Disconnect {name}?" if step in DISCONNECT_STEPS else name
 
     def _compute(self) -> dict:
         syncing = self._step.startswith(SYNC_PREFIX)
+        linking = self._step.startswith(LINK_PREFIX)
+        provider = self._links.tracker if linking else self._connect.provider
         values = {"accounts": [], "anyConnected": False, "redirectUri": "",
                   "redirectProblem": "", "advancedShown": self._advanced,
                   "idNotes": {provider: "" for provider in TT.PROVIDERS}, "step": self._step,
-                  "provider": self._connect.provider if self._step and not syncing else "",
-                  "title": self._title(), "wide": syncing}
+                  "provider": provider if self._step and not syncing else "",
+                  "title": self._title(), "wide": syncing,
+                  "holdsClose": linking and self._links.holdsClose}
         controller = self._controller
         if controller is None:
             return values

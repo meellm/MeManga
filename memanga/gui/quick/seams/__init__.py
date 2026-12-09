@@ -1,9 +1,9 @@
 """Where the interface asks about things the core does not expose as
 such yet (a source's language, finding a series by name, reading a
-chapter online, scraper updates): one object per question, each saying whether it can
-answer (``available``) and, when not, why (``reason``). A seam shipped as
-a sample until its real backend exists sets ``STUB`` (see
-``runtime.stub_seams``).
+chapter online, scraper updates, a series' entry on a tracker): one
+object per question, each saying whether it can answer (``available``)
+and, when not, why (``reason``). A seam shipped as a sample until its
+real backend exists sets ``STUB`` (see ``runtime.stub_seams``).
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from .add_by_name import SampleAddByName
 from .languages import Languages
 from .read_online import SampleReadOnline
 from .scraper_updates import SampleScraperUpdates
+from .tracker_matches import SampleTrackerMatches
 
 
 @dataclass
@@ -24,6 +25,7 @@ class Seams:
     add_by_name: object = field(default_factory=SampleAddByName)
     read_online: object = field(default_factory=SampleReadOnline)
     scraper_updates: object = field(default_factory=SampleScraperUpdates)
+    tracker_matches: object = field(default_factory=SampleTrackerMatches)
 
     def stubs(self) -> list[str]:
         """The names of the seams still shipped as samples, in field order."""
