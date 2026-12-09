@@ -5,7 +5,8 @@ pragma ComponentBehavior: Bound
 // segment with a `glyph` shows that 14 px icon in place of its label (the
 // label stays its accessible name). A segment with `enabled: false` cannot
 // be picked yet: dimmed, never a tab stop, skipped by the keys, and its
-// `toolTip` shows on hover.
+// `toolTip` shows on hover. With `wrap` the segments go on more lines
+// when the control is narrower than they are (`naturalWidth`).
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Theme
@@ -24,6 +25,18 @@ T.Control {
     property string currentDescription: "" // accessible description of the selected segment
     property real segmentPadH: -1 // a segment's left and right padding; -1 = the size's
     property real segmentPadV: -1 // a segment's top and bottom padding; -1 = the size's
+    property real trackPadding: 3 // between the track and the segments
+    property bool wrap: false
+    // The segments' width on one line (not the wrapped width).
+    readonly property real naturalWidth: {
+        let w = 0
+        for (let i = 0; i < repeater.count; ++i) {
+            const s = repeater.itemAt(i)
+            if (s)
+                w += s.implicitWidth
+        }
+        return w + row.spacing * Math.max(0, repeater.count - 1)
+    }
 
     readonly property font segmentFont: compact ? Theme.sans(12.5, Font.Medium)
                                                 : Theme.sans(13.5, Font.Medium)
@@ -88,9 +101,9 @@ T.Control {
             s.forceActiveFocus(Qt.TabFocusReason)
     }
 
-    padding: 3
+    padding: trackPadding
     focusPolicy: Qt.NoFocus
-    implicitWidth: (fill ? 240 : content.implicitWidth) + leftPadding + rightPadding
+    implicitWidth: (fill ? 240 : naturalWidth) + leftPadding + rightPadding
     implicitHeight: content.implicitHeight + topPadding + bottomPadding
     opacity: enabled ? 1 : Theme.disabledOpacity
 
@@ -107,17 +120,21 @@ T.Control {
     contentItem: Item {
         id: content
 
-        implicitWidth: row.implicitWidth
+        implicitWidth: root.naturalWidth
         implicitHeight: row.implicitHeight
 
-        // One line (segment lists are short); with `fill` the segments share
-        // the width.
-        Row {
+        // One line unless `wrap` (segment lists are short); with `fill` the
+        // segments share the width.
+        Flow {
             id: row
 
             readonly property real segmentWidth: root.model.length > 0
                 ? (content.width - spacing * (root.model.length - 1)) / root.model.length : 0
 
+            // A set width makes the Flow wrap; unset, it keeps one line
+            // (also at the natural width, against rounding).
+            width: root.wrap && !root.fill && content.width < root.naturalWidth - 0.5
+                   ? content.width : undefined
             spacing: 2
 
             Repeater {

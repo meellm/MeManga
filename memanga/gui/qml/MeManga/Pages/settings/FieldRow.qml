@@ -13,6 +13,7 @@ SettingRow {
     property string placeholder: ""
     property bool password: false
     property bool digits: false
+    property string description: hint // what assistive tools read for the field
     property alias field: input
     readonly property string draftText: {
         const value = root.vm !== null ? root.vm.values[root.settingKey] : undefined
@@ -47,7 +48,7 @@ SettingRow {
         echoMode: root.password ? TextInput.Password : TextInput.Normal
         inputMethodHints: root.digits ? Qt.ImhDigitsOnly : Qt.ImhNone
         validator: root.digits ? digitsOnly : null
-        Accessible.description: root.hint
+        Accessible.description: root.description
         onTextEdited: root.vm.set(root.settingKey, input.text)
 
         RegularExpressionValidator {

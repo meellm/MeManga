@@ -20,6 +20,7 @@ Item {
     property var panels: ({}) // tab value -> Component of its panel
     readonly property string shownTab: vm ? vm.tab : ""
     readonly property Item panel: panelLoader.item as Item
+    readonly property Item initialFocusItem: rail.currentButton
     // CSS clamp(40px, 5.6vw, 60px) and line-height 1.
     readonly property real headingPx: Math.max(40, Math.min(60, 0.056 * Window.width))
     property bool panelHadFocus: false

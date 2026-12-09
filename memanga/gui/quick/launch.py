@@ -37,6 +37,7 @@ from .providers.shadow import ShadowProvider
 from .seams import Seams
 from .seams.read_online import SampleReadOnline
 from .seams.scraper_updates import SampleScraperUpdates
+from .platform.pickers import NativePickers
 from .viewmodels.add_manga import AddMangaViewModel
 from .viewmodels.detail import DetailViewModel
 from .viewmodels.downloads import DownloadsViewModel
@@ -194,8 +195,10 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
     services.error_details = ErrorDetailsViewModel(services.dialogs)
     services.notifications = NotificationsViewModel(services.controller, services.nav,
                                                     services.dialogs, services.error_details)
+    # Attached to the window the chrome follows once it exists.
+    services.pickers = NativePickers(services.chrome.window)
     services.settings_page = SettingsViewModel(services.controller, services.nav,
-                                               services.dialogs)
+                                               services.dialogs, pickers=services.pickers)
     # The dot on the title bar's "Settings" tab.
     services.settings_page.dirtyChanged.connect(services.shell.set_settings_dirty)
     services.reader = ReaderViewModel(services.controller, services.nav,

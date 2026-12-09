@@ -500,6 +500,13 @@ def test_the_settings_draft_is_made_at_start(qapp, config, state, qsettings, no_
         assert draft._controller is services.controller
         assert draft._dialogs is services.dialogs
         assert services.settings is qsettings
+        # The General tab is built, with the native pickers on the window.
+        from memanga.gui.quick.platform.pickers import NativePickers
+
+        assert isinstance(services.pickers, NativePickers)
+        assert services.pickers._window_of == services.chrome.window
+        assert draft.general._pickers is services.pickers
+        assert draft.tabs == [{"value": "general", "label": "General"}]
         draft.dirtyChanged.emit(True)
         assert services.shell.settingsDirty is True
         draft.dirtyChanged.emit(False)

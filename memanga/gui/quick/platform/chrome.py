@@ -42,6 +42,10 @@ class WindowChrome(QObject):
         window.windowStateChanged.connect(self._on_state_changed)
         self.changed.emit()
 
+    def window(self) -> QWindow | None:
+        """The window followed now (None before ``attach``)."""
+        return self._window
+
     def _on_state_changed(self, _state=None) -> None:
         self.changed.emit()
 

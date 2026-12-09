@@ -1390,3 +1390,29 @@ come with that tab.
 | ST31, accessible names of fields | `tests/qml/test_settings_frame.py::test_fields_carry_their_labels_as_accessible_names` |
 | The row kinds and wrapping | `tests/qml/test_settings_frame.py::test_each_row_kind_follows_the_prototype`, `test_controls_wrap_under_the_label_when_narrow` |
 | The view-model's lifetime | `test_settings_vm.py::test_a_closed_view_model_goes_with_its_last_reference` |
+
+## S28
+
+The General tab: the theme cards (switched at once, outside the draft),
+the download format with the image types under "Images", the download
+directory with Browse and its check, concurrent downloads, the MangaDex
+data saver and the file name template with its variables and preview.
+The native pickers sit behind one module the tests replace. The theme
+picker's widget tests are in `components/test_components.py::TestThemePicker`
+and `test_accessibility_names.py`.
+
+| Widget test or row | Qt Quick tests |
+|---|---|
+| `components/test_components.py::TestThemePicker`, `test_accessibility_names.py::test_theme_cards_are_named_with_selected_state` | `tests/qml/test_settings_general.py::test_a_theme_card_switches_the_theme_at_once_and_marks_itself`, `test_the_theme_is_not_part_of_the_draft` |
+| `pages/test_pages.py::TestSettingsPage::test_save_kindle_with_unsupported_format_warns`, `test_save_without_kindle_format_conflict_reports_success` | `test_settings_general.py::test_kindle_notice_only_for_email_delivery_and_refused_formats`, `test_settings_general_vm.py::test_the_format_note_and_the_save_notice_for_kindle_delivery` |
+| `pages/test_pages.py::TestSettingsPage::test_template_preview_substitutes`, `test_long_template_stays_in_column` | `test_settings_general.py::test_preview_uses_the_sample_and_the_format`, `test_preview_of_a_template_that_cannot_be_formatted_shows_it_raw`, `test_settings_general_vm.py::test_the_preview_follows_template_and_format`, `tests/qml/test_settings_general.py::test_the_preview_changes_while_typing`, `test_the_tab_follows_the_prototype` |
+| `pages/test_pages.py::TestSettingsPage::test_concurrent_slider_jumps_to_click`, `test_concurrent_slider_save_reaches_the_live_worker` | `test_settings_general_vm.py::test_save_pushes_concurrency_to_the_worker_only_when_it_changed`, `tests/qml/test_settings_general.py::test_the_slider_shows_its_value_and_takes_arrow_keys` |
+| `pages/test_pages.py::TestSettingsPage::test_save_writes_config` (the General values) | `test_settings_general_vm.py::test_save_writes_the_five_values`, `test_settings_general.py::test_fields_load_from_the_config` |
+| ST04, theme cards; MO08, the card preview | `tests/qml/test_settings_general.py::test_the_tab_follows_the_prototype`, `test_a_theme_card_switches_the_theme_at_once_and_marks_itself`, `test_the_theme_is_not_part_of_the_draft`, `test_tab_order_of_the_general_tab` |
+| ST05, download directory, Browse, validation | `test_settings_general.py::test_directory_problem`, `test_normalise_directory_expands_the_home_mark`, `test_settings_general_vm.py::test_browse_drafts_the_chosen_folder`, `test_a_cancelled_browse_changes_nothing`, `test_the_directory_hint_shows_while_the_folder_differs`, `test_an_empty_directory_refuses_the_save`, `platform/test_pickers.py` (all), `tests/qml/test_settings_general.py::test_browse_fills_the_field` |
+| ST06, output format | `test_settings_general_vm.py::test_format_choice_groups_the_image_types`, `test_choosing_images_takes_the_last_image_type`, `tests/qml/test_settings_general.py::test_images_shows_the_image_types_and_another_format_hides_them`, `tests/qml/test_selection_controls.py::test_segmented_wraps_when_narrower_and_takes_a_track_padding` |
+| ST07, MangaDex data saver | `test_settings_general_vm.py::test_save_writes_the_five_values`, `tests/qml/test_settings_general.py::test_tab_order_of_the_general_tab` |
+| ST08, concurrent downloads | `test_settings_general.py::test_fields_load_from_the_config`, `test_settings_general_vm.py::test_save_pushes_concurrency_to_the_worker_only_when_it_changed`, `tests/qml/test_settings_general.py::test_the_slider_shows_its_value_and_takes_arrow_keys` |
+| ST09, file naming and variables; MO07, the preview | `test_settings_general.py::test_normalise_template`, `test_preview_uses_the_sample_and_the_format`, `test_settings_general_vm.py::test_a_replaced_template_is_said_in_the_toast_and_shown_in_the_field`, `tests/qml/test_settings_general.py::test_a_variable_is_inserted_at_the_cursor`, `test_the_preview_changes_while_typing` |
+| The real page replaces the placeholder | `tests/qml/test_settings_general.py::test_the_settings_tab_opens_the_real_page`, `tests/qml/test_navigation.py::test_each_destination_shows_its_page`, `test_launch_backend.py::test_the_settings_draft_is_made_at_start`, `test_settings_general_vm.py::test_general_is_the_only_built_tab` |
+| The view-models' lifetime | `test_settings_general_vm.py::test_a_closed_settings_page_and_its_general_tab_go_with_the_last_reference` |

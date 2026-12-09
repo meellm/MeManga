@@ -5,6 +5,9 @@ saved or discarded; a save that refuses a field opens its tab and asks for
 its field; effects after a save; a reset after a question.
 
 The rail lists a tab once its content is registered (``register_tab``).
+Over the application's registry (no ``fields`` given) the tabs that are
+built register themselves at start; a draft over other fields registers
+its tabs itself.
 
 Lifetime: effects and notices given as bound methods are kept as weak
 calls, the dialog stack holds only a weak call back, and close() removes
@@ -25,6 +28,7 @@ from ..core import settings_fields
 from ..core.errors import summarize_error
 from ..core.guard import guarded
 from ..core.weak import WeakCall
+from .settings_general import GeneralSettings
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -76,7 +80,7 @@ class SettingsViewModel(QObject):
     fieldFocusRequested = Signal(str)
 
     def __init__(self, controller: Any = None, nav: Any = None, dialogs: Any = None, *,
-                 fields: dict | None = None,
+                 pickers: Any = None, fields: dict | None = None,
                  effects: Iterable[tuple[Iterable[str], Callable]] = (),
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -96,6 +100,10 @@ class SettingsViewModel(QObject):
         for keys, call in effects:
             self.add_effect(keys, call)
         self._values = self._compute()
+        # The tabs' own view-models are children.
+        self._general = GeneralSettings(self, controller, pickers, parent=self)
+        if fields is None:
+            self._general.attach()
         if nav is not None:
             nav.register(PAGE, self.activate, self.deactivate)
 
@@ -109,6 +117,11 @@ class SettingsViewModel(QObject):
     dirty = Property(bool, _value("dirty"), notify=changed)
     saveText = Property(str, _value("saveText"), notify=changed)
     saveTone = Property(str, _value("saveTone"), notify=changed)
+
+    def _get_general(self) -> GeneralSettings:
+        return self._general
+
+    general = Property(GeneralSettings, _get_general, constant=True)
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -223,6 +236,14 @@ class SettingsViewModel(QObject):
     def add_notice(self, call: Callable[[Any], str]) -> None:
         """``call(config)`` -> "" or a sentence for the save toast."""
         self._notices.append(_weak(call))
+
+    def draft(self) -> dict:
+        """The drafted values (a copy)."""
+        return dict(self._draft)
+
+    def saved(self) -> dict:
+        """The saved values (a copy)."""
+        return dict(self._saved)
 
     def reload_from_config(self) -> None:
         """Read the saved values again; the keys the user changed keep

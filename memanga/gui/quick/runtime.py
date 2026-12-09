@@ -86,6 +86,8 @@ class Services:
     error_details: ErrorDetailsViewModel | None = None
     # The Settings page's draft (``settings`` is the interface's QSettings).
     settings_page: SettingsViewModel | None = None
+    # The native folder and file pickers (``platform.pickers``).
+    pickers: Any = None
     # What the core does not expose as such yet (a source's language).
     seams: Seams | None = None
 

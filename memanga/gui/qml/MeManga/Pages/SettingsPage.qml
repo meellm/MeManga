@@ -1,8 +1,18 @@
-// The settings page (placeholder until it is rebuilt).
+// The Settings page (App.settings): the frame with the panel of each
+// tab that is built. The first focus is the rail's current tab.
 import QtQuick
 
-PagePlaceholder {
+SettingsFrame {
+    id: root
+
     objectName: "page_settings"
-    title: qsTr("Settings")
-    maxWidth: 1040
+    panels: ({ general: generalPanel })
+
+    Component {
+        id: generalPanel
+
+        GeneralPanel {
+            pal: root.pal
+        }
+    }
 }

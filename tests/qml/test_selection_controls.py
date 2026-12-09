@@ -327,6 +327,24 @@ def test_segmented_fill_shares_the_width(quick_window, make_item, named_items, a
     assert_quiet(quick_window)
 
 
+def test_segmented_wraps_when_narrower_and_takes_a_track_padding(
+        quick_window, make_item, named_items, assert_quiet):
+    one_line = _segmented(make_item, "trackPadding: 4")
+    natural = one_line.property("naturalWidth")
+    assert one_line.property("width") == pytest.approx(natural + 2 * 4)
+    first, *_rest, last = _segments(named_items, one_line)
+    assert last.property("y") == pytest.approx(first.property("y"))
+    narrow = _segmented(make_item, f"wrap: true; width: {natural / 2 + 6}")
+    segments = _segments(named_items, narrow)
+    assert segments[-1].property("y") > segments[0].property("y")
+    assert narrow.property("height") > one_line.property("height")
+    assert narrow.property("implicitWidth") == pytest.approx(natural + 2 * 3)
+    wide = _segmented(make_item, f"wrap: true; width: {natural + 7}")
+    segments = _segments(named_items, wide)
+    assert segments[-1].property("y") == pytest.approx(segments[0].property("y"))
+    assert_quiet(quick_window)
+
+
 def test_segmented_pill_radius(quick_window, make_item, named_items, assert_quiet):
     control = _segmented(make_item, "pill: true")
     track = _one(named_items, control, "segTrack")

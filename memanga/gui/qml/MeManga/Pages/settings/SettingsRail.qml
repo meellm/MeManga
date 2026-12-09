@@ -17,6 +17,16 @@ Column {
     readonly property SettingsViewModel vm: App.settings
     readonly property var tabs: vm ? vm.tabs : []
     property real widest: 0
+    // The current tab's button (the page's first focus).
+    readonly property Item currentButton: {
+        const tab = root.vm ? root.vm.tab : ""
+        for (let i = 0; i < repeater.count; i++) {
+            const button = repeater.itemAt(i)
+            if (button && i < root.tabs.length && root.tabs[i].value === tab)
+                return button
+        }
+        return null
+    }
 
     // Select tab `index` and focus it (no wrap).
     function pick(index) {

@@ -1,5 +1,4 @@
 module MeManga.Pages
-PagePlaceholder 1.0 PagePlaceholder.qml
 LibraryPage 1.0 LibraryPage.qml
 DetailPage 1.0 DetailPage.qml
 SearchPage 1.0 SearchPage.qml
@@ -71,3 +70,7 @@ SegmentRow 1.0 settings/SegmentRow.qml
 ValueRow 1.0 settings/ValueRow.qml
 SliderRow 1.0 settings/SliderRow.qml
 RowButton 1.0 settings/RowButton.qml
+GeneralPanel 1.0 settings/GeneralPanel.qml
+ThemeCards 1.0 settings/ThemeCards.qml
+ThemeCard 1.0 settings/ThemeCard.qml
+FormatSwitch 1.0 settings/FormatSwitch.qml

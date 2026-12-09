@@ -8,12 +8,11 @@ import pytest
 SLOTS = ("library", "detail", "search", "downloads", "sources", "settings", "notifications")
 TITLES = {"search": "Search", "downloads": "Downloads", "sources": "Sources",
           "settings": "Settings", "notifications": "Notifications"}
-# Pages not rebuilt yet (the library is the shelf, detail the series page,
-# search, downloads, sources and notifications their own pages, named by
-# their heading).
+# The pages named by their heading (the library is the shelf, detail the
+# series page).
 HEADINGS = {"search": "searchHeading", "downloads": "downloadsHeading",
-            "sources": "sourcesHeading", "notifications": "notificationsHeading"}
-PLACEHOLDERS = tuple(page for page in TITLES if page not in HEADINGS)
+            "sources": "sourcesHeading", "settings": "settingsHeading",
+            "notifications": "notificationsHeading"}
 
 ADD_COUNTER = """import QtQuick
 Item {
@@ -128,12 +127,7 @@ def test_each_destination_shows_its_page(qtbot, quick_window, find, page, assert
         p: p == page for p in SLOTS}
     slot = slots[page]
     assert slot.property("item").objectName() == f"page_{page}"
-    if page in PLACEHOLDERS:
-        title = _in_slot(slot, "pageTitle")
-        assert title.property("text") == TITLES[page]
-        _laid_out(qtbot, title)
-        assert _in_slot(slot, "pagePending").property("text") == "This page is being rebuilt."
-    elif page in HEADINGS:
+    if page in HEADINGS:
         heading = _in_slot(slot, HEADINGS[page])
         assert heading.property("text") == TITLES[page]
         _laid_out(qtbot, heading)
@@ -326,7 +320,8 @@ def test_two_quick_changes_hand_focus_to_the_last_page(qtbot, quick_window, find
     back.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     nav.openDetail("berserk")
     nav.go("settings")
-    qtbot.waitUntil(lambda: _focus_in(quick_window, "slot_settings", "pageScroller"),
+    # The settings page's first focus: the rail's current tab.
+    qtbot.waitUntil(lambda: _focus_in(quick_window, "slot_settings", "settingsTab_general"),
                     timeout=2000)
     assert _focus_in(quick_window, "slot_detail") is False
     assert_quiet(quick_window)

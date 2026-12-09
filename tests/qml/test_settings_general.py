@@ -1,0 +1,403 @@
+"""The General tab of the Settings page (S28: ST04, ST05, ST06, ST07, ST08,
+ST09, MO07, MO08) at 1100 x 750 in the application window, over the real
+draft with the application's fields, a fake config and fake pickers: the
+prototype's boxes, the theme cards outside the draft, the image types,
+inserting a variable, the live preview, the slider, Browse, the Tab order
+and the title bar's "Settings" tab opening the real page. Ports the
+General-tab tests of ``pages/test_pages.py::TestSettingsPage`` and
+``components/test_theme_picker.py``."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from .test_library_shelf import _accessible, _activate, _click, _key, _scene, _type
+
+TEMPLATE = "{title} - Chapter {chapter}"
+
+
+class Config:
+    """``get``/``set`` with dotted paths, ``save`` counted, and the
+    properties the General fields read."""
+
+    def __init__(self, folder):
+        self.data = {"delivery": {"download_dir": str(folder), "output_format": "pdf",
+                                  "mode": "local", "naming_template": TEMPLATE},
+                     "gui": {"max_concurrent_downloads": 2},
+                     "mangadex": {"data_saver": False}}
+        self.saves = 0
+
+    def get(self, key, default=None):
+        value = self.data
+        for part in key.split("."):
+            if not isinstance(value, dict) or value.get(part) is None:
+                return default
+            value = value[part]
+        return value
+
+    def set(self, key, value):
+        *parents, last = key.split(".")
+        data = self.data
+        for part in parents:
+            data = data.setdefault(part, {})
+        data[last] = value
+
+    def save(self):
+        self.saves += 1
+
+    @property
+    def download_dir(self):
+        return self.get("delivery.download_dir")
+
+    @property
+    def output_format(self):
+        return self.get("delivery.output_format", "pdf")
+
+    @property
+    def delivery_mode(self):
+        return self.get("delivery.mode", "local")
+
+    @property
+    def delivery(self):
+        return SimpleNamespace(naming_template=self.get("delivery.naming_template", TEMPLATE))
+
+
+class Worker:
+    def __init__(self):
+        self.limits = []
+
+    def set_max_concurrent_downloads(self, value):
+        self.limits.append(value)
+
+
+@pytest.fixture
+def general(quick_services, tmp_path):
+    """The draft over the application's fields with a fake controller and
+    fake pickers, installed before the window is built; the dark theme."""
+    from memanga.gui.quick.platform.pickers import FakePickers
+    from memanga.gui.quick.viewmodels.settings import SettingsViewModel
+
+    folder = tmp_path / "Manga"
+    folder.mkdir()
+    config = Config(folder)
+    toasts = []
+    controller = SimpleNamespace(
+        config=config, worker=Worker(),
+        toast=lambda text, kind="info", duration=None: toasts.append((text, kind)))
+    pickers = FakePickers()
+    quick_services.settings_page.close()
+    vm = SettingsViewModel(controller, quick_services.nav, quick_services.dialogs,
+                           pickers=pickers)
+    quick_services.settings_page = vm
+    quick_services.appearance.setTheme("dark")
+    yield SimpleNamespace(vm=vm, g=vm.general, config=config, toasts=toasts, pickers=pickers,
+                          folder=folder, tmp=tmp_path, appearance=quick_services.appearance)
+    vm.close()
+
+
+def _in(item, name):
+    from PySide6.QtCore import QObject
+
+    found = item.findChild(QObject, name)
+    assert found is not None, name
+    return found
+
+
+def _box(item):
+    point = _scene(item)
+    return (point.x(), point.y(), item.property("width"), item.property("height"))
+
+
+def _right(item):
+    return _scene(item).x() + item.property("width")
+
+
+def _bottom(item):
+    return _scene(item).y() + item.property("height")
+
+
+def _open(qtbot, quick_window, find):
+    quick_window.services.nav.go("settings")
+    page = find(quick_window.window, "page_settings")
+    panel = find(page, "generalPanel")
+    qtbot.waitUntil(lambda: panel.property("width") > 0 and panel.property("height") > 0,
+                    timeout=2000)
+    return page
+
+
+def _focused(quick_window):
+    item = quick_window.window.activeFocusItem()
+    return item.objectName() if item is not None else ""
+
+
+# 23
+def test_the_tab_follows_the_prototype(qtbot, general, quick_window, find, named_items,
+                                       assert_quiet):
+    page = _open(qtbot, quick_window, find)
+    content = find(page, "settingsContent")
+    cx, cy, cw, _ch = _box(content)
+    title = find(page, "appearanceTitle")
+    light, dark = find(page, "themeCard_light"), find(page, "themeCard_dark")
+
+    def placed():
+        return (abs(_scene(title).x() - cx) <= 1 and abs(_scene(title).y() - cy) <= 1
+                and abs(light.property("width") - (cw - 14) / 2) <= 1)
+
+    qtbot.waitUntil(placed, timeout=2000)
+    assert title.property("text") == "Appearance"
+    assert title.property("font").pixelSize() == 26
+    assert _scene(light).y() - _bottom(title) == pytest.approx(12, abs=1)
+    assert _scene(dark).x() - _right(light) == pytest.approx(14, abs=1)
+    assert _scene(dark).y() == pytest.approx(_scene(light).y(), abs=1)
+    assert light.property("height") == pytest.approx(145, abs=3)
+    preview = _in(light, "themePreview")
+    px, py, pw, ph = _box(preview)
+    assert (px - _scene(light).x(), py - _scene(light).y(), ph) == pytest.approx((10, 10, 96),
+                                                                                 abs=1)
+    assert pw == pytest.approx(light.property("width") - 20, abs=1)
+    blocks = sorted(named_items(light, "themeBlock"), key=lambda b: _scene(b).x())
+    assert [(b.property("width"), b.property("height")) for b in blocks] == [(26, 38)] * 2
+    assert _scene(blocks[0]).x() - px == pytest.approx(12, abs=1)
+    assert _scene(blocks[1]).x() - _right(blocks[0]) == pytest.approx(8, abs=1)
+    assert py + ph - _bottom(blocks[0]) == pytest.approx(12, abs=1)
+    pill = _in(light, "themePill")
+    assert (pill.property("width"), pill.property("height")) == (44, 14)
+    assert px + pw - _right(pill) == pytest.approx(12, abs=1)
+    assert py + ph - _bottom(pill) == pytest.approx(12, abs=1)
+    assert _in(light, "themeName").property("text") == "Light"
+    fmt_title = find(page, "formatTitle")
+    assert _scene(fmt_title).y() - _bottom(dark) == pytest.approx(26, abs=1)
+    switch = find(page, "settingsFormat")
+    assert _scene(switch).x() == pytest.approx(cx, abs=1)
+    assert _scene(switch).y() - _bottom(fmt_title) == pytest.approx(12, abs=1)
+    assert switch.property("height") == pytest.approx(41, abs=2)
+    assert switch.property("leftPadding") == 4
+    assert switch.property("pill") is True
+    segments = named_items(switch, "segment")
+    assert [s.property("text") for s in segments] == ["PDF", "EPUB", "CBZ", "ZIP", "Images"]
+    assert switch.property("width") < cw
+    downloads, naming = find(page, "settingsDownloads"), find(page, "settingsNaming")
+    assert _scene(downloads).y() - _bottom(switch) == pytest.approx(26, abs=1)
+    assert _scene(naming).y() - _bottom(downloads) == pytest.approx(26, abs=1)
+    rows = [find(page, name) for name in ("settingsDirectoryRow", "settingsConcurrentRow",
+                                          "settingsDataSaverRow")]
+    assert all(row.property("visible") for row in rows)
+    field = _in(rows[0], "settingField")
+    browse = find(page, "settingsBrowse")
+    assert field.property("width") == pytest.approx(260, abs=1)
+    assert _scene(browse).x() - _right(field) == pytest.approx(16, abs=1)
+    assert _right(browse) == pytest.approx(cx + cw - 20, abs=1)
+    slider = _in(rows[1], "settingSlider")
+    value = _in(rows[1], "settingSliderValue")
+    assert slider.property("width") == pytest.approx(200, abs=1)
+    assert value.property("width") == pytest.approx(24, abs=1)
+    assert value.property("text") == "2"
+    template = _in(find(page, "settingsTemplateRow"), "settingField")
+    assert template.property("width") == pytest.approx(320, abs=1)
+    assert _right(template) == pytest.approx(cx + cw - 20, abs=1)
+    assert template.property("text") == TEMPLATE
+    links = named_items(page, "settingsVariable")
+    assert [link.property("text") for link in links] == ["{title}", "{chapter}", "{source}",
+                                                         "{date}"]
+    preview_row = find(page, "settingsPreviewRow")
+    assert preview_row.property("value") == "Chainsaw Man - Chapter 0001.000.pdf"
+    assert find(page, "settingsFooter").property("visible") is True
+    assert find(page, "settingsImageLine").property("visible") is False
+    assert find(page, "settingsFormatNote").property("visible") is False
+    assert_quiet(quick_window)
+
+
+# 24
+def test_a_theme_card_switches_the_theme_at_once_and_marks_itself(
+        qtbot, general, quick_window, find, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    page = _open(qtbot, quick_window, find)
+    light, dark = find(page, "themeCard_light"), find(page, "themeCard_dark")
+    assert _in(dark, "themeSelected").property("visible") is True
+    assert _in(dark, "themeCardRing").property("visible") is True
+    assert _in(light, "themeSelected").property("visible") is False
+    assert (light.property("activeFocusOnTab"), dark.property("activeFocusOnTab")) == (
+        False, True)
+    assert _accessible(light).property("name") == "Light theme"
+    assert _accessible(dark).property("checked") is True
+    _click(quick_window, light)
+    qtbot.waitUntil(lambda: general.appearance.theme == "light", timeout=2000)
+    assert _in(light, "themeSelected").property("visible") is True
+    assert _in(light, "themeCardRing").property("visible") is True
+    assert _in(dark, "themeCardRing").property("visible") is False
+    assert _accessible(light).property("checked") is True
+    light.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Right)
+    qtbot.waitUntil(lambda: general.appearance.theme == "dark", timeout=2000)
+    assert dark.property("activeFocus") is True
+    _key(quick_window, Qt.Key.Key_Up)
+    qtbot.waitUntil(lambda: general.appearance.theme == "light", timeout=2000)
+    assert light.property("activeFocus") is True
+    general.appearance.setTheme("dark")  # the focused card is not the current one now
+    _key(quick_window, Qt.Key.Key_Space)
+    qtbot.waitUntil(lambda: general.appearance.theme == "light", timeout=2000)
+    assert_quiet(quick_window)
+
+
+# 25
+def test_the_theme_is_not_part_of_the_draft(qtbot, general, quick_window, find,
+                                            assert_quiet):
+    page = _open(qtbot, quick_window, find)
+    _click(quick_window, find(page, "themeCard_light"))
+    qtbot.waitUntil(lambda: general.appearance.theme == "light", timeout=2000)
+    assert general.vm.dirty is False
+    assert find(page, "settingsSaveText").property("text") == "All changes saved"
+    general.vm.set("data_saver", True)
+    general.vm.discard()
+    assert general.appearance.theme == "light"
+    assert_quiet(quick_window)
+
+
+# 26
+def test_images_shows_the_image_types_and_another_format_hides_them(
+        qtbot, general, quick_window, find, named_items, assert_quiet):
+    page = _open(qtbot, quick_window, find)
+    switch = find(page, "settingsFormat")
+    line = find(page, "settingsImageLine")
+    segments = named_items(switch, "segment")
+    _click(quick_window, segments[4])
+    qtbot.waitUntil(lambda: line.property("visible") is True, timeout=2000)
+    assert general.vm.values["output_format"] == "jpg"
+    assert switch.property("value") == "images"
+    types = find(page, "settingsImageType")
+    assert types.property("value") == "jpg"
+    assert _scene(line).y() - _bottom(switch) == pytest.approx(8, abs=1)
+    _click(quick_window, named_items(types, "segment")[2])
+    qtbot.waitUntil(lambda: general.vm.values["output_format"] == "webp", timeout=2000)
+    _click(quick_window, segments[0])
+    qtbot.waitUntil(lambda: line.property("visible") is False, timeout=2000)
+    assert general.vm.values["output_format"] == "pdf"
+    _click(quick_window, segments[4])
+    qtbot.waitUntil(lambda: general.vm.values["output_format"] == "webp", timeout=2000)
+    assert_quiet(quick_window)
+
+
+# 27
+def test_a_variable_is_inserted_at_the_cursor(qtbot, general, quick_window, find,
+                                              named_items, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    page = _open(qtbot, quick_window, find)
+    field = _in(find(page, "settingsTemplateRow"), "settingField")
+    links = {link.property("text"): link for link in named_items(page, "settingsVariable")}
+    field.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Home)
+    _click(quick_window, links["{source}"])
+    qtbot.waitUntil(lambda: field.property("text") == "{source}" + TEMPLATE, timeout=2000)
+    assert field.property("cursorPosition") == len("{source}")
+    assert field.property("activeFocus") is True
+    assert general.vm.values["naming_template"] == "{source}" + TEMPLATE
+    # A selection is replaced: select "{title}" after the inserted text.
+    for _ in range(len("{title}")):
+        _key(quick_window, Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+    _click(quick_window, links["{date}"])
+    expected = "{source}{date}" + TEMPLATE[len("{title}"):]
+    qtbot.waitUntil(lambda: field.property("text") == expected, timeout=2000)
+    assert general.vm.values["naming_template"] == expected
+    assert _accessible(links["{date}"]).property("name") == "Insert {date}"
+    assert_quiet(quick_window)
+
+
+# 28
+def test_the_preview_changes_while_typing(qtbot, general, quick_window, find, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    page = _open(qtbot, quick_window, find)
+    field = _in(find(page, "settingsTemplateRow"), "settingField")
+    preview = find(page, "settingsPreviewRow")
+    field.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_End)
+    _type(quick_window, "x")
+    qtbot.waitUntil(
+        lambda: preview.property("value") == "Chainsaw Man - Chapter 0001.000x.pdf",
+        timeout=2000)
+    general.g.setFormat("epub")
+    qtbot.waitUntil(
+        lambda: preview.property("value") == "Chainsaw Man - Chapter 0001.000x.epub",
+        timeout=2000)
+    assert general.vm.dirty is True
+    assert_quiet(quick_window)
+
+
+# 29
+def test_the_slider_shows_its_value_and_takes_arrow_keys(qtbot, general, quick_window, find,
+                                                        assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    page = _open(qtbot, quick_window, find)
+    row = find(page, "settingsConcurrentRow")
+    slider, value = _in(row, "settingSlider"), _in(row, "settingSliderValue")
+    assert (slider.property("from"), slider.property("to")) == (1, 8)
+    assert row.property("hint") == "Chapters downloading at once, at most 2 from one source."
+    slider.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Right)
+    qtbot.waitUntil(lambda: value.property("text") == "3", timeout=2000)
+    assert general.vm.values["max_concurrent"] == 3
+    assert general.vm.save() is True
+    assert general.config.get("gui.max_concurrent_downloads") == 3
+    assert general.vm._controller.worker.limits == [3]
+    assert_quiet(quick_window)
+
+
+# 30
+def test_browse_fills_the_field(qtbot, general, quick_window, find, assert_quiet):
+    page = _open(qtbot, quick_window, find)
+    row = find(page, "settingsDirectoryRow")
+    field = _in(row, "settingField")
+    assert field.property("text") == str(general.folder)
+    chosen = str(general.tmp / "Comics")
+    general.pickers.answers = [chosen]
+    _click(quick_window, find(page, "settingsBrowse"))
+    qtbot.waitUntil(lambda: field.property("text") == chosen, timeout=2000)
+    assert general.pickers.calls == [("folder", "Select the download directory",
+                                      str(general.folder), "")]
+    assert row.property("hint") == "Chapters already downloaded stay in the old folder."
+    assert general.vm.dirty is True and general.config.saves == 0
+    assert_quiet(quick_window)
+
+
+# 31
+def test_tab_order_of_the_general_tab(qtbot, general, quick_window, find, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    page = _open(qtbot, quick_window, find)
+    find(page, "settingsTab_general").forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    seen = []
+    for _ in range(14):
+        _key(quick_window, Qt.Key.Key_Tab)
+        seen.append(_focused(quick_window))
+    assert seen == ["themeCard_dark", "segment", "settingField", "settingsBrowse",
+                    "settingSlider", "settingToggle", "settingField", "settingsVariable",
+                    "settingsVariable", "settingsVariable", "settingsVariable",
+                    "settingsReset", "settingsDiscard", "settingsSave"]
+    assert_quiet(quick_window)
+
+
+# 32
+def test_the_settings_tab_opens_the_real_page(qtbot, general, quick_window, find, named_items,
+                                              assert_quiet):
+    window = quick_window.window
+    (tab,) = [t for t in named_items(window, "tab") if t.property("page") == "settings"]
+    _click(quick_window, tab)
+    qtbot.waitUntil(lambda: quick_window.services.nav.page == "settings", timeout=2000)
+    page = find(window, "page_settings")
+    heading = find(page, "settingsHeading")
+    qtbot.waitUntil(lambda: heading.property("width") > 0, timeout=2000)
+    assert heading.property("text") == "Settings"
+    assert named_items(window, "pagePending") == []
+    assert named_items(window, "pageTitle") == []
+    assert find(page, "settingsTab_general").property("text") == "General"
+    assert_quiet(quick_window)
