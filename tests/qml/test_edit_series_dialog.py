@@ -110,6 +110,10 @@ def test_change_add_one_and_edit_open_the_dialog(qtbot, editing, page, quick_win
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
+    change, add_one = find(page, "sourcesChange"), find(page, "sourcesAddBackup")
+    # The sources card places its rows on its next polish; until then
+    # "Add one" lies over "Change" and takes its click.
+    qtbot.waitUntil(lambda: _scene(add_one).y() >= _bottom(change), timeout=2000)
     for name in ("sourcesChange", "detailEdit"):
         control = find(page, name)
         _click(quick_window, control)
@@ -124,7 +128,6 @@ def test_change_add_one_and_edit_open_the_dialog(qtbot, editing, page, quick_win
         wait_depth(qtbot, quick_window, 0)
         qtbot.waitUntil(lambda: control.property("activeFocus") is True, timeout=2000)
 
-    add_one = find(page, "sourcesAddBackup")
     assert (add_one.property("visible"), add_one.property("text")) == (True, "Add one")
     _click(quick_window, add_one)
     dialog = wait_dialog(qtbot, quick_window, find, "editLoader", "editDialog")

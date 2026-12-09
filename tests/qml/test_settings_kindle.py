@@ -132,6 +132,18 @@ def test_the_tab_follows_the_prototype(qtbot, kindle, quick_window, find, named_
     assert title.property("text") == "Delivery"
     assert title.property("font").pixelSize() == 26
     right = cx + cw - 20
+    fields = [_in(find(page, name), "settingField")
+              for name in ("settingsKindleRow", "settingsSenderRow", "settingsPasswordRow")]
+    login, send = find(page, "settingsCheckLogin"), find(page, "settingsSendTest")
+    server = find(page, "settingsMailServer")
+
+    def placed():
+        # The rows and the section shown with the mode are placed on the
+        # next polish.
+        return (all(abs(_right(item) - right) <= 1 for item in fields + [send])
+                and abs(_scene(server).y() - _bottom(delivery) - 26) <= 1)
+
+    qtbot.waitUntil(placed, timeout=2000)
     mode = _in(find(page, "settingsModeRow"), "settingSegments")
     assert _right(mode) == pytest.approx(right, abs=1)
     assert mode.property("height") == pytest.approx(33, abs=2)
@@ -143,16 +155,13 @@ def test_the_tab_follows_the_prototype(qtbot, kindle, quick_window, find, named_
     assert [s.property("text") for s in scope_segments] == ["Only manga I choose",
                                                             "Every manga in my library"]
     assert _scene(scope_segments[0]).y() == pytest.approx(_scene(scope_segments[1]).y(), abs=1)
-    for name in ("settingsKindleRow", "settingsSenderRow", "settingsPasswordRow"):
-        field = _in(find(page, name), "settingField")
+    for field in fields:
         assert field.property("width") == pytest.approx(260, abs=1)
         assert field.property("height") == pytest.approx(32, abs=3)
         assert _right(field) == pytest.approx(right, abs=1)
-    login, send = find(page, "settingsCheckLogin"), find(page, "settingsSendTest")
     assert _right(send) == pytest.approx(right, abs=1)
     assert _scene(send).x() - _right(login) == pytest.approx(16, abs=1)
     assert login.property("height") == pytest.approx(30, abs=2)
-    server = find(page, "settingsMailServer")
     assert server.property("visible") is True
     assert _scene(server).y() - _bottom(delivery) == pytest.approx(26, abs=1)
     assert len([row for row in named_items(server, "settingRow") if row.property("visible")]) == 5
@@ -209,7 +218,7 @@ def test_the_password_field_hides_its_text_and_starts_empty(qtbot, kindle, quick
 
 # 28
 def test_a_test_result_shows_in_the_row_in_its_tone(qtbot, kindle, quick_window, find,
-                                                     assert_quiet):
+                                                     reveal, tone_color, assert_quiet):
     page = _open(qtbot, quick_window, find)
     _email(qtbot, kindle, page, find)
     for key, value in (("sender_email", "me@mail.example"), ("app_password", "abcdefgh")):
@@ -218,6 +227,7 @@ def test_a_test_result_shows_in_the_row_in_its_tone(qtbot, kindle, quick_window,
     login = find(page, "settingsCheckLogin")
     width = login.property("width")
     assert result.property("visible") is False
+    reveal(login)
     _click(quick_window, login)
     qtbot.waitUntil(lambda: login.property("text") == "Signing in…", timeout=2000)
     assert login.property("width") == pytest.approx(width, abs=1)
@@ -225,13 +235,14 @@ def test_a_test_result_shows_in_the_row_in_its_tone(qtbot, kindle, quick_window,
     kindle.finish()
     qtbot.waitUntil(lambda: result.property("text") == "Signed in", timeout=2000)
     assert result.property("visible") is True
-    assert result.property("color") == result.property("pal").property("accent")
+    assert result.property("color") == tone_color(result, "accent")
     assert result.property("font").weight() >= 600
     kindle.answer.error = kindle.auth_error("535 not accepted")
+    reveal(login)
     _click(quick_window, login)
     kindle.finish()
     qtbot.waitUntil(lambda: result.property("text") == "Sign-in failed", timeout=2000)
-    assert result.property("color") == result.property("pal").property("red")
+    assert result.property("color") == tone_color(result, "red")
     assert_quiet(quick_window)
 
 

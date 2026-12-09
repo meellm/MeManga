@@ -92,28 +92,34 @@ def test_the_tab_follows_the_prototype(qtbot, tuning, quick_window, find, assert
     assert chip.property("visible") is True
     check = find(page, "settingsScraperCheck")
     assert check.property("visible") is True
+    # The row places its controls on its next polish.
+    qtbot.waitUntil(lambda: _right(chip) <= _scene(check).x() - 15, timeout=2000)
     assert _right(check) == pytest.approx(right, abs=1)
-    assert _right(chip) <= _scene(check).x() - 15
+    assert _scene(check).x() - _right(chip) == pytest.approx(16, abs=1)
     time_row = find(page, "settingsTimeRow")
     qtbot.waitUntil(lambda: time_row.property("visible") is True, timeout=2000)
-    assert _scene(_in(time_row, "settingLabel")).x() == pytest.approx(cx + 20 + 22, abs=1)
     time_field = _in(time_row, "settingField")
+    check_now = find(page, "settingsCheckNow")
+    command = _in(find(page, "settingsCommandRow"), "settingField")
+    # Rows just shown place their controls on their next polish.
+    qtbot.waitUntil(lambda: all(abs(_right(item) - right) <= 1
+                                for item in (time_field, check_now, command)), timeout=2000)
+    assert _scene(_in(time_row, "settingLabel")).x() == pytest.approx(cx + 20 + 22, abs=1)
     assert time_field.property("width") == pytest.approx(90, abs=1)
     assert _right(time_field) == pytest.approx(right, abs=1)
-    check_now = find(page, "settingsCheckNow")
     assert check_now.property("text") == "Check now"
     assert _right(check_now) == pytest.approx(right, abs=1)
     assert check_now.property("height") == pytest.approx(30, abs=2)
     threshold = _in(find(page, "settingsThresholdRow"), "settingField")
     assert threshold.property("width") == pytest.approx(70, abs=1)
-    command = _in(find(page, "settingsCommandRow"), "settingField")
     assert command.property("width") == pytest.approx(340, abs=1)
     assert _right(command) == pytest.approx(right, abs=1)
     assert_quiet(quick_window)
 
 
 # 29
-def test_child_rows_follow_their_switches(qtbot, tuning, quick_window, find, assert_quiet):
+def test_child_rows_follow_their_switches(qtbot, tuning, quick_window, find, reveal,
+                                          assert_quiet):
     page = _open(qtbot, quick_window, find)
     rows = {name: find(page, name) for name in ("settingsTimeRow", "settingsThresholdRow",
                                                  "settingsCommandRow", "settingsPostFailRow")}
@@ -122,6 +128,7 @@ def test_child_rows_follow_their_switches(qtbot, tuning, quick_window, find, ass
         tuning.vm.set(key, True)
     qtbot.waitUntil(lambda: all(row.property("visible") for row in rows.values()), timeout=2000)
     toggle = _in(find(page, "settingsPostRow"), "settingToggle")
+    reveal(toggle)
     _click(quick_window, toggle)
     qtbot.waitUntil(lambda: not rows["settingsCommandRow"].property("visible"), timeout=2000)
     assert rows["settingsPostFailRow"].property("visible") is False
@@ -131,7 +138,7 @@ def test_child_rows_follow_their_switches(qtbot, tuning, quick_window, find, ass
 
 # 30
 def test_the_scraper_row_shows_the_buttons_of_its_state(qtbot, tuning, quick_window, find,
-                                                        assert_quiet):
+                                                        tone_color, assert_quiet):
     page = _open(qtbot, quick_window, find)
     changes, check, update = (find(page, name) for name in (
         "settingsScraperChanges", "settingsScraperCheck", "settingsScraperUpdate"))
@@ -143,24 +150,25 @@ def test_the_scraper_row_shows_the_buttons_of_its_state(qtbot, tuning, quick_win
     qtbot.waitUntil(lambda: update.property("visible") is True, timeout=2000)
     assert check.property("visible") is False
     assert update.property("text") == "Update now"
-    assert status.property("color") == status.property("pal").property("amber")
+    assert status.property("color") == tone_color(status, "amber")
     assert_quiet(quick_window)
 
 
 # 31
 def test_the_schedule_row_shows_a_result_and_remove(qtbot, tuning, quick_window, find,
-                                                    assert_quiet):
+                                                    reveal, tone_color, assert_quiet):
     page = _open(qtbot, quick_window, find)
     result = find(page, "settingsScheduleResult")
     remove = find(page, "settingsScheduleRemove")
     assert result.property("text").startswith("Shows whether your system's scheduler")
     assert remove.property("visible") is False
     status = find(page, "settingsScheduleStatus")
+    reveal(status)
     _click(quick_window, status)
     qtbot.waitUntil(lambda: status.property("text") == "Checking…", timeout=2000)
     tuning.finish()
     qtbot.waitUntil(lambda: result.property("text") == "Cron installed", timeout=2000)
-    assert result.property("color") == result.property("pal").property("accent")
+    assert result.property("color") == tone_color(result, "accent")
     assert remove.property("visible") is True
     assert status.property("text") == "Status"
     assert_quiet(quick_window)

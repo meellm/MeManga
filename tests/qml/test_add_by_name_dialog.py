@@ -170,6 +170,8 @@ def test_the_pick_card_follows_the_prototype(qtbot, adding, quick_window, find, 
                                                                           abs=1)
     primary = _one(named_items, card, "pickPrimary")
     backup = _one(named_items, card, "pickBackup")
+    # The row places the two sources on its next polish.
+    qtbot.waitUntil(lambda: _scene(backup).x() > _scene(primary).x(), timeout=2000)
     assert primary.property("width") == pytest.approx(217, abs=1)
     assert _scene(backup).x() - _scene(primary).x() == pytest.approx(217 + 18, abs=1)
     assert _scene(backup).y() == pytest.approx(_scene(primary).y(), abs=1)

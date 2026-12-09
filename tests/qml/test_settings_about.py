@@ -132,7 +132,9 @@ def test_the_tab_follows_the_prototype(qtbot, about, quick_window, find, assert_
     title = _in(section, "settingsSectionTitle")
     card = _in(section, "settingsCard")
     assert title.property("text") == "About MeManga"
-    qtbot.waitUntil(lambda: abs(_scene(title).y() - cy) <= 1, timeout=2000)
+    # The section puts its card under the title when it is laid out.
+    qtbot.waitUntil(lambda: abs(_scene(title).y() - cy) <= 1
+                    and _scene(card).y() > _bottom(title), timeout=2000)
     assert _scene(card).y() - _bottom(title) == pytest.approx(10, abs=1)
     version = find(page, "settingsVersion")
     assert version.property("value") == about.ab.versionText
@@ -159,21 +161,29 @@ def test_the_tab_follows_the_prototype(qtbot, about, quick_window, find, assert_
 
 # 13
 def test_show_details_lists_the_rows_and_hide_removes_them(qtbot, about, quick_window, find,
-                                                          named_items, assert_quiet):
+                                                          named_items, reveal, assert_quiet):
     page = _open(qtbot, quick_window, find, about)
     toggle = find(page, "settingsDiagnosticsToggle")
     listing = find(page, "settingsDiagnosticsList")
     assert toggle.property("text") == "Show details"
     assert listing.property("visible") is False
+    reveal(toggle)
     _click(quick_window, toggle)
     qtbot.waitUntil(lambda: listing.property("visible") is True, timeout=2000)
     assert toggle.property("text") == "Hide details"
-    qtbot.waitUntil(lambda: len(named_items(listing, "settingsDiagnosticsLine")) == 10,
-                    timeout=2000)
+
+    def listed():
+        # The list's column places its new lines on its next polish.
+        lines = named_items(listing, "settingsDiagnosticsLine")
+        return (len(lines) == 10 and len({round(_scene(line).y()) for line in lines}) == 10
+                and abs(_scene(listing).y() - _bottom(toggle) - 8) <= 1)
+
+    qtbot.waitUntil(listed, timeout=2000)
     lines = named_items(listing, "settingsDiagnosticsLine")
     tops = [_scene(line).y() for line in lines]
     assert tops == sorted(tops) and len(set(tops)) == 10
     assert _scene(listing).y() - _bottom(toggle) == pytest.approx(8, abs=1)
+    reveal(toggle)
     _click(quick_window, toggle)
     qtbot.waitUntil(lambda: listing.property("visible") is False, timeout=2000)
     assert toggle.property("text") == "Show details"
@@ -182,9 +192,10 @@ def test_show_details_lists_the_rows_and_hide_removes_them(qtbot, about, quick_w
 
 # 14
 def test_copy_changes_its_label_without_moving_the_row(qtbot, about, quick_window, find,
-                                                       assert_quiet):
+                                                       reveal, assert_quiet):
     page = _open(qtbot, quick_window, find, about)
     copy = find(page, "settingsCopyDiagnostics")
+    reveal(copy)
     before = _box(copy)
     _click(quick_window, copy)
     qtbot.waitUntil(lambda: copy.property("text") == "Copied", timeout=2000)
@@ -199,7 +210,7 @@ def test_copy_changes_its_label_without_moving_the_row(qtbot, about, quick_windo
 
 # 15
 def test_the_paths_can_be_selected_and_are_read_only(qtbot, about, quick_window, find,
-                                                     assert_quiet):
+                                                     reveal, assert_quiet):
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
@@ -217,8 +228,10 @@ def test_the_paths_can_be_selected_and_are_read_only(qtbot, about, quick_window,
     assert downloads.property("selectedText") == about.config.download_dir
     _key(quick_window, Qt.Key.Key_X)
     assert downloads.property("text") == about.config.download_dir
-    _click(quick_window, _in(find(page, "settingsAboutDownloads"), "settingPathOpen"))
-    _click(quick_window, _in(find(page, "settingsAboutConfig"), "settingPathOpen"))
+    for name in ("settingsAboutDownloads", "settingsAboutConfig"):
+        button = _in(find(page, name), "settingPathOpen")
+        reveal(button)
+        _click(quick_window, button)
     assert [str(path) for path in about.opened] == [
         about.config.download_dir, str(about.config.config_path).rpartition("/")[0]]
     assert_quiet(quick_window)

@@ -64,11 +64,13 @@ def test_the_tab_follows_the_prototype(qtbot, reading, quick_window, find, named
     content = find(page, "settingsContent")
     cx, cy, cw, _ch = _box(content)
     defaults = find(page, "settingsDefaults")
-    qtbot.waitUntil(lambda: abs(_scene(defaults).y() - cy) <= 1, timeout=2000)
     title = _in(defaults, "settingsSectionTitle")
+    card = _in(defaults, "settingsCard")
+    # The section puts its card under the title when it is laid out.
+    qtbot.waitUntil(lambda: abs(_scene(defaults).y() - cy) <= 1
+                    and _scene(card).y() > _bottom(title), timeout=2000)
     assert title.property("text") == "Defaults"
     assert title.property("font").pixelSize() == 26
-    card = _in(defaults, "settingsCard")
     assert _scene(card).y() - _bottom(title) == pytest.approx(10, abs=1)
     right = cx + cw - 20
     expected = {"settingsLayoutRow": 3, "settingsDirectionRow": 2, "settingsFitRow": 4,
@@ -96,14 +98,16 @@ def test_the_tab_follows_the_prototype(qtbot, reading, quick_window, find, named
 
 # 16
 def test_a_choice_makes_the_footer_dirty_and_save_keeps_it(qtbot, reading, quick_window, find,
-                                                           named_items, assert_quiet):
+                                                           named_items, reveal, assert_quiet):
     page = _open(qtbot, quick_window, find)
     segments = named_items(find(page, "settingsBackgroundRow"), "segment")
     (dark,) = [s for s in segments if s.property("text") == "Always dark"]
+    reveal(dark)
     _click(quick_window, dark)
     qtbot.waitUntil(lambda: reading.vm.dirty is True, timeout=2000)
     assert reading.appearance.readerBackground == "theme"
     save = find(page, "settingsSave")
+    reveal(save)
     _click(quick_window, save)
     qtbot.waitUntil(lambda: reading.vm.dirty is False, timeout=2000)
     assert reading.appearance.readerBackground == "dark"

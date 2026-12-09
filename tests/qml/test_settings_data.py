@@ -125,10 +125,19 @@ def test_the_section_follows_the_prototype(qtbot, data, quick_window, find, asse
     section = find(page, "settingsData")
     downloads = _in(find(page, "settingsDownloadsAdvanced"), "settingsCard")
     title = _in(section, "settingsSectionTitle")
-    assert title.property("text") == "Data"
-    assert _scene(title).y() - _bottom(downloads) == pytest.approx(26, abs=1)
     buttons = [find(page, name) for name in ("settingsExport", "settingsImportMerge",
                                              "settingsImportReplace")]
+
+    def placed():
+        # The panel's column and the rows place their items on the next
+        # polish.
+        return (abs(_scene(title).y() - _bottom(downloads) - 26) <= 1
+                and abs(_right(buttons[-1]) - right) <= 1
+                and _scene(buttons[1]).x() > _right(buttons[0]))
+
+    qtbot.waitUntil(placed, timeout=2000)
+    assert title.property("text") == "Data"
+    assert _scene(title).y() - _bottom(downloads) == pytest.approx(26, abs=1)
     assert [b.property("text") for b in buttons] == ["Export", "Import (merge)",
                                                      "Import (replace)"]
     assert len({round(_scene(b).y()) for b in buttons}) == 1
@@ -139,6 +148,8 @@ def test_the_section_follows_the_prototype(qtbot, data, quick_window, find, asse
     qtbot.waitUntil(lambda: cache.property("value") == "182 MB of 500 MB", timeout=2000)
     chip = _in(cache, "settingValue")
     clear = find(page, "settingsClearCache")
+    # The new value resizes the chip: the row places it again.
+    qtbot.waitUntil(lambda: abs(_scene(clear).x() - _right(chip) - 16) <= 1, timeout=2000)
     assert _right(clear) == pytest.approx(right, abs=1)
     assert _scene(clear).x() - _right(chip) == pytest.approx(16, abs=1)
     limit = _in(find(page, "settingsCacheLimitRow"), "settingField")
@@ -157,13 +168,14 @@ def test_the_section_follows_the_prototype(qtbot, data, quick_window, find, asse
 
 # 35
 def test_a_running_backup_shows_its_status_in_place_of_the_buttons(qtbot, data, quick_window,
-                                                                   find, assert_quiet):
+                                                                   find, reveal, assert_quiet):
     page = _open(qtbot, quick_window, find)
     export, status, cancel = (find(page, name) for name in (
         "settingsExport", "settingsBackupStatus", "settingsBackupCancel"))
     assert (export.property("visible"), status.property("visible"),
             cancel.property("visible")) == (True, False, False)
     data.pickers.answers = [str(data.folder / "backup.json")]
+    reveal(export)
     _click(quick_window, export)
     qtbot.waitUntil(lambda: status.property("visible") is True, timeout=2000)
     assert status.property("text") == "Exporting…"
@@ -174,12 +186,15 @@ def test_a_running_backup_shows_its_status_in_place_of_the_buttons(qtbot, data, 
     # A merge waiting for the trackers: the status and Cancel.
     data.trackers.free = False
     data.pickers.answers = [_backup(data.folder / "in.json")]
-    _click(quick_window, find(page, "settingsImportMerge"))
+    merge = find(page, "settingsImportMerge")
+    reveal(merge)
+    _click(quick_window, merge)
     data.finish()
     qtbot.waitUntil(lambda: cancel.property("visible") is True, timeout=2000)
     assert status.property("text") == "Waiting for the tracker sync to finish…"
-    assert _right(cancel) == pytest.approx(_box(find(page, "settingsContent"))[0]
-                                           + _box(find(page, "settingsContent"))[2] - 20, abs=1)
+    cx, _cy, cw, _ch = _box(find(page, "settingsContent"))
+    qtbot.waitUntil(lambda: abs(_right(cancel) - (cx + cw - 20)) <= 1, timeout=2000)
+    reveal(cancel)
     _click(quick_window, cancel)
     qtbot.waitUntil(lambda: export.property("visible") is True, timeout=2000)
     assert data.trackers.calls == ["pause", "resume"]
@@ -188,9 +203,11 @@ def test_a_running_backup_shows_its_status_in_place_of_the_buttons(qtbot, data, 
 
 
 # 36
-def test_install_opens_the_dialog(qtbot, data, quick_window, find, assert_quiet):
+def test_install_opens_the_dialog(qtbot, data, quick_window, find, reveal, assert_quiet):
     page = _open(qtbot, quick_window, find)
-    _click(quick_window, find(page, "settingsInstallBrowsers"))
+    install = find(page, "settingsInstallBrowsers")
+    reveal(install)
+    _click(quick_window, install)
     dialog = wait_dialog(qtbot, quick_window, find, "browserInstallLoader",
                          "browserInstallDialog")
     assert dialog is not None

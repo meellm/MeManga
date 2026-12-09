@@ -251,6 +251,60 @@ def enum_value(quick_window, snippet):
     return read
 
 
+TONE_PROBE = """import QtQuick
+QtObject {
+    property QtObject target: null
+    property string tone: ""
+    readonly property color value: target && target.pal && tone ? target.pal[tone]
+                                                                 : "transparent"
+}
+"""
+
+
+@pytest.fixture
+def tone_color(quick_window, snippet):
+    """tone_color(item, tone): the colour ``tone`` of ``item``'s palette,
+    read in QML (PySide has no converter for the QML-defined ``Scheme``,
+    so ``item.property("pal")`` cannot be read)."""
+    def read(item, tone):
+        probe = snippet(quick_window.engine, TONE_PROBE)
+        probe.setProperty("target", item)
+        probe.setProperty("tone", tone)
+        return probe.property("value")
+    return read
+
+
+@pytest.fixture
+def reveal(qtbot):
+    """reveal(item): scrolls the page scroller that holds ``item`` the
+    least distance that shows it with a 12 px margin (the scroller's own
+    rule for a control reached with Tab) and waits until it is in view.
+    A click lands only on what the window shows."""
+    from PySide6.QtCore import QPointF
+
+    def show(item):
+        scroller = item.parentItem()
+        while scroller is not None and scroller.objectName() != "pageScroller":
+            scroller = scroller.parentItem()
+        assert scroller is not None, "no page scroller holds " + item.objectName()
+
+        def span():
+            # In the scroller's own coordinates: where the item shows now.
+            top = item.mapToItem(scroller, QPointF(0, 0)).y()
+            return top, top + item.height()
+
+        top, bottom = span()
+        offset, height = scroller.property("contentY"), scroller.height()
+        target = offset
+        if top - 12 < 0:
+            target = max(0.0, offset + top - 12)
+        elif bottom + 12 > height:
+            target = min(scroller.property("maxContentY"), offset + bottom + 12 - height)
+        scroller.setProperty("contentY", target)
+        qtbot.waitUntil(lambda: span()[0] >= 0 and span()[1] <= height, timeout=2000)
+    return show
+
+
 @pytest.fixture
 def assert_quiet():
     """assert_quiet(quick_window): the engine reported no warning."""
