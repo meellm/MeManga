@@ -142,8 +142,10 @@ def test_the_tab_follows_the_prototype(qtbot, general, quick_window, find, named
     light, dark = find(page, "themeCard_light"), find(page, "themeCard_dark")
 
     def placed():
+        # The column puts the cards under the title when it is laid out.
         return (abs(_scene(title).x() - cx) <= 1 and abs(_scene(title).y() - cy) <= 1
-                and abs(light.property("width") - (cw - 14) / 2) <= 1)
+                and abs(light.property("width") - (cw - 14) / 2) <= 1
+                and _scene(light).y() > _bottom(title))
 
     qtbot.waitUntil(placed, timeout=2000)
     assert title.property("text") == "Appearance"
@@ -369,12 +371,13 @@ def test_browse_fills_the_field(qtbot, general, quick_window, find, assert_quiet
 
 
 # 31
-def test_tab_order_of_the_general_tab(qtbot, general, quick_window, find, assert_quiet):
+def test_tab_order_of_the_general_tab(qtbot, general, quick_window, find, rail_tab,
+                                      assert_quiet):
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
     page = _open(qtbot, quick_window, find)
-    find(page, "settingsTab_general").forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    rail_tab(page, "general").forceActiveFocus(Qt.FocusReason.TabFocusReason)
     seen = []
     for _ in range(14):
         _key(quick_window, Qt.Key.Key_Tab)
@@ -388,7 +391,7 @@ def test_tab_order_of_the_general_tab(qtbot, general, quick_window, find, assert
 
 # 32
 def test_the_settings_tab_opens_the_real_page(qtbot, general, quick_window, find, named_items,
-                                              assert_quiet):
+                                              rail_tab, assert_quiet):
     window = quick_window.window
     (tab,) = [t for t in named_items(window, "tab") if t.property("page") == "settings"]
     _click(quick_window, tab)
@@ -399,5 +402,5 @@ def test_the_settings_tab_opens_the_real_page(qtbot, general, quick_window, find
     assert heading.property("text") == "Settings"
     assert named_items(window, "pagePending") == []
     assert named_items(window, "pageTitle") == []
-    assert find(page, "settingsTab_general").property("text") == "General"
+    assert rail_tab(page, "general").property("text") == "General"
     assert_quiet(quick_window)

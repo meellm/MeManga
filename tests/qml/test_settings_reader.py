@@ -113,13 +113,14 @@ def test_a_choice_makes_the_footer_dirty_and_save_keeps_it(qtbot, reading, quick
 
 
 # 17
-def test_tab_order_of_the_reader_tab(qtbot, reading, quick_window, find, assert_quiet):
+def test_tab_order_of_the_reader_tab(qtbot, reading, quick_window, find, rail_tab,
+                                     assert_quiet):
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
     page = _open(qtbot, quick_window, find)
     reading.vm.set("click_zones", False)  # dirty: Discard is present
-    find(page, "settingsTab_reader").forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    rail_tab(page, "reader").forceActiveFocus(Qt.FocusReason.TabFocusReason)
     seen = []
     for _ in range(14):
         _key(quick_window, Qt.Key.Key_Tab)

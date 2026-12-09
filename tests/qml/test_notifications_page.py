@@ -57,7 +57,8 @@ class State:
 @pytest.fixture
 def noting(quick_services):
     """The view-model over a fake controller with the services' nav,
-    dialogs and error details, installed before the page is built."""
+    dialogs and error details, installed before the page is built; the
+    light theme."""
     from memanga.gui.events import EventBus
     from memanga.gui.quick.core.notifier import Notifier
     from memanga.gui.quick.viewmodels.notifications import NotificationsViewModel
@@ -72,6 +73,7 @@ def noting(quick_services):
     vm = NotificationsViewModel(controller, quick_services.nav, quick_services.dialogs,
                                 quick_services.error_details, clock=lambda: NOW)
     quick_services.notifications = vm
+    quick_services.appearance.setTheme("light")
     made = SimpleNamespace(vm=vm, state=state, toasts=toasts)
     yield made
     vm.close()
@@ -123,11 +125,16 @@ def test_the_page_follows_the_history_look(qtbot, noting, quick_window, find, na
     rows = _rows(qtbot, named_items, page, 3)
     back, header = find(page, "backButton"), find(page, "notificationsHeader")
     filt = find(page, "notificationsFilter")
+    status = find(page, "notificationsStatus")
+    mark = find(page, "notificationsMarkRead")
 
     def placed():
         days = _visible(named_items, page, "notificationDay")
         rs = _visible(named_items, page, "notificationRow")
-        if len(days) != 2 or len(rs) != 3:
+        # The header's buttons show and its column puts the status line
+        # under the heading once it is laid out.
+        if (len(days) != 2 or len(rs) != 3 or not mark.property("visible")
+                or status.property("y") <= 0):
             return False
         bx, by, _bw, bh = _box(back)
         _hx, hy, _hw, hh = _box(header)
@@ -147,14 +154,13 @@ def test_the_page_follows_the_history_look(qtbot, noting, quick_window, find, na
     heading = find(page, "notificationsHeading")
     assert heading.property("text") == "Notifications"
     assert heading.property("font").pixelSize() == 60
-    status = find(page, "notificationsStatus")
     sx, sy, _sw, sh = _box(status)
     assert (sx, sy) == pytest.approx((90, _box(header)[1] + 60 + 8), abs=1)
     assert status.property("text") == "1 unread · 3 notifications"
     ax, ay, aw, ah = _box(find(page, "notificationsActions"))
     assert ax + aw == pytest.approx(1010, abs=1)
     assert ay + ah == pytest.approx(sy + sh, abs=1)
-    mark, clear = find(page, "notificationsMarkRead"), find(page, "notificationsClear")
+    clear = find(page, "notificationsClear")
     assert _scene(clear).x() - (_scene(mark).x() + mark.property("width")) == pytest.approx(
         10, abs=1)
     assert _box(filt)[0] == pytest.approx(90, abs=1)
@@ -243,14 +249,14 @@ def test_an_unread_row_is_tinted(qtbot, noting, quick_window, find, named_items,
 
 
 def test_a_long_message_stops_at_three_lines(qtbot, noting, quick_window, find, named_items,
-                                             assert_quiet):
+                                             enum_value, assert_quiet):
     noting.state.add("warn", LONG, NOW - timedelta(minutes=1))
     page = _open(qtbot, quick_window, find)
     (row,) = _rows(qtbot, named_items, page, 1)
     message = _one(named_items, row, "notificationMessage")
     qtbot.waitUntil(lambda: message.property("lineCount") == 3, timeout=2000)
     assert message.property("truncated") is True
-    assert message.property("textFormat") == 0  # Text.PlainText
+    assert enum_value(message, "textFormat") == 0  # Text.PlainText
     text = _one(named_items, row, "notificationText")
     assert row.property("height") == pytest.approx(text.property("height") + 24, abs=1)
     assert row.property("height") > 62

@@ -123,14 +123,15 @@ def _click_in(window, item):
 
 
 # 29
-def test_the_frame_follows_the_prototype(qtbot, probe, find, assert_quiet, quick_window):
+def test_the_frame_follows_the_prototype(qtbot, probe, find, rail_tab, assert_quiet,
+                                         quick_window):
     heading = find(probe, "settingsHeading")
     assert heading.property("text") == "Settings"
     assert heading.property("font").pixelSize() == 60
     assert _scene(heading).x() == pytest.approx(33, abs=1)
     rail = find(probe, "settingsRail")
-    general = find(probe, "settingsTab_general")
-    reader = find(probe, "settingsTab_reader")
+    general = rail_tab(probe, "general")
+    reader = rail_tab(probe, "reader")
     rx, ry, rw, _rh = _box(rail)
     assert (rx, rw) == pytest.approx((33, 170), abs=1)
     assert ry == pytest.approx(14 + 22 + 60 + 26, abs=1)
@@ -274,15 +275,16 @@ def test_a_refused_save_marks_the_row_and_focuses_its_field(qtbot, probe, find, 
 
 
 # 35
-def test_the_rail_takes_arrow_keys_and_tab_enters_the_panel(qtbot, probe, find, drafting,
-                                                            assert_quiet, quick_window):
+def test_the_rail_takes_arrow_keys_and_tab_enters_the_panel(qtbot, probe, find, rail_tab,
+                                                            drafting, assert_quiet,
+                                                            quick_window):
     from PySide6.QtCore import Qt
 
-    general = find(probe, "settingsTab_general")
+    general = rail_tab(probe, "general")
     general.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _press(probe, Qt.Key.Key_Down)
     qtbot.waitUntil(lambda: drafting.vm.tab == "reader", timeout=2000)
-    reader = find(probe, "settingsTab_reader")
+    reader = rail_tab(probe, "reader")
     qtbot.waitUntil(lambda: reader.property("activeFocus") is True, timeout=2000)
     _press(probe, Qt.Key.Key_Down)  # no wrap
     assert drafting.vm.tab == "reader"

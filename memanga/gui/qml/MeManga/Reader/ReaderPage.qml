@@ -61,8 +61,9 @@ FocusScope {
         pal: root.pal
         keyTarget: root.initialFocusItem
 
+        // The fade follows the motion setting, as every other one does.
         Behavior on opacity {
-            enabled: root.vm.fullscreen
+            enabled: root.vm.fullscreen && Theme.motion
 
             NumberAnimation {
                 duration: 200
@@ -218,8 +219,9 @@ FocusScope {
         pal: root.pal
         keyTarget: root.initialFocusItem
 
+        // The fade follows the motion setting, as every other one does.
         Behavior on opacity {
-            enabled: root.vm.fullscreen
+            enabled: root.vm.fullscreen && Theme.motion
 
             NumberAnimation {
                 duration: 200

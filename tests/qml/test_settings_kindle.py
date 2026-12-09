@@ -188,7 +188,7 @@ def test_send_to_kindle_shows_the_rows_and_save_to_disk_hides_them(qtbot, kindle
 
 # 27
 def test_the_password_field_hides_its_text_and_starts_empty(qtbot, kindle, quick_window, find,
-                                                           assert_quiet):
+                                                           enum_value, assert_quiet):
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
@@ -196,7 +196,7 @@ def test_the_password_field_hides_its_text_and_starts_empty(qtbot, kindle, quick
     _email(qtbot, kindle, page, find)
     field = _in(find(page, "settingsPasswordRow"), "settingField")
     assert field.property("text") == ""
-    assert field.property("echoMode") == 2  # TextInput.Password
+    assert enum_value(field, "echoMode") == 2  # TextInput.Password
     field.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _type(quick_window, "secret")
     qtbot.waitUntil(lambda: kindle.vm.values.get("app_password_set") is True, timeout=2000)
@@ -253,13 +253,14 @@ def test_a_refused_port_marks_its_row(qtbot, kindle, quick_window, find, assert_
 
 
 # 30
-def test_tab_order_of_the_kindle_tab(qtbot, kindle, quick_window, find, assert_quiet):
+def test_tab_order_of_the_kindle_tab(qtbot, kindle, quick_window, find, rail_tab,
+                                     assert_quiet):
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
     page = _open(qtbot, quick_window, find)
     _email(qtbot, kindle, page, find)
-    find(page, "settingsTab_kindle").forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    rail_tab(page, "kindle").forceActiveFocus(Qt.FocusReason.TabFocusReason)
     seen = []
     for _ in range(16):
         _key(quick_window, Qt.Key.Key_Tab)

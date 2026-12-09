@@ -17,6 +17,11 @@ Item {
     property Item fallbackFocus: null
     // The button that has the focus, kept while it is hidden.
     property Item focusedButton: null
+    // What the buttons show from. The row's own visibility follows these,
+    // never its buttons' `visible`: a child of a hidden row reads false,
+    // so the row could never show again.
+    readonly property bool canMarkRead: root.vm !== null && root.vm.canMarkRead
+    readonly property bool canClear: root.vm !== null && root.vm.canClear
     // CSS clamp(40px, 5.6vw, 60px) and line-height 1.
     readonly property real headingPx: Math.max(40, Math.min(60, 0.056 * Window.width))
     readonly property real actionsWidth: actions.visible ? actions.implicitWidth : 0
@@ -32,7 +37,7 @@ Item {
         if (!gone || gone.visible)
             return
         root.focusedButton = null
-        const next = markRead.visible ? markRead : clear.visible ? clear : root.fallbackFocus
+        const next = root.canMarkRead ? markRead : root.canClear ? clear : root.fallbackFocus
         if (next)
             next.forceActiveFocus(Qt.TabFocusReason)
     }
@@ -91,13 +96,13 @@ Item {
         x: root.wraps ? 0 : root.width - width
         y: root.height - height
         spacing: 10
-        visible: markRead.visible || clear.visible
+        visible: root.canMarkRead || root.canClear
 
         PillButton {
             id: markRead
 
             objectName: "notificationsMarkRead"
-            visible: root.vm !== null && root.vm.canMarkRead
+            visible: root.canMarkRead
             pal: root.pal
             fill: "sunk2"
             px: 13
@@ -120,7 +125,7 @@ Item {
             id: clear
 
             objectName: "notificationsClear"
-            visible: root.vm !== null && root.vm.canClear
+            visible: root.canClear
             pal: root.pal
             fill: "sunk2"
             px: 13

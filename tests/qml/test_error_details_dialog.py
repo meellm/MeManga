@@ -48,7 +48,7 @@ def _show(qtbot, quick_window, find, detailing, **kw):
 
 # 32
 def test_the_dialog_shows_notice_summary_text_and_hint(qtbot, detailing, quick_window, find,
-                                                       assert_quiet):
+                                                       enum_value, assert_quiet):
     dialog = _show(qtbot, quick_window, find, detailing, complete=False, total_chars=250_000)
     panel = find(dialog, "dialogPanel")
     assert (_scene(panel).x(), panel.property("width")) == pytest.approx((270, 560), abs=1)
@@ -65,7 +65,7 @@ def test_the_dialog_shows_notice_summary_text_and_hint(qtbot, detailing, quick_w
     assert "~/x.py" in text.property("text")
     assert text.property("readOnly") is True
     assert text.property("selectByKeyboard") is True
-    assert text.property("textFormat") == 0  # TextEdit.PlainText
+    assert enum_value(text, "textFormat") == 0  # TextEdit.PlainText
     assert find(dialog, "errorMaskHint").property("text").startswith(
         "Passwords, tokens, e-mail addresses and your home folder are masked")
     copy, close = find(dialog, "errorCopy"), find(dialog, "errorClose")

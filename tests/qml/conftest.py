@@ -169,7 +169,7 @@ def _find(window, name):
     return found
 
 
-def _load_snippet(engine, source: str):
+def _load_snippet(engine, source: str, keep: list):
     from PySide6.QtCore import QUrl
     from PySide6.QtGui import QWindow
     from PySide6.QtQml import QQmlComponent, QQmlEngine
@@ -184,8 +184,11 @@ def _load_snippet(engine, source: str):
     if isinstance(obj, QWindow):
         # A window cannot be the engine's child. Without a parent the
         # engine's garbage collector may delete it at any time: the test
-        # owns it instead (the snippet fixture deletes it).
+        # owns it instead (the snippet fixture deletes it). PySide ties the
+        # window's wrapper to the component's and marks it deleted when
+        # that one is freed: `keep` holds the component until then.
         QQmlEngine.setObjectOwnership(obj, QQmlEngine.ObjectOwnership.CppOwnership)
+        keep.append(component)
     else:
         obj.setParent(engine)  # deleted with the engine
     return obj
@@ -206,9 +209,10 @@ def snippet():
     from PySide6.QtGui import QWindow
 
     windows = []
+    components = []
 
     def load(engine, source: str):
-        obj = _load_snippet(engine, source)
+        obj = _load_snippet(engine, source, components)
         if isinstance(obj, QWindow):
             windows.append(obj)
         return obj
@@ -219,6 +223,29 @@ def snippet():
         window.deleteLater()
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     QCoreApplication.processEvents()
+    components.clear()
+
+
+ENUM_PROBE = """import QtQml
+QtObject {
+    property QtObject target: null
+    property string name: ""
+    readonly property int value: target && name ? target[name] : -1
+}
+"""
+
+
+@pytest.fixture
+def enum_value(quick_window, snippet):
+    """enum_value(item, name): the enum-typed property ``name`` of ``item``
+    as an int, read in QML (PySide cannot convert every enum, such as
+    ``Text.textFormat`` or ``TextInput.echoMode``)."""
+    def read(item, name):
+        probe = snippet(quick_window.engine, ENUM_PROBE)
+        probe.setProperty("target", item)
+        probe.setProperty("name", name)
+        return probe.property("value")
+    return read
 
 
 @pytest.fixture
@@ -262,12 +289,15 @@ def make_item(quick_window):
 
 
 def visual_descendants(item):
-    """Every item below ``item`` in the visual tree. A popup is no item
-    (older bindings hand it over as a plain QObject): its tree hangs from
-    the item that holds its content."""
-    from PySide6.QtQuick import QQuickItem
+    """Every item below ``item`` in the visual tree. A window's tree hangs
+    from its content item. A popup is no item (older bindings hand it over
+    as a plain QObject): its tree hangs from the item that holds its
+    content."""
+    from PySide6.QtQuick import QQuickItem, QQuickWindow
 
-    if not isinstance(item, QQuickItem):
+    if isinstance(item, QQuickWindow):
+        item = item.contentItem()
+    elif not isinstance(item, QQuickItem):
         item = item.property("contentItem").parentItem()
     for child in item.childItems():
         yield child
@@ -281,3 +311,14 @@ def named_items():
     def find_all(item, name):
         return [c for c in visual_descendants(item) if c.objectName() == name]
     return find_all
+
+
+@pytest.fixture
+def rail_tab(named_items):
+    """rail_tab(page, value): the settings rail's tab ``value``. The rail
+    makes its tabs with a Repeater, so ``find`` (QObject children) misses
+    them; they are looked up in the visual tree."""
+    def tab(page, value):
+        (found,) = named_items(page, "settingsTab_" + value)
+        return found
+    return tab

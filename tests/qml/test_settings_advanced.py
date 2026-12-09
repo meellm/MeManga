@@ -183,13 +183,14 @@ def test_a_bad_time_marks_its_row(qtbot, tuning, quick_window, find, assert_quie
 
 
 # 33
-def test_tab_order_of_the_advanced_tab(qtbot, tuning, quick_window, find, assert_quiet):
+def test_tab_order_of_the_advanced_tab(qtbot, tuning, quick_window, find, rail_tab,
+                                       assert_quiet):
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
     page = _open(qtbot, quick_window, find)
     tuning.vm.set("cron_enabled", True)
-    find(page, "settingsTab_advanced").forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    rail_tab(page, "advanced").forceActiveFocus(Qt.FocusReason.TabFocusReason)
     seen = []
     for _ in range(13):
         _key(quick_window, Qt.Key.Key_Tab)
