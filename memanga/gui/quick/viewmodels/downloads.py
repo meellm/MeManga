@@ -48,6 +48,21 @@ REFRESH_EVENTS = ("source_hold", "source_resumed", "downloads_paused",
 (STATUS, LIVE, PAUSED, FAILED_ONLY, UP_NEXT, HOLDS) = range(6)
 
 
+class _Linger(QTimer):
+    """A saved row's delay before it leaves: one shot of ``LINGER_MS``
+    for the chapter ``task_id`` started as ``start``. It carries its
+    chapter, so its timeout goes to a bound slot of the view-model; a
+    closure there would keep the view-model alive from its own child
+    and free it while that child is being deleted."""
+
+    def __init__(self, task_id: str, start: Any, parent: QObject) -> None:
+        super().__init__(parent)
+        self.task_id = task_id
+        self.start_mark = start
+        self.setSingleShot(True)
+        self.setInterval(LINGER_MS)
+
+
 def pages_text(current: int, total: int) -> str:
     return f"{current} / {total} pages"
 
@@ -148,7 +163,7 @@ class DownloadsViewModel(QObject):
         self._sources: dict[str, str] = {}
         # Starts per chapter: a saved row leaves only if not started since.
         self._starts: dict[str, int] = {}
-        self._lingers: set[QTimer] = set()
+        self._lingers: set[_Linger] = set()
         self._subscriptions: list[tuple[str, Callable]] = []
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -317,22 +332,24 @@ class DownloadsViewModel(QObject):
         else:
             self._rows.upsert(task_id, status="saved", pagesText="Saved", progress=1.0)
         self._waiting.pop(task_id, None)
-        timer = QTimer(self)
-        timer.setSingleShot(True)
-        timer.setInterval(LINGER_MS)
-        start = self._starts.get(task_id)
-        timer.timeout.connect(lambda: self._linger_done(timer, task_id, start))
+        timer = _Linger(task_id, self._starts.get(task_id), self)
+        timer.timeout.connect(self._linger_done)
         self._lingers.add(timer)
         timer.start()
         self._schedule()
 
+    @Slot()
     @guarded
-    def _linger_done(self, timer: QTimer, task_id: str, start) -> None:
+    def _linger_done(self) -> None:
+        timer = self.sender()
+        if not isinstance(timer, _Linger) or timer not in self._lingers:
+            return
         self._lingers.discard(timer)
         timer.deleteLater()
+        task_id = timer.task_id
         row = self._rows.row_for(task_id)
         # Queued or started again since it was saved: not done.
-        if row and self._starts.get(task_id) == start \
+        if row and self._starts.get(task_id) == timer.start_mark \
                 and row.get("status") in ("saved", "partial"):
             self._remove(task_id)
             self._attempts.pop(task_id, None)

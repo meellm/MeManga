@@ -6,8 +6,10 @@ actions. Ported from the widget tests of the same names
 
 from __future__ import annotations
 
+import gc
 import logging
 import threading
+import weakref
 from datetime import datetime, timedelta
 
 import pytest
@@ -452,3 +454,30 @@ def test_close_drops_subscriptions_and_timers(controller, event_bus):
                    for h in event_bus._subscribers.get(name, []))
     _start(controller, "M:2", chapter="2")
     assert made.rows.row_for("M:2") == {}
+
+
+def test_a_closed_view_model_with_a_spent_delay_goes_with_its_last_reference(controller):
+    """A saved row's delay that has run is deleted on the next event
+    loop. Nothing it holds may keep the view-model: dropped from inside
+    that deletion, the view-model would delete the half-deleted timer
+    again (a crash in a later test's event loop)."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from shiboken6 import isValid
+
+    gc.disable()
+    try:
+        made = DownloadsViewModel(controller)
+        _start(controller)
+        _publish(controller, "download_complete", task_id="M:1", title="M", chapter="1",
+                 path=None)
+        (timer,) = made._lingers
+        timer.timeout.emit()
+        assert made.rows.row_for("M:1") == {} and made._lingers == set()
+        made.close()
+        gone = weakref.ref(made)
+        del made
+        assert gone() is None
+        assert not isValid(timer)
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    finally:
+        gc.enable()
