@@ -15,6 +15,8 @@ from ..reader.session import FAILED, OPEN, OPENING
 logger = logging.getLogger("memanga.gui.quick")
 
 OPENING_TEXT = "Opening chapter…"
+ONLINE_TEXT = "Reading online from {source} · nothing is saved to this device"
+ONLINE_RETRY = "Press R to try again."
 FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageText",
           "pageCount", "pageName", "controlsEnabled", "forceDark", "layout", "direction",
           "paged", "viewCount", "viewIndex", "fit", "coverAlone", "stripWidth", "pageGap",
@@ -23,20 +25,22 @@ FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageTex
           "nextText", "nextName", "noNextText", "prevText", "prevName", "endHint",
           "startHint", "pageText", "pageDescription", "percentText", "seekUnits",
           "seekUnit", "seekEnabled", "seekMirrored", "pageNumber", "hasPrevious",
-          "hasNext", "fullscreen", "barsShown", "cursorHidden")
+          "hasNext", "fullscreen", "barsShown", "cursorHidden", "readOnline")
 
 
 def values(session: Any, fullscreen: bool = False) -> dict:
     """What the page shows for the session's current state (no credit
-    line in fullscreen)."""
+    line in fullscreen). A chapter read online has the online line in the
+    credit line's place (``readOnline``: with "Download this chapter")."""
     state = session.state
     chapter = session.chapter
+    online = bool(getattr(session, "online", False))
     count = len(session.pages) if state == OPEN else 0
     if state == OPENING:
         message = OPENING_TEXT if session.notice else ""
         page_name = f"Chapter {chapter}, opening"
     elif state == FAILED:
-        message = session.failure
+        message = f"{session.failure}\n\n{ONLINE_RETRY}" if online else session.failure
         page_name = f"Chapter {chapter}, could not be opened"
     elif state == OPEN:
         # The pages are the body (a chapter without pages has failed).
@@ -50,7 +54,11 @@ def values(session: Any, fullscreen: bool = False) -> dict:
         "title": session.title,
         "chapterText": f"Chapter {chapter}" if chapter else "",
         "titleTip": f"{session.title} · Chapter {chapter}" if chapter else session.title,
-        "creditText": "" if fullscreen else session.credit,
+        "creditText": ("" if fullscreen
+                       else ONLINE_TEXT.format(source=getattr(session, "online_source", "")
+                                               or "the source") if online
+                       else session.credit),
+        "readOnline": online and not fullscreen,
         "messageText": message,
         "pageCount": count,
         "pageName": page_name,
@@ -91,14 +99,16 @@ def value(name: str):
 
 def logged(what: str):
     """A slot body that never raises: a failure is logged as "The reader
-    could not <what>"."""
+    could not <what>", where "{}" in ``what`` names the slot's first
+    argument (the page of "retry page {}")."""
     def wrap(fn):
         @functools.wraps(fn)
         def run(*args, **kwargs):
             try:
                 return fn(*args, **kwargs)
             except Exception:
-                logger.exception("The reader could not %s", what)
+                said = what.format(args[1]) if "{}" in what and len(args) > 1 else what
+                logger.exception("The reader could not %s", said)
                 return None
         return run
     return wrap

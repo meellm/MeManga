@@ -318,6 +318,7 @@ def test_reading_online_is_shared(qapp, config, state, qsettings, no_threads):
         assert services.detail._read_online is seam
         assert services.detail.chapters._read_online is seam
         assert services.library._read_online is seam
+        assert services.reader.session.read_online is seam
     finally:
         services.shell.close()
         services.library.close()

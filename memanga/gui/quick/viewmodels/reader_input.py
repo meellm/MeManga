@@ -132,6 +132,8 @@ class ReaderInputMixin:
             self._change_chapter(1 if name == "next_chapter" else -1, say=True)
         elif name not in NEEDS_OPEN:
             return False
+        elif name == "retry" and getattr(self._session, "retry", lambda: False)():
+            pass  # an online open that failed is asked again
         elif not self._is_open():
             pass  # a reading key without a chapter: used, nothing moves
         elif name == "fit":

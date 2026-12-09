@@ -1,0 +1,301 @@
+"""Reading a chapter online in the reader (RD51): a chapter with no saved
+copy opens from the folder the ``read_online`` seam answers with, a saved
+copy always wins, stale answers and left chapters let their folder go,
+a failed open says why and R opens it again, reading is recorded as for a
+saved chapter (never as a download), neighbours include online chapters,
+"Download this chapter" and the end hint."""
+
+from __future__ import annotations
+
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+from memanga.gui.quick.reader import sample_pages
+from memanga.gui.quick.reader.online import READS_ONLINE, OnlineReading
+from memanga.gui.quick.reader.session import FAILED, OPEN, OPENING, ReaderSession
+from memanga.gui.quick.seams.read_online import FakeReadOnline
+from memanga.gui.quick.viewmodels import reader_online
+from memanga.gui.quick.viewmodels.reader_values import ONLINE_RETRY, values
+
+from ..conftest import FakeWorker
+from ..test_reader_chapters_vm import LTR, _reader
+from ..test_reader_vm import FakeSession
+from .test_session import (MANGA, TITLE, FakeEvents, _source, _with_services,  # noqa: F401
+                           library, make_session, quick_open)
+
+ONLINE_MANGA = dict(MANGA, url="https://mangadex.org/title/test-manga", source="mangadex.org")
+
+
+def _listed(state, *numbers):
+    state.set_available_chapters(TITLE, [
+        {"number": n, "title": "", "source": "mangadex.org", "source_url": "",
+         "url": f"https://mangadex.org/chapter/{n}"} for n in numbers])
+
+
+@pytest.fixture
+def online(tmp_path, state, qapp):
+    """A fake seam answering with a three-page folder; chapters 4 and 5
+    are listed and not on disk; deferred releases wait in ``later``."""
+    folder = tmp_path / "online" / "1"
+    sample_pages.write_chapter(folder, 3)
+    _listed(state, "1", "2", "3", "4", "5")
+    seam = FakeReadOnline(folder)
+    later = []
+    return SimpleNamespace(seam=seam, folder=folder, later=later)
+
+
+def _run_later(online):
+    pending, online.later[:] = list(online.later), []
+    for fn in pending:
+        fn()
+
+
+def _session(make_session, online):
+    return make_session(read_online=online.seam, online_defer=online.later.append)
+
+
+def _states(session):
+    seen = []
+    session.changed.connect(lambda: seen.append(session.state))
+    return seen
+
+
+def test_a_chapter_without_a_copy_opens_online(make_session, online, quick_open):
+    session = _session(make_session, online)
+    seen = _states(session)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    assert seen[0] == OPENING and seen[-1] == OPEN
+    assert session.state == OPEN and len(session.pages) == 3
+    assert session.online is True and session.online_source == "mangadex.org"
+    assert session.artifact_path == online.folder
+    assert online.seam.opens == [(TITLE, "4")]
+
+
+@pytest.mark.parametrize("on, up", [(False, True), (True, False)])
+def test_setting_off_or_offline_ends_not_downloaded(make_session, online, quick_open, on, up):
+    online.seam.on, online.seam.up = on, up
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    assert session.state == FAILED and session.online is False
+    assert session.failure.startswith("Could not load chapter 4 images.")
+    assert online.seam.opens == []
+
+
+def test_a_saved_copy_wins(make_session, library, online, quick_open):
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "1", entering=False)
+    assert session.state == OPEN and session.online is False
+    assert session.artifact_path == library.files["1"]
+    assert online.seam.opens == []
+
+
+def test_a_stale_answer_is_let_go(make_session, online, quick_open):
+    online.seam.hold = True
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    assert session.state == OPENING
+    session.open(ONLINE_MANGA, TITLE, "1", entering=False)
+    assert online.seam.cancelled == [1]
+    online.seam.release_pending()
+    assert session.state == OPEN and session.chapter == "1" and session.online is False
+    assert online.seam.released == []  # after the window dropped its pages
+    _run_later(online)
+    assert online.seam.released == [online.folder]
+
+
+def test_leaving_lets_the_folder_go(make_session, online, quick_open):
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    session.leave()
+    assert session.online is False
+    _run_later(online)
+    assert online.seam.released == [online.folder]
+
+
+def test_leaving_cancels_a_pending_open(make_session, online, quick_open):
+    online.seam.hold = True
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    session.leave()
+    assert online.seam.cancelled == [1]
+    online.seam.release_pending()  # the late answer opens nothing
+    assert session.state != OPEN
+    _run_later(online)
+    assert online.seam.released == [online.folder]
+
+
+def test_shutdown_lets_the_folder_go_at_once(make_session, online, quick_open):
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    session.shutdown()
+    assert online.seam.released == [online.folder]
+    assert online.later == []
+
+
+def test_a_failed_open_says_why_and_r_opens_again(make_session, online, quick_open):
+    online.seam.fail_text = "The source did not answer."
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    assert session.state == FAILED and session.failure == "The source did not answer."
+    shown = values(session)
+    assert shown["messageText"] == f"The source did not answer.\n\n{ONLINE_RETRY}"
+    online.seam.fail_text = ""
+    assert session.retry() is True
+    assert session.state == OPEN and session.online is True
+    assert len(online.seam.opens) == 2
+    assert session.retry() is False  # only a failed online open
+
+
+def test_an_empty_answer_says_so(make_session, online, tmp_path, quick_open):
+    online.seam.folder = tmp_path / "empty"
+    online.seam.folder.mkdir()
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    assert session.state == FAILED
+    assert session.failure == "This chapter could not be opened online."
+
+
+def test_reading_is_recorded_never_as_a_download(library, state, config, online, quick_open):
+    config.set("reader.remove_after_read", True)
+    assert config.reader_remove_after_read is True
+    events = FakeEvents()
+    session = ReaderSession(_with_services(library, events=events), read_online=online.seam,
+                            online_defer=online.later.append)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    _source(session)
+    session.save_position()
+    record = state.get_reader_position(TITLE, "4")
+    assert (record["page_index"], record["page_count"]) == (1, 3)
+    assert session.mark_read() is True
+    assert state.is_chapter_read(TITLE, "4")
+    assert state.get_reader_position(TITLE, "4") is None
+    assert events.published == [("chapter_read", {"title": TITLE, "chapter": "4"})]
+    assert not state.is_chapter_downloaded(TITLE, "4")
+    assert session.removals.pending is None and session.removals.queue == []
+    session.shutdown()
+    assert not state.is_chapter_downloaded(TITLE, "4")
+
+
+def test_neighbours_include_online_chapters(make_session, state, online, quick_open):
+    for chapter in ("1", "2", "3"):
+        state.add_downloaded_chapter(TITLE, chapter)
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "3", entering=False)
+    assert session.neighbour(+1) == "4"
+    assert session.reads_online("4") is True and session.reads_online("2") is False
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    assert (session.neighbour(-1), session.neighbour(+1)) == ("3", "5")
+    online.seam.on = False
+    session.open(ONLINE_MANGA, TITLE, "3", entering=False)
+    assert session.neighbour(+1) is None and session.reads_online("4") is False
+
+
+def test_no_seam_reads_nothing_online(make_session, state, online, quick_open):
+    state.add_downloaded_chapter(TITLE, "3")
+    session = make_session()
+    session.open(ONLINE_MANGA, TITLE, "3", entering=False)
+    assert session.neighbour(+1) is None and session.reads_online("4") is False
+    assert session.read_online is None
+    assert OnlineReading().readable(state, ONLINE_MANGA, TITLE, set()) == []
+
+
+# ── the view-model's side ───────────────────────────────────────────
+
+def test_the_strip_values(make_session, online, quick_open):
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    shown = values(session)
+    assert shown["creditText"] == ("Reading online from mangadex.org"
+                                   " · nothing is saved to this device")
+    assert shown["readOnline"] is True
+    assert values(session, fullscreen=True)["creditText"] == ""
+    assert values(session, fullscreen=True)["readOnline"] is False
+    session.open(ONLINE_MANGA, TITLE, "1", entering=False)
+    assert values(session)["readOnline"] is False
+
+
+def _keeper(state, online_now=True, pending=()):
+    worker = FakeWorker()
+    worker.active_tasks = {task: threading.Event() for task in pending}
+    network = SimpleNamespace(is_online=online_now)
+    config = SimpleNamespace(get=lambda key, default=None: default)
+    controller = SimpleNamespace(state=state, worker=worker, network=network, config=config)
+    session = SimpleNamespace(manga=ONLINE_MANGA, chapter="4")
+    return controller, session, worker
+
+
+class _Notice:
+    def __init__(self):
+        self.shown = []
+
+    def show(self, text, ms=0):
+        self.shown.append(text)
+
+
+def test_keep_chapter_texts(state, monkeypatch):
+    _listed(state, "4")
+    monkeypatch.setattr(reader_online, "request_chapter", lambda c, m, e: "")
+    controller, session, _worker = _keeper(state)
+    notice = _Notice()
+    reader_online.keep_chapter(controller, session, notice)
+    assert notice.shown == ["Chapter 4 queued for download"]
+    controller, session, _worker = _keeper(state, pending=[f"{TITLE}:4"])
+    assert reader_online.keep_text(controller, session) == "Already in the download queue"
+    controller, session, _worker = _keeper(state, online_now=False)
+    assert reader_online.keep_text(controller, session) == (
+        "You're offline. Connect to download new chapters.")
+    monkeypatch.setattr(reader_online, "request_chapter",
+                        lambda c, m, e: "Chapter URL missing — re-run Check Updates")
+    controller, session, _worker = _keeper(state)
+    assert reader_online.keep_text(controller, session) == (
+        "Chapter URL missing — re-run Check Updates")
+    assert reader_online.keep_text(controller, SimpleNamespace(manga=None, chapter="4")) == ""
+
+
+def test_keep_chapter_asks_for_the_listed_entry(state, monkeypatch):
+    _listed(state, "4")
+    asked = []
+    monkeypatch.setattr(reader_online, "request_chapter",
+                        lambda c, m, e: asked.append((m["title"], e["url"])) or "")
+    controller, session, _worker = _keeper(state)
+    reader_online.keep_text(controller, session)
+    assert asked == [(TITLE, "https://mangadex.org/chapter/4")]
+
+
+def test_the_end_hint_says_the_next_reads_online(controller, monkeypatch):
+    monkeypatch.setattr(FakeSession, "reads_online", lambda self, c: c == "13", raising=False)
+    r = _reader(controller, LTR, neighbours={+1: "13", -1: "11"})
+    assert r.vm.endHint == "Press → again to continue" + READS_ONLINE
+    r.vm.close()
+    monkeypatch.setattr(FakeSession, "reads_online", lambda self, c: False, raising=False)
+    r = _reader(controller, LTR, neighbours={+1: "13", -1: "11"})
+    assert r.vm.endHint == "Press → again to continue"
+    r.vm.close()
+
+
+def test_the_view_model_shows_the_strip_and_queues(controller, monkeypatch):
+    monkeypatch.setattr(FakeSession, "online", True, raising=False)
+    monkeypatch.setattr(FakeSession, "online_source", "mangadex.org", raising=False)
+    r = _reader(controller)
+    assert r.vm.creditText.startswith("Reading online from mangadex.org")
+    assert r.vm.readOnline is True
+    r.session.manga = None  # nothing to queue: no notice
+    r.vm.keepChapter()
+    assert r.vm.noticeText == ""
+    r.vm.close()
+
+
+def test_no_prefetch_for_a_chapter_read_online(controller, monkeypatch):
+    monkeypatch.setattr(FakeSession, "online", True, raising=False)
+    controller.config.set("gui.reader_prefetch_next", True)
+    assert controller.config.reader_prefetch_enabled is True
+    r = _reader(controller, run=False)
+    asked = []
+    monkeypatch.setattr(r.vm._prefetch, "run", lambda *a: asked.append(a))
+    r.vm._schedule_prefetch()
+    for fn in list(r.due):
+        fn()
+    assert asked == []
+    r.vm.close()

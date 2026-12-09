@@ -1,0 +1,131 @@
+"""A chapter read online in the engine at 1100 x 750 (RD51): the online
+line in the credit line's place under the top bar, "Download this
+chapter" after it (by Tab after the top bar's controls, and by click),
+the strip hidden in fullscreen, and the sample chapter's pages drawn."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from .series_fakes import Config
+from .test_reader_bottom_bar import TAB_ORDER, _key, _tab_until
+from .test_reader_fullscreen import _chrome, _Clock, _poll
+from .test_reader_open import _click
+from .test_reader_strip import _box, _until_sharp
+from .test_reader_zoom import _active
+
+TITLE = "Online Series"
+LIBRARY = [{"title": TITLE, "status": "reading", "source": "mangadex.org",
+            "url": "https://mangadex.org/title/online-series"}]
+ONLINE_TEXT = "Reading online from mangadex.org · nothing is saved to this device"
+
+
+@pytest.fixture
+def online_reader(quick_services, tmp_path, monkeypatch):
+    """A reader over a series with chapter 1 listed, not on disk, and a
+    fake seam answering with three sample pages. Queued downloads are
+    recorded in ``asked``."""
+    from memanga.gui.quick.reader import sample_pages
+    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from memanga.gui.quick.viewmodels import reader_online
+    from memanga.gui.quick.viewmodels.reader import ReaderViewModel
+    from memanga.state import State
+
+    config = Config({"manga": [dict(m) for m in LIBRARY]})
+    config.save_later = lambda: None
+    config.download_dir = str(tmp_path / "downloads")
+    config.reader_click_zones = True
+    state = State(config_dir=tmp_path / "state")
+    state.set_available_chapters(TITLE, [{
+        "number": "1", "title": "", "source": "mangadex.org", "source_url": "",
+        "url": "https://mangadex.org/chapter/1"}])
+    folder = Path(tmp_path / "online" / "1")
+    sample_pages.write_chapter(folder, 3)
+    seam = FakeReadOnline(folder)
+    asked = []
+    monkeypatch.setattr(reader_online, "request_chapter",
+                        lambda c, manga, entry: asked.append(entry["number"]) or "")
+    worker = SimpleNamespace(is_pending=lambda _task: False)
+    controller = SimpleNamespace(config=config, state=state, worker=worker)
+    poll = _poll()
+    quick_services.reader.close()
+    vm = ReaderViewModel(controller, quick_services.nav, chrome=_chrome(), clock=_Clock(),
+                         fs_timer=poll, read_online=seam)
+    quick_services.reader = vm
+    yield SimpleNamespace(vm=vm, seam=seam, asked=asked, folder=folder)
+    vm.close()
+
+
+def _open(qtbot, quick_window, find):
+    quick_window.services.nav.openReader(TITLE, "1")
+    vm = quick_window.services.reader
+    qtbot.waitUntil(lambda: vm.property("state") == "open", timeout=10_000)
+    page = find(quick_window.window, "page_reader")
+    bar = find(page, "readerTopBar")
+    qtbot.waitUntil(lambda: bar.property("width") > 0, timeout=2000)
+    return page
+
+
+def test_the_online_strip(qtbot, online_reader, quick_window, find, assert_quiet):
+    page = _open(qtbot, quick_window, find)
+    credit = find(page, "readerCredit")
+    assert credit.property("visible") is True
+    assert _box(credit) == pytest.approx((0, 54, 1100, 28), abs=1)
+    text = find(page, "readerCreditText")
+    assert text.property("text") == ONLINE_TEXT
+    assert text.property("font").pixelSize() == 12
+    tx, _ty, tw, _th = _box(text)
+    assert tx + text.property("leftPadding") == pytest.approx(22, abs=1)
+    link = find(page, "readerKeepChapter")
+    assert link.property("visible") is True
+    assert link.property("text") == "Download this chapter"
+    assert link.property("px") == 12
+    lx, ly, _lw, lh = _box(link)
+    assert lx == pytest.approx(tx + tw + 14, abs=1)
+    assert ly + lh / 2 == pytest.approx(54 + 14, abs=1)  # centred in the strip
+    assert _box(find(page, "readerBody"))[1] == pytest.approx(82, abs=1)
+    assert online_reader.seam.opens == [(TITLE, "1")]
+    assert_quiet(quick_window)
+
+
+def test_the_link_by_tab_and_click(qtbot, online_reader, quick_window, find, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    window = _active(qtbot, quick_window)
+    page = _open(qtbot, quick_window, find)
+    find(page, "readerKeys").forceActiveFocus()
+    visited = _tab_until(quick_window, "readerKeepChapter")
+    last_bar = TAB_ORDER.index("readerFullscreen")
+    assert visited == [*TAB_ORDER[:last_bar + 1], "readerKeepChapter"]
+    _key(window, Qt.Key.Key_Return)
+    assert online_reader.asked == ["1"]
+    assert online_reader.vm.property("noticeText") == "Chapter 1 queued for download"
+    _click(quick_window, find(page, "readerKeepChapter"))
+    assert online_reader.asked == ["1", "1"]
+    assert_quiet(quick_window)
+
+
+def test_the_strip_is_hidden_in_fullscreen(qtbot, online_reader, quick_window, find,
+                                           assert_quiet):
+    page = _open(qtbot, quick_window, find)
+    online_reader.vm.toggleFullscreen()
+    qtbot.waitUntil(lambda: online_reader.vm.property("fullscreen") is True, timeout=2000)
+    assert find(page, "readerCredit").property("visible") is False
+    assert online_reader.vm.property("readOnline") is False
+    online_reader.vm.toggleFullscreen()
+    qtbot.waitUntil(lambda: online_reader.vm.property("fullscreen") is False, timeout=2000)
+    assert find(page, "readerCredit").property("visible") is True
+    assert find(page, "readerKeepChapter").property("visible") is True
+    assert_quiet(quick_window)
+
+
+def test_the_sample_pages_render(qtbot, online_reader, quick_window, find, assert_quiet):
+    _open(qtbot, quick_window, find)
+    vm = online_reader.vm
+    assert vm.property("pageCount") == 3
+    qtbot.waitUntil(lambda: vm.window.count > 0, timeout=2000)
+    _until_sharp(qtbot, vm, 1)
+    assert_quiet(quick_window)

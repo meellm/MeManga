@@ -182,7 +182,8 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
     # "Add" on a search result opens the dialog filled in.
     services.search.addRequested.connect(services.add_manga.openPrefilled)
     services.reader = ReaderViewModel(services.controller, services.nav,
-                                      chrome=services.chrome)
+                                      chrome=services.chrome,
+                                      read_online=services.seams.read_online)
     return services
 
 

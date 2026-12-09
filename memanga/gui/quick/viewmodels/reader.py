@@ -58,6 +58,7 @@ from ..reader.zoom import label as zoom_label
 from .reader_chapters import ChapterBook, ReaderChaptersMixin
 from .reader_fullscreen import ReaderFullscreenMixin
 from .reader_input import Inputs, ReaderInputMixin
+from .reader_online import keep_chapter
 from .reader_seek import ReaderSeekMixin
 from .reader_values import layout_values, library_entry, logged, values, wheel_lines
 from .reader_values import value as _value
@@ -93,7 +94,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
                  clock: Callable[[], float] | None = None,
                  lines: Callable[[], int] | None = None,
                  defer: Callable[[Callable[[], None]], object] | None = None,
-                 chrome: Any = None, fs_timer: Any = None) -> None:
+                 chrome: Any = None, fs_timer: Any = None, read_online: Any = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._clock = clock if clock is not None else time.monotonic
@@ -102,7 +103,8 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
         self._inputs = Inputs()
         self._nav = nav
         self._inside = False
-        self._session = session if session is not None else ReaderSession(controller, self)
+        self._session = (session if session is not None
+                         else ReaderSession(controller, self, read_online=read_online))
         self._window = (window if window is not None
                         else PageWindow(getattr(self._session, "files", None), self))
         self._turning = Turning(self._window, self._user_move, self._turned,
@@ -141,6 +143,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
     chapterText = Property(str, _value("chapterText"), notify=changed)
     titleTip = Property(str, _value("titleTip"), notify=changed)
     creditText = Property(str, _value("creditText"), notify=changed)
+    readOnline = Property(bool, _value("readOnline"), notify=changed)
     messageText = Property(str, _value("messageText"), notify=changed)
     pageCount = Property(int, _value("pageCount"), notify=changed)
     pageName = Property(str, _value("pageName"), notify=changed)
@@ -501,12 +504,16 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
         self._go_to_page(number)
 
     @Slot(int)
+    @logged("retry page {}")
     def retry(self, page: int) -> None:
-        """A page's Retry button. Never raises."""
-        try:
-            self._window.retry(page)
-        except Exception:
-            logger.exception("The reader could not retry page %s", page)
+        """A page's Retry button."""
+        self._window.retry(page)
+
+    @Slot()
+    @logged("download the chapter")
+    def keepChapter(self) -> None:
+        """"Download this chapter" on the online strip."""
+        keep_chapter(self._controller, self._session, self._notice)
 
     def close(self) -> None:
         """Stop following the page changes; nothing opens after this."""

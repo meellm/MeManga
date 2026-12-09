@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 // The reader (App.reader): its own top bar at the top of the window, the
-// MangaDex credit line when there is one, the bottom bar at the bottom
+// MangaDex credit line when there is one (for a chapter read online the
+// online line in its place), the bottom bar at the bottom
 // (the place, the seek slider, go to page), and between them the body
 // (the strip of pages while a chapter is open, else one message; the
 // wheel, drag and pinch over it go to the view-model; a paged layout's
@@ -74,6 +75,9 @@ FocusScope {
         }
     }
 
+    // The credit line, or for a chapter read online where it comes from
+    // and "Download this chapter" 14 px after the text (the text elides,
+    // the link never does). After the top bar in the tab order.
     Item {
         id: credit
 
@@ -84,15 +88,45 @@ FocusScope {
         visible: root.vm.creditText !== ""
 
         Label {
+            id: creditText
+
             objectName: "readerCreditText"
-            anchors.fill: parent
+            height: parent.height
+            width: keep.visible ? Math.max(0, Math.min(implicitWidth, credit.width - 22 - keep.width - 14))
+                                : credit.width
             leftPadding: 22
-            rightPadding: 22
+            rightPadding: keep.visible ? 0 : 22
             verticalAlignment: Text.AlignVCenter
             pal: root.pal
             text: root.vm.creditText
             font: Theme.sans(12)
             tone: "ink3"
+        }
+
+        LinkButton {
+            id: keep
+
+            objectName: "readerKeepChapter"
+            x: creditText.width + 14
+            anchors.verticalCenter: parent.verticalCenter
+            visible: root.vm.readOnline
+            focusPolicy: Qt.TabFocus
+            pal: root.pal
+            px: 12
+            text: qsTr("Download this chapter")
+            onClicked: root.vm.keepChapter()
+            // Reading keys go to the page, as on the bars' controls.
+            Keys.onPressed: event => {
+                switch (event.key) {
+                case Qt.Key_Tab:
+                case Qt.Key_Backtab:
+                case Qt.Key_Space:
+                    event.accepted = false
+                    return
+                default:
+                    event.accepted = root.vm.key(event.key, event.modifiers, event.isAutoRepeat)
+                }
+            }
         }
     }
 

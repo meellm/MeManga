@@ -20,9 +20,15 @@ chapter of a series in the library opens.
 
 Reading to the end marks the chapter read once per visit (``mark_read``,
 the widget reader's ``_mark_current_read``); the previous and next
-chapters are the downloaded ones next to it (``neighbour``, see
-chapters.py). With the setting on, a chapter read goes to the trash once
-the reader left it (``removals``, see removal.py).
+chapters are the downloaded ones next to it, and those read online
+(``neighbour``, see chapters.py). With the setting on, a chapter read goes
+to the trash once the reader left it (``removals``, see removal.py).
+
+A chapter without a saved copy that can be read online (``online``, see
+online.py) opens from the folder of pages the seam answers with, through
+the same indexing; a saved copy always wins. Its place, its read mark and
+the trackers work as for a saved chapter; it is never recorded as
+downloaded and never goes to the removal queue.
 """
 
 from __future__ import annotations
@@ -38,6 +44,7 @@ from ...tracker_texts import LABELS, PROVIDERS
 from . import artifact
 from .chapters import Order, sort_key
 from .credit import chapter_credit
+from .online import OnlineReading
 from .options import BUILT_INS, resolve
 from .position import PagedPlace, Saved, read_saved, record_for, record_for_view
 from .removal import Removals
@@ -60,6 +67,7 @@ IDLE, OPENING, OPEN, FAILED = "idle", "opening", "open", "failed"
 NOT_IN_LIBRARY = "This series is not in the library."
 UNAVAILABLE = ("This chapter is unavailable at the scanlation group's request. "
                "Recheck the series for current chapters.")
+ONLINE_EMPTY = "This chapter could not be opened online."
 
 
 def missing_text(chapter: str, folder: Path) -> str:
@@ -78,7 +86,8 @@ class ReaderSession(QObject):
     def __init__(self, controller: Any = None, parent: QObject | None = None, *,
                  files: FilesInUse | None = None,
                  indexer: ChapterIndexer | None = None,
-                 autosave_timer: Any = None, removal_timer: Any = None) -> None:
+                 autosave_timer: Any = None, removal_timer: Any = None,
+                 read_online: Any = None, online_defer: Any = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self.state = IDLE
@@ -90,6 +99,10 @@ class ReaderSession(QObject):
         self._artifact_folder = False
         self.credit = ""
         self.failure = ""
+        # Read online (no saved copy), and from which source.
+        self.online = False
+        self.online_source = ""
+        self._online = OnlineReading(read_online, defer=online_defer)
         self.serial = 0
         # The place saved for the open chapter (None: its start).
         self.saved: Saved | None = None
@@ -152,6 +165,7 @@ class ReaderSession(QObject):
         self._job = None
         self.pages = []
         self.artifact_path = None
+        self._drop_online()
         self.notice = False
         self.failure = ""
         self._unavailable = False
@@ -173,9 +187,15 @@ class ReaderSession(QObject):
         resolved = (None if download_dir is None else
                     artifact.resolve(Path(download_dir), manga.get("title", ""), self.chapter))
         if resolved is None:
-            self._finish([])
+            if not self._open_online(manga):
+                self._finish([])
             return
         path, is_folder = resolved
+        self._index(path, is_folder, ENTER_GRACE_MS if entering else OPEN_GRACE_MS)
+
+    def _index(self, path: Path, is_folder: bool, grace: int) -> None:
+        """Index the chapter at ``path``; it opens within ``grace`` ms or
+        when the indexer reports back."""
         self.artifact_path = path
         self._artifact_folder = is_folder
         try:
@@ -190,15 +210,74 @@ class ReaderSession(QObject):
             return  # shutting down: nothing opens
         self._job = job
         # The notice is due OPENING_NOTICE_MS after the open began, so its
-        # timer runs through the grace wait.
-        self._notice_timer.start(OPENING_NOTICE_MS)
+        # timer runs through the grace wait (an online open started it).
+        if not self._notice_timer.isActive() and not self.notice:
+            self._notice_timer.start(OPENING_NOTICE_MS)
         # Only an Event wait: the worker needs nothing from this thread.
-        grace = ENTER_GRACE_MS if entering else OPEN_GRACE_MS
         if job.done.wait(max(0, grace) / 1000) and job.pages is not None:
             self._finish(job.pages)
             return
+        if self.state != OPENING:
+            self.state = OPENING
+            self.changed.emit()
+
+    def _open_online(self, manga: dict) -> bool:
+        """Ask the seam for the chapter when it can be read online: the
+        session is opening until the folder (or a refusal) arrives."""
+        entry = self._online.entry(self._controller.state, self._series, self.chapter)
+        if not self._online.can_read(manga, entry):
+            return False
+        self.online = True
+        self.online_source = self._online.source(manga, entry)
         self.state = OPENING
+        self._notice_timer.start(OPENING_NOTICE_MS)
         self.changed.emit()
+        serial = self.serial
+        self._online.start(manga, entry, lambda folder: self._on_online(serial, folder),
+                           lambda text: self._on_online_failed(serial, text))
+        return True
+
+    def _on_online(self, serial: int, folder: Path) -> None:
+        if serial != self.serial or self._closed or self.state != OPENING:
+            self._online.let_go()
+            return
+        self._index(folder, True, OPEN_GRACE_MS)
+
+    def _on_online_failed(self, serial: int, text: str) -> None:
+        if serial == self.serial and not self._closed and self.state == OPENING:
+            self._notice_timer.stop()
+            self.notice = False
+            self._fail(text)
+
+    def _drop_online(self) -> None:
+        """No online open is pending and its folder goes."""
+        self._online.cancel()
+        self._online.let_go(now=self._closed)
+        self.online = False
+        self.online_source = ""
+
+    def retry(self) -> bool:
+        """Open again a chapter whose online open failed (R); False for any
+        other state."""
+        if self.state != FAILED or not self.online or self._closed:
+            return False
+        self.open(self._manga, self.title, self.chapter, entering=False)
+        return True
+
+    def reads_online(self, chapter: str) -> bool:
+        """Whether ``chapter`` of the open series would open online."""
+        controller = self._controller
+        if controller is None or not self._series or self._online.seam is None:
+            return False
+        if controller.state.is_chapter_downloaded(self._series, str(chapter)):
+            return False
+        entry = self._online.entry(controller.state, self._series, str(chapter))
+        return self._online.can_read(self._manga, entry)
+
+    @property
+    def read_online(self) -> Any:
+        """The online reading seam (None: nothing reads online)."""
+        return self._online.seam
 
     def leave(self) -> None:
         """The reader is left: the place is saved and nothing still opening
@@ -210,6 +289,7 @@ class ReaderSession(QObject):
         self._stop()
         if was != (IDLE, False, False):
             self.changed.emit()
+        self._drop_online()
 
     def shutdown(self) -> None:
         """Application close: the place is saved, then nothing opens after
@@ -220,6 +300,7 @@ class ReaderSession(QObject):
         self.removals.left()
         self._closed = True
         self._stop()
+        self._drop_online()
         self._indexer.shutdown()
         if self._owns_indexer:
             self._owns_indexer = False
@@ -263,9 +344,10 @@ class ReaderSession(QObject):
         open one; None without a series or at that end."""
         if not self._series or not self.chapter or self._controller is None:
             return None
-        downloaded = self._controller.state.get_downloaded_chapters(self._series)
-        return self._order.neighbour(direction, [str(c) for c in downloaded or []],
-                                     self.chapter)
+        state = self._controller.state
+        downloaded = [str(c) for c in state.get_downloaded_chapters(self._series) or []]
+        online = self._online.readable(state, self._manga, self._series, set(downloaded))
+        return self._order.neighbour(direction, downloaded + online, self.chapter)
 
     def has_later(self) -> bool:
         """Whether the series has a chapter numbered above the open one
@@ -299,7 +381,7 @@ class ReaderSession(QObject):
         state.clear_reader_position(self._series, self.chapter)
         # Also for a chapter read before (as the widget reader did).
         if (getattr(controller.config, "reader_remove_after_read", False) is True
-                and self.artifact_path is not None):
+                and self.artifact_path is not None and not self.online):
             self.removals.mark(self._series, self.chapter, self.artifact_path)
         events = getattr(controller, "events", None)
         if events is not None:
@@ -393,6 +475,8 @@ class ReaderSession(QObject):
             self.state = FAILED
             if self._unavailable:
                 self.failure = UNAVAILABLE
+            elif self.online:
+                self.failure = ONLINE_EMPTY
             else:
                 download_dir = self._controller.config.download_dir
                 self.failure = missing_text(self.chapter,

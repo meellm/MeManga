@@ -29,6 +29,7 @@ import logging
 from typing import Any
 
 from ..reader import options as reader_options
+from ..reader.online import READS_ONLINE
 from ..reader.prefetch import Prefetch
 from ..reader.session import FAILED, OPEN, OPENING
 from ..reader.turning import ARM_WINDOW_S, Book
@@ -169,6 +170,7 @@ class ReaderChaptersMixin:
             "prevText": f"‹‹ Previous: Chapter {previous}" if previous else "",
             "prevName": f"Previous chapter: Chapter {previous}" if previous else "",
             "endHint": (f"Press {forward} again to continue"
+                        + (READS_ONLINE if self._next_online() else "")
                         if window.paged and following else ""),
             "startHint": (f"Press {back} again to go back a chapter"
                           if window.paged and previous else ""),
@@ -183,9 +185,17 @@ class ReaderChaptersMixin:
             return (None, None, False)
         serial = getattr(session, "serial", 0)
         if self._near is None or self._near[0] != serial:
-            self._near = (serial, session.neighbour(-1), session.neighbour(+1),
-                          session.has_later())
-        return self._near[1:]
+            following = session.neighbour(+1)
+            reads_online = getattr(session, "reads_online", None)
+            self._near = (serial, session.neighbour(-1), following, session.has_later(),
+                          bool(following and reads_online is not None
+                               and reads_online(following)))
+        return self._near[1:4]
+
+    def _next_online(self) -> bool:
+        """Whether the next chapter would open online (after
+        :meth:`_near_values`)."""
+        return bool(self._near is not None and self._near[4])
 
     def _neighbour(self, direction: int) -> str | None:
         previous, following, _later = self._near_values()
@@ -231,9 +241,10 @@ class ReaderChaptersMixin:
 
     def _schedule_prefetch(self) -> None:
         """Ask for the next chapter once this one is on screen (setting
-        on; a chapter replaced meanwhile asks for nothing)."""
+        on; a chapter replaced meanwhile asks for nothing; nothing for a
+        chapter read online, which saves nothing unasked)."""
         session, prefetch = self._session, self._prefetch
-        if (prefetch is None or not session.pages
+        if (prefetch is None or not session.pages or getattr(session, "online", False)
                 or not getattr(self._controller.config, "reader_prefetch_enabled", False)):
             return
         serial = getattr(session, "serial", 0)
