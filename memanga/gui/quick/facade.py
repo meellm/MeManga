@@ -29,6 +29,7 @@ from .viewmodels.reader import ReaderViewModel
 from .viewmodels.remove import RemoveSeriesViewModel
 from .viewmodels.search import SearchViewModel
 from .viewmodels.shell import ShellViewModel
+from .viewmodels.sources import SourcesViewModel
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -112,6 +113,9 @@ class App(QObject):
     def _get_downloads(self) -> DownloadsViewModel:
         return self._services.downloads
 
+    def _get_sources(self) -> SourcesViewModel:
+        return self._services.sources
+
     def _get_add_manga(self) -> AddMangaViewModel:
         return self._services.add_manga
 
@@ -144,6 +148,7 @@ class App(QObject):
     reader = Property(ReaderViewModel, _get_reader, constant=True)
     search = Property(SearchViewModel, _get_search, constant=True)
     downloads = Property(DownloadsViewModel, _get_downloads, constant=True)
+    sources = Property(SourcesViewModel, _get_sources, constant=True)
     addManga = Property(AddMangaViewModel, _get_add_manga, constant=True)
     editSeries = Property(EditSeriesViewModel, _get_edit_series, constant=True)
     removeSeries = Property(RemoveSeriesViewModel, _get_remove_series, constant=True)

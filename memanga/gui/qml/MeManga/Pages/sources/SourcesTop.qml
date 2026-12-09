@@ -1,0 +1,132 @@
+// The top of the Sources page: the heading, the count line 10 px under
+// it, then 30 px lower the "Active" heading with its sub-heading at the
+// left and "Recheck all" at the right, bottom-aligned, and 12 px under
+// them the card of active sources. One menu serves every row. Tab: Recheck
+// all, then each row's "more" button.
+import QtQuick
+import MeManga.Backend
+import MeManga.Controls
+import MeManga.Theme
+
+Column {
+    id: root
+
+    property Scheme pal: Theme.palette
+    required property SourcesViewModel vm
+    // CSS clamp(40px, 5.6vw, 60px) and line-height 1.
+    readonly property real headingPx: Math.max(40, Math.min(60, 0.056 * Window.width))
+
+    spacing: 0
+
+    // One line as high as the font size; the glyphs may reach outside.
+    Item {
+        width: root.width
+        height: Math.round(root.headingPx)
+
+        Heading {
+            objectName: "sourcesHeading"
+            y: (parent.height - height) / 2
+            width: parent.width
+            pal: root.pal
+            px: root.headingPx
+            spacing: -1
+            text: qsTr("Sources")
+        }
+    }
+
+    Item {
+        width: 1
+        height: 10
+    }
+
+    Label {
+        objectName: "sourcesCounts"
+        width: root.width
+        pal: root.pal
+        tone: "ink2"
+        font: Theme.sans(14)
+        text: root.vm ? root.vm.countLine : ""
+    }
+
+    Item {
+        width: 1
+        height: 30
+    }
+
+    Item {
+        id: activeHead
+
+        objectName: "sourcesActiveHead"
+        width: root.width
+        height: Math.max(headText.height, recheckAll.height)
+
+        Column {
+            id: headText
+
+            y: activeHead.height - height
+            width: Math.max(0, activeHead.width - recheckAll.width - 16)
+            spacing: 4
+
+            Heading {
+                objectName: "sourcesActiveTitle"
+                width: parent.width
+                pal: root.pal
+                px: 28
+                text: qsTr("Active")
+            }
+
+            Label {
+                objectName: "sourcesActiveSub"
+                width: parent.width
+                pal: root.pal
+                tone: "ink3"
+                font: Theme.sans(13)
+                text: qsTr("Used by manga in your library")
+            }
+        }
+
+        PillButton {
+            id: recheckAll
+
+            objectName: "sourcesRecheckAll"
+            x: activeHead.width - width
+            y: activeHead.height - height
+            pal: root.pal
+            fill: "sunk2"
+            px: 13
+            weight: Font.Medium
+            vertPadding: 7
+            sidePadding: 14
+            glyph: "retry"
+            enabled: root.vm !== null && !root.vm.rechecking && !root.vm.activeEmpty
+            text: root.vm && root.vm.rechecking ? qsTr("Rechecking…") : qsTr("Recheck all")
+            onClicked: root.vm.recheckAll()
+        }
+    }
+
+    Item {
+        width: 1
+        height: 12
+    }
+
+    ActiveSourcesCard {
+        id: card
+
+        objectName: "sourcesActiveCard"
+        width: root.width
+        pal: root.pal
+        vm: root.vm
+        onMenuRequested: (domain, excluded, anchor, fromKeyboard) =>
+                         menu.openFor(domain, excluded, anchor, fromKeyboard)
+    }
+
+    ActiveSourceMenu {
+        id: menu
+
+        pal: root.pal
+        onRecheckChosen: domain => root.vm.recheck(domain)
+        onExcludeChosen: (domain, excluded) => root.vm.setExcluded(domain, excluded)
+        // After the row has followed the action.
+        onClosed: Qt.callLater(card.focusMore, menu.domain, menu.byKey)
+    }
+}

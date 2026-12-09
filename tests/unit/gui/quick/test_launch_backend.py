@@ -388,3 +388,30 @@ def test_the_remove_dialog_is_made_at_start(qapp, config, state, qsettings, no_t
         services.detail.close()
         services.reader.close()
         services.controller.shutdown()
+
+
+def test_the_sources_page_is_made_at_start(qapp, config, state, qsettings, no_threads):
+    from memanga.gui.quick.viewmodels.sources import SourcesViewModel
+
+    config.set("manga", [{"title": "One Piece", "source": "mangadex.org"}])
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        sources = services.sources
+        assert isinstance(sources, SourcesViewModel)
+        assert sources._controller is services.controller
+        assert sources._nav is services.nav
+        services.nav.go("sources")
+        assert sources.active.count == 1
+        assert sources.active.get(0)["domain"] == "mangadex.org"
+    finally:
+        services.shell.close()
+        services.library.close()
+        services.search.close()
+        services.downloads.close()
+        services.sources.close()
+        services.add_manga.close()
+        services.edit_series.close()
+        services.remove_series.close()
+        services.detail.close()
+        services.reader.close()
+        services.controller.shutdown()

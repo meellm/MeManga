@@ -169,20 +169,36 @@ def source_pair(manga: dict) -> tuple[str, str]:
     return str(manga.get("source", "") or ""), ""
 
 
-def health_line(health: dict, now: datetime) -> tuple[str, str]:
-    """(text, tone) of a source's health: "Working · checked 2 h ago";
-    "Not checked yet" without a known status."""
+def health_text(health: dict) -> tuple[str, str]:
+    """(words, tone) of a source's health status; "Not checked yet"
+    without a known status."""
     status = health.get("status") if isinstance(health, dict) else None
     if status not in HEALTH:
         return NOT_CHECKED, "ink3"
-    text, tone = HEALTH[status]
+    return HEALTH[status]
+
+
+def checked_text(health: dict, now: datetime) -> str:
+    """"checked 2 h ago" from the later of the last success and the last
+    error; "" when neither is known."""
+    if not isinstance(health, dict):
+        return ""
     times = [t for t in (parse_time(health.get("last_success")),
                          parse_time(health.get("last_error"))) if t is not None]
-    if times:
-        age = relative(max(times, key=_local), now)
-        if age:
-            text += f"{SEP}checked {age}"
-    return text, tone
+    if not times:
+        return ""
+    age = relative(max(times, key=_local), now)
+    return f"checked {age}" if age else ""
+
+
+def health_line(health: dict, now: datetime) -> tuple[str, str]:
+    """(text, tone) of a source's health: "Working · checked 2 h ago";
+    "Not checked yet" without a known status."""
+    text, tone = health_text(health)
+    if text == NOT_CHECKED:
+        return text, tone
+    checked = checked_text(health, now)
+    return (f"{text}{SEP}{checked}" if checked else text), tone
 
 
 def backup_line(days: Any) -> str:

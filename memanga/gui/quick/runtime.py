@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from .viewmodels.remove import RemoveSeriesViewModel
     from .viewmodels.search import SearchViewModel
     from .viewmodels.shell import ShellViewModel
+    from .viewmodels.sources import SourcesViewModel
 
 
 @dataclass
@@ -65,6 +66,8 @@ class Services:
     search: SearchViewModel | None = None
     # The Downloads page (made at start: rows exist before it is opened).
     downloads: DownloadsViewModel | None = None
+    # The Sources page.
+    sources: SourcesViewModel | None = None
     # The "Add manga" dialog's draft (made at start: every entry point opens it).
     add_manga: AddMangaViewModel | None = None
     # The "Edit series" dialog's draft and its source finder.

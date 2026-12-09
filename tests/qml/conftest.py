@@ -66,6 +66,7 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.viewmodels.remove import RemoveSeriesViewModel
     from memanga.gui.quick.viewmodels.search import SearchViewModel
     from memanga.gui.quick.viewmodels.shell import ShellViewModel
+    from memanga.gui.quick.viewmodels.sources import SourcesViewModel
 
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
     nav = Nav()
@@ -87,6 +88,7 @@ def quick_services(qapp, tmp_path):
         reader=ReaderViewModel(None, nav),
         search=SearchViewModel(None, nav),
         downloads=DownloadsViewModel(None),
+        sources=SourcesViewModel(None, nav),
         add_manga=AddMangaViewModel(None, nav, dialogs),
         edit_series=EditSeriesViewModel(None, nav, dialogs),
         remove_series=RemoveSeriesViewModel(None, nav, dialogs, trash=_NoTrash()),
@@ -99,6 +101,7 @@ def quick_services(qapp, tmp_path):
     services.reader.close()
     services.search.close()
     services.downloads.close()
+    services.sources.close()
     services.add_manga.close()
     services.edit_series.close()
     services.remove_series.close()

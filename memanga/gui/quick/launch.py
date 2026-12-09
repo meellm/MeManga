@@ -45,6 +45,7 @@ from .viewmodels.reader import ReaderViewModel
 from .viewmodels.remove import RemoveSeriesViewModel
 from .viewmodels.search import SearchViewModel
 from .viewmodels.shell import ShellViewModel
+from .viewmodels.sources import SourcesViewModel
 
 logger = logging.getLogger("memanga.gui.quick")
 
@@ -172,6 +173,7 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
                                       read_online=services.seams.read_online)
     services.downloads = DownloadsViewModel(services.controller, dialogs=services.dialogs,
                                             nav=services.nav)
+    services.sources = SourcesViewModel(services.controller, services.nav)
     services.add_manga = AddMangaViewModel(services.controller, services.nav,
                                            services.dialogs,
                                            by_name=services.seams.add_by_name)
@@ -251,6 +253,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.library.close()
         services.search.close()
         services.downloads.close()
+        services.sources.close()
         services.add_manga.close()
         services.edit_series.close()
         services.remove_series.close()
@@ -273,6 +276,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.library.close()
         services.search.close()
         services.downloads.close()
+        services.sources.close()
         services.add_manga.close()
         services.edit_series.close()
         services.remove_series.close()
@@ -581,6 +585,7 @@ def _verify_cleanup(services, installed: bool, engine) -> None:
         step(services.library.close)
         step(services.search.close)
         step(services.downloads.close)
+        step(services.sources.close)
         step(services.add_manga.close)
         step(services.edit_series.close)
         step(services.remove_series.close)
