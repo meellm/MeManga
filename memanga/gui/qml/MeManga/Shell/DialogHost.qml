@@ -1,8 +1,8 @@
 // Shows the dialog request on top of the dialog stack. Each request gets
 // its own dialog object, created when it reaches the top and answered by
 // its serial. Each dialog kind has a RequestLoader here (RequestLoader.qml);
-// "Edit series" has a HeldLoader (HeldLoader.qml), so it stays shown under
-// the "Find a source" dialog.
+// "Edit series" and "Import a list" have a HeldLoader (HeldLoader.qml), so
+// they stay shown under "Find a source" and the tracker dialog.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -26,6 +26,7 @@ Item {
         errorDetailsLoader.sync()
         browserInstallLoader.sync()
         trackerLoader.sync()
+        importLoader.sync()
     }
 
     Component.onCompleted: sync()
@@ -260,6 +261,28 @@ Item {
                 visible: true
 
                 Component.onCompleted: serial = trackerLoader.serial
+                onAccepted: root.dialogs.accept(serial)
+                onRejected: root.dialogs.reject(serial)
+            }
+        }
+    }
+
+    HeldLoader {
+        id: importLoader
+
+        objectName: "importLoader"
+        dialogs: root.dialogs
+        kind: "import"
+
+        sourceComponent: Item {
+            ImportDialog {
+                property int serial: 0 // a copy, never a live binding
+
+                objectName: "importDialog"
+                pal: root.pal
+                visible: true
+
+                Component.onCompleted: serial = importLoader.serial
                 onAccepted: root.dialogs.accept(serial)
                 onRejected: root.dialogs.reject(serial)
             }

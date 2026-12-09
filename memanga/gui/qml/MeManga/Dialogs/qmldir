@@ -42,3 +42,15 @@ ManageStep 1.0 tracker/ManageStep.qml
 PickStep 1.0 tracker/PickStep.qml
 MatchEntry 1.0 tracker/MatchEntry.qml
 EnterStep 1.0 tracker/EnterStep.qml
+ImportDialog 1.0 ImportDialog.qml
+ImportStepBody 1.0 importing/ImportStepBody.qml
+ImportSteps 1.0 importing/ImportSteps.qml
+ImportList 1.0 importing/ImportList.qml
+ImportRow 1.0 importing/ImportRow.qml
+ImportFilterRow 1.0 importing/ImportFilterRow.qml
+ChoiceMenu 1.0 importing/ChoiceMenu.qml
+ImportEditor 1.0 importing/ImportEditor.qml
+EditorChoices 1.0 importing/EditorChoices.qml
+EditorSource 1.0 importing/EditorSource.qml
+ImportSummary 1.0 importing/ImportSummary.qml
+ImportResult 1.0 importing/ImportResult.qml

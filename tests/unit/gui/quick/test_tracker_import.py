@@ -155,6 +155,7 @@ def test_open_reads_both_lists_when_both_are_connected(world):
     assert world.service.last("import_fetch")[1] == ["anilist", "mal"]
     assert world.vm.step == "reading"
     assert world.vm.text == IT.START_TEXT
+    assert world.vm.readingHint == IT.READING_HINT
     assert [a["value"] for a in world.vm.accounts] == ["anilist", "mal", "both"]
     world.vm.open()  # one dialog at a time
     assert world.dialogs.opened == ["import"]
@@ -231,6 +232,24 @@ def test_reading_lines_then_the_plan(world):
     assert world.vm.truncatedLine == IT.truncated_text("mal", 1000)
     assert world.vm.hiddenLine == ""
     assert world.vm.text == ""
+    assert world.vm.readingHint == ""
+
+
+def test_the_footer_note(world):
+    read(world)
+    assert world.vm.footerNote == world.vm.note
+    world.vm.unselectShown()
+    assert world.vm.message and world.vm.footerNote == world.vm.message
+
+
+def test_with_nothing_to_do_the_footer_says_so(world):
+    session = Wrapped(world.session, refreshed_series=lambda: 0,
+                      totals=lambda: dict(world.session.totals(), add=0, link=0))
+    read(world, session=session)
+    assert world.vm.primaryLabel == ""
+    assert world.vm.footerNote == "Nothing to import."
+    world.vm.edit(NEW)
+    assert world.vm.footerNote == ""  # the editor says its own
 
 
 def test_an_answer_of_another_request_is_dropped(world):
@@ -397,6 +416,16 @@ def test_with_auto_download_the_confirm_step_comes_first(world):
     assert ("import_apply", rid) in world.service.calls
     assert (world.vm.step, world.vm.text, world.vm.holdsClose) == (
         "importing", IT.IMPORTING_TEXT, True)
+
+
+def test_back_from_the_confirm_step(world):
+    autos = [(NEW, "Blue Lock", 7, "mangadex.org")]
+    rid = read(world, session=Wrapped(world.session, auto_rows=lambda: autos))
+    world.vm.primary()
+    assert world.vm.step == "confirm"
+    world.vm.backToList()
+    assert (world.vm.step, world.vm.confirm) == ("review", {})
+    assert ("import_apply", rid) not in world.service.calls
 
 
 def test_without_auto_download_the_primary_imports_at_once(world):

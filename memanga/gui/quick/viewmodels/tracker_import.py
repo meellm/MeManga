@@ -45,6 +45,7 @@ NOTE_ONE = "{} series on your {} list"
 NOTE_BOTH = "{} series on your lists"
 IMPORTED = "Imported {} series"
 REFRESHED = "Tracker details refreshed"
+NOTHING_TEXT = "Nothing to import."
 ROLLBACKS = ("rollback_state", "rollback_config")
 
 
@@ -131,6 +132,8 @@ class TrackerImportViewModel(QObject):
     totalsLine = Property(str, _value("totalsLine"), notify=changed)
     truncatedLine = Property(str, _value("truncatedLine"), notify=changed)
     note = Property(str, _value("note"), notify=changed)
+    footerNote = Property(str, _value("footerNote"), notify=changed)
+    readingHint = Property(str, _value("readingHint"), notify=changed)
     primaryLabel = Property(str, _value("primaryLabel"), notify=changed)
     message = Property(str, _value("message"), notify=changed)
     text = Property(str, _value("text"), notify=changed)
@@ -214,9 +217,10 @@ class TrackerImportViewModel(QObject):
     @Slot()
     @guarded
     def backToList(self) -> None:
-        """From the row editor, the discard question or a refusal an edit
-        can cure: the list again."""
-        if self._session is None or self._step not in ("edit", "discard", "refused"):
+        """From the row editor, the confirm step, the discard question or
+        a refusal an edit can cure: the list again."""
+        if self._session is None or self._step not in ("edit", "confirm", "discard",
+                                                        "refused"):
             return
         if self._step == "refused" and not self._back_key:
             return  # only a new read can follow
@@ -745,6 +749,10 @@ class TrackerImportViewModel(QObject):
                     else NOTE_ONE.format(session.size, TT.label(session.providers[0])))
         step = self._step
         refused_back = step == "refused" and bool(self._back_key)
+        primary = self._primary_label()
+        footer = ""
+        if step == "review" and session is not None:
+            footer = self._message or (note if primary else NOTHING_TEXT)
         return {
             "step": step,
             "account": self._account,
@@ -765,7 +773,9 @@ class TrackerImportViewModel(QObject):
             "totalsLine": IT.totals_text(self._totals()) if session is not None else "",
             "truncatedLine": " ".join(self._truncated),
             "note": note,
-            "primaryLabel": self._primary_label(),
+            "footerNote": footer,
+            "readingHint": IT.READING_HINT if step == "reading" else "",
+            "primaryLabel": primary,
             "message": self._message,
             "text": self._text if step in ("reading", "discard", "importing", "refused",
                                            "failed", "empty") else "",
