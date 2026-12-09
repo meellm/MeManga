@@ -4,7 +4,8 @@
 background and shows the dialog; each line of its output comes back on
 the bus and moves the step, the progress and the log; the end says done,
 cancelled or failed. Whether the components are installed is probed once
-in the background and set after an install.
+in the background and set after an install; when they are found, by the
+probe or by an install, a skipped first-run question is forgotten.
 
 Lifetime: the bus holds one bound method, removed in close(); the dialog
 stack holds a weak call; close() cancels a running install and drops its
@@ -51,6 +52,8 @@ class BrowserInstallViewModel(QObject):
     logChanged = Signal()
     # The probe is in (``checks()`` holds its result).
     probed = Signal()
+    # The installer dialog closed (``outcome()`` says how its run ended).
+    dialogClosed = Signal()
 
     def __init__(self, controller: Any = None, dialogs: Any = None, *,
                  stream: Callable[..., Any] = install.stream_install,
@@ -71,6 +74,8 @@ class BrowserInstallViewModel(QObject):
         self._checks: dict | None = None
         self._closed = False
         self._lines: deque[str] = deque(maxlen=install.LOG_LINES)
+        # The error of the last failed run, whole.
+        self._failure = ""
         self._values = {"installed": None, "phase": IDLE, "stepText": "", "percent": -1,
                         "logShown": False, "errorText": ""}
         self._line_handler = self._on_line
@@ -124,6 +129,7 @@ class BrowserInstallViewModel(QObject):
             controller.toast(install.OFFLINE, "warning")
             return
         self._lines.clear()
+        self._failure = ""
         self._set(phase=RUNNING, stepText=install.STARTING, percent=-1, logShown=False,
                   errorText="")
         self.logChanged.emit()
@@ -168,6 +174,20 @@ class BrowserInstallViewModel(QObject):
         it is in, empty when it failed."""
         return None if self._checks is None else dict(self._checks)
 
+    def outcome(self) -> str:
+        """How the last run ended: "done", "cancelled" or "failed"; ""
+        while one runs or before the first."""
+        phase = self._values["phase"]
+        return phase if phase in (DONE, CANCELLED, FAILED) else ""
+
+    def failure(self) -> str:
+        """The whole error of the last failed run ("" otherwise)."""
+        return self._failure if self._values["phase"] == FAILED else ""
+
+    def is_installed(self) -> bool | None:
+        """Whether the components are installed: None while unknown."""
+        return self._values["installed"]
+
     def close(self) -> None:
         """Cancel a running install; its late lines and result are
         dropped."""
@@ -194,6 +214,7 @@ class BrowserInstallViewModel(QObject):
 
     def _dialog_closed(self) -> None:
         self._serial = 0
+        self.dialogClosed.emit()
 
     def _start(self) -> None:
         self._run += 1
@@ -248,18 +269,23 @@ class BrowserInstallViewModel(QObject):
     def _end_done(self) -> None:
         controller = self._controller
         self._set(phase=DONE, stepText=install.DONE, percent=100, installed=True)
-        config = controller.config
-        if config.get(install.SKIP_KEY):
-            # Installed now: the next launch checks as usual again.
-            config.set(install.SKIP_KEY, False)
-            try:
-                config.save()
-            except Exception:
-                logger.exception("The browser install could not be saved")
+        self._forget_skip()
         controller.toast(install.INSTALLED_TOAST, "success")
+
+    def _forget_skip(self) -> None:
+        """Installed: the next launch checks as usual again."""
+        config = getattr(self._controller, "config", None)
+        if config is None or not config.get(install.SKIP_KEY):
+            return
+        try:
+            config.set(install.SKIP_KEY, False)
+            config.save()
+        except Exception:
+            logger.exception("The browser install could not be saved")
 
     def _end_failed(self, error: Any) -> None:
         detail = str(error or "").strip()
+        self._failure = detail
         if detail:
             self._lines.append("")
             self._lines.extend(detail.splitlines())
@@ -278,6 +304,8 @@ class BrowserInstallViewModel(QObject):
         # An install that ended since knows better than the probe.
         if self._values["installed"] is None:
             self._set(installed=install.installed_from(result))
+        if self._values["installed"] is True:
+            self._forget_skip()
         self.probed.emit()
 
     def _on_probe_failed(self, _error: BaseException) -> None:

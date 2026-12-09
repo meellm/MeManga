@@ -156,3 +156,20 @@ def test_holds_a_request_on_top_or_under_another(dialogs):
     dialogs.reject(edit)
     assert dialogs.holds(edit) is False
     assert dialogs.holds(0) is False
+
+
+# S43: a notice is the confirm dialog with one button.
+def test_a_notice_has_one_button_and_closes_either_way(dialogs):
+    closed = []
+    serial = dialogs.notice("MeManga", "The state was restored.",
+                            on_close=lambda: closed.append(1))
+    assert _props(dialogs) == {
+        "kind": "confirm", "serial": serial, "depth": 1, "confirmTitle": "MeManga",
+        "confirmMessage": "The state was restored.", "confirmLabel": "OK",
+        "cancelLabel": "", "confirmDanger": False, "confirmIsDefault": True}
+    dialogs.accept(serial)
+    other = dialogs.notice("MeManga", "Settings are not valid.", label="Close",
+                           on_close=lambda: closed.append(2))
+    assert dialogs.confirmLabel == "Close"
+    dialogs.reject(other)
+    assert closed == [1, 2] and dialogs.depth == 0

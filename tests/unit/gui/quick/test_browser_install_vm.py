@@ -364,3 +364,58 @@ def test_the_view_model_goes_with_its_last_reference(controller):
     del vm
     gc.collect()
     assert ref() is None
+
+
+# S43: how the run ended, for the first-run question.
+def test_outcome_failure_and_dialog_closed(controller, make):
+    error = "[pip] exit 1: no space left on device\nTraceback"
+    stream = Stream(result=(False, error))
+    vm, dialogs = make(stream)
+    closed = []
+    vm.dialogClosed.connect(lambda: closed.append(vm.outcome()))
+    assert (vm.outcome(), vm.failure(), vm.is_installed()) == ("", "", None)
+
+    vm.open()
+    controller.events.poll()
+    assert (vm.outcome(), vm.failure()) == ("failed", error)
+    vm.close_dialog()
+    assert closed == ["failed"] and dialogs.depth == 0
+
+    stream.result = (True, "")
+    vm.open()
+    assert vm.outcome() == "" and vm.failure() == ""
+    controller.events.poll()
+    vm.close_dialog()
+    assert closed == ["failed", "done"]
+    assert vm.is_installed() is True
+
+
+def test_outcome_after_a_cancel(controller, make):
+    controller.worker.inline = False
+    vm, _dialogs = make(Stream(lines=["Downloading Firefox"]))
+    vm.open()
+    vm.cancel()
+    controller.worker.jobs_submitted.pop()()
+    controller.events.poll()
+    assert (vm.outcome(), vm.failure()) == ("cancelled", "")
+
+
+# S43 D10: found later, the skipped question is forgotten.
+@pytest.mark.parametrize("probe, skipped", [
+    (Probe(OK_PROBE), False),
+    (Probe(MISSING_PROBE), True),
+    (Probe(error=RuntimeError("driver")), True),
+])
+def test_a_probe_that_finds_the_components_forgets_the_skip(controller, make, probe,
+                                                            skipped):
+    from memanga.config import Config
+
+    controller.config.set(install.SKIP_KEY, True)
+    controller.config.save()
+    vm, _dialogs = make(probe=probe)
+
+    vm.probe_once()
+    controller.events.poll()
+
+    assert bool(controller.config.get(install.SKIP_KEY)) is skipped
+    assert bool(Config(controller.config.config_dir).get(install.SKIP_KEY)) is skipped

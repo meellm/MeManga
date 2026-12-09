@@ -26,6 +26,7 @@ from .viewmodels.detail import DetailViewModel
 from .viewmodels.downloads import DownloadsViewModel
 from .viewmodels.edit_series import EditSeriesViewModel
 from .viewmodels.error_details import ErrorDetailsViewModel
+from .viewmodels.first_run import FirstRunViewModel
 from .viewmodels.library import LibraryViewModel
 from .viewmodels.notifications import NotificationsViewModel
 from .viewmodels.reader import ReaderViewModel
@@ -153,6 +154,9 @@ class App(QObject):
     def _get_tracker_import(self) -> TrackerImportViewModel:
         return self._services.tracker_import
 
+    def _get_first_run(self) -> FirstRunViewModel:
+        return self._services.first_run
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -187,5 +191,6 @@ class App(QObject):
     settings = Property(SettingsViewModel, _get_settings, constant=True)
     trackers = Property(TrackersViewModel, _get_trackers, constant=True)
     trackerImport = Property(TrackerImportViewModel, _get_tracker_import, constant=True)
+    firstRun = Property(FirstRunViewModel, _get_first_run, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

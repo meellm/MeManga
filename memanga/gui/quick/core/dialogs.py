@@ -122,6 +122,13 @@ class Dialogs(QObject):
         return self._push(_Request(self._next_serial(), "confirm",
                                    on_confirm, on_cancel, texts))
 
+    def notice(self, title: str, message: str, *, label: str = "OK",
+               on_close: Callback | None = None) -> int:
+        """Tell something: the confirm dialog with one button and no
+        Cancel. ``on_close`` runs however it closes. Returns the serial."""
+        return self.confirm(title, message, label, cancel_label="", default="confirm",
+                            on_confirm=on_close, on_cancel=on_close)
+
     def open(self, kind: str, on_close: Callback | None = None) -> int:
         """Open a dialog of ``kind`` (its host loader reads its own data).
         ``on_close`` runs however the dialog closes. Returns the serial."""

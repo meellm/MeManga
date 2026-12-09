@@ -46,6 +46,7 @@ from .viewmodels.detail import DetailViewModel
 from .viewmodels.downloads import DownloadsViewModel
 from .viewmodels.edit_series import EditSeriesViewModel
 from .viewmodels.error_details import ErrorDetailsViewModel
+from .viewmodels.first_run import FirstRunViewModel
 from .viewmodels.library import LibraryViewModel
 from .viewmodels.notifications import NotificationsViewModel
 from .viewmodels.reader import ReaderViewModel
@@ -205,6 +206,10 @@ def build_services(config, state, settings=None, *, backend: bool = False,
     services.browser_install = BrowserInstallViewModel(services.controller, services.dialogs)
     # Attached to the window the chrome follows once it exists.
     services.pickers = NativePickers(services.chrome.window)
+    # Quit in the browser question closes the window as its close button.
+    services.first_run = FirstRunViewModel(
+        services.controller, services.dialogs, services.browser_install, services.pickers,
+        close_window=services.chrome.close)
     if services.controller is not None:
         # The in-app daily check starts what "Check now" starts.
         services.controller.daily_check = DailyCheck(
@@ -332,6 +337,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.reader.close()
         services.notifications.close()
         services.error_details.close()
+        services.first_run.close()
         services.browser_install.close()
         services.tracker_import.close()
         services.tracker_accounts.close()
@@ -362,6 +368,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.reader.close()
         services.notifications.close()
         services.error_details.close()
+        services.first_run.close()
         services.browser_install.close()
         services.tracker_import.close()
         services.tracker_accounts.close()
@@ -678,6 +685,7 @@ def _verify_cleanup(services, installed: bool, engine) -> None:
         step(services.reader.close)
         step(services.notifications.close)
         step(services.error_details.close)
+        step(services.first_run.close)
         step(services.browser_install.close)
         step(services.settings_page.close)
     if engine is not None:

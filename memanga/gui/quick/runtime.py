@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from .viewmodels.downloads import DownloadsViewModel
     from .viewmodels.edit_series import EditSeriesViewModel
     from .viewmodels.error_details import ErrorDetailsViewModel
+    from .viewmodels.first_run import FirstRunViewModel
     from .viewmodels.library import LibraryViewModel
     from .viewmodels.notifications import NotificationsViewModel
     from .viewmodels.reader import ReaderViewModel
@@ -98,6 +99,8 @@ class Services:
     tracker_import: TrackerImportViewModel | None = None
     # The native folder and file pickers (``platform.pickers``).
     pickers: Any = None
+    # What the first run asks once the window is up (``App.firstRun``).
+    first_run: FirstRunViewModel | None = None
     # What the core does not expose as such yet (a source's language).
     seams: Seams | None = None
 
