@@ -189,9 +189,12 @@ def test_a_row_made_current_on_opening_leaves_the_menu_at_its_top(qtbot, quick_w
     qtbot.waitUntil(lambda: menu.property("opened") is True, timeout=2000)
     rows = menu.property("contentItem")
 
+    # The list is as high as its rows (the list's own children are not only
+    # the rows, so they are not counted).
     def laid_out():
-        shown = [c for c in rows.property("contentItem").childItems() if c.property("visible")]
-        return (len(shown) == 7 and rows.property("contentHeight") > 0
+        rows_height = menu.property("rowsHeight")
+        return (rows_height > 0 and rows.property("contentHeight") > 0
+                and rows.property("height") == pytest.approx(rows_height, abs=0.5)
                 and rows.property("height") >= rows.property("contentHeight") - 0.5)
 
     # The whole menu fits, so its list is not scrolled to the current row.
@@ -200,7 +203,8 @@ def test_a_row_made_current_on_opening_leaves_the_menu_at_its_top(qtbot, quick_w
     except qtbot.TimeoutError:
         focus = quick_window.window.activeFocusItem()
         raise AssertionError(
-            f"listH={rows.property('height')} contentH={rows.property('contentHeight')} "
+            f"listH={rows.property('height')} rowsH={menu.property('rowsHeight')} "
+            f"contentH={rows.property('contentHeight')} "
             f"contentY={rows.property('contentY')} originY={rows.property('originY')} "
             f"current={menu.property('currentIndex')} "
             f"focusItem={focus.objectName() if focus else None}") from None
@@ -216,8 +220,11 @@ def test_a_keyboard_opening_is_laid_out_when_it_returns(qtbot, quick_window, mak
     holder = make_item(MENU)
     _activate(qtbot, quick_window)
     holder.setProperty("request", 4)
-    # Read in the call that opened the menu, before any event was processed.
+    # Read in the call that opened the menu, before any event was processed
+    # (a JavaScript object reaches Python as a QJSValue).
     measured = holder.property("measured")
+    if hasattr(measured, "toVariant"):
+        measured = measured.toVariant()
     assert measured["listH"] == pytest.approx(measured["rowsSum"], abs=0.5)
     assert measured["rowsSum"] > 0
     assert measured["contentY"] == pytest.approx(measured["originY"])

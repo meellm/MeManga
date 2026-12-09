@@ -219,7 +219,8 @@ def test_row_kinds(qtbot, page, series, quick_window, find, named_items, assert_
     current = _show_row(qtbot, series, find, page, 1)  # chapter 39
     assert current.property("kind") == "current"
     fill = _one(named_items, current, "chapterRowFill").property("color")
-    assert fill.name(QColor.NameFormat.HexArgb).lower() == "#1f3e6a2e"
+    # accentSoft of the dark scheme (the tests' default theme).
+    assert fill.name(QColor.NameFormat.HexArgb).lower() == "#24a3c985"
     assert _one(named_items, current, "chapterContinue").property("visible") is True
 
     read = _show_row(qtbot, series, find, page, 2)  # chapter 38

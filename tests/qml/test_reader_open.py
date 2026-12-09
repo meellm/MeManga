@@ -258,7 +258,8 @@ def test_the_opened_chapter_shows_its_pages(qtbot, reader, quick_window, find, a
     assert reader.vm.property("pageCount") == 3
     assert find(page, "readerMessage").property("visible") is False
     loader = find(page, "readerStripLoader")
-    qtbot.waitUntil(lambda: loader.property("status") == 1, timeout=2000)  # Loader.Ready
+    # The strip is loaded (Loader.status is an enum Python cannot read).
+    qtbot.waitUntil(lambda: loader.property("item") is not None, timeout=2000)
     assert reader.vm.property("pageName") == "Chapter 1"
     assert reader.state.get_reading_progress("Akira")["last_chapter"] == "1"
     assert_quiet(quick_window)

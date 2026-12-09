@@ -75,9 +75,17 @@ def _closed(qtbot, quick_window):
 
 
 def _type(quick_window, text):
+    """Types ``text`` (lower-case letters, digits, "-") into the focused item.
+
+    PySide 6.8 binds QTest.keyClicks for widgets only; keyClick on a window
+    with a Qt.Key sends the key's character as the event text.
+    """
+    from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 
-    QTest.keyClicks(quick_window.window, text)
+    for char in text:
+        assert char.isdigit() or char == "-" or "a" <= char <= "z", char
+        QTest.keyClick(quick_window.window, Qt.Key(ord(char.upper())))
 
 
 def _clear_field(qtbot, quick_window, field):

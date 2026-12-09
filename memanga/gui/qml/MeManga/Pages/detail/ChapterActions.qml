@@ -5,7 +5,9 @@ pragma ComponentBehavior: Bound
 // - then the chevron of a chapter on disk.
 // Only the list's current row has tab stops. A focused Download or Retry
 // hands focus back to the list as soon as its request is made
-// (focusLost()); Send does so when the action hides or disables it.
+// (focusLost()); Send does so when the action hides or disables it. The
+// button lets go of its focus first: the list is a focus scope, and its
+// focused child would otherwise take the active focus straight back.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -34,7 +36,7 @@ Row {
         const focused = button.activeFocus
         act()
         if (focused && (!button.visible || !button.enabled))
-            focusLost()
+            handBack(button)
     }
 
     // Runs `act` for `button`; a focused button hands focus back right
@@ -43,7 +45,12 @@ Row {
         const focused = button.activeFocus
         act()
         if (focused)
-            focusLost()
+            handBack(button)
+    }
+
+    function handBack(button) {
+        button.focus = false
+        focusLost()
     }
 
     spacing: 4

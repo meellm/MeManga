@@ -17,16 +17,18 @@ LIBRARY = [
     {"title": "Dorohedoro", "status": "plan"},
 ]
 
+# An item 600 wide in the test window (a second window of its own was
+# deleted under the test on CI).
 FIRST_LAUNCH_HOST = """import QtQuick
 import MeManga.Pages
 import MeManga.Theme
-Window {
+Item {
     width: 600
     height: 900
-    visible: true
     FirstLaunch {
         objectName: "probeFirstLaunch"
         width: 600
+        windowWidth: 600
         pal: Theme.palette
         facts: ({ sources: "9 supported sources", formats: "PDF", kindle: "Kindle",
                   folder: "Downloads are saved to here." })
@@ -428,12 +430,12 @@ def test_first_launch_at_900_keeps_three_cards(qtbot, page, quick_window, find, 
     assert_quiet(quick_window)
 
 
-def test_first_launch_at_600_has_two_cards_then_one(qtbot, quick_window, snippet,
+def test_first_launch_at_600_has_two_cards_then_one(qtbot, quick_window, make_item,
                                                     named_items, assert_quiet):
     from PySide6.QtCore import QObject
 
-    window = snippet(quick_window.engine, FIRST_LAUNCH_HOST)
-    first = window.findChild(QObject, "probeFirstLaunch")
+    host = make_item(FIRST_LAUNCH_HOST)
+    first = host.findChild(QObject, "probeFirstLaunch")
     assert first is not None
     qtbot.waitUntil(lambda: first.property("columnWidth") == 600, timeout=2000)
     assert first.property("cardColumns") == 2
@@ -446,7 +448,6 @@ def test_first_launch_at_600_has_two_cards_then_one(qtbot, quick_window, snippet
     assert cards[2].property("x") == 0
     assert cards[0].property("width") == pytest.approx((600 - 16) / 2)
     assert cards[2].property("width") == pytest.approx((600 - 16) / 2)
-    window.close()
     assert_quiet(quick_window)
 
 
