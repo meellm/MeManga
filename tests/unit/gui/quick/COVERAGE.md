@@ -1757,3 +1757,21 @@ asks; nothing runs on sample data.
 | `test_app_close_downloads.py::TestCloseFailureGates::test_a_failed_final_save_names_chapters_saved_while_closing` | `test_close_flow.py::test_the_last_save_texts`, `test_a_failed_last_save_is_recorded` |
 | The reading position (issue #106) | `test_close_flow.py::test_the_reading_position_is_saved_between_the_two_saves_once`, `test_close_wiring.py::test_the_reader_saves_the_open_chapters_place_only` |
 | The window's close | `tests/qml/test_close_flow.py::test_the_window_closes_only_when_the_flow_allows`, `test_close_wiring.py::test_the_services_build_the_flow_over_the_window_and_the_reader` |
+
+## S45
+
+MeManga's own title bar (custom chrome) with the system frame as the
+safe fallback, on Linux opt-in. New in the Qt Quick interface: the
+widget window always used the system frame, so no widget test maps here.
+
+| Row | Qt Quick tests |
+|---|---|
+| The choice over the switch, the setting, a failure, the marker and the default | `test_chrome_select.py::test_decide_over_every_row`, `test_shipped_defaults_are_native_and_linux_has_a_backend` |
+| A backend that cannot be made or installed | `test_chrome_select.py::test_a_backend_that_cannot_be_made_gives_the_native_chrome`, `test_an_install_that_raises_is_reported`, `test_a_fallback_made_at_start_is_told_once` |
+| The start marker | `test_chrome_select.py::test_make_returns_the_backend_and_sets_the_marker`, `test_the_marker_is_set_cleared_and_read`, `test_a_marker_found_at_start_gives_native_mode_and_records_start`, `test_the_first_frame_clears_the_marker` |
+| A refused move or resize | `test_chrome_select.py::test_a_refused_move_or_resize_is_recorded_and_told_once`, `test_an_accepted_move_and_resize_report_nothing` |
+| The Linux backend | `test_chrome_linux.py::test_linux_chrome_is_frameless_with_buttons_and_insets_while_windowed`, `test_fullscreen_has_no_buttons_and_no_insets`, `test_make_loads_the_linux_backend_by_its_path` |
+| The native tier's new values | `test_chrome_native.py::test_native_mode_draws_no_buttons_and_no_insets`, `test_slots_do_nothing_without_a_window` |
+| "Use the system title bar" | `test_settings_general.py::test_the_system_title_bar_field_is_off_unless_set`, `test_settings_general_vm.py::test_turning_the_system_title_bar_off_forgets_a_recorded_failure`, `test_the_title_bar_row_is_there_only_where_a_title_bar_of_its_own_exists`, `tests/qml/test_settings_general.py::test_the_tab_follows_the_prototype`, `test_tab_order_of_the_general_tab` |
+| The window buttons | `tests/qml/test_window_buttons.py::test_custom_mode_puts_three_buttons_at_the_right_edge`, `test_each_button_calls_its_action_and_maximise_shows_restore`, `test_tab_never_reaches_the_window_buttons` |
+| The bars, the borders and the native mode | `tests/qml/test_title_bar_chrome.py::test_native_mode_draws_no_window_parts`, `test_a_drag_on_the_empty_bar_moves_the_window`, `test_a_double_click_on_the_empty_bar_maximises`, `test_each_resize_border_asks_for_its_edges`, `test_the_reader_bar_ends_with_the_buttons` |
