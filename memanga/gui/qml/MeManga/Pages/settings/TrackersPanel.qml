@@ -15,9 +15,32 @@ Column {
 
     required property Scheme pal
     readonly property TrackersViewModel tr: App.trackers
+    property Item importOpener: null
+
+    function openImport(opener) {
+        root.importOpener = opener
+        App.trackerImport.open()
+        if (App.dialogs.kind !== "import")
+            root.importOpener = null
+    }
 
     objectName: "trackersPanel"
     spacing: 26
+
+    // The import's dialog is unloaded as it closes, so the focus is
+    // handed back here once no dialog is left.
+    Connections {
+        target: App.dialogs
+
+        function onChanged() {
+            if (root.importOpener && App.dialogs.depth === 0) {
+                const opener = root.importOpener
+                root.importOpener = null
+                if (opener.visible)
+                    opener.forceActiveFocus(Qt.PopupFocusReason)
+            }
+        }
+    }
 
     // A label for one client ID's note and the link to its setup.
     component IdExtras: Column {
@@ -134,7 +157,7 @@ Column {
                 pal: root.pal
                 text: qsTr("Import…")
                 Accessible.name: qsTr("Import a list")
-                onClicked: App.trackerImport.open()
+                onClicked: root.openImport(importButton)
             }
         }
     }
