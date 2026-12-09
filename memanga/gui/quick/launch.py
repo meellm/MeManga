@@ -36,6 +36,7 @@ from .providers.page import PageFillProvider, PageProvider
 from .providers.shadow import ShadowProvider
 from .seams import Seams
 from .viewmodels.detail import DetailViewModel
+from .viewmodels.downloads import DownloadsViewModel
 from .viewmodels.library import LibraryViewModel
 from .viewmodels.reader import ReaderViewModel
 from .viewmodels.search import SearchViewModel
@@ -163,6 +164,7 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
                                       settings=services.settings)
     services.detail = DetailViewModel(services.controller, services.nav,
                                       dialogs=services.dialogs)
+    services.downloads = DownloadsViewModel(services.controller, dialogs=services.dialogs)
     services.reader = ReaderViewModel(services.controller, services.nav,
                                       chrome=services.chrome)
     return services
@@ -231,6 +233,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.shell.close()
         services.library.close()
         services.search.close()
+        services.downloads.close()
         services.detail.close()
         services.reader.close()
         services.controller.shutdown()
@@ -249,6 +252,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         services.shell.close()
         services.library.close()
         services.search.close()
+        services.downloads.close()
         services.detail.close()
         services.reader.close()
         services.controller.shutdown()
@@ -553,6 +557,7 @@ def _verify_cleanup(services, installed: bool, engine) -> None:
         step(services.shell.close)
         step(services.library.close)
         step(services.search.close)
+        step(services.downloads.close)
         step(services.detail.close)
         step(services.reader.close)
     if engine is not None:

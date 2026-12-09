@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from .platform.chrome import WindowChrome
     from .seams import Seams
     from .viewmodels.detail import DetailViewModel
+    from .viewmodels.downloads import DownloadsViewModel
     from .viewmodels.library import LibraryViewModel
     from .viewmodels.reader import ReaderViewModel
     from .viewmodels.search import SearchViewModel
@@ -59,6 +60,8 @@ class Services:
     reader: ReaderViewModel | None = None
     # The Search page.
     search: SearchViewModel | None = None
+    # The Downloads page (made at start: rows exist before it is opened).
+    downloads: DownloadsViewModel | None = None
     # What the core does not expose as such yet (a source's language).
     seams: Seams | None = None
 

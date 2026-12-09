@@ -40,7 +40,10 @@ class FakeWorker:
     url)`` in ``counts_asked`` and raises while ``counts_fail``.
     ``download_chapter`` records its arguments in ``downloads`` and admits
     nothing (None); ``active_tasks`` maps queued task ids to their cancel
-    flags, empty unless a test fills it."""
+    flags, empty unless a test fills it. ``held`` is what ``held_sources()``
+    returns; pause, resume and cancel calls are recorded in ``actions``
+    (``cancel_all`` returns ``cancelled``); ``is_pending`` reads
+    ``active_tasks``."""
 
     def __init__(self, calls=None):
         self.calls = calls if calls is not None else []
@@ -59,6 +62,9 @@ class FakeWorker:
         self.counts_fail = False
         self.downloads = []
         self.active_tasks = {}
+        self.held = {}
+        self.actions = []
+        self.cancelled = ([], [])
 
     def submit_task(self, fn):
         if self.stopped:
@@ -93,6 +99,31 @@ class FakeWorker:
 
     def download_counts(self):
         return dict(self.counts)
+
+    def held_sources(self):
+        return {key: dict(info) for key, info in self.held.items()}
+
+    def is_pending(self, task_id):
+        flag = self.active_tasks.get(task_id)
+        return flag is not None and not flag.is_set()
+
+    def is_paused(self):
+        return bool(self.counts.get("paused"))
+
+    def pause_all(self):
+        self.actions.append("pause_all")
+        self.counts["paused"] = True
+
+    def resume_all(self):
+        self.actions.append("resume_all")
+        self.counts["paused"] = False
+
+    def cancel_download(self, task_id):
+        self.actions.append(("cancel_download", task_id))
+
+    def cancel_all(self):
+        self.actions.append("cancel_all")
+        return self.cancelled
 
     def owned_jobs(self):
         return self.jobs.pop(0) if len(self.jobs) > 1 else self.jobs[0]

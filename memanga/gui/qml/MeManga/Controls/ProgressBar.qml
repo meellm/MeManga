@@ -13,6 +13,8 @@ Item {
     property string tone: "accent"
     property string track: "sunk2" // "sunk2" or "line"
     property string label: "" // accessible name; "" = decorative
+    // The fill moves to a new value over 500 ms (CSS `width .5s linear`).
+    property bool animated: false
 
     readonly property real shown: Math.max(0, Math.min(1, value))
     readonly property real secondShown: Math.max(0, Math.min(secondValue, 1 - shown))
@@ -52,5 +54,14 @@ Item {
         height: root.thickness
         radius: root.thickness / 2
         color: root.pal.tone(root.tone)
+
+        Behavior on width {
+            enabled: root.animated
+
+            NumberAnimation {
+                duration: 500
+                easing.type: Easing.Linear
+            }
+        }
     }
 }

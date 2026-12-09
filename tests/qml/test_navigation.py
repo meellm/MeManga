@@ -9,8 +9,9 @@ SLOTS = ("library", "detail", "search", "downloads", "sources", "settings", "not
 TITLES = {"search": "Search", "downloads": "Downloads", "sources": "Sources",
           "settings": "Settings", "notifications": "Notifications"}
 # Pages not rebuilt yet (the library is the shelf, detail the series page,
-# search the search page).
-PLACEHOLDERS = tuple(page for page in TITLES if page != "search")
+# search and downloads their own pages, named by their heading).
+HEADINGS = {"search": "searchHeading", "downloads": "downloadsHeading"}
+PLACEHOLDERS = tuple(page for page in TITLES if page not in HEADINGS)
 
 ADD_COUNTER = """import QtQuick
 Item {
@@ -130,6 +131,10 @@ def test_each_destination_shows_its_page(qtbot, quick_window, find, page, assert
         assert title.property("text") == TITLES[page]
         _laid_out(qtbot, title)
         assert _in_slot(slot, "pagePending").property("text") == "This page is being rebuilt."
+    elif page in HEADINGS:
+        heading = _in_slot(slot, HEADINGS[page])
+        assert heading.property("text") == TITLES[page]
+        _laid_out(qtbot, heading)
     elif page == "detail":
         # No series behind the services: the page without data.
         button = _in_slot(slot, "readButton")

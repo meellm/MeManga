@@ -249,3 +249,27 @@ def test_build_services_gives_a_search_view_model(qapp, config, state, qsettings
         services.reader.close()
         services.controller.shutdown()
     assert services.search._subscriptions == []
+
+
+# S19: the Downloads page's view-model, made at start (its rows follow the
+# worker before the page is opened) and closed with the others.
+def test_build_services_gives_a_downloads_view_model(qapp, config, state, qsettings,
+                                                     no_threads):
+    from memanga.gui.quick.viewmodels.downloads import DownloadsViewModel
+
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        assert isinstance(services.downloads, DownloadsViewModel)
+        assert services.downloads._controller is services.controller
+        assert services.downloads._dialogs is services.dialogs
+        assert services.downloads._subscriptions != []
+        assert services.downloads.property("statusLine") == "No active downloads"
+    finally:
+        services.shell.close()
+        services.library.close()
+        services.search.close()
+        services.downloads.close()
+        services.detail.close()
+        services.reader.close()
+        services.controller.shutdown()
+    assert services.downloads._subscriptions == []

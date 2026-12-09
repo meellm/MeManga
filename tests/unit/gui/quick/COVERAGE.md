@@ -1146,3 +1146,24 @@ controller after its own check handling (`test_admission.py`).
 | `pages/test_downloads_page.py::test_admission_says_what_really_happened`, `test_second_identical_request_is_only_already_queued`, `test_admission_reads_per_manga_not_per_chapter`, `test_retry_failed_admission_queues_saved_chapters`, `test_redownload_names_only_saved_chapters_as_again` | `test_admission.py`, same names |
 | `pages/test_downloads_page.py::test_sidebar_counts_the_queue_after_an_explicit_request` | `test_admission.py`, same name (`downloads_admitted` carries the count; the sidebar reads it) |
 | (no widget test) the order and the one toast | `test_admission.py::test_auto_series_are_queued_after_the_controller_handled_the_check`, `test_one_toast_per_check`, `test_nothing_is_queued_while_closing`, `test_a_failed_retry_check_ends_the_retry`, `test_a_correlated_check_keeps_the_retry_waiting`, `test_an_admission_error_is_logged_and_does_not_escape`, `test_the_check_handling_logs_no_error` |
+
+The Downloads page's active downloads (DL01-DL06, DL10): `models/downloads.py`,
+`viewmodels/downloads.py` and the page (`test_downloads_model.py`,
+`test_downloads_vm.py`, `tests/qml/test_downloads_page.py`).
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_downloads_page.py::test_cancel_all_disabled_when_empty`, `test_cancel_all_noop_when_empty`, `test_cancel_all_confirms_when_cancelling`, `test_cancel_all_drops_queued_flags`, `test_stopped_source_turns_the_button_into_resume` | `test_downloads_vm.py`, same names (the confirm question is new: decision 6) |
+| `pages/test_downloads_page.py::test_queued_again_shows_waiting_without_old_pages`, `test_failed_row_queued_again_has_no_error`, `test_failed_redownload_row_says_the_copy_is_kept`, `test_failed_rows_dismiss_and_clear_keep_their_records`, `test_live_work_keeps_cancel_all`, `test_held_and_stopped_rows_follow_the_worker`, `test_many_events_cost_one_refresh`, `test_completion_timer_does_not_move_a_restarted_row`, `test_cancel_of_an_earlier_attempt_keeps_the_new_row`, `test_older_attempt_events_leave_the_new_row` | `test_downloads_vm.py`, same names (a waiting chapter is in "Up next", not a row; holds are lines per source) |
+| `pages/test_downloads_page.py::test_a_saved_row_moves_after_its_delay_and_never_on_a_deleted_page` | `test_downloads_vm.py::test_a_saved_row_moves_after_its_delay`, `test_close_drops_subscriptions_and_timers` |
+| `pages/test_pages.py::TestDownloadsPage::test_pause_all_toggles_worker_flag`, `test_cancel_all_drains_queue` | `test_downloads_vm.py`, same names |
+| `pages/test_pages.py::TestDownloadsPage::test_stats_cards_built` | Replaced by design (the stat cards are the status line, plan D22): `test_downloads_vm.py::test_status_line` |
+| `pages/test_pages.py::TestDownloadsPage::test_tab_switch` | Replaced by design: the page has no tabs; History comes with S19b |
+| `pages/test_downloads_page.py::test_header_keeps_its_title_whole_with_the_widest_controls` | Replaced: the header wraps its buttons under the title; `tests/qml/test_downloads_page.py::test_layout_follows_the_prototype` |
+| `pages/test_downloads_page.py::test_new_rows_wait_hidden_and_show_together`, `test_removed_or_replaced_rows_are_never_shown`, `test_a_row_that_fails_to_show_stays_pending_and_the_list_recovers` | Replaced: rows are model rows inserted once and changed in place, never hidden widgets; `test_downloads_model.py::test_upsert_inserts_once_then_changes_only_the_given_roles`, `test_remove_and_clear_failed` |
+| (no widget test) the texts, "Up next", a failure while waiting, the cover and source, the per-source resume, rows before the page | `test_downloads_vm.py::test_status_line`, `test_up_next_names_four_and_counts_the_rest`, `test_up_next_drops_tasks_the_worker_forgot`, `test_partial_and_saved_texts`, `test_progress_with_zero_total_is_zero`, `test_a_row_takes_the_library_cover_and_the_source`, `test_an_error_while_waiting_shows_a_failed_row`, `test_resume_source_uses_resume_all_without_a_per_source_call`, `test_rows_exist_before_the_page_was_opened`, `test_launch_backend.py::test_build_services_gives_a_downloads_view_model` |
+| (no widget test) the page | `tests/qml/test_downloads_page.py` (all), `tests/qml/test_navigation.py::test_each_destination_shows_its_page` |
+
+Left for S19b: `pages/test_downloads_page.py::test_retry_failed_button_follows_the_records`
+and `test_history_shows_kindle_and_deletion_status`.
+
