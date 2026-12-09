@@ -21,7 +21,8 @@ chapter of a series in the library opens.
 Reading to the end marks the chapter read once per visit (``mark_read``,
 the widget reader's ``_mark_current_read``); the previous and next
 chapters are the downloaded ones next to it (``neighbour``, see
-chapters.py).
+chapters.py). With the setting on, a chapter read goes to the trash once
+the reader left it (``removals``, see removal.py).
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from .chapters import Order, sort_key
 from .credit import chapter_credit
 from .options import BUILT_INS, resolve
 from .position import PagedPlace, Saved, read_saved, record_for, record_for_view
+from .removal import Removals
 from .retired import retire
 
 logger = logging.getLogger("memanga.gui.quick")
@@ -75,7 +77,7 @@ class ReaderSession(QObject):
     def __init__(self, controller: Any = None, parent: QObject | None = None, *,
                  files: FilesInUse | None = None,
                  indexer: ChapterIndexer | None = None,
-                 autosave_timer: Any = None) -> None:
+                 autosave_timer: Any = None, removal_timer: Any = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self.state = IDLE
@@ -103,6 +105,8 @@ class ReaderSession(QObject):
         self._manga: dict | None = None
         self._order = Order()
         self.files = files if files is not None else FilesInUse()
+        self.removals = Removals(controller, self.files, self, is_open=self._holds,
+                                 forget=self._forget, timer=removal_timer)
         # An indexer made here is retired on shutdown (see retired.py).
         self._owns_indexer = indexer is None
         self._indexer = indexer if indexer is not None else ChapterIndexer(self.files, parent=self)
@@ -134,6 +138,8 @@ class ReaderSession(QObject):
         self.read_marked = False
         self.syncing = []
         series = str(manga.get("title", "")) if manga is not None else ""
+        # The finished chapter left goes; this one, if queued, waits again.
+        self.removals.left(reopening=(series, str(chapter)))
         if series != self._series:
             self._order.reset()
         self._series = series
@@ -195,6 +201,7 @@ class ReaderSession(QObject):
         """The reader is left: the place is saved and nothing still opening
         opens."""
         self._leave_chapter()
+        self.removals.left()
         self._order.reset()
         was = (self.state, self.notice, bool(self.pages))
         self._stop()
@@ -207,6 +214,7 @@ class ReaderSession(QObject):
         still finishing an emit never meets a deleted object."""
         if not self._closed:
             self._leave_chapter()
+        self.removals.left()
         self._closed = True
         self._stop()
         self._indexer.shutdown()
@@ -286,12 +294,30 @@ class ReaderSession(QObject):
             queued = trackers.chapter_finished(self._series, [self.chapter])
             self.syncing = self._linked_names() if queued else []
         state.clear_reader_position(self._series, self.chapter)
+        # Also for a chapter read before (as the widget reader did).
+        if (getattr(controller.config, "reader_remove_after_read", False) is True
+                and self.artifact_path is not None):
+            self.removals.mark(self._series, self.chapter, self.artifact_path)
         events = getattr(controller, "events", None)
         if events is not None:
             events.publish("chapter_read", {"title": self._series, "chapter": self.chapter})
         return True
 
+    @property
+    def manga(self) -> dict | None:
+        """The open series' library entry (None outside the library)."""
+        return self._manga
+
     # ── internals ───────────────────────────────────────────────────
+
+    def _holds(self, path: Path) -> bool:
+        """Whether the reader has ``path`` open or opening."""
+        return self.state in (OPEN, OPENING) and self.artifact_path == path
+
+    def _forget(self, path: Path) -> None:
+        """The chapter at ``path`` went to the trash."""
+        if self.artifact_path == path:
+            self.artifact_path = None
 
     def _linked_names(self) -> list[str]:
         links = (self._manga or {}).get("trackers")

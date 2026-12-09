@@ -30,7 +30,7 @@ NEIGHBOURS = {+1: "13", -1: "11"}
 
 
 def _reader(controller, options=None, *, count=40, size=(800, 1200), neighbours=None,
-            later=False, saved=None, run=True):
+            later=False, saved=None, run=True, manga=None):
     """A view model on chapter 12 of Berserk (``count`` pages of ``size``)
     with a clock the test moves (``now``) and its deferred checks in
     ``due`` (run once after opening unless ``run`` is False). The strip's
@@ -49,6 +49,7 @@ def _reader(controller, options=None, *, count=40, size=(800, 1200), neighbours=
     session.later = later
     if options is not None:
         session.options = dict(options)
+    session.manga = manga
     session.show(OPEN, pages=pages(count, *size), saved=saved)
     r = SimpleNamespace(vm=vm, session=session, window=window, nav=nav, now=now, due=due)
     if run:
@@ -386,4 +387,107 @@ def test_panel_height_sets_the_tail_and_reveal_moves(controller):
     assert window.content_height == 40 * 1080 + 40
     vm.reveal(2000, 40)
     assert window.y == pytest.approx(2090 - 696)
+    vm.close()
+
+
+# ── S59: the next-chapter prefetch, the removal through the panel ──
+
+MANUAL = {"title": "Berserk", "status": "reading", "mode": "manual"}
+
+
+def _avail(*numbers):
+    return [{"number": str(n), "url": f"https://mock.test/c/{n}", "source": "mock.test"}
+            for n in numbers]
+
+
+def _downloads(controller):
+    asked = []
+    controller.worker.download_chapter = lambda **kw: asked.append(kw["chapter"].number)
+    return asked
+
+
+# S59-35
+def test_opening_a_chapter_prefetches_after_the_first_layout(controller):
+    controller.config.set("gui.reader_prefetch_next", True)
+    controller.state.set_available_chapters("Berserk", _avail(11, 12, 13))
+    asked = _downloads(controller)
+    r = _reader(controller, manga=MANUAL, run=False)
+    assert asked == []  # not before the chapter is on screen
+    _run(r)
+    assert asked == ["13"]
+    r.vm.close()
+    asked.clear()
+    r = _reader(controller, manga=MANUAL, run=False)
+    r.session.show(OPEN, pages=pages(40))  # another chapter before the call
+    _run(r)
+    assert asked == ["13"]  # once: the replaced chapter asked for nothing
+    r.vm.close()
+
+
+def test_no_prefetch_is_deferred_with_the_setting_off(controller):
+    r = _reader(controller, manga=MANUAL, run=False)
+    assert len(r.due) == 1  # only the "fits the view" check
+    r.vm.close()
+
+
+# S59-36 (test_prefetch_completion_reveals_footer, ..._labelled_footer)
+def test_prefetch_completion_reveals_next(controller):
+    r = _reader(controller, manga=MANUAL)
+    assert (r.vm.hasNext, r.vm.nextText) == (False, "")
+    r.session.neighbours = {+1: "13 Part 1"}
+    controller.events.publish("download_complete", {"title": "Berserk"})
+    controller.events.poll()
+    assert (r.vm.hasNext, r.vm.nextText) == (True, "Next: Chapter 13 Part 1 ››")
+    r.vm.close()
+
+
+# S59-37
+def test_the_fallback_check_refreshes_next(controller):
+    controller.config.set("gui.reader_prefetch_next", True)
+    r = _reader(controller, manga=MANUAL)  # no cached list: one forced check
+    checks = controller.worker.checks
+    assert len(checks) == 1 and checks[0][3] == {"force": True, "request_id": "Berserk:12"}
+    r.session.neighbours = {+1: "13"}
+    controller.events.publish("check_complete", {"request_id": "someone:else"})
+    controller.events.poll()
+    assert r.vm.hasNext is False  # not this reader's check: nothing found again
+    controller.events.publish("check_complete", {"request_id": "Berserk:12"})
+    controller.events.poll()
+    assert r.vm.hasNext is True and r.vm.nextText == "Next: Chapter 13 ››"
+    r.vm.close()
+
+
+# S59-38
+def test_closing_unsubscribes_check_complete(controller, monkeypatch):
+    r = _reader(controller, manga=MANUAL)
+    seen = []
+    monkeypatch.setattr(r.vm._prefetch, "on_check_complete",
+                        lambda payload, manga: seen.append(payload) or False)
+    controller.events.publish("check_complete", {"request_id": "Berserk:12"})
+    controller.events.poll()
+    assert len(seen) == 1
+    r.vm.close()
+    controller.events.publish("check_complete", {"request_id": "Berserk:12"})
+    controller.events.poll()
+    assert len(seen) == 1
+
+
+# S59-21 (TestPagedBoundary::test_remove_after_read_through_the_panel; the
+# removal itself: reader/test_session.py::test_the_next_chapter_queues_the_finished_one)
+def test_remove_after_read_through_the_panel(controller):
+    r = _reader(controller, LTR, neighbours=NEIGHBOURS)
+    vm, session = r.vm, r.session
+    vm.key(END, NONE, False)
+    vm.key(RIGHT, NONE, False)
+    assert vm.boundary == "end" and session.marks == 1
+    vm.nextChapter()
+    assert _opened(r) == [("openReader", "Berserk", "13")]
+    _activate(r.nav, "Berserk", "13")  # what nav.openReader does
+    session.neighbours = {-1: "12"}
+    session.show(OPEN, pages=pages(20))
+    assert vm.hasPrevious is True
+    session.neighbours = {}  # chapter 12 went to the trash
+    controller.events.publish("chapter_removed", {"title": "Berserk", "chapter": "12"})
+    controller.events.poll()
+    assert vm.hasPrevious is False and vm.prevText == ""
     vm.close()

@@ -929,7 +929,6 @@ buttons, a second key press).
 | (no widget test) the strip panel's place | `tests/qml/test_reader_chapters.py::test_the_strip_panel_sits_under_the_last_page` |
 
 Not ported, or left for later slices:
-- `pages/test_reader_boundary.py::TestPagedBoundary::test_remove_after_read_through_the_panel`: S59.
 - `pages/test_reader_boundary.py::TestPagedBoundary::test_no_next_chapter_then_a_download_reveals_it`
   (the bar's Next button): S58.
 - `TestHudPlacement` (with the bottom bar), and the tab-order tests that include the slider or the
@@ -988,3 +987,41 @@ Not ported, or left for later slices:
 - `TestDisplayBounds::test_nothing_in_either_bar_moves` with three-digit page counts: the engine
   test chapter has 13 pages; the page field and the percentage have fixed widths, so a longer
   text cannot move a control.
+
+## S59
+
+Removing a chapter after reading it and prefetching the next one.
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_reader_lazy_loading.py::TestRemoveAfterReadWithLazyPages::test_removal_runs_exactly_once` | `reader/test_removal.py::test_removal_runs_exactly_once` |
+| `pages/test_reader_lazy_loading.py::TestRemoveAfterReadWithLazyPages::test_next_chapter_removes_the_finished_one` | `reader/test_removal.py::test_leaving_removes_at_the_first_idle_tick`, `reader/test_session.py::test_the_next_chapter_queues_the_finished_one` |
+| `pages/test_reader_lazy_loading.py::TestRemoveAfterReadWithLazyPages::test_close_removes_before_the_final_state_flush` | `test_reader_vm.py::test_close_removes_before_the_final_state_flush` |
+| `pages/test_reader_lazy_loading.py::TestRemoveAfterReadWithLazyPages::test_removal_waits_for_a_running_decode`, `test_removal_past_the_deadline_is_kept_and_retried`, `test_next_waits_for_a_lane_render_then_removes_once`, `test_a_finished_pdf_is_removed_after_its_document_closes` | `reader/test_removal.py::test_removal_waits_for_a_running_decode` (leaving never waits, decision 2: a file in use waits for a later tick) |
+| `pages/test_reader_lazy_loading.py::TestRemoveAfterReadWithLazyPages::test_close_waits_for_a_lane_render_then_removes` | `reader/test_removal.py::test_close_waits_then_removes`, `test_close_with_a_file_in_use_keeps_it_and_says_so` |
+| `pages/test_reader_boundary.py::TestPagedBoundary::test_remove_after_read_through_the_panel` | `test_reader_chapters_vm.py::test_remove_after_read_through_the_panel`, `reader/test_session.py::test_the_next_chapter_queues_the_finished_one` |
+| `pages/test_reader_strip_fill.py::TestBodyOfAFillingStrip::test_remove_after_read_with_a_strip_still_filling`, `pages/test_reader_open.py::TestBodyDisposal::test_the_finished_chapter_is_removed_while_its_body_waits` | `reader/test_session.py::test_the_next_chapter_queues_the_finished_one` (the new chapter untouched), `reader/test_removal.py::test_removal_waits_for_a_running_decode` |
+| `test_app_state_flush.py::TestRemoveAfterReadAtClose::test_a_close_that_saves_the_state_removes_the_chapter_once` | `reader/test_removal.py::test_close_waits_then_removes`, `test_reader_vm.py::test_close_removes_before_the_final_state_flush` |
+| `test_app_state_flush.py::TestRemoveAfterReadAtClose::test_closing_without_saving_the_settings_still_removes_the_chapter` | `test_reader_vm.py::test_close_removes_before_the_final_state_flush` (the reader's close reads the state's save only), `test_close_with_a_failed_save_keeps_the_chapter` |
+| `pages/test_reader_prefetch.py::TestPrefetchGating::test_disabled_by_default_no_prefetch` | `reader/test_prefetch.py::test_disabled_by_default_no_prefetch` |
+| `pages/test_reader_prefetch.py::TestPrefetchGating::test_auto_mode_never_prefetches` | `reader/test_prefetch.py::test_auto_mode_never_prefetches` |
+| `pages/test_reader_prefetch.py::TestPrefetchGating::test_manual_mode_prefetches_immediate_next` | `reader/test_prefetch.py::test_manual_mode_prefetches_immediate_next`, `test_reader_chapters_vm.py::test_opening_a_chapter_prefetches_after_the_first_layout` |
+| `pages/test_reader_prefetch.py::TestPrefetchGating::test_next_already_downloaded_is_skipped` | `reader/test_prefetch.py::test_the_next_chapter_already_downloaded_does_nothing` |
+| `pages/test_reader_prefetch.py::TestPrefetchGating::test_stale_cache_forces_lookup_then_prefetches_successor`, `TestFallbackAndRefresh` (the lookups) | `reader/test_prefetch.py::test_stale_cache_forces_lookup_then_prefetches_successor`, `test_a_missing_cache_forces_the_lookup`, `test_a_check_of_someone_else_is_ignored`, `test_one_check_waits_at_a_time` |
+| `pages/test_reader_prefetch.py::TestDuplicatePrevention::test_prefetch_twice_queues_once` | `reader/test_prefetch.py::test_prefetch_twice_queues_once` |
+| `pages/test_reader_prefetch.py::TestFallbackAndRefresh::test_download_completion_refreshes_next_controls`, `TestContinuousFooter::test_prefetch_completion_reveals_footer`, `test_prefetch_completion_reveals_labelled_footer` | `test_reader_chapters_vm.py::test_prefetch_completion_reveals_next`, `test_the_fallback_check_refreshes_next` |
+| `pages/test_reader_prefetch.py::TestOfflineSkip` | `reader/test_prefetch.py::test_offline_no_ops_prefetch`, `test_no_network_object_means_online` |
+| `pages/test_reader_prefetch.py::TestLabelledChapterNumbers` | `reader/test_prefetch.py::test_prefetch_resolves_labelled_successor`, `test_prefetch_resolves_labelled_current_chapter`, `test_unparseable_current_chapter_skips`, `test_next_entry` |
+| `pages/test_reader_prefetch.py::TestDownloadKwargsPropagation` | `reader/test_prefetch.py::test_prefetch_uses_configured_delivery_settings`, `test_prefetch_passes_shared_email_settings` |
+| (no widget test) the reader's own checks and failures | `reader/test_prefetch.py::test_an_entry_without_a_url_is_not_requested`, `test_a_failing_worker_never_raises`, `test_no_manga_or_chapter_does_nothing`, `test_reader_chapters_vm.py::test_closing_unsubscribes_check_complete`, `test_no_prefetch_is_deferred_with_the_setting_off` |
+| (no widget test) the removal's other cases | `reader/test_removal.py::test_nothing_is_removed_while_the_chapter_is_open`, `test_a_chapter_opened_again_keeps_its_file`, `test_a_refusing_trash_keeps_the_file_and_the_record`, `test_a_file_already_gone_is_dropped_from_the_state`, `test_the_setting_turned_off_removes_nothing`, `test_only_a_real_true_removes`, `test_a_folder_chapter_is_moved_whole`, `test_close_without_a_saved_state_removes_nothing`, `test_nothing_runs_after_close`, `test_a_failing_removal_never_raises`; `reader/test_session.py::test_marking_read_notes_the_removal_only_with_the_setting_on`, `test_leaving_the_reader_queues_it`, `test_reopening_the_finished_chapter_keeps_it`, `test_the_removed_chapter_has_no_artifact_path` |
+
+No counterpart:
+- `test_app_state_flush.py::TestRemoveAfterReadAtClose::test_a_failed_final_save_after_a_removal_says_the_chapter_may_be_gone`
+  and `pages/test_reader_fullscreen.py::TestClose::test_refused_close_stays_fullscreen_and_working`:
+  the new interface asks nothing at close; a failed final save is logged by the controller.
+- `pages/test_reader_prefetch.py::TestDuplicatePrevention::test_worker_drops_duplicate_task_id`, `TestSilentFallbackErrors`,
+  `TestSilentFallbackCompletions`: the worker's and the controller's (correlated checks stay out of
+  toasts and notifications); not the reader's.
+- `pages/test_reader_prefetch.py::TestContinuousFooter::test_footer_builds_without_successor`, `test_footer_labels_downloaded_successor`:
+  the end panel's texts, S57 (`test_reader_chapters_vm.py::test_strip_panel_values`).

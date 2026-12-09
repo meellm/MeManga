@@ -682,3 +682,142 @@ def test_neighbours_and_later_chapters(make_session, library, state, quick_open)
     assert session.neighbour(+1) is None and session.neighbour(-1) == "2"
     # A controller without trackers or events still marks.
     assert session.mark_read() is True and state.is_chapter_read(TITLE, "3")
+
+
+# ── S59: remove after reading ──────────────────────────────────────
+
+class FakeTrash:
+    """Stands in for ``memanga.gui.trash``: moves into ``folder``."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.moved = []
+
+    def trash_name(self):
+        return "Trash"
+
+    def move_to_trash(self, path):
+        self.folder.mkdir(exist_ok=True)
+        target = self.folder / Path(path).name
+        Path(path).rename(target)
+        self.moved.append(Path(path).name)
+        return str(target)
+
+
+class FakeNotifier:
+    def __init__(self):
+        self.added = []
+
+    def add(self, ntype, message, details=None):
+        self.added.append((ntype, message, details))
+
+
+@pytest.fixture
+def removing(library, config, state, quick_open, qapp, monkeypatch, tmp_path):
+    """removing(setting=True) -> (session, timer, trash, events): a session
+    whose finished chapters go to a fake trash on the test's ticks."""
+    from memanga.gui import trash as trash_module
+
+    trash = FakeTrash(tmp_path / "trash")
+    monkeypatch.setattr(trash_module, "move_to_trash", trash.move_to_trash)
+    monkeypatch.setattr(trash_module, "trash_name", trash.trash_name)
+    made = []
+
+    def make(setting=True):
+        config.set("reader.remove_after_read", setting)
+        events, timer = FakeEvents(), FakeTimer()
+        controller = SimpleNamespace(config=config, state=state, trackers=None, events=events,
+                                     notifier=FakeNotifier())
+        session = ReaderSession(controller, removal_timer=timer)
+        made.append(session)
+        return session, timer, trash, events
+
+    yield make
+    for session in made:
+        session.shutdown()
+
+
+def _tick(timer):
+    timer.timeout.emit()
+
+
+# S59-15
+@pytest.mark.parametrize("setting, noted", [(True, True), (False, False), ("yes", False)])
+def test_marking_read_notes_the_removal_only_with_the_setting_on(removing, setting, noted):
+    session, _timer, _trash, _events = removing(setting)
+    session.open(MANGA, TITLE, "2", entering=False)
+    path = session.artifact_path
+    assert path is not None and path.name == f"{TITLE} - Chapter 2.cbz"
+    session.mark_read()
+    assert session.removals.pending == ((TITLE, "2", path) if noted else None)
+
+
+def test_a_chapter_without_a_file_notes_nothing(removing):
+    session, _timer, _trash, _events = removing()
+    session.open(MANGA, TITLE, "9", entering=False)  # not downloaded
+    assert session.artifact_path is None
+    session.mark_read()
+    assert session.removals.pending is None
+
+
+# S59-16
+def test_the_next_chapter_queues_the_finished_one(removing, library, state):
+    session, timer, trash, events = removing()
+    state.add_downloaded_chapter(TITLE, "2")
+    session.open(MANGA, TITLE, "2", entering=False)
+    path = session.artifact_path
+    session.mark_read()
+    session.open(MANGA, TITLE, "3", entering=False)
+    assert session.removals.queue == [(TITLE, "2", path)] and session.removals.pending is None
+    assert timer.active and trash.moved == []
+    _tick(timer)
+    assert trash.moved == [path.name] and not path.exists()
+    assert not state.is_chapter_downloaded(TITLE, "2")
+    assert ("chapter_removed", {"title": TITLE, "chapter": "2"}) in events.published
+    assert library.files["3"].exists() and session.artifact_path.name.endswith("3.cbz")
+
+
+def test_leaving_the_reader_queues_it(removing):
+    session, timer, trash, _events = removing()
+    session.open(MANGA, TITLE, "2", entering=False)
+    path = session.artifact_path
+    session.mark_read()
+    session.leave()
+    assert session.removals.queue == [(TITLE, "2", path)] and timer.active
+    _tick(timer)
+    assert trash.moved == [path.name]
+
+
+# S59-17 (test_the_finished_chapter_is_removed_while_its_body_waits)
+def test_reopening_the_finished_chapter_keeps_it(removing):
+    session, timer, trash, _events = removing()
+    session.open(MANGA, TITLE, "2", entering=False)
+    path = session.artifact_path
+    session.mark_read()
+    session.leave()
+    session.open(MANGA, TITLE, "2", entering=False)
+    assert session.removals.pending == (TITLE, "2", path) and session.removals.queue == []
+    _tick(timer)
+    _tick(timer)
+    assert trash.moved == [] and path.exists()
+    session.leave()
+    _tick(timer)
+    assert trash.moved == [path.name]
+
+
+# S59-18
+def test_the_removed_chapter_has_no_artifact_path(removing):
+    session, timer, _trash, _events = removing()
+    session.open(MANGA, TITLE, "2", entering=False)
+    session.mark_read()
+    session.leave()
+    assert session.artifact_path is not None
+    _tick(timer)
+    assert session.artifact_path is None
+
+
+def test_the_session_exposes_its_series(removing):
+    session, _timer, _trash, _events = removing()
+    assert session.manga is None
+    session.open(MANGA, TITLE, "2", entering=False)
+    assert session.manga is MANGA

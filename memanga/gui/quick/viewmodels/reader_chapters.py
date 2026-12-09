@@ -11,6 +11,11 @@ chapter that fits the view (one paged view) is marked just after it is
 first laid out. The reader's own moves (a restored place, a zoom, a
 layout switch) never mark.
 
+With the settings on, an opened chapter asks for the next one
+(``reader/prefetch.py``) once it is on screen, and the chapters read in
+this visit go to the trash when the reader closes (the session's
+``removals``; see ``_finish_removals``).
+
 A mixin of :class:`reader.ReaderViewModel`, which holds ``_window``,
 ``_session``, ``_controller``, ``_nav``, ``_notice``, ``_turning`` and
 ``_clock`` and provides ``_refresh`` and ``_is_open``.
@@ -21,6 +26,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from ..reader.prefetch import Prefetch
 from ..reader.session import FAILED, OPEN, OPENING
 from ..reader.turning import ARM_WINDOW_S, Book
 
@@ -66,7 +72,9 @@ class ChapterBook(Book):
 class ReaderChaptersMixin:
     """Marking read, the chapter panels and the neighbour chapters."""
 
-    def _chapters_init(self, defer) -> None:
+    def _chapters_init(self, defer=None) -> None:
+        """``defer(fn)`` calls ``fn`` on the next turn of the event loop
+        (None: the view-model's ``_next_turn`` timer)."""
         # The furthest scroll position the strip reached (the read rule).
         self._furthest = 0.0
         self._arming_text = ""
@@ -76,19 +84,55 @@ class ReaderChaptersMixin:
         # The serial whose "fits the view" check is due (after its first
         # layout) and the one it was made for.
         self._fits_due: int | None = None
-        self._defer = defer
-        # One bound method: the bus unsubscribes by identity.
+        self._deferred: list = []
+        self._defer = defer if defer is not None else self._defer_to_next_turn
+        self._prefetch = Prefetch(self._controller) if self._controller is not None else None
+        # One bound method each: the bus unsubscribes by identity.
         self._chapters_handler = self._on_chapters_event
+        self._check_handler = self._on_check_complete
         events = getattr(self._controller, "events", None)
         if events is not None:
             for event in CHAPTER_EVENTS:
                 events.subscribe(event, self._chapters_handler)
+            events.subscribe("check_complete", self._check_handler)
 
     def _chapters_close(self) -> None:
         events = getattr(self._controller, "events", None)
         if events is not None:
             for event in CHAPTER_EVENTS:
                 events.unsubscribe(event, self._chapters_handler)
+            events.unsubscribe("check_complete", self._check_handler)
+
+    def _defer_to_next_turn(self, fn) -> None:
+        self._deferred.append(fn)
+        self._next_turn.start()
+
+    def _run_deferred(self) -> None:
+        """The ``_next_turn`` timer: the calls deferred since."""
+        calls, self._deferred = self._deferred, []
+        for fn in calls:
+            try:
+                fn()
+            except Exception:
+                logger.exception("The reader's deferred call failed")
+
+    def _finish_removals(self) -> None:
+        """Close, after the session and the window shut down: the chapters
+        read go to the trash once the state is saved (none when it cannot
+        be). The controller's final save records them."""
+        controller = self._controller
+        removals = getattr(self._session, "removals", None)
+        if controller is None or removals is None:
+            return
+        try:
+            if not removals.waiting:
+                removals.finish(saved=True)  # nothing to save first
+                return
+            state = controller.state
+            saved = not state.load_error and state.flush_pending()
+            removals.finish(saved=bool(saved))
+        except Exception:
+            logger.exception("The reader could not finish the removals after reading")
 
     # ── the values ──────────────────────────────────────────────────
 
@@ -155,6 +199,22 @@ class ReaderChaptersMixin:
         self._turning.reset()
         self._hide_arming()
         self._fits_due = getattr(self._session, "serial", 0)
+        self._schedule_prefetch()
+
+    def _schedule_prefetch(self) -> None:
+        """Ask for the next chapter once this one is on screen (setting
+        on; a chapter replaced meanwhile asks for nothing)."""
+        session, prefetch = self._session, self._prefetch
+        if (prefetch is None or not session.pages
+                or not getattr(self._controller.config, "reader_prefetch_enabled", False)):
+            return
+        serial = getattr(session, "serial", 0)
+
+        def run() -> None:
+            if getattr(self._session, "serial", 0) == serial:
+                prefetch.run(getattr(self._session, "manga", None), self._session.chapter)
+
+        self._defer(run)
 
     def _schedule_fits(self) -> None:
         """Once the chapter is laid out, check on the next turn of the
@@ -248,6 +308,17 @@ class ReaderChaptersMixin:
         elif say and direction > 0 and session.chapter:
             _previous, _following, later = self._near_values()
             self._notice.show(NO_NEXT_TEXT if later else CAUGHT_UP_TEXT)
+
+    def _on_check_complete(self, payload: Any) -> None:
+        """A check finished: the prefetch's own forced check may have found
+        the next chapter."""
+        try:
+            if self._prefetch is not None and self._prefetch.on_check_complete(
+                    payload, getattr(self._session, "manga", None)):
+                self._near = None
+                self._refresh()
+        except Exception:
+            self._log_failure("follow the chapter check")
 
     def _on_chapters_event(self, payload: Any) -> None:
         """A download finished or a chapter was removed: a neighbour of the

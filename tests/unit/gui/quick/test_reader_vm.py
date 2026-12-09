@@ -992,3 +992,52 @@ def test_keys_clicks_and_buttons_never_raise(controller, monkeypatch, caplog):
     for text in ("Reader key", "take the click", "turn by the mouse"):
         assert text in messages
     vm.close()
+
+
+# ── S59: the removals after reading at close ───────────────────────
+
+class FakeRemovals:
+    def __init__(self, order, waiting=True):
+        self.order = order
+        self.waiting = waiting
+
+    def finish(self, *, saved):
+        self.order.append(("finish", saved))
+
+
+def _closing(controller, monkeypatch, flushed=True, waiting=True):
+    order = []
+    vm, session = _make(controller)
+    session.removals = FakeRemovals(order, waiting)
+    shutdown, window_shutdown = session.shutdown, vm._window.shutdown
+    monkeypatch.setattr(session, "shutdown", lambda: (order.append("session"), shutdown()))
+    monkeypatch.setattr(vm._window, "shutdown",
+                        lambda: (order.append("window"), window_shutdown()))
+    monkeypatch.setattr(controller.state, "flush_pending",
+                        lambda *_a, **_kw: order.append("flush") or flushed)
+    return vm, order
+
+
+# S59-19 (test_close_removes_before_the_final_state_flush)
+def test_close_removes_before_the_final_state_flush(controller, monkeypatch):
+    vm, order = _closing(controller, monkeypatch)
+    vm.close()
+    assert order == ["session", "window", "flush", ("finish", True)]
+
+
+# S59-20 (test_closing_without_saving_the_settings_still_removes_the_chapter is
+# the controller's; here: a state that cannot be saved keeps the chapter)
+def test_close_with_a_failed_save_keeps_the_chapter(controller, monkeypatch):
+    vm, order = _closing(controller, monkeypatch, flushed=False)
+    vm.close()
+    assert order == ["session", "window", "flush", ("finish", False)]
+    vm, order = _closing(controller, monkeypatch)
+    monkeypatch.setattr(controller.state, "load_error", "broken")
+    vm.close()
+    assert order == ["session", "window", ("finish", False)]  # not even a flush
+
+
+def test_close_without_a_removal_saves_nothing_extra(controller, monkeypatch):
+    vm, order = _closing(controller, monkeypatch, waiting=False)
+    vm.close()
+    assert order == ["session", "window", ("finish", True)]

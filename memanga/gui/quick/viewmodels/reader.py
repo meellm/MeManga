@@ -107,8 +107,8 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin, QO
         self._next_turn = QTimer(self)
         self._next_turn.setSingleShot(True)
         self._next_turn.setInterval(0)
-        self._next_turn.timeout.connect(self._on_fits_due)
-        self._chapters_init(defer if defer is not None else lambda _fn: self._next_turn.start())
+        self._next_turn.timeout.connect(self._run_deferred)
+        self._chapters_init(defer)
         self._seek_init()
         # The session serial whose pages the window shows (None: none).
         self._handed: int | None = None
@@ -488,6 +488,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin, QO
         # The session saves the place from the window first.
         self._session.shutdown()
         self._window.shutdown()
+        self._finish_removals()
 
     # ── internals ───────────────────────────────────────────────────
 
