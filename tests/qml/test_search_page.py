@@ -360,6 +360,26 @@ def test_tab_order(qtbot, page, searching, quick_window, find, named_items, asse
     assert_quiet(quick_window)
 
 
+def test_the_tab_walk_closes_while_idle(qtbot, page, quick_window, find, tab_walk,
+                                        assert_quiet):
+    _activate(qtbot, quick_window)
+    names = tab_walk(quick_window, find(page, "searchField"))
+    assert names[:3] == ["searchField", "searchButton", "sourcesPill"]
+    assert "resultAdd" not in names
+    assert_quiet(quick_window)
+
+
+def test_the_tab_walk_closes_over_results(qtbot, page, searching, quick_window, find,
+                                          named_items, tab_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    _results(searching, "Alpha", "Beta")
+    qtbot.waitUntil(lambda: len(_rows(named_items, page)) == 2, timeout=2000)
+    names = tab_walk(quick_window, find(page, "searchField"))
+    assert names[:5] == ["searchField", "searchButton", "sourcesPill", "resultAdd",
+                         "resultAdd"]
+    assert_quiet(quick_window)
+
+
 # 40
 def test_a_streamed_row_keeps_focus_on_the_focused_add(qtbot, page, searching, quick_window,
                                                        named_items, assert_quiet):

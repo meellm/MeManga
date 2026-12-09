@@ -450,3 +450,14 @@ def test_nothing_in_either_bar_moves(qtbot, make_view, quick_window, find, asser
         assert (after[name][0], after[name][2]) == pytest.approx(
             (before[name][0], before[name][2]), abs=0.5), name
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_closes_over_the_bars(qtbot, make_view, quick_window, find, tab_walk,
+                                           assert_quiet):
+    make_view("single")
+    _active(qtbot, quick_window)
+    page, _strip = _open(qtbot, quick_window, find)
+    qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
+    names = tab_walk(quick_window, find(page, "readerKeys"))
+    assert names[:len(TAB_ORDER) + 1] == ["readerKeys", *TAB_ORDER]
+    assert_quiet(quick_window)

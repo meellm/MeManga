@@ -286,3 +286,15 @@ def test_a_long_title_wraps_in_the_heading(qtbot, removing, page, quick_window, 
     assert find(dialog, "dialogPanel").property("width") == pytest.approx(520, abs=1)
     _flush()
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_stays_in_the_dialog(qtbot, removing, page, quick_window, find,
+                                          dialog_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = _open(qtbot, quick_window, find, removing)
+    cancel = find(dialog, "removeCancel")
+    qtbot.waitUntil(lambda: cancel.property("activeFocus") is True, timeout=2000)
+    names = dialog_walk(quick_window, dialog)
+    assert names[0] == "removeCancel"
+    assert "dialogClose" in names
+    assert_quiet(quick_window)

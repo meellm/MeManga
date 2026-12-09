@@ -107,3 +107,13 @@ def test_the_wait_has_no_button_shows_its_text_and_stays_on_escape(qtbot, flow, 
     dialogs.accept(serial)
     wait_depth(qtbot, quick_window, 0)
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_stays_in_the_wait(qtbot, flow, quick_window, find, dialog_walk,
+                                        assert_quiet):
+    _activate(qtbot, quick_window)
+    flow.show(closing_wait_text(2, 1))
+    quick_window.services.dialogs.open(WAIT_KIND)
+    dialog = wait_dialog(qtbot, quick_window, find, "closingWaitLoader", "closingWaitDialog")
+    assert dialog_walk(quick_window, dialog)[0] == "closingWaitText"
+    assert_quiet(quick_window)

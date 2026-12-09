@@ -377,3 +377,15 @@ def test_a_small_window_scrolls_the_panel(qtbot, adding, quick_window, find, ass
         assert _scene(button).y() >= 0
         assert _bottom(button) <= 600
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_stays_in_the_link_dialog(qtbot, adding, quick_window, find, dialog_walk,
+                                               assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = _open(qtbot, quick_window, find, adding, ("One Piece", SUPPORTED, ""))
+    qtbot.waitUntil(lambda: find(dialog, "addUrl").property("activeFocus") is True,
+                    timeout=2000)
+    assert dialog_walk(quick_window, dialog) == [
+        "addUrl", "addTitle", "addBackupToggle", "addBackupUrl", "addDelay", "addChapter",
+        "addStatus", "addCancel", "addConfirm", "dialogClose", "addMode"]
+    assert_quiet(quick_window)

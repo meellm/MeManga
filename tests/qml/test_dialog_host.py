@@ -254,3 +254,16 @@ def test_a_notice_has_one_focused_button(qtbot, quick_window, find, assert_quiet
     _closed(qtbot, quick_window)
     assert closed == [1]
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_stays_in_the_confirm(qtbot, quick_window, find, answers, dialog_walk,
+                                           assert_quiet):
+    _activate(qtbot, quick_window)
+    _confirm(quick_window, answers)
+    dialog = _dialog(qtbot, quick_window, find)
+    qtbot.waitUntil(lambda: find(dialog, "confirmCancel").property("activeFocus") is True,
+                    timeout=2000)
+    names = dialog_walk(quick_window, dialog)
+    assert names[0] == "confirmCancel"
+    assert sorted(names) == ["confirmAccept", "confirmCancel", "dialogClose"]
+    assert_quiet(quick_window)

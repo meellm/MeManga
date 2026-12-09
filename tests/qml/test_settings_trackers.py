@@ -279,3 +279,12 @@ def test_the_tab_follows_the_prototype(qtbot, trackers, quick_window, find):
     assert _right(toggle) == pytest.approx(1047, abs=2)
     off = find(page, "accountRow_mal")
     assert off.property("height") == pytest.approx(57, abs=4)
+
+
+def test_the_tab_walk_closes_on_the_trackers_tab(qtbot, trackers, quick_window, find,
+                                                 rail_tab, tab_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    page = open_tab(qtbot, quick_window, find)
+    names = tab_walk(quick_window, rail_tab(page, "trackers"))
+    assert "accountConnect_anilist" in names and "trackerImport" in names
+    assert_quiet(quick_window)

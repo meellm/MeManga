@@ -225,3 +225,14 @@ def test_cancel_closes_and_cancels_the_request(qtbot, trackers, quick_window,  #
     _click(quick_window, find(dialog, "trackerCancel"))
     qtbot.waitUntil(lambda: quick_window.services.dialogs.depth == 0, timeout=2000)
     assert ("cancel", rid) in trackers.service.calls
+
+
+def test_the_tab_walk_stays_in_the_connect_step(qtbot, trackers, quick_window, find,  # noqa: F811
+                                                dialog_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = _open(qtbot, quick_window, find, trackers)
+    qtbot.waitUntil(lambda: _focused(quick_window) == "trackerField", timeout=2000)
+    names = dialog_walk(quick_window, dialog)
+    assert names[0] == "trackerField"
+    assert "trackerCancel" in names
+    assert_quiet(quick_window)

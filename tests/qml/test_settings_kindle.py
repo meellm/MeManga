@@ -281,3 +281,13 @@ def test_tab_order_of_the_kindle_tab(qtbot, kindle, quick_window, find, rail_tab
                     "settingField", "segment", "settingField", "settingField",
                     "settingsReset", "settingsDiscard", "settingsSave"]
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_closes_on_the_kindle_tab(qtbot, kindle, quick_window, find, rail_tab,
+                                               tab_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    page = _open(qtbot, quick_window, find)
+    _email(qtbot, kindle, page, find)
+    names = tab_walk(quick_window, rail_tab(page, "kindle"))
+    assert names[1:4] == ["segment", "segment", "settingField"]
+    assert_quiet(quick_window)

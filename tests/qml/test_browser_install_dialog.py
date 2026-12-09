@@ -180,3 +180,11 @@ def test_close_after_the_end(qtbot, installing, quick_window, find):
     _key(quick_window, Qt.Key.Key_Escape)
 
     wait_depth(qtbot, quick_window, 0)
+
+
+def test_the_tab_walk_stays_in_the_dialog(qtbot, installing, quick_window, find, dialog_walk,
+                                          assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = _open(qtbot, quick_window, find, installing)
+    assert dialog_walk(quick_window, dialog)
+    assert_quiet(quick_window)

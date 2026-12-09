@@ -377,3 +377,13 @@ def test_tab_order_is_tabs_status_bell_add(qtbot, quick_window, find, named_item
         _key(quick_window, Qt.Key.Key_Backtab)
     assert tabs[0].property("activeFocus") is True
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_closes_through_the_title_bar(qtbot, quick_window, find, named_items,
+                                                   tab_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    bar = find(quick_window.window, "tabBar")
+    tabs = sorted(named_items(bar, "tab"), key=lambda t: t.property("x"))
+    names = tab_walk(quick_window, tabs[0])
+    assert names[:4] == ["tab", "statusIndicator", "bellButton", "addButton"]
+    assert_quiet(quick_window)

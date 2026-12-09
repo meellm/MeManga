@@ -313,6 +313,13 @@ def test_keyboard_reaches_every_control(qtbot, page, quick_window, find, named_i
     assert_quiet(quick_window)
 
 
+def test_the_tab_walk_closes(qtbot, page, quick_window, find, tab_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    names = tab_walk(quick_window, find(page, "sourcesRecheckAll"))
+    assert names[:3] == ["sourcesRecheckAll", "rowMore", "rowMore"]
+    assert_quiet(quick_window)
+
+
 def test_the_row_names_itself_for_assistive_technology(page, named_items):
     from .test_library_shelf import _accessible
 

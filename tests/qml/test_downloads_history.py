@@ -303,3 +303,17 @@ def test_keyboard_reaches_the_history_controls(qtbot, history, quick_window, fin
     assert seen == ["segment", "historyRetry", "historyOpenFolder", "historyRead",
                     "historyRead"]
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_closes_over_the_history(qtbot, history, quick_window, find,
+                                              named_items, tab_walk, assert_quiet):
+    _two_days(history.state)
+    page = _open(qtbot, quick_window, find)
+    _rows(qtbot, named_items, page, 3)
+    _activate(qtbot, quick_window)
+    selected = [s for s in named_items(find(page, "historyFilter"), "segment")
+                if s.property("text") == "All"][0]
+    names = tab_walk(quick_window, selected)
+    assert names[0] == "segment"
+    assert "historyRetry" in names and "historyRead" in names
+    assert_quiet(quick_window)

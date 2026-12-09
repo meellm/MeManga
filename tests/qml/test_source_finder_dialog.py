@@ -160,3 +160,12 @@ def test_stop_ends_the_search(qtbot, editing, page, quick_window, find, assert_q
     qtbot.waitUntil(lambda: message.property("text") == "The search was stopped.",
                     timeout=2000)
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_stays_in_the_finder(qtbot, editing, page, quick_window, find, dialog_walk,
+                                          assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = open_edit(qtbot, quick_window, find, editing)
+    finder = _open_finder(qtbot, quick_window, find, dialog)
+    assert "dialogClose" in dialog_walk(quick_window, finder)
+    assert_quiet(quick_window)

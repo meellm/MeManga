@@ -470,6 +470,10 @@ def test_first_launch_at_600_has_two_cards_then_one(qtbot, quick_window, make_it
     assert_quiet(quick_window)
 
 
+TAB_ORDER = ["heroResume", "heroChapters", "heroCoverButton", "newDownloadAll", "newRowOpen",
+             "newRowGet", "shelfChip"]
+
+
 # 8
 def test_tab_order(qtbot, page, quick_window, find, assert_quiet):
     from PySide6.QtCore import Qt
@@ -481,8 +485,25 @@ def test_tab_order(qtbot, page, quick_window, find, assert_quiet):
     for _ in range(6):
         QTest.keyClick(quick_window.window, Qt.Key.Key_Tab)
         seen.append(quick_window.window.activeFocusItem().objectName())
-    assert seen == ["heroResume", "heroChapters", "heroCoverButton", "newDownloadAll",
-                    "newRowOpen", "newRowGet", "shelfChip"]
+    assert seen == TAB_ORDER
+    assert_quiet(quick_window)
+
+
+def test_the_tab_walk_closes_on_the_shelf(qtbot, page, quick_window, find, named_items,
+                                          tab_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    names = tab_walk(quick_window, find(page, "heroResume"))
+    assert names[:len(TAB_ORDER)] == TAB_ORDER
+    assert_quiet(quick_window)
+
+
+@pytest.mark.parametrize("library_data", [[]])
+def test_the_tab_walk_closes_on_the_first_launch(qtbot, page, quick_window, named_items,
+                                                 tab_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    cards = sorted(named_items(page, "firstLaunchCard"), key=lambda c: c.property("x"))
+    names = tab_walk(quick_window, _one(named_items, cards[0], "firstLaunchButton"))
+    assert names[:len(cards)] == ["firstLaunchButton"] * len(cards)
     assert_quiet(quick_window)
 
 

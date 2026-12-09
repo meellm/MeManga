@@ -265,3 +265,11 @@ def test_tab_order(qtbot, page, quick_window, find, assert_quiet):
                      "statusPill_completed", "statusPill_dropped", "checkNow", "Auto",
                      "kindleToggle", "Scroll"]
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_closes(qtbot, page, quick_window, find, tab_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    names = tab_walk(quick_window, find(page, "backLink"))
+    assert names[:5] == ["backLink", "readButton", "sourcesChange", "detailEdit",
+                         "detailRemove"]
+    assert_quiet(quick_window)

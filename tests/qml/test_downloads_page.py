@@ -378,6 +378,23 @@ def test_keyboard_reaches_every_control(qtbot, page, downloading, quick_window, 
     assert_quiet(quick_window)
 
 
+def test_the_tab_walk_closes_with_active_downloads(qtbot, page, downloading, quick_window,
+                                                   find, named_items, tab_walk, assert_quiet):
+    _running(downloading)
+    downloading.worker.pending["Berserk:20"] = True
+    downloading.worker.counts["waiting"] = 1
+    downloading.worker.held = {"mangadex.org": {"host": "mangadex.org", "stopped": True,
+                                                "seconds": 60, "waiting": 1}}
+    downloading.send("download_queued", task_id="Berserk:20", title="Berserk",
+                     chapter="20", source="mangadex.org")
+    qtbot.waitUntil(lambda: len(_visible(named_items, page, "holdResume")) == 1,
+                    timeout=2000)
+    _activate(qtbot, quick_window)
+    names = tab_walk(quick_window, find(page, "downloadsPause"))
+    assert names[:4] == ["downloadsPause", "downloadsCancelAll", "rowCancel", "holdResume"]
+    assert_quiet(quick_window)
+
+
 # 47
 def test_the_tab_bar_entry_opens_the_page(qtbot, downloading, quick_window, find,
                                           named_items, assert_quiet):

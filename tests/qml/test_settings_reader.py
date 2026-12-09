@@ -128,3 +128,12 @@ def test_tab_order_of_the_reader_tab(qtbot, reading, quick_window, find, rail_ta
                     "segment", "settingToggle", "settingToggle", "settingToggle",
                     "settingToggle", "settingsReset", "settingsDiscard", "settingsSave"]
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_closes_on_the_reader_tab(qtbot, reading, quick_window, find, rail_tab,
+                                               tab_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    page = _open(qtbot, quick_window, find)
+    names = tab_walk(quick_window, rail_tab(page, "reader"))
+    assert names[1:5] == ["segment", "segment", "segment", "settingToggle"]
+    assert_quiet(quick_window)

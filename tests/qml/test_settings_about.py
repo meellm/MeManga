@@ -265,3 +265,12 @@ def test_tab_order_of_the_about_tab(qtbot, about, quick_window, find, rail_tab, 
                     "settingPathOpen", "settingPathText", "settingPathOpen",
                     "settingsScraperCheck"]
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_closes_on_the_about_tab(qtbot, about, quick_window, find, rail_tab,
+                                              tab_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    page = _open(qtbot, quick_window, find, about)
+    names = tab_walk(quick_window, rail_tab(page, "about"))
+    assert names[1:3] == ["settingsCopyDiagnostics", "settingsDiagnosticsToggle"]
+    assert_quiet(quick_window)

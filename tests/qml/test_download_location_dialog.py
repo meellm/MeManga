@@ -140,3 +140,13 @@ def test_every_way_out_keeps_the_folder_and_is_recorded(qtbot, first_run,  # noq
     first_run.vm.skipBrowsers()
     wait_depth(qtbot, quick_window, 0)
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_stays_in_the_dialog(qtbot, first_run, quick_window, find,  # noqa: F811
+                                          dialog_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = _open(qtbot, quick_window, find, first_run)
+    qtbot.waitUntil(lambda: focused(quick_window) == "folderField", timeout=2000)
+    names = dialog_walk(quick_window, dialog)
+    assert names[0] == "folderField"
+    assert_quiet(quick_window)

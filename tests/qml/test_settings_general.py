@@ -467,3 +467,13 @@ def test_the_settings_tab_opens_the_real_page(qtbot, general, quick_window, find
     assert named_items(window, "pageTitle") == []
     assert rail_tab(page, "general").property("text") == "General"
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_closes_on_the_general_tab(qtbot, general, quick_window, find, rail_tab,
+                                                tab_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    page = _open(qtbot, quick_window, find)
+    names = tab_walk(quick_window, rail_tab(page, "general"))
+    assert names[1] == "themeCard_dark"
+    assert "settingsSave" in names
+    assert_quiet(quick_window)

@@ -412,3 +412,97 @@ def rail_tab(named_items):
         (found,) = named_items(page, "settingsTab_" + value)
         return found
     return tab
+
+
+def _same(one, other):
+    from shiboken6 import Shiboken
+
+    return Shiboken.getCppPointer(one)[0] == Shiboken.getCppPointer(other)[0]
+
+
+def _stop_name(item):
+    return item.objectName() or item.metaObject().className()
+
+
+def _holder(item):
+    """The item that holds ``item``'s visual tree (a popup's own item for a
+    popup, as in :func:`visual_descendants`)."""
+    from PySide6.QtQuick import QQuickItem
+
+    if isinstance(item, QQuickItem):
+        return item
+    return item.property("contentItem").parentItem()
+
+
+def _within(item, outer):
+    outer = _holder(outer)
+    while item is not None:
+        if _same(item, outer):
+            return True
+        item = item.parentItem()
+    return False
+
+
+def _scroll_area(item):
+    if item.inherits("QQuickScrollBar") or item.inherits("QQuickScrollView"):
+        return True
+    return item.inherits("QQuickFlickable") and not item.inherits("QQuickItemView")
+
+
+@pytest.fixture
+def tab_walk():
+    """tab_walk(quick_window, start, inside=None) -> the object names of the
+    Tab stops, from ``start`` round to the stop before it (a stop with no
+    name gives its class name).
+
+    Tab is pressed from ``start`` until focus is back on it, at most 200
+    times. No stop is hidden, a scroll area or the window's own content
+    item; with ``inside`` (an item or a dialog), every stop is in it.
+    Shift+Tab from ``start`` lands on the last stop."""
+    def walk(quick_window, start, inside=None):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        window = quick_window.window
+        start.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+        first = window.activeFocusItem()
+        assert first is not None, "the start took no focus"
+        stops = [first]
+        for _ in range(200):
+            QTest.keyClick(window, Qt.Key.Key_Tab)
+            item = window.activeFocusItem()
+            assert item is not None, [_stop_name(s) for s in stops]
+            if _same(item, first):
+                break
+            stops.append(item)
+        else:
+            raise AssertionError("Tab never came back to the start: "
+                                 f"{[_stop_name(s) for s in stops]}")
+        names = [_stop_name(s) for s in stops]
+        for item, name in zip(stops, names):
+            assert item.isVisible(), f"{name} is hidden: {names}"
+            assert not _scroll_area(item), f"{name} is a scroll area: {names}"
+            assert not _same(item, window.contentItem()), f"the window took focus: {names}"
+            assert inside is None or _within(item, inside), f"{name} is outside: {names}"
+        QTest.keyClick(window, Qt.Key.Key_Backtab, Qt.KeyboardModifier.ShiftModifier)
+        back = window.activeFocusItem()
+        assert back is not None and _same(back, stops[-1]), (
+            f"Shift+Tab went to {back and _stop_name(back)}, not {names[-1]}")
+        return names
+    return walk
+
+
+@pytest.fixture
+def dialog_walk(qtbot, tab_walk):
+    """dialog_walk(quick_window, dialog) -> ``tab_walk`` from the item the
+    open dialog focused, with every stop inside the dialog."""
+    def walk(quick_window, dialog):
+        window = quick_window.window
+
+        def focused_inside():
+            item = window.activeFocusItem()
+            return item is not None and _within(item, dialog)
+
+        qtbot.waitUntil(focused_inside, timeout=2000)
+        return tab_walk(quick_window, window.activeFocusItem(), inside=dialog)
+    return walk

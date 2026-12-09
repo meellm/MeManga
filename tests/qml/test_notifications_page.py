@@ -324,6 +324,18 @@ def test_tab_order(qtbot, noting, quick_window, find, named_items, assert_quiet)
     assert_quiet(quick_window)
 
 
+def test_the_tab_walk_closes(qtbot, noting, quick_window, find, named_items, tab_walk,
+                             assert_quiet):
+    _three(noting.state)
+    page = _open(qtbot, quick_window, find)
+    _rows(qtbot, named_items, page, 3)
+    _activate(qtbot, quick_window)
+    names = tab_walk(quick_window, find(page, "backButton"))
+    assert names[:4] == ["backButton", "notificationsMarkRead", "notificationsClear",
+                         "segment"]
+    assert_quiet(quick_window)
+
+
 # 31
 def test_the_bell_opens_the_page_and_back_returns(qtbot, noting, quick_window, find,
                                                   assert_quiet):

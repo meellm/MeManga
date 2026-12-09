@@ -359,3 +359,16 @@ def test_the_close_button_while_importing_asks_and_the_dialog_stays(  # noqa: F8
     assert dialog.property("opened") is True
     assert importer.vm.property("step") == "importing"
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_stays_in_the_review(qtbot, importer, quick_window, find,  # noqa: F811
+                                          named_items, dialog_walk, assert_quiet):
+    dialog = _open(qtbot, quick_window, find, importer)
+    _activate(qtbot, quick_window)
+    segments = named_items(find(dialog, "importAccounts"), "segment")
+    segments[0].forceActiveFocus()
+    names = dialog_walk(quick_window, dialog)
+    assert names[0] == "segment"
+    assert names[1:3] == ["importFilter", "importShowPill"]
+    assert "importPrimary" in names
+    assert_quiet(quick_window)

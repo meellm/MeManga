@@ -245,3 +245,14 @@ def test_keyboard_reaches_the_card_buttons(qtbot, page, updating, quick_window, 
     update = find(page, "scraperUpdate")
     qtbot.waitUntil(lambda: update.property("activeFocus") is True, timeout=2000)
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_stays_in_the_summary(qtbot, page, updating, quick_window, find,
+                                           dialog_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = _open_summary(qtbot, quick_window, find, updating)
+    done = find(dialog, "scraperDone")
+    qtbot.waitUntil(lambda: done.property("activeFocus") is True, timeout=2000)
+    names = dialog_walk(quick_window, dialog)
+    assert names[0] == "scraperDone"
+    assert_quiet(quick_window)

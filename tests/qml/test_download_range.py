@@ -316,3 +316,15 @@ def test_a_field_ring_fits_inside_the_scrolling_body(qtbot, page, quick_window, 
     panel = find(dialog, "dialogPanel")
     assert _scene(find(dialog, "fromField")).x() == pytest.approx(_scene(panel).x() + 28, abs=1)
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_stays_in_the_dialog(qtbot, page, quick_window, find, dialog_walk,
+                                          assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = _open(qtbot, quick_window, find, page)
+    source = find(dialog, "fromFieldInput")
+    qtbot.waitUntil(lambda: source.property("activeFocus") is True, timeout=2000)
+    names = dialog_walk(quick_window, dialog)
+    assert names[0] == "fromFieldInput"
+    assert "toFieldInput" in names and "rangeAccept" in names
+    assert_quiet(quick_window)

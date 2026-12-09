@@ -205,3 +205,12 @@ def test_tab_order_of_the_advanced_tab(qtbot, tuning, quick_window, find, rail_t
                     "settingsClearCache", "settingField", "settingsInstallBrowsers",
                     "settingsOpenLogs", "settingsReset", "settingsDiscard", "settingsSave"]
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_closes_on_the_advanced_tab(qtbot, tuning, quick_window, find, rail_tab,
+                                                 tab_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    page = _open(qtbot, quick_window, find)
+    names = tab_walk(quick_window, rail_tab(page, "advanced"))
+    assert names[1:3] == ["settingsScraperCheck", "settingToggle"]
+    assert_quiet(quick_window)

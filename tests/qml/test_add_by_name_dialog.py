@@ -252,3 +252,13 @@ def test_no_match_offers_a_link(qtbot, adding, quick_window, find, named_items,
     url = _one_soon(qtbot, named_items, dialog, "addUrl")
     qtbot.waitUntil(lambda: url.property("activeFocus") is True, timeout=2000)
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_stays_in_the_name_dialog(qtbot, adding, quick_window, find, dialog_walk,
+                                               assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = _open(qtbot, quick_window, find, adding)
+    names = dialog_walk(quick_window, dialog)
+    assert names[0] == "addName"
+    assert "dialogClose" in names and "addMode" in names
+    assert_quiet(quick_window)

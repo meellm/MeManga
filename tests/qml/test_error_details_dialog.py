@@ -139,3 +139,15 @@ def test_enter_closes_unless_text_is_selected(qtbot, detailing, quick_window, fi
     _key(quick_window, Qt.Key.Key_Return)
     wait_depth(qtbot, quick_window, 0)
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_stays_in_the_dialog(qtbot, detailing, quick_window, find, dialog_walk,
+                                          assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = _show(qtbot, quick_window, find, detailing)
+    text = find(dialog, "errorText")
+    qtbot.waitUntil(lambda: text.property("activeFocus") is True, timeout=2000)
+    names = dialog_walk(quick_window, dialog)
+    assert names[:2] == ["errorText", "errorCopy"]
+    assert names[-1] == "dialogClose"
+    assert_quiet(quick_window)

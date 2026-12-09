@@ -113,3 +113,14 @@ def test_quit_closes_the_window(qtbot, first_run, quick_window, find,  # noqa: F
     assert first_run.closed == [1]
     assert not first_run.config.get(SKIP_KEY)
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_stays_in_the_dialog(qtbot, first_run, quick_window, find,  # noqa: F811
+                                          dialog_walk, assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = _open(qtbot, quick_window, find, first_run)
+    qtbot.waitUntil(lambda: focused(quick_window) == "browserAskPrimary", timeout=2000)
+    names = dialog_walk(quick_window, dialog)
+    assert names[0] == "browserAskPrimary"
+    assert {"browserAskQuit", "browserAskSkip"} <= set(names)
+    assert_quiet(quick_window)

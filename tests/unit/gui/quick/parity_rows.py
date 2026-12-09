@@ -979,6 +979,7 @@ ROWS: dict[str, tuple[str, ...] | str] = {
     "KB03": (
         "tests/qml/test_page_scroller.py::test_scroller_is_not_a_tab_stop",
         "tests/qml/test_page_scroller.py::test_tab_focus_scrolls_the_control_into_view",
+        "tests/qml/test_shell_status.py::test_the_tab_walk_closes_through_the_title_bar",
     ),
     "KB04": (
         "tests/qml/test_library_shelf.py::test_ctrl_f_focuses_the_filter",
@@ -993,6 +994,7 @@ ROWS: dict[str, tuple[str, ...] | str] = {
         "tests/qml/test_dialog_host.py::test_tab_stays_inside_the_dialog",
         "tests/qml/test_dialog_host.py::test_escape_rejects",
         "tests/qml/test_dialog_host.py::test_cancel_is_focused_by_default_and_confirm_when_asked",
+        "tests/qml/test_dialog_host.py::test_the_tab_walk_stays_in_the_confirm",
     ),
     "A11Y01": (
         "tests/qml/test_title_bar.py::test_names_for_assistive_tech",

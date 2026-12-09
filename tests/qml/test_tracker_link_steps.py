@@ -142,3 +142,15 @@ def test_the_close_button_while_the_job_runs(qtbot, links, quick_window,  # noqa
     links.service.post(rid, "linked", kind="link", changed=True)
     links.deliver()
     assert links.toasts[-1] == ("Linked to AniList. Nothing was sent.", "success")
+
+
+def test_the_tab_walk_stays_in_the_pick_step(qtbot, links, quick_window, find,  # noqa: F811
+                                             dialog_walk, assert_quiet):
+    dialog = _open(qtbot, quick_window, find, links, "anilist")
+    _step(qtbot, dialog, find, "link_pick")
+    _activate(qtbot, quick_window)
+    qtbot.waitUntil(lambda: _focused(quick_window) == "linkMatch_0", timeout=2000)
+    names = dialog_walk(quick_window, dialog)
+    assert names[:2] == ["linkMatch_0", "linkMatch_1"]
+    assert "trackerCancel" in names
+    assert_quiet(quick_window)

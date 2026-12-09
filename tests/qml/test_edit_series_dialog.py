@@ -280,3 +280,17 @@ def test_tab_order(qtbot, editing, page, quick_window, find, assert_quiet):
                     "editBackupFind", "editDelay", "editCancel", "editSave", "dialogClose",
                     "editTitle"]
     assert_quiet(quick_window)
+
+
+def test_the_tab_walk_stays_in_the_dialog(qtbot, editing, page, quick_window, find, dialog_walk,
+                                          assert_quiet):
+    _activate(qtbot, quick_window)
+    dialog = open_edit(qtbot, quick_window, find, editing)
+    editing.vm.setBackupOn(True)
+    editing.vm.setTitle("Berserk 2")
+    title = find(dialog, "editTitle")
+    qtbot.waitUntil(lambda: title.property("activeFocus") is True, timeout=2000)
+    assert dialog_walk(quick_window, dialog) == [
+        "editTitle", "editPrimary", "editPrimaryFind", "editBackupToggle", "editBackup",
+        "editBackupFind", "editDelay", "editCancel", "editSave", "dialogClose"]
+    assert_quiet(quick_window)
