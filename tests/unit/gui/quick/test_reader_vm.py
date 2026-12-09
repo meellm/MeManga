@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 
+import pytest
 from PySide6.QtCore import QObject, Qt, Signal
 
 from memanga.gui.quick.reader.session import FAILED, IDLE, OPEN, OPENING
@@ -602,4 +603,191 @@ def test_leaving_and_another_chapter_hide_the_notice(controller):
     assert vm.noticeText == "Right to left"
     nav.hooks["reader"][1]()
     assert vm.noticeText == ""
+    vm.close()
+
+
+# ── S55: zoom, the wheel, pinch and drag ────────────────────────────
+
+PLUS, EQUAL, MINUS, ZERO = (_K.Key_Plus.value, _K.Key_Equal.value, _K.Key_Minus.value,
+                            _K.Key_0.value)
+
+
+def _zooming(controller, nav=None):
+    """A windowed view model on an open 40-page chapter in the strip,
+    three lines per wheel notch and a clock the test moves; the strip's
+    answer to placeRequested is simulated and recorded in ``places``."""
+    nav = nav or FakeNav()
+    controller.config.set("manga", [dict(m) for m in LIBRARY])
+    session = FakeSession()
+    loader = FakeLoader()
+    window = PageWindow(None, loader=loader, defer=lambda _fn: None)
+    now = [100.0]
+    vm = ReaderViewModel(controller, nav, session=session, window=window,
+                         clock=lambda: now[0], lines=lambda: 3)
+    places = []
+    vm.placeRequested.connect(lambda x, y: places.append((x, y)))
+    vm.placeRequested.connect(lambda x, y: vm.scrolled(x, y))
+    vm.viewport(1100, 696, 1.0)
+    _activate(nav, "Berserk", "12")
+    session.show(OPEN, pages=pages(40))
+    return vm, session, window, places
+
+
+# 22
+def test_the_zoom_values_follow_the_steps(controller):
+    vm, session, window, _places = _zooming(controller)
+    assert (vm.zoomText, vm.canZoomIn, vm.canZoomOut) == ("100%", True, True)
+    seen = []
+    vm.changed.connect(lambda: seen.append(vm.zoomText))
+    vm.zoomIn()
+    assert seen == ["110%"] and window.zoom == pytest.approx(1.1)
+    vm.zoomOut()
+    vm.zoomOut()
+    assert seen == ["110%", "100%", "90%"]
+    for _ in range(4):
+        vm.zoomOut()
+    assert (vm.zoomText, vm.canZoomOut, vm.canZoomIn) == ("50%", False, True)
+    session.show(OPENING)
+    assert (vm.canZoomIn, vm.canZoomOut) == (False, False)
+    vm.close()
+
+
+# 23
+def test_the_zoom_keys(controller):
+    vm, _session, _window, _places = _zooming(controller)
+    assert vm.key(PLUS, NONE, False) is True
+    assert vm.key(EQUAL, SHIFT, True) is True  # any modifiers, held or not
+    assert vm.zoomText == "125%"
+    assert vm.key(MINUS, NONE, False) is True
+    assert vm.zoomText == "110%"
+    assert vm.key(ZERO, NONE, False) is False
+    assert vm.key(ZERO, CTRL, False) is True
+    assert vm.zoomText == "100%"
+    vm.close()
+
+
+# 24
+def test_ctrl_wheel_zooms_at_the_pointer(controller):
+    vm, _session, window, _places = _zooming(controller)
+    vm.scrolled(0, 5000)
+    geometry = window.geometry
+    page = 4  # under the pointer at y 300: 5300 is on page 4 (4320-5400)
+    before = (5000 + 300 - geometry.offsets[page]) / geometry.heights[page]
+    vm.wheel(0, 120, 0, 0, CTRL, 500, 300)
+    assert vm.zoomText == "110%"
+    geometry = window.geometry
+    after = (window.y + 300 - geometry.offsets[page]) / geometry.heights[page]
+    assert abs(after - before) * geometry.heights[page] <= 2
+    meta = Qt.KeyboardModifier.MetaModifier.value
+    vm.wheel(0, 60, 0, 0, meta, 500, 300)
+    vm.wheel(0, 60, 0, 0, meta, 500, 300)  # two half notches: one step
+    assert vm.zoomText == "125%"
+    vm.close()
+
+
+def test_a_plain_wheel_scrolls_as_the_users_move(controller):
+    vm, session, window, places = _zooming(controller)
+    vm.wheel(0, -120, 0, 0, NONE, 500, 300)
+    assert places[-1] == (0.0, 60.0)  # three lines of 20 px
+    assert window.y == 60 and session.autosaves == 0
+    vm.wheel(0, 0, 0, -700, NONE, 500, 300)  # a touchpad's pixels
+    assert places[-1] == (0.0, 760.0)
+    assert session.autosaves == 1  # a viewport height from the base
+    count = len(places)
+    vm.wheel(0, 240, 0, 0, NONE, 500, 300)
+    vm.wheel(0, 120, 0, 0, NONE, 500, 300)
+    assert places[count:] == [(0.0, 640.0), (0.0, 580.0)]  # two notches, then one
+    vm.wheel(0, 9000, 0, 0, NONE, 500, 300)  # clamped at the top
+    vm.wheel(0, 120, 0, 0, NONE, 500, 300)  # nothing to move
+    assert places[-1] == (0.0, 0.0) and window.y == 0
+    vm.close()
+
+
+# 25
+def test_a_pinch_zooms_to_the_nearest_rung(controller):
+    vm, _session, _window, _places = _zooming(controller)
+    vm.pinchStarted()
+    vm.pinch(1.3, 500, 300)
+    vm.pinchEnded()
+    assert vm.zoomText == "125%"
+    vm.close()
+
+
+# 26
+def test_a_drag_pans_from_where_it_began(controller):
+    vm, _session, window, places = _zooming(controller)
+    vm.panned(-20, -30)
+    assert places == [(0.0, 0.0)]  # the open's own place only
+    vm.panStarted()
+    vm.panned(-20, -30)
+    assert places[-1] == (0.0, 30.0)  # the strip fits the width: x stays
+    vm.panned(-20, -90)
+    assert places[-1] == (0.0, 90.0)
+    vm.panEnded()
+    vm.panned(-20, -300)
+    assert places[-1] == (0.0, 90.0) and window.y == 90
+    vm.close()
+
+
+# 27
+def test_entering_sets_100_and_another_chapter_keeps_the_zoom(controller):
+    nav = FakeNav()
+    vm, session, window, _places = _zooming(controller, nav)
+    vm.zoomIn()
+    _activate(nav, "Berserk", "13")  # from inside the reader
+    session.show(OPEN, pages=pages(40))
+    assert vm.zoomText == "110%"
+    nav.hooks["reader"][1]()
+    _activate(nav, "Berserk", "13")
+    session.show(OPEN, pages=pages(40))
+    assert window.zoom == 1.0 and vm.zoomText == "100%"
+    vm.close()
+
+
+def test_a_zoom_on_a_failed_chapter_changes_the_label_only(controller):
+    vm, session = _make(controller)
+    session.show(FAILED, failure="Could not load chapter 12 images.")
+    vm.zoomIn()
+    assert (vm.zoomText, vm.canZoomIn, vm.canZoomOut) == ("110%", False, False)
+    assert vm.page_window.geometry is None
+    vm.close()
+
+
+def test_nothing_moves_before_the_chapter_is_open(controller):
+    vm, session = _make(controller)
+    places = []
+    vm.placeRequested.connect(lambda x, y: places.append((x, y)))
+    vm.wheel(0, -120, 0, 0, NONE, 10, 10)
+    vm.wheel(0, 120, 0, 0, CTRL, 10, 10)
+    vm.pinchStarted()
+    vm.pinch(2.0, 10, 10)
+    vm.panStarted()
+    vm.panned(5, 5)
+    assert places == [] and vm.zoomText == "100%"
+    vm.close()
+
+
+# 28
+def test_the_input_slots_never_raise(controller, monkeypatch, caplog):
+    vm, _session, window, _places = _zooming(controller)
+
+    def broken(*_args, **_kw):
+        raise RuntimeError("broken")
+
+    for name in ("step_zoom", "set_zoom", "clamp"):
+        monkeypatch.setattr(window, name, broken)
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        vm.zoomIn()
+        vm.zoomOut()
+        vm.wheel(0, 120, 0, 0, CTRL, 10, 10)
+        vm.wheel(0, -120, 0, 0, NONE, 10, 10)
+        vm.pinchStarted()
+        vm.pinch(2.0, 10, 10)
+        vm.panStarted()
+        vm.panned(5, 5)
+        assert vm.key(PLUS, NONE, False) is False
+    messages = " ".join(r.getMessage() for r in caplog.records)
+    for text in ("zoom in", "zoom out", "take the wheel", "take the pinch",
+                 "follow the drag", "Reader key"):
+        assert text in messages
     vm.close()

@@ -11,3 +11,5 @@ ViewMenu 1.0 ViewMenu.qml
 ViewMenuChoice 1.0 ViewMenuChoice.qml
 ViewMenuGap 1.0 ViewMenuGap.qml
 ReaderNotice 1.0 ReaderNotice.qml
+ReaderInput 1.0 ReaderInput.qml
+ReaderZoom 1.0 ReaderZoom.qml

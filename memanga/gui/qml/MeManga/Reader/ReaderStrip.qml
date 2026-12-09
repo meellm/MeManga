@@ -6,8 +6,9 @@ pragma ComponentBehavior: Bound
 // view-model. The view reports its size and every move on both axes; the
 // view-model asks it for a place when a layout, a turn or a resize must
 // hold or set the reading position. An axis only scrolls when its content
-// is larger than the view. The plain wheel, drag and scroll bars move it
-// (the reader's own rules come in a later slice).
+// is larger than the view. It does not flick: the reader moves it (the
+// wheel, a drag and the keys, through the view-model), and so do the
+// scroll bars, which show while it moves.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -21,6 +22,13 @@ Flickable {
     required property Scheme pal
     // The page's key item: focus goes there when a Retry hides.
     required property Item keyTarget
+
+    // The content is larger than the view on either axis (something to
+    // pan).
+    readonly property bool overflow: contentWidth > width || contentHeight > height
+    // Moved in the last 700 ms (the scroll bars show).
+    property bool movedX: false
+    property bool movedY: false
 
     // Set once the strip is complete and the change that made it has
     // settled. Its first size arrives while the Loader is still creating
@@ -42,6 +50,7 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     flickableDirection: Flickable.AutoFlickIfNeeded
     pixelAligned: true
+    interactive: false
     contentWidth: vm.contentWidth
     contentHeight: vm.contentHeight
     activeFocusOnTab: false
@@ -55,8 +64,29 @@ Flickable {
         report()
     }
     Screen.onDevicePixelRatioChanged: report()
-    onContentXChanged: vm.scrolled(contentX, contentY)
-    onContentYChanged: vm.scrolled(contentX, contentY)
+    onContentXChanged: {
+        movedX = true
+        quietX.restart()
+        vm.scrolled(contentX, contentY)
+    }
+    onContentYChanged: {
+        movedY = true
+        quietY.restart()
+        vm.scrolled(contentX, contentY)
+    }
+
+    Timer {
+        id: quietX
+
+        interval: 700
+        onTriggered: root.movedX = false
+    }
+    Timer {
+        id: quietY
+
+        interval: 700
+        onTriggered: root.movedY = false
+    }
 
     Connections {
         target: root.vm
@@ -79,9 +109,11 @@ Flickable {
 
     T.ScrollBar.vertical: ScrollBar {
         pal: root.pal
+        active: hovered || pressed || root.movedY
     }
 
     T.ScrollBar.horizontal: ScrollBar {
         pal: root.pal
+        active: hovered || pressed || root.movedX
     }
 }

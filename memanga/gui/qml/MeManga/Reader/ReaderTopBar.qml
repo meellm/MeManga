@@ -1,9 +1,10 @@
 // The reader's top bar, 54 px: Back, then "Title · Chapter N" on one
-// baseline, then the layout buttons and, 6 px after them and 14 px from
-// the right edge, View (its menu below it). The title block takes the
-// width between; the title elides, the chapter text never does. A 1 px
-// sunk2 line closes the bar at its bottom edge. Later slices add Prev,
-// Next, zoom and fullscreen.
+// baseline, then the layout buttons, 6 px after them View (its menu below
+// it), and 10 px after View the zoom group, 14 px from the right edge.
+// The title block takes the width between; the title elides, the chapter
+// text never does. A 1 px sunk2 line closes the bar at its bottom edge.
+// Tab order: Back, the layouts, View, Zoom out, Zoom in. Later slices
+// add Prev, Next and fullscreen.
 import QtQuick
 import QtQuick.Templates as T
 import MeManga.Backend
@@ -119,7 +120,7 @@ Rectangle {
         readonly property bool menuOpen: viewMenu.visible
 
         objectName: "readerView"
-        x: root.width - 14 - width
+        x: zoom.x - 10 - width
         y: Math.round((root.height - 1 - height) / 2)
         vm: root.vm
         pal: root.pal
@@ -144,6 +145,16 @@ Rectangle {
             color: view.menuOpen ? root.pal.bg : root.pal.ink
             Accessible.ignored: true
         }
+    }
+
+    ReaderZoom {
+        id: zoom
+
+        x: root.width - 14 - width
+        y: Math.round((root.height - 1 - height) / 2)
+        vm: root.vm
+        pal: root.pal
+        keyTarget: root.keyTarget
     }
 
     ViewMenu {

@@ -36,16 +36,17 @@ def strip_plan(offsets: Sequence[int], heights: Sequence[int], top: int, height:
 
 
 def paged_plan(page_sizes: Sequence, views: Sequence, current: int,
-               viewport: tuple[int, int], fit: str, ratio: float, travel: int) -> Plan | None:
+               viewport: tuple[int, int], fit: str, ratio: float, travel: int,
+               zoom: float = 1.0) -> Plan | None:
     """The current view, then PAGE_PREFETCH_AHEAD views ahead and
     PAGE_PREFETCH_BEHIND behind; each page at the size it has in its own
-    view, so a turn shows what was decoded at once."""
+    view (at ``zoom``), so a turn shows what was decoded at once."""
     if not views:
         return None
     order, (low, high) = prefetch_window(current, current, len(views), PAGE_PREFETCH_AHEAD,
                                          PAGE_PREFETCH_BEHIND, travel)
     wanted = []
     for index in order:
-        for page, size in view_sizes(page_sizes, views[index], viewport, fit).items():
+        for page, size in view_sizes(page_sizes, views[index], viewport, fit, zoom).items():
             wanted.append((page, raster_size(size, page_sizes[page], ratio)))
     return Plan((current, current), wanted, (views[low][0], views[high][1]))

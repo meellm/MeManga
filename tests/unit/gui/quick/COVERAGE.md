@@ -810,3 +810,41 @@ Not ported, or left for later slices:
   S56 (the key map).
 - `pages/test_reader_view_options.py::TestDirection::test_forward_on_the_last_view_marks_read_once`:
   with the chapter's end (marking read).
+
+## S55
+
+Zoom, the reader's own wheel, drag pan and pinch.
+
+| Widget test | Qt Quick counterpart |
+|---|---|
+| `pages/test_reader_lazy_loading.py::TestZoomInput::test_ctrl_wheel_counts_whole_notches` | `reader/test_input.py::test_ctrl_wheel_counts_whole_notches`, `test_reader_vm.py::test_ctrl_wheel_zooms_at_the_pointer` |
+| `pages/test_reader_lazy_loading.py::TestZoomInput::test_wheel_zoom_keeps_the_strip_point_under_the_cursor` | `reader/test_window_zoom.py::test_wheel_zoom_keeps_the_strip_point_under_the_cursor`, `test_a_pause_or_a_move_starts_a_new_pin`, `tests/qml/test_reader_zoom.py::test_ctrl_wheel_zooms_at_the_pointer` |
+| `pages/test_reader_lazy_loading.py::TestZoomInput::test_wheel_zoom_keeps_the_page_point_under_the_cursor` | `reader/test_window_zoom.py::test_wheel_zoom_keeps_the_page_point_under_the_cursor` |
+| `pages/test_reader_lazy_loading.py::TestZoomInput::test_wheel_zoom_on_a_page_narrower_than_the_window_clamps` | `reader/test_window_zoom.py::test_wheel_zoom_on_a_page_narrower_than_the_window_clamps` |
+| `pages/test_reader_lazy_loading.py::TestZoomInput::test_keyboard_zoom_centres_a_strip_that_becomes_wider` | `reader/test_window_zoom.py::test_keyboard_zoom_centres_a_strip_that_becomes_wider` |
+| `pages/test_reader_lazy_loading.py::TestZoomInput::test_keyboard_zoom_keeps_the_horizontal_centre_of_a_wide_strip` | `reader/test_window_zoom.py::test_keyboard_zoom_keeps_the_horizontal_centre_of_a_wide_strip` |
+| `pages/test_reader_lazy_loading.py::TestZoomInput::test_wheel_zoom_waits_for_a_pending_restore` | `reader/test_window_zoom.py::test_wheel_zoom_waits_for_a_pending_restore` |
+| `pages/test_reader_lazy_loading.py::TestRasterAndPreview::test_zooming_a_page_capped_at_natural_size_decodes_nothing` | `reader/test_window_zoom.py::test_zooming_a_page_capped_at_natural_size_decodes_nothing`, `test_the_raster_follows_the_zoom_up_to_the_natural_size` |
+| `pages/test_reader_lazy_loading.py::TestRasterAndPreview::test_zoom_burst_keeps_pixels_and_asks_once_after` | `reader/test_window_zoom.py::test_zoom_burst_keeps_pixels_and_asks_once_after` |
+| `pages/test_reader_lazy_loading.py::TestRasterAndPreview::test_paged_zoom_resize_and_fit_never_blank_the_view` | `reader/test_window_zoom.py::test_paged_zoom_never_blanks_the_view` (the zoom part; resize and fit: S53, S54) |
+| `pages/test_reader_lazy_loading.py::TestRasterAndPreview::test_no_request_while_zoom_settles_or_after_leaving` | `reader/test_window_zoom.py::test_no_request_while_zoom_settles_or_after_leaving` |
+| `pages/test_reader_lazy_loading.py::TestAnchoredPosition::test_zoom_keeps_the_page_and_offset_at_the_top` | `reader/test_window_zoom.py::test_zoom_keeps_the_page_and_offset_at_the_top` |
+| `pages/test_reader_boundary.py::TestSmartKeys::test_a_turned_page_starts_at_its_reading_corner` (the zoom lines) | `reader/test_window_zoom.py::test_a_view_at_its_right_end_stays_there_after_a_keyboard_zoom` |
+| `pages/test_reader_view_options.py::TestToolbarControls::test_zoom_buttons_are_icons_disabled_at_the_ends` | `tests/qml/test_reader_zoom.py::test_the_zoom_group_and_its_buttons`, `test_reader_vm.py::test_the_zoom_values_follow_the_steps` |
+| `pages/test_reader_view_options.py::TestToolbarControls::test_zoom_in_stops_at_the_strip_height_limit` | `reader/test_window_zoom.py::test_zoom_in_stops_at_the_strip_height_limit` |
+| `pages/test_reader_open.py::TestZoomWhileOpening::test_the_label_and_the_pages_follow_the_keys` | `test_reader_vm.py::test_the_zoom_keys`, `test_a_zoom_on_a_failed_chapter_changes_the_label_only`, `tests/qml/test_reader_zoom.py::test_the_zoom_keys_on_the_page_and_on_a_bar_control` |
+| `pages/test_reader_open.py::TestZoomWhileOpening::test_a_chapter_that_fails_keeps_the_level_in_the_label` | `test_reader_vm.py::test_a_zoom_on_a_failed_chapter_changes_the_label_only` |
+| `pages/test_reader_layout.py::TestZoomLadder` | `reader/test_zoom.py::test_label`, `test_can_step` (the ladder itself stays covered by the widget suite) |
+| `pages/test_reader_layout.py::TestPins` | `reader/test_zoom.py::test_a_strip_pin_keeps_the_page_point_under_the_pointer`, `test_a_paged_pin_keeps_the_page_point_under_the_pointer` (the module stays covered by the widget suite) |
+| (no widget test) the plain wheel, the drag and the pinch | `reader/test_input.py`, `test_reader_vm.py::test_a_plain_wheel_scrolls_as_the_users_move`, `test_a_drag_pans_from_where_it_began`, `test_a_pinch_zooms_to_the_nearest_rung`, `tests/qml/test_reader_zoom.py::test_a_plain_wheel_scrolls_the_strip_at_once`, `test_a_left_drag_pans_past_the_threshold` |
+| (no widget test) entering sets 100 % | `test_reader_vm.py::test_entering_sets_100_and_another_chapter_keeps_the_zoom`, `reader/test_window_zoom.py::test_a_zoom_stays_through_another_chapter` |
+
+Not ported, or left for later slices:
+- `pages/test_reader_lazy_loading.py::TestZoomInput::test_wheel_zoom_out_at_the_end_never_reads`: S57 (the read rule).
+- `pages/test_reader_lazy_loading.py::TestZoomInput::test_position_saved_after_wheel_zoom_reopens_the_same`: covered by
+  `reader/test_window_zoom.py::test_zoom_keeps_the_page_and_offset_at_the_top` and
+  `test_reader_vm.py::test_entering_sets_100_and_another_chapter_keeps_the_zoom`; the reopen
+  through the bar: S58.
+- `pages/test_reader_boundary.py::TestFocusParking::test_zoom_with_a_paged_retry_focused`: not
+  applicable (a zoom keeps the Retry item and its focus; its keys reach the reader), covered by
+  `tests/qml/test_reader_zoom.py::test_the_zoom_keys_on_the_page_and_on_a_bar_control`.

@@ -1,8 +1,9 @@
 pragma ComponentBehavior: Bound
 // The reader (App.reader): its own top bar at the top of the window, the
 // MangaDex credit line when there is one, and the body (the strip of
-// pages while a chapter is open, else one message), with the short
-// notice over the body's bottom. Built again for
+// pages while a chapter is open, else one message; the wheel, drag and
+// pinch over it go to the view-model), with the short notice over the
+// body's bottom. Built again for
 // each visit; every state lives in the view-model. The page takes the
 // keys (Esc goes back to the series) and comes first in the tab order,
 // then Back. Its colours come from `pal`, never from Theme.palette.
@@ -86,8 +87,17 @@ FocusScope {
             onTapped: keyTarget.forceActiveFocus(Qt.MouseFocusReason)
         }
 
+        // Under the pages: the wheel, drag and pinch over them.
+        ReaderInput {
+            anchors.fill: parent
+            vm: root.vm
+            overflow: stripLoader.item ? (stripLoader.item as ReaderStrip).overflow : false
+        }
+
         // The open chapter's pages; the message otherwise.
         Loader {
+            id: stripLoader
+
             objectName: "readerStripLoader"
             anchors.fill: parent
             active: root.vm.state === "open" && root.vm.pageCount > 0

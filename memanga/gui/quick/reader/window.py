@@ -16,11 +16,15 @@ could not be loaded keeps a slot of at least ``FAILED_SLOT``
 (``TOO_LARGE_SLOT`` without Retry) for its message; a slot that grew is
 laid out again with the place held. The window asks for places in two
 dimensions (``place_requested``) and is told every scroll (``scrolled``).
+
+The zoom (``window_zoom``) multiplies every layout; it is kept from
+chapter to chapter, and while its steps keep coming nothing is decoded.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from typing import Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -38,6 +42,8 @@ from .retired import retire
 from .strip import StripGeometry, column_width, lay_out, shape_sizes, with_minimums
 from .window_layouts import LayoutsMixin
 from .window_plan import paged_plan, strip_plan
+from .window_zoom import ZoomMixin
+from .zoom import ZOOM_SETTLE_MS, h_centre, place_h_centre
 from .window_rows import (DESCRIPTIONS, EMPTY, FAILED, PREVIEW, SHARP, TOO_LARGE,
                           page_message, page_tiles)
 
@@ -55,7 +61,7 @@ def _defer(fn: Callable[[], None]) -> None:
     QTimer.singleShot(0, fn)
 
 
-class PageWindow(LayoutsMixin, QObject):
+class PageWindow(LayoutsMixin, ZoomMixin, QObject):
     """The pages around the reading position of one open chapter."""
 
     rows_changed = Signal()  # rows() differs
@@ -64,7 +70,8 @@ class PageWindow(LayoutsMixin, QObject):
 
     def __init__(self, files: FilesInUse | None, parent: QObject | None = None, *,
                  loader: PageLoader | None = None, cache: ImageCache | None = None,
-                 defer: Callable[[Callable[[], None]], object] | None = None) -> None:
+                 defer: Callable[[Callable[[], None]], object] | None = None,
+                 clock: Callable[[], float] | None = None) -> None:
         super().__init__(parent)
         # A loader made here is retired on shutdown (see retired.py).
         self._owns_loader = loader is None
@@ -76,6 +83,15 @@ class PageWindow(LayoutsMixin, QObject):
         self._resize_timer.setSingleShot(True)
         self._resize_timer.setInterval(RESIZE_DEBOUNCE_MS)
         self._resize_timer.timeout.connect(self._on_resize_timeout)
+        # The zoom stays from chapter to chapter (not in _reset_state).
+        self.zoom = 1.0
+        self._clock = clock if clock is not None else time.monotonic
+        # (time, cursor, pin) of the wheel or pinch gesture under way.
+        self._gesture_pin: tuple | None = None
+        self._zoom_timer = QTimer(self)
+        self._zoom_timer.setSingleShot(True)
+        self._zoom_timer.setInterval(ZOOM_SETTLE_MS)
+        self._zoom_timer.timeout.connect(self._on_zoom_settled)
         self._viewport: tuple[int, int] | None = None
         # The viewport the current paged view was laid out for (a turn
         # keeps it; a resize lays out again after the debounce).
@@ -115,6 +131,9 @@ class PageWindow(LayoutsMixin, QObject):
 
     def viewport_height(self) -> int:
         return self._viewport[1] if self._viewport is not None else 0
+
+    def viewport_width(self) -> int:
+        return self._viewport[0] if self._viewport is not None else 0
 
     def maximum(self) -> float:
         """The largest vertical scroll position: the content less the
@@ -185,6 +204,8 @@ class PageWindow(LayoutsMixin, QObject):
         self._loader.reset()
         self._cache.clear()
         self._resize_timer.stop()
+        self._zoom_timer.stop()
+        self._gesture_pin = None
         self._reset_state()
         self._set_options(options if options is not None else BUILT_INS)
         self.pages = list(pages)
@@ -346,6 +367,8 @@ class PageWindow(LayoutsMixin, QObject):
         self._loader.reset()
         self._cache.clear()
         self._resize_timer.stop()
+        self._zoom_timer.stop()
+        self._gesture_pin = None
         self._reset_state()
 
     def _first_layout(self, *, always_place: bool) -> None:
@@ -366,8 +389,9 @@ class PageWindow(LayoutsMixin, QObject):
             self._layout_viewport = self._viewport
             self._lay_out_view()
             return
+        self.zoom = min(self.zoom, self.zoom_top())
         self._base = lay_out(self.page_sizes, self._viewport[0], preset=self.strip_width,
-                             gap=self.page_gap)
+                             gap=self.page_gap, zoom=self.zoom)
         self.geometry = with_minimums(self._base, self._minimums())
         self._set_rasters()
 
@@ -385,7 +409,8 @@ class PageWindow(LayoutsMixin, QObject):
                 return False
             view = (self.geometry.first, self.geometry.last)
             geometry = paged.lay_out(self.page_sizes, view, self._layout_viewport, self.fit,
-                                     self.direction, minimums=self._minimums())
+                                     self.direction, zoom=self.zoom,
+                                     minimums=self._minimums())
             if geometry == self.geometry:
                 return False
             self._keep_centre(lambda: setattr(self, "geometry", geometry))
@@ -439,12 +464,16 @@ class PageWindow(LayoutsMixin, QObject):
 
     def _hold_position(self, change: Callable[[], None]) -> None:
         """Run ``change`` (a new strip layout) keeping the page at the top
-        of the view: geometry, then the place, then the window."""
+        of the view and the point at its horizontal centre: geometry,
+        then the place, then the window."""
         geometry = self.geometry
         anchor = capture_anchor(geometry.offsets, geometry.heights, self.y)
+        width = self.viewport_width()
+        centre = h_centre(self.x, width, geometry.content_width) if width else None
         change()
         geometry = self.geometry
-        self.x = 0.0
+        self.x = (0.0 if centre is None
+                  else place_h_centre(centre, width, geometry.content_width))
         self.y = float(resolve_anchor(geometry.offsets, geometry.heights, anchor))
         self._last_window = None
         self._announce_geometry()
@@ -488,20 +517,24 @@ class PageWindow(LayoutsMixin, QObject):
     def _plan(self):
         if self.paged:
             return paged_plan(self.page_sizes, self.views, self.view_at(),
-                              self._layout_viewport, self.fit, self._ratio, self.travel)
+                              self._layout_viewport, self.fit, self._ratio, self.travel,
+                              self.zoom)
         geometry = self.geometry
         return strip_plan(geometry.offsets, geometry.heights, int(self.y), self._viewport[1],
                           self.travel, self.rasters)
 
     def _update(self) -> None:
         """Request the pages around the reading position (those on screen
-        first) and let go of the pixels of pages far from it."""
+        first) and let go of the pixels of pages far from it. While zoom
+        steps keep coming nothing is requested: what is cached is shown,
+        the rest waits for the settle."""
         if (not self.pages or self.geometry is None or self._viewport is None
                 or (self.paged and self._layout_viewport is None)):
             return
         plan = self._plan()
         if plan is None:
             return
+        hold = self._zoom_timer.isActive()
         self._last_window = (plan.visible, self.travel)
         if self.paged:
             self.rasters = dict(plan.order)
@@ -518,6 +551,8 @@ class PageWindow(LayoutsMixin, QObject):
             if cached is not None:
                 if self._displayed(page, plan.keep):
                     self.shown[page] = (key, cached)
+                continue
+            if hold:
                 continue
             self._loader.request(page, self.pages[page], raster[0], raster[1])
         self._loader.cancel_outside(wanted)

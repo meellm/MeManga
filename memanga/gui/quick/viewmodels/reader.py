@@ -20,16 +20,22 @@ the window lets go of the chapter (leaving, another chapter, closing).
 the arrows (following the reading direction), Page Up / Down, Space,
 Shift+Space, Home and End turn the views (an interim set: the full key map
 replaces it).
+
+The zoom (``zoomText``, ``zoomIn``, ``zoomOut``; + / = / - and Ctrl+0) is
+100 % on entering the reader and kept from chapter to chapter. The page
+area reports every wheel, pinch and drag (``wheel``, ``pinch``,
+``panned``); the bodies of those slots are in ``reader_input``.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Callable
 
 from PySide6.QtCore import Property, QObject, Qt, Signal, Slot
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QGuiApplication, QImage
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
 from ....config import ConfigError
@@ -40,6 +46,8 @@ from ..reader import options as reader_options
 from ..reader.notice import Notice
 from ..reader.session import FAILED, OPEN, OPENING, ReaderSession
 from ..reader.window import PageWindow
+from ..reader.zoom import label as zoom_label
+from .reader_input import Inputs, ReaderInputMixin
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -51,11 +59,7 @@ OPENING_TEXT = "Opening chapter…"
 FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageText",
           "pageCount", "pageName", "controlsEnabled", "forceDark", "layout", "direction",
           "paged", "viewCount", "viewIndex", "fit", "coverAlone", "stripWidth", "pageGap",
-          "canResetSeries", "noticeText")
-_KEY = Qt.Key
-# The interim page-turn keys of a paged layout: key -> (step, land at the
-# bottom); the arrows follow the reading direction (see ``_turn``).
-TURN_KEYS = {_KEY.Key_PageDown.value: (1, False), _KEY.Key_PageUp.value: (-1, True)}
+          "canResetSeries", "noticeText", "zoomText", "canZoomIn", "canZoomOut")
 
 
 def values(session: Any) -> dict:
@@ -99,6 +103,10 @@ def layout_values(window: Any) -> dict:
             "stripWidth": window.strip_width, "pageGap": window.page_gap}
 
 
+def _wheel_lines() -> int:
+    return QGuiApplication.styleHints().wheelScrollLines()
+
+
 def _value(name: str):
     def get(self: "ReaderViewModel") -> Any:
         return self._values[name]
@@ -107,7 +115,7 @@ def _value(name: str):
 
 @QmlElement
 @QmlUncreatable("ReaderViewModel is provided by App")
-class ReaderViewModel(QObject):
+class ReaderViewModel(ReaderInputMixin, QObject):
     """The reader's values; ``changed`` is emitted only when one of them
     differs."""
 
@@ -119,9 +127,15 @@ class ReaderViewModel(QObject):
     def __init__(self, controller: Any = None, nav: Any = None,
                  parent: QObject | None = None, *,
                  session: ReaderSession | None = None,
-                 window: PageWindow | None = None, notice: Notice | None = None) -> None:
+                 window: PageWindow | None = None, notice: Notice | None = None,
+                 clock: Callable[[], float] | None = None,
+                 lines: Callable[[], int] | None = None) -> None:
         super().__init__(parent)
         self._controller = controller
+        self._clock = clock if clock is not None else time.monotonic
+        # The platform's lines per wheel notch.
+        self._lines = lines if lines is not None else _wheel_lines
+        self._inputs = Inputs()
         self._nav = nav
         self._inside = False
         self._session = session if session is not None else ReaderSession(controller, self)
@@ -169,6 +183,9 @@ class ReaderViewModel(QObject):
     pageGap = Property(str, _value("pageGap"), notify=changed)
     canResetSeries = Property(bool, _value("canResetSeries"), notify=changed)
     noticeText = Property(str, _value("noticeText"), notify=changed)
+    zoomText = Property(str, _value("zoomText"), notify=changed)
+    canZoomIn = Property(bool, _value("canZoomIn"), notify=changed)
+    canZoomOut = Property(bool, _value("canZoomOut"), notify=changed)
 
     def _get_window(self) -> ReaderWindowModel:
         return self._model
@@ -230,6 +247,8 @@ class ReaderViewModel(QObject):
                 # The failed pages on screen (S56 moves this to the key map).
                 self._window.retry_visible()
                 return True
+            if self._zoom_key(key, modifiers):
+                return True
             return self._turn(key, modifiers)
         except Exception:
             logger.exception("Reader key %s failed", key)
@@ -254,6 +273,72 @@ class ReaderViewModel(QObject):
         except Exception:
             logger.exception("The reader could not follow the scroll")
 
+    @Slot()
+    def zoomIn(self) -> None:
+        """One rung in (also before the chapter is open: the level then
+        waits). Never raises."""
+        try:
+            self._zoom_step(+1)
+        except Exception:
+            logger.exception("The reader could not zoom in")
+
+    @Slot()
+    def zoomOut(self) -> None:
+        """One rung out. Never raises."""
+        try:
+            self._zoom_step(-1)
+        except Exception:
+            logger.exception("The reader could not zoom out")
+
+    @Slot(float, float, float, float, int, float, float)
+    def wheel(self, angleX: float, angleY: float, pixelX: float, pixelY: float,
+              modifiers: int, x: float, y: float) -> None:
+        """A wheel event over the pages at (``x``, ``y``). Never raises."""
+        try:
+            self._wheel(angleX, angleY, pixelX, pixelY, modifiers, x, y)
+        except Exception:
+            logger.exception("The reader could not take the wheel")
+
+    @Slot()
+    def pinchStarted(self) -> None:
+        try:
+            self._pinch_started()
+        except Exception:
+            logger.exception("The reader could not start the pinch")
+
+    @Slot(float, float, float)
+    def pinch(self, scale: float, x: float, y: float) -> None:
+        """The pinch's scale since it began, at (``x``, ``y``). Never
+        raises."""
+        try:
+            self._pinch(scale, x, y)
+        except Exception:
+            logger.exception("The reader could not take the pinch")
+
+    @Slot()
+    def pinchEnded(self) -> None:
+        self._inputs.pinch.end()
+
+    @Slot()
+    def panStarted(self) -> None:
+        try:
+            self._pan_started()
+        except Exception:
+            logger.exception("The reader could not start the drag")
+
+    @Slot(float, float)
+    def panned(self, dx: float, dy: float) -> None:
+        """The pointer moved (``dx``, ``dy``) since the drag's press.
+        Never raises."""
+        try:
+            self._panned(dx, dy)
+        except Exception:
+            logger.exception("The reader could not follow the drag")
+
+    @Slot()
+    def panEnded(self) -> None:
+        self._inputs.pan.end()
+
     @Slot(str)
     def setLayout(self, mode: str) -> None:
         """Show the chapter in ``mode`` at the same place and remember it
@@ -262,12 +347,14 @@ class ReaderViewModel(QObject):
             if (mode not in reader_options.VIEW_MODES or mode == self._window.mode
                     or self._values["state"] != OPEN or not self._window.pages):
                 return
-            self._window.set_layout(mode)
+            # Stored first, as setOption does: the new layout's geometry
+            # announces the values once, the series' choice in them.
             options = getattr(self._session, "options", None)
             if isinstance(options, dict):
                 options["mode"] = mode
             if self._controller is not None:
                 reader_options.store_mode(self._controller.config, self._session.title, mode)
+            self._window.set_layout(mode)
             self._refresh()
         except Exception:
             logger.exception("The reader could not switch to the %s layout", mode)
@@ -377,6 +464,9 @@ class ReaderViewModel(QObject):
         manga = self._entry(title)
         entering = not self._inside
         self._inside = True
+        if entering:
+            # 100 % on entering; another chapter keeps the zoom.
+            self._window.zoom = 1.0
         self._session.open(manga, title, chapter, entering=entering)
         if manga is not None and title:
             # The most recent chapter opened (the read set waits for the
@@ -408,8 +498,11 @@ class ReaderViewModel(QObject):
         controller = self._controller
         can_reset = (controller is not None and reader_options.series_has_options(
             controller.config, self._session.title))
-        return {**values(self._session), **layout_values(self._window),
-                "canResetSeries": can_reset, "noticeText": self._notice.text}
+        window = self._window
+        out, zoom_in = window.can_zoom() if self._session.state == OPEN else (False, False)
+        return {**values(self._session), **layout_values(window),
+                "canResetSeries": can_reset, "noticeText": self._notice.text,
+                "zoomText": zoom_label(window.zoom), "canZoomIn": zoom_in, "canZoomOut": out}
 
     def _refresh(self) -> None:
         """Announce the values when one of them differs."""
@@ -417,36 +510,6 @@ class ReaderViewModel(QObject):
         if new != self._values:
             self._values = new
             self.changed.emit()
-
-    def _turn(self, key: int, modifiers: int) -> bool:
-        """The interim page-turn keys of a paged layout (an open chapter
-        only); True when the key was one of them, moved or not."""
-        if not self._window.paged or self._values["state"] != OPEN:
-            return False
-        modifiers &= ~Qt.KeyboardModifier.KeypadModifier.value
-        plain = modifiers == Qt.KeyboardModifier.NoModifier.value
-        shift = modifiers == Qt.KeyboardModifier.ShiftModifier.value
-        window = self._window
-        forward = 1 if window.direction == "ltr" else -1
-        if key == _KEY.Key_Right.value and plain:
-            moved = window.step(forward)
-        elif key == _KEY.Key_Left.value and plain:
-            moved = window.step(-forward)
-        elif key in TURN_KEYS and plain:
-            step, bottom = TURN_KEYS[key]
-            moved = window.step(step, land_bottom=bottom)
-        elif key == _KEY.Key_Space.value and (plain or shift):
-            moved = window.step(-1, land_bottom=True) if shift else window.step(1)
-        elif key == _KEY.Key_Home.value and plain:
-            moved = window.go_to_view(0)
-        elif key == _KEY.Key_End.value and plain:
-            moved = window.go_to_view(window.view_count() - 1)
-        else:
-            return False
-        if moved:
-            self._session.note_position_change()
-            self._refresh()
-        return True
 
     def _hand_pages(self) -> None:
         """An opened chapter's pages go to the window once; any other state
@@ -457,6 +520,7 @@ class ReaderViewModel(QObject):
             if self._handed != serial:
                 self._handed = serial
                 self._base = None
+                self._inputs.reset()
                 self._notice.hide()
                 self._window.open(session.pages, getattr(session, "saved", None),
                                   options=getattr(session, "options", None))
@@ -466,6 +530,7 @@ class ReaderViewModel(QObject):
                         self._window.direction, ""))
         elif self._handed is not None:
             self._handed = None
+            self._inputs.reset()
             self._notice.hide()
             self._window.close()
 
@@ -479,6 +544,8 @@ class ReaderViewModel(QObject):
         # A new content size may move the strip (clamped): the reader's own.
         with self._owning():
             self.geometryChanged.emit()
+        # A new layout can lower the strip's top zoom.
+        self._refresh()
 
     def _on_place_requested(self, x: float, y: float) -> None:
         with self._owning():

@@ -172,7 +172,8 @@ class LayoutsMixin:
         view = self.views[view_index(self.views, self.current_page)]
         self.current_page = view[0]
         self.geometry = paged.lay_out(self.page_sizes, view, self._layout_viewport, self.fit,
-                                      self.direction, minimums=self._minimums())
+                                      self.direction, zoom=self.zoom,
+                                      minimums=self._minimums())
 
     def _lay_out_from_corner(self) -> None:
         """The current view laid out again for the viewport, shown from

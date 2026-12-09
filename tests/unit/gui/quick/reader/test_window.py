@@ -35,11 +35,11 @@ class Strip:
     """A window on a fake loader, its deferred passes and its signals."""
 
     def __init__(self, refs, *, cache=None, ratio=1.0, viewport=(WIDTH, HEIGHT), saved=None,
-                 options=None):
+                 options=None, clock=None):
         self.loader = FakeLoader()
         self.deferred = []
         self.window = PageWindow(None, loader=self.loader, cache=cache,
-                                 defer=self.deferred.append)
+                                 defer=self.deferred.append, clock=clock)
         self.scrolls = []
         self.signals = []
         self.places = []
