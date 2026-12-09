@@ -86,9 +86,12 @@ def test_two_fast_clicks_turn_two_views(qtbot, make_view, quick_window, find, as
     vm = make_view("single").vm
     _open(qtbot, quick_window, find)
     vm.setOption("direction", "ltr")
-    _click(window, _point(0.9))
+    # On a window, mouseDClick is two press-release pairs at one time: a
+    # double click, so two fast clicks.
     _click(window, _point(0.9), double=True)
     _view(qtbot, vm, 2)
+    _click(window, _point(0.9))  # and a later single click: one more
+    _view(qtbot, vm, 3)
     assert_quiet(quick_window)
 
 

@@ -396,6 +396,26 @@ def test_the_place_is_saved_on_leaving_and_cleared_at_the_top(qtbot, make_reader
     assert_quiet(quick_window)
 
 
+# The bar's controls left to right, then the page's Retry button.
+TAB_ORDER = ["readerBack", "layout_continuous", "layout_single", "layout_double", "readerView",
+             "readerZoomOut", "readerZoomIn", "pageRetry"]
+
+
+def _tab_to_retry(quick_window):
+    """Tab from the page through the bar to the failed page's Retry,
+    checking the order on the way."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    visited = []
+    for _ in range(len(TAB_ORDER)):
+        QTest.keyClick(quick_window.window, Qt.Key.Key_Tab, Qt.KeyboardModifier.NoModifier)
+        visited.append(_focused(quick_window))
+        if visited[-1] == "pageRetry":
+            break
+    assert visited == TAB_ORDER
+
+
 def _failing(make_reader, declared_png):
     # Page 3: a header with no pixels behind it (fails to decode);
     # page 4: a header over the pixel limit (never decoded).
@@ -430,11 +450,7 @@ def test_a_failed_page_says_so_and_retries(qtbot, make_reader, declared_png, qui
     assert not [b for b in named_items(fourth, "pageRetry") if b.property("visible")]
     # Tab reaches Retry after the bar.
     qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
-    for _ in range(6):
-        QTest.keyClick(window, Qt.Key.Key_Tab, Qt.KeyboardModifier.NoModifier)
-        if _focused(quick_window) == "pageRetry":
-            break
-    assert _focused(quick_window) == "pageRetry"
+    _tab_to_retry(quick_window)
     before = reader.requested.count(2)
     QTest.keyClick(window, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier)
     assert reader.requested.count(2) == before + 1
@@ -464,11 +480,7 @@ def test_reading_keys_on_a_retry_button_read(qtbot, make_reader, declared_png, q
     _page, strip = _open(qtbot, quick_window, find)
     qtbot.waitUntil(lambda: _row(vm, 2).get("pageState") == "failed", timeout=10_000)
     qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
-    for _ in range(6):
-        QTest.keyClick(window, Qt.Key.Key_Tab, Qt.KeyboardModifier.NoModifier)
-        if _focused(quick_window) == "pageRetry":
-            break
-    assert _focused(quick_window) == "pageRetry"
+    _tab_to_retry(quick_window)
     before = strip.property("contentY")
     QTest.keyClick(window, Qt.Key.Key_PageDown, Qt.KeyboardModifier.NoModifier)
     qtbot.waitUntil(lambda: strip.property("contentY") == pytest.approx(before + 591, abs=1),

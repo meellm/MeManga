@@ -45,6 +45,10 @@ Item {
             if (active) {
                 root.dragged = true
                 root.vm.panStarted()
+                // The move that crossed the threshold came before the
+                // handler was active: follow it now, not at the next move.
+                root.vm.panned(centroid.scenePosition.x - centroid.scenePressPosition.x,
+                               centroid.scenePosition.y - centroid.scenePressPosition.y)
             } else {
                 root.vm.panEnded()
             }
