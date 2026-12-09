@@ -1,8 +1,8 @@
 """The "Add manga" dialog (S20) at 1100 x 750 over the real view-model
 with a fake controller: the entry points, the prototype's boxes, the
 address callout, when "Add to library" works, the backup card, the
-chapter field, the unavailable "Find it for me", closing, the prefill
-from a search row, Tab order and a small window."""
+chapter field, the two modes, closing, the prefill from a search row,
+Tab order and a small window. Finding by name: test_add_by_name_dialog."""
 
 from __future__ import annotations
 
@@ -17,6 +17,17 @@ from .test_search_page import _results, _rows, page, searching  # noqa: F401  (f
 
 KEPT_URL = "https://mangadex.org/title/kept"
 SUPPORTED = "https://mangapill.com/manga/x"
+PRIMARY = "https://mangadex.org/title/blue-lock"
+BACKUP = "https://weebcentral.com/title/blue-lock"
+PICK = {"primary": {"source": "mangadex.org", "url": PRIMARY,
+                    "reason": "Most complete · updates first"},
+        "backup": {"source": "weebcentral.com", "url": BACKUP,
+                   "reason": "Same chapters · separate site"}}
+
+
+def _match(title, chapters, sources):
+    return {"id": title.lower().replace(" ", "-"), "title": title, "cover_url": "",
+            "chapters": chapters, "sources": sources}
 
 
 class Worker:
@@ -40,6 +51,7 @@ def adding(quick_services, monkeypatch):
     import memanga.gui.cover_fallback as cf
     from memanga.gui.events import EventBus
     from memanga.gui.quick.core.tasks import Tasks
+    from memanga.gui.quick.seams.add_by_name import FakeAddByName
     from memanga.gui.quick.viewmodels.add_manga import AddMangaViewModel
 
     monkeypatch.setattr(cf, "find_cover", lambda *args: None)
@@ -51,9 +63,12 @@ def adding(quick_services, monkeypatch):
                                  toasts=quick_services.toasts, closing=False)
     controller.tasks = Tasks(events, worker)
     quick_services.add_manga.close()
-    vm = AddMangaViewModel(controller, quick_services.nav, quick_services.dialogs)
+    by_name = FakeAddByName([_match("Blue Lock", 290, 9), _match("Kept", 12, 2),
+                             _match("Blue Box", 180, 1)], PICK)
+    vm = AddMangaViewModel(controller, quick_services.nav, quick_services.dialogs,
+                           by_name=by_name)
     quick_services.add_manga = vm
-    yield SimpleNamespace(vm=vm, config=config, worker=worker)
+    yield SimpleNamespace(vm=vm, config=config, worker=worker, by_name=by_name)
     vm.close()
     controller.tasks.close()
 
@@ -82,7 +97,7 @@ def _open(qtbot, quick_window, find, adding, prefill=None):
     if prefill:
         adding.vm.openPrefilled(*prefill)
     else:
-        adding.vm.open()
+        adding.vm.openLink()
     return _wait_open(qtbot, quick_window, find)
 
 
@@ -113,6 +128,12 @@ def _segments(named_items, control):
     return sorted(named_items(control, "segment"), key=lambda s: _scene(s).x())
 
 
+def _shown(named_items, item, name):
+    """The shown items called ``name`` (a switched-out mode's fields may
+    linger until they are deleted)."""
+    return [c for c in named_items(item, name) if c.property("visible")]
+
+
 def _box(item):
     point = _scene(item)
     return (point.x(), point.y(), item.property("width"), item.property("height"))
@@ -127,8 +148,9 @@ def test_the_title_bar_button_and_ctrl_n_open_it(qtbot, adding, quick_window, fi
     _click(quick_window, find(quick_window.window, "addButton"))
     dialog = _wait_open(qtbot, quick_window, find)
     assert find(dialog, "dialogTitle").property("text") == "Add manga"
-    url = find(dialog, "addUrl")
-    qtbot.waitUntil(lambda: url.property("activeFocus") is True, timeout=2000)
+    assert adding.vm.property("mode") == "name"
+    name = find(dialog, "addName")
+    qtbot.waitUntil(lambda: name.property("activeFocus") is True, timeout=2000)
     _key(quick_window, Qt.Key.Key_Escape)
     _closed(qtbot, quick_window)
     _key(quick_window, Qt.Key.Key_N, Qt.KeyboardModifier.ControlModifier)
@@ -257,29 +279,31 @@ def test_letters_cannot_be_typed_in_the_chapter_field(qtbot, adding, quick_windo
 
 
 # 31
-def test_the_find_segment_is_disabled(qtbot, adding, quick_window, find, named_items,
-                                      assert_quiet):
+def test_both_modes_can_be_chosen(qtbot, adding, quick_window, find, named_items,
+                                  assert_quiet):
     from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
 
     _activate(qtbot, quick_window)
     dialog = _open(qtbot, quick_window, find, adding)
     find_it, link = _segments(named_items, find(dialog, "addMode"))
     assert (find_it.property("text"), link.property("text")) == ("Find it for me",
                                                                  "Paste a link")
-    assert find_it.property("opacity") == pytest.approx(0.45)
-    _click(quick_window, find_it)
-    assert find_it.property("selected") is False
+    assert find_it.property("opacity") == pytest.approx(1)
     assert link.property("selected") is True
-    _focus(qtbot, link)
-    for key in (Qt.Key.Key_Left, Qt.Key.Key_Home):
-        _key(quick_window, key)
-        assert link.property("activeFocus") is True
-    centre = _scene(find_it, find_it.property("width") / 2, find_it.property("height") / 2)
-    QTest.mouseMove(quick_window.window, centre.toPoint())
-    (tip,) = named_items(find_it, "toolTipLoader")
-    qtbot.waitUntil(lambda: tip.property("item") is not None, timeout=2000)
-    assert tip.property("item").property("tipText") == "Not available yet"
+    _click(quick_window, find_it)
+    qtbot.waitUntil(lambda: adding.vm.property("mode") == "name", timeout=2000)
+    assert find_it.property("selected") is True
+    _flush()
+    assert len(_shown(named_items, dialog, "addName")) == 1
+    _focus(qtbot, find_it)
+    _key(quick_window, Qt.Key.Key_Right)
+    qtbot.waitUntil(lambda: adding.vm.property("mode") == "link", timeout=2000)
+    assert link.property("activeFocus") is True
+    _flush()
+    assert len(_shown(named_items, dialog, "addUrl")) == 1
+    _key(quick_window, Qt.Key.Key_Left)
+    qtbot.waitUntil(lambda: adding.vm.property("mode") == "name", timeout=2000)
+    assert find_it.property("activeFocus") is True
     assert_quiet(quick_window)
 
 

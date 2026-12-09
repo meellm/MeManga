@@ -1,5 +1,6 @@
 """The "Add manga" dialog's view model: the draft, what is wrong with it,
-and adding it (the write, the first check, the cover, the toast)."""
+and adding it (the write, the first check, the cover, the toast), in the
+"Paste a link" mode (finding by name: ``test_add_by_name.py``)."""
 
 from __future__ import annotations
 
@@ -83,15 +84,14 @@ def test_constructs(vm):
     assert _p(vm, "status") == "reading"
     assert _p(vm, "urlState") == "empty"
     assert _p(vm, "canAdd") is False
-    assert _p(vm, "findAvailable") is False
-    assert _p(vm, "findTip") == "Not available yet"
+    assert _p(vm, "mode") == "name"
     assert _p(vm, "titlePlaceholder") == "Auto-detected from URL"
     assert [s["value"] for s in _p(vm, "statuses")] == ["reading", "plan", "on-hold"]
     assert [s["label"] for s in _p(vm, "statuses")] == ["Reading", "Plan to read", "On hold"]
 
 
 def test_open_starts_clean(vm, dialogs):
-    vm.open()
+    vm.openLink()
     assert dialogs.kind == "add"
     vm.setUrl(URL)
     vm.setTitle("Typed")
@@ -101,16 +101,16 @@ def test_open_starts_clean(vm, dialogs):
     vm.setStatus("plan")
     dialogs.reject(dialogs.serial)
     assert dialogs.depth == 0
-    vm.open()
+    vm.openLink()
     assert dialogs.kind == "add"
     assert (_p(vm, "url"), _p(vm, "title"), _p(vm, "chapter")) == ("", "", "")
     assert (_p(vm, "backupOn"), _p(vm, "delay"), _p(vm, "status")) == (True, 2, "reading")
 
 
 def test_a_second_open_while_open_does_nothing(vm, dialogs):
-    vm.open()
+    vm.openLink()
     vm.setUrl(URL)
-    vm.open()
+    vm.openLink()
     vm.openPrefilled("Other", OTHER, "mangadex.org")
     assert dialogs.depth == 1
     assert _p(vm, "url") == URL
@@ -128,7 +128,7 @@ def test_prefill_from_a_search_result(vm, dialogs):
 
 def test_unknown_url_does_not_show_callout(vm):
     # The widget hid its "Detected" callout; here the address is refused.
-    vm.open()
+    vm.openLink()
     vm.setUrl("https://not-a-real-source.test/x")
     assert _p(vm, "urlState") == "unsupported"
     assert _p(vm, "host") == "not-a-real-source.test"
@@ -136,7 +136,7 @@ def test_unknown_url_does_not_show_callout(vm):
 
 
 def test_a_malformed_address_is_invalid(vm):
-    vm.open()
+    vm.openLink()
     vm.setUrl("mangapill.com/manga/2/one-piece")
     assert _p(vm, "urlState") == "invalid"
     assert _p(vm, "host") == ""
@@ -144,7 +144,7 @@ def test_a_malformed_address_is_invalid(vm):
 
 
 def test_the_title_follows_the_address_until_typed(vm):
-    vm.open()
+    vm.openLink()
     assert _p(vm, "shownTitle") == ""
     vm.setUrl(URL)
     assert _p(vm, "shownTitle") == "One Piece"
@@ -169,7 +169,7 @@ def test_changed_is_emitted_once_per_change(vm):
 
 def test_duplicates_disable_add_and_say_why(vm, controller):
     _library(controller, {"title": "A:B", "url": OTHER})
-    vm.open()
+    vm.openLink()
     vm.setUrl(OTHER + "/")
     assert _p(vm, "titleProblem") == "This address is already in your library as 'A:B'."
     assert _p(vm, "canAdd") is False
@@ -186,7 +186,7 @@ def test_duplicates_disable_add_and_say_why(vm, controller):
 
 
 def test_a_bad_backup_disables_add_only_while_the_toggle_is_on(vm):
-    vm.open()
+    vm.openLink()
     vm.setUrl(URL)
     vm.setBackupUrl(URL)
     assert _p(vm, "backupProblem") == "The backup must be a different address."
@@ -205,7 +205,7 @@ def test_a_bad_backup_disables_add_only_while_the_toggle_is_on(vm):
 
 
 def test_the_delay_and_status_stay_in_range(vm):
-    vm.open()
+    vm.openLink()
     vm.setDelay(500)
     assert _p(vm, "delay") == 99
     vm.setDelay(-4)
@@ -254,7 +254,7 @@ def test_add_with_a_backup_writes_both_sources(vm, controller):
 
 
 def test_the_title_comes_from_the_address_when_none_is_typed(vm, controller):
-    vm.open()
+    vm.openLink()
     vm.setUrl(URL)
     assert vm.add() is True
     assert _titles(controller) == ["One Piece"]
@@ -359,7 +359,7 @@ def test_nothing_is_added_while_closing(vm, controller):
 
 
 def test_see_sources_closes_and_navigates(vm, dialogs, nav):
-    vm.open()
+    vm.openLink()
     vm.setUrl("https://not-a-real-source.test/x")
     vm.seeSources()
     assert dialogs.depth == 0
@@ -369,7 +369,7 @@ def test_see_sources_closes_and_navigates(vm, dialogs, nav):
 
 def test_without_a_backend_nothing_opens(qapp):
     made = AddMangaViewModel(None, None, None)
-    made.open()
+    made.openLink()
     assert made.is_open is False
     assert made.add() is False
     made.close()

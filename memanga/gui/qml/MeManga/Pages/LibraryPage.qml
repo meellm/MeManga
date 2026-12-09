@@ -84,7 +84,7 @@ Item {
             pal: root.pal
             facts: root.library.facts
             onAddClicked: root.addRequested()
-            onLinkClicked: root.addRequested()
+            onLinkClicked: App.addManga.openLink()
             onImportClicked: App.nav.openSettings("trackers")
         }
 

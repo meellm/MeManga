@@ -1265,3 +1265,15 @@ downloads are cancelled; the effects text names both boxes.
 | `components/test_components.py::TestRemoveMangaModal::test_title_markup_is_shown_literally` | `test_remove_vm.py::test_a_title_with_markup_is_shown_as_typed` (the labels are plain text) |
 | (no widget test) the files box, the trash, the cancelled downloads, the removal record, the toasts | `test_remove_series.py` (all), `test_remove_vm.py` (all), `test_launch_backend.py::test_the_remove_dialog_is_made_at_start` |
 | (no widget test) the dialog, the page row and the card menu item | `tests/qml/test_remove_dialog.py` (all), `tests/qml/test_library_tools.py::test_right_click_opens_the_card_menu_at_the_pointer`, `tests/qml/test_detail_cards.py::test_tab_order`, `tests/qml/test_edit_series_dialog.py::test_the_panel_follows_the_prototype` |
+
+
+## Completion pass
+
+Features of the design without their real backend yet are built in full
+over sample seams (`quick/seams/`, listed by `runtime.stub_seams`), so no
+interface text says a feature is missing
+(`test_no_stub_wording.py`).
+
+| Feature | Seam | Tests |
+|---|---|---|
+| DG03, finding a series by name in "Add manga" (the matches, the pick card, "Choose the sources myself", the no-match box) | `seams/add_by_name.py` (`SampleAddByName`) | `test_add_by_name.py` (all), `test_add_manga_vm.py::test_constructs`, `tests/qml/test_add_by_name_dialog.py` (all), `tests/qml/test_add_manga_dialog.py::test_both_modes_can_be_chosen`, `test_the_title_bar_button_and_ctrl_n_open_it`, `tests/qml/test_library_home.py::test_first_launch_cards` |

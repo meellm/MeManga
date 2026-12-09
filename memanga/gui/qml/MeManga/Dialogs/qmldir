@@ -9,7 +9,11 @@ BackupCard 1.0 add/BackupCard.qml
 Callout 1.0 add/Callout.qml
 FieldLabel 1.0 add/FieldLabel.qml
 LinkFields 1.0 add/LinkFields.qml
+MatchRow 1.0 add/MatchRow.qml
+NameFields 1.0 add/NameFields.qml
+PickCard 1.0 add/PickCard.qml
 ProgressFields 1.0 add/ProgressFields.qml
+SourceBlock 1.0 add/SourceBlock.qml
 EditBackupCard 1.0 edit/EditBackupCard.qml
 FoundRow 1.0 edit/FoundRow.qml
 SourceField 1.0 edit/SourceField.qml

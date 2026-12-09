@@ -1,12 +1,14 @@
 pragma ComponentBehavior: Bound
-// "Add manga" (App.addManga): how to add ("Find it for me" is not
-// available yet), the series address with what was detected, an optional
-// title, a backup source, the chapter reached and the reading status.
+// "Add manga" (App.addManga): how to add, then by that mode either the
+// series name with what was found and picked ("Find it for me"), or the
+// series address with what was detected, an optional title and a backup
+// source ("Paste a link"); then the chapter reached and the reading status.
 // Enter in a single-line field or "Add to library" adds the series when it
 // can be added; the view model then closes the dialog. Esc, Cancel and the
 // close button close without adding.
-// Tab order: the close button, the mode switch, the address, the callout's
-// link, the title, the backup toggle, address and delay, the chapter, the
+// Tab order: the close button, the mode switch, then by mode the name, the
+// matches or the pick card's links; or the address, the callout's link,
+// the title, the backup toggle, address and delay; then the chapter, the
 // status, Cancel, Add to library.
 import QtQuick
 import MeManga.Backend
@@ -30,7 +32,7 @@ Dialog {
     // Enter is handled by the body (submit); the dialog's own Enter rule
     // stays off.
     primaryEnabled: false
-    initialFocusItem: linkFields.urlField
+    initialFocusItem: fields.firstField
 
     Column {
         objectName: "addBody"
@@ -41,6 +43,8 @@ Dialog {
         Keys.onEnterPressed: root.submit()
 
         Segmented {
+            id: modeSwitch
+
             objectName: "addMode"
             width: parent.width
             pal: root.pal
@@ -49,19 +53,31 @@ Dialog {
             segmentPadV: 9
             segmentPadH: 6
             model: [
-                { value: "find", label: qsTr("Find it for me"),
-                  enabled: root.vm.findAvailable, toolTip: root.vm.findTip },
+                { value: "name", label: qsTr("Find it for me") },
                 { value: "link", label: qsTr("Paste a link") }
             ]
-            value: "link"
+            value: root.vm.mode
+            onPicked: value => root.vm.setMode(value)
         }
 
-        LinkFields {
-            id: linkFields
+        // The fields of the mode, made anew on each switch, so they start
+        // from the draft as it is (a pick sent to "Paste a link" included).
+        Loader {
+            id: fields
 
+            // The field a switch or the opening focuses.
+            property Item firstField: null
+
+            objectName: "addFields"
+            // Its width goes to the fields; their height comes back.
             width: parent.width
-            pal: root.pal
-            vm: root.vm
+            sourceComponent: root.vm.mode === "name" ? nameFields : linkFields
+            // A switch from inside the fields ("paste a link", "Choose the
+            // sources myself") moves the focus on; the mode switch keeps it.
+            onLoaded: {
+                if (root.opened && !modeSwitch.segmentHasFocus() && fields.firstField)
+                    fields.firstField.forceActiveFocus(Qt.TabFocusReason)
+            }
         }
 
         ProgressFields {
@@ -80,6 +96,30 @@ Dialog {
             wrapMode: Text.WordWrap
             text: root.vm.saveError
             Accessible.role: Accessible.AlertMessage
+        }
+    }
+
+    Component {
+        id: nameFields
+
+        NameFields {
+            id: nameBody
+
+            pal: root.pal
+            vm: root.vm
+            Component.onCompleted: fields.firstField = nameBody.nameField
+        }
+    }
+
+    Component {
+        id: linkFields
+
+        LinkFields {
+            id: linkBody
+
+            pal: root.pal
+            vm: root.vm
+            Component.onCompleted: fields.firstField = linkBody.urlField
         }
     }
 

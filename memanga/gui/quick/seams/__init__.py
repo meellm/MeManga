@@ -1,12 +1,15 @@
 """Where the interface asks about things the core does not expose as
-such yet (a source's language): one object per question, each saying
-whether it can answer (``available``) and, when not, why (``reason``).
+such yet (a source's language, finding a series by name): one object per
+question, each saying whether it can answer (``available``) and, when
+not, why (``reason``). A seam shipped as a sample until its real backend
+exists sets ``STUB`` (see ``runtime.stub_seams``).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .add_by_name import SampleAddByName
 from .languages import Languages
 
 
@@ -15,3 +18,9 @@ class Seams:
     """The seams of one run."""
 
     languages: Languages = field(default_factory=Languages)
+    add_by_name: object = field(default_factory=SampleAddByName)
+
+    def stubs(self) -> list[str]:
+        """The names of the seams still shipped as samples, in field order."""
+        return [name for name in self.__dataclass_fields__
+                if getattr(getattr(self, name), "STUB", False)]

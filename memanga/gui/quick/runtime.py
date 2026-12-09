@@ -94,6 +94,13 @@ def services() -> Services:
     return _installed
 
 
+def stub_seams(services: Services) -> list[str]:
+    """The names of the seams of ``services`` still shipped as samples
+    (their real backends are due before release)."""
+    seams = services.seams
+    return seams.stubs() if seams is not None else []
+
+
 def uninstall() -> None:
     """Drop the installed set, if any."""
     global _installed

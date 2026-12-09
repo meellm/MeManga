@@ -412,20 +412,23 @@ def test_first_launch_cards(qtbot, page, quick_window, make_item, named_items, a
     dialogs = quick_window.services.dialogs
     window = quick_window.window
 
-    def close_add_dialog():
-        # Each add opens the "Add manga" dialog (S20); close it before the
-        # next click.
+    def close_add_dialog(mode):
+        # Each opens the "Add manga" dialog (S20) in its mode; close it
+        # before the next click.
         assert dialogs.kind == "add"
+        assert quick_window.services.add_manga.property("mode") == mode
         dialogs.reject(dialogs.serial)
         qtbot.waitUntil(lambda: window.findChild(QObject, "addDialog") is None, timeout=2000)
 
     counter = make_item(ADD_COUNTER)
     cards = sorted(named_items(page, "firstLaunchCard"), key=lambda c: c.property("x"))
     _click(quick_window, cards[0], 40, 40)  # the card, not its button
-    close_add_dialog()
+    close_add_dialog("name")
     _click(quick_window, _one(named_items, cards[1], "firstLaunchButton"))
-    close_add_dialog()
-    assert counter.property("adds") == 2
+    close_add_dialog("link")
+    # "Add manga" goes through the window's add request; "Paste a link"
+    # opens the link mode itself.
+    assert counter.property("adds") == 1
     _click(quick_window, cards[2], 40, 40)
     assert (nav.page, nav.settingsTab) == ("settings", "trackers")
     assert_quiet(quick_window)

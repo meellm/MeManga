@@ -170,7 +170,8 @@ def build_services(config, state, settings=None, *, backend: bool = False) -> ru
     services.downloads = DownloadsViewModel(services.controller, dialogs=services.dialogs,
                                             nav=services.nav)
     services.add_manga = AddMangaViewModel(services.controller, services.nav,
-                                           services.dialogs)
+                                           services.dialogs,
+                                           by_name=services.seams.add_by_name)
     services.edit_series = EditSeriesViewModel(services.controller, services.nav,
                                                services.dialogs)
     services.remove_series = RemoveSeriesViewModel(services.controller, services.nav,

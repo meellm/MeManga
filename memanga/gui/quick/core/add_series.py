@@ -1,6 +1,6 @@
-"""Adding a series by its address: the address rule, the title the
-address suggests, why a title cannot be used, the library entry and its
-write.
+"""Adding a series by its address or by a pick found by its name: the
+address rule, the title the address suggests, why a title cannot be
+used, the checks of a draft, the library entry and its write.
 
 The entry shapes and the title rule are the widget Add Manga dialog's
 (``pages/add_manga.py``). The address is judged by the application's one
@@ -84,6 +84,39 @@ def title_problem(config: Any, title: str, url: str, ignore: str = "") -> str:
             return (f"'{entry.get('title', '')}' already uses this download folder; "
                     "pick another title")
     return ""
+
+
+def library_titles(config: Any) -> list[str]:
+    """The titles in the library, in its order."""
+    manga = config.get("manga", []) if config is not None else []
+    return [str(m.get("title") or "") for m in manga or [] if isinstance(m, dict)]
+
+
+def judge_link(config: Any, draft: dict) -> dict:
+    """The checks of a link draft (url, title, backupOn, backupUrl):
+    urlState, host, shownTitle, titleProblem, backupProblem, canAdd."""
+    state, host = judge_url(draft["url"])
+    ok = state == OK
+    typed = draft["title"].strip()
+    effective = typed or (derive_title(draft["url"]) if ok else "")
+    problem = ""
+    if config is not None and effective:
+        problem = title_problem(config, effective, draft["url"] if ok else "")
+    backup = ""
+    if draft["backupOn"] and draft["backupUrl"].strip():
+        backup = backup_problem(draft["url"], draft["backupUrl"])
+    return {"urlState": state, "host": host, "shownTitle": effective if ok else "",
+            "titleProblem": problem, "backupProblem": backup,
+            "canAdd": ok and not problem and not backup}
+
+
+def judge_pick(config: Any, picked: dict | None) -> dict:
+    """The checks of a series found by name (``None`` before a pick):
+    titleProblem and canAdd."""
+    problem = ""
+    if picked is not None and config is not None:
+        problem = title_problem(config, picked["title"], picked["url"])
+    return {"titleProblem": problem, "canAdd": picked is not None and not problem}
 
 
 def backup_problem(primary: str, backup: str) -> str:

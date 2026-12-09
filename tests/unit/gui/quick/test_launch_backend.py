@@ -286,6 +286,7 @@ def test_the_search_signal_opens_the_dialog(qapp, config, state, qsettings, no_t
         assert isinstance(add, AddMangaViewModel)
         assert add._controller is services.controller
         assert add._dialogs is services.dialogs
+        assert add.name._seam is services.seams.add_by_name
         services.search.addRequested.emit("One Piece",
                                           "https://mangapill.com/manga/2/one-piece",
                                           "mangapill.com")
