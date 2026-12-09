@@ -86,6 +86,16 @@ jobs:
           git ls-files -z 'memanga/gui/qml/*.qml' \
             | xargs -0 pyside6-qmllint -I memanga/gui/qml -I packaging/qmltypes \
                 --max-warnings 0
+      - name: Extract the QML strings for translation
+        # No translation ships yet, so the .ts file is thrown away. A string
+        # lupdate cannot read is reported against its file and line.
+        run: |
+          pyside6-lupdate -extensions qml memanga/gui/qml -ts "$RUNNER_TEMP/memanga.ts" \
+            2>&1 | tee "$RUNNER_TEMP/lupdate.log"
+          if grep -Ei '\.qml:[0-9]+|error' "$RUNNER_TEMP/lupdate.log"; then
+            echo "::error::pyside6-lupdate reported a QML string it cannot extract"
+            exit 1
+          fi
 
   package:
     # The sdist and wheel build and pass twine's metadata check, and the

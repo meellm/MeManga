@@ -316,6 +316,15 @@ def test_qml_lint_fails_on_any_warning(ci):
                      "UnresolvedType"):
         assert f"{category}=warning" in ini, category
 
+
+def test_qml_strings_extract_for_translation(ci):
+    (step,) = [s for s in ci["jobs"]["qmllint"]["steps"]
+               if "pyside6-lupdate" in s.get("run", "")]
+    run = step["run"]
+    assert ('pyside6-lupdate -extensions qml memanga/gui/qml -ts "$RUNNER_TEMP/memanga.ts"'
+            in run)
+    assert "grep -Ei" in run and "exit 1" in run
+
 def test_lint_installs_ruff_from_its_hashed_wheel(ci):
     (run,) = [r for r in _runs(ci["jobs"]["lint"]) if "ruff" in r]
     assert re.search(r'"ruff==[\d.]+ --hash=sha256:[0-9a-f]{64}"', run)
