@@ -79,7 +79,7 @@ def about(quick_services, tmp_path):
         network=SimpleNamespace(is_online=True, set_enabled=lambda on: None),
         notifier=SimpleNamespace(error=lambda prefix, error, ntype="error": None),
         toast=lambda text, kind="info", duration=None: toasts.append((text, kind)))
-    seam = FakeScraperUpdates(["mangadex.org"], [])
+    seam = FakeScraperUpdates()
     quick_services.scraper_updates.close()
     scrapers = ScraperUpdatesViewModel(None, seam, quick_services.dialogs, catalog=lambda: [])
     quick_services.scraper_updates = scrapers

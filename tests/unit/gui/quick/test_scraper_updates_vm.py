@@ -1,7 +1,7 @@
 """The scraper updates view-model (``App.scraperUpdates``) over the fake
 seam: the status texts and tones, the buttons per state, offline, the
-up-to-date toast, the update ending in the summary, the switches of the
-summary and a failing backend."""
+up-to-date toast, "Update now" opening the release's page, the summary of
+an update with its switches, and a failing backend."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ import pytest
 from memanga.gui.quick.seams.scraper_updates import FakeScraperUpdates
 
 NOW = datetime(2026, 12, 9, 12, 0)
-FIXED = ["mangadex.org", "toonily.me"]
 ADDED = [{"domain": "comick.io", "language": "English"},
          {"domain": "lectormanga.es", "language": "Spanish"}]
 
@@ -66,7 +65,7 @@ def made(qapp):
                        "sources.disabled": ["comick.io", "lectormanga.es"]}),
         network=SimpleNamespace(is_online=True), closing=False,
         toast=lambda text, kind="info": toasts.append((text, kind)))
-    seam = FakeScraperUpdates(FIXED, ADDED, NOW - timedelta(days=6))
+    seam = FakeScraperUpdates(ADDED, NOW - timedelta(days=6))
     seam.answered_at = NOW
     dialogs = Dialogs()
     sources = Sources()
@@ -86,39 +85,40 @@ def _buttons(vm):
             "busy": vm.busy}
 
 
+def _updated(made):
+    """The fake as after an update to 0.6.0 that added ADDED."""
+    seam = made.seam
+    seam.state, seam.summary_version, seam.checked_at = "done", "0.6.0", NOW
+    made.vm.refresh()
+
+
 # 37
-@pytest.mark.parametrize("status, summary, expected", [
-    ({"state": "idle", "checked_at": NOW - timedelta(days=6)}, None,
+@pytest.mark.parametrize("status, expected", [
+    ({"state": "idle", "checked_at": NOW - timedelta(days=6)},
      ("Last checked 6 days ago", "ink2")),
-    ({"state": "idle", "checked_at": None}, None, ("Never checked", "ink2")),
-    ({"state": "checking"}, None, ("Checking for scraper updates…", "ink2")),
-    ({"state": "available", "fixes": 6, "added": 3}, None,
-     ("9 updates available · 6 fixes, 3 new sources", "amber")),
-    ({"state": "available", "fixes": 1, "added": 0}, None,
-     ("1 update available · 1 fix", "amber")),
-    ({"state": "available", "fixes": 0, "added": 1}, None,
-     ("1 update available · 1 new source", "amber")),
-    ({"state": "updating", "fixes": 6, "added": 3}, None, ("Updating 9 scrapers…", "ink2")),
-    ({"state": "updating", "fixes": 1, "added": 0}, None, ("Updating 1 scraper…", "ink2")),
-    ({"state": "done", "checked_at": NOW}, {"fixed": ["a"] * 6, "added": ["b"] * 3},
-     ("Updated just now · 6 fixed, 3 added", "ink2")),
-    ({"state": "done", "checked_at": NOW - timedelta(minutes=4)}, {"fixed": ["a"], "added": []},
-     ("Updated 4 min ago · 1 fixed", "ink2")),
-    ({"state": "uptodate", "checked_at": NOW}, None, ("Up to date · checked just now", "ink2")),
+    ({"state": "idle", "checked_at": None}, ("Never checked", "ink2")),
+    ({"state": "checking"}, ("Checking for scraper updates…", "ink2")),
+    ({"state": "uptodate", "checked_at": NOW}, ("Up to date · checked just now", "ink2")),
+    ({"state": "available", "version": "0.7.0"}, ("MeManga 0.7.0 has newer scrapers", "amber")),
+    ({"state": "done", "version": "0.7.0", "added": 3},
+     ("Updated to 0.7.0 · 3 new sources", "ink2")),
+    ({"state": "done", "version": "0.7.0", "added": 1},
+     ("Updated to 0.7.0 · 1 new source", "ink2")),
+    ({"state": "done", "version": "0.7.0", "added": 0}, ("Updated to 0.7.0", "ink2")),
 ])
-def test_status_texts_and_tones(status, summary, expected):
+def test_status_texts_and_tones(status, expected):
     from memanga.gui.quick.viewmodels.scraper_updates import status_values
 
-    assert status_values(status, summary, NOW) == expected
+    assert status_values(status, None, NOW) == expected
 
 
 def test_the_times_age_with_the_page(made):
+    made.seam.latest = None
     made.vm.check()
-    made.vm.update()
-    assert made.vm.statusText == "Updated just now · 2 fixed, 2 added"
+    assert made.vm.statusText == "Up to date · checked just now"
     made.clock.now = NOW + timedelta(minutes=4)
     made.sources.minuteTick.emit()
-    assert made.vm.statusText == "Updated 4 min ago · 2 fixed, 2 added"
+    assert made.vm.statusText == "Up to date · checked 4 min ago"
 
 
 # 38
@@ -129,17 +129,17 @@ def test_buttons_follow_the_state(made):
     vm.check()
     assert _buttons(vm) == {"check": False, "update": False, "changes": False, "busy": True}
     seam.release()
-    assert _buttons(vm) == {"check": False, "update": True, "changes": False, "busy": False}
-    assert vm.statusTone == "amber"
+    # A newer release: Update now, and Check again.
+    assert _buttons(vm) == {"check": True, "update": True, "changes": False, "busy": False}
+    assert (vm.statusText, vm.statusTone) == ("MeManga 0.7.0 has newer scrapers", "amber")
     vm.update()
-    assert _buttons(vm) == {"check": False, "update": False, "changes": False, "busy": True}
-    seam.release()
+    assert _buttons(vm) == {"check": True, "update": True, "changes": False, "busy": False}
+    _updated(made)
     assert _buttons(vm) == {"check": True, "update": False, "changes": True, "busy": False}
-    seam.up_to_date = True
-    vm.check()
-    seam.release()
-    assert vm.statusText == "Up to date · checked just now"
-    assert _buttons(vm) == {"check": True, "update": False, "changes": True, "busy": False}
+    seam.added = []
+    vm.refresh()
+    # Nothing added: nothing to show.
+    assert _buttons(vm) == {"check": True, "update": False, "changes": False, "busy": False}
 
 
 def test_without_a_seam_nothing_is_offered(qapp):
@@ -169,7 +169,7 @@ def test_check_offline_says_so_and_stays(made):
 
 # 40
 def test_up_to_date_toasts_once(made):
-    made.seam.up_to_date = True
+    made.seam.latest = None
     made.vm.check()
     assert made.toasts == [("Scrapers are up to date", "info")]
     made.vm.check()
@@ -179,64 +179,63 @@ def test_up_to_date_toasts_once(made):
 def test_available_shows_no_toast(made):
     made.vm.check()
     assert made.toasts == []
-    assert made.vm.statusText == "4 updates available · 2 fixes, 2 new sources"
+    assert made.vm.statusText == "MeManga 0.7.0 has newer scrapers"
 
 
 # 41
-def test_update_opens_the_summary_and_refreshes_the_sources_page(made):
+def test_update_now_opens_the_release_page_and_says_so(made):
     made.vm.check()
     made.vm.update()
-    assert made.dialogs.opened == ["scrapers"]
-    assert made.sources.reloads == 1
-    made.vm.showChanges()
-    assert made.dialogs.opened == ["scrapers", "scrapers"]
+    assert made.seam.opened == ["0.7.0"]
+    assert made.toasts == [("The download page for MeManga 0.7.0 is open. The new scrapers "
+                            "arrive with it.", "info")]
+    # Nothing was updated: no summary, the state stays.
+    assert made.dialogs.opened == [] and made.vm.canUpdate is True
 
 
-def test_what_changed_needs_a_summary(made):
+def test_what_changed_needs_an_update_that_added_sources(made):
     made.vm.showChanges()
     assert made.dialogs.opened == []
+    _updated(made)
+    made.vm.showChanges()
+    assert made.dialogs.opened == ["scrapers"]
 
 
 # 42
-def test_the_summary_lists_notes_and_switch_states(made):
+def test_the_summary_lists_the_new_sources_and_their_switches(made):
     made.controller.config.values["sources.disabled"] = ["comick.cc", "lectormanga.es"]
-    made.vm.check()
-    made.vm.update()
+    _updated(made)
     vm = made.vm
-    assert vm.summaryText == "4 scrapers were updated."
-    assert vm.fixedLabel == "Fixed · 2"
+    assert vm.statusText == "Updated to 0.6.0 · 2 new sources"
+    assert vm.summaryText == "MeManga 0.6.0 added 2 sources."
+    assert vm.fixed == []
     assert vm.addedLabel == "New sources · 2"
-    assert vm.fixed == [{"domain": "mangadex.org", "note": "In your library"},
-                        {"domain": "toonily.me", "note": ""}]
     # An alias switched off switches the source off.
     assert vm.added == [{"domain": "comick.io", "language": "English", "on": False},
                         {"domain": "lectormanga.es", "language": "Spanish", "on": False}]
 
 
-def test_one_scraper_reads_in_the_singular(qapp):
+def test_one_source_reads_in_the_singular(qapp):
     from memanga.gui.quick.viewmodels.scraper_updates import ScraperUpdatesViewModel
 
-    seam = FakeScraperUpdates(["mangadex.org"], [])
+    seam = FakeScraperUpdates([{"domain": "comick.io", "language": "English"}], updated=True)
     vm = ScraperUpdatesViewModel(None, seam, catalog=list)
     try:
-        vm.check()
-        vm.update()
-        assert vm.summaryText == "1 scraper was updated."
-        assert vm.addedLabel == "New sources · 0"
+        assert vm.summaryText == "MeManga 0.6.0 added 1 source."
+        assert vm.statusText == "Updated to 0.6.0 · 1 new source"
     finally:
         vm.close()
 
 
 # 43
 def test_include_in_search_writes_the_selection(made):
-    made.vm.check()
-    made.vm.update()
+    _updated(made)
     made.controller.config.values["sources.disabled"] = ["comick.cc", "comick.io",
                                                          "lectormanga.es"]
     made.vm.setIncluded("comick.io", True)
     assert made.controller.config.values["sources.disabled"] == ["lectormanga.es"]
     assert made.vm.added[0]["on"] is True
-    assert made.sources.reloads == 2
+    assert made.sources.reloads == 1
     made.vm.setIncluded("comick.io", False)
     assert made.controller.config.values["sources.disabled"] == [
         "comick.cc", "comick.io", "lectormanga.es"]
@@ -244,8 +243,7 @@ def test_include_in_search_writes_the_selection(made):
 
 
 def test_a_failed_save_puts_the_switch_back(made):
-    made.vm.check()
-    made.vm.update()
+    _updated(made)
     changes = []
     made.vm.changed.connect(lambda: changes.append(True))
     made.controller.config.fail = True
@@ -258,8 +256,7 @@ def test_a_failed_save_puts_the_switch_back(made):
 
 
 def test_a_source_not_in_the_summary_is_left_alone(made):
-    made.vm.check()
-    made.vm.update()
+    _updated(made)
     made.vm.setIncluded("mangadex.org", False)
     assert made.controller.config.values["sources.disabled"] == ["comick.io", "lectormanga.es"]
 
@@ -272,20 +269,25 @@ def test_a_failing_backend_returns_to_the_earlier_state_and_says_so(made):
     assert made.vm.statusText == "Last checked 6 days ago"
     assert made.vm.canCheck is True
     made.seam.fail = None
+    made.seam.error = OSError("HTTP 503")
+    made.vm.check()  # fails later, from the background
+    assert made.toasts[-1] == ("Scraper updates could not be checked: HTTP 503", "error")
+    assert made.vm.statusText == "Last checked 6 days ago"
+    made.seam.error = None
     made.vm.check()
-    made.seam.fail = OSError("disk full")
+    made.seam.fail = OSError("no browser")
     made.vm.update()
-    assert made.toasts[-1] == ("The update failed: disk full. Nothing was changed.", "error")
+    assert made.toasts[-1] == ("The update failed: no browser. Nothing was changed.", "error")
     assert made.vm.canUpdate is True
     assert made.dialogs.opened == []
 
 
 # 45
-def test_the_sample_is_listed_as_a_stub():
+def test_the_seam_is_real():
     from memanga.gui.quick import runtime
     from memanga.gui.quick.seams import Seams
 
-    assert "scraper_updates" in runtime.stub_seams(SimpleNamespace(seams=Seams()))
+    assert "scraper_updates" not in runtime.stub_seams(SimpleNamespace(seams=Seams()))
 
 
 # 46
@@ -306,16 +308,16 @@ def test_an_answer_after_close_is_dropped(qapp):
         def close(self):
             self.calls.append("close")  # keeps what it holds
 
-    seam = Seam(["a.org"], [])
+    seam = Seam()
     seam.hold = True
-    dialogs = Dialogs()
-    vm = ScraperUpdatesViewModel(None, seam, dialogs, catalog=list)
+    toasts = []
+    controller = SimpleNamespace(network=None, closing=False,
+                                 toast=lambda text, kind="info": toasts.append(text))
+    vm = ScraperUpdatesViewModel(controller, seam, Dialogs(), catalog=list)
     vm.check()
-    seam.release()
-    vm.update()
     vm.close()
     seam.release()
-    assert dialogs.opened == []
+    assert toasts == []
 
 
 def test_nothing_is_checked_while_closing(made):
@@ -325,8 +327,7 @@ def test_nothing_is_checked_while_closing(made):
 
 
 def test_the_switches_use_the_page_switch(made):
-    made.vm.check()
-    made.vm.update()
+    _updated(made)
     calls = []
     answers = iter([True, False, None])
     made.sources.set_on = lambda domain, on: calls.append((domain, on)) or next(answers)

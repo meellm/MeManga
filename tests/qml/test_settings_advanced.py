@@ -41,7 +41,7 @@ def tuning(quick_services, tmp_path):
         config=config, worker=worker, tasks=Tasks(events, worker),
         notifier=SimpleNamespace(error=lambda prefix, error, ntype="error": None),
         toast=lambda text, kind="info", duration=None: toasts.append((text, kind)))
-    seam = FakeScraperUpdates(["mangadex.org"], [])
+    seam = FakeScraperUpdates()
     quick_services.scraper_updates.close()
     scrapers = ScraperUpdatesViewModel(None, seam, quick_services.dialogs, catalog=lambda: [])
     quick_services.scraper_updates = scrapers
@@ -143,7 +143,9 @@ def test_the_scraper_row_shows_the_buttons_of_its_state(qtbot, tuning, quick_win
     tuning.seam.state = "available"
     tuning.scrapers.refresh()
     qtbot.waitUntil(lambda: update.property("visible") is True, timeout=2000)
-    assert check.property("visible") is False
+    # A newer release: Update now opens its page; Check stays.
+    assert check.property("visible") is True
+    assert changes.property("visible") is False
     assert update.property("text") == "Update now"
     assert status.property("color") == tone_color(status, "amber")
     assert_quiet(quick_window)

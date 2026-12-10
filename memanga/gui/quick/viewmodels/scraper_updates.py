@@ -1,8 +1,9 @@
 """Scraper updates on the Sources page (``App.scraperUpdates``): the
 card's status line and buttons, and the "Scrapers updated" summary with
 its "Include in search" switches. The work is the seam's
-(``seams/scraper_updates.py``); the switches are the page's switches
-(``SourcesViewModel.set_on``).
+(``seams/scraper_updates.py``: the scrapers arrive with a newer MeManga
+release; "Update now" opens its page); the switches are the page's
+switches (``SourcesViewModel.set_on``).
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ UP_TO_DATE = "Scrapers are up to date"
 IN_LIBRARY = "In your library"
 CHECK_FAILED = "Scraper updates could not be checked: {summary}"
 UPDATE_FAILED = "The update failed: {summary}. Nothing was changed."
+PAGE_OPEN = "The download page for MeManga {version} is open. The new scrapers arrive with it."
 
 
 def _count(number: int, one: str, many: str) -> str:
@@ -39,7 +41,7 @@ def _count(number: int, one: str, many: str) -> str:
 
 
 def _parts(*parts: tuple[int, str, str]) -> str:
-    """"6 fixes, 3 new sources"; a part with 0 is left out."""
+    """"3 new sources"; a part with 0 is left out."""
     return ", ".join(_count(n, one, many) for n, one, many in parts if n)
 
 
@@ -47,19 +49,15 @@ def status_values(status: dict, summary: dict | None, now: datetime) -> tuple[st
     """(text, tone) of the card's status line."""
     state = status.get("state")
     when = detail_facts.relative(status.get("checked_at"), now)
-    fixes, added = int(status.get("fixes") or 0), int(status.get("added") or 0)
+    version = str(status.get("version") or "")
+    added = int(status.get("added") or 0)
     if state == "checking":
         return CHECKING, "ink2"
     if state == "available":
-        text = _count(fixes + added, "update available", "updates available")
-        parts = _parts((fixes, "fix", "fixes"), (added, "new source", "new sources"))
-        return (f"{text}{detail_facts.SEP}{parts}" if parts else text), "amber"
-    if state == "updating":
-        return f"Updating {_count(fixes + added, 'scraper', 'scrapers')}…", "ink2"
-    if state == "done" and summary is not None:
-        parts = _parts((len(summary.get("fixed") or []), "fixed", "fixed"),
-                       (len(summary.get("added") or []), "added", "added"))
-        text = f"Updated {when}" if when else "Updated"
+        return f"MeManga {version} has newer scrapers", "amber"
+    if state == "done":
+        text = f"Updated to {version}"
+        parts = _parts((added, "new source", "new sources"))
         return (f"{text}{detail_facts.SEP}{parts}" if parts else text), "ink2"
     if state == "uptodate":
         return (f"Up to date{detail_facts.SEP}checked {when}" if when else "Up to date"), "ink2"
@@ -142,7 +140,7 @@ class ScraperUpdatesViewModel(QObject):
     @Slot()
     @guarded
     def update(self) -> None:
-        """Apply the updates found."""
+        """Open the download page of the newer release."""
         if not self._values["canUpdate"] or self._seam is None:
             return
         try:
@@ -223,20 +221,21 @@ class ScraperUpdatesViewModel(QObject):
             return
         try:
             self.refresh()
-            if status.get("state") == "uptodate":
+            if status.get("error"):
+                self._toast(CHECK_FAILED.format(summary=summarize_error(status["error"])),
+                            "error")
+            elif status.get("state") == "uptodate":
                 self._toast(UP_TO_DATE, "info")
         except Exception:
             logger.exception("The answer of the scraper update check was lost")
 
-    def _applied(self, _status: dict) -> None:
+    def _applied(self, status: dict) -> None:
         if self._closed:
             return
         try:
             self.refresh()
-            if self._sources is not None:
-                self._sources.reload()
-            if self._dialogs is not None:
-                self._dialogs.open(DIALOG)
+            if status.get("opened"):
+                self._toast(PAGE_OPEN.format(version=status.get("version") or ""), "info")
         except Exception:
             logger.exception("The end of the scraper update was lost")
 
@@ -282,15 +281,15 @@ class ScraperUpdatesViewModel(QObject):
         added = [{"domain": a.get("domain", ""), "language": a.get("language", ""),
                   "on": self._included(a.get("domain", ""))}
                  for a in summary.get("added") or []]
-        updated = int(summary.get("updated") or 0)
+        version = str(summary.get("version") or "")
         return {
             "statusText": text, "statusTone": tone,
-            "canCheck": seam is not None and state in ("idle", "done", "uptodate"),
+            "canCheck": seam is not None and state in ("idle", "done", "uptodate", "available"),
             "canUpdate": state == "available",
-            "canShowChanges": state in ("done", "uptodate") and has_summary,
-            "busy": state in ("checking", "updating"),
-            "summaryText": (f"{_count(updated, 'scraper was', 'scrapers were')} updated."
-                            if updated else ""),
+            "canShowChanges": state == "done" and has_summary and bool(added),
+            "busy": state == "checking",
+            "summaryText": (f"MeManga {version} added {_count(len(added), 'source', 'sources')}."
+                            if version else ""),
             "fixedLabel": f"Fixed{detail_facts.SEP}{len(fixed)}",
             "addedLabel": f"New sources{detail_facts.SEP}{len(added)}",
             "fixed": fixed, "added": added,

@@ -75,7 +75,7 @@ def test_the_seams_name_their_samples():
     from memanga.gui.quick.seams.tracker_matches import FakeTrackerMatches
 
     # The seams still shipped as samples; each real backend takes its name off.
-    samples = ["scraper_updates", "tracker_matches"]
+    samples = ["tracker_matches"]
     assert Seams().stubs() == samples
     assert Seams(add_by_name=FakeAddByName(), read_online=FakeReadOnline(),
                  scraper_updates=FakeScraperUpdates(),

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from .add_by_name import SearchAddByName
 from .languages import Languages
 from .read_online import SourceReadOnline
-from .scraper_updates import SampleScraperUpdates
+from .scraper_updates import ReleaseScraperUpdates
 from .tracker_matches import SampleTrackerMatches
 
 
@@ -24,7 +24,7 @@ class Seams:
     languages: Languages = field(default_factory=Languages)
     add_by_name: object = field(default_factory=SearchAddByName)
     read_online: object = field(default_factory=SourceReadOnline)
-    scraper_updates: object = field(default_factory=SampleScraperUpdates)
+    scraper_updates: object = field(default_factory=ReleaseScraperUpdates)
     tracker_matches: object = field(default_factory=SampleTrackerMatches)
 
     def stubs(self) -> list[str]:

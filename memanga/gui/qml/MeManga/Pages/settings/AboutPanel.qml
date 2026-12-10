@@ -30,8 +30,8 @@ Column {
             pal: root.pal
             label: qsTr("Version")
             value: root.ab ? root.ab.versionText : ""
-            hint: qsTr("The app itself updates with each release. Scrapers update separately, "
-                       + "from the row below.")
+            hint: qsTr("The scrapers come with the app: newer ones arrive with each release. "
+                       + "The row below checks whether a newer release exists.")
         }
 
         DiagnosticsRow {

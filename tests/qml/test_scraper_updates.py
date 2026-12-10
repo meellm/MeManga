@@ -1,7 +1,8 @@
 """The scraper updates card and the "Scrapers updated" dialog (S24) at
 1100 x 750, light, over the real view-models with the fake seam: the card
-against the prototype, checking and updating, the summary dialog and its
-ways to close, a switch in the dialog and the keyboard."""
+against the prototype, checking, "Update now" opening the release's page,
+the summary of an update and its ways to close, a switch in the dialog and
+the keyboard."""
 
 from __future__ import annotations
 
@@ -16,7 +17,6 @@ from .test_library_shelf import _activate, _click, _key, _scene
 from .test_sources_page import sourcing  # noqa: F401  (fixture)
 
 NOW = datetime(2026, 12, 9, 12, 0)
-FIXED = ["mangadex.org", "toonily.me"]
 ADDED = [{"domain": "comick.io", "language": "English"},
          {"domain": "lectormanga.es", "language": "Spanish"}]
 CATALOG = [SimpleNamespace(domain="comick.io", aliases=(), default_enabled=False),
@@ -32,7 +32,7 @@ def updating(quick_services, sourcing):  # noqa: F811  (the fixture above)
 
     sourcing.controller.config.values["sources.disabled"] = ["comick.io", "lectormanga.es"]
     sourcing.vm.reload()
-    seam = FakeScraperUpdates(FIXED, ADDED, NOW - timedelta(days=6))
+    seam = FakeScraperUpdates(ADDED, NOW - timedelta(days=6))
     seam.answered_at = NOW
     quick_services.scraper_updates.close()
     vm = ScraperUpdatesViewModel(sourcing.controller, seam, quick_services.dialogs,
@@ -77,9 +77,16 @@ def _placed(qtbot, page, find):
     qtbot.waitUntil(placed, timeout=2000)
 
 
+def _updated(updating):
+    """The fake as after an update to 0.6.0 that added ADDED."""
+    seam = updating.seam
+    seam.state, seam.summary_version, seam.checked_at = "done", "0.6.0", NOW
+    updating.vm.refresh()
+
+
 def _open_summary(qtbot, quick_window, find, updating):
-    updating.vm.check()
-    updating.vm.update()
+    _updated(updating)
+    updating.vm.showChanges()
     return wait_dialog(qtbot, quick_window, find, "scrapersLoader", "scraperSummary")
 
 
@@ -120,22 +127,24 @@ def test_check_then_update_then_what_changed(qtbot, page, updating, quick_window
                     timeout=2000)
     assert _shown(page, find) == []
     updating.seam.release()
-    qtbot.waitUntil(lambda: _shown(page, find) == ["scraperUpdate"], timeout=2000)
-    assert status.property("text") == "4 updates available · 2 fixes, 2 new sources"
+    qtbot.waitUntil(lambda: _shown(page, find) == ["scraperCheck", "scraperUpdate"],
+                    timeout=2000)
+    assert status.property("text") == "MeManga 0.7.0 has newer scrapers"
     assert status.property("tone") == "amber"
     update = find(page, "scraperUpdate")
     assert update.property("variant") == "primary"
     _placed(qtbot, page, find)
     assert _right(update) == pytest.approx(1045, abs=1)
     _click(quick_window, update)
-    qtbot.waitUntil(lambda: status.property("text") == "Updating 4 scrapers…", timeout=2000)
-    updating.seam.release()
-    dialog = wait_dialog(qtbot, quick_window, find, "scrapersLoader", "scraperSummary")
-    _click(quick_window, find(dialog, "scraperDone"))
-    wait_depth(qtbot, quick_window, 0)
+    # The release's page opens; nothing is updated here.
+    qtbot.waitUntil(lambda: updating.seam.opened == ["0.7.0"], timeout=2000)
+    assert quick_window.services.dialogs.depth == 0
+    assert _shown(page, find) == ["scraperCheck", "scraperUpdate"]
+    # After the update, the next start: what it added.
+    _updated(updating)
     qtbot.waitUntil(lambda: _shown(page, find) == ["scraperChanges", "scraperCheck"],
                     timeout=2000)
-    assert status.property("text") == "Updated just now · 2 fixed, 2 added"
+    assert status.property("text") == "Updated to 0.6.0 · 2 new sources"
     _placed(qtbot, page, find)
     changes, check = find(page, "scraperChanges"), find(page, "scraperCheck")
     assert _scene(check).x() - _right(changes) == pytest.approx(10, abs=1)
@@ -155,17 +164,14 @@ def test_the_summary_dialog_follows_the_prototype(qtbot, page, updating, quick_w
     assert find(dialog, "dialogTitle").property("text") == "Scrapers updated"
     assert find(dialog, "dialogTitle").property("px") == pytest.approx(32)
     text = find(dialog, "scraperSummaryText")
-    assert text.property("text") == "4 scrapers were updated."
+    assert text.property("text") == "MeManga 0.6.0 added 2 sources."
     assert (_scene(text).x(), text.property("width")) == pytest.approx((318, 464), abs=1)
-    assert find(dialog, "scraperFixedLabel").property("text") == "Fixed · 2"
-    fixed_card = find(dialog, "scraperFixedCard")
-    assert fixed_card.property("width") == pytest.approx(464, abs=1)
-    rows = sorted(named_items(fixed_card, "fixedRow"), key=lambda r: _scene(r).y())
-    assert [r.property("domain") for r in rows] == FIXED
-    assert [r.property("note") for r in rows] == ["In your library", ""]
-    assert _scene(rows[0]).x() == pytest.approx(334, abs=1)
-    assert rows[0].property("height") == pytest.approx(38, abs=3)
-    assert find(dialog, "scraperAddedLabel").property("text") == "New sources · 2"
+    # No fixed list: neither its heading nor a gap.
+    assert find(dialog, "scraperFixed").property("visible") is False
+    assert find(dialog, "scraperFixedLabel").property("visible") is False
+    added_label = find(dialog, "scraperAddedLabel")
+    assert added_label.property("text") == "New sources · 2"
+    assert _scene(added_label).y() == pytest.approx(_bottom(text) + 16, abs=2)
     include = find(dialog, "scraperIncludeLabel")
     assert include.property("text") == "Include in search"
     added = sorted(named_items(find(dialog, "scraperAddedCard"), "addedRow"),
@@ -237,13 +243,15 @@ def test_keyboard_reaches_the_card_buttons(qtbot, page, updating, quick_window, 
     qtbot.waitUntil(lambda: recheck.property("activeFocus") is True, timeout=2000)
     _key(quick_window, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
     qtbot.waitUntil(lambda: check.property("activeFocus") is True, timeout=2000)
-    # Check leaves with the focus; "Update now" takes it when it comes.
+    # Check leaves with the focus; a card button takes it when they come back.
     updating.seam.hold = True
     _key(quick_window, Qt.Key.Key_Space)
     qtbot.waitUntil(lambda: check.property("visible") is False, timeout=2000)
     updating.seam.release()
     update = find(page, "scraperUpdate")
-    qtbot.waitUntil(lambda: update.property("activeFocus") is True, timeout=2000)
+    qtbot.waitUntil(lambda: update.property("visible") is True, timeout=2000)
+    qtbot.waitUntil(lambda: check.property("activeFocus") is True
+                    or update.property("activeFocus") is True, timeout=2000)
     assert_quiet(quick_window)
 
 

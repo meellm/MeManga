@@ -409,21 +409,25 @@ def test_the_remove_dialog_is_made_at_start(qapp, config, state, qsettings, no_t
         services.controller.shutdown()
 
 
-def test_scraper_updates_are_made_at_start_on_the_sample(qapp, config, state, qsettings,
-                                                         no_threads):
-    from memanga.gui.quick.seams.scraper_updates import SampleScraperUpdates
+def test_scraper_updates_are_made_at_start_on_the_releases(qapp, config, state, qsettings,
+                                                           no_threads):
+    from memanga.gui.quick.seams.scraper_updates import ReleaseScraperUpdates
     from memanga.gui.quick.viewmodels.scraper_updates import ScraperUpdatesViewModel
 
     services = launch.build_services(config, state, qsettings, backend=True)
     try:
         updates = services.scraper_updates
         assert isinstance(updates, ScraperUpdatesViewModel)
-        assert isinstance(services.seams.scraper_updates, SampleScraperUpdates)
+        seam = services.seams.scraper_updates
+        assert isinstance(seam, ReleaseScraperUpdates)
+        # The application settings remember it; the page opens in a browser.
+        assert seam._settings is qsettings and seam._opener is launch._open_url
         assert updates._seam is services.seams.scraper_updates
         assert updates._dialogs is services.dialogs
         assert updates._sources is services.sources
         assert updates.canCheck is True
-        assert updates.statusText == "Last checked 6 days ago"
+        # Nothing is asked at start: never checked.
+        assert updates.statusText == "Never checked"
     finally:
         services.shell.close()
         services.library.close()

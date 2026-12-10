@@ -42,7 +42,7 @@ from .providers.shadow import ShadowProvider
 from .seams import Seams
 from .seams.add_by_name import SearchAddByName
 from .seams.read_online import SourceReadOnline
-from .seams.scraper_updates import SampleScraperUpdates
+from .seams.scraper_updates import ReleaseScraperUpdates
 from .platform.pickers import NativePickers
 from .viewmodels.add_manga import AddMangaViewModel
 from .viewmodels.browser_install import BrowserInstallViewModel
@@ -184,7 +184,8 @@ def build_services(config, state, settings=None, *, backend: bool = False,
     # Without a backend the view model shows its static values.
     services.seams = Seams(add_by_name=SearchAddByName(services.controller),
                            read_online=SourceReadOnline(services.controller),
-                           scraper_updates=SampleScraperUpdates(services.controller))
+                           scraper_updates=ReleaseScraperUpdates(
+                               services.controller, services.settings, opener=_open_url))
     services.shell = ShellViewModel(services.controller)
     services.library = LibraryViewModel(services.controller, services.nav,
                                         read_online=services.seams.read_online)
@@ -306,6 +307,13 @@ def build_engine() -> tuple[QQmlApplicationEngine, list[str]]:
     engine.addImageProvider("pagefill", PageFillProvider())
     engine.load(QUrl.fromLocalFile(str(folder / "Main.qml")))
     return engine, warnings
+
+
+def _open_url(url: str) -> bool:
+    """Open ``url`` in the system's browser (the newer release's page)."""
+    from PySide6.QtGui import QDesktopServices
+
+    return bool(QDesktopServices.openUrl(QUrl(url)))
 
 
 def _page_image(id: str):  # noqa: A002 (the provider's id)

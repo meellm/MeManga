@@ -1,42 +1,45 @@
-"""Scraper updates for the Sources page: checking whether newer scrapers
-exist, applying them, and what the last update changed.
+"""Scraper updates for the Sources page: whether a newer MeManga release
+exists, its download page, and which sources the last update added.
 
-The shipped implementation is a sample (``STUB``): it walks the states of
-the design with short delays and reports fixes and new sources taken from
-the real catalogue, deterministically. Nothing is installed or changed;
-the sample only reports. A real backend replaces it; the card, the
-summary dialog and their view-model need no change then. Answers come on
-the GUI thread; nothing touches the network.
+The scrapers ship inside MeManga, so newer scrapers arrive with a newer
+release. :class:`ReleaseScraperUpdates` asks the code host for the latest
+release only when the user presses Check (one request, a generic client
+name, nothing that identifies the user); "Update now" opens that
+release's page. After the user has updated, the sources that are new
+since the version they ran before are the summary. What it remembers is
+in the application settings (group ``scrapers/``), never in the config.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+import json
+from datetime import datetime
 from typing import Any, Callable, Iterable, Protocol
-
-from PySide6.QtCore import QTimer
-
-from ..core import source_list
+from urllib.parse import urlsplit
 
 # done(status)
 Done = Callable[[dict], None]
-# defer(milliseconds, callback)
-Defer = Callable[[int, Callable[[], None]], None]
+# run(fn, done(result), failed(error)): background work, answers on the GUI thread
+Run = Callable[[Callable[[], Any], Callable[[Any], None], Callable[[BaseException], None]], Any]
 
-CHECK_MS = 1100
-APPLY_MS = 1300
-MAX_FIXED = 6
-MAX_ADDED = 3
-LAST_CHECK_AGE = timedelta(days=6)
-STATES = ("idle", "checking", "available", "updating", "done", "uptodate")
+STATES = ("idle", "checking", "available", "done", "uptodate")
+GROUP = "scrapers/"
+# The code host's REST API: the newest release that is neither a draft
+# nor a pre-release, with ``tag_name`` and ``html_url``.
+LATEST_RELEASE = "https://api.github.com/repos/{owner}/{repo}/releases/latest"
+API_HOST = "github.com"
+TIMEOUT_S = 10
+CLIENT = "MeManga"
 
 
 class ScraperUpdates(Protocol):
-    """``status()`` is ``{"state", "checked_at", "fixes", "added"}``;
-    ``check`` and ``apply`` change the state at once (to "checking" or
-    "updating") and answer later through ``done(status)``; in any other
-    state they do nothing. ``last_summary()`` is ``{"updated", "fixed":
-    [domain, ...], "added": [{"domain", "language"}, ...]}`` or None."""
+    """``status()`` is ``{"state", "checked_at", "fixes", "added",
+    "version"}``. ``check`` changes the state to "checking" at once and
+    answers later through ``done(status)`` (with ``"error"`` when it
+    failed; the state is then what it was). ``apply`` opens the newer
+    release's page and answers at once; it raises when it cannot.
+    ``last_summary()`` is ``{"updated", "fixed": [], "added": [{"domain",
+    "language"}, ...], "version"}`` or None."""
 
     def status(self) -> dict: ...
 
@@ -47,10 +50,6 @@ class ScraperUpdates(Protocol):
     def last_summary(self) -> dict | None: ...
 
     def close(self) -> None: ...
-
-
-def _later(ms: int, callback: Callable[[], None]) -> None:
-    QTimer.singleShot(ms, callback)
 
 
 def _catalog() -> list:
@@ -66,170 +65,307 @@ def _language(info: Any) -> str:
     return label_for(code) if code else ""
 
 
-def sample_lists(catalog: Iterable[Any], config: Any = None,
-                 state: Any = None) -> tuple[list[str], list[dict]]:
-    """(fixed domains, added sources) of the sample: first the library's
-    failing sources, then the catalogue's sources that are not adult, in
-    order, up to six; then the first three searchable, not adult sources
-    switched off now that are not among them."""
-    catalog = list(catalog)
-    main = {}
-    for info in catalog:
-        for name in (info.domain, *(getattr(info, "aliases", ()) or ())):
-            main.setdefault(str(name), str(info.domain))
-    fixed: list[str] = []
+def _version() -> str:
+    from .... import __version__
 
-    def add(domain: str) -> None:
-        if domain and domain not in fixed and len(fixed) < MAX_FIXED:
-            fixed.append(domain)
-
-    if config is not None and state is not None:
-        health = state.get_all_source_health() or {}
-        for domain in source_list.library_sources(config):
-            if (health.get(domain) or {}).get("status") in ("warning", "error"):
-                add(main.get(domain, ""))
-    for info in catalog:
-        if not info.nsfw:
-            add(str(info.domain))
-    seeded = config is not None and config.get("sources.disabled") is not None
-    off = source_list.disabled(config) if config is not None else set()
-    added = []
-    for info in catalog:
-        if len(added) == MAX_ADDED:
-            break
-        switched_off = info.domain in off if seeded else not info.default_enabled
-        if (getattr(info, "searchable", True) and not info.nsfw and switched_off
-                and info.domain not in fixed):
-            added.append({"domain": str(info.domain), "language": _language(info)})
-    return fixed, added
+    return str(__version__)
 
 
-class SampleScraperUpdates:
-    """The design's sequence over the real catalogue (see the module)."""
+def _repository() -> str:
+    from ... import _repository_url
 
-    STUB = True
-    available = True
-    reason = ""
-
-    def __init__(self, controller: Any = None, *,
-                 catalog: Callable[[], Iterable[Any]] | None = None,
-                 defer: Defer | None = None,
-                 now: Callable[[], datetime] | None = None) -> None:
-        self._controller = controller
-        self._catalog_of = catalog if catalog is not None else _catalog
-        self._catalog: list | None = None
-        self._defer = defer if defer is not None else _later
-        self._now = now if now is not None else datetime.now
-        self._state = "idle"
-        self._checked_at: datetime | None = self._now() - LAST_CHECK_AGE
-        self._pending: tuple[list[str], list[dict]] = ([], [])
-        self._summary: dict | None = None
-        # A step scheduled before close() (or a newer step) does nothing.
-        self._generation = 0
-
-    def _lists(self) -> tuple[list[str], list[dict]]:
-        if self._catalog is None:
-            self._catalog = list(self._catalog_of())
-        controller = self._controller
-        return sample_lists(self._catalog, getattr(controller, "config", None),
-                            getattr(controller, "state", None))
-
-    def status(self) -> dict:
-        fixed, added = self._pending
-        return {"state": self._state, "checked_at": self._checked_at,
-                "fixes": len(fixed), "added": len(added)}
-
-    def last_summary(self) -> dict | None:
-        if self._summary is None:
-            return None
-        return {"updated": self._summary["updated"], "fixed": list(self._summary["fixed"]),
-                "added": [dict(item) for item in self._summary["added"]]}
-
-    def check(self, done: Done) -> None:
-        if self._state not in ("idle", "done", "uptodate"):
-            return
-        first = self._state == "idle"
-        self._state = "checking"
-        self._after(CHECK_MS, done, self._checked if first else self._up_to_date)
-
-    def apply(self, done: Done) -> None:
-        if self._state != "available":
-            return
-        self._state = "updating"
-        self._after(APPLY_MS, done, self._applied)
-
-    def close(self) -> None:
-        self._generation += 1
-
-    def _after(self, ms: int, done: Done, step: Callable[[], None]) -> None:
-        self._generation += 1
-        generation = self._generation
-
-        def run() -> None:
-            if generation != self._generation:
-                return
-            step()
-            done(self.status())
-
-        self._defer(ms, run)
-
-    def _checked(self) -> None:
-        self._pending = self._lists()
-        self._state = "available"
-
-    def _up_to_date(self) -> None:
-        self._pending = ([], [])
-        self._state = "uptodate"
-        self._checked_at = self._now()
-
-    def _applied(self) -> None:
-        fixed, added = self._pending
-        self._summary = {"updated": len(fixed) + len(added), "fixed": list(fixed),
-                         "added": [dict(item) for item in added]}
-        self._state = "done"
-        self._checked_at = self._now()
+    return str(_repository_url() or "")
 
 
-class FakeScraperUpdates:
-    """Answers at once with the given lists; ``fail`` makes ``check`` and
-    ``apply`` raise before anything changes. Calls go to ``calls``."""
+def _fetch_json(url: str) -> Any:
+    import requests
+
+    response = requests.get(url, timeout=TIMEOUT_S,
+                            headers={"Accept": "application/vnd.github+json",
+                                     "User-Agent": CLIENT})
+    response.raise_for_status()
+    return response.json()
+
+
+def parse_version(text: Any) -> tuple[int, ...] | None:
+    """``"v1.2.3"`` as ``(1, 2, 3)``; None when a part is not a number."""
+    text = str(text or "").strip()
+    if text[:1] in ("v", "V"):
+        text = text[1:]
+    try:
+        parts = tuple(int(part) for part in text.split("."))
+    except ValueError:
+        return None
+    return parts or None
+
+
+def newer(candidate: Any, running: Any) -> bool:
+    """Whether version ``candidate`` is after ``running``; a version that
+    does not parse is never newer."""
+    a, b = parse_version(candidate), parse_version(running)
+    return a is not None and b is not None and a > b
+
+
+def release_endpoint(repository: str) -> str | None:
+    """The latest-release address for a repository on the code host, or
+    None for any other address."""
+    try:
+        parts = urlsplit(str(repository or ""))
+    except ValueError:
+        return None
+    path = [part for part in parts.path.split("/") if part]
+    if parts.scheme != "https" or parts.hostname != API_HOST or len(path) != 2:
+        return None
+    owner, repo = path[0], path[1].removesuffix(".git")
+    return LATEST_RELEASE.format(owner=owner, repo=repo)
+
+
+class _MemorySettings:
+    """Settings that live as long as the object (no application settings)."""
+
+    def __init__(self) -> None:
+        self._values: dict[str, Any] = {}
+
+    def value(self, key: str, default: Any = None) -> Any:
+        return self._values.get(key, default)
+
+    def setValue(self, key: str, value: Any) -> None:  # noqa: N802 (QSettings)
+        self._values[key] = value
+
+
+class ReleaseScraperUpdates:
+    """The real seam. ``settings`` is the application's QSettings (or the
+    same interface); ``version``, ``catalog``, ``repository``, ``fetch``
+    (address -> parsed JSON), ``opener`` (address -> whether it opened),
+    ``run`` and ``now`` are arguments for tests. Nothing touches the
+    network until ``check``."""
 
     STUB = False
     available = True
     reason = ""
 
-    def __init__(self, fixed: list[str] | None = None, added: list[dict] | None = None,
-                 checked_at: datetime | None = None, *, up_to_date: bool = False) -> None:
-        self.fixed = list(fixed or [])
+    def __init__(self, controller: Any = None, settings: Any = None, *,
+                 version: str | None = None,
+                 catalog: Callable[[], Iterable[Any]] | None = None,
+                 repository: str | None = None,
+                 fetch: Callable[[str], Any] | None = None,
+                 opener: Callable[[str], bool] | None = None,
+                 run: Run | None = None,
+                 now: Callable[[], datetime] | None = None) -> None:
+        self._controller = controller
+        self._settings = settings if settings is not None else _MemorySettings()
+        self._version = version if version is not None else _version()
+        self._repository = repository
+        self._fetch = fetch if fetch is not None else _fetch_json
+        self._opener = opener
+        self._run = run
+        self._now = now if now is not None else datetime.now
+        # A check answered after close() (or after a newer one) does nothing.
+        self._generation = 0
+        self._state = self._settle(list((catalog or _catalog)()))
+
+    # ── what is remembered ──────────────────────────────────────────
+
+    def _get(self, key: str, default: Any = None) -> Any:
+        return self._settings.value(GROUP + key, default)
+
+    def _set(self, key: str, value: Any) -> None:
+        self._settings.setValue(GROUP + key, value)
+
+    def _get_json(self, key: str, default: Any) -> Any:
+        try:
+            value = json.loads(str(self._get(key, "") or ""))
+        except ValueError:
+            return default
+        return value if isinstance(value, type(default)) else default
+
+    def _settle(self, catalog: list) -> str:
+        """The state at start, from what the version before left (no
+        network): the sources new since that version are the summary."""
+        domains = sorted(str(info.domain) for info in catalog)
+        seen = str(self._get("seen_version", "") or "")
+        if seen and seen != self._version:
+            before = set(self._get_json("seen_sources", []))
+            added = [{"domain": str(info.domain), "language": _language(info)}
+                     for info in catalog
+                     if str(info.domain) not in before and not getattr(info, "nsfw", False)]
+            self._set("summary_version", self._version)
+            self._set("summary_added", json.dumps(added))
+        if seen != self._version:
+            self._set("seen_version", self._version)
+            self._set("seen_sources", json.dumps(domains))
+            if seen:
+                return "done"
+        return self._rest_state()
+
+    def _rest_state(self) -> str:
+        if newer(self._get("latest_version", ""), self._version):
+            return "available"
+        return "uptodate" if self._checked_at() is not None else "idle"
+
+    def _checked_at(self) -> datetime | None:
+        try:
+            return datetime.fromisoformat(str(self._get("checked_at", "") or ""))
+        except ValueError:
+            return None
+
+    def _summary_added(self) -> list[dict]:
+        return [dict(item) for item in self._get_json("summary_added", [])
+                if isinstance(item, dict)]
+
+    # ── the protocol ────────────────────────────────────────────────
+
+    def status(self) -> dict:
+        state = self._state
+        version = (str(self._get("latest_version", "") or "") if state == "available"
+                   else self._version if state == "done" else "")
+        return {"state": state, "checked_at": self._checked_at(), "fixes": 0,
+                "added": len(self._summary_added()) if state == "done" else 0,
+                "version": version}
+
+    def last_summary(self) -> dict | None:
+        version = str(self._get("summary_version", "") or "")
+        if not version:
+            return None
+        added = self._summary_added()
+        return {"updated": len(added), "fixed": [], "added": added, "version": version}
+
+    def check(self, done: Done) -> None:
+        """Ask the code host for the latest release (in the background)."""
+        if self._state == "checking":
+            return
+        repository = self._repository if self._repository is not None else _repository()
+        url = release_endpoint(repository)
+        if url is None:
+            raise RuntimeError("MeManga's release address is not known")
+        run = self._run
+        if run is None:
+            tasks = getattr(self._controller, "tasks", None)
+            run = tasks.run if tasks is not None else None
+        if run is None:
+            raise RuntimeError("nothing can check in the background")
+        previous = self._state
+        self._state = "checking"
+        self._generation += 1
+        generation = self._generation
+        fetch = self._fetch
+
+        def answered(data: Any) -> None:
+            if generation != self._generation:
+                return
+            try:
+                version, page = self._read(data, urlsplit(repository).hostname)
+            except ValueError as error:
+                failed(error)
+                return
+            self._set("checked_at", self._now().isoformat(timespec="seconds"))
+            self._set("latest_version", version)
+            self._set("latest_url", page)
+            self._state = "available" if newer(version, self._version) else "uptodate"
+            done(self.status())
+
+        def failed(error: BaseException) -> None:
+            if generation != self._generation:
+                return
+            self._state = previous
+            done({**self.status(), "error": str(error) or type(error).__name__})
+
+        run(lambda: fetch(url), answered, failed)
+
+    @staticmethod
+    def _read(data: Any, host: str | None) -> tuple[str, str]:
+        """The release's version and page; its page must be on the
+        repository's own host."""
+        if not isinstance(data, dict):
+            raise ValueError("the release answer was not understood")
+        tag, page = data.get("tag_name"), data.get("html_url")
+        if not isinstance(tag, str) or not isinstance(page, str) or not tag.strip():
+            raise ValueError("the release answer was not understood")
+        parts = urlsplit(page)
+        if parts.scheme != "https" or not host or parts.hostname != host:
+            raise ValueError("the release page is not on MeManga's site")
+        tag = tag.strip()
+        return (tag[1:] if tag[:1] in ("v", "V") else tag), page
+
+    def apply(self, done: Done) -> None:
+        """Open the newer release's page; nothing is installed here."""
+        if self._state != "available":
+            return
+        page = str(self._get("latest_url", "") or "")
+        if not page or self._opener is None or not self._opener(page):
+            raise RuntimeError("the release page could not be opened")
+        done({**self.status(), "opened": True})
+
+    def close(self) -> None:
+        self._generation += 1
+
+
+class FakeScraperUpdates:
+    """Tests: the protocol, answered at once (or held with ``hold`` until
+    ``release()``). A check finds ``latest`` (None: up to date) or answers
+    ``error``; ``fail`` makes ``check`` and ``apply`` raise before anything
+    changes. With ``updated`` it starts in "done", ``added`` being what the
+    update to ``version`` added. Calls go to ``calls``, opened pages to
+    ``opened``."""
+
+    STUB = False
+    available = True
+    reason = ""
+
+    def __init__(self, added: list[dict] | None = None, checked_at: datetime | None = None,
+                 *, latest: str | None = "0.7.0", version: str = "0.6.0",
+                 updated: bool = False) -> None:
         self.added = [dict(item) for item in added or []]
         self.checked_at = checked_at
-        # The time a "done" or "uptodate" answer records, when set.
+        # The time a check's answer records, when set.
         self.answered_at: datetime | None = None
-        self.up_to_date = up_to_date
-        self.state = "idle"
-        self.summary: dict | None = None
+        self.latest = latest
+        self.version = version
+        self.state = "done" if updated else "idle"
+        self.summary_version = version if updated else None
         self.fail: BaseException | None = None
+        self.error: BaseException | None = None
         self.held: list[Callable[[], None]] = []
         self.hold = False
         self.calls: list[str] = []
+        self.opened: list[str] = []
 
     def status(self) -> dict:
-        waiting = self.state in ("available", "updating")
-        return {"state": self.state, "checked_at": self.checked_at,
-                "fixes": len(self.fixed) if waiting else 0,
-                "added": len(self.added) if waiting else 0}
+        version = (self.latest or "" if self.state == "available"
+                   else self.version if self.state == "done" else "")
+        return {"state": self.state, "checked_at": self.checked_at, "fixes": 0,
+                "added": len(self.added) if self.state == "done" else 0, "version": version}
 
     def last_summary(self) -> dict | None:
-        return None if self.summary is None else dict(self.summary)
+        if self.summary_version is None:
+            return None
+        return {"updated": len(self.added), "fixed": [],
+                "added": [dict(item) for item in self.added],
+                "version": self.summary_version}
 
     def check(self, done: Done) -> None:
         self.calls.append("check")
         if self.fail is not None:
             raise self.fail
-        if self.state not in ("idle", "done", "uptodate"):
+        if self.state == "checking":
             return
+        previous = self.state
         self.state = "checking"
-        self._answer(done, "uptodate" if self.up_to_date else "available")
+
+        def answer() -> None:
+            if self.error is not None:
+                self.state = previous
+                done({**self.status(), "error": str(self.error)})
+                return
+            self.state = "available" if self.latest else "uptodate"
+            if self.answered_at is not None:
+                self.checked_at = self.answered_at
+            done(self.status())
+
+        if self.hold:
+            self.held.append(answer)
+        else:
+            answer()
 
     def apply(self, done: Done) -> None:
         self.calls.append("apply")
@@ -237,10 +373,8 @@ class FakeScraperUpdates:
             raise self.fail
         if self.state != "available":
             return
-        self.state = "updating"
-        self.summary = {"updated": len(self.fixed) + len(self.added),
-                        "fixed": list(self.fixed), "added": [dict(a) for a in self.added]}
-        self._answer(done, "done")
+        self.opened.append(str(self.latest))
+        done({**self.status(), "opened": True})
 
     def close(self) -> None:
         self.calls.append("close")
@@ -250,16 +384,4 @@ class FakeScraperUpdates:
         """Gives the held answers."""
         held, self.held = self.held, []
         for answer in held:
-            answer()
-
-    def _answer(self, done: Done, state: str) -> None:
-        def answer() -> None:
-            self.state = state
-            if self.answered_at is not None:
-                self.checked_at = self.answered_at
-            done(self.status())
-
-        if self.hold:
-            self.held.append(answer)
-        else:
             answer()
