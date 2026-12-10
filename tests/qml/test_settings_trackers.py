@@ -210,6 +210,19 @@ def test_account_buttons_follow_their_labels(qtbot, trackers, quick_window, find
     assert trackers.vm.property("provider") == "mal"
 
 
+def test_reveal_leaves_the_window_usable(qtbot, trackers, quick_window, find, reveal):
+    # The item's wrapper is freed as soon as reveal returns; the window's
+    # must stay valid (the fixture closes it after the test).
+    import gc
+
+    from shiboken6 import isValid
+
+    page = open_tab(qtbot, quick_window, find)
+    reveal(find(page, "trackerImport"))
+    gc.collect()
+    assert isValid(quick_window.window)
+
+
 # 22
 def test_advanced_opens_on_a_press_and_on_space(qtbot, trackers, quick_window, find, reveal):
     page = open_tab(qtbot, quick_window, find)

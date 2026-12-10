@@ -291,13 +291,18 @@ def tone_color(quick_window, snippet):
 
 
 @pytest.fixture
-def reveal(qtbot):
+def reveal(qtbot, quick_window):
     """reveal(item): scrolls the page scroller that holds ``item`` the
     least distance that shows it with a 12 px margin (the scroller's own
     rule for a control reached with Tab) and waits until it is in view.
     A click lands only on what the window shows. Measured on the laid-out
     window, as a click measures it: rows just shown or changed move the
-    item, and the scroller's end, only on their next polish."""
+    item, and the scroller's end, only on their next polish.
+
+    The window is the test's own: ``item.window()`` would make the
+    window's wrapper a child of the item's (the bindings' return value
+    rule), and freeing the item's wrapper would then invalidate it while
+    the window still exists."""
     from PySide6.QtCore import QPointF
 
     def show(item):
@@ -305,7 +310,7 @@ def reveal(qtbot):
         while scroller is not None and scroller.objectName() != "pageScroller":
             scroller = scroller.parentItem()
         assert scroller is not None, "no page scroller holds " + item.objectName()
-        window = item.window()
+        window = quick_window.window
 
         def laid_out():
             # As test_library_shelf._laid_out: inner items first.
