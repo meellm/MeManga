@@ -11,7 +11,9 @@ default. The first of these decides, in this order:
 3. a failure is recorded in the application settings (``chrome/failed``),
    or the last start that tried the backend did not reach its first frame
    (the ``chrome/starting`` marker is set): the system frame, even when
-   the key is false, so a broken title bar can never lock a user out;
+   the key is false, so a broken title bar can never lock a user out (a
+   start whose window could not draw at all clears the marker: that is
+   not the title bar's failure, see ``launch.DrawWatch``);
 4. the platform has no backend: the system frame;
 5. the key is false: the backend;
 6. the default of the platform and its window system (``default_for``).

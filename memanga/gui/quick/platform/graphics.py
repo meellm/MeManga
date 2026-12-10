@@ -12,9 +12,11 @@ self-test also runs on Qt's offscreen platform (no window is shown).
 
 On X11 Qt stops the process ("Could not initialize GLX") when the X
 server offers the GLX extension but cannot back a window with it, for
-example an X server without a GL driver. :func:`display_software_reason`
-asks the display first, so the interface draws with the software
-renderer there instead.
+example an X server without a GL driver. Without GLX, Qt's X11
+integration tries EGL; when that fails too, Qt has no OpenGL and Qt
+Quick stops the process ("Failed to initialize graphics backend for
+OpenGL"). :func:`display_software_reason` asks the display, then Qt,
+first, so the interface draws with the software renderer there instead.
 """
 
 from __future__ import annotations
@@ -204,22 +206,42 @@ def glx_problem(load: Callable[[str], object] = ctypes.CDLL) -> str | None:
     return window_problem(glx) if glx is not None else None
 
 
+def qt_makes_opengl_context() -> bool:
+    """Whether Qt's platform integration makes an OpenGL context (through
+    GLX or, on an X server without GLX, EGL). Needs the application."""
+    from PySide6.QtGui import QOpenGLContext
+
+    context = QOpenGLContext()
+    made = context.create()
+    del context
+    return bool(made)
+
+
 def display_software_reason(platform_name: str, env: Mapping[str, str],
-                            probe: Callable[[], str | None] = glx_problem) -> str | None:
+                            probe: Callable[[], str | None] = glx_problem,
+                            opengl: Callable[[], bool] = qt_makes_opengl_context,
+                            ) -> str | None:
     """Why Qt Quick should draw with its software renderer on the display
     Qt opened (``platform_name``: QGuiApplication.platformName()), or
     None to keep Qt's choice. Asked before the first window exists.
 
-    Only X11 through GLX is asked: there Qt stops the process when GLX
-    cannot draw a window. On Windows Qt retries Direct3D with its WARP
-    software device by itself, on macOS it falls back from Metal to
-    OpenGL, and a platform without OpenGL (offscreen, or X11 without GLX)
-    already gets the software renderer. A backend chosen through Qt's own
-    variables, or another X11 GL integration, is kept."""
+    Only X11 through its default GL integration is asked: there Qt stops
+    the process when GLX cannot draw a window (``probe``), and when it has
+    no OpenGL at all, neither GLX nor EGL (``opengl``, asked only once the
+    display passed). On Windows Qt retries Direct3D with its WARP software
+    device by itself, on macOS it falls back from Metal to OpenGL, and the
+    offscreen platform already gets the software renderer. A backend
+    chosen through Qt's own variables, or another X11 GL integration, is
+    kept."""
     if platform_name != "xcb":
         return None
     if env.get("QT_QUICK_BACKEND") or env.get("QSG_RHI_BACKEND"):
         return None
     if env.get("QT_XCB_GL_INTEGRATION", "").strip().lower() not in ("", "xcb_glx"):
         return None
-    return probe()
+    problem = probe()
+    if problem is not None:
+        return problem
+    if not opengl():
+        return "neither GLX nor EGL makes an OpenGL context"
+    return None

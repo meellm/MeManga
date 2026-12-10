@@ -11,8 +11,9 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import Callable
 
-from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt, QTimer, QUrl
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSettings, Qt, QTimer, QUrl, Slot
 from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
@@ -34,7 +35,7 @@ from .core.source_defaults import (recurate_fixed_sources,
 from .core.toasts import Toasts
 from .core.weak import WeakCall
 from .platform.chrome import WindowChrome
-from .platform.chrome_select import ChromeWatch
+from .platform.chrome_select import ChromeWatch, mark_started
 from .platform.chrome_select import make as make_chrome
 from .providers.icon import IconProvider
 from .providers.page import PageFillProvider, PageProvider
@@ -384,6 +385,37 @@ def tell_last_save_failure(services: runtime.Services, warn=None) -> str:
     return text
 
 
+class DrawWatch(QObject):
+    """Ends the run when its window cannot draw at all (Qt made no
+    graphics context). With this connected, Qt reports it instead of
+    stopping the process. The title bar's start marker is cleared (the
+    failure is not the title bar's, so the next start does not blame it),
+    and :func:`run` returns None: the user is told the window could not
+    open."""
+
+    def __init__(self, settings, quit: Callable[[int], None] = QCoreApplication.exit) -> None:
+        super().__init__()
+        self.failed = False
+        self._settings = settings
+        self._quit = quit
+
+    def watch(self, window) -> None:
+        # Queued: Qt may report from its render thread.
+        window.sceneGraphError.connect(self.report, Qt.ConnectionType.QueuedConnection)
+
+    @Slot(QQuickWindow.SceneGraphError, str)
+    def report(self, error, message) -> None:
+        if self.failed:
+            return
+        self.failed = True
+        logger.error("The window cannot draw (%s): %s", getattr(error, "name", error), message)
+        try:
+            mark_started(self._settings)
+        except Exception:
+            logger.exception("The title bar's start marker could not be cleared")
+        self._quit(1)
+
+
 def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     """Run the Qt Quick interface until its window closes.
 
@@ -417,6 +449,9 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     # Before ``attach``: a backend whose install raises reports it there.
     services.chrome_watch = ChromeWatch(services.chrome, services.settings,
                                         services.toasts.warning, parent=services.chrome)
+    # Before the loop shows the window: Qt makes its graphics context then.
+    draw_watch = DrawWatch(services.settings)
+    draw_watch.watch(roots[0])
     services.chrome.attach(roots[0])
     services.chrome_watch.watch_start(roots[0])
     del roots
@@ -436,7 +471,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
         _dispose(engine)
         del engine
         runtime.uninstall()
-    return code
+    return None if draw_watch.failed else code
 
 
 # The modules the interface imports and a few controls that draw with the

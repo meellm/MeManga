@@ -145,7 +145,8 @@ def test_a_display_that_can_draw_keeps_qt_s_choice():
 
 
 def test_no_display_or_no_glx_is_left_to_qt():
-    # Qt then uses no GLX either: it draws with software by itself.
+    # Qt then uses no GLX either; whether it has OpenGL at all (through
+    # EGL) is asked of Qt (test_without_glx_or_egl_...).
     for glx in (Glx(opens=False), Glx(glx=False)):
         assert graphics.window_problem(glx) is None
         assert glx.closed == 1
@@ -229,3 +230,84 @@ def test_the_interface_draws_with_software_where_glx_cannot(monkeypatch, caplog)
     finally:
         QQuickWindow.setSceneGraphBackend(before_backend)
         QQuickWindow.setGraphicsApi(before_api)
+
+
+def test_without_glx_or_egl_the_interface_draws_with_software():
+    # An X server without GLX: Qt tries EGL, and with neither it has no
+    # OpenGL and Qt Quick stops the process. Qt is asked once the display
+    # passed the GLX probe.
+    asked = []
+
+    def opengl(made):
+        def ask():
+            asked.append(made)
+            return made
+        return ask
+
+    assert graphics.display_software_reason("xcb", {}, lambda: None, opengl(False)) == \
+        "neither GLX nor EGL makes an OpenGL context"
+    assert graphics.display_software_reason("xcb", {}, lambda: None, opengl(True)) is None
+    assert asked == [False, True]
+    # Not asked where the probe already answered, nor where Qt's own
+    # choices are kept.
+    assert graphics.display_software_reason(
+        "xcb", {}, lambda: "GLX makes no OpenGL context", opengl(False)) == \
+        "GLX makes no OpenGL context"
+    for name, env in (("wayland", {}), ("xcb", {"QT_QUICK_BACKEND": "software"}),
+                      ("xcb", {"QT_XCB_GL_INTEGRATION": "xcb_egl"})):
+        assert graphics.display_software_reason(name, env, lambda: None, opengl(False)) is None
+    assert asked == [False, True]
+
+
+def test_asking_qt_for_a_context_answers(qapp):
+    # The offscreen platform the tests run on makes one.
+    assert graphics.qt_makes_opengl_context() in (True, False)
+
+
+class _Settings:
+    def __init__(self, values):
+        self.values = dict(values)
+
+    def value(self, key, default=None):
+        return self.values.get(key, default)
+
+    def setValue(self, key, value):
+        self.values[key] = value
+
+    def remove(self, key):
+        self.values.pop(key, None)
+
+    def sync(self):
+        pass
+
+
+def test_a_window_that_cannot_draw_ends_the_run_without_blaming_the_title_bar(qapp, qtbot,
+                                                                             caplog):
+    from PySide6.QtCore import QMetaMethod
+    from PySide6.QtQuick import QQuickWindow
+
+    from memanga.gui.quick import launch
+    from memanga.gui.quick.platform import chrome_select
+
+    settings = _Settings({chrome_select.STARTING_KEY: 1})
+    quits = []
+    watch = launch.DrawWatch(settings, quit=quits.append)
+    window = QQuickWindow()
+    watch.watch(window)
+    # Connected, Qt reports a failed graphics context instead of stopping
+    # the process.
+    assert window.isSignalConnected(QMetaMethod.fromSignal(window.sceneGraphError))
+    with caplog.at_level("ERROR", logger="memanga.gui.quick"):
+        for _ in range(2):
+            window.sceneGraphError.emit(QQuickWindow.SceneGraphError.ContextNotAvailable,
+                                        "Failed to initialize graphics backend for OpenGL.")
+        qtbot.waitUntil(lambda: watch.failed, timeout=2000)
+        qtbot.wait(20)
+    assert quits == [1]
+    assert "Failed to initialize graphics backend for OpenGL." in caplog.text
+    # The next start keeps the title bar: nothing is recorded against it.
+    assert not chrome_select.is_starting(settings)
+    assert chrome_select.recorded_failure(settings) == ""
+    assert chrome_select.decide("linux", "xcb", {}, None, False,
+                                chrome_select.is_starting(settings)) == ("custom", "default")
+    window.destroy()
