@@ -330,8 +330,12 @@ def test_the_first_control_taking_the_keys_keeps_the_page_at_the_top(qtbot, page
     assert scroller.property("contentY") == pytest.approx(0)
     assert grid.property("ownsKeys") is False
     assert not any(tile.property("current") for tile in named_items(grid, "sourceTile"))
-    grid.forceActiveFocus(Qt.FocusReason.TabFocusReason)
-    assert grid.property("ownsKeys") is True
+    # The grid takes the keys through its tab stop, after the language
+    # pill. (Asking the grid itself for the focus would give it back to
+    # the header control that holds its scope's focus.)
+    find(page, "sourcesLanguage").forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Tab)
+    qtbot.waitUntil(lambda: grid.property("ownsKeys") is True, timeout=2000)
     assert_quiet(quick_window)
 
 
