@@ -37,6 +37,32 @@ def delivery_options(controller: Any, manga: dict) -> dict:
     }
 
 
+class EntryProblem(ValueError):
+    """A listed entry the engine cannot fetch (its text says why)."""
+
+
+def chapter_from_entry(entry: dict, source: str | None = None) -> Any:
+    """The engine's chapter for a listed ``entry``, as a download asks for
+    it; ``source`` in place of the entry's own. Raises
+    :class:`EntryProblem` without a number or an address."""
+    from ....downloader import ChapterWithSource
+    from ....scrapers.base import Chapter
+
+    number = str(entry.get("number", ""))
+    if not number:
+        raise EntryProblem(NUMBER_MISSING)
+    url = entry.get("url") or entry.get("source_url") or ""
+    if not url:
+        raise EntryProblem(URL_MISSING)
+    base = Chapter(number=number, title=entry.get("title") or "", url=url, date=None)
+    chapter = ChapterWithSource(base, entry.get("source", "") if source is None else source,
+                                entry.get("source_url") or url,
+                                is_backup=bool(entry.get("is_backup", False)))
+    chapter.group_ids = entry.get("group_ids", [])
+    chapter.group_names = entry.get("group_names", [])
+    return chapter
+
+
 def request_chapter(controller: Any, manga: dict, entry: dict,
                     options: dict | None = None) -> str:
     """Ask the worker for one chapter with the series' and the settings'
@@ -44,22 +70,11 @@ def request_chapter(controller: Any, manga: dict, entry: dict,
     caller read them already). Returns "" when the request was made, else
     the text to show."""
     try:
-        from ....downloader import ChapterWithSource
-        from ....scrapers.base import Chapter
+        chapter = chapter_from_entry(entry)
+    except EntryProblem as problem:
+        return str(problem)
     except Exception as error:
         return f"Download unavailable: {error}"
-
-    number = str(entry.get("number", ""))
-    if not number:
-        return NUMBER_MISSING
-    url = entry.get("url") or entry.get("source_url") or ""
-    if not url:
-        return URL_MISSING
-    base = Chapter(number=number, title=entry.get("title") or "", url=url, date=None)
-    chapter = ChapterWithSource(base, entry.get("source", ""), entry.get("source_url") or url,
-                                is_backup=bool(entry.get("is_backup", False)))
-    chapter.group_ids = entry.get("group_ids", [])
-    chapter.group_names = entry.get("group_names", [])
 
     if options is None:
         options = delivery_options(controller, manga)

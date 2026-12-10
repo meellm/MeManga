@@ -12,7 +12,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from memanga.gui.quick.reader import sample_pages
 from memanga.gui.quick.reader.online import READS_ONLINE, OnlineReading
 from memanga.gui.quick.reader.session import FAILED, OPEN, OPENING, ReaderSession
 from memanga.gui.quick.seams.read_online import FakeReadOnline
@@ -22,6 +21,7 @@ from memanga.gui.quick.viewmodels.reader_values import ONLINE_RETRY, values
 from ..conftest import FakeWorker
 from ..test_reader_chapters_vm import LTR, _reader
 from ..test_reader_vm import FakeSession
+from .page_files import write_pages
 from .test_session import (MANGA, TITLE, FakeEvents, _source, _with_services,  # noqa: F401
                            library, make_session, quick_open)
 
@@ -39,7 +39,7 @@ def online(tmp_path, state, qapp):
     """A fake seam answering with a three-page folder; chapters 4 and 5
     are listed and not on disk; deferred releases wait in ``later``."""
     folder = tmp_path / "online" / "1"
-    sample_pages.write_chapter(folder, 3)
+    write_pages(folder, 3)
     _listed(state, "1", "2", "3", "4", "5")
     seam = FakeReadOnline(folder)
     later = []
@@ -71,6 +71,21 @@ def test_a_chapter_without_a_copy_opens_online(make_session, online, quick_open)
     assert session.online is True and session.online_source == "mangadex.org"
     assert session.artifact_path == online.folder
     assert online.seam.opens == [(TITLE, "4")]
+
+
+def test_the_opening_notice_counts_the_pages_as_they_arrive(make_session, online,
+                                                             quick_open):
+    online.seam.hold = True
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    assert session.state == OPENING and session.loading is None
+    session.notice = True  # its timer ran
+    assert values(session)["messageText"] == "Opening chapter…"
+    online.seam.progress(1, 2, 14)
+    assert session.loading == (2, 14)
+    assert values(session)["messageText"] == "Loading page 2 of 14…"
+    online.seam.release_pending()
+    assert session.state == OPEN and len(session.pages) == 3
 
 
 @pytest.mark.parametrize("on, up", [(False, True), (True, False)])

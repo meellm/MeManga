@@ -41,7 +41,7 @@ from .providers.page import PageFillProvider, PageProvider
 from .providers.shadow import ShadowProvider
 from .seams import Seams
 from .seams.add_by_name import SearchAddByName
-from .seams.read_online import SampleReadOnline
+from .seams.read_online import SourceReadOnline
 from .seams.scraper_updates import SampleScraperUpdates
 from .platform.pickers import NativePickers
 from .viewmodels.add_manga import AddMangaViewModel
@@ -183,7 +183,7 @@ def build_services(config, state, settings=None, *, backend: bool = False,
         services.covers = Covers()
     # Without a backend the view model shows its static values.
     services.seams = Seams(add_by_name=SearchAddByName(services.controller),
-                           read_online=SampleReadOnline(services.controller),
+                           read_online=SourceReadOnline(services.controller),
                            scraper_updates=SampleScraperUpdates(services.controller))
     services.shell = ShellViewModel(services.controller)
     services.library = LibraryViewModel(services.controller, services.nav,

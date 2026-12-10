@@ -4,10 +4,10 @@ reader shows like a saved chapter.
 
 The setting is the config key ``reader.read_online`` (on by default). A
 chapter can be read online with the setting on, the network up and an
-address in its listed entry. Until the real backend exists, the sample
-answers an open with a chapter of drawn pages written to its own cache
-folder (``reader/sample_pages.py``); nothing is saved to the download
-folder and nothing is recorded as downloaded.
+address in its listed entry. :class:`SourceReadOnline` fetches its pages
+from its source with the engine's chapter download into its own cache
+folder; nothing is saved to the download folder and nothing is recorded
+as downloaded.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import logging
 import os
 import shutil
 import threading
+import time
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
@@ -26,7 +27,10 @@ logger = logging.getLogger("memanga.gui.quick")
 
 SETTING = "reader.read_online"
 EVENT = "read_online_changed"
-OPEN_MS = 400
+# Published from the fetch's thread; forwarded on the GUI thread.
+PROGRESS_EVENT = "read_online_progress"
+PROGRESS_MS = 100
+FORMAT = "jpg"
 OFFLINE = "You're offline. This chapter is not on this device."
 NOT_OPENED = "This chapter could not be opened online."
 ROOT_NAME = "online"
@@ -37,6 +41,8 @@ Done = Callable[[int, Path], None]
 Failed = Callable[[int, str], None]
 # defer(milliseconds, callback)
 Defer = Callable[[int, Callable[[], None]], None]
+# progress(token, current, total)
+Progress = Callable[[int, int, int], None]
 # run(fn, done(result), failed(error)): background work, answers on the GUI thread
 Run = Callable[[Callable[[], Any], Callable[[Any], None], Callable[[BaseException], None]], Any]
 
@@ -56,7 +62,8 @@ class ReadOnline(Protocol):
 
     def source_of(self, manga: dict, entry: dict) -> str: ...
 
-    def open(self, manga: dict, entry: dict, done: Done, failed: Failed) -> int: ...
+    def open(self, manga: dict, entry: dict, done: Done, failed: Failed, *,
+             progress: Progress | None = None) -> int: ...
 
     def cancel(self, token: int) -> None: ...
 
@@ -80,8 +87,7 @@ def _primary(manga: dict) -> str:
 
 
 class _Setting:
-    """The setting, the network and the source rule, shared by the sample
-    and the real backend to come."""
+    """The setting, the network and the source rule."""
 
     def __init__(self, controller: Any) -> None:
         self._controller = controller
@@ -124,29 +130,56 @@ class _Setting:
                                                            else {})
 
 
-class SampleReadOnline(_Setting):
-    """The sample: after ``OPEN_MS``, writes the chapter's drawn pages into
-    ``{root}/{token}`` in the background and answers with that folder.
-    ``root`` defaults to the cache location's "online" folder, emptied
-    before the first open of a run."""
+def _download_chapter(*args: Any, **kwargs: Any) -> Any:
+    from ....downloader import download_chapter
 
-    STUB = True
+    return download_chapter(*args, **kwargs)
+
+
+def _own_name(name: str) -> bool:
+    """A folder of this seam: a token's chapter ("12") or its work ("w12")."""
+    return name.isdigit() or (name.startswith("w") and name[1:].isdigit())
+
+
+class SourceReadOnline(_Setting):
+    """Fetches the chapter's pages from its source with the engine's chapter
+    download, as image files into ``{root}/w{token}``, then moves them to
+    ``{root}/{token}`` and answers with that folder. Nothing goes to the
+    download folder and nothing is recorded: the fetch gets no state, no
+    file name template and no post-processing. ``root`` defaults to the
+    cache location's "online" folder, emptied before the first open of a
+    run. ``fetch`` (the engine's ``download_chapter``), ``defer``, ``run``
+    and ``clock`` are arguments for tests."""
+
+    STUB = False
     available = True
     reason = ""
 
     def __init__(self, controller: Any = None, *, root: Path | None = None,
-                 defer: Defer | None = None, run: Run | None = None) -> None:
+                 defer: Defer | None = None, run: Run | None = None,
+                 fetch: Callable[..., Any] | None = None,
+                 clock: Callable[[], float] | None = None) -> None:
         super().__init__(controller)
         self._root_path = root
         self._defer = defer if defer is not None else _later
         self._run = run
+        self._fetch = fetch if fetch is not None else _download_chapter
+        self._clock = clock if clock is not None else time.monotonic
         self._tokens = itertools.count(1)
         self._pending: set[int] = set()
+        # Per pending token: its cancel event, its progress callback and
+        # when progress was last forwarded.
+        self._stops: dict[int, threading.Event] = {}
+        self._progress: dict[int, Progress] = {}
+        self._forwarded: dict[int, float] = {}
         # Folders handed to a reader and not released yet: a clear keeps
         # them (and those being written). Read from the background too.
         self._held: set[Path] = set()
         self._lock = threading.Lock()
         self._cleared = False
+        events = getattr(controller, "events", None)
+        if events is not None:
+            events.subscribe(PROGRESS_EVENT, self._on_progress)
 
     @property
     def root(self) -> Path:
@@ -165,17 +198,30 @@ class SampleReadOnline(_Setting):
         for child in root.iterdir():
             self.release(child)
 
-    def open(self, manga: dict, entry: dict, done: Done, failed: Failed) -> int:
+    def open(self, manga: dict, entry: dict, done: Done, failed: Failed, *,
+             progress: Progress | None = None) -> int:
+        """``progress(token, current, total)``, when given, follows the
+        pages as they arrive (at most once per PROGRESS_MS)."""
         token = next(self._tokens)
         with self._lock:
             self._pending.add(token)
+            self._stops[token] = threading.Event()
+        if progress is not None:
+            self._progress[token] = progress
+        manga = dict(manga) if isinstance(manga, dict) else {}
         entry = dict(entry) if isinstance(entry, dict) else {}
-        self._defer(OPEN_MS, lambda: self._start(token, entry, done, failed))
+        self._defer(0, lambda: self._start(token, manga, entry, done, failed))
         return token
 
     def cancel(self, token: int) -> None:
+        token = int(token)
         with self._lock:
-            self._pending.discard(int(token))
+            self._pending.discard(token)
+            stop = self._stops.pop(token, None)
+        if stop is not None:
+            stop.set()  # a fetch in progress stops
+        self._progress.pop(token, None)
+        self._forwarded.pop(token, None)
 
     def cache_bytes(self) -> int:
         """Bytes the chapters read online take on disk."""
@@ -191,22 +237,24 @@ class SampleReadOnline(_Setting):
 
     def clear_cache(self) -> None:
         """Delete the chapter folders no reader holds and none being
-        written."""
+        fetched."""
         root = self.root
         if not root.is_dir():
             return
         with self._lock:
-            keep = {path.name for path in self._held} | {str(t) for t in self._pending}
+            keep = ({path.name for path in self._held}
+                    | {name for t in self._pending for name in (str(t), f"w{t}")})
         for child in root.iterdir():
             if child.name not in keep:
                 self.release(child)
 
     def release(self, folder: Path) -> None:
         """Delete ``folder`` when it is one of this seam's (a folder named by
-        a token right under the root); anything else is left."""
+        a token, or a token's work folder, right under the root); anything
+        else is left."""
         try:
             path = Path(folder)
-            own = (path.name.isdigit() and not path.is_symlink()
+            own = (_own_name(path.name) and not path.is_symlink()
                    and path.resolve().parent == self.root.resolve())
         except (OSError, ValueError):
             return
@@ -216,39 +264,89 @@ class SampleReadOnline(_Setting):
         if own and path.is_dir():
             shutil.rmtree(path, ignore_errors=True)
 
-    def _start(self, token: int, entry: dict, done: Done, failed: Failed) -> None:
+    def _end(self, token: int) -> bool:
+        """The token's open is over; whether it was still wanted."""
+        with self._lock:
+            wanted = token in self._pending
+            self._pending.discard(token)
+            self._stops.pop(token, None)
+        self._progress.pop(token, None)
+        self._forwarded.pop(token, None)
+        return wanted
+
+    def _start(self, token: int, manga: dict, entry: dict, done: Done,
+               failed: Failed) -> None:
         if token not in self._pending:
             return
         if not self.online():
-            with self._lock:
-                self._pending.discard(token)
+            self._end(token)
             failed(token, OFFLINE)
             return
         if not self._cleared:
             self.clear()
-        from ..reader import sample_pages
+        from ..core.chapter_download import EntryProblem, chapter_from_entry
 
+        try:
+            # The source the strip names is the one fetched from.
+            chapter = chapter_from_entry(entry, source=self.source_of(manga, entry))
+        except EntryProblem:
+            self._end(token)
+            failed(token, NOT_OPENED)
+            return
+        with self._lock:
+            stop = self._stops.get(token) or threading.Event()
+        work = self.root / f"w{token}"
         folder = self.root / str(token)
-        count = sample_pages.page_count(entry.get("number"))
+        fetch = self._fetch
+        events = getattr(self._controller, "events", None)
 
-        def written(_result: Any) -> None:
-            if token in self._pending:
+        def job() -> Path:
+            def pages(current: int, total: int) -> None:
+                if events is not None:
+                    events.publish(PROGRESS_EVENT, {"token": token, "current": int(current),
+                                                    "total": int(total)})
+
+            result = fetch(manga, chapter, work, output_format=FORMAT, state=None,
+                           progress_callback=pages, naming_template=None,
+                           cancel_event=stop, post_processing=None, allow_partial=False)
+            if result is None or not Path(result).is_dir():
+                raise OSError("no pages were written")
+            os.replace(result, folder)
+            shutil.rmtree(work, ignore_errors=True)
+            return folder
+
+        def fetched(_result: Any) -> None:
+            if self._end(token):
                 with self._lock:
-                    self._pending.discard(token)
                     self._held.add(folder)
                 done(token, folder)
             else:
                 self.release(folder)
 
         def broke(error: BaseException) -> None:
-            logger.warning("Could not write the sample chapter", exc_info=error)
+            shutil.rmtree(work, ignore_errors=True)
             self.release(folder)
-            if token in self._pending:
-                with self._lock:
-                    self._pending.discard(token)
-                failed(token, NOT_OPENED)
+            if not self._end(token) or isinstance(error, InterruptedError):
+                return  # cancelled: nobody waits for it
+            logger.warning("Could not open chapter %s online", entry.get("number"),
+                           exc_info=error)
+            failed(token, failure_text(error, chapter.source))
 
-        self._background(lambda: sample_pages.write_chapter(folder, count), written, broke)
+        self._background(job, fetched, broke)
+
+    def _on_progress(self, data: Any) -> None:
+        if not isinstance(data, dict):
+            return
+        token = data.get("token")
+        progress = self._progress.get(token)
+        if progress is None:
+            return
+        now = self._clock()
+        last = self._forwarded.get(token)
+        if last is not None and now - last < PROGRESS_MS / 1000:
+            return
+        self._forwarded[token] = now
+        progress(token, int(data.get("current") or 0), int(data.get("total") or 0))
 
     def _background(self, fn: Callable[[], Any], done: Callable[[Any], None],
                     failed: Callable[[BaseException], None]) -> None:
@@ -267,10 +365,22 @@ class SampleReadOnline(_Setting):
             done(result)
 
 
+def failure_text(error: BaseException, source: str) -> str:
+    """What the reader says when a chapter could not be fetched."""
+    from ....downloader.errors import SourceUnavailableError
+    from ..core.errors import summarize_error
+
+    if isinstance(error, SourceUnavailableError):
+        host = getattr(error, "host", "") or source or "The source"
+        return f"{host} asked to wait. Try again in a little while."
+    return f"{NOT_OPENED.rstrip('.')}: {summarize_error(error)}"
+
+
 class FakeReadOnline:
     """Tests: ``folder`` for every open, answered at once (or held in
     ``pending`` with ``hold``); ``on``, ``up`` and ``source`` answer the
-    questions; records ``opens``, ``cancelled`` and ``released``."""
+    questions; records ``opens``, ``cancelled`` and ``released``, and keeps
+    the last open's ``progress`` callback."""
 
     STUB = False
     available = True
@@ -286,6 +396,7 @@ class FakeReadOnline:
         self.hold = False
         self.pending: list[Callable[[], None]] = []
         self.opens: list[tuple[str, str]] = []
+        self.progress: Progress | None = None
         self.cancelled: list[int] = []
         self.released: list[Path] = []
         # The cache: its size, and how often it was cleared.
@@ -307,9 +418,11 @@ class FakeReadOnline:
     def source_of(self, manga: dict, entry: dict) -> str:
         return self.source
 
-    def open(self, manga: dict, entry: dict, done: Done, failed: Failed) -> int:
+    def open(self, manga: dict, entry: dict, done: Done, failed: Failed, *,
+             progress: Progress | None = None) -> int:
         token = next(self._tokens)
         self.opens.append((str(manga.get("title", "")), str(entry.get("number", ""))))
+        self.progress = progress
         if self.fail_text:
             answer = (lambda: failed(token, self.fail_text))
         else:

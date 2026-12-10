@@ -71,9 +71,11 @@ class OnlineReading:
                 if num not in on_disk and self.can_read(manga, entry)]
 
     def start(self, manga: dict, entry: dict, done: Callable[[Path], None],
-              failed: Callable[[str], None]) -> None:
+              failed: Callable[[str], None],
+              progress: Callable[[int, int], None] | None = None) -> None:
         """Ask for the chapter's folder; ``done(folder)`` or ``failed(text)``
-        follow (perhaps at once). Any earlier request is cancelled."""
+        follow (perhaps at once), ``progress(current, total)`` while its pages
+        arrive. Any earlier request is cancelled."""
         self.cancel()
         self._serial += 1
         serial = self._serial
@@ -95,7 +97,11 @@ class OnlineReading:
             self._token = None
             failed(str(text))
 
-        token = self._seam.open(dict(manga), dict(entry), answered, refused)
+        def pages(_token: int, current: int, total: int) -> None:
+            if serial == self._serial and self._waiting and progress is not None:
+                progress(current, total)
+
+        token = self._seam.open(dict(manga), dict(entry), answered, refused, progress=pages)
         if self._waiting:
             self._token = token
 

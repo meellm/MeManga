@@ -15,6 +15,8 @@ from ..reader.session import FAILED, OPEN, OPENING
 logger = logging.getLogger("memanga.gui.quick")
 
 OPENING_TEXT = "Opening chapter…"
+# An online open once its pages arrive.
+LOADING_TEXT = "Loading page {current} of {total}…"
 ONLINE_TEXT = "Reading online from {source} · nothing is saved to this device"
 ONLINE_RETRY = "Press R to try again."
 FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageText",
@@ -37,7 +39,10 @@ def values(session: Any, fullscreen: bool = False) -> dict:
     online = bool(getattr(session, "online", False))
     count = len(session.pages) if state == OPEN else 0
     if state == OPENING:
-        message = OPENING_TEXT if session.notice else ""
+        loading = getattr(session, "loading", None)
+        message = ("" if not session.notice
+                   else LOADING_TEXT.format(current=loading[0], total=loading[1]) if loading
+                   else OPENING_TEXT)
         page_name = f"Chapter {chapter}, opening"
     elif state == FAILED:
         message = f"{session.failure}\n\n{ONLINE_RETRY}" if online else session.failure

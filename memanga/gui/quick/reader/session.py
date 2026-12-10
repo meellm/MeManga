@@ -102,6 +102,8 @@ class ReaderSession(QObject):
         # Read online (no saved copy), and from which source.
         self.online = False
         self.online_source = ""
+        # The pages of an online open so far, as (current, total).
+        self.loading: tuple[int, int] | None = None
         self._online = OnlineReading(read_online, defer=online_defer)
         self.serial = 0
         # The place saved for the open chapter (None: its start).
@@ -234,8 +236,16 @@ class ReaderSession(QObject):
         self.changed.emit()
         serial = self.serial
         self._online.start(manga, entry, lambda folder: self._on_online(serial, folder),
-                           lambda text: self._on_online_failed(serial, text))
+                           lambda text: self._on_online_failed(serial, text),
+                           lambda current, total: self._on_online_progress(serial, current,
+                                                                           total))
         return True
+
+    def _on_online_progress(self, serial: int, current: int, total: int) -> None:
+        if (serial == self.serial and not self._closed and self.state == OPENING
+                and total > 0):
+            self.loading = (min(current, total), total)
+            self.changed.emit()
 
     def _on_online(self, serial: int, folder: Path) -> None:
         if serial != self.serial or self._closed or self.state != OPENING:
@@ -255,6 +265,7 @@ class ReaderSession(QObject):
         self._online.let_go(now=self._closed)
         self.online = False
         self.online_source = ""
+        self.loading = None
 
     def retry(self) -> bool:
         """Open again a chapter whose online open failed (R); False for any

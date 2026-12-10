@@ -327,12 +327,12 @@ def test_finding_by_name_searches_for_real_on_two_channels(qapp, config, state, 
 # The completion pass: one online reading seam for the series page, its
 # chapter list and the library's Continue.
 def test_reading_online_is_shared(qapp, config, state, qsettings, no_threads):
-    from memanga.gui.quick.seams.read_online import SampleReadOnline
+    from memanga.gui.quick.seams.read_online import SourceReadOnline
 
     services = launch.build_services(config, state, qsettings, backend=True)
     try:
         seam = services.seams.read_online
-        assert isinstance(seam, SampleReadOnline)
+        assert isinstance(seam, SourceReadOnline)
         assert seam._controller is services.controller
         assert services.detail._read_online is seam
         assert services.detail.chapters._read_online is seam

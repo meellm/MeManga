@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import pytest
 
-from memanga.gui.quick.seams.read_online import FakeReadOnline, SampleReadOnline
+from memanga.gui.quick.seams.read_online import FakeReadOnline, SourceReadOnline
+
+from .test_read_online_source import Fetch
 
 ENTRY = {"number": "3", "url": "https://source.test/3", "source": "source.test"}
 MANGA = {"title": "Berserk", "source": "source.test"}
@@ -26,7 +28,8 @@ def _inline(fn, done, failed):
 
 @pytest.fixture
 def seam(controller, tmp_path):
-    return SampleReadOnline(controller, root=tmp_path / "online", defer=_now, run=_inline)
+    return SourceReadOnline(controller, root=tmp_path / "online", defer=_now, run=_inline,
+                            fetch=Fetch())
 
 
 def _open(seam):
@@ -42,7 +45,7 @@ def _size(folder):
 
 
 # 33
-def test_the_sample_cache_is_counted_and_cleared_except_an_open_chapter(seam):
+def test_the_cache_is_counted_and_cleared_except_an_open_chapter(seam):
     assert seam.cache_bytes() == 0
     seam.clear_cache()  # no folder yet: nothing to do
     held = _open(seam)

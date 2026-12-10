@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from .reader_fakes import write_pages
 from .series_fakes import Config
 from .test_reader_bottom_bar import TAB_ORDER, _key, _tab_until
 from .test_reader_fullscreen import _chrome, _Clock, _poll
@@ -28,7 +29,6 @@ def online_reader(quick_services, tmp_path, monkeypatch):
     """A reader over a series with chapter 1 listed, not on disk, and a
     fake seam answering with three sample pages. Queued downloads are
     recorded in ``asked``."""
-    from memanga.gui.quick.reader import sample_pages
     from memanga.gui.quick.seams.read_online import FakeReadOnline
     from memanga.gui.quick.viewmodels import reader_online
     from memanga.gui.quick.viewmodels.reader import ReaderViewModel
@@ -43,7 +43,7 @@ def online_reader(quick_services, tmp_path, monkeypatch):
         "number": "1", "title": "", "source": "mangadex.org", "source_url": "",
         "url": "https://mangadex.org/chapter/1"}])
     folder = Path(tmp_path / "online" / "1")
-    sample_pages.write_chapter(folder, 3)
+    write_pages(folder, 3)
     seam = FakeReadOnline(folder)
     asked = []
     monkeypatch.setattr(reader_online, "request_chapter",
@@ -123,7 +123,7 @@ def test_the_strip_is_hidden_in_fullscreen(qtbot, online_reader, quick_window, f
     assert_quiet(quick_window)
 
 
-def test_the_sample_pages_render(qtbot, online_reader, quick_window, find, assert_quiet):
+def test_the_pages_render(qtbot, online_reader, quick_window, find, assert_quiet):
     _open(qtbot, quick_window, find)
     vm = online_reader.vm
     assert vm.property("pageCount") == 3

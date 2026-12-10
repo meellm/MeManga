@@ -82,3 +82,14 @@ class Readers:
     def close(self):
         for vm in self._made:
             vm.close()
+
+
+def write_pages(folder, count):
+    """Write ``count`` plain pages ("001.jpg" …) into ``folder``."""
+    from PySide6.QtGui import QColor, QImage
+
+    folder.mkdir(parents=True, exist_ok=True)
+    for number in range(1, count + 1):
+        image = QImage(200, 300, QImage.Format.Format_RGB32)
+        image.fill(QColor("#F4EFE6"))
+        assert image.save(str(folder / f"{number:03d}.jpg"), "JPG")
