@@ -222,6 +222,32 @@ def test_back_shortcut_only_where_back_exists(qtbot, quick_window, assert_quiet)
     assert_quiet(quick_window)
 
 
+def test_the_mouse_back_button_goes_back_where_back_exists(qtbot, quick_window, find,
+                                                           assert_quiet):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    def back_button():
+        QTest.mouseClick(quick_window.window, Qt.MouseButton.BackButton,
+                         Qt.KeyboardModifier.NoModifier, QPoint(550, 400))
+
+    _activate(qtbot, quick_window)
+    nav = quick_window.services.nav
+    nav.openDetail("berserk")
+    # Over the series page, not over a control of the window's own.
+    _laid_out(qtbot, _in_slot(_slot(quick_window, find, "detail"), "backLink"))
+    back_button()
+    assert nav.page == "library"
+    nav.go("notifications")
+    back_button()
+    assert nav.page == "library"
+    nav.go("search")
+    serial = nav.serial
+    back_button()
+    assert (nav.page, nav.serial) == ("search", serial)
+    assert_quiet(quick_window)
+
+
 def test_shortcuts_are_off_while_a_dialog_is_open(qtbot, quick_window, assert_quiet):
     from PySide6.QtCore import QCoreApplication, QEvent, Qt
 

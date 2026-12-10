@@ -1,6 +1,7 @@
 // The main window: title bar on top (not in the reader, which has its own
 // bar), the page host below it, dialogs and toasts above both, and the
-// global shortcuts (off while a dialog is open; Ctrl is Command on macOS).
+// global shortcuts and the mouse's Back button (off while a dialog is
+// open; Ctrl is Command on macOS).
 // A close goes through App.closeFlow, which asks, saves and waits first
 // and closes the window again when it is done. While MeManga draws its
 // own frame (`App.chrome.frameless`, fixed for the run) the window has no
@@ -140,6 +141,16 @@ Window {
         sequences: ["Alt+Left", "Ctrl+["]
         enabled: root.shortcutsOn && App.nav.canGoBack
         onActivated: App.nav.back()
+    }
+    // The mouse's Back button goes back as Alt+Left does, over the whole
+    // window (the window's content item gets the press once every control
+    // under it, which take the left button only, has passed it on). The
+    // reader turns its pages with that button instead.
+    TapHandler {
+        objectName: "mouseBack"
+        acceptedButtons: Qt.BackButton
+        enabled: root.shortcutsOn && App.nav.canGoBack && App.nav.page !== "reader"
+        onTapped: App.nav.back()
     }
 
     Rectangle {
