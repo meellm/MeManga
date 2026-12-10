@@ -93,3 +93,18 @@ class TestFindCover:
         assert find_cover(config, "mangapill.com", "https://u", "T") is None
         assert scraper.calls == ["https://u"]  # the chosen source still asked
         assert lookups == []
+
+
+@pytest.mark.parametrize("url, banner", [
+    ("https://og.mangadex.org/og-image/manga/11111111-1111-1111-1111-111111111111", True),
+    ("https://uploads.mangadex.org/covers/abc/def.512.jpg", False),
+    ("https://mangadex.org/title/abc", False),
+    ("https://og.mangadex.org.example/og-image/manga/x", False),
+    ("", False),
+    (None, False),
+    ("http://[bad", False),
+])
+def test_the_mangadex_link_banner_is_recognised(url, banner):
+    from memanga.gui.cover_fallback import is_link_banner
+
+    assert is_link_banner(url) is banner

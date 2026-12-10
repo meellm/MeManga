@@ -87,6 +87,49 @@ class TestSessionHeaders:
             other.session.close()
 
 
+class TestCover:
+    """The cover comes from the API; the page's og:image is a link banner
+    (og.mangadex.org), not the cover."""
+
+    ID = "11111111-1111-1111-1111-111111111111"
+
+    def test_the_cover_art_of_the_series(self, scraper, monkeypatch):
+        asked = []
+
+        def _get_json(url, **kwargs):
+            asked.append((url, kwargs))
+            return {"data": {"id": self.ID, "relationships": [
+                {"type": "author", "id": "a"},
+                {"type": "cover_art", "attributes": {"fileName": "vol1.png"}}]}}
+
+        monkeypatch.setattr(scraper, "_get_json", _get_json)
+        assert scraper.get_cover_url(f"https://mangadex.org/title/{self.ID}/blue-lock") == \
+            f"https://uploads.mangadex.org/covers/{self.ID}/vol1.png.512.jpg"
+        assert asked == [(f"https://api.mangadex.org/manga/{self.ID}",
+                          {"params": {"includes[]": ["cover_art"]}})]
+
+    @pytest.mark.parametrize("answer", [
+        {"data": {"relationships": [{"type": "author"}]}},
+        {"data": {"relationships": [{"type": "cover_art", "attributes": {}}]}},
+        {"result": "error"},
+        RuntimeError("HTTP 503"),
+    ])
+    def test_no_cover_is_none_never_the_page_image(self, scraper, monkeypatch, answer):
+        def _get_json(url, **kwargs):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        monkeypatch.setattr(scraper, "_get_json", _get_json)
+        monkeypatch.setattr(scraper, "_get_html",
+                            lambda url: pytest.fail("the page's og:image was read"))
+        assert scraper.get_cover_url(f"https://mangadex.org/title/{self.ID}") is None
+
+    def test_an_address_without_a_series_asks_nothing(self, scraper, monkeypatch):
+        monkeypatch.setattr(scraper, "_get_json", lambda *a, **k: pytest.fail("asked"))
+        assert scraper.get_cover_url("https://mangadex.org/foo/x") is None
+
+
 class TestExtractIDs:
     def test_manga_id(self, scraper):
         assert scraper._extract_manga_id(

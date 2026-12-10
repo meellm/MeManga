@@ -64,6 +64,13 @@ def letter_for(title: str) -> str:
     return ""
 
 
+def _mangadex_url(manga: dict) -> str:
+    """The first MangaDex series address of a library entry, or ""."""
+    urls = [manga.get("url")] + [s.get("url") for s in manga.get("sources") or ()
+                                 if isinstance(s, dict)]
+    return next((str(u) for u in urls if u and "mangadex.org/title/" in str(u)), "")
+
+
 # QmlElement must be the outer decorator: it registers what the inner one
 # set up.
 @QmlElement
@@ -377,7 +384,9 @@ class Covers(QObject):
     def backfill(self) -> None:
         """Look up covers for library entries without one, via MangaDex,
         one title at a time with a pause between requests. Entries marked
-        ``cover_lookup_failed`` are skipped (the flag clears on a rename)."""
+        ``cover_lookup_failed`` are skipped (the flag clears on a rename).
+        A stored MangaDex link banner (``is_link_banner``) counts as no
+        cover; it is looked up on the series' own MangaDex address."""
         controller = self._controller
         if self._closing():
             return
@@ -388,20 +397,24 @@ class Covers(QObject):
             return
         # MangaDex off in Sources or the lookup off in Settings (issue
         # #337): don't contact MangaDex and don't mark anything failed.
-        from ...cover_fallback import mangadex_fallback_allowed
+        from ...cover_fallback import is_link_banner, mangadex_fallback_allowed
         if not mangadex_fallback_allowed(controller.config):
             return
         missing = [
             m for m in controller.config.get("manga", [])
-            if not m.get("cover_url") and not m.get("cover_lookup_failed")
+            if (not m.get("cover_url") or is_link_banner(m.get("cover_url")))
+            and not m.get("cover_lookup_failed")
         ]
         titles = [m.get("title", "") for m in missing if m.get("title")]
         if not titles:
             return
+        # Banners: the series' MangaDex address, where the API has its cover.
+        banners = {m["title"]: _mangadex_url(m) for m in missing
+                   if m.get("title") and m.get("cover_url")}
         sleep = self._sleep
 
         def _task():
-            from ...cover_fallback import fetch_mangadex_cover
+            from ...cover_fallback import fetch_mangadex_cover, find_cover
 
             for t in titles:
                 # Re-check per title: MangaDex may have been turned off
@@ -411,13 +424,19 @@ class Covers(QObject):
                         or not mangadex_fallback_allowed(controller.config)):
                     return
                 try:
-                    cover = fetch_mangadex_cover(t)
+                    if banners.get(t):
+                        cover = find_cover(controller.config, "mangadex.org", banners[t], t)
+                    else:
+                        cover = fetch_mangadex_cover(t)
                 except Exception:
+                    cover = None
+                if is_link_banner(cover):
                     cover = None
 
                 def _mutate(entry, _cover=cover):
                     if _cover:
-                        if entry.get("cover_url"):
+                        current = entry.get("cover_url")
+                        if current and not is_link_banner(current):
                             return False  # someone else already filled it
                         entry["cover_url"] = _cover
                         entry.pop("cover_lookup_failed", None)

@@ -254,6 +254,45 @@ def test_backfill_looks_up_titles_without_a_cover(covers, config, event_bus, loo
     assert pauses == [1.0, 1.0]
 
 
+_BANNER = "https://og.mangadex.org/og-image/manga/11111111-1111-1111-1111-111111111111"
+_SERIES = "https://mangadex.org/title/11111111-1111-1111-1111-111111111111"
+
+
+def test_backfill_replaces_a_stored_mangadex_link_banner(covers, config, event_bus, lookups,
+                                                         pauses, monkeypatch):
+    # Older versions stored the series page's og:image, a banner with the
+    # title as text: it counts as no cover, and the series' own MangaDex
+    # address gives the real one.
+    import memanga.gui.cover_fallback as cf
+
+    found = []
+
+    def find_cover(config_, domain, url, title):
+        found.append((domain, url, title))
+        return _FALLBACK_URL if title == "Blue Lock" else None
+
+    monkeypatch.setattr(cf, "find_cover", find_cover)
+    config.set("manga", [
+        {"title": "Blue Lock", "cover_url": _BANNER, "source": "mangapill.com",
+         "sources": [{"source": "mangapill.com", "url": "https://mangapill.com/manga/1"},
+                     {"source": "mangadex.org", "url": _SERIES}]},
+        {"title": "Akira", "cover_url": _BANNER, "source": "mangadex.org", "url": _SERIES},
+        {"title": "Kept", "cover_url": "https://x/kept.jpg"},
+    ])
+    updated = []
+    event_bus.subscribe("library_updated", updated.append)
+    covers.backfill()
+    assert found == [("mangadex.org", _SERIES, "Blue Lock"), ("mangadex.org", _SERIES, "Akira")]
+    assert lookups == []
+    assert _entry(config, "Blue Lock")["cover_url"] == _FALLBACK_URL
+    # Nothing better found: the banner stays, and is not asked again.
+    assert _entry(config, "Akira")["cover_url"] == _BANNER
+    assert _entry(config, "Akira")["cover_lookup_failed"] is True
+    assert _entry(config, "Kept")["cover_url"] == "https://x/kept.jpg"
+    event_bus.poll()
+    assert updated == [{"title": "Blue Lock"}]
+
+
 def _turn_the_lookup_off(config, how):
     if how == "source":
         config.set("sources.disabled", ["mangadex.org", "other.test"])

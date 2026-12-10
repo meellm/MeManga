@@ -113,6 +113,26 @@ class MangaDexScraper(BaseScraper):
         
         return results
     
+    def get_cover_url(self, manga_url: str) -> Optional[str]:
+        """The series' cover, 512 px wide, from the API. The page's
+        og:image, which the base class reads, is a banner MangaDex makes
+        for link previews (the title as text), not the cover."""
+        manga_id = self._extract_manga_id(manga_url)
+        if not manga_id:
+            return None
+        try:
+            data = self._get_json(f"{self.base_url}/manga/{manga_id}",
+                                  params={"includes[]": ["cover_art"]})
+        except Exception:
+            return None
+        for rel in (data.get("data") or {}).get("relationships", []) or []:
+            if rel.get("type") != "cover_art":
+                continue
+            file_name = (rel.get("attributes") or {}).get("fileName")
+            if file_name:
+                return f"https://uploads.mangadex.org/covers/{manga_id}/{file_name}.512.jpg"
+        return None
+
     def get_chapters(self, manga_url: str) -> List[Chapter]:
         """Get all English chapters for a manga."""
         manga_id = self._extract_manga_id(manga_url)
