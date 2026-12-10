@@ -1959,7 +1959,7 @@ Qt Quick is the default interface (`test_ui_switch.py::test_qml_is_the_default`,
 `test_launch_gui_state.py` run on the default path; the three that check
 the widget warning box (`test_invalid_setting_is_shown_and_the_app_starts`,
 `test_damaged_state_warns_once_window_is_shown`,
-`test_passed_objects_reach_the_window`) set `MEMANGA_UI=widgets`. Qt Quick
+`test_passed_objects_reach_the_window`) choose the widget interface. Qt Quick
 shows the same notices in its first run sequence (`test_first_run_core.py`,
 `test_first_run_vm.py`).
 
@@ -2119,3 +2119,21 @@ with the widget interface's (`test_strings.py`, `test_errors.py`,
 `test_source_defaults.py`, `test_first_run_core.py`) and
 `tests/unit/gui/test_tracker_import_requests.py` keep that interface's
 values as literals.
+
+With the widget interface removed, the app has one start path. The tests
+of the interface switch and of the hand-over to the widgets go:
+
+| Removed test | Counterpart |
+|---|---|
+| `test_ui_switch.py::test_qml_is_the_default`, `test_widgets_are_chosen_by_the_variable`, `test_other_values_keep_qml` | retired: there is no choice left; `test_layering.py::test_no_interface_switch_is_left` |
+| `test_ui_switch.py::test_qt_quick_runs_none_of_the_widget_steps` | `test_launch_gui.py::test_the_steps_run_in_order` |
+| `test_ui_switch.py::test_qt_quick_that_cannot_start_hands_over_to_the_widgets`, `test_the_fallback_logs_the_hand_over` | `test_launch_gui.py::test_a_window_that_cannot_open_is_said_once_and_exits_1`, `test_the_message_names_the_folder_with_the_log` |
+| `test_ui_switch.py::test_the_widget_interface_starts_as_before` | retired with the widget interface |
+
+`tests/unit/gui/test_launch_gui_state.py::test_passed_objects_reach_the_window`
+now runs on the Qt Quick start. The cover cache has no placeholder:
+`tests/unit/gui/test_cache.py::TestGetCover::test_returns_placeholder_for_none_url`
+is `test_returns_nothing_for_none_url`, and a cover still on its way is
+None. `test_layering.py` checks that the widget packages are gone, that
+nothing imports or names them, and that only the start path, the Qt Quick
+start and the file pickers use Qt Widgets.

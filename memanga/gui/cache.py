@@ -17,7 +17,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Optional, Tuple
 
-from PySide6.QtGui import QGuiApplication, QPixmap, QImage, QColor
+from PySide6.QtGui import QGuiApplication, QPixmap, QImage
 from PySide6.QtCore import Qt
 
 logger = logging.getLogger(__name__)
@@ -77,8 +77,6 @@ class CoverCache:
         self._loading: set = set()
         self._failed: set = set()
         self._lock = threading.Lock()
-        self._placeholders: dict[tuple, QPixmap] = {}
-        self._placeholder_keys: set = set()
         # Disk accounting. `_disk_bytes` is a running total, None until
         # the folder has been measured (and again after anything that
         # makes the total uncertain).
@@ -89,38 +87,15 @@ class CoverCache:
         # `_lock`); spares a file-time update on every repaint.
         self._touched: dict[str, float] = {}
 
-    # ── Placeholder ───────────────────────────────────────────────────
-
-    def get_placeholder(self, size: Tuple[int, int]) -> QPixmap:
-        """Flat fill in the current theme's surface colour, shown while
-        a cover loads or when there is none (the widget interface's; the
-        theme is read here so the module loads without it)."""
-        from . import theme as T
-
-        key = (size[0], size[1], T.current_theme())
-        if key not in self._placeholders:
-            pm = QPixmap(size[0], size[1])
-            pm.fill(QColor(T.tokens()["surfaces.bg_2"]))
-            self._placeholders[key] = pm
-            self._placeholder_keys.add(pm.cacheKey())
-        return self._placeholders[key]
-
-    def is_placeholder(self, pixmap) -> bool:
-        """Whether ``pixmap`` is one of this cache's placeholders, i.e.
-        not a real cover. Widgets with a better placeholder of their own
-        (the Library card paints the title) ask this."""
-        if pixmap is None or pixmap.isNull():
-            return True
-        return pixmap.cacheKey() in self._placeholder_keys
-
     # ── Lookup ────────────────────────────────────────────────────────
 
-    def get_cover(self, url: Optional[str], size: Tuple[int, int] = (170, 210)) -> QPixmap:
+    def get_cover(self, url: Optional[str],
+                  size: Tuple[int, int] = (170, 210)) -> Optional[QPixmap]:
         """The cover scaled and center-cropped to ``size`` (in
         device-independent pixels; the pixmap carries the screen's pixel
-        ratio), or a placeholder while it is being fetched."""
+        ratio), or None while it is being fetched or without a URL."""
         if not url:
-            return self.get_placeholder(size)
+            return None
 
         key = self._cache_key(url, size)
 
@@ -153,7 +128,7 @@ class CoverCache:
                 pass
 
         self.request(url, size)
-        return self.get_placeholder(size)
+        return None
 
     def request(self, url: str, size: Tuple[int, int] = (170, 210)) -> bool:
         """Ask for ``url``'s cover to be fetched: publish

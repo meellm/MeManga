@@ -2,7 +2,7 @@
 """Generate MeManga's app icon files from the project artwork.
 
 Produces the platform icon files used by PyInstaller specs and by
-:func:`memanga.gui.app.MeMangaApp` at runtime. Run from the repo root:
+:func:`memanga.gui._load_app_icon` at runtime. Run from the repo root:
 
     python scripts/generate_icon.py
 

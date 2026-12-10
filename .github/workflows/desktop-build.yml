@@ -33,8 +33,8 @@ on:
     # Branches only: path filters do not apply to tag pushes, and a tag is
     # built through release.yml.
     branches: ["**"]
-    # The packaging, the startup code only the frozen app runs, and the
-    # start-up self-tests that run inside every built app (--verify-qml
+    # The packaging, the start path of the app (memanga/gui/__init__.py),
+    # the startup code only the frozen app runs, and the start-up self-tests that run inside every built app (--verify-qml
     # lives in the Qt Quick launcher, and loads the bundled fonts). Other
     # app changes are not built here on every push; run the workflow by
     # hand before a tag.
@@ -43,6 +43,7 @@ on:
       - "build_app.py"
       - "requirements/build.txt"
       - "pyproject.toml"
+      - "memanga/gui/__init__.py"
       - "memanga/gui/__main__.py"
       - "memanga/gui/quick/launch.py"
       - "memanga/gui/assets/fonts/**"

@@ -20,7 +20,6 @@ import os
 import socket
 import threading
 import time
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import pytest
@@ -735,31 +734,6 @@ def test_shutdown_during_a_sign_in_returns_within_the_grace(home, caplog):
     assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
-
-def test_a_new_connection_gets_its_own_sign_in_notice_naming_settings():
-    from memanga.gui.app import MeMangaApp
-
-    asked = []
-    app = SimpleNamespace(_tracker_seen=set(),
-                          trackers=SimpleNamespace(request_drain=asked.append))
-    waiting = {"anilist": {"connected": True, "auth_state": "reauth_required",
-                           "pending": 1, "needs_attention": 0}}
-    job = {"reason": "timer", "title": None, "skipped": None, "error": None,
-           "pairs": [], "summary": waiting, "next_due": None}
-    [(_kind, text)] = ts.notices(job, app._tracker_seen)[0]
-    assert ts.notices(job, app._tracker_seen)[0] == []
-    assert "Settings → Trackers" in text and "reconnect AniList" in text
-    assert "memanga tracker connect" not in text
-    MeMangaApp._on_tracker_accounts_changed(
-        app, {"provider": "anilist", "change": "connected"})
-    assert asked == ["connect"]
-    assert len(ts.notices(job, app._tracker_seen)[0]) == 1
-    MeMangaApp._on_tracker_accounts_changed(
-        app, {"provider": "anilist", "change": "disconnected"})
-    assert asked == ["connect"]
-
-
-
 def test_every_sentence_of_the_tab_and_the_dialogs(monkeypatch):
     now = 1_800_000_000.0
     monkeypatch.setattr(tt, "local_date", lambda value: "DATE")
@@ -961,81 +935,6 @@ def test_a_save_that_fails_after_its_cancel_is_told_without_details(home, monkey
         assert sentinel not in events
     h.assert_threads()
     h2.assert_threads()
-
-
-def test_the_page_and_the_app_tell_a_save_outcome_after_the_dialog_closed(monkeypatch):
-    from memanga.gui.app import MeMangaApp
-    from memanga.gui.pages import settings as settings_mod
-
-    shown, asked = [], []
-    monkeypatch.setattr(settings_mod, "Toast",
-                        lambda parent, message, **kw: shown.append((message, kw)))
-    page = SimpleNamespace(_tracker_toast_on_change={"anilist", "mal"},
-                           _tracker_facts={"rows": {}}, _current_tab="general",
-                           _refresh_trackers=lambda: None,
-                           _request_tracker_status=lambda: asked.append("status"))
-    handle = settings_mod.SettingsPage._on_tracker_accounts_changed
-    failed = {"provider": "anilist", "change": "failed", "kind": "connect",
-              "code": ts.STORE_FAILED, "error": "SaveError"}
-    handle(page, failed)
-    assert shown == [("AniList was not connected: the sign-in could not be saved "
-                      "(SaveError). The previous sign-in is unchanged.", {"kind": "error"})]
-    assert page._tracker_toast_on_change == {"mal"} and page._tracker_facts is None
-    handle(page, {"provider": "mal", "change": "failed", "kind": "disconnect",
-                  "code": ts.STORE_FAILED, "error": None})
-    assert shown[-1] == ("MyAnimeList was not disconnected: the saved sign-in could not "
-                         "be removed. Disconnect again to finish.", {"kind": "error"})
-    handle(page, {**failed, "code": ts.CONFLICT, "error": None})  # nobody waits
-    assert len(shown) == 2 and page._tracker_toast_on_change == set()
-    page._tracker_toast_on_change.add("anilist")
-    handle(page, {"provider": "anilist", "change": "connected"})
-    assert shown[-1] == ("AniList connected.", {"kind": "success"})
-    assert tt.failed_save_toast({**failed, "code": ts.CONFLICT}) == (
-        "AniList was not connected: the connection changed meanwhile. Nothing was "
-        "changed.")
-
-    # A failed save changed no connection: the app keeps its notice state
-    # and asks for no drain.
-    app = SimpleNamespace(_tracker_seen={"signin:anilist"},
-                          trackers=SimpleNamespace(request_drain=asked.append))
-    MeMangaApp._on_tracker_accounts_changed(app, failed)
-    assert app._tracker_seen == {"signin:anilist"} and asked == []
-
-
-def test_a_disconnect_whose_state_save_fails_after_the_tokens_went_claims_nothing(
-        home, monkeypatch):
-    from memanga.gui.pages import settings as settings_mod
-
-    h = home("anilist")
-
-    def fail(self):
-        raise SaveError(h.root / "state.json", OSError(28, "No space left"))
-    monkeypatch.setattr(State, "save", fail)
-    rid = h.svc.disconnect("anilist")
-    result = h.until(rid)[-1]
-    h.idle()
-    # The tokens were removed before the state save failed: a partial end.
-    assert h.vault.values == {}
-    assert (result.step, result.code) == (ts.STEP_FAILED, ts.UNFINISHED)
-    neutral = ("The disconnect could not be finished (SaveError). Check the "
-               "sign-in status before trying again.")
-    assert tt.failure_text(result.code, "anilist", result.data) == neutral
-    told = [d for t, d in h.events if t == ts.EVENT_ACCOUNTS_CHANGED]
-    assert told == [{"provider": "anilist", "change": "failed", "kind": "disconnect",
-                     "code": ts.UNFINISHED, "error": "SaveError"}]
-    shown = []
-    monkeypatch.setattr(settings_mod, "Toast",
-                        lambda parent, message, **kw: shown.append((message, kw)))
-    page = SimpleNamespace(_tracker_toast_on_change={"anilist"}, _tracker_facts=None,
-                           _current_tab="general", _refresh_trackers=lambda: None,
-                           _request_tracker_status=lambda: None)
-    settings_mod.SettingsPage._on_tracker_accounts_changed(page, told[0])
-    assert shown == [(f"AniList: {neutral}", {"kind": "error"})]
-    for text in (neutral, shown[0][0]):
-        for claim in ("Nothing was changed", "unchanged", "could not be removed",
-                      "was not disconnected", "No space left"):
-            assert claim not in text
-    h.assert_threads()
 
 
 SIGN_IN_REFUSED_TEXT = (

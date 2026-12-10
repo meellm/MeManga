@@ -89,7 +89,7 @@ hidden_imports += [
     "PySide6.QtSvg",
     # Reader: whole-page PDF rendering (issue #382). Imported lazily.
     "PySide6.QtPdf",
-    # The Qt Quick interface (the default interface and --verify-qml).
+    # The Qt Quick interface (the window and --verify-qml).
     # Imported lazily.
     "PySide6.QtQml",
     "PySide6.QtQuick",

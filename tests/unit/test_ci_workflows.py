@@ -140,10 +140,16 @@ def test_qml_engine_tests_run_only_where_they_are_enabled(ci):
     assert selected == ["tests/qml"]
 
 
-def test_quick_tests_are_left_out_of_the_widget_shard(ci):
+def test_quick_tests_are_left_out_of_the_gui_shard(ci):
     shards = _shards(ci)
-    assert "tests/unit/gui/quick" in shards["gui"][1]
+    assert shards["gui"] == (["tests/unit/gui"], ["tests/unit/gui/quick"])
     assert shards["quick"] == (["tests/unit/gui/quick"], [])
+
+
+def test_the_linux_shards_are_named(ci):
+    # Branch protection requires the checks by these names.
+    cells = ci["jobs"]["tests"]["strategy"]["matrix"]["include"]
+    assert [c["shard"] for c in cells] == ["core", "gui", "quick", "qml", "integration"]
 
 
 def test_linux_shards_run_the_release_python(ci):
@@ -647,13 +653,13 @@ def test_desktop_build_runs_on_branches_that_change_the_packaging(desktop):
     assert "tags" not in on["push"]
     assert on["push"]["paths"] == [
         "packaging/**", "build_app.py", "requirements/build.txt",
-        "pyproject.toml", "memanga/gui/__main__.py",
+        "pyproject.toml", "memanga/gui/__init__.py", "memanga/gui/__main__.py",
         "memanga/gui/quick/launch.py", "memanga/gui/assets/fonts/**",
         ".github/workflows/desktop-build.yml"]
-    # The frozen-only startup code (the browsers' library path) and the
-    # self-tests every built app runs are proven on the branch, not first
-    # on a tag.
-    for path in ("__main__.py", "quick/launch.py", "assets/fonts"):
+    # The start path of the built app, the frozen-only startup code (the
+    # browsers' library path) and the self-tests every built app runs are
+    # proven on the branch, not first on a tag.
+    for path in ("__init__.py", "__main__.py", "quick/launch.py", "assets/fonts"):
         assert (ROOT / "memanga" / "gui" / path).exists(), path
 
 

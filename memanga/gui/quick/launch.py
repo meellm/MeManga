@@ -1,8 +1,8 @@
 """Starts the Qt Quick interface: registers the fonts, builds the services,
 loads the QML and runs the event loop.
 
-It is the default interface: :func:`memanga.gui.launch_gui` calls :func:`run`
-unless ``MEMANGA_UI=widgets``.
+:func:`memanga.gui.launch_gui` calls :func:`run` once the config folder is
+locked and the config and state are loaded.
 """
 
 from __future__ import annotations
@@ -388,7 +388,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     """Run the Qt Quick interface until its window closes.
 
     Returns the event loop's exit code, or None when the QML could not be
-    loaded (the caller then starts the widget interface).
+    loaded (the caller then says the window could not open).
     ``explicit_config_dir`` (``--config-dir``) is kept for the scheduled
     check the Advanced settings install.
     """
@@ -408,7 +408,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     roots = engine.rootObjects()
     if not roots:
         logger.error("The Qt Quick interface did not load:\n%s", "\n".join(warnings))
-        # No thread outlives the fallback to the widget interface.
+        # No thread outlives the failed start.
         close_services(services)
         _dispose(engine)
         del engine

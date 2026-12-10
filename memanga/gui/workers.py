@@ -432,7 +432,7 @@ class BackgroundWorker:
         self._cover_pool = ThreadPoolExecutor(
             max_workers=COVER_WORKERS, thread_name_prefix="cover-fetch",
         )
-        # Optional NetworkMonitor — wired up by MeMangaApp after both
+        # Optional NetworkMonitor — wired up by quick.launch after both
         # the worker and the monitor exist. When set, network-bound
         # entry points short-circuit (with a friendly event) instead
         # of timing out per-source against an unreachable host.

@@ -3,9 +3,8 @@
 Qt entry points are replaced with fakes so the test never opens a window
 or enters the event loop. The fakes forward every other class attribute to
 the real Qt class: pytest-qt calls QApplication.instance() around every
-test, and runs while these patches are in place. Both interfaces are
-faked; ``windows`` records the config and state the started one got (Qt
-Quick, the default, or the widget window under MEMANGA_UI=widgets).
+test, and runs while these patches are in place. The Qt Quick start is
+faked; ``windows`` records the config and state it got.
 """
 
 from __future__ import annotations
@@ -32,10 +31,8 @@ def _forwarding(real):
 
 @pytest.fixture
 def fake_qt(qapp, monkeypatch):
-    import PySide6.QtCore
     import PySide6.QtWidgets
     import memanga.gui as gui
-    import memanga.gui.app as app_mod
     import memanga.gui.quick.launch as quick_launch
 
     calls = {"critical": [], "warning": [], "windows": [], "explicit": [],
@@ -58,9 +55,6 @@ def fake_qt(qapp, monkeypatch):
         def setWindowIcon(self, icon):
             pass
 
-        def exec(self):
-            return 0
-
     class FakeMessageBox(metaclass=_forwarding(PySide6.QtWidgets.QMessageBox)):
         @staticmethod
         def critical(parent, title, text):
@@ -69,20 +63,6 @@ def fake_qt(qapp, monkeypatch):
         @staticmethod
         def warning(parent, title, text):
             calls["warning"].append(text)
-
-    class FakeTimer(metaclass=_forwarding(PySide6.QtCore.QTimer)):
-        @staticmethod
-        def singleShot(msec, fn):
-            fn()
-
-    class FakeWindow:
-        def __init__(self, config=None, app_state=None,
-                     explicit_config_dir=None):
-            calls["windows"].append((config, app_state))
-            calls["explicit"].append(explicit_config_dir)
-
-        def show(self):
-            pass
 
     def run_quick(qapp, config, state, explicit_config_dir=None):
         # The Qt Quick interface shows the start notices itself (its first
@@ -93,15 +73,9 @@ def fake_qt(qapp, monkeypatch):
 
     monkeypatch.setattr(PySide6.QtWidgets, "QApplication", FakeApplication)
     monkeypatch.setattr(PySide6.QtWidgets, "QMessageBox", FakeMessageBox)
-    monkeypatch.setattr(PySide6.QtCore, "QTimer", FakeTimer)
-    monkeypatch.setattr(app_mod, "MeMangaApp", FakeWindow)
     monkeypatch.setattr(quick_launch, "run", run_quick)
     monkeypatch.setattr(gui, "_set_windows_app_user_model_id", lambda: None)
-    monkeypatch.setattr(gui, "_ensure_browsers", lambda config=None: None)
-    # The first-run questions open dialogs; they have tests of their own.
-    monkeypatch.setattr(gui, "_first_run_setup", lambda window, config: None)
     monkeypatch.setattr(gui, "_load_app_icon", lambda: None)
-    monkeypatch.setattr("memanga.gui.theme.apply", lambda qapp: None)
     return calls
 
 
@@ -120,35 +94,12 @@ def test_broken_config_shows_error_instead_of_crashing(cfg_dir, fake_qt):
     assert (cfg_dir / "config.yaml").read_text(encoding="utf-8") == "manga: [unclosed\n"
 
 
-def test_invalid_setting_is_shown_and_the_app_starts(cfg_dir, fake_qt, monkeypatch):
-    # Issue #293. The widget interface's own warning box.
-    monkeypatch.setenv("MEMANGA_UI", "widgets")
-    (cfg_dir / "config.yaml").write_text(
-        "delivery:\n  delete_after_send: 'no'\n", encoding="utf-8")
-    assert _launch() == 0
-    assert len(fake_qt["windows"]) == 1
-    assert fake_qt["critical"] == []
-    assert "delivery.delete_after_send" in fake_qt["warning"][0]
-
-
 def test_unloadable_state_shows_error_and_keeps_file(cfg_dir, fake_qt):
     (cfg_dir / "state.json").mkdir()
     assert _launch() == 1
     assert "state file" in fake_qt["critical"][0]
     assert fake_qt["windows"] == []
     assert (cfg_dir / "state.json").is_dir()
-
-
-def test_damaged_state_warns_once_window_is_shown(cfg_dir, fake_qt, monkeypatch):
-    # The widget interface's own warning box.
-    monkeypatch.setenv("MEMANGA_UI", "widgets")
-    (cfg_dir / "state.json").write_text("{bad", encoding="utf-8")
-    assert _launch() == 0
-    assert fake_qt["critical"] == []
-    assert len(fake_qt["warning"]) == 1
-    assert "kept as" in fake_qt["warning"][0]
-    config, state = fake_qt["windows"][0]
-    assert state.recovery_notice == fake_qt["warning"][0]
 
 
 def test_healthy_files_show_no_dialog(cfg_dir, fake_qt):
@@ -181,40 +132,22 @@ def test_desktop_file_name_reaches_qt(qapp):
         QApplication.setDesktopFileName(before)
 
 
-def test_passed_objects_reach_the_window(cfg_dir, fake_qt, monkeypatch):
+def test_passed_objects_reach_the_window(cfg_dir, fake_qt):
     """The CLI hands over its loaded config/state (`memanga --gui`); the
-    window must get those, not reload a repaired state file."""
+    window must get those, not reload a repaired state file. The Qt
+    Quick window shows the recovery notice itself (its first run)."""
     from memanga.config import Config
     from memanga.gui import launch_gui
     from memanga.state import State
-    # The widget interface's own warning box.
-    monkeypatch.setenv("MEMANGA_UI", "widgets")
     (cfg_dir / "state.json").write_text("{bad", encoding="utf-8")
     config = Config(cfg_dir, tolerate_errors=True)
     state = State(cfg_dir)
+    assert state.recovery_notice
     with pytest.raises(SystemExit) as exc:
         launch_gui(config=config, state=state)
     assert exc.value.code == 0
     assert fake_qt["windows"] == [(config, state)]
-    assert fake_qt["warning"] == [state.recovery_notice]
-
-
-def test_window_keeps_passed_config_and_state(qapp, theme, isolated_home):
-    from memanga.config import Config
-    from memanga.gui.app import MeMangaApp
-    from memanga.state import State
-    config = Config(tolerate_errors=True)
-    state = State()
-    w = MeMangaApp(config=config, app_state=state)
-    try:
-        assert w.config is config
-        assert w.app_state is state
-    finally:
-        try:
-            w.worker.shutdown()
-        except Exception:
-            pass
-        w.close()
+    assert fake_qt["critical"] == [] and fake_qt["warning"] == []
 
 
 def test_startup_problem_none_for_healthy_objects():
@@ -521,7 +454,7 @@ def test_direct_launch_redacts_url_credentials_in_logs(cfg_dir, fake_qt,
 
     assert _launch() == 0
     capsys.readouterr()
-    logging.getLogger("memanga.gui.app").error(
+    logging.getLogger("memanga.gui.quick.launch").error(
         "Check failed: %s: %s", "T", _CREDENTIAL_ERROR)
     try:
         raise RuntimeError(_CREDENTIAL_ERROR)
@@ -533,7 +466,7 @@ def test_direct_launch_redacts_url_credentials_in_logs(cfg_dir, fake_qt,
     assert "/manga/https://***@host/path" in err
     assert "host='127.0.0.1', port=9" in err
     assert "Connection refused" in err
-    assert "ERROR memanga.gui.app: Check failed: T:" in err
+    assert "ERROR memanga.gui.quick.launch: Check failed: T:" in err
 
 
 def test_launch_keeps_logging_set_up_by_the_caller(cfg_dir, fake_qt):

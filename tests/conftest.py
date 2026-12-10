@@ -15,9 +15,6 @@ import gc
 import os
 import subprocess
 import sys
-import tempfile
-import threading
-import warnings
 from pathlib import Path
 from typing import Iterator
 
@@ -256,7 +253,7 @@ def qapp(qapp_session, isolated_home, fake_trash):
     automatically.
 
     Widgets an earlier test left in a reference cycle are freed here,
-    before the test applies the theme. Otherwise the cyclic garbage
+    before the test runs. Otherwise the cyclic garbage
     collector frees them at an arbitrary moment, which can be inside
     one of Qt's loops over every widget (an application style sheet or
     palette change, with a Python event filter running per widget), and
@@ -278,28 +275,6 @@ def fresh_settings(monkeypatch, isolated_home):
     yield s
     s.clear()
     s.sync()
-
-
-# ─────────────────────────────────────────────────────────────────────────
-# Theme: reload tokens fresh each test so persisted theme doesn't leak
-# ─────────────────────────────────────────────────────────────────────────
-
-
-@pytest.fixture
-def theme(qapp, fresh_settings):
-    """Import the theme package + reset _current so tests pick the
-    default dark theme. Returns the module so tests can call
-    `theme.set_theme()`, `theme.tokens()` etc."""
-    from memanga.gui import theme as T
-    # Not None, which would read the persisted theme: Qt fixes the
-    # QSettings location the first time a process uses it, so a theme an
-    # earlier test on the same worker saved would leak in.
-    T._current = T.DEFAULT_THEME
-    # The legacy colour constants (T.BG, T.ACCENT, ...) follow the active
-    # theme only through a theme switch; repoint them too.
-    T._refresh_legacy_constants()
-    T.apply(qapp)
-    return T
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -412,103 +387,6 @@ def patch_get_scraper(monkeypatch, mock_scraper):
     monkeypatch.setattr(dl.updates, "get_scraper", lambda d: mock_scraper)
     monkeypatch.setattr(dl.chapter, "get_scraper", lambda d: mock_scraper)
     return mock_scraper
-
-
-# ─────────────────────────────────────────────────────────────────────────
-# MainWindow construction — slow, gated behind a fixture
-# ─────────────────────────────────────────────────────────────────────────
-
-# How long a closed window's reader workers get to end before the window is
-# left undeleted (the close itself already waits for a removal).
-_WINDOW_IDLE_S = 10.0
-
-
-def _top_level_addresses(app) -> set:
-    """Addresses of the top-level widgets now: no widget object is kept."""
-    import shiboken6
-    return {shiboken6.getCppPointer(w)[0] for w in app.topLevelWidgets()}
-
-
-def _delete_now(widgets):
-    """Delete widgets through Qt, now. A deferred delete posted outside a
-    running event loop is otherwise delivered inside a later test."""
-    from PySide6.QtCore import QCoreApplication, QEvent
-    for widget in widgets:
-        widget.deleteLater()
-    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-
-
-def _retire_window(app, window, known: set) -> bool:
-    """Close *window* and delete it with everything it owns, then any
-    top-level widget that was not there before (*known* addresses). False,
-    with a warning, when that is not safe: the window is then left closed
-    and alive, as before.
-
-    close() only hides a window. Closed test windows were found never to
-    be freed: each stayed for the rest of the worker's run and every later
-    test restyled all of them. What keeps them is not established;
-    deleting the C++ side through Qt does not depend on it."""
-    import shiboken6
-    try:
-        window.worker.shutdown()
-    except Exception:
-        pass
-    window.config.flush_pending()
-    if not window.close():
-        warnings.warn("test window refused to close; left alive")
-        return False
-    reader = window._pages.get("reader")
-    if reader is not None and not reader._files_in_use.wait_idle(_WINDOW_IDLE_S):
-        warnings.warn("reader workers still running after close; "
-                      "test window left alive")
-        return False
-    _delete_now([window])
-    _delete_now([w for w in app.topLevelWidgets()
-                 if shiboken6.getCppPointer(w)[0] not in known])
-    return True
-
-
-@pytest.fixture
-def retire_window(qapp):
-    """Closes and deletes a main window: ``retire_window(window)``. The
-    teardown of ``app_window``, for tests that build a window themselves.
-    Top-level widgets that existed before this fixture are kept."""
-    known = _top_level_addresses(qapp)
-    return lambda window: _retire_window(qapp, window, known)
-
-
-@pytest.fixture
-def app_window(qapp, theme, isolated_home, monkeypatch, retire_window):
-    """Fully-constructed MeMangaApp window. Use sparingly — each
-    construction registers every page and starts a few QTimers.
-
-    The reader indexes a chapter on a worker and finishes opening in the
-    same call when the index is done within OPEN_GRACE_MS. Here that
-    grace is long, so a test sees the chapter open when show_page()
-    returns, through the same quick path as in use. Tests of a slow open
-    set it to 0 themselves. Restored after the test.
-
-    The same holds for a chapter entered from another page
-    (ENTER_GRACE_MS), and the continuous strip's build reach is wide
-    enough that every page gets its widget in that call: no stand-in and
-    no fill, as for a chapter that fits its build window. Tests of the
-    strip fill set the product reach themselves.
-
-    The reader's chrome is not built ahead (CHROME_PREBUILD_MS None), so
-    no test meets a toolbar it did not open a chapter for; tests of the
-    prebuild switch it on themselves. A reader choice still waiting to be
-    saved (Config.save_later) is written before the window closes, so no
-    writer thread outlives the test's folder. After it closes, the window
-    is deleted (see ``_retire_window``)."""
-    from memanga.gui.app import MeMangaApp
-    from memanga.gui.pages.reader import ReaderPage
-    monkeypatch.setattr(ReaderPage, "OPEN_GRACE_MS", 30_000)
-    monkeypatch.setattr(ReaderPage, "ENTER_GRACE_MS", 30_000)
-    monkeypatch.setattr(ReaderPage, "STRIP_BUILD_REACH", 1_000_000)
-    monkeypatch.setattr(ReaderPage, "CHROME_PREBUILD_MS", None)
-    w = MeMangaApp()
-    yield w
-    retire_window(w)
 
 
 # ─────────────────────────────────────────────────────────────────────────

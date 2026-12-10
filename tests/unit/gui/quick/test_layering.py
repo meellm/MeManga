@@ -1,10 +1,12 @@
 """The Qt Quick interface's Python side keeps its layers: each part imports
-only the Qt modules its layer allows, nothing of the widget interface, and
-only the GUI entry points import it."""
+only the Qt modules its layer allows, and only the GUI entry points import
+it. The earlier widget interface is gone: nothing names its packages, and
+only the start path and the file pickers use Qt Widgets."""
 
 from __future__ import annotations
 
 import ast
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -58,10 +60,8 @@ EXTRA = {
     "reader/page_files.py": {"QtPdf": ANY},
 }
 
+# The packages of the removed widget interface, under memanga.gui.
 WIDGET_MODULES = ("app", "pages", "components", "theme", "focus")
-# The moved reader modules' old names: they import the Qt Quick ones and
-# go with the widget interface.
-OLD_READER_NAMES = {GUI / "pages" / "reader_layout.py", GUI / "pages" / "reader_pages.py"}
 BLOCKING = {"requests", "subprocess"}
 
 
@@ -159,7 +159,8 @@ def test_widget_module_check_reads_relative_and_allowed_imports():
     assert not _is_widget_module("memanga.gui.themes")
 
 
-# The modules both interfaces share (outside the GUI entry points).
+# The modules the Qt Quick interface uses from outside quick/ (besides the
+# GUI entry points).
 SHARED = ("_subprocess.py", "cache.py", "cover_fallback.py", "download_events.py", "events.py",
           "network_status.py", "tracker_detail.py", "tracker_import.py",
           "tracker_import_texts.py", "tracker_service.py", "tracker_texts.py", "trash.py",
@@ -186,7 +187,7 @@ def test_shared_modules_load_without_the_widget_interface():
 def test_only_the_entry_points_import_quick():
     entry_points = {GUI / "__init__.py", GUI / "__main__.py"}
     for path in sorted(GUI.rglob("*.py")):
-        if path.is_relative_to(QUICK) or path in entry_points or path in OLD_READER_NAMES:
+        if path.is_relative_to(QUICK) or path in entry_points:
             continue
         used = [m for m in _imported_modules(path)
                 if m == "memanga.gui.quick" or m.startswith("memanga.gui.quick.")]
@@ -203,3 +204,67 @@ def test_view_models_do_not_import_blocking_libraries():
         for path in sorted((QUICK / folder).rglob("*.py")):
             used = {m.split(".")[0] for m, _ in _imports(path)} & BLOCKING
             assert not used, f"{path.relative_to(ROOT)} imports {sorted(used)}"
+
+
+# ── the removed widget interface ────────────────────────────────────
+
+REMOVED = [GUI / "app.py", GUI / "focus.py", GUI / "pages", GUI / "components", GUI / "theme",
+           GUI / "assets" / "icons"]
+# A dotted path to one of the removed packages, in code or in a string
+# (a monkeypatch target, a logger name).
+_REMOVED_PATH = re.compile(r"\bmemanga\.gui\.(?:%s)\b" % "|".join(WIDGET_MODULES))
+# This file names them to check for them.
+_THIS = Path(__file__).resolve()
+# The only modules that use Qt Widgets: the start path (the application and
+# the messages before the window), the Qt Quick start and the file pickers.
+QT_WIDGETS_USERS = {GUI / "__init__.py", QUICK / "launch.py", QUICK / "platform" / "pickers.py"}
+
+
+def _python_files(*folders):
+    for folder in folders:
+        for path in sorted((ROOT / folder).rglob("*.py")):
+            if path.resolve() != _THIS:
+                yield path
+
+
+def test_the_widget_interface_is_gone():
+    left = [p.relative_to(ROOT).as_posix() for p in REMOVED if p.exists()]
+    assert not left, f"still there: {left}"
+
+
+@pytest.mark.parametrize("folder", ["memanga", "tests", "scripts", "packaging"])
+def test_nothing_imports_or_names_the_widget_interface(folder):
+    found = []
+    for path in _python_files(folder):
+        imported = sorted({m for m in _imported_modules(path) if _is_widget_module(m)})
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        named = sorted({node.value for node in ast.walk(tree)
+                        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                        and _REMOVED_PATH.search(node.value)})
+        if imported or named:
+            found.append((path.relative_to(ROOT).as_posix(), imported + named))
+    assert not found, found
+
+
+def test_the_removed_path_check_reads_strings_and_spares_like_names():
+    assert _REMOVED_PATH.search("memanga.gui.theme.apply")
+    assert _REMOVED_PATH.search("ERROR memanga.gui.app: Check failed")
+    assert not _REMOVED_PATH.search("memanga.gui.appearance")
+    assert not _REMOVED_PATH.search("memanga.gui.quick.core.appearance")
+
+
+def test_only_the_start_path_and_the_pickers_import_qt_widgets():
+    users = {path for path in _python_files("memanga")
+             if any(m == "PySide6.QtWidgets" or m.startswith("PySide6.QtWidgets.")
+                    for m in _imported_modules(path))}
+    assert users == QT_WIDGETS_USERS
+
+
+@pytest.mark.parametrize("folder", ["memanga", "tests", "packaging", ".github"])
+def test_no_interface_switch_is_left(folder):
+    # The variable that chose the widget interface.
+    name = "MEMANGA" + "_UI"
+    found = [path.relative_to(ROOT).as_posix() for path in sorted((ROOT / folder).rglob("*"))
+             if path.is_file() and "__pycache__" not in path.parts
+             and name.encode() in path.read_bytes()]
+    assert not found, found

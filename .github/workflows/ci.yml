@@ -144,18 +144,15 @@ jobs:
 
   tests:
     # Every test file runs in exactly one shard (checked by
-    # tests/unit/test_ci_workflows.py). The GUI and integration tests
-    # spend most of their time building the main window for each test, so
-    # those shards hand out single tests (worksteal) instead of whole
-    # files: with whole files, the largest file alone sets the shard's
-    # time. The fast unit and mocked scraper tests keep one file per
+    # tests/unit/test_ci_workflows.py). The GUI, QML and integration
+    # tests spend most of their time on Qt setup for each test, so those
+    # shards hand out single tests (worksteal) instead of whole files:
+    # with whole files, the largest file alone sets the shard's time. The fast unit and mocked scraper tests keep one file per
     # worker. The quick shard tests the Qt Quick interface's Python side
     # without a QML engine; the qml shard loads QML with the offscreen
     # platform and the software scene graph.
     name: tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    # gui-pages took 21 to 53 minutes in November 2026 runs; the other
-    # shards finish within 6.
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -164,12 +161,9 @@ jobs:
           - shard: core
             dist: loadfile
             paths: tests/unit --ignore=tests/unit/gui tests/scrapers
-          - shard: gui-pages
-            dist: worksteal
-            paths: tests/unit/gui/pages
           - shard: gui
             dist: worksteal
-            paths: tests/unit/gui --ignore=tests/unit/gui/pages --ignore=tests/unit/gui/quick
+            paths: tests/unit/gui --ignore=tests/unit/gui/quick
           - shard: quick
             dist: worksteal
             paths: tests/unit/gui/quick

@@ -64,10 +64,7 @@ def _check_playwright_browsers():
 def _resolve_install_strategies():
     """Yield ``(label, argv)`` for each Playwright install strategy.
 
-    Tried in order at launch time. Centralised here so both the
-    blocking `_install_playwright_browsers` and the streaming
-    `_install_playwright_browsers_stream` share the same resolution
-    logic.
+    Tried in order by `_install_playwright_browsers_stream`.
     """
     import shutil
 
@@ -105,19 +102,22 @@ class _ImportError:
         self.msg = msg
 
 
-def _install_playwright_browsers():
-    """Run the install non-streaming. Used by the legacy QMessageBox path.
+def _install_playwright_browsers_stream(on_line, cancelled):
+    """Streaming variant — calls ``on_line(text)`` per stdout line.
 
-    Returns ``(ok, error_text)``. ``error_text`` is a short human-readable
-    string the caller can drop into a dialog so the failure cause is
-    visible instead of a generic "try again" message.
+    ``cancelled`` is a callable returning ``True`` when the operation
+    should abort; checked between lines. Returns ``(ok, error_text)``:
+    ``error_text`` is a short human-readable string the caller can show
+    so the failure cause is visible instead of a generic "try again"
+    message. Used by the browser components install of the settings and
+    the first run (``quick/core/browser_install.py``).
     """
     import os
     import subprocess
 
     errors: list[str] = []
 
-    def _run(cmd, label):
+    def _stream(cmd, label):
         try:
             # Pass the environment through unchanged. The frozen entry
             # point pins PLAYWRIGHT_BROWSERS_PATH to the per-user cache
@@ -131,54 +131,6 @@ def _install_playwright_browsers():
             # window for the install subprocess — release builds use
             # console=False so any naked subprocess would otherwise pop
             # its own console.
-            from ._subprocess import no_window_kwargs
-            result = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=600, env=env,
-                **no_window_kwargs(),
-            )
-            if result.returncode == 0:
-                return True, ""
-            err = (result.stderr or result.stdout or "").strip()
-            errors.append(f"[{label}] exit {result.returncode}: {err[:400]}")
-            return False, err
-        except FileNotFoundError as e:
-            errors.append(f"[{label}] not found: {e}")
-        except subprocess.TimeoutExpired:
-            errors.append(f"[{label}] timed out after 600s")
-        except Exception as e:
-            errors.append(f"[{label}] {type(e).__name__}: {e}")
-        return False, ""
-
-    for label, argv in _resolve_install_strategies():
-        if isinstance(argv, _ImportError):
-            errors.append(f"[{label}] {argv.msg}")
-            continue
-        ok, _ = _run(argv, label)
-        if ok:
-            return True, ""
-
-    return False, "\n".join(errors) if errors else "no install strategy available"
-
-
-def _install_playwright_browsers_stream(on_line, cancelled):
-    """Streaming variant — calls ``on_line(text)`` per stdout line.
-
-    ``cancelled`` is a callable returning ``True`` when the operation
-    should abort; checked between lines. Returns ``(ok, error_text)``
-    with the same semantics as the blocking variant. Used by the
-    FirefoxInstallDialog progress UI.
-    """
-    import os
-    import subprocess
-
-    errors: list[str] = []
-
-    def _stream(cmd, label):
-        try:
-            # Environment passed through unchanged — install target must
-            # match the driver's launch-time lookup (see the blocking
-            # variant above for the full rationale).
-            env = dict(os.environ)
             from ._subprocess import no_window_kwargs
             proc = subprocess.Popen(
                 cmd,
@@ -238,132 +190,6 @@ def _install_playwright_browsers_stream(on_line, cancelled):
             return False, "cancelled by user"
 
     return False, "\n".join(errors) if errors else "no install strategy available"
-
-
-# Set when the user chose "Skip for now" at the first-run browser prompt
-# (issue #344). While it is set the prompt is not shown again; installing
-# the browsers, from Settings or any other way, clears it.
-BROWSER_SKIP_KEY = "gui.browser_install_skipped"
-
-_BROWSER_PROMPT_TEXT = (
-    "Some sources need Firefox and Chromium browser components to load "
-    "their pages.\n\n"
-    "Download them now? (about 250 MB, needs internet)\n\n"
-    "If you skip, MeManga opens right away. Sources that don't need a "
-    "browser, such as MangaDex, work as usual; sources that do need one "
-    "will fail until the components are installed. You can install them "
-    "later in Settings → Advanced."
-)
-
-
-def _ask_browser_install(failure=None):
-    """Ask what to do about the missing browsers. Returns ``"install"``,
-    ``"skip"`` or ``"quit"``.
-
-    ``failure`` is the error text of an install that just failed; the
-    question then offers to try again. Closing the box or pressing Esc
-    is the same as "Skip for now".
-    """
-    from PySide6.QtWidgets import QMessageBox
-
-    box = QMessageBox()
-    box.setIcon(QMessageBox.Icon.Question)
-    if failure:
-        box.setWindowTitle("Installation Failed")
-        box.setText(
-            "Browser installation failed.\n\n"
-            "Check your internet connection and try again, or skip for "
-            "now and install later in Settings → Advanced.\n\n"
-            "You can also install manually with:\n"
-            "    playwright install firefox chromium\n\n"
-            f"--- details ---\n{failure}"
-        )
-        install_text = "Try again"
-    else:
-        box.setWindowTitle("MeManga — Browser Components")
-        box.setText(_BROWSER_PROMPT_TEXT)
-        install_text = "Download now"
-    install_btn = box.addButton(install_text, QMessageBox.ButtonRole.AcceptRole)
-    skip_btn = box.addButton("Skip for now", QMessageBox.ButtonRole.RejectRole)
-    quit_btn = box.addButton("Quit", QMessageBox.ButtonRole.DestructiveRole)
-    box.setDefaultButton(install_btn)
-    box.setEscapeButton(skip_btn)
-    box.exec()
-    clicked = box.clickedButton()
-    if clicked == install_btn:
-        return "install"
-    if clicked == quit_btn:
-        return "quit"
-    return "skip"
-
-
-def _set_browser_skip(config, skipped: bool) -> None:
-    """Record (or clear) the user's choice to run without the browsers."""
-    if config is None or bool(config.get(BROWSER_SKIP_KEY)) == skipped:
-        return
-    try:
-        config.set(BROWSER_SKIP_KEY, skipped)
-        config.save()
-    except Exception:
-        logger.exception("Could not save %s", BROWSER_SKIP_KEY)
-
-
-def _ensure_browsers(config=None):
-    """Offer to install the Playwright browsers (Firefox and Chromium)
-    when they are missing. Returns whether they are installed.
-
-    The download can be skipped (issue #344): the app then starts
-    without them, sources that don't use a browser keep working, and
-    Settings → Advanced installs them later. A skip is remembered in
-    ``config``, so the question is asked once, not on every launch.
-
-    The install runs in the streaming progress dialog
-    (:class:`FirefoxInstallDialog`), which shows the captured log when
-    it fails; the question is then asked again with "Try again".
-    """
-    if _check_playwright_browsers():
-        _set_browser_skip(config, False)
-        return True
-    if config is not None and config.get(BROWSER_SKIP_KEY):
-        return False
-
-    from .components.firefox_install_dialog import FirefoxInstallDialog
-
-    failure = None
-    while True:
-        choice = _ask_browser_install(failure)
-        if choice == "quit":
-            sys.exit(0)
-        if choice == "skip":
-            _set_browser_skip(config, True)
-            return False
-
-        dlg = FirefoxInstallDialog()
-        ok, error_text = dlg.run_install()
-        if ok:
-            _set_browser_skip(config, False)
-            return True
-        # Cancelled by the user: back to the first question, not a
-        # failure report. Otherwise the dialog already showed the log;
-        # ask again with the reason.
-        cancelled = getattr(dlg, "_cancelled", False)
-        failure = None if cancelled else (error_text or "unknown error")[:1200]
-
-
-def _first_run_setup(window, config):
-    """First-run questions asked once the window is up: where downloads
-    go, for a new library (issue #370)."""
-    from .components.download_location_dialog import (
-        DownloadLocationDialog, needs_download_location)
-    if not needs_download_location(config):
-        return
-    dialog = DownloadLocationDialog(window, config)
-    if dialog.exec():
-        # Show the chosen folder where the old one was on screen.
-        settings = getattr(window, "_pages", {}).get("settings")
-        if settings is not None:
-            settings.reload_from_config()
-        window.events.publish("library_updated", {"action": "download_dir"})
 
 
 def _load_app_icon():
@@ -485,6 +311,13 @@ def _startup_problem(config, state):
             "\n\nFix or move the file, then start MeManga again."
         )
     return None
+
+
+def _window_problem(config_dir):
+    """Message for a window that could not open. The log is in the
+    config folder, the folder Settings opens with "Open logs folder"."""
+    return ("MeManga could not open its window.\n\n"
+            f"The log has the details:\n{config_dir}")
 
 
 def _ensure_logging() -> None:
@@ -623,20 +456,6 @@ def _require_desktop_build():
     sys.exit(1)
 
 
-def _ui_choice() -> str:
-    """Which interface to start: "widgets" when MEMANGA_UI=widgets, else "qml"."""
-    import os
-    return "widgets" if os.environ.get("MEMANGA_UI", "").strip().lower() == "widgets" else "qml"
-
-
-def _style_widgets(qapp) -> None:
-    """Apply the persisted theme (dark by default) to the widget
-    interface. Switching themes from Settings re-runs T.apply(qapp)
-    without a restart."""
-    from . import theme as T
-    T.apply(qapp)
-
-
 def launch_gui(config=None, state=None, explicit_config_dir=None):
     """Launch the MeManga GUI application.
 
@@ -655,8 +474,9 @@ def launch_gui(config=None, state=None, explicit_config_dir=None):
     # install command instead of a ModuleNotFoundError traceback.
     _require_gui_dependencies()
 
+    # QApplication, not QGuiApplication: the file pickers and the
+    # messages shown before the window are widgets.
     from PySide6.QtWidgets import QApplication, QMessageBox
-    from PySide6.QtCore import QTimer
     from ..config import (Config, default_config_dir, default_root_moved,
                           explicit_config_dir as _explicit)
     from ..process_lock import ConfigDirBusy, ConfigDirLock, ConfigDirLockError
@@ -667,22 +487,13 @@ def launch_gui(config=None, state=None, explicit_config_dir=None):
     QApplication.setDesktopFileName(DESKTOP_FILE_ID)
 
     qapp = QApplication(sys.argv)
-    # The messages shown before a window use it, whatever the interface.
+    # The messages shown before the window use it.
     qapp.setStyle("Fusion")
-
-    # Read once. The Qt Quick interface (the default) takes none of the
-    # widget steps (the widget style sheet, the browser install dialog,
-    # the widget window); they run for MEMANGA_UI=widgets, or once Qt
-    # Quick has failed to start.
-    quick = _ui_choice() == "qml"
-    if not quick:
-        _style_widgets(qapp)
 
     # Set the app icon globally — covers the window title bar, dock /
     # task bar entry, and the About dialog without any per-window
     # plumbing. setWindowIcon on QApplication is the global fallback;
-    # individual top-level windows inherit it (and MeMangaApp also
-    # re-applies it on its own window for the Windows edge case).
+    # individual top-level windows inherit it.
     app_icon = _load_app_icon()
     if app_icon is not None:
         qapp.setWindowIcon(app_icon)
@@ -732,40 +543,11 @@ def launch_gui(config=None, state=None, explicit_config_dir=None):
         QMessageBox.critical(None, "MeManga", problem)
         sys.exit(1)
 
-    if quick:
-        from .quick.launch import run as _run_quick
-        code = _run_quick(qapp, config, state, explicit_config_dir)
-        if code is not None:
-            sys.exit(code)
-        # The Qt Quick interface could not start; run() logged why. The
-        # widget interface takes over with the steps it skipped.
-        logger.warning("The Qt Quick interface could not start; "
-                       "opening the previous interface.")
-        _style_widgets(qapp)
-
-    browsers_installed = _ensure_browsers(config)
-
-    from .app import MeMangaApp
-    window = MeMangaApp(config=config, app_state=state,
-                        explicit_config_dir=explicit_config_dir)
-    # Settings → Advanced shows this and offers the install (issue #344).
-    window.browsers_installed = browsers_installed
-    # NOTE: don't subscribe `lambda: T.apply(qapp)` here.
-    # `T.set_theme(name, qapp)` already calls `apply(qapp)` BEFORE
-    # notifying subscribers, so a re-subscribed apply() would run a
-    # full QSS+palette+polish pass twice per theme switch — the
-    # noticeable freeze the user was seeing.
-    window.show()
-    if state.recovery_notice:
-        notice = state.recovery_notice
-        QTimer.singleShot(
-            0, lambda: QMessageBox.warning(window, "MeManga", notice))
-    # Issue #293: the app runs, but a setting it ignores is not silent.
-    settings_notice = config.validation_notice
-    if settings_notice:
-        QTimer.singleShot(
-            0, lambda: QMessageBox.warning(window, "MeManga", settings_notice))
-    # After the window is on screen, so the question appears over the
-    # app it is about.
-    QTimer.singleShot(0, lambda: _first_run_setup(window, config))
-    sys.exit(qapp.exec())
+    from .quick.launch import run
+    code = run(qapp, config, state, explicit_config_dir)
+    if code is None:
+        # The window did not load; run() logged why and released what it
+        # started.
+        QMessageBox.critical(None, "MeManga", _window_problem(config_dir))
+        sys.exit(1)
+    sys.exit(code)
