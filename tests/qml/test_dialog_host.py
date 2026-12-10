@@ -272,8 +272,9 @@ def test_the_tab_walk_stays_in_the_confirm(qtbot, quick_window, find, answers, d
 @pytest.mark.parametrize("close", ["accept", "cancel", "escape"])
 def test_the_keys_go_back_to_the_opener(qtbot, quick_window, find, answers, assert_quiet,
                                         close):
-    # A closed dialog is destroyed with the keys, and Qt gave them to the
-    # window. They go back to the control that had them, with its ring.
+    # Without motion a dialog closes at once, and Qt has given the keys
+    # back to the opener before the keeper runs, without a ring. They go
+    # back to the control that had them, with its ring.
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
 

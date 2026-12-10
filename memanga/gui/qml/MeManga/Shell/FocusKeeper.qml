@@ -1,10 +1,10 @@
 // Gives the keys back to the control that had them when the first dialog
 // opened, once the last dialog has closed. A closed dialog is destroyed
 // with the keys, and Qt hands them to the window (or a control of the
-// title bar), not to its opener. The keys come back with the ring they
-// had: a control reached by Tab shows it again. A control that is gone,
-// hidden or turned off by then is left alone; a dialog that opened a
-// page has hidden its opener with the page it left.
+// title bar), not always to its opener. The keys come back with the ring
+// they had: a control reached by Tab shows it again. A control that is
+// gone, hidden or turned off by then is left alone; a dialog that opened
+// a page has hidden its opener with the page it left.
 import QtQuick
 import MeManga.Backend
 
@@ -23,6 +23,11 @@ Item {
         return item.focusReason
     }
 
+    // Sets a control's reason; the ring follows it.
+    function setReason(item, reason) {
+        item.focusReason = reason
+    }
+
     function giveBack() {
         const item = root.opener
         root.opener = null
@@ -31,7 +36,14 @@ Item {
         const keyboard = root.reason === Qt.TabFocusReason
                        || root.reason === Qt.BacktabFocusReason
                        || root.reason === Qt.ShortcutFocusReason
-        item.forceActiveFocus(keyboard ? Qt.TabFocusReason : Qt.PopupFocusReason)
+        const reason = keyboard ? Qt.TabFocusReason : Qt.PopupFocusReason
+        item.forceActiveFocus(reason)
+        // A dialog that closes at once (no fade, or closed before it
+        // answered) has already had Qt give the keys back, without a ring,
+        // and forcing them onto a control that has them keeps that reason.
+        // The ring follows the reason, so it is set as well.
+        if (item.activeFocus && root.reasonOf(item) !== undefined)
+            root.setReason(item, reason)
     }
 
     Connections {
