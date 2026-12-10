@@ -208,6 +208,7 @@ def test_adding_the_pick_writes_both_sources(vm, controller, dialogs, qtbot):
     assert checks[0][0] == [entry]
     assert dialogs.depth == 0
     assert controller.toasts.shown == [("Added Blue Lock · checking for chapters", "success")]
+    assert vm.name.state == "idle"  # the close cleared the name after the add read it
 
 
 def test_a_title_clash_disables_add_and_says_why(vm, controller, qtbot):
@@ -251,6 +252,43 @@ def test_a_new_series_in_the_library_marks_its_row(vm, controller, event_bus, qt
     event_bus.publish("library_updated", {"title": "Blue Box", "action": "add"})
     event_bus.poll()
     assert [r["inLibrary"] for r in _rows(vm)] == [False, True]
+
+
+def test_closing_before_the_pause_sends_nothing(vm, fake, dialogs, qtbot):
+    vm.open()
+    vm.name.setQuery("blu")
+    dialogs.reject(dialogs.serial)
+    qtbot.wait(name_vm.DEBOUNCE_MS + 100)
+    assert fake.lookups == []
+    assert (vm.name.query, vm.name.state) == ("", "idle")
+
+
+def test_closing_cancels_the_lookup_and_its_late_answer_changes_nothing(vm, fake, dialogs,
+                                                                      qtbot):
+    fake.hold = True
+    vm.open()
+    vm.name.setQuery("blue")
+    qtbot.waitUntil(lambda: len(fake.lookups) == 1, timeout=2000)
+    dialogs.reject(dialogs.serial)
+    assert fake.cancelled == [1]
+    fake.release()
+    assert (vm.name.state, vm.name.matches.count) == ("idle", 0)
+    vm.open()
+    assert (vm.name.query, vm.name.state, vm.name.matches.count) == ("", "idle", 0)
+
+
+def test_closing_cancels_the_pick(vm, fake, dialogs, qtbot):
+    vm.open()
+    _found(vm, qtbot, "blue")
+    fake.hold = True
+    vm.name.pickMatch(0)
+    assert vm.name.state == "picking"
+    dialogs.reject(dialogs.serial)
+    assert fake.cancelled == [2]
+    fake.release()
+    assert vm.name.state == "idle" and vm.name.pick["title"] == ""
+    vm.open()
+    assert (vm.name.query, vm.name.state, vm.name.matches.count) == ("", "idle", 0)
 
 
 def test_reopening_starts_with_no_name(vm, dialogs, qtbot):

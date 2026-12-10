@@ -9,13 +9,17 @@ service, router, seam and dialog stack are fakes; titles are invented."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from memanga.gui import tracker_import as ti
 from memanga.gui import tracker_import_texts as IT
 from memanga.gui.quick.models.import_rows import FINDING, NO_SOURCE_FOUND
-from memanga.gui.quick.viewmodels.tracker_import_edit import (ADD_NEW, facts_lines,
-                                                              follow_choices, link_choices)
+from memanga.gui.quick.seams.add_by_name import FakeAddByName
+from memanga.gui.quick.viewmodels.tracker_import_edit import (ADD_NEW, SourceMatcher,
+                                                              facts_lines, follow_choices,
+                                                              link_choices)
 
 from .test_import_rows_model import CHOICE, LINKED, MERGED, NEW, SUGGESTED
 from .test_tracker_import import Wrapped, end_world, make_world, read, views
@@ -316,3 +320,53 @@ def test_the_finder_chosen_for_the_edit_dialog_changes_no_import_row(world):
     world.finder.choose(0)
     assert source_of(world, NEW) is None
     assert world.vm.message == ""
+
+
+# A tracker's title and a source's title of the same series differ in
+# case and punctuation: they are compared as search results are grouped.
+
+class OneRow:
+    """A plan of one row to match, with its title and alternative titles."""
+
+    def __init__(self, title, *titles):
+        self.row = SimpleNamespace(key="row", select=True, index=0, can_source=True,
+                                   source_url=None, title=title, titles=list(titles))
+
+    def keys(self):
+        return [self.row.key]
+
+    def view(self, key):
+        return self.row
+
+    def set_source(self, key, url):
+        self.row.source_url = url
+
+
+def _found(title):
+    return {"id": title, "title": title, "cover_url": "", "chapters": 10, "sources": 3}
+
+
+def _match(row, *found):
+    seam = FakeAddByName([_found(title) for title in found], PICK)
+    SourceMatcher(seam, lambda keys: None).start(row)
+    return seam
+
+
+@pytest.mark.parametrize("row", [
+    OneRow("Kaguya-sama: Love Is War"),
+    OneRow("Kaguya-sama wa Kokurasetai", "Kaguya-sama: Love Is War"),
+], ids=["title", "alternative title"])
+def test_a_title_matches_by_its_grouping_key(row):
+    seam = _match(row, "Berserk", "Kaguya-sama - Love is War!", "KAGUYA SAMA LOVE IS WAR")
+    assert [pick["title"] for pick in seam.picks] == ["Kaguya-sama - Love is War!"]
+    assert row.row.source_url == DEX
+
+
+@pytest.mark.parametrize("row, found", [
+    (OneRow("Kaguya-sama: Love Is War"), ("Kaguya-sama: Ultra Romantic",)),
+    (OneRow("?!"), ("!?", "…")),
+], ids=["another series", "punctuation only"])
+def test_other_titles_do_not_match(row, found):
+    seam = _match(row, *found)
+    assert seam.lookups and seam.picks == []
+    assert row.row.source_url is None

@@ -132,7 +132,11 @@ class AddMangaViewModel(QObject):
         self._serial = self._dialogs.open(DIALOG, on_close=self._closed)
 
     def _closed(self) -> None:
+        """However the dialog closed: the name search stops (nothing typed
+        is sent to a source after it). An add has read the pick before."""
         self._serial = 0
+        self._name.reset()
+        self._announce()
 
     # ── modes ───────────────────────────────────────────────────────
 

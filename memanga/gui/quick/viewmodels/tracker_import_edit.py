@@ -24,6 +24,7 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 from ... import tracker_import_texts as IT
 from ... import tracker_texts as TT
 from ..core.guard import guarded
+from ..seams.add_by_name import group_key
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -368,10 +369,12 @@ class SourceMatcher:
             return
         key = self._current
         view = self._session.view(key)
-        names = {str(title).casefold() for title in (view.title, *view.titles) if title}
+        # Compared as results are grouped: case and punctuation aside.
+        names = {group_key(title) for title in (view.title, *view.titles) if title}
+        names.discard("")
         found = next((match for match in (matches or [])
                       if isinstance(match, dict)
-                      and str(match.get("title", "")).casefold() in names), None)
+                      and group_key(match.get("title", "")) in names), None)
         if found is None:
             self._done(key)
             return
