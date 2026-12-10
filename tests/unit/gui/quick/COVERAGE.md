@@ -1,7 +1,11 @@
 # Qt Quick interface: test coverage against the widget tests
 
-Each slice of the Qt Quick interface records here which widget tests its
-tests replace. The widget tests stay until the widget interface is removed.
+The earlier widget interface and its tests were removed in S63. Each slice
+of the Qt Quick interface recorded here which widget tests its tests
+replaced: the tables show which test replaced which, or why a widget test
+was retired. A widget test's path is relative to `tests/unit/gui/` as it
+was; those files are gone. The live record is `parity_rows.py`: every
+interface feature and its tests, checked by `test_parity_rows.py`.
 
 ## S00
 
@@ -12,7 +16,7 @@ test is replaced by this slice.
 
 Text, card and shadow primitives. No widget test is replaced.
 `test_strings.py` pins the status labels and order to the widget
-interface's (`memanga.gui.theme.tokens`).
+interface's values.
 
 ## S02
 
@@ -30,11 +34,10 @@ Buttons, focus ring, tooltips, toasts and dialogs.
 | `components/test_toast.py`: long message wraps inside the parent, follows the parent width | `test_toast_host.py::test_long_text_wraps_inside_the_window` |
 | `components/test_toast.py`: toasts do not overlap, dismissing closes the gap | `test_toasts.py` queue tests (one toast at a time: `test_second_toast_waits_then_shows_on_expire`, `test_waiting_list_is_bounded_and_keeps_errors`) |
 | `components/test_toast.py`: colours follow the theme | theme binding of `Toast.pal`; colour tokens are covered by `test_buttons.py` and the S00 theme tests |
-| `components/test_error_details.py`: summaries, `has_more_detail`, incomplete notice | `test_errors.py` (including a same-result check against the widget module) |
+| `components/test_error_details.py`: summaries, `has_more_detail`, incomplete notice | `test_errors.py` (including the widget module's results, kept as values) |
 
 Not ported here: the error details dialog and its tooltip (a later slice), and
-`notify_error` (needs the state store). The widget test files stay until the
-widget interface is removed.
+`notify_error` (needs the state store).
 
 ## S03b
 
@@ -47,8 +50,7 @@ Toggle, check box, radio mark, segmented control, chip, progress bar
 | `test_keyboard_navigation.py`: keyboard focus marks visible, pointer focus hidden | `test_segmented_focus_follows_the_selection`, the S03 focus ring tests |
 | `components/test_progress_item.py`: the bar part (shown, cleared) | `test_progress_fill_width_follows_value`, `test_progress_second_segment_follows_the_first_and_never_overflows` |
 
-The download row itself (states, wording) is a later slice. Widget files stay
-until the widget interface is removed.
+The download row itself (states, wording) is a later slice.
 
 ## S03c
 
@@ -60,8 +62,6 @@ Text and number fields, slider, scroll bar, menu, page scroller
 | `components/test_components.py::TestJumpSlider`, `TestJumpSliderPointer`: a press jumps to the pressed position | `test_slider_press_on_the_track_jumps_there`, `test_slider_arrow_keys_step` |
 | `test_keyboard_navigation.py`: scroll areas are not first focusable, scrolled-out controls | `test_scroller_is_not_a_tab_stop`, `test_scroll_bar_is_never_a_tab_stop`, `test_tab_focus_scrolls_the_control_into_view` |
 | `test_keyboard_navigation.py`: keyboard focus marks visible | `test_text_field_ring_shows_for_any_focus_reason` (fields show the ring for every focus) |
-
-Widget files stay until the widget interface is removed.
 
 ## S04
 
@@ -76,8 +76,7 @@ Navigation state, title bar tabs, page host, global shortcuts
 | page keys from outside the scroll area (`test_page_down_scrolls_from_a_control_outside_the_scroll_area`) | `test_page_keys_on_the_title_bar_scroll_the_page` |
 | global shortcuts (`TestShortcuts`: Ctrl+K, Ctrl+, , back on detail) | `test_shortcuts_change_pages`, `test_back_shortcut_only_where_back_exists`, `test_shortcuts_are_off_while_a_dialog_is_open` |
 
-Card, reader and zoom shortcuts come with their pages. Widget files stay until
-the widget interface is removed.
+Card, reader and zoom shortcuts come with their pages.
 
 ## S05
 
@@ -156,8 +155,8 @@ Periodic save and source defaults (`test_controller_flush.py`,
 | `test_app_state_flush.py::TestPeriodicSave::test_a_tick_writes_on_the_background_thread` | `test_controller_flush.py`, same name |
 | `test_app_state_flush.py::TestPeriodicSave::test_a_tick_after_a_reload_saves_the_new_state` | `test_a_tick_saves_the_current_state_object` (the state object replaced directly; the reload half comes with S39) |
 
-Added without a widget counterpart: the constants match the widget
-interface's (removed with it), the launcher repairs before it seeds and both
+Added without a widget counterpart: the constants keep the widget
+interface's values, the launcher repairs before it seeds and both
 run before the event bus exists, the save timer's interval, the timer stopped
 before the final save, and a failing tick.
 
@@ -697,7 +696,7 @@ Not needed:
   from the geometry.
 - `pages/test_reader_lazy_loading.py::TestPixmapCache::test_decodes_off_thread_and_delivers_on_gui_thread`
   and `test_reset_makes_results_stale`: they test `PageLoader`, which
-  is reused unchanged (its widget tests stay).
+  is reused unchanged (its tests are in `reader/test_page_files.py`).
 
 ## S52
 
@@ -1529,7 +1528,8 @@ installer dialog (step, bar, details, Cancel, the result kept in the
 notifications) and the logs folder. The widget's streaming install
 function (`_install_playwright_browsers_stream`) and its strategies are
 used unchanged, so `TestStreamingInstaller`, `TestCheckPlaywrightBrowsers`
-and `TestResolveInstallStrategies` keep covering them.
+and `TestResolveInstallStrategies` keep covering them
+(`tests/unit/gui/test_playwright_install.py`).
 
 | Widget test or row | Qt Quick tests |
 |---|---|
@@ -1815,8 +1815,8 @@ slice is proven on macOS itself.
 
 The widget tests no slice named yet, and every test under
 `tests/integration/`. "Kept" means the test checks code both interfaces
-use and stays when the widget interface goes; "retired" means it checks
-only the widget interface. Every interface feature and its tests are
+used and stayed when the widget interface went; "retired" means it
+checked only the widget interface. Every interface feature and its tests are
 listed in `parity_rows.py`, checked by `test_parity_rows.py`.
 
 | Widget test | Qt Quick counterpart |
@@ -1833,9 +1833,9 @@ listed in `parity_rows.py`, checked by `test_parity_rows.py`.
 | `theme/test_subscriptions.py` | retired: the widget theme subscribers; QML binds to `Theme`, `test_appearance.py::test_set_theme_stores_and_signals_once` |
 | `theme/test_tokens.py` | retired: the widget tokens; status labels and order are pinned by `test_strings.py::test_status_order_and_labels_match_the_current_interface` |
 
-`test_launch_gui_state.py` checks `launch_gui`, which stays. The tests
-that name the window check what `launch_gui` hands to it; when the widget
-window goes they are pointed at the Qt Quick start. The notices shown
+`test_launch_gui_state.py` checks `launch_gui`, which stayed. The tests
+that named the window check what `launch_gui` hands to it; since S63 they
+run on the Qt Quick start. The notices shown
 after the window are the Qt Quick first-run sequence.
 
 | Widget test | Qt Quick counterpart |
