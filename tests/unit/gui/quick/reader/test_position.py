@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from memanga.gui.pages.reader_layout import Anchor
+from memanga.gui.quick.reader.layout import Anchor
 from memanga.gui.quick.reader.position import (START_OFFSET, Saved, read_saved, record_for,
                                                record_for_view)
 

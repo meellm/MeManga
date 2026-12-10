@@ -10,8 +10,8 @@ from dataclasses import replace
 
 import pytest
 
-from memanga.gui.pages.reader_layout import Anchor
-from memanga.gui.pages.reader_pages import DECODE_TOO_LARGE
+from memanga.gui.quick.reader.layout import Anchor
+from memanga.gui.quick.reader.page_files import DECODE_TOO_LARGE
 from memanga.gui.quick.reader.image_cache import ImageCache
 from memanga.gui.quick.reader import paged as paged_module
 from memanga.gui.quick.reader import retired
@@ -402,19 +402,83 @@ def test_an_error_taking_a_page_is_logged_and_kept_in(strip, monkeypatch, caplog
     assert any("could not take page" in r.getMessage() for r in caplog.records)
 
 
+def _functions(tree):
+    """``Class.method`` or ``function`` -> its node, nested ones by their
+    full dotted name."""
+    import ast
+
+    found = {}
+
+    def visit(node, prefix):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                name = f"{prefix}{child.name}"
+                if not isinstance(child, ast.ClassDef):
+                    found[name] = child
+                visit(child, name + ".")
+            else:
+                visit(child, prefix)
+
+    visit(tree, "")
+    return found
+
+
+def _called(node, name):
+    """Whether ``node`` calls ``name`` (as ``name(...)`` or ``x.name(...)``)."""
+    import ast
+
+    return any(isinstance(call, ast.Call) and (
+        (isinstance(call.func, ast.Name) and call.func.id == name)
+        or (isinstance(call.func, ast.Attribute) and call.func.attr == name))
+        for call in ast.walk(node))
+
+
+def _callers(functions, name):
+    return {qualified for qualified, node in functions.items()
+            if qualified.rsplit(".", 1)[-1] != name and _called(node, name)}
+
+
 def test_reader_never_scales_images_on_the_interface_thread():
     """Pages are decoded at their raster size on the workers; the window
-    and the page provider only look images up and cut tiles."""
+    and the page provider only look images up and cut tiles. The one
+    scaling call is the page loader's, and it runs on the loader's pool:
+    ``scale_page`` <- ``render_page`` <- ``PageLoader._render_and_emit``
+    <- ``PageLoader._run``, which is only handed to the pool's submit."""
+    import ast
     from pathlib import Path
 
     import memanga.gui.quick as quick
 
     root = Path(quick.__file__).parent
+    loader = root / "reader" / "page_files.py"
     sources = [*sorted((root / "reader").glob("*.py")),
                *sorted((root / "providers").glob("page*.py"))]
-    assert len(sources) >= 6
+    assert len(sources) >= 6 and loader in sources
     for source in sources:
-        assert "scaled(" not in source.read_text(encoding="utf-8"), source.name
+        if source != loader:
+            assert "scaled(" not in source.read_text(encoding="utf-8"), source.name
+
+    text = loader.read_text(encoding="utf-8")
+    tree = ast.parse(text)
+    functions = _functions(tree)
+    scaling = [call for call in ast.walk(tree) if isinstance(call, ast.Call)
+               and isinstance(call.func, ast.Attribute) and call.func.attr == "scaled"]
+    assert len(scaling) == text.count("scaled(") == 1
+    assert _callers(functions, "scaled") == {"scale_page"}
+    assert _callers(functions, "scale_page") == {"render_page"}
+    assert _callers(functions, "render_page") == {"PageLoader._render_and_emit"}
+    assert _callers(functions, "_render_and_emit") == {"PageLoader._run"}
+    # The loader's ``_run`` is never called directly, only given to its
+    # pool, once.
+    assert _callers(functions, "_run") == set()
+    (page_loader,) = [node for node in tree.body
+                      if isinstance(node, ast.ClassDef) and node.name == "PageLoader"]
+    runs = [node for node in ast.walk(page_loader)
+            if isinstance(node, ast.Attribute) and node.attr == "_run"]
+    handed = [call.args[0] for call in ast.walk(functions["PageLoader.request"])
+              if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+              and call.func.attr == "submit"]
+    assert len(runs) == 1 and handed == runs
 
 
 # ── S52: the saved place, failed slots, Retry ───────────────────────

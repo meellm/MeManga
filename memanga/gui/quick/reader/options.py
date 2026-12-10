@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...pages.reader_layout import DEFAULT_FIT, FITS
+from .layout import DEFAULT_FIT, FITS
 from .strip import STRIP_GAPS, STRIP_WIDTHS
 
 VIEW_MODES = ("continuous", "single", "double")

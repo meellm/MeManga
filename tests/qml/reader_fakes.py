@@ -32,13 +32,13 @@ class Readers:
     (page, width, height). ``close()`` closes every reader made."""
 
     def __init__(self, quick_services, tmp_path, monkeypatch):
-        from memanga.gui.pages import reader_pages
+        from memanga.gui.quick.reader import page_files
 
         self._services = quick_services
         self._tmp_path = tmp_path
         self._made = []
         self.queued = []
-        real_request = reader_pages.PageLoader.request
+        real_request = page_files.PageLoader.request
         queued = self.queued
 
         def request(loader, index, ref, width, height):
@@ -47,7 +47,7 @@ class Readers:
                 queued.append((index, width, height))
             return taken
 
-        monkeypatch.setattr(reader_pages.PageLoader, "request", request)
+        monkeypatch.setattr(page_files.PageLoader, "request", request)
 
     def make(self, mode="continuous", page=None, wide=None, chrome=None, special=None,
              clock=None, fs_timer=None):

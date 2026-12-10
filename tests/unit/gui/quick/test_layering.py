@@ -46,12 +46,20 @@ FILE_RULES = {
     "viewmodels/reader_fullscreen.py": {"QtCore": ANY},
     # Why sources failed is plain text work.
     "core/search_failures.py": {},
+    # The reader's page geometry is pure maths on integer sizes.
+    "reader/layout.py": {},
 }
 # Single files that may import more than their layer.
-EXTRA = {"platform/pickers.py": {"QtWidgets": ANY}}
+EXTRA = {
+    "platform/pickers.py": {"QtWidgets": ANY},
+    # PDF chapters are indexed and rendered with Qt PDF (imported lazily).
+    "reader/page_files.py": {"QtPdf": ANY},
+}
 
 WIDGET_MODULES = ("app", "pages", "components", "theme", "focus")
-ALLOWED_WIDGET_MODULES = {"memanga.gui.pages.reader_layout", "memanga.gui.pages.reader_pages"}
+# The moved reader modules' old names: they import the Qt Quick ones and
+# go with the widget interface.
+OLD_READER_NAMES = {GUI / "pages" / "reader_layout.py", GUI / "pages" / "reader_pages.py"}
 BLOCKING = {"requests", "subprocess"}
 
 
@@ -129,11 +137,6 @@ def test_quick_modules_import_only_their_layers_qt(path):
 
 
 def _is_widget_module(module: str) -> bool:
-    # A name imported from an allowed module ("reader_pages.ChapterIndexer")
-    # is part of that module.
-    if any(module == allowed or module.startswith(f"{allowed}.")
-           for allowed in ALLOWED_WIDGET_MODULES):
-        return False
     return any(module == f"memanga.gui.{name}" or module.startswith(f"memanga.gui.{name}.")
                for name in WIDGET_MODULES)
 
@@ -147,9 +150,9 @@ def test_quick_never_imports_the_widget_interface(path):
 def test_widget_module_check_reads_relative_and_allowed_imports():
     assert _is_widget_module("memanga.gui.app")
     assert _is_widget_module("memanga.gui.pages.reader")
-    assert not _is_widget_module("memanga.gui.pages.reader_layout")
-    assert not _is_widget_module("memanga.gui.pages.reader_pages.ChapterIndexer")
-    assert _is_widget_module("memanga.gui.pages.reader_pages_extra")
+    # The reader modules' old names are no way around the rule.
+    assert _is_widget_module("memanga.gui.pages.reader_layout")
+    assert _is_widget_module("memanga.gui.pages.reader_pages.ChapterIndexer")
     assert not _is_widget_module("memanga.gui.workers")
     assert not _is_widget_module("memanga.gui.themes")
 
@@ -157,7 +160,7 @@ def test_widget_module_check_reads_relative_and_allowed_imports():
 def test_only_the_entry_points_import_quick():
     entry_points = {GUI / "__init__.py", GUI / "__main__.py"}
     for path in sorted(GUI.rglob("*.py")):
-        if path.is_relative_to(QUICK) or path in entry_points:
+        if path.is_relative_to(QUICK) or path in entry_points or path in OLD_READER_NAMES:
             continue
         used = [m for m in _imported_modules(path)
                 if m == "memanga.gui.quick" or m.startswith("memanga.gui.quick.")]

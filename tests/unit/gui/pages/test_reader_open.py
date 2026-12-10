@@ -391,7 +391,7 @@ def _reader_warnings(caplog, name):
             if r.name == name and r.levelno == logging.WARNING]
 
 
-INDEX_LOG = "memanga.gui.pages.reader_pages"
+INDEX_LOG = "memanga.gui.quick.reader.page_files"
 READER_LOG = "memanga.gui.pages.reader"
 
 

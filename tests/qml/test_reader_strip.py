@@ -52,11 +52,11 @@ class Gate:
     """Page decodes wait here until ``release()`` (at most GATE_S)."""
 
     def __init__(self, monkeypatch):
-        from memanga.gui.pages import reader_pages
+        from memanga.gui.quick.reader import page_files
 
-        self._real = reader_pages.render_page
+        self._real = page_files.render_page
         self._event = threading.Event()
-        monkeypatch.setattr(reader_pages, "render_page", self._render)
+        monkeypatch.setattr(page_files, "render_page", self._render)
 
     def _render(self, *args, **kwargs):
         self._event.wait(GATE_S)
@@ -71,19 +71,19 @@ def make_reader(quick_services, tmp_path, monkeypatch):
     """make_reader(special=None): the reader over one series whose chapter
     1 is the test CBZ; the page lookups record their thread and the page
     requests their index (``requested``)."""
-    from memanga.gui.pages import reader_pages
+    from memanga.gui.quick.reader import page_files
     from memanga.gui.quick.viewmodels.reader import ReaderViewModel
     from memanga.state import State
 
     made = []
     requested = []
-    real_request = reader_pages.PageLoader.request
+    real_request = page_files.PageLoader.request
 
     def request(self, index, ref, width, height):
         requested.append(index)
         return real_request(self, index, ref, width, height)
 
-    monkeypatch.setattr(reader_pages.PageLoader, "request", request)
+    monkeypatch.setattr(page_files.PageLoader, "request", request)
 
     def make(special=None):
         config = Config({"manga": [dict(m) for m in LIBRARY]})

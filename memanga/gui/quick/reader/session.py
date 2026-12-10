@@ -40,7 +40,7 @@ from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from ...pages.reader_pages import ChapterIndexer, FilesInUse, IndexJob, PageRef, index_chapter
+from .page_files import ChapterIndexer, FilesInUse, IndexJob, PageRef, index_chapter
 from ...tracker_texts import LABELS, PROVIDERS
 from . import artifact
 from .chapters import Order, sort_key

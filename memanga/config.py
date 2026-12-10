@@ -1074,7 +1074,7 @@ CONFIG_KEYS = {
     # (gui/quick/platform/chrome_select.py).
     "gui.native_title_bar": {"kind": "bool"},
     "reader.remove_after_read": {"kind": "bool"},
-    # Choices match the reader's options (gui/pages/reader_layout.py).
+    # Choices match the reader's options (gui/quick/reader/layout.py).
     "reader.direction": {"kind": "choice", "choices": ("rtl", "ltr")},
     "reader.fit": {"kind": "choice",
                    "choices": ("page", "width", "height", "original")},

@@ -14,8 +14,8 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QObject, Signal
 
-from memanga.gui.pages.reader_layout import Anchor
-from memanga.gui.pages.reader_pages import IndexJob, index_chapter
+from memanga.gui.quick.reader.layout import Anchor
+from memanga.gui.quick.reader.page_files import IndexJob, index_chapter
 from memanga.gui.quick.reader import retired
 from memanga.gui.quick.reader import session as session_module
 from memanga.gui.quick.reader.position import PagedPlace, Saved
@@ -26,7 +26,7 @@ TITLE = "Test Manga"
 MANGA = {"title": TITLE, "url": "https://mock.test/m/1", "source": "mock.test",
          "status": "reading", "mode": "manual"}
 GROUP_A = "0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"
-INDEX_LOG = "memanga.gui.pages.reader_pages"
+INDEX_LOG = "memanga.gui.quick.reader.page_files"
 
 
 class Held:
@@ -34,14 +34,14 @@ class Held:
     until it is released, then index the real file."""
 
     def __init__(self, monkeypatch):
-        from memanga.gui.pages import reader_pages
+        from memanga.gui.quick.reader import page_files
 
-        self._real = reader_pages.index_chapter_file
+        self._real = page_files.index_chapter_file
         self._lock = threading.Lock()
         self._events: dict[tuple[str, str], threading.Event] = {}
         self._open = False
         self.threads: list[str] = []
-        monkeypatch.setattr(reader_pages, "index_chapter_file", self._index)
+        monkeypatch.setattr(page_files, "index_chapter_file", self._index)
 
     def _event(self, kind: str, path: Path) -> threading.Event:
         with self._lock:
@@ -258,18 +258,18 @@ def test_a_corrupt_archive_fails_with_one_warning(make_session, library, qtbot, 
 
 def test_an_index_error_fails_and_a_later_open_works(make_session, library, qtbot,
                                                      monkeypatch):
-    from memanga.gui.pages import reader_pages
+    from memanga.gui.quick.reader import page_files
 
-    real = reader_pages.index_chapter_file
+    real = page_files.index_chapter_file
 
     def broken(path, cancelled=None):
         raise RuntimeError("broken archive reader")
 
-    monkeypatch.setattr(reader_pages, "index_chapter_file", broken)
+    monkeypatch.setattr(page_files, "index_chapter_file", broken)
     session = make_session()
     session.open(MANGA, TITLE, "1", entering=True)
     qtbot.waitUntil(lambda: session.state == FAILED, timeout=10_000)
-    monkeypatch.setattr(reader_pages, "index_chapter_file", real)
+    monkeypatch.setattr(page_files, "index_chapter_file", real)
     session.open(MANGA, TITLE, "2", entering=False)
     qtbot.waitUntil(lambda: session.state == OPEN, timeout=10_000)
     assert len(session.pages) == 3

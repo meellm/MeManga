@@ -614,7 +614,7 @@ class TestRenderPage:
 def _reader_warnings(caplog):
     import logging
     return [r.getMessage() for r in caplog.records
-            if r.name == "memanga.gui.pages.reader_pages"
+            if r.name == "memanga.gui.quick.reader.page_files"
             and r.levelno == logging.WARNING]
 
 
@@ -868,10 +868,10 @@ class TestPdfFallback:
         ])
         ref = self._pages(pdf)[0]
         with caplog.at_level(logging.WARNING,
-                             logger="memanga.gui.pages.reader_pages"):
+                             logger="memanga.gui.quick.reader.page_files"):
             assert decode_page(ref).isNull()
         warnings = [r for r in caplog.records
-                    if r.name == "memanga.gui.pages.reader_pages"
+                    if r.name == "memanga.gui.quick.reader.page_files"
                     and r.levelno == logging.WARNING]
         assert len(warnings) == 1
         assert "c.pdf" in warnings[0].getMessage()
@@ -1126,10 +1126,10 @@ class TestPdfFallback:
         (ref,) = index_chapter_file(pdf)
         assert ref.kind == KIND_PDF_FORM
         with caplog.at_level(logging.WARNING,
-                             logger="memanga.gui.pages.reader_pages"):
+                             logger="memanga.gui.quick.reader.page_files"):
             assert decode_page(ref).isNull()
         warnings = [r.getMessage() for r in caplog.records
-                    if r.name == "memanga.gui.pages.reader_pages"
+                    if r.name == "memanga.gui.quick.reader.page_files"
                     and r.levelno == logging.WARNING]
         assert len(warnings) == 1
         assert "no appearance to draw" in warnings[0]
@@ -1193,10 +1193,10 @@ class TestPdfFallback:
         (ref,) = index_chapter_file(pdf)
         assert ref.kind == KIND_PDF_FORM
         with caplog.at_level(logging.WARNING,
-                             logger="memanga.gui.pages.reader_pages"):
+                             logger="memanga.gui.quick.reader.page_files"):
             assert decode_page(ref).isNull()
         warnings = [r.getMessage() for r in caplog.records
-                    if r.name == "memanga.gui.pages.reader_pages"
+                    if r.name == "memanga.gui.quick.reader.page_files"
                     and r.levelno == logging.WARNING]
         assert len(warnings) == 1
         assert "1 filled-in form field(s)" in warnings[0]
@@ -2751,9 +2751,9 @@ class TestPdfRenderLane:
 
         def warnings():
             return [r.getMessage() for r in caplog.records
-                    if r.name == "memanga.gui.pages.reader_pages"
+                    if r.name == "memanga.gui.quick.reader.page_files"
                     and r.levelno == logging.WARNING]
-        caplog.set_level(logging.WARNING, logger="memanga.gui.pages.reader_pages")
+        caplog.set_level(logging.WARNING, logger="memanga.gui.quick.reader.page_files")
         inline = []
         for ref in (bad, missing):
             caplog.clear()
@@ -2887,7 +2887,7 @@ class TestPdfRenderLane:
             raise RuntimeError("no thread")
         monkeypatch.setattr(rp, "_new_render_lane", refuse)
         before = set(rp.live_lanes())
-        caplog.set_level(logging.WARNING, logger="memanga.gui.pages.reader_pages")
+        caplog.set_level(logging.WARNING, logger="memanga.gui.quick.reader.page_files")
         files = rp.FilesInUse()
         loader, got = _lane_loader(files)
         try:

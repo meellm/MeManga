@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ...pages.reader_layout import (ZOOM_LADDER, Anchor, capture_anchor, centred_pin,
+from .layout import (ZOOM_LADDER, Anchor, capture_anchor, centred_pin,
                                      strip_pin_scroll, zoom_step)
 
 ZOOM_SETTLE_MS = 150

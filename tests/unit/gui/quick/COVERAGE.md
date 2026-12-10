@@ -834,8 +834,8 @@ Zoom, the reader's own wheel, drag pan and pinch.
 | `pages/test_reader_view_options.py::TestToolbarControls::test_zoom_in_stops_at_the_strip_height_limit` | `reader/test_window_zoom.py::test_zoom_in_stops_at_the_strip_height_limit` |
 | `pages/test_reader_open.py::TestZoomWhileOpening::test_the_label_and_the_pages_follow_the_keys` | `test_reader_vm.py::test_the_zoom_keys`, `test_a_zoom_on_a_failed_chapter_changes_the_label_only`, `tests/qml/test_reader_zoom.py::test_the_zoom_keys_on_the_page_and_on_a_bar_control` |
 | `pages/test_reader_open.py::TestZoomWhileOpening::test_a_chapter_that_fails_keeps_the_level_in_the_label` | `test_reader_vm.py::test_a_zoom_on_a_failed_chapter_changes_the_label_only` |
-| `pages/test_reader_layout.py::TestZoomLadder` | `reader/test_zoom.py::test_label`, `test_can_step` (the ladder itself stays covered by the widget suite) |
-| `pages/test_reader_layout.py::TestPins` | `reader/test_zoom.py::test_a_strip_pin_keeps_the_page_point_under_the_pointer`, `test_a_paged_pin_keeps_the_page_point_under_the_pointer` (the module stays covered by the widget suite) |
+| `pages/test_reader_layout.py::TestZoomLadder` | `reader/test_zoom.py::test_label`, `test_can_step`; the ladder itself: `reader/test_layout.py::TestZoomLadder` (moved with the module in S63) |
+| `pages/test_reader_layout.py::TestPins` | `reader/test_zoom.py::test_a_strip_pin_keeps_the_page_point_under_the_pointer`, `test_a_paged_pin_keeps_the_page_point_under_the_pointer`; the module: `reader/test_layout.py::TestPins` (moved with the module in S63) |
 | (no widget test) the plain wheel, the drag and the pinch | `reader/test_input.py`, `test_reader_vm.py::test_a_plain_wheel_scrolls_as_the_users_move`, `test_a_drag_pans_from_where_it_began`, `test_a_pinch_zooms_to_the_nearest_rung`, `tests/qml/test_reader_zoom.py::test_a_plain_wheel_scrolls_the_strip_at_once`, `test_a_left_drag_pans_past_the_threshold` |
 | (no widget test) entering sets 100 % | `test_reader_vm.py::test_entering_sets_100_and_another_chapter_keeps_the_zoom`, `reader/test_window_zoom.py::test_a_zoom_stays_through_another_chapter` |
 
@@ -1962,3 +1962,11 @@ the widget warning box (`test_invalid_setting_is_shown_and_the_app_starts`,
 `test_passed_objects_reach_the_window`) set `MEMANGA_UI=widgets`. Qt Quick
 shows the same notices in its first run sequence (`test_first_run_core.py`,
 `test_first_run_vm.py`).
+
+## S63
+
+The reader's page geometry and page files leave the widget package:
+`memanga/gui/pages/reader_layout.py` is `memanga/gui/quick/reader/layout.py`
+and `reader_pages.py` is `reader/page_files.py`. Their test moves with
+them: `pages/test_reader_layout.py` is `reader/test_layout.py`, unchanged
+but for the import.

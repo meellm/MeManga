@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 
-from ...pages.reader_layout import ZOOM_LADDER, max_strip_zoom, zoom_step
+from .layout import ZOOM_LADDER, max_strip_zoom, zoom_step
 from . import zoom as zooming
 from .strip import STRIP_GAPS, column_width
 

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from ...pages.reader_layout import (Anchor, dominant_page, page_at_fraction, resolve_anchor,
+from .layout import (Anchor, dominant_page, page_at_fraction, resolve_anchor,
                                      step_view, view_index)
 from . import paged
 from .options import READER_OPTIONS, VIEW_MODES

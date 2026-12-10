@@ -17,7 +17,7 @@ import logging
 import zipfile
 from pathlib import Path
 
-from ...pages.reader_pages import (
+from .page_files import (
     IMAGE_EXTENSIONS,
     KIND_IMAGE,
     KIND_ZIP,

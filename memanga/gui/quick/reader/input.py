@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 
-from ...pages.reader_layout import nearest_zoom
+from .layout import nearest_zoom
 from .turning import KEY, REPEAT
 
 # A wheel notch scrolls this many px per line of the platform's

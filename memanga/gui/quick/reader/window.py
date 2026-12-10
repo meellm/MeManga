@@ -33,9 +33,9 @@ from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QImage
 
 from ....image_limits import exceeds_pixel_limit
-from ...pages.reader_layout import (Anchor, capture_anchor, dominant_page, raster_size,
+from .layout import (Anchor, capture_anchor, dominant_page, raster_size,
                                      resolve_anchor, view_index, visible_range)
-from ...pages.reader_pages import DECODE_TOO_LARGE, FilesInUse, PageLoader, PageRef
+from .page_files import DECODE_TOO_LARGE, FilesInUse, PageLoader, PageRef
 from . import paged
 from .image_cache import ImageCache
 from .options import BUILT_INS, PAGED_MODES, VIEW_MODES

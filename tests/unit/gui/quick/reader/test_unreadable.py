@@ -5,7 +5,7 @@ from __future__ import annotations
 import io
 import zipfile
 
-from memanga.gui.pages.reader_pages import (
+from memanga.gui.quick.reader.page_files import (
     KIND_IMAGE,
     KIND_PDF_RENDER,
     KIND_ZIP,
@@ -72,8 +72,8 @@ def test_nothing_readable_stays_empty_and_other_cases_are_kept(tmp_path):
 
 
 def test_the_stand_in_fails_to_decode(qapp, tmp_path):
-    from memanga.gui.pages import reader_pages
+    from memanga.gui.quick.reader import page_files
 
     path = _cbz(tmp_path / "c.cbz", [("p1.png", _png()), ("p2.png", b"garbage")])
     pages = keep_unreadable(index_chapter(path, False), path, False)
-    assert reader_pages._decode(pages[1]).isNull()
+    assert page_files._decode(pages[1]).isNull()

@@ -17,7 +17,7 @@ provides ``_refresh`` and ``_owning``.
 
 from __future__ import annotations
 
-from ...pages.reader_layout import view_index
+from ..reader.layout import view_index
 from ..reader import seek
 from ..reader.session import OPEN
 

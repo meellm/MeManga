@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ...pages.reader_layout import Anchor, view_index
+from .layout import Anchor, view_index
 
 # A place above this fraction of the first page is the start: no record.
 START_OFFSET = 0.02

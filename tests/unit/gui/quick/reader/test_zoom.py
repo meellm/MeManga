@@ -1,12 +1,12 @@
 """The zoom's label, steps and pins (no Qt): a point pinned at one zoom
 is under the same view point at another (the widget reader's
-test_reader_layout pins)."""
+test_layout pins)."""
 
 from __future__ import annotations
 
 import pytest
 
-from memanga.gui.pages.reader_layout import capture_anchor
+from memanga.gui.quick.reader.layout import capture_anchor
 from memanga.gui.quick.reader import paged
 from memanga.gui.quick.reader import zoom
 from memanga.gui.quick.reader.strip import lay_out

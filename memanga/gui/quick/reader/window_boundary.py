@@ -1,7 +1,7 @@
 """The page window at the chapter's ends: the paged layouts' end and start
 panels, the room under the strip's last page for its end panel, and what
 the read rule asks of the strip (the widget reader's ``_enter_boundary``,
-``_leave_boundary``, ``_at_strip_bottom`` and ``reader_layout``'s
+``_leave_boundary``, ``_at_strip_bottom`` and ``layout``'s
 ``strip_read`` and ``page_end``).
 
 While a paged panel shows (``boundary``), the window shows no pages and
@@ -17,8 +17,8 @@ A mixin of :class:`window.PageWindow`, which holds ``boundary``,
 
 from __future__ import annotations
 
-from ...pages.reader_layout import page_end as layout_page_end
-from ...pages.reader_layout import strip_read as layout_strip_read
+from .layout import page_end as layout_page_end
+from .layout import strip_read as layout_strip_read
 from .strip import StripGeometry
 
 BOUNDARIES = ("start", "end")

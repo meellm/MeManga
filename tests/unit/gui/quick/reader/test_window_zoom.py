@@ -10,7 +10,7 @@ import logging
 
 import pytest
 
-from memanga.gui.pages.reader_layout import Anchor, capture_anchor, resolve_anchor
+from memanga.gui.quick.reader.layout import Anchor, capture_anchor, resolve_anchor
 from memanga.gui.quick.reader import paged
 from memanga.gui.quick.reader.position import Saved
 from memanga.gui.quick.reader.window import PREVIEW, SHARP

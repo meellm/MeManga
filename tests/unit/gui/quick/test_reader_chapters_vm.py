@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import Qt
 
-from memanga.gui.pages.reader_layout import Anchor
+from memanga.gui.quick.reader.layout import Anchor
 from memanga.gui.quick.reader.position import Saved
 from memanga.gui.quick.reader.session import FAILED, OPEN
 from memanga.gui.quick.reader.window import PageWindow

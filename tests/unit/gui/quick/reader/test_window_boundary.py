@@ -141,7 +141,7 @@ def test_the_tail_stays_from_chapter_to_chapter_and_paged_ignores_it(window_of):
 
 
 def test_nothing_is_read_while_restoring_or_without_a_layout(qapp):
-    from memanga.gui.pages.reader_layout import Anchor
+    from memanga.gui.quick.reader.layout import Anchor
     from memanga.gui.quick.reader.position import Saved
 
     s = Strip(pages(40), viewport=None, saved=Saved(anchor=Anchor(39, 0.5)))

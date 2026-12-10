@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QColor, QImage
 
-from memanga.gui.pages.reader_pages import PageRef
+from memanga.gui.quick.reader.page_files import PageRef
 
 
 class FakeLoader(QObject):

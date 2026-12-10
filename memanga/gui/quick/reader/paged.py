@@ -14,8 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 
-from ...pages.reader_layout import build_views, paged_viewport
-from ...pages.reader_layout import view_sizes as fitted_sizes
+from .layout import build_views, paged_viewport
+from .layout import view_sizes as fitted_sizes
 
 # Space around a paged view, per side (the prototype's).
 PAGED_PADDING = 18

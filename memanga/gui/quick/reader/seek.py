@@ -33,7 +33,7 @@ def _pages(first: int, last: int) -> str:
 
 
 def _view_index(views: Sequence[tuple[int, int]], page: int) -> int:
-    """The view holding ``page`` (``reader_layout.view_index``)."""
+    """The view holding ``page`` (``layout.view_index``)."""
     firsts = [first for first, _last in views]
     return max(0, min(len(views) - 1, bisect_right(firsts, page) - 1))
 

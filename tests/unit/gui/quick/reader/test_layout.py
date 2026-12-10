@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from memanga.gui.pages import reader_layout as rl
+from memanga.gui.quick.reader import layout as rl
 
 PORTRAIT = (1000, 1500)
 WIDE = (2000, 1500)

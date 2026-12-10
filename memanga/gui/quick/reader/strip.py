@@ -1,6 +1,6 @@
 """The continuous strip's geometry (no Qt): the column, each page's box
 and the content size. Page sizes follow the widget reader's rules
-(``reader_layout``); the column widths, side padding, gaps and bottom
+(``layout``); the column widths, side padding, gaps and bottom
 padding are the prototype's."""
 
 from __future__ import annotations
@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Sequence
 
 from ....image_limits import exceeds_pixel_limit
-from ...pages.reader_layout import STRIP_MIN_WIDTH, strip_offsets, strip_page_size
+from .layout import STRIP_MIN_WIDTH, strip_offsets, strip_page_size
 
 STRIP_WIDTHS = {"narrow": 520, "medium": 720, "wide": 960, "window": None}
 STRIP_SIDE = 16

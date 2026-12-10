@@ -8,7 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 
-from ...pages.reader_layout import prefetch_window, raster_size, visible_range
+from .layout import prefetch_window, raster_size, visible_range
 from .paged import view_sizes
 
 PAGE_PREFETCH_AHEAD = 3

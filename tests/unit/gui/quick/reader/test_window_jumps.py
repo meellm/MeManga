@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import pytest
 
-from memanga.gui.pages.reader_layout import Anchor
+from memanga.gui.quick.reader.layout import Anchor
 from memanga.gui.quick.reader.position import Saved
 
 from .page_fakes import pages
