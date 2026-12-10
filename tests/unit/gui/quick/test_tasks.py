@@ -46,6 +46,22 @@ def test_exception_reaches_failed_and_is_logged(event_bus, caplog):
     assert any(r.exc_info for r in caplog.records)
 
 
+def test_a_cancelled_task_reaches_failed_without_a_warning(event_bus, caplog):
+    # The downloader's cancel event ends a fetch with InterruptedError: a
+    # cancel, not a failure to report.
+    tasks = Tasks(event_bus, FakeWorker())
+    errors = []
+
+    def cancelled():
+        raise InterruptedError("Download cancelled")
+
+    with caplog.at_level(logging.DEBUG, logger="memanga.gui.quick"):
+        tasks.run(cancelled, errors.append, errors.append)
+        event_bus.poll()
+    assert [type(error) for error in errors] == [InterruptedError]
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
 def test_no_failed_callback_is_quiet(event_bus):
     tasks = Tasks(event_bus, FakeWorker())
     seen = []

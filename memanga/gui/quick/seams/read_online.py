@@ -300,22 +300,30 @@ class SourceReadOnline(_Setting):
         fetch = self._fetch
         events = getattr(self._controller, "events", None)
 
-        def job() -> Path:
+        def job() -> Path | _Broken:
             def pages(current: int, total: int) -> None:
                 if events is not None:
                     events.publish(PROGRESS_EVENT, {"token": token, "current": int(current),
                                                     "total": int(total)})
 
-            result = fetch(manga, chapter, work, output_format=FORMAT, state=None,
-                           progress_callback=pages, naming_template=None,
-                           cancel_event=stop, post_processing=None, allow_partial=False)
-            if result is None or not Path(result).is_dir():
-                raise OSError("no pages were written")
-            os.replace(result, folder)
+            # A failure is answered, not raised: the task runner would log
+            # each one with its traceback, a cancel too. ``broke`` reports.
+            try:
+                result = fetch(manga, chapter, work, output_format=FORMAT, state=None,
+                               progress_callback=pages, naming_template=None,
+                               cancel_event=stop, post_processing=None, allow_partial=False)
+                if result is None or not Path(result).is_dir():
+                    raise OSError("no pages were written")
+                os.replace(result, folder)
+            except Exception as error:  # noqa: BLE001 (answered to broke)
+                return _Broken(error)
             shutil.rmtree(work, ignore_errors=True)
             return folder
 
-        def fetched(_result: Any) -> None:
+        def fetched(result: Any) -> None:
+            if isinstance(result, _Broken):
+                broke(result.error)
+                return
             if self._end(token):
                 with self._lock:
                     self._held.add(folder)
@@ -328,8 +336,13 @@ class SourceReadOnline(_Setting):
             self.release(folder)
             if not self._end(token) or isinstance(error, InterruptedError):
                 return  # cancelled: nobody waits for it
-            logger.warning("Could not open chapter %s online", entry.get("number"),
-                           exc_info=error)
+            if expected_failure(error):
+                # The network or the source: one line says it.
+                logger.warning("Could not open chapter %s online: %s",
+                               entry.get("number"), error)
+            else:
+                logger.warning("Could not open chapter %s online", entry.get("number"),
+                               exc_info=error)
             failed(token, failure_text(error, chapter.source))
 
         self._background(job, fetched, broke)
@@ -363,6 +376,22 @@ class SourceReadOnline(_Setting):
             failed(error)
         else:
             done(result)
+
+
+class _Broken:
+    """A fetch that failed, answered as the job's result."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+
+def expected_failure(error: BaseException) -> bool:
+    """Whether ``error`` is how a fetch fails on the network or the source
+    (said in one line), not a fault of the code (logged with its
+    traceback). Network errors are OSErrors (requests' among them)."""
+    from ....downloader.errors import DownloaderError
+
+    return isinstance(error, (OSError, DownloaderError))
 
 
 def failure_text(error: BaseException, source: str) -> str:

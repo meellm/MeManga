@@ -4,11 +4,12 @@ own cache folder (the engine's chapter download is a fake here)."""
 
 from __future__ import annotations
 
+import logging
 import threading
 
 import pytest
 
-from memanga.downloader.errors import SourceUnavailableError
+from memanga.downloader.errors import DownloaderError, SourceUnavailableError
 from memanga.gui.quick.seams import read_online as ro
 from memanga.gui.quick.seams.read_online import FakeReadOnline, SourceReadOnline
 
@@ -201,6 +202,54 @@ def test_a_cancel_stops_the_fetch_and_nothing_answers(seam, root, fetch):
     assert fetch.calls[0][3]["cancel_event"].is_set()
     assert answers == []
     assert not (root / str(token)).exists() and not (root / f"w{token}").exists()
+
+
+def _through_the_task_runner(controller, root, fetch, clock, event_bus, inline=True):
+    from memanga.gui.quick.core.tasks import Tasks
+
+    from ..conftest import FakeWorker
+
+    worker = FakeWorker()
+    worker.inline = inline
+    tasks = Tasks(event_bus, worker)
+    seam = SourceReadOnline(controller, root=root, defer=_now, run=tasks.run, fetch=fetch,
+                            clock=clock)
+    return seam, worker
+
+
+@pytest.mark.parametrize("error, traceback", [
+    (OSError("Name or service not known"), False),
+    (DownloaderError("Failed to get pages: timed out"), False),
+    (SourceUnavailableError("busy", host="img.source.test", retry_after=60), False),
+    (RuntimeError("HTTP 500"), True),
+])
+def test_a_failure_is_logged_once(controller, root, fetch, clock, event_bus, caplog, error,
+                                  traceback):
+    # The network or the source failing is one line; a fault of the code
+    # keeps its traceback. The task runner logs nothing more.
+    seam, _worker = _through_the_task_runner(controller, root, fetch, clock, event_bus)
+    fetch.error = error
+    with caplog.at_level(logging.WARNING, logger="memanga.gui.quick"):
+        token, answers = _open(seam)
+        event_bus.poll()
+    assert [answer[:2] for answer in answers] == [("failed", token)]
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert [r.getMessage().split(":")[0] for r in warnings] == [
+        "Could not open chapter 12.5 online"]
+    assert bool(warnings[0].exc_info) is traceback
+
+
+def test_a_cancel_logs_no_warning(controller, root, fetch, clock, event_bus, caplog):
+    seam, worker = _through_the_task_runner(controller, root, fetch, clock, event_bus,
+                                            inline=False)
+    with caplog.at_level(logging.WARNING, logger="memanga.gui.quick"):
+        token, answers = _open(seam)
+        seam.cancel(token)
+        while worker.jobs_submitted:
+            worker.jobs_submitted.pop(0)()
+        event_bus.poll()
+    assert answers == []
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
 def test_the_fetch_publishes_its_pages_on_the_bus(seam, event_bus):

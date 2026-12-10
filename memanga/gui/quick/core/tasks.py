@@ -47,6 +47,10 @@ class Tasks:
         def job() -> None:
             try:
                 value = fn()
+            except InterruptedError as error:
+                # A cancel (the downloader's cancel event), not a failure.
+                logger.debug("Background task %d was cancelled", task_id)
+                events.publish(EVENT, {"id": task_id, "ok": False, "error": error})
             except Exception as error:
                 logger.warning("Background task %d failed", task_id, exc_info=True)
                 events.publish(EVENT, {"id": task_id, "ok": False, "error": error})
