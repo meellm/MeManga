@@ -5,6 +5,8 @@ only the GUI entry points import it."""
 from __future__ import annotations
 
 import ast
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -155,6 +157,30 @@ def test_widget_module_check_reads_relative_and_allowed_imports():
     assert _is_widget_module("memanga.gui.pages.reader_pages.ChapterIndexer")
     assert not _is_widget_module("memanga.gui.workers")
     assert not _is_widget_module("memanga.gui.themes")
+
+
+# The modules both interfaces share (outside the GUI entry points).
+SHARED = ("_subprocess.py", "cache.py", "cover_fallback.py", "download_events.py", "events.py",
+          "network_status.py", "tracker_detail.py", "tracker_import.py",
+          "tracker_import_texts.py", "tracker_service.py", "tracker_texts.py", "trash.py",
+          "workers.py")
+
+
+def test_shared_modules_load_without_the_widget_interface():
+    # A fresh interpreter: this one may have loaded the widgets already.
+    names = [f"memanga.gui.{name[:-3]}" for name in SHARED]
+    code = ("import sys\n"
+            f"for name in {names!r}:\n"
+            "    __import__(name)\n"
+            "print(' '.join(sorted(m for m in sys.modules if m.startswith('memanga.gui.')"
+            " or m == 'PySide6.QtWidgets')))\n")
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True,
+                          text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    loaded = done.stdout.split()
+    assert set(names) <= set(loaded)
+    used = [m for m in loaded if _is_widget_module(m) or m == "PySide6.QtWidgets"]
+    assert not used, f"loading the shared modules loads {used}"
 
 
 def test_only_the_entry_points_import_quick():

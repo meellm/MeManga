@@ -20,8 +20,6 @@ from typing import Optional, Tuple
 from PySide6.QtGui import QGuiApplication, QPixmap, QImage, QColor
 from PySide6.QtCore import Qt
 
-from . import theme as T
-
 logger = logging.getLogger(__name__)
 
 _COVERS_DIR_NAME = "covers"
@@ -95,7 +93,10 @@ class CoverCache:
 
     def get_placeholder(self, size: Tuple[int, int]) -> QPixmap:
         """Flat fill in the current theme's surface colour, shown while
-        a cover loads or when there is none."""
+        a cover loads or when there is none (the widget interface's; the
+        theme is read here so the module loads without it)."""
+        from . import theme as T
+
         key = (size[0], size[1], T.current_theme())
         if key not in self._placeholders:
             pm = QPixmap(size[0], size[1])
