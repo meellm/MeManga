@@ -1085,8 +1085,9 @@ class TestConfigKeys:
         from memanga.config import CONFIG_KEYS, Config, config_value_problem
         cfg = Config()
         # Issue #345: no default on purpose; unset keeps "all" for configs
-        # that already used email delivery.
-        unset = {"email.kindle_scope"}
+        # that already used email delivery. The title bar: unset is the
+        # system's own default, true and false are the user's choice.
+        unset = {"email.kindle_scope", "gui.native_title_bar"}
         for key in CONFIG_KEYS:
             if key in unset:
                 assert cfg.get(key) is None, key

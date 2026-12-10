@@ -89,7 +89,7 @@ class SettingsViewModel(QObject):
 
     def __init__(self, controller: Any = None, nav: Any = None, dialogs: Any = None, *,
                  pickers: Any = None, appearance: Any = None, app_settings: Any = None,
-                 mail: dict | None = None,
+                 general: dict | None = None, mail: dict | None = None,
                  advanced: dict | None = None, data: dict | None = None,
                  about: dict | None = None,
                  fields: dict | None = None,
@@ -100,7 +100,9 @@ class SettingsViewModel(QObject):
         self._nav = nav
         self._dialogs = dialogs
         self._fields = settings_fields.FIELDS if fields is None else fields
-        self._effects: list[tuple[frozenset, Callable]] = []
+        # Fields a tab binds for this page only (``bind_field``).
+        self._bound: dict[str, settings_fields.Field] = {}
+        self._effects: list[tuple[frozenset, Callable, bool]] = []
         self._notices: list[Callable] = []
         self._resets: list[Callable] = []
         self._built: list[str] = []
@@ -115,10 +117,12 @@ class SettingsViewModel(QObject):
             self.add_effect(keys, call)
         self._values = self._compute()
         # The tabs' own view-models are children.
-        # ``app_settings``: where the General tab clears a recorded
-        # window chrome failure.
+        # ``app_settings``: where the General tab reads and clears a
+        # recorded window chrome failure. ``general``: the system and its
+        # window system (``platform``, ``session``) the title bar's
+        # default depends on (tests replace them).
         self._general = GeneralSettings(self, controller, pickers, app_settings=app_settings,
-                                        parent=self)
+                                        **(general or {}), parent=self)
         self._reader = ReaderSettings(self, controller, appearance, parent=self)
         # ``mail``: the Kindle tab's mail functions (tests replace them).
         self._kindle = KindleSettings(self, controller, **(mail or {}), parent=self)
@@ -235,6 +239,8 @@ class SettingsViewModel(QObject):
             return False
         values, notes = settings_fields.prepare(self._draft, fields)
         before = self._saved
+        edited = {key for key in fields
+                  if key in self._draft and not self._same(key, self._draft[key])}
         try:
             settings_fields.write(controller.config, values, fields)
         except Exception as error:
@@ -246,7 +252,7 @@ class SettingsViewModel(QObject):
         self._errors = {}
         self._publish()
         changed = {key for key in self._saved if before.get(key) != self._saved[key]}
-        self._run_effects(changed)
+        self._run_effects(changed, edited)
         extra = notes + self._notice_texts()
         if extra:
             self._toast(" ".join([SAVED_WITH, *extra]), "warning", LONG_MS)
@@ -305,6 +311,7 @@ class SettingsViewModel(QObject):
             self._publish()
             return False
         values, _notes = settings_fields.prepare(draft, fields)
+        edited = {key for key in draft if not self._same(key, draft[key])}
         try:
             settings_fields.write(controller.config, values, fields)
         except Exception as error:
@@ -320,13 +327,16 @@ class SettingsViewModel(QObject):
         self._errors = {key: reason for key, reason in self._errors.items()
                         if key not in fields}
         self._publish()
-        self._run_effects(changed)
+        self._run_effects(changed, edited)
         return True
 
-    def add_effect(self, keys: Iterable[str], call: Callable[[dict], Any]) -> None:
+    def add_effect(self, keys: Iterable[str], call: Callable[[dict], Any], *,
+                   edited: bool = False) -> None:
         """``call(values)`` after a save that changed one of ``keys`` (and
-        after a reset)."""
-        self._effects.append((frozenset(keys), _weak(call)))
+        after a reset). With ``edited``: after a save in which the user
+        changed one of ``keys`` in the draft instead, whatever is read
+        back (a value shown from more than the config)."""
+        self._effects.append((frozenset(keys), _weak(call), bool(edited)))
 
     def add_notice(self, call: Callable[[Any], str]) -> None:
         """``call(config)`` -> "" or a sentence for the save toast."""
@@ -336,6 +346,12 @@ class SettingsViewModel(QObject):
         """``call()`` after a reset, before the draft is read again (a
         value kept outside the config goes back to its default)."""
         self._resets.append(_weak(call))
+
+    def bind_field(self, field: settings_fields.Field) -> None:
+        """Use ``field`` in place of the registered field of the same key
+        on this page only (a value whose reading or writing needs what
+        only its tab knows). Bind before the tab is registered."""
+        self._bound[field.key] = field
 
     def draft(self) -> dict:
         """The drafted values (a copy)."""
@@ -413,7 +429,8 @@ class SettingsViewModel(QObject):
     def _live_fields(self) -> dict:
         """The fields of the built tabs."""
         built = set(self._built)
-        return {key: field for key, field in self._fields.items() if field.tab in built}
+        return {key: self._bound.get(key, field) for key, field in self._fields.items()
+                if field.tab in built}
 
     def _read_new(self) -> None:
         if self._controller is None:
@@ -448,10 +465,10 @@ class SettingsViewModel(QObject):
                 return False
         return value == saved
 
-    def _run_effects(self, changed: set) -> None:
+    def _run_effects(self, changed: set, edited: set = frozenset()) -> None:
         values = dict(self._saved)
-        for keys, call in list(self._effects):
-            if keys & changed:
+        for keys, call, by_edit in list(self._effects):
+            if keys & (edited if by_edit else changed):
                 try:
                     call(values)
                 except Exception:
@@ -486,7 +503,8 @@ class SettingsViewModel(QObject):
         self._draft = dict(self._saved)
         self._errors = {}
         self._publish()
-        self._run_effects(set().union(*(keys for keys, _call in self._effects)))
+        every = set().union(*(keys for keys, _call, _edited in self._effects))
+        self._run_effects(every, every)
         if had_hosts:
             self._toast(RESET_HOSTS, "success", LONG_MS)
         else:

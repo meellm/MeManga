@@ -1,20 +1,24 @@
 """Which window chrome a run uses, decided once before the window is made.
 
-The system frame (``WindowChrome``, "native") is never removed. A custom
-backend is used only when all of these hold, in this order:
+The system frame (``WindowChrome``, "native") is never removed. The
+config key ``gui.native_title_bar`` is read by presence: true is the
+system's title bar, false MeManga's own, a missing key this system's
+default. The first of these decides, in this order:
 
-1. ``MEMANGA_WINDOW_CHROME`` is not ``native`` (``custom`` forces the
-   backend and skips points 2 to 4);
-2. the config key ``gui.native_title_bar`` is not true;
-3. no failure is recorded in the application settings (``chrome/failed``);
-4. the last start that tried the backend reached its first frame (the
-   ``chrome/starting`` marker is clear);
-5. the platform has a backend and it is that platform's default
-   (``DEFAULTS``);
-6. the backend could be imported, made and installed.
+1. ``MEMANGA_WINDOW_CHROME``: ``native`` gives the system frame, ``custom``
+   the backend where one exists (points 2 to 6 are skipped);
+2. the key is true: the system frame;
+3. a failure is recorded in the application settings (``chrome/failed``),
+   or the last start that tried the backend did not reach its first frame
+   (the ``chrome/starting`` marker is set): the system frame, even when
+   the key is false, so a broken title bar can never lock a user out;
+4. the platform has no backend: the system frame;
+5. the key is false: the backend;
+6. the default of the platform and its window system (``default_for``).
 
-A backend becomes a platform's default only after it was tried on that
-system; until then the environment switch turns it on.
+A backend that cannot be imported, made or installed leaves the system
+frame. A backend becomes a default only after it passed on that system
+(Linux on X11 so far); elsewhere the setting turns it on.
 """
 
 from __future__ import annotations
@@ -46,7 +50,11 @@ STARTING_KEY = "chrome/starting"
 # A start that did not reach its first frame.
 FAILED_START = "start"
 
-DEFAULTS = {"linux": NATIVE, "win32": NATIVE, "darwin": NATIVE}
+# (platform key, window system) -> the chrome used while the key is
+# missing; any other pair gets the system frame. The window system is
+# ``QGuiApplication.platformName()`` ("xcb", "wayland", "windows",
+# "cocoa", "offscreen"...).
+DEFAULTS = {("linux", "xcb"): CUSTOM}
 BACKENDS = {
     "linux": "memanga.gui.quick.platform.chrome_linux:LinuxChrome",
     "win32": "memanga.gui.quick.platform.chrome_windows:WindowsChrome",
@@ -90,18 +98,24 @@ def has_backend(platform: str) -> bool:
     return platform_key(platform) in BACKENDS
 
 
-def decide(platform: str, env: Mapping[str, str] | None, native_setting: bool,
+def default_for(platform: str, session: str) -> str:
+    """The chrome of ``platform`` under the window system ``session``
+    while the config key is missing."""
+    return DEFAULTS.get((platform_key(platform), str(session or "")), NATIVE)
+
+
+def decide(platform: str, session: str, env: Mapping[str, str] | None, choice: bool | None,
            failed: bool, starting: bool) -> tuple[str, str]:
     """``(mode, reason)``: "native" or "custom", and why (``REASON_*``).
-    No side effects."""
-    key = platform_key(platform)
-    backend = key in BACKENDS
-    choice = str((env or {}).get(ENV, "")).strip().lower()
-    if choice == NATIVE:
+    ``choice`` is the config key: True, False or None (missing). No side
+    effects."""
+    backend = platform_key(platform) in BACKENDS
+    forced = str((env or {}).get(ENV, "")).strip().lower()
+    if forced == NATIVE:
         return NATIVE, REASON_ENV
-    if choice == CUSTOM:
+    if forced == CUSTOM:
         return (CUSTOM, REASON_ENV) if backend else (NATIVE, REASON_NO_BACKEND)
-    if native_setting:
+    if choice is True:
         return NATIVE, REASON_SETTING
     if failed:
         return NATIVE, REASON_FAILED
@@ -109,7 +123,9 @@ def decide(platform: str, env: Mapping[str, str] | None, native_setting: bool,
         return NATIVE, REASON_CRASHED
     if not backend:
         return NATIVE, REASON_NO_BACKEND
-    return (CUSTOM if DEFAULTS.get(key) == CUSTOM else NATIVE), REASON_DEFAULT
+    if choice is False:
+        return CUSTOM, REASON_SETTING
+    return default_for(platform, session), REASON_DEFAULT
 
 
 # ── the application settings ──────────────────────────────────────────
@@ -161,14 +177,30 @@ def clear_failure(settings: Any) -> None:
     _write(settings, FAILED_KEY, None)
 
 
-def _config_flag(config: Any) -> bool:
+def config_choice(config: Any) -> bool | None:
+    """The config key: True, False, or None when it is missing or not a
+    true/false value."""
     if config is None:
-        return False
+        return None
     try:
-        return config.get(CONFIG_KEY, False) is True
+        value = config.get(CONFIG_KEY, None)
     except Exception:
         logger.exception("%s could not be read", CONFIG_KEY)
+        return None
+    return value if isinstance(value, bool) else None
+
+
+def effective_native(platform: str, session: str, config: Any, settings: Any) -> bool:
+    """What the "Use the system title bar" switch shows: on when the key
+    is true, when a failure is recorded, or when the key is missing and
+    the system frame is this system's default. The environment switch is
+    not read (it overrides a run, not the stored choice)."""
+    choice = config_choice(config)
+    if choice is True or recorded_failure(settings):
+        return True
+    if choice is False:
         return False
+    return default_for(platform, session) == NATIVE
 
 
 def _load(path: str) -> type:
@@ -176,15 +208,15 @@ def _load(path: str) -> type:
     return getattr(importlib.import_module(module), name)
 
 
-def make(platform: str, env: Mapping[str, str] | None, config: Any, settings: Any, *,
-         load: Callable[[str], type] = _load) -> WindowChrome:
+def make(platform: str, session: str, env: Mapping[str, str] | None, config: Any,
+         settings: Any, *, load: Callable[[str], type] = _load) -> WindowChrome:
     """The chrome of this run. A marker left by a start that did not reach
     its first frame is cleared and, unless the environment forces the
     backend, recorded as a failure; the native chrome then says why in
     ``fallback``. A backend that cannot be imported or made is logged,
     recorded and replaced by the native one."""
     starting = is_starting(settings)
-    mode, reason = decide(platform, env, _config_flag(config),
+    mode, reason = decide(platform, session, env, config_choice(config),
                           bool(recorded_failure(settings)), starting)
     logger.info("Window chrome: %s (%s)", mode, reason)
     if mode == NATIVE:

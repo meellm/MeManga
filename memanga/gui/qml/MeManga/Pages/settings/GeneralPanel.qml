@@ -60,7 +60,7 @@ Column {
             shown: root.g !== null && root.g.titleBarRow
             settingKey: "native_title_bar"
             label: qsTr("Use the system title bar")
-            hint: qsTr("Takes effect the next time MeManga starts.")
+            hint: root.g !== null ? root.g.titleBarHint : ""
         }
     }
 

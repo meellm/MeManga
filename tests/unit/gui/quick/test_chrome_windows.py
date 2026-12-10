@@ -296,13 +296,16 @@ def test_bar_values_from_qml_are_checked():
 
 
 # S46 11
-def test_windows_stays_native_without_the_switch():
-    assert cs.decide("win32", {}, False, False, False) == (cs.NATIVE, "default")
-    assert cs.decide("win32", {cs.ENV: "custom"}, False, False, False) == (cs.CUSTOM, "env")
-    chrome = cs.make("win32", {cs.ENV: "custom"}, Config(), AppSettings())
+def test_windows_stays_native_until_the_setting_is_turned_off():
+    assert cs.decide("win32", "windows", {}, None, False, False) == (cs.NATIVE, "default")
+    assert cs.decide("win32", "windows", {cs.ENV: "custom"}, None, False, False) == (
+        cs.CUSTOM, "env")
+    chrome = cs.make("win32", "windows", {cs.ENV: "custom"}, Config(), AppSettings())
     assert isinstance(chrome, cw.WindowsChrome) and chrome.fallback == ""
-    native = cs.make("win32", {}, Config(), AppSettings())
+    native = cs.make("win32", "windows", {}, Config(), AppSettings())
     assert not isinstance(native, cw.WindowsChrome) and native.mode == "native"
+    chosen = cs.make("win32", "windows", {}, Config(native=False), AppSettings())
+    assert isinstance(chosen, cw.WindowsChrome) and chosen.fallback == ""
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows only")

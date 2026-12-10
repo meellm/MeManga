@@ -234,28 +234,117 @@ def test_a_closed_settings_page_and_its_general_tab_go_with_the_last_reference(q
         gc.enable()
 
 
-# S45 6
-def test_turning_the_system_title_bar_off_forgets_a_recorded_failure(made):
+# S45 6: the title bar switch over the window chrome rule.
+TITLE_BAR = "native_title_bar"
+HINT = "Takes effect the next time MeManga starts."
+FAILED_HINT = ("MeManga's own title bar did not work here last time. Turn this off to try it "
+               "again. Takes effect the next time MeManga starts.")
+SYSTEMS = [("linux", "xcb", False), ("linux", "wayland", True), ("win32", "windows", True),
+           ("darwin", "cocoa", True)]
+
+
+def _page(made, /, platform="linux", session="xcb", app=None):
+    """A settings page over ``made``'s config on ``platform`` under the
+    window system ``session``, with ``app`` as its application
+    settings."""
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
+    return SettingsViewModel(made.vm._controller, None, None, pickers=made.pickers,
+                             app_settings=app,
+                             general={"platform": platform, "session": session})
+
+
+def _stored(made, /):
+    return made.config.data["gui"].get(TITLE_BAR, "missing")
+
+
+@pytest.mark.parametrize("platform, session, on", SYSTEMS)
+def test_the_title_bar_switch_shows_the_systems_default(made, platform, session, on):
+    vm = _page(made, platform, session)
+    try:
+        assert vm.values[TITLE_BAR] is on
+        assert vm.general.titleBarHint == HINT
+        # Saving another setting leaves the key missing.
+        vm.set("data_saver", True)
+        assert vm.save() is True
+        assert _stored(made) == "missing"
+        assert vm.values[TITLE_BAR] is on
+    finally:
+        vm.close()
+
+
+@pytest.mark.parametrize("platform, session, on", SYSTEMS)
+def test_moving_the_title_bar_switch_writes_the_choice(made, platform, session, on):
+    vm = _page(made, platform, session)
+    try:
+        vm.set(TITLE_BAR, not on)
+        assert vm.save() is True
+        assert _stored(made) is (not on)
+        assert vm.values[TITLE_BAR] is (not on)
+        # Back again: the choice is written, not the key removed.
+        vm.set(TITLE_BAR, on)
+        assert vm.save() is True
+        assert _stored(made) is on
+    finally:
+        vm.close()
+
+
+# The key missing (X11: MeManga's bar), false or true, with a failure
+# recorded.
+@pytest.mark.parametrize("stored", [None, False, True])
+def test_turning_the_title_bar_switch_off_forgets_a_recorded_failure(made, stored):
     from .test_chrome_select import AppSettings
 
-    made.config.set("gui.native_title_bar", True)
+    if stored is not None:
+        made.config.set("gui.native_title_bar", stored)
     app = AppSettings({"chrome/failed": "move"})
-    vm = SettingsViewModel(made.vm._controller, None, None, pickers=made.pickers,
-                           app_settings=app)
+    vm = _page(made, "linux", "xcb", app)
     try:
-        assert vm.values["native_title_bar"] is True
+        # The system bar is what the next start uses, so the switch is on.
+        assert vm.values[TITLE_BAR] is True
+        assert vm.general.titleBarHint == FAILED_HINT
         vm.set("data_saver", True)  # another change keeps the failure
         assert vm.save() is True
         assert app.values == {"chrome/failed": "move"}
-        vm.set("native_title_bar", False)
+        assert _stored(made) == ("missing" if stored is None else stored)
+        vm.set(TITLE_BAR, False)
         assert vm.save() is True
-        assert made.config.data["gui"]["native_title_bar"] is False
+        assert _stored(made) is False
         assert app.values == {}
-        vm.set("native_title_bar", True)
+        assert vm.values[TITLE_BAR] is False
+        assert vm.general.titleBarHint == HINT
+        assert vm.dirty is False
+    finally:
+        vm.close()
+
+
+def test_a_failure_recorded_while_the_page_is_open_is_kept(made):
+    from .test_chrome_select import AppSettings
+
+    made.config.set("gui.native_title_bar", False)
+    app = AppSettings()
+    vm = _page(made, "win32", "windows", app)
+    try:
+        assert vm.values[TITLE_BAR] is False
+        # The bar fails during this run (a refused move).
+        app.values["chrome/failed"] = "move"
+        vm.set("data_saver", True)
         assert vm.save() is True
-        assert made.config.data["gui"]["native_title_bar"] is True
+        assert app.values == {"chrome/failed": "move"}
+        assert _stored(made) is False
+        assert vm.values[TITLE_BAR] is True
+    finally:
+        vm.close()
+
+
+def test_a_reset_removes_the_title_bar_key(made):
+    made.config.set("gui.native_title_bar", True)
+    vm = _page(made, "linux", "xcb")
+    try:
+        assert vm.values[TITLE_BAR] is True
+        vm.resetToDefaults()
+        assert _stored(made) == "missing"
+        assert vm.values[TITLE_BAR] is False
     finally:
         vm.close()
 
@@ -270,6 +359,6 @@ def test_the_title_bar_row_is_there_only_where_a_title_bar_of_its_own_exists(
     general_vm = GeneralSettings(made.vm, made.vm._controller, made.pickers, platform=platform)
     try:
         assert general_vm.titleBarRow is shown
-        assert made.vm.values["native_title_bar"] is False
+        assert general_vm.titleBarHint == HINT
     finally:
         general_vm.deleteLater()

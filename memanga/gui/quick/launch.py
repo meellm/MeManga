@@ -225,6 +225,7 @@ def build_services(config, state, settings=None, *, backend: bool = False,
     services.settings_page = SettingsViewModel(
         services.controller, services.nav, services.dialogs, pickers=services.pickers,
         appearance=services.appearance, app_settings=services.settings,
+        general={"session": QGuiApplication.platformName()},
         advanced={"shell": services.shell, "scraper_updates": services.scraper_updates,
                   "daily_check": getattr(services.controller, "daily_check", None),
                   "explicit_config_dir": explicit_config_dir},
@@ -393,11 +394,13 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     """
     # Before any window: sharp text at small sizes on low-dpi screens.
     QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
-    choose_renderer(QGuiApplication.platformName())
+    session = QGuiApplication.platformName()
+    choose_renderer(session)
     load_fonts()
     settings = QSettings(SETTINGS_ORGANIZATION, SETTINGS_APPLICATION)
-    # Decided once, before the window is made: its flags follow it.
-    chrome = make_chrome(sys.platform, os.environ, config, settings)
+    # Decided once, before the window is made: its flags follow it. The
+    # window system decides the default (MeManga's own title bar on X11).
+    chrome = make_chrome(sys.platform, session, os.environ, config, settings)
     services = build_services(config, state, settings, backend=True,
                               explicit_config_dir=explicit_config_dir, chrome=chrome)
     runtime.install(services)

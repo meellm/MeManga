@@ -222,6 +222,11 @@ def test_the_tab_follows_the_prototype(qtbot, general, quick_window, find, named
         assert title_bar.property("visible") is True
         assert _scene(title_bar).y() - _bottom(dark) == pytest.approx(12, abs=1)
         assert title_bar.property("width") == pytest.approx(cw, abs=1)
+        # Its hint is the view-model's: when the change applies, or why
+        # MeManga's own title bar is not used.
+        assert general.g.property("titleBarHint") == "Takes effect the next time MeManga starts."
+        assert _in(title_bar, "settingHint").property("text") == general.g.property(
+            "titleBarHint")
         above = title_bar
     else:
         assert title_bar.property("visible") is False

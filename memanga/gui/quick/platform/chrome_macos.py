@@ -10,7 +10,8 @@ the bar (macOS 11 or later); without it they stay near the top, which is
 logged, not a failure. Moving and zooming are S45's drag area; resizing,
 fullscreen and tiling are the system's.
 
-Opt-in (``MEMANGA_WINDOW_CHROME=custom``) until it is the default in
+Used when ``gui.native_title_bar`` is false (or with
+``MEMANGA_WINDOW_CHROME=custom``) until it is the default in
 ``chrome_select.DEFAULTS``. An install that fails restores what it
 changed and leaves the system title bar for the run (``mode`` is then
 "native"). After any window state change the three settings are checked

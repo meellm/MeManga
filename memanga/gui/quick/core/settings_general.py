@@ -108,6 +108,11 @@ def _load_format(config: Any) -> str:
     return str(config.output_format or "").strip().lower()
 
 
+# "Use the system title bar". Read here as the key alone (on only when it
+# is true); the General tab binds the value it shows and writes to the
+# window chrome rule, where a missing key is the system's own default.
+TITLE_BAR = Field(NATIVE_TITLE_BAR, TAB, "gui.native_title_bar", "bool", default=False)
+
 FIELDS = (
     Field("download_dir", TAB, "delivery.download_dir", "str",
           load=lambda config: str(config.download_dir),
@@ -121,7 +126,7 @@ FIELDS = (
     Field("naming_template", TAB, "delivery.naming_template", "str", default=DEFAULT_TEMPLATE,
           load=lambda config: config.delivery.naming_template,
           normalise=normalise_template),
-    Field(NATIVE_TITLE_BAR, TAB, "gui.native_title_bar", "bool", default=False),
+    TITLE_BAR,
 )
 
 

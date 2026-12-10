@@ -430,9 +430,6 @@ class Config:
                 # (issue #404). Past it, the covers used longest ago are
                 # removed; they are fetched again when needed.
                 "cover_cache_max_mb": 200,
-                # Keep the system's title bar instead of MeManga's own one
-                # (read when the desktop app starts).
-                "native_title_bar": False,
             },
             # Built-in reader behaviour (issue #104). Kept separate from
             # delivery.delete_after_send, which is tied to email delivery —
@@ -1072,7 +1069,8 @@ CONFIG_KEYS = {
     "gui.search_chapter_counts": {"kind": "bool"},
     # Bounds match MIN/MAX_DISK_LIMIT_MB in gui/cache.py.
     "gui.cover_cache_max_mb": {"kind": "int", "min": 10, "max": 10000},
-    # Not in the defaults: read once at start by the Qt Quick interface
+    # Not in the defaults on purpose: missing means the system's own
+    # default, read once at start by the Qt Quick interface
     # (gui/quick/platform/chrome_select.py).
     "gui.native_title_bar": {"kind": "bool"},
     "reader.remove_after_read": {"kind": "bool"},

@@ -294,11 +294,11 @@ KEYS: Dict[str, KeyDoc] = {
         kind="whole number from 1 to 8",
         missing="While it is missing, 2 are downloaded at the same time."),
     "gui.native_title_bar": KeyDoc(
-        "Keep the system's title bar and window frame instead of MeManga's "
-        "own title bar with its window buttons. While it is off, MeManga's "
-        "own title bar is used where it is the default for your system. It "
-        "takes effect the next time the desktop app starts.",
-        desktop="Settings → General"),
+        "Use the system's title bar and window frame (true) or MeManga's "
+        "own title bar with its window buttons (false). It takes effect the "
+        "next time the desktop app starts.",
+        desktop="Settings → General",
+        missing="While it is missing, MeManga picks for your system."),
     "gui.view_mode": KeyDoc(
         "Layout of the library in the desktop app.",
         desktop="the Grid view and List view buttons of the Library page",

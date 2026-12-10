@@ -12,7 +12,8 @@ A native event filter answers four of the window's messages:
 - the non-client mouse messages over the maximise button: its hover and
   press for QML (``maxHovered``, ``maxPressed``), and the click.
 
-Opt-in (``MEMANGA_WINDOW_CHROME=custom``) until it is the default in
+Used when ``gui.native_title_bar`` is false (or with
+``MEMANGA_WINDOW_CHROME=custom``) until it is the default in
 ``chrome_select.DEFAULTS``. If ``install`` fails, the filter is removed
 and the window keeps the system title bar for the run (``mode`` is then
 "native"); a filter that raises three times removes itself, gives the

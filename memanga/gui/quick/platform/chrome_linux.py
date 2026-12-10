@@ -4,8 +4,9 @@ buttons. Moving and resizing are the system's own (the base slots ask
 ``startSystemMove`` and ``startSystemResize``). In fullscreen there are
 no buttons and no insets.
 
-Opt-in (``MEMANGA_WINDOW_CHROME=custom``) until it is the default in
-``chrome_select.DEFAULTS``.
+The default on X11 (``chrome_select.DEFAULTS``); under another window
+system it is used when ``gui.native_title_bar`` is false or with
+``MEMANGA_WINDOW_CHROME=custom``.
 """
 
 from __future__ import annotations

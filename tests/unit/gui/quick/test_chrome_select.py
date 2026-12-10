@@ -1,8 +1,10 @@
 """Which window chrome a run uses (S45): the decision over the
-environment switch, the setting, a recorded failure, the start marker and
-the platform's default; a backend that cannot be made; the marker of a
-start that did not reach its first frame; a refused move or resize
-recorded and told once. Fake settings and fake windows, no QML engine."""
+environment switch, the setting (true, false or missing), a recorded
+failure, the start marker and the default of the platform and its window
+system; what the settings switch shows; a backend that cannot be made;
+the marker of a start that did not reach its first frame; a refused move
+or resize recorded and told once. Fake settings and fake windows, no QML
+engine."""
 
 from __future__ import annotations
 
@@ -77,72 +79,120 @@ class Custom(WindowChrome):
         return True
 
 
-def _custom_defaults(monkeypatch):
-    monkeypatch.setitem(cs.DEFAULTS, "linux", cs.CUSTOM)
+# The window systems ``QGuiApplication.platformName()`` names.
+SESSIONS = ("xcb", "wayland", "windows", "cocoa", "offscreen", "")
+CHOICES = (None, False, True)
 
 
 # S45 1
-@pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
-def test_decide_over_every_row(platform, monkeypatch):
+@pytest.mark.parametrize("platform", ["linux", "win32", "darwin", "freebsd"])
+def test_decide_over_every_row(platform):
     backend = platform in cs.BACKENDS
-    for default in (cs.NATIVE, cs.CUSTOM):
-        monkeypatch.setitem(cs.DEFAULTS, platform, default)
-        for env, native, failed, starting in itertools.product(
-                (None, "native", "custom", "other"), (False, True), (False, True),
-                (False, True)):
-            got = cs.decide(platform, {cs.ENV: env} if env else {}, native, failed, starting)
-            if env == "native":
-                want = (cs.NATIVE, "env")
-            elif env == "custom":
-                want = (cs.CUSTOM, "env") if backend else (cs.NATIVE, "no_backend")
-            elif native:
-                want = (cs.NATIVE, "setting")
-            elif failed:
-                want = (cs.NATIVE, "failed")
-            elif starting:
-                want = (cs.NATIVE, "crashed")
-            elif not backend:
-                want = (cs.NATIVE, "no_backend")
-            else:
-                want = (default, "default")
-            assert got == want, (platform, default, env, native, failed, starting)
+    for session, env, choice, failed, starting in itertools.product(
+            SESSIONS, (None, "native", "custom", "other"), CHOICES, (False, True),
+            (False, True)):
+        got = cs.decide(platform, session, {cs.ENV: env} if env else {}, choice, failed,
+                        starting)
+        if env == "native":
+            want = (cs.NATIVE, "env")
+        elif env == "custom":
+            want = (cs.CUSTOM, "env") if backend else (cs.NATIVE, "no_backend")
+        elif choice is True:
+            want = (cs.NATIVE, "setting")
+        elif failed:
+            want = (cs.NATIVE, "failed")
+        elif starting:
+            want = (cs.NATIVE, "crashed")
+        elif not backend:
+            want = (cs.NATIVE, "no_backend")
+        elif choice is False:
+            want = (cs.CUSTOM, "setting")
+        else:
+            xcb = platform == "linux" and session == "xcb"
+            want = (cs.CUSTOM if xcb else cs.NATIVE, "default")
+        assert got == want, (platform, session, env, choice, failed, starting)
 
 
-def test_shipped_defaults_are_native_and_the_backends_exist():
-    assert cs.DEFAULTS == {"linux": "native", "win32": "native", "darwin": "native"}
+def test_shipped_defaults_are_custom_only_on_x11_and_the_backends_exist():
+    assert cs.DEFAULTS == {("linux", "xcb"): "custom"}
     assert cs.has_backend("linux") and cs.has_backend("win32") and cs.has_backend("darwin")
     assert not cs.has_backend("freebsd")
-    assert cs.decide("linux", {}, False, False, False) == (cs.NATIVE, "default")
-    assert cs.decide("linux", {cs.ENV: " Custom "}, False, False, False) == (cs.CUSTOM, "env")
+    assert cs.default_for("linux", "xcb") == cs.CUSTOM
+    for platform, session in (("linux", "wayland"), ("linux", "offscreen"), ("linux", ""),
+                              ("win32", "windows"), ("darwin", "cocoa"), ("win32", "xcb")):
+        assert cs.default_for(platform, session) == cs.NATIVE, (platform, session)
+    # With the key missing: MeManga's own bar on X11 only.
+    assert cs.decide("linux", "xcb", {}, None, False, False) == (cs.CUSTOM, "default")
+    assert cs.decide("linux", "wayland", {}, None, False, False) == (cs.NATIVE, "default")
+    assert cs.decide("win32", "windows", {}, None, False, False) == (cs.NATIVE, "default")
+    assert cs.decide("darwin", "cocoa", {}, None, False, False) == (cs.NATIVE, "default")
+    # Turned off, it is MeManga's own bar on all three; a failure still wins.
+    for platform, session in (("linux", "wayland"), ("win32", "windows"),
+                              ("darwin", "cocoa")):
+        assert cs.decide(platform, session, {}, False, False, False) == (cs.CUSTOM, "setting")
+        assert cs.decide(platform, session, {}, False, True, False) == (cs.NATIVE, "failed")
+        assert cs.decide(platform, session, {}, False, False, True) == (cs.NATIVE, "crashed")
+    # The environment beats everything.
+    assert cs.decide("linux", "xcb", {cs.ENV: "native"}, False, False, False) == (
+        cs.NATIVE, "env")
+    assert cs.decide("win32", "windows", {cs.ENV: " Custom "}, True, True, True) == (
+        cs.CUSTOM, "env")
+
+
+def test_the_key_is_read_by_presence():
+    assert cs.config_choice(None) is None
+    assert cs.config_choice(Config()) is None
+    assert cs.config_choice(Config(native=True)) is True
+    assert cs.config_choice(Config(native=False)) is False
+    # A value that is not true or false counts as missing.
+    assert cs.config_choice(Config(native="yes")) is None
+    assert cs.config_choice(Config(native=0)) is None
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32", "darwin"])
+def test_the_switch_shows_what_the_next_start_uses(platform):
+    for session, choice, failed in itertools.product(SESSIONS, CHOICES, (False, True)):
+        settings = AppSettings({cs.FAILED_KEY: "move"} if failed else {})
+        shown = cs.effective_native(platform, session, Config(native=choice), settings)
+        mode, _reason = cs.decide(platform, session, {}, choice, failed, False)
+        assert shown is (mode == cs.NATIVE), (platform, session, choice, failed)
+    # The environment switch is not what the switch shows.
+    assert cs.effective_native("linux", "xcb", Config(), AppSettings()) is False
+    assert cs.effective_native("win32", "windows", Config(), AppSettings()) is True
 
 
 # S45 2
-def test_a_backend_that_cannot_be_made_gives_the_native_chrome(monkeypatch):
-    _custom_defaults(monkeypatch)
+def test_a_backend_that_cannot_be_made_gives_the_native_chrome():
     settings = AppSettings()
 
     def broken(_path):
         raise ImportError("no backend")
 
-    chrome = cs.make("linux", {}, Config(), settings, load=broken)
+    chrome = cs.make("linux", "xcb", {}, Config(), settings, load=broken)
     assert type(chrome) is WindowChrome
     assert chrome.mode == "native"
     assert chrome.fallback == "install"
     assert settings.values == {cs.FAILED_KEY: "install"}
-    # The next start does not try again.
-    assert cs.decide("linux", {}, False, True, False) == (cs.NATIVE, "failed")
+    # The next start does not try again, even with the key false.
+    assert cs.decide("linux", "xcb", {}, None, True, False) == (cs.NATIVE, "failed")
+    assert cs.decide("linux", "xcb", {}, False, True, False) == (cs.NATIVE, "failed")
 
 
-def test_make_returns_the_backend_and_sets_the_marker(monkeypatch):
-    _custom_defaults(monkeypatch)
+def test_make_returns_the_backend_and_sets_the_marker():
     settings = AppSettings()
-    chrome = cs.make("linux", {}, Config(), settings, load=lambda _path: Custom)
+    chrome = cs.make("linux", "xcb", {}, Config(), settings, load=lambda _path: Custom)
     assert isinstance(chrome, Custom) and chrome.fallback == ""
     assert cs.is_starting(settings) and settings.syncs == 1
-    # The setting wins over the default.
-    native = cs.make("linux", {}, Config(native=True), AppSettings(),
+    # The setting wins over the default, both ways.
+    native = cs.make("linux", "xcb", {}, Config(native=True), AppSettings(),
                      load=lambda _path: Custom)
     assert type(native) is WindowChrome
+    chosen = cs.make("win32", "windows", {}, Config(native=False), AppSettings(),
+                     load=lambda _path: Custom)
+    assert isinstance(chosen, Custom)
+    kept = cs.make("win32", "windows", {}, Config(), AppSettings(),
+                   load=lambda _path: Custom)
+    assert type(kept) is WindowChrome and kept.fallback == ""
 
 
 # S45 3
@@ -158,19 +208,20 @@ def test_the_marker_is_set_cleared_and_read():
     assert cs.is_starting(None) is False
 
 
-def test_a_marker_found_at_start_gives_native_mode_and_records_start(monkeypatch):
-    _custom_defaults(monkeypatch)
+def test_a_marker_found_at_start_gives_native_mode_and_records_start():
     settings = AppSettings({cs.STARTING_KEY: 1})
-    chrome = cs.make("linux", {}, Config(), settings, load=lambda _path: Custom)
+    chrome = cs.make("linux", "xcb", {}, Config(), settings, load=lambda _path: Custom)
     assert type(chrome) is WindowChrome and chrome.fallback == "start"
     assert settings.values == {cs.FAILED_KEY: "start"}
     # The environment switch still forces the backend (and a new marker).
     settings = AppSettings({cs.STARTING_KEY: 1})
-    chrome = cs.make("linux", {cs.ENV: "custom"}, Config(), settings, load=lambda _path: Custom)
+    chrome = cs.make("linux", "xcb", {cs.ENV: "custom"}, Config(), settings,
+                     load=lambda _path: Custom)
     assert isinstance(chrome, Custom) and settings.values == {cs.STARTING_KEY: 1}
     # A stale marker under the setting is cleared, nothing recorded.
     settings = AppSettings({cs.STARTING_KEY: 1})
-    chrome = cs.make("linux", {}, Config(native=True), settings, load=lambda _path: Custom)
+    chrome = cs.make("linux", "xcb", {}, Config(native=True), settings,
+                     load=lambda _path: Custom)
     assert chrome.fallback == "" and settings.values == {}
 
 

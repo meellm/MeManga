@@ -238,10 +238,13 @@ def test_three_failed_reapplies_stop_and_report():
 
 
 # S47 11
-def test_macos_stays_native_without_the_switch():
-    assert cs.decide("darwin", {}, False, False, False) == (cs.NATIVE, "default")
-    assert cs.decide("darwin", {cs.ENV: "custom"}, False, False, False) == (cs.CUSTOM, "env")
-    chrome = cs.make("darwin", {cs.ENV: "custom"}, Config(), AppSettings())
+def test_macos_stays_native_until_the_setting_is_turned_off():
+    assert cs.decide("darwin", "cocoa", {}, None, False, False) == (cs.NATIVE, "default")
+    assert cs.decide("darwin", "cocoa", {cs.ENV: "custom"}, None, False, False) == (
+        cs.CUSTOM, "env")
+    chrome = cs.make("darwin", "cocoa", {cs.ENV: "custom"}, Config(), AppSettings())
     assert isinstance(chrome, cm.MacChrome) and chrome.fallback == ""
-    native = cs.make("darwin", {}, Config(), AppSettings())
+    native = cs.make("darwin", "cocoa", {}, Config(), AppSettings())
     assert not isinstance(native, cm.MacChrome) and native.mode == "native"
+    chosen = cs.make("darwin", "cocoa", {}, Config(native=False), AppSettings())
+    assert isinstance(chosen, cm.MacChrome) and chosen.fallback == ""

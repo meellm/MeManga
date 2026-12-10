@@ -2065,46 +2065,53 @@ Module {
             index: 4
         }
         Property {
-            name: "formatChoice"
+            name: "titleBarHint"
             type: "QString"
             isReadonly: true
             notify: "changed"
             index: 5
         }
         Property {
-            name: "imageChoice"
+            name: "formatChoice"
             type: "QString"
             isReadonly: true
             notify: "changed"
             index: 6
         }
         Property {
+            name: "imageChoice"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 7
+        }
+        Property {
             name: "showImageTypes"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 7
+            index: 8
         }
         Property {
             name: "formatNote"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 8
+            index: 9
         }
         Property {
             name: "directoryHint"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 9
+            index: 10
         }
         Property {
             name: "namingPreview"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 10
+            index: 11
         }
         Signal {
             name: "changed"

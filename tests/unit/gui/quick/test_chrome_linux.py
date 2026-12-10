@@ -44,9 +44,14 @@ def test_fullscreen_has_no_buttons_and_no_insets():
 
 def test_make_loads_the_linux_backend_by_its_path():
     settings = AppSettings()
-    chrome = cs.make("linux", {cs.ENV: "custom"}, Config(), settings)
+    chrome = cs.make("linux", "wayland", {cs.ENV: "custom"}, Config(), settings)
     assert isinstance(chrome, LinuxChrome) and chrome.fallback == ""
     assert cs.is_starting(settings) is True
-    # Shipped as opt-in: without the switch Linux keeps the system frame.
-    native = cs.make("linux", {}, Config(), AppSettings())
+    # The default on X11 only: Wayland keeps the system frame until the
+    # setting is turned off.
+    default = cs.make("linux", "xcb", {}, Config(), AppSettings())
+    assert isinstance(default, LinuxChrome)
+    native = cs.make("linux", "wayland", {}, Config(), AppSettings())
     assert not isinstance(native, LinuxChrome) and native.mode == "native"
+    chosen = cs.make("linux", "wayland", {}, Config(native=False), AppSettings())
+    assert isinstance(chosen, LinuxChrome)
