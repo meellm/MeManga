@@ -2,8 +2,8 @@
 (its metrics, Tab and Return, a click on Next, the crossing by a second
 key press, its presses, focus parking) and under the strip's last page
 (its place, the content's height, Tab scrolling a button into view
-without reading), and the top bar's Prev and Next. The test series has
-chapters 1 and 2."""
+without reading), the top bar's Prev and Next, and the first page that
+Previous opens. The test series has chapters 1 and 2."""
 
 from __future__ import annotations
 
@@ -364,4 +364,35 @@ def test_a_chapter_change_closes_the_page_entry(qtbot, make_chapters, quick_wind
     qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
     qtbot.waitUntil(lambda: vm.property("state") == "open", timeout=10_000)
     assert vm.property("viewIndex") == 0
+    assert_quiet(quick_window)
+
+
+# The widget reader opens every chapter on its first page unless a place
+# was saved for it (issues #32 and #106); Previous keeps that.
+@pytest.mark.parametrize("by", ["keys", "button"])
+def test_previous_opens_a_chapter_without_a_saved_place_on_its_first_page(
+        qtbot, make_chapters, quick_window, find, named_items, assert_quiet, by):
+    from PySide6.QtCore import Qt
+
+    reader = make_chapters()
+    window = _active(qtbot, quick_window)
+    quick_window.services.nav.openReader(TITLE, "2")
+    vm = reader.vm
+    qtbot.waitUntil(lambda: vm.property("chapterText") == "Chapter 2", timeout=10_000)
+    qtbot.waitUntil(lambda: vm.property("state") == "open", timeout=10_000)
+    qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
+    page = find(quick_window.window, "page_reader")
+    _key(window, Qt.Key.Key_Left)
+    qtbot.waitUntil(lambda: vm.property("boundary") == "start", timeout=2000)
+    if by == "keys":
+        reader.now[0] += 1
+        _key(window, Qt.Key.Key_Left)
+    else:
+        panel = _one(named_items, page, "startPanel")
+        qtbot.waitUntil(lambda: panel.property("visible") is True, timeout=2000)
+        _click_at(window, *_centre_of(_one(named_items, panel, "panelPrevious")))
+    qtbot.waitUntil(lambda: vm.property("chapterText") == "Chapter 1", timeout=10_000)
+    qtbot.waitUntil(lambda: vm.property("state") == "open", timeout=10_000)
+    assert vm.property("viewCount") > 1
+    assert vm.property("viewIndex") == 0 and vm.property("boundary") == ""
     assert_quiet(quick_window)
