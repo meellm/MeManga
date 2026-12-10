@@ -42,6 +42,12 @@ NO_CONNECTION = ("This chapter could not be opened online. Check your connection
 # keeping it as its cause.
 CONNECTION_WORDS = ("ConnectionPool", "Max retries exceeded", "timed out")
 ROOT_NAME = "online"
+# A clear of many folders gives the interpreter and the disk to the window
+# for a moment after each removed folder, from the SWEEP_PAUSE_FROM-th on:
+# a usual cache (or the first open's sweep of a few leftovers) stays
+# instant, a very large one costs 2 ms per folder.
+SWEEP_PAUSE_S = 0.002
+SWEEP_PAUSE_FROM = 8
 
 # done(token, folder)
 Done = Callable[[int, Path], None]
@@ -88,6 +94,10 @@ class ReadOnline(Protocol):
 
 def _later(ms: int, callback: Callable[[], None]) -> None:
     QTimer.singleShot(ms, callback)
+
+
+def _sweep_pause() -> None:
+    time.sleep(SWEEP_PAUSE_S)
 
 
 def _primary(manga: dict) -> str:
@@ -193,9 +203,10 @@ class SourceReadOnline(_Setting):
     no open, fetch or reader owns (``_claim``). The first open of a run
     waits until what earlier runs left in the root is gone.
 
-    ``fetch`` (the engine's ``download_chapter``), ``defer``, ``run`` and
-    ``clock`` are arguments for tests. ``run`` answers the job's id, or 0
-    when it refuses the job (as ``Tasks.run``); None counts as taken."""
+    ``fetch`` (the engine's ``download_chapter``), ``defer``, ``run``,
+    ``clock`` and ``pause`` (the sweep's pause between folders) are
+    arguments for tests. ``run`` answers the job's id, or 0 when it
+    refuses the job (as ``Tasks.run``); None counts as taken."""
 
     STUB = False
     available = True
@@ -204,13 +215,15 @@ class SourceReadOnline(_Setting):
     def __init__(self, controller: Any = None, *, root: Path | None = None,
                  defer: Defer | None = None, run: Run | None = None,
                  fetch: Callable[..., Any] | None = None,
-                 clock: Callable[[], float] | None = None) -> None:
+                 clock: Callable[[], float] | None = None,
+                 pause: Callable[[], None] | None = None) -> None:
         super().__init__(controller)
         self._root_path = root
         self._defer = defer if defer is not None else _later
         self._run = run
         self._fetch = fetch if fetch is not None else _download_chapter
         self._clock = clock if clock is not None else time.monotonic
+        self._pause = pause if pause is not None else _sweep_pause
         self._tokens = itertools.count(1)
         # Per pending token: its cancel event, its progress callback and
         # when progress was last forwarded.
@@ -384,11 +397,13 @@ class SourceReadOnline(_Setting):
 
     def _sweep(self, leftovers: bool = False) -> None:
         """Delete each unowned folder of the root; ownership is asked per
-        folder, when it is claimed."""
+        folder, when it is claimed. From the SWEEP_PAUSE_FROM-th removed
+        folder on, a pause after each (its name already given back)."""
         try:
             names = sorted(os.listdir(self.root))
         except OSError:
             return
+        removed = 0
         for name in names:
             if self._closing:
                 return
@@ -397,6 +412,9 @@ class SourceReadOnline(_Setting):
                     self._remove(name)
                 finally:
                     self._unclaim(name)
+                removed += 1
+                if removed >= SWEEP_PAUSE_FROM:
+                    self._pause()
 
     def _delete_later(self, names: list[str]) -> None:
         """One background job per claimed name. A refused job leaves the

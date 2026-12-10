@@ -79,6 +79,48 @@ def test_a_folder_outside_the_root_is_never_cleared(seam, tmp_path):
     assert (seam.root / "notes").is_dir()
 
 
+
+def _left(root, count):
+    for name in range(1, count + 1):
+        folder = root / str(name)
+        folder.mkdir(parents=True)
+        (folder / "page.jpg").write_bytes(b"x")
+
+
+@pytest.mark.parametrize("count, pauses", [(10, 3), (8, 1), (3, 0)])
+def test_a_large_clear_pauses_after_each_folder_from_the_eighth(controller, tmp_path, count,
+                                                                pauses):
+    paused = []
+    seam = SourceReadOnline(controller, root=tmp_path / "online", defer=_now, run=_inline,
+                            fetch=Fetch(), pause=lambda: paused.append(True))
+    _left(seam.root, count)
+    seam.clear_cache()
+    assert len(paused) == pauses
+    assert list(seam.root.iterdir()) == []
+
+
+def test_a_failing_pause_leaves_no_folder_claimed(controller, tmp_path):
+    def pause():
+        raise RuntimeError("no pause")
+
+    seam = SourceReadOnline(controller, root=tmp_path / "online", defer=_now, run=_inline,
+                            fetch=Fetch(), pause=pause)
+    _left(seam.root, 10)
+    with pytest.raises(RuntimeError):
+        seam._sweep()
+    assert seam._doomed == set()
+    assert len(list(seam.root.iterdir())) == 2  # stopped after the eighth
+    seam._pause = lambda: None
+    seam.clear_cache()
+    assert list(seam.root.iterdir()) == []
+
+
+def test_the_pause_is_short():
+    from memanga.gui.quick.seams import read_online as ro
+
+    assert ro.SWEEP_PAUSE_S == 0.002 and ro.SWEEP_PAUSE_FROM == 8
+
+
 def test_the_fake_counts_and_clears():
     fake = FakeReadOnline()
     fake.cache_size = 2048
