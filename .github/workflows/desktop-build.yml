@@ -121,7 +121,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Detect macOS notarization credentials
         # Issue #163: Developer ID signing and notarization need a paid
@@ -160,7 +160,7 @@ jobs:
       - name: Setup Python
         # The Linux leg uses the Python 3.12 of its Debian 11 container.
         if: runner.os != 'Linux'
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -708,7 +708,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Download the Linux app
         uses: actions/download-artifact@v8
@@ -839,7 +839,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Download the Linux app
         uses: actions/download-artifact@v8
