@@ -134,11 +134,18 @@ Module {
             index: 2
         }
         Property {
+            name: "noneText"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 3
+        }
+        Property {
             name: "matches"
             type: "MatchesModel"
             isPointer: true
             isReadonly: true
-            index: 3
+            index: 4
         }
         Signal {
             name: "changed"

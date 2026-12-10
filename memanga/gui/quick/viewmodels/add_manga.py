@@ -23,7 +23,6 @@ from ..core.errors import summarize_error
 from ..core.guard import guarded
 from ..core.reload import handled_by_reload
 from ..core.strings import status_label
-from ..seams.add_by_name import SampleAddByName
 from .add_by_name import AddByNameViewModel
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -59,7 +58,8 @@ class AddMangaViewModel(QObject):
         self._mode = NAME
         self._draft = self._clean()
         self._save_error = ""
-        self._name = AddByNameViewModel(by_name or SampleAddByName(),
+        # No seam: the name half asks nothing (QML-only tests).
+        self._name = AddByNameViewModel(by_name,
                                         lambda: add_series.library_titles(self._config()), self)
         self._name.changed.connect(self._announce)
         self._values = self._compute()

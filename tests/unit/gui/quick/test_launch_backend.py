@@ -305,6 +305,25 @@ def test_the_search_signal_opens_the_dialog(qapp, config, state, qsettings, no_t
         services.controller.shutdown()
 
 
+def test_finding_by_name_searches_for_real_on_two_channels(qapp, config, state, qsettings,
+                                                           no_threads):
+    # The add dialog and the import's matcher each sweep on their own
+    # channel: one never ends the other's search.
+    from memanga.gui.quick.seams.add_by_name import SearchAddByName
+
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        seam = services.seams.add_by_name
+        assert isinstance(seam, SearchAddByName)
+        assert (seam._controller, seam._channel) == (services.controller, "add_by_name")
+        assert services.add_manga.name._seam is seam
+        matcher = services.tracker_import._matcher._seam
+        assert isinstance(matcher, SearchAddByName) and matcher is not seam
+        assert (matcher._controller, matcher._channel) == (services.controller, "import_match")
+    finally:
+        launch.close_services(services)
+
+
 # The completion pass: one online reading seam for the series page, its
 # chapter list and the library's Continue.
 def test_reading_online_is_shared(qapp, config, state, qsettings, no_threads):

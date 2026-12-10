@@ -242,15 +242,36 @@ def test_no_match_offers_a_link(qtbot, adding, quick_window, find, named_items,
     _activate(qtbot, quick_window)
     adding.by_name.matches = []
     dialog = _open(qtbot, quick_window, find, adding)
-    _type(quick_window, "zz")
+    _type(quick_window, "zzz")
     box = _one_soon(qtbot, named_items, dialog, "addNoMatch")
     assert box.property("radius") == 14
+    assert _one(named_items, box, "addNoMatchText").property("text") == (
+        "No series found under that name. Try another spelling, or")
     assert _box(box)[0::2] == pytest.approx((308, 484), abs=1)
     _click(quick_window, _one(named_items, box, "addNoMatchLink"))
     qtbot.waitUntil(lambda: adding.vm.property("mode") == "link", timeout=2000)
     _flush()
     url = _one_soon(qtbot, named_items, dialog, "addUrl")
     qtbot.waitUntil(lambda: url.property("activeFocus") is True, timeout=2000)
+    assert_quiet(quick_window)
+
+
+def test_the_no_match_box_says_why_the_search_could_not_answer(qtbot, adding, quick_window,
+                                                               find, named_items,
+                                                               assert_quiet):
+    from .test_library_shelf import _accessible
+
+    _activate(qtbot, quick_window)
+    adding.by_name.matches = []
+    adding.by_name.problem = "You are offline. Nothing was searched."
+    dialog = _open(qtbot, quick_window, find, adding)
+    _type(quick_window, "zzz")
+    box = _one_soon(qtbot, named_items, dialog, "addNoMatch")
+    assert _one(named_items, box, "addNoMatchText").property("text") == (
+        "You are offline. Nothing was searched. Or")
+    assert _accessible(box).property("name") == "You are offline. Nothing was searched."
+    # The link stays.
+    assert _one(named_items, box, "addNoMatchLink").property("visible") is True
     assert_quiet(quick_window)
 
 

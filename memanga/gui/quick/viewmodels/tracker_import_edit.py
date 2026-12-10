@@ -9,9 +9,8 @@ changes nothing.
 
 The matching looks each new series up by its title through the
 ``add_by_name`` seam, one row at a time, and gives a found series the
-seam's primary source. A source the user chose, pasted or removed is
-never touched. With the shipped sample seam only well-known titles are
-found and their address is made from the title.
+seam's primary source: one found by the source search whose chapter list
+opened. A source the user chose, pasted or removed is never touched.
 """
 
 from __future__ import annotations

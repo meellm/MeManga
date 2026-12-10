@@ -22,8 +22,10 @@ from ..models.matches import MatchesModel
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
 
-DEBOUNCE_MS = 250
-MIN_QUERY = 2
+# Each lookup is a sweep over many sites: it waits for a longer pause and
+# a name of three characters.
+DEBOUNCE_MS = 600
+MIN_QUERY = 3
 IN_LIBRARY = "Already in your library"
 # The states QML shows.
 IDLE, SEARCHING, MATCHES, NONE, PICKING, PICKED = (
@@ -31,8 +33,11 @@ IDLE, SEARCHING, MATCHES, NONE, PICKING, PICKED = (
 
 
 def meta_text(chapters: int, sources: int) -> str:
-    chapters_text = "1 chapter" if chapters == 1 else f"{chapters} chapters"
+    """A match's line; without a known chapter count only where it was found."""
     sources_text = "1 source" if sources == 1 else f"{sources} sources"
+    if chapters <= 0:
+        return f"Found on {sources_text}"
+    chapters_text = "1 chapter" if chapters == 1 else f"{chapters} chapters"
     return f"{chapters_text} · found on {sources_text}"
 
 
@@ -74,6 +79,8 @@ class AddByNameViewModel(QObject):
     # The pick card: title, metaText, coverUrl, hue, letter, primary,
     # primaryReason, backup, backupReason, hasBackup.
     pick = Property("QVariantMap", _value("pick"), notify=changed)
+    # Why nothing was found, when it is not that nothing matched ("" else).
+    noneText = Property(str, _value("noneText"), notify=changed)
 
     def _get_matches(self) -> MatchesModel:
         return self._model
@@ -83,7 +90,7 @@ class AddByNameViewModel(QObject):
     @Slot(str)
     @guarded
     def setQuery(self, text: str) -> None:
-        """The typed name: a lookup after a pause, none under two characters."""
+        """The typed name: a lookup after a pause, none under three characters."""
         self._query = str(text or "")
         self._drop_pick()
         self._picked = self._sources = None
@@ -220,6 +227,10 @@ class AddByNameViewModel(QObject):
             self._state = NONE
         else:
             self._sources = pick
+            # The card's count is the one the primary listed.
+            chapters = primary.get("chapters")
+            if isinstance(chapters, int) and chapters > 0 and self._picked is not None:
+                self._picked = {**self._picked, "chapters": chapters}
             self._state = PICKED
         self._announce()
 
@@ -243,7 +254,9 @@ class AddByNameViewModel(QObject):
                 "hasBackup": bool(backup.get("url"))}
 
     def _announce(self) -> None:
-        values = {"query": self._query, "state": self._state, "pick": self._card()}
+        problem = str(getattr(self._seam, "problem", "") or "") if self._state == NONE else ""
+        values = {"query": self._query, "state": self._state, "pick": self._card(),
+                  "noneText": problem}
         if values != self._values:
             self._values = values
             self.changed.emit()

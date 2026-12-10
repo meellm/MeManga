@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from memanga.gui.quick.seams import Seams
 
-SAMPLES = ["add_by_name", "read_online", "scraper_updates", "tracker_matches"]
+SAMPLES = ["read_online", "scraper_updates", "tracker_matches"]
 
 
 def test_the_samples_are_exactly_these():

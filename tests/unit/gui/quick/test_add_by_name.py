@@ -1,5 +1,6 @@
-"""Finding a series by name in "Add manga": the sample seam, the name
-half of the dialog's view model (lookups, the pick) and adding the pick."""
+"""Finding a series by name in "Add manga": the name half of the dialog's
+view model (lookups, the pick) and adding the pick, on the fake seam. The
+real seam: seams/test_add_by_name_search.py."""
 
 from __future__ import annotations
 
@@ -12,19 +13,22 @@ from memanga.gui.quick import runtime
 from memanga.gui.quick.core.dialogs import Dialogs
 from memanga.gui.quick.core.nav import Nav
 from memanga.gui.quick.seams import Seams
-from memanga.gui.quick.seams import add_by_name as seam
-from memanga.gui.quick.seams.add_by_name import FakeAddByName, SampleAddByName
+from memanga.gui.quick.seams.add_by_name import FakeAddByName
 from memanga.gui.quick.viewmodels import add_by_name as name_vm
 from memanga.gui.quick.viewmodels.add_manga import AddMangaViewModel
 
 PRIMARY = "https://mangadex.org/title/blue-lock"
 BACKUP = "https://weebcentral.com/title/blue-lock"
-PICK = {"primary": {"source": "mangadex.org", "url": PRIMARY, "reason": seam.PRIMARY_REASON},
-        "backup": {"source": "weebcentral.com", "url": BACKUP, "reason": seam.BACKUP_REASON}}
+PRIMARY_REASON = "Most complete · 290 chapters"
+BACKUP_REASON = "Separate site · 288 chapters"
+PICK = {"primary": {"source": "mangadex.org", "url": PRIMARY, "reason": PRIMARY_REASON,
+                    "chapters": 290},
+        "backup": {"source": "weebcentral.com", "url": BACKUP, "reason": BACKUP_REASON,
+                   "chapters": 288}}
 
 
 def _match(title, chapters=290, sources=9):
-    return {"id": seam.slug(title), "title": title, "cover_url": "", "chapters": chapters,
+    return {"id": title.lower(), "title": title, "cover_url": "", "chapters": chapters,
             "sources": sources}
 
 
@@ -62,65 +66,7 @@ def _rows(vm):
     return [model.get(row) for row in range(model.count)]
 
 
-# ── the sample ──────────────────────────────────────────────────────
-
-
-def test_the_sample_answers_after_its_delay():
-    waits = []
-    sample = SampleAddByName(defer=lambda ms, fn: waits.append((ms, fn)))
-    answers = []
-    token = sample.lookup("BLUE", lambda t, value: answers.append((t, value)))
-    assert answers == []
-    assert [ms for ms, _fn in waits] == [seam.LOOKUP_MS]
-    waits[0][1]()
-    assert answers[0][0] == token
-    assert [m["title"] for m in answers[0][1]] == [
-        "Blue Lock", "Blue Lock: Episode Nagi", "Blue Box", "Blue Period"]
-    assert answers[0][1][0] == _match("Blue Lock")
-    assert seam.matches_for("blue") == answers[0][1]
-
-
-def test_the_sample_finds_nothing_for_an_unknown_name():
-    assert seam.matches_for("no such series") == []
-    assert seam.matches_for("   ") == []
-
-
-def test_the_sample_answers_at_most_max_matches(monkeypatch):
-    many = tuple((f"Series {n}", 10, 3) for n in range(seam.MAX_MATCHES + 4))
-    monkeypatch.setattr(seam, "SERIES", many)
-    assert [m["title"] for m in seam.matches_for("series")] == [
-        f"Series {n}" for n in range(seam.MAX_MATCHES)]
-
-
-def test_the_sample_picks_two_supported_sources():
-    from memanga.downloader.sources import get_supported_sources
-
-    assert set(seam.SOURCES) <= set(get_supported_sources())
-    waits = []
-    sample = SampleAddByName(defer=lambda ms, fn: waits.append((ms, fn)))
-    answers = []
-    sample.pick_sources(_match("Blue Lock"), lambda t, value: answers.append(value))
-    assert waits[0][0] == seam.PICK_MS
-    waits[0][1]()
-    assert answers == [PICK]
-
-
-def test_the_sample_falls_back_to_the_default_sources():
-    sample = SampleAddByName(supported=lambda: ["a.test", "b.test", "c.test"],
-                             defaults=lambda: ["c.test", "x.test", "a.test"])
-    assert sample.sources() == ("c.test", "a.test")
-    assert sample.pick_for({"title": "Blue Box"})["backup"]["url"] == \
-        "https://a.test/title/blue-box"
-
-
-def test_a_cancelled_sample_answer_never_comes():
-    waits = []
-    sample = SampleAddByName(defer=lambda ms, fn: waits.append(fn))
-    answers = []
-    token = sample.lookup("blue", lambda t, value: answers.append(value))
-    sample.cancel(token)
-    waits[0]()
-    assert answers == []
+# ── the seams ───────────────────────────────────────────────────────
 
 
 def test_the_seams_name_their_samples():
@@ -129,7 +75,7 @@ def test_the_seams_name_their_samples():
     from memanga.gui.quick.seams.tracker_matches import FakeTrackerMatches
 
     # The seams still shipped as samples; each real backend takes its name off.
-    samples = ["add_by_name", "read_online", "scraper_updates", "tracker_matches"]
+    samples = ["read_online", "scraper_updates", "tracker_matches"]
     assert Seams().stubs() == samples
     assert Seams(add_by_name=FakeAddByName(), read_online=FakeReadOnline(),
                  scraper_updates=FakeScraperUpdates(),
@@ -154,9 +100,11 @@ def test_open_is_by_name_and_open_link_by_address(vm, dialogs):
     assert not hasattr(AddMangaViewModel, "findTip")
 
 
-def test_under_two_characters_nothing_is_asked(vm, fake, qtbot):
+def test_under_three_characters_nothing_is_asked(vm, fake, qtbot):
+    # Each lookup is a sweep over many sites.
+    assert (name_vm.MIN_QUERY, name_vm.DEBOUNCE_MS) == (3, 600)
     vm.open()
-    vm.name.setQuery(" b ")
+    vm.name.setQuery(" bl ")
     qtbot.wait(name_vm.DEBOUNCE_MS + 50)
     assert fake.lookups == []
     assert vm.name.state == "idle"
@@ -223,7 +171,7 @@ def test_picking_shows_the_card_then_the_sources(vm, fake, qtbot):
     fake.release()
     assert vm.name.state == "picked"
     card = vm.name.pick
-    assert (card["primary"], card["primaryReason"]) == ("mangadex.org", seam.PRIMARY_REASON)
+    assert (card["primary"], card["primaryReason"]) == ("mangadex.org", PRIMARY_REASON)
     assert (card["backup"], card["hasBackup"]) == ("weebcentral.com", True)
     assert vm.property("canAdd") is True
 
@@ -311,3 +259,47 @@ def test_reopening_starts_with_no_name(vm, dialogs, qtbot):
     dialogs.reject(dialogs.serial)
     vm.open()
     assert (vm.name.query, vm.name.state, vm.name.matches.count) == ("", "idle", 0)
+
+
+def test_a_match_without_a_chapter_count_says_where_it_was_found():
+    assert name_vm.meta_text(0, 1) == "Found on 1 source"
+    assert name_vm.meta_text(0, 4) == "Found on 4 sources"
+    assert name_vm.meta_text(1, 1) == "1 chapter · found on 1 source"
+    assert name_vm.meta_text(290, 9) == "290 chapters · found on 9 sources"
+
+
+def test_the_pick_card_counts_the_primary_s_chapters(vm, fake, qtbot):
+    fake.matches = [_match("Blue Lock", chapters=0, sources=3)]
+    vm.open()
+    _found(vm, qtbot, "blue")
+    assert _rows(vm)[0]["metaText"] == "Found on 3 sources"
+    vm.name.pickMatch(0)
+    assert vm.name.state == "picked"
+    assert vm.name.pick["metaText"] == "290 chapters · found on 3 sources"
+
+
+def test_the_none_text_says_why_nothing_was_found(vm, fake, qtbot):
+    fake.matches = []
+    vm.open()
+    _found(vm, qtbot, "zzz")
+    assert vm.name.property("noneText") == ""  # nothing matched
+    fake.problem = "You are offline. Nothing was searched."
+    vm.name.setQuery("zzzz")
+    qtbot.waitUntil(lambda: len(fake.lookups) == 2, timeout=2000)
+    assert vm.name.state == "none"
+    assert vm.name.property("noneText") == "You are offline. Nothing was searched."
+    fake.matches = [_match("Blue Lock")]
+    vm.name.setQuery("blue")
+    qtbot.waitUntil(lambda: vm.name.state == "matches", timeout=2000)
+    assert vm.name.property("noneText") == ""
+
+
+def test_a_pick_with_nothing_proven_says_why(vm, fake, qtbot):
+    fake.pick = None
+    vm.open()
+    _found(vm, qtbot, "blue")
+    fake.problem = "None of the sites that list it could be opened. Try again."
+    vm.name.pickMatch(0)
+    assert vm.name.state == "none"
+    assert vm.name.property("noneText") == fake.problem
+    assert vm.name.picked() is None

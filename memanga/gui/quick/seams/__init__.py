@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .add_by_name import SampleAddByName
+from .add_by_name import SearchAddByName
 from .languages import Languages
 from .read_online import SampleReadOnline
 from .scraper_updates import SampleScraperUpdates
@@ -22,7 +22,7 @@ class Seams:
     """The seams of one run."""
 
     languages: Languages = field(default_factory=Languages)
-    add_by_name: object = field(default_factory=SampleAddByName)
+    add_by_name: object = field(default_factory=SearchAddByName)
     read_online: object = field(default_factory=SampleReadOnline)
     scraper_updates: object = field(default_factory=SampleScraperUpdates)
     tracker_matches: object = field(default_factory=SampleTrackerMatches)

@@ -199,7 +199,10 @@ Column {
         color: root.pal.sunk
 
         Accessible.role: Accessible.AlertMessage
-        Accessible.name: qsTr("No series found under that name.")
+        // Why nothing was found when the search could not answer (no
+        // source, offline, the sites failing), else that nothing matched.
+        Accessible.name: root.name.noneText !== "" ? root.name.noneText
+                                                 : qsTr("No series found under that name.")
 
         Flow {
             id: noMatch
@@ -210,12 +213,15 @@ Column {
             spacing: 4
 
             Label {
+                objectName: "addNoMatchText"
                 width: Math.min(implicitWidth, noMatch.width)
                 pal: root.pal
                 tone: "ink2"
                 font: Theme.sans(13)
                 wrapMode: Text.WordWrap
-                text: qsTr("No series found under that name. Try another spelling, or")
+                text: root.name.noneText !== ""
+                      ? qsTr("%1 Or").arg(root.name.noneText)
+                      : qsTr("No series found under that name. Try another spelling, or")
                 Accessible.ignored: true
             }
 

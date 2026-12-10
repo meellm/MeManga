@@ -28,7 +28,6 @@ from ..core import import_filter as F
 from ..core.guard import guarded
 from ..core.weak import WeakCall
 from ..models.import_rows import ImportRowsModel
-from ..seams.add_by_name import SampleAddByName
 from .tracker_import_edit import ImportRowEditor, SourceMatcher
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -69,18 +68,19 @@ class TrackerImportViewModel(QObject):
     currentKeyRequested = Signal(str)
 
     def __init__(self, controller: Any, dialogs: Any, trackers: Any = None,
-                 finder: Any = None, seams: Any = None, *,
+                 finder: Any = None, seams: Any = None, *, by_name: Any = None,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._controller = controller
         self._dialogs = dialogs
         self._trackers = trackers
         self._finder = finder
-        seam = getattr(seams, "add_by_name", None) if seams is not None else None
+        # ``by_name``: the matcher's own seam; else the seams' (tests).
+        seam = by_name if by_name is not None else (
+            getattr(seams, "add_by_name", None) if seams is not None else None)
         self._rows = ImportRowsModel(self)
         self._editor = ImportRowEditor(self, self)
-        self._matcher = SourceMatcher(seam if seam is not None else SampleAddByName(),
-                                      self._sources_changed)
+        self._matcher = SourceMatcher(seam, self._sources_changed)
         self._closed = False
         self._serial = 0
         self._rid: int | None = None

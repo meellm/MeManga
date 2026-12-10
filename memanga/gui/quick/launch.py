@@ -40,6 +40,7 @@ from .providers.icon import IconProvider
 from .providers.page import PageFillProvider, PageProvider
 from .providers.shadow import ShadowProvider
 from .seams import Seams
+from .seams.add_by_name import SearchAddByName
 from .seams.read_online import SampleReadOnline
 from .seams.scraper_updates import SampleScraperUpdates
 from .platform.pickers import NativePickers
@@ -181,7 +182,8 @@ def build_services(config, state, settings=None, *, backend: bool = False,
         # No cache: every cover shows its placeholder.
         services.covers = Covers()
     # Without a backend the view model shows its static values.
-    services.seams = Seams(read_online=SampleReadOnline(services.controller),
+    services.seams = Seams(add_by_name=SearchAddByName(services.controller),
+                           read_online=SampleReadOnline(services.controller),
                            scraper_updates=SampleScraperUpdates(services.controller))
     services.shell = ShellViewModel(services.controller)
     services.library = LibraryViewModel(services.controller, services.nav,
@@ -234,9 +236,12 @@ def build_services(config, state, settings=None, *, backend: bool = False,
         matches=services.seams.tracker_matches)
     services.detail.set_tracker_links(services.tracker_accounts.links_flow())
     # Import from the trackers shares the edit dialog's source finder.
+    # The import matches its rows on its own channel: a lookup in the add
+    # dialog never ends the import's sweep, nor the other way round.
     services.tracker_import = TrackerImportViewModel(
         services.controller, services.dialogs, services.tracker_accounts,
-        services.edit_series.finder, services.seams)
+        services.edit_series.finder, services.seams,
+        by_name=SearchAddByName(services.controller, channel="import_match"))
     services.reader = ReaderViewModel(services.controller, services.nav,
                                       chrome=services.chrome,
                                       read_online=services.seams.read_online,
