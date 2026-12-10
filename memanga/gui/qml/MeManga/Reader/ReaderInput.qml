@@ -1,7 +1,9 @@
+pragma ComponentBehavior: Bound
 // The page area's pointer input, under the pages: the wheel, a left drag
 // (a pan once 6 px from the press), a left click (a click zone), the
 // mouse's Back and Forward buttons, a pinch, and the cursor (blank while
-// the view-model hides it in fullscreen and the window is active). It
+// the view-model hides it in fullscreen and the window is active; the
+// pointing hand only over the side thirds that turn). It
 // reports plain numbers to the view-model, which decides what moves; the
 // pages' own controls (Retry, the chapter panels) are above it and keep
 // their presses. Positions are in this item's coordinates, which are the
@@ -22,12 +24,19 @@ Item {
     // The modifiers held at the press, for its click.
     property int pressModifiers: 0
     // "closed" while panning, "hidden" while the view-model hides it,
-    // "open" when there is something to pan, "pointer" when a click
-    // turns, else "arrow".
+    // "open" when there is something to pan, "pointer" when a click on a
+    // side third turns (the centre third keeps the arrow), else "arrow".
     readonly property string cursorName: drag.active ? "closed"
                                          : root.vm.cursorHidden && Window.window !== null
                                            && Window.window.active ? "hidden"
                                          : overflow ? "open" : zones ? "pointer" : "arrow"
+
+    function shapeOf(name: string): int {
+        return name === "hidden" ? Qt.BlankCursor
+             : name === "closed" ? Qt.ClosedHandCursor
+             : name === "open" ? Qt.OpenHandCursor
+             : name === "pointer" ? Qt.PointingHandCursor : Qt.ArrowCursor
+    }
 
     objectName: "readerInput"
 
@@ -102,10 +111,29 @@ Item {
         onActiveScaleChanged: root.vm.pinch(activeScale, centroid.position.x, centroid.position.y)
     }
 
-    HoverHandler {
-        cursorShape: root.cursorName === "hidden" ? Qt.BlankCursor
-                     : root.cursorName === "closed" ? Qt.ClosedHandCursor
-                     : root.cursorName === "open" ? Qt.OpenHandCursor
-                     : root.cursorName === "pointer" ? Qt.PointingHandCursor : Qt.ArrowCursor
+    // The cursor. A MouseArea's cursor reaches the window as soon as it
+    // changes; a pointer handler's waits for the next pointer event, so a
+    // pointer at rest would stay shown. They take no button and leave the
+    // wheel and hover to the handlers.
+    MouseArea {
+        objectName: "readerCursor"
+        anchors.fill: parent
+        acceptedButtons: Qt.NoButton
+        cursorShape: root.shapeOf(root.cursorName === "pointer" ? "arrow" : root.cursorName)
+    }
+
+    Repeater {
+        model: 2
+
+        MouseArea {
+            required property int index
+
+            objectName: "readerZoneCursor"
+            x: index === 0 ? 0 : root.width * 2 / 3
+            width: index === 0 ? root.width / 3 : root.width - x
+            height: root.height
+            acceptedButtons: Qt.NoButton
+            cursorShape: root.shapeOf(root.cursorName)
+        }
     }
 }

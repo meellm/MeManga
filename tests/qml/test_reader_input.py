@@ -122,12 +122,21 @@ def test_a_drag_pans_and_never_turns(qtbot, make_view, quick_window, find, asser
 # 7.2-4
 def test_a_wheel_notch_turns_a_fitting_page_and_the_cursor(qtbot, make_view, quick_window,
                                                            find, assert_quiet):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
     window = _active(qtbot, quick_window)
     reader = make_view("single")
     vm = reader.vm
     page, _strip = _open(qtbot, quick_window, find)
     pointer = find(page, "readerInput")
     assert pointer.property("cursorName") == "pointer"
+    # The pointing hand over the side thirds only: the centre turns nothing.
+    for share, shape in ((0.1, Qt.CursorShape.PointingHandCursor),
+                         (0.5, Qt.CursorShape.ArrowCursor),
+                         (0.9, Qt.CursorShape.PointingHandCursor)):
+        QTest.mouseMove(window, _point(share))
+        assert window.cursor().shape() == shape, share
     _wheel(window, 550, 400, -120)
     _view(qtbot, vm, 1)
     reader.config.reader_click_zones = False

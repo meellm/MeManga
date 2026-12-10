@@ -410,6 +410,9 @@ def test_the_notice_clears_a_shown_bottom_bar(qtbot, make_view, quick_window, fi
 
 # S60-40
 def test_the_cursor_hides_on_the_page(qtbot, make_view, quick_window, find, assert_quiet):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+
     from memanga.gui.quick.reader.fullscreen import CURSOR_HIDE_S
 
     reader = make_view("continuous")
@@ -420,14 +423,22 @@ def test_the_cursor_hides_on_the_page(qtbot, make_view, quick_window, find, asse
     earlier = pointer.property("cursorName")
     assert earlier != "hidden"
     _enter(qtbot, reader, window)
+    # The pointer comes to rest mid-page: no pointer event follows.
+    centre = pointer.mapToScene(QPointF(pointer.width() / 2, pointer.height() / 2))
+    QTest.mouseMove(window, centre.toPoint())
+    blank = Qt.CursorShape.BlankCursor
+    assert window.cursor().shape() != blank
     _pass(reader, CURSOR_HIDE_S - 0.5)
     assert vm.property("cursorHidden") is False
     _pass(reader, 1)
     assert vm.property("cursorHidden") is True
     qtbot.waitUntil(lambda: pointer.property("cursorName") == "hidden", timeout=2000)
+    # The window's own cursor, which the system shows, without a move.
+    assert window.cursor().shape() == blank
     vm.pointerPressed()
     assert vm.property("cursorHidden") is False
     assert pointer.property("cursorName") == earlier
+    assert window.cursor().shape() != blank
     assert_quiet(quick_window)
 
 
