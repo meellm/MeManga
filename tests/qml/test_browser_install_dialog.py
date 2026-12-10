@@ -81,7 +81,7 @@ def _finish(installing):
 
 # 12
 def test_the_dialog_shows_step_progress_and_cancel(qtbot, installing, quick_window, find,
-                                                   assert_quiet):
+                                                   assert_quiet, qtlog):
     dialog = _open(qtbot, quick_window, find, installing)
     panel = find(dialog, "dialogPanel")
     assert panel.property("width") == pytest.approx(520)
@@ -105,6 +105,8 @@ def test_the_dialog_shows_step_progress_and_cancel(qtbot, installing, quick_wind
     assert bar.property("indeterminate") is False
     fill = find(bar, "barFill")
     assert fill.property("width") == pytest.approx(464 * 0.4)
+    # The new step is announced from a handler that names its parameter.
+    assert [r.message for r in qtlog.records if "is not declared" in r.message] == []
 
     close = find(dialog, "browserClose")
     assert close.property("text") == "Cancel"

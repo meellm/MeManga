@@ -55,7 +55,10 @@ Dialog {
             wrapMode: Text.Wrap
             text: root.bi.stepText
 
-            onTextChanged: if (root.opened && text !== "") step.Accessible.announce(text)
+            onTextChanged: shown => {
+                if (root.opened && shown !== "")
+                    step.Accessible.announce(shown)
+            }
         }
 
         ProgressBar {

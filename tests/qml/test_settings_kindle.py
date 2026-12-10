@@ -218,7 +218,7 @@ def test_the_password_field_hides_its_text_and_starts_empty(qtbot, kindle, quick
 
 # 28
 def test_a_test_result_shows_in_the_row_in_its_tone(qtbot, kindle, quick_window, find,
-                                                     reveal, tone_color, assert_quiet):
+                                                     reveal, tone_color, assert_quiet, qtlog):
     page = _open(qtbot, quick_window, find)
     _email(qtbot, kindle, page, find)
     for key, value in (("sender_email", "me@mail.example"), ("app_password", "abcdefgh")):
@@ -243,6 +243,9 @@ def test_a_test_result_shows_in_the_row_in_its_tone(qtbot, kindle, quick_window,
     kindle.finish()
     qtbot.waitUntil(lambda: result.property("text") == "Sign-in failed", timeout=2000)
     assert result.property("color") == tone_color(result, "red")
+    # The result is announced from a handler that names its parameter (a
+    # parameter only injected is a deprecation warning on every change).
+    assert [r.message for r in qtlog.records if "is not declared" in r.message] == []
     assert_quiet(quick_window)
 
 

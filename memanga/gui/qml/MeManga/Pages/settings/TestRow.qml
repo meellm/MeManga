@@ -32,9 +32,9 @@ SettingRow {
         text: root.k ? root.k.testText : ""
         Accessible.role: Accessible.StaticText
         Accessible.name: text
-        onTextChanged: {
-            if (text !== "" && root.visible)
-                Accessible.announce(text)
+        onTextChanged: shown => {
+            if (shown !== "" && root.visible)
+                Accessible.announce(shown)
         }
     }
 
