@@ -5,17 +5,20 @@ reader shows like a saved chapter.
 The setting is the config key ``reader.read_online`` (on by default). A
 chapter can be read online with the setting on, the network up and an
 address in its listed entry. :class:`SourceReadOnline` fetches its pages
-from its source with the engine's chapter download into its own cache
-folder; nothing is saved to the download folder and nothing is recorded
-as downloaded.
+from its source with the engine's chapter download into the open
+library's own cache folder; nothing is saved to the download folder and
+nothing is recorded as downloaded. Its folders are deleted on a
+background thread only.
 """
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import logging
 import os
 import shutil
+import stat
 import threading
 import time
 from pathlib import Path
@@ -50,7 +53,8 @@ Run = Callable[[Callable[[], Any], Callable[[Any], None], Callable[[BaseExceptio
 class ReadOnline(Protocol):
     """``open`` returns a token and answers later through ``done(token,
     folder)`` or ``failed(token, text)``; ``cancel`` drops a pending answer;
-    ``release`` deletes a folder ``open`` gave once its pages are let go;
+    ``release`` deletes a folder ``open`` gave once its pages are let go
+    (in the background);
     ``cache_bytes`` and ``clear_cache`` measure and empty the cache of
     chapters read online (background work: never on the GUI thread)."""
 
@@ -138,7 +142,34 @@ def _download_chapter(*args: Any, **kwargs: Any) -> Any:
 
 def _own_name(name: str) -> bool:
     """A folder of this seam: a token's chapter ("12") or its work ("w12")."""
-    return name.isdigit() or (name.startswith("w") and name[1:].isdigit())
+    digits = name[1:] if name.startswith("w") else name
+    return digits.isascii() and digits.isdigit()
+
+
+def _cache_location() -> Path:
+    return Path(QStandardPaths.writableLocation(
+        QStandardPaths.StandardLocation.CacheLocation))
+
+
+def namespace(controller: Any) -> str:
+    """The cache folder of the library ``controller`` opened: the first 16
+    hex digits of SHA-256 of its config folder (made absolute, nothing
+    read from disk), or "default" without one. The config folder's lock
+    lets one app run per library, so each name has one owner."""
+    config = getattr(controller, "config", None)
+    folder = getattr(config, "config_dir", None)
+    if not folder or not isinstance(folder, (str, os.PathLike)):
+        return "default"
+    path = os.path.abspath(os.fspath(folder))
+    return hashlib.sha256(path.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+
+
+def _on_gui_thread() -> bool:
+    return threading.current_thread() is threading.main_thread()
+
+
+def _ignore(_value: Any = None) -> None:
+    return None
 
 
 class SourceReadOnline(_Setting):
@@ -146,10 +177,17 @@ class SourceReadOnline(_Setting):
     download, as image files into ``{root}/w{token}``, then moves them to
     ``{root}/{token}`` and answers with that folder. Nothing goes to the
     download folder and nothing is recorded: the fetch gets no state, no
-    file name template and no post-processing. ``root`` defaults to the
-    cache location's "online" folder, emptied before the first open of a
-    run. ``fetch`` (the engine's ``download_chapter``), ``defer``, ``run``
-    and ``clock`` are arguments for tests."""
+    file name template and no post-processing.
+
+    ``root`` defaults to ``online/<namespace>`` in the cache location: the
+    open library's own folder; nothing outside it is listed, measured or
+    deleted. Folders are deleted on a background thread only, and only one
+    no open, fetch or reader owns (``_claim``). The first open of a run
+    waits until what earlier runs left in the root is gone.
+
+    ``fetch`` (the engine's ``download_chapter``), ``defer``, ``run`` and
+    ``clock`` are arguments for tests. ``run`` answers the job's id, or 0
+    when it refuses the job (as ``Tasks.run``); None counts as taken."""
 
     STUB = False
     available = True
@@ -166,17 +204,23 @@ class SourceReadOnline(_Setting):
         self._fetch = fetch if fetch is not None else _download_chapter
         self._clock = clock if clock is not None else time.monotonic
         self._tokens = itertools.count(1)
-        self._pending: set[int] = set()
         # Per pending token: its cancel event, its progress callback and
         # when progress was last forwarded.
         self._stops: dict[int, threading.Event] = {}
         self._progress: dict[int, Progress] = {}
         self._forwarded: dict[int, float] = {}
-        # Folders handed to a reader and not released yet: a clear keeps
-        # them (and those being written). Read from the background too.
-        self._held: set[Path] = set()
+        # Who owns a folder, read from the background too: tokens asked
+        # and still wanted, tokens whose fetch job has not answered,
+        # folders a reader shows, and names claimed for deletion.
         self._lock = threading.Lock()
-        self._cleared = False
+        self._pending: set[int] = set()
+        self._working: set[int] = set()
+        self._held: set[Path] = set()
+        self._doomed: set[str] = set()
+        # The run's leftovers are gone; opens wait in ``_queued`` until then.
+        self._ready = False
+        self._sweeping = False
+        self._queued: list[Callable[[], None]] = []
         events = getattr(controller, "events", None)
         if events is not None:
             events.subscribe(PROGRESS_EVENT, self._on_progress)
@@ -184,19 +228,14 @@ class SourceReadOnline(_Setting):
     @property
     def root(self) -> Path:
         if self._root_path is None:
-            cache = QStandardPaths.writableLocation(
-                QStandardPaths.StandardLocation.CacheLocation)
-            self._root_path = Path(cache) / ROOT_NAME
+            self._root_path = _cache_location() / ROOT_NAME / namespace(self._controller)
         return self._root_path
 
     def clear(self) -> None:
-        """Delete every folder left in the root (a run starts empty)."""
-        self._cleared = True
-        root = self.root
-        if not root.is_dir():
-            return
-        for child in root.iterdir():
-            self.release(child)
+        """Delete the folders earlier runs left in the root (the first open
+        of a run has this done before it fetches). Never on the GUI
+        thread: called there, it is handed to the background."""
+        self._off_gui(lambda: self._sweep(leftovers=True))
 
     def open(self, manga: dict, entry: dict, done: Done, failed: Failed, *,
              progress: Progress | None = None) -> int:
@@ -214,6 +253,8 @@ class SourceReadOnline(_Setting):
         return token
 
     def cancel(self, token: int) -> None:
+        """Drop the token's answer and stop its fetch. Its folders stay
+        owned until the fetch job answers: it may still be writing."""
         token = int(token)
         with self._lock:
             self._pending.discard(token)
@@ -224,7 +265,7 @@ class SourceReadOnline(_Setting):
         self._forwarded.pop(token, None)
 
     def cache_bytes(self) -> int:
-        """Bytes the chapters read online take on disk."""
+        """Bytes the chapters read online take on disk (this library's)."""
         root = self.root
         total = 0
         for base, _dirs, files in os.walk(root):
@@ -237,64 +278,160 @@ class SourceReadOnline(_Setting):
 
     def clear_cache(self) -> None:
         """Delete the chapter folders no reader holds and none being
-        fetched."""
-        root = self.root
-        if not root.is_dir():
-            return
-        with self._lock:
-            keep = ({path.name for path in self._held}
-                    | {name for t in self._pending for name in (str(t), f"w{t}")})
-        for child in root.iterdir():
-            if child.name not in keep:
-                self.release(child)
+        fetched. Never on the GUI thread: called there, it is handed to
+        the background."""
+        self._off_gui(self._sweep)
 
     def release(self, folder: Path) -> None:
-        """Delete ``folder`` when it is one of this seam's (a folder named by
-        a token, or a token's work folder, right under the root); anything
-        else is left."""
+        """Delete ``folder`` in the background when it is one of this
+        seam's (a folder named by a token, or a token's work folder, right
+        under the root) and nobody owns it any more; anything else is
+        left. Only the path is checked here, nothing on disk."""
         try:
             path = Path(folder)
-            own = (_own_name(path.name) and not path.is_symlink()
-                   and path.resolve().parent == self.root.resolve())
-        except (OSError, ValueError):
+        except TypeError:
             return
-        if own:
-            with self._lock:
-                self._held.discard(path)
-        if own and path.is_dir():
-            shutil.rmtree(path, ignore_errors=True)
+        if path.parent != self.root or not _own_name(path.name):
+            return
+        with self._lock:
+            self._held.discard(path)
+        self._delete_later([path.name])
 
-    def _end(self, token: int) -> bool:
-        """The token's open is over; whether it was still wanted."""
+    # ── ownership ──────────────────────────────────────────────────
+
+    def _owned(self, name: str, leftovers: bool) -> bool:
+        """Under the lock: whether an open, a fetch or a reader owns the
+        folder ``name``. For the sweep of leftovers, an open that has not
+        started (none starts before that sweep answered) owns nothing on
+        disk yet."""
+        token = int(name[1:] if name.startswith("w") else name)
+        waiting = token in self._pending and (self._ready or not leftovers)
+        return (waiting or token in self._working
+                or self.root / str(token) in self._held)
+
+    def _claim(self, name: str, leftovers: bool = False) -> bool:
+        """Claim the folder ``name`` for deletion: false when it is not one
+        of this seam's, is owned or is claimed already."""
+        if not _own_name(name):
+            return False
+        with self._lock:
+            if name in self._doomed or self._owned(name, leftovers):
+                return False
+            self._doomed.add(name)
+            return True
+
+    def _unclaim(self, name: str) -> None:
+        with self._lock:
+            self._doomed.discard(name)
+
+    def _finish(self, token: int, folder: Path | None) -> bool:
+        """The token's open is over; whether it was still wanted. A wanted
+        ``folder`` is held from the same step on, so a clear never finds
+        it unowned."""
         with self._lock:
             wanted = token in self._pending
             self._pending.discard(token)
+            self._working.discard(token)
             self._stops.pop(token, None)
+            if wanted and folder is not None:
+                self._held.add(folder)
         self._progress.pop(token, None)
         self._forwarded.pop(token, None)
         return wanted
 
+    # ── deleting, in the background ────────────────────────────────
+
+    def _remove(self, name: str) -> None:
+        """Delete ``root/name`` when it is a real folder (not a link)."""
+        path = self.root / name
+        try:
+            if not stat.S_ISDIR(os.lstat(path).st_mode):
+                return
+        except OSError:
+            return
+        shutil.rmtree(path, ignore_errors=True)
+
+    def _sweep(self, leftovers: bool = False) -> None:
+        """Delete each unowned folder of the root; ownership is asked per
+        folder, when it is claimed."""
+        try:
+            names = sorted(os.listdir(self.root))
+        except OSError:
+            return
+        for name in names:
+            if self._claim(name, leftovers):
+                try:
+                    self._remove(name)
+                finally:
+                    self._unclaim(name)
+
+    def _delete_later(self, names: list[str]) -> None:
+        """One background job per claimed name. A refused job leaves the
+        folder for a later clear or the next run."""
+        for name in names:
+            if not self._claim(name):
+                continue
+
+            def job(name: str = name) -> None:
+                try:
+                    self._remove(name)
+                finally:
+                    self._unclaim(name)
+
+            if not self._submit(job):
+                self._unclaim(name)
+
+    def _off_gui(self, sweep: Callable[[], None]) -> None:
+        if _on_gui_thread():
+            self._submit(sweep)
+        else:
+            sweep()
+
+    def _sweep_leftovers(self) -> None:
+        """Once a run: sweep what earlier runs left, then start the opens
+        that waited, in order. A refused or failed sweep still lets them
+        start."""
+        if self._sweeping:
+            return
+        self._sweeping = True
+
+        def swept(_result: Any = None) -> None:
+            with self._lock:
+                self._ready = True
+            queued, self._queued = self._queued, []
+            for start in queued:
+                start()
+
+        if not self._submit(lambda: self._sweep(leftovers=True), swept, swept):
+            swept()
+
+    # ── fetching ───────────────────────────────────────────────────
+
     def _start(self, token: int, manga: dict, entry: dict, done: Done,
                failed: Failed) -> None:
-        if token not in self._pending:
+        with self._lock:
+            if token not in self._pending:
+                return
+        if not self._ready:
+            self._queued.append(lambda: self._start(token, manga, entry, done, failed))
+            self._sweep_leftovers()
             return
         if not self.online():
-            self._end(token)
+            self._finish(token, None)
             failed(token, OFFLINE)
             return
-        if not self._cleared:
-            self.clear()
         from ..core.chapter_download import EntryProblem, chapter_from_entry
 
         try:
             # The source the strip names is the one fetched from.
             chapter = chapter_from_entry(entry, source=self.source_of(manga, entry))
         except EntryProblem:
-            self._end(token)
+            self._finish(token, None)
             failed(token, NOT_OPENED)
             return
         with self._lock:
             stop = self._stops.get(token) or threading.Event()
+            self._working.add(token)
         work = self.root / f"w{token}"
         folder = self.root / str(token)
         fetch = self._fetch
@@ -316,6 +453,9 @@ class SourceReadOnline(_Setting):
                     raise OSError("no pages were written")
                 os.replace(result, folder)
             except Exception as error:  # noqa: BLE001 (answered to broke)
+                # Its own folders, here: the token owns them until it answers.
+                shutil.rmtree(work, ignore_errors=True)
+                shutil.rmtree(folder, ignore_errors=True)
                 return _Broken(error)
             shutil.rmtree(work, ignore_errors=True)
             return folder
@@ -324,17 +464,13 @@ class SourceReadOnline(_Setting):
             if isinstance(result, _Broken):
                 broke(result.error)
                 return
-            if self._end(token):
-                with self._lock:
-                    self._held.add(folder)
+            if self._finish(token, folder):
                 done(token, folder)
             else:
                 self.release(folder)
 
         def broke(error: BaseException) -> None:
-            shutil.rmtree(work, ignore_errors=True)
-            self.release(folder)
-            if not self._end(token) or isinstance(error, InterruptedError):
+            if not self._finish(token, None) or isinstance(error, InterruptedError):
                 return  # cancelled: nobody waits for it
             if expected_failure(error):
                 # The network or the source: one line says it.
@@ -345,7 +481,8 @@ class SourceReadOnline(_Setting):
                                exc_info=error)
             failed(token, failure_text(error, chapter.source))
 
-        self._background(job, fetched, broke)
+        if not self._submit(job, fetched, broke) and self._finish(token, None):
+            failed(token, NOT_OPENED)
 
     def _on_progress(self, data: Any) -> None:
         if not isinstance(data, dict):
@@ -361,21 +498,23 @@ class SourceReadOnline(_Setting):
         self._forwarded[token] = now
         progress(token, int(data.get("current") or 0), int(data.get("total") or 0))
 
-    def _background(self, fn: Callable[[], Any], done: Callable[[Any], None],
-                    failed: Callable[[BaseException], None]) -> None:
+    def _submit(self, fn: Callable[[], Any], done: Callable[[Any], None] = _ignore,
+                failed: Callable[[BaseException], None] = _ignore) -> bool:
+        """Run ``fn`` in the background; whether the runner took it. Only
+        with no runner at all (bare unit use) does it run here."""
         run = self._run
         if run is None:
             tasks = getattr(self._controller, "tasks", None)
             run = tasks.run if tasks is not None else None
-        if run is not None:
-            run(fn, done, failed)
-            return
-        try:
-            result = fn()
-        except Exception as error:  # noqa: BLE001 (reported through failed)
-            failed(error)
-        else:
-            done(result)
+        if run is None:
+            try:
+                result = fn()
+            except Exception as error:  # noqa: BLE001 (reported through failed)
+                failed(error)
+            else:
+                done(result)
+            return True
+        return run(fn, done, failed) != 0
 
 
 class _Broken:

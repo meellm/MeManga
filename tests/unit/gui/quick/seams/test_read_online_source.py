@@ -1,11 +1,17 @@
 """Reading a chapter online: the setting, when a chapter can be read so,
 and the real seam fetching the chapter's pages from its source into its
-own cache folder (the engine's chapter download is a fake here)."""
+own cache folder (the engine's chapter download is a fake here); the
+library's own folder, and deleting in the background only."""
 
 from __future__ import annotations
 
+import hashlib
+import itertools
 import logging
+import shutil
 import threading
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -82,6 +88,11 @@ def clock():
 def seam(controller, root, fetch, clock):
     return SourceReadOnline(controller, root=root, defer=_now, run=_inline, fetch=fetch,
                             clock=clock)
+
+
+def _ready(seam):
+    """The run's first sweep is done: opens start at once."""
+    seam._sweep_leftovers()
 
 
 def _open(seam, entry=ENTRY, progress=None):
@@ -194,6 +205,7 @@ def test_offline_answers_without_fetching(seam, controller, root, fetch):
 
 
 def test_a_cancel_stops_the_fetch_and_nothing_answers(seam, root, fetch):
+    _ready(seam)
     later = []
     seam._run = lambda fn, done, failed: later.append(lambda: _inline(fn, done, failed))
     token, answers = _open(seam)
@@ -244,9 +256,11 @@ def test_a_cancel_logs_no_warning(controller, root, fetch, clock, event_bus, cap
                                             inline=False)
     with caplog.at_level(logging.WARNING, logger="memanga.gui.quick"):
         token, answers = _open(seam)
+        worker.jobs_submitted.pop(0)()  # the run's first sweep
+        event_bus.poll()
+        assert len(worker.jobs_submitted) == 1  # the fetch
         seam.cancel(token)
-        while worker.jobs_submitted:
-            worker.jobs_submitted.pop(0)()
+        worker.jobs_submitted.pop(0)()
         event_bus.poll()
     assert answers == []
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
@@ -329,6 +343,8 @@ def test_clear_cache_keeps_held_and_in_work_folders(seam, root):
     for stray in ("99", "w98"):
         (root / stray).mkdir()
     seam.clear_cache()
+    assert len(later) == 2  # the fetch, and the clear handed to the background
+    later.pop()()
     assert sorted(p.name for p in root.iterdir()) == sorted([held.name, work.name])
 
 
@@ -340,3 +356,299 @@ def test_the_fake_answers_at_once(tmp_path):
     assert answers == [(token, tmp_path)]
     assert fake.opens == [("Berserk", "12.5")]
     assert fake.can_read(MANGA, ENTRY) and not fake.can_read(MANGA, {"number": "1"})
+
+
+# ── the library's own folder; deleting in the background ────────────
+
+
+def _on_gui():
+    return threading.current_thread() is threading.main_thread()
+
+
+class Runner:
+    """Background jobs kept until asked for: each runs on a thread of its
+    own and is answered on the caller's (the GUI) thread. While ``refuse``
+    is above 0, a job is refused (0, as ``Tasks.run``)."""
+
+    def __init__(self):
+        self.jobs = []
+        self.refuse = 0
+        self._ids = itertools.count(1)
+
+    def __call__(self, fn, done, failed):
+        if self.refuse:
+            self.refuse -= 1
+            return 0
+        self.jobs.append((fn, done, failed))
+        return next(self._ids)
+
+    def take(self, index=0):
+        """Run one job now; returns its answer, to be called."""
+        fn, done, failed = self.jobs.pop(index)
+        outcome = {}
+
+        def body():
+            try:
+                outcome["value"] = fn()
+            except Exception as error:  # noqa: BLE001
+                outcome["error"] = error
+
+        thread = threading.Thread(target=body)
+        thread.start()
+        thread.join()
+        if "error" in outcome:
+            return lambda: failed(outcome["error"])
+        return lambda: done(outcome["value"])
+
+    def work(self):
+        """Run and answer jobs until none is left."""
+        while self.jobs:
+            self.take()()
+
+
+class Removals:
+    """Every folder deletion: ``(path, on the GUI thread)``; ``before[name]``
+    runs just before the folder of that name is deleted."""
+
+    def __init__(self):
+        self.calls = []
+        self.before = {}
+
+    def on_gui(self):
+        return [path for path, gui in self.calls if gui]
+
+
+@pytest.fixture
+def runner():
+    return Runner()
+
+
+@pytest.fixture
+def removals(monkeypatch):
+    real = shutil.rmtree
+    record = Removals()
+
+    def rmtree(path, *args, **kwargs):
+        path = Path(path)
+        record.calls.append((path, _on_gui()))
+        hook = record.before.pop(path.name, None)
+        if hook is not None:
+            hook()
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(ro.shutil, "rmtree", rmtree)
+    return record
+
+
+@pytest.fixture
+def bg(controller, root, fetch, runner):
+    """A seam whose background work waits for ``runner``; its run's first
+    sweep is done."""
+    seam = SourceReadOnline(controller, root=root, defer=_now, run=runner, fetch=fetch)
+    _ready(seam)
+    runner.work()
+    return seam
+
+
+def _library(folder):
+    return SimpleNamespace(config=SimpleNamespace(config_dir=folder))
+
+
+def _pages(folder):
+    return sorted(p.name for p in folder.iterdir())
+
+
+PAGES = ["001.jpg", "002.jpg", "003.jpg"]
+
+
+def test_the_namespace_is_the_config_folder_s_hash(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    folder = tmp_path / "library"
+    expected = hashlib.sha256(str(folder).encode("utf-8")).hexdigest()[:16]
+    assert ro.namespace(_library(folder)) == expected
+    assert ro.namespace(_library("library")) == expected  # made absolute
+    assert not folder.exists()  # nothing is read from disk
+    assert ro.namespace(None) == ro.namespace(_library(None)) == "default"
+
+
+def test_each_library_reads_online_in_its_own_folder(tmp_path, monkeypatch, fetch):
+    cache = tmp_path / "cache"
+    monkeypatch.setattr(ro, "_cache_location", lambda: cache)
+
+    def seam(controller):
+        return SourceReadOnline(controller, defer=_now, run=_inline, fetch=fetch)
+
+    one, two = seam(_library(tmp_path / "one")), seam(_library(tmp_path / "two"))
+    assert one.root.parent == two.root.parent == cache / "online"
+    assert one.root != two.root
+    assert seam(_library(str(tmp_path / "one"))).root == one.root
+    assert seam(None).root == cache / "online" / "default"
+    earlier = cache / "online" / "5"  # left by an earlier build
+    earlier.mkdir(parents=True)
+
+    first, one_answers = _open(one)
+    second, two_answers = _open(two)
+    assert first == second == 1
+    held_one, held_two = one_answers[0][2], two_answers[0][2]
+    assert (held_one, held_two) == (one.root / "1", two.root / "1")
+    assert [call[2] for call in fetch.calls] == [one.root / "w1", two.root / "w1"]
+
+    stray = two.root / "99"
+    stray.mkdir()
+    (stray / "page.png").write_bytes(b"x" * 300)
+    assert one.cache_bytes() == 3 * len(b"page")
+    one.clear()
+    one.clear_cache()
+    assert _pages(held_two) == PAGES and stray.is_dir()
+    two.clear_cache()
+    assert _pages(held_one) == PAGES and _pages(held_two) == PAGES
+    assert not stray.exists() and earlier.is_dir()
+
+
+def test_the_first_open_waits_for_the_leftovers_to_go(controller, root, fetch, runner,
+                                                     removals):
+    for name in ("1", "w1", "7"):
+        (root / name).mkdir(parents=True)
+        (root / name / "001.jpg").write_bytes(b"old")
+    filled = []
+
+    def fetch_into(manga, chapter, output_dir, **options):
+        filled.append(output_dir.exists() and any(output_dir.iterdir()))
+        return fetch(manga, chapter, output_dir, **options)
+
+    seam = SourceReadOnline(controller, root=root, defer=_now, run=runner, fetch=fetch_into)
+    first, answers = _open(seam)
+    second, cancelled = _open(seam)
+    third, more = _open(seam)
+    seam.cancel(second)
+    assert fetch.calls == [] and len(runner.jobs) == 1  # the sweep only
+    assert (root / "1").is_dir() and (root / "7").is_dir()
+
+    runner.take()()  # the sweep, then the waiting opens start in order
+    assert not any((root / name).exists() for name in ("1", "w1", "7"))
+    assert fetch.calls == [] and len(runner.jobs) == 2
+    runner.work()
+    assert [call[2].name for call in fetch.calls] == ["w1", "w3"]
+    assert filled == [False, False]
+    assert answers == [("done", first, root / "1")] and cancelled == []
+    assert more == [("done", third, root / "3")]
+    assert (root / "1" / "001.jpg").read_bytes() == b"page"
+    assert removals.calls and removals.on_gui() == []
+
+
+def test_a_refused_sweep_still_starts_the_open(controller, root, fetch, runner):
+    runner.refuse = 1
+    seam = SourceReadOnline(controller, root=root, defer=_now, run=runner, fetch=fetch)
+    token, answers = _open(seam)
+    assert len(runner.jobs) == 1  # the fetch
+    runner.work()
+    assert answers == [("done", token, root / str(token))]
+
+
+def test_release_deletes_in_the_background_only_its_own(bg, root, runner, removals,
+                                                       tmp_path):
+    token, answers = _open(bg)
+    runner.work()
+    folder = answers[0][2]
+    bg.release(folder)
+    assert folder.is_dir() and removals.on_gui() == []
+    runner.work()
+    assert not folder.exists()
+
+    elsewhere = tmp_path / "elsewhere" / "4"
+    elsewhere.mkdir(parents=True)
+    named = root / "notes"
+    named.mkdir()
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "keep.txt").write_text("x")
+    link = root / "8"
+    link.symlink_to(target, target_is_directory=True)
+    for path in (elsewhere, named, link, root):
+        bg.release(path)
+    runner.work()
+    assert elsewhere.is_dir() and named.is_dir() and link.is_symlink()
+    assert (target / "keep.txt").exists()
+    assert removals.on_gui() == []
+
+
+def test_a_failed_fetch_cleans_up_on_its_own_thread(controller, root, runner, removals):
+    def broken(manga, chapter, output_dir, **options):
+        (output_dir / "Berserk").mkdir(parents=True)
+        (root / "1").mkdir()  # a partial result
+        raise OSError("connection reset")
+
+    seam = SourceReadOnline(controller, root=root, defer=_now, run=runner, fetch=broken)
+    token, answers = _open(seam)
+    runner.work()
+    assert [answer[:2] for answer in answers] == [("failed", token)]
+    assert answers[0][2].startswith("This chapter could not be opened online")
+    assert not (root / "1").exists() and not (root / "w1").exists()
+    assert {path.name for path, _gui in removals.calls} >= {"1", "w1"}
+    assert removals.on_gui() == []
+
+
+def test_an_answer_nobody_waits_for_is_deleted_in_the_background(bg, root, runner,
+                                                                 removals):
+    token, answers = _open(bg)
+    answer = runner.take()  # the pages are fetched...
+    bg.cancel(token)  # ...and the reader moved on before the answer
+    answer()
+    assert answers == [] and (root / str(token)).is_dir()
+    runner.work()
+    assert not (root / str(token)).exists()
+    assert removals.on_gui() == []
+
+
+def test_a_refused_delete_leaves_the_folder_for_a_later_clear(bg, root, runner):
+    token, answers = _open(bg)
+    runner.work()
+    folder = answers[0][2]
+    runner.refuse = 1
+    bg.release(folder)
+    assert folder.is_dir() and bg._doomed == set()
+    bg.clear_cache()
+    assert folder.is_dir() and len(runner.jobs) == 1  # handed to the background
+    runner.work()
+    assert not folder.exists()
+
+
+def test_an_open_reserved_while_a_clear_runs_keeps_its_folder(bg, root, runner, removals):
+    _held, answers = _open(bg)
+    runner.work()
+    (root / "10").mkdir()
+    (root / "w2").mkdir()  # the next open's work folder, being written
+    reserved = []
+    removals.before["10"] = lambda: reserved.append(_open(bg)[0])
+    bg.clear_cache()
+    runner.take()()  # the clear: it listed "w2" before the open was made
+    assert reserved == [2]
+    assert not (root / "10").exists() and (root / "w2").is_dir()
+    assert (root / "1").is_dir()
+
+
+def test_a_fetch_answering_during_a_clear_keeps_its_folder(bg, root, runner, removals):
+    _open(bg)
+    runner.work()
+    token, answers = _open(bg)
+    answer = runner.take()  # the pages are in root/2; not answered yet
+    (root / "10").mkdir()
+    removals.before["10"] = answer
+    bg.clear_cache()
+    runner.take()()
+    assert answers == [("done", token, root / str(token))]
+    assert _pages(root / str(token)) == PAGES
+    assert not (root / "10").exists()
+
+
+def test_a_cancelled_fetch_keeps_its_work_folder_until_it_answers(bg, root, runner):
+    token, answers = _open(bg)
+    work = root / f"w{token}"
+    work.mkdir(parents=True)
+    (work / "001.jpg").write_bytes(b"page")
+    bg.cancel(token)
+    bg.clear_cache()
+    runner.take(-1)()  # the clear, before the fetch job ran
+    assert (work / "001.jpg").exists()
+    runner.work()  # the fetch sees the cancel and removes its own folder
+    assert not work.exists() and answers == []
