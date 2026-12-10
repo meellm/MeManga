@@ -36,6 +36,89 @@ def _entry_helpers() -> dict:
     return ns
 
 
+
+class TestConfigDirFlag:
+    """The packaged app honours ``--config-dir`` (like the command line):
+    the flag leaves the arguments and selects the folder through
+    ``$MEMANGA_CONFIG_DIR``, before anything opens a file there."""
+
+    @pytest.mark.parametrize("argv", [["app", "--config-dir", "x"], ["app", "--config-dir=x"]])
+    def test_the_flag_selects_the_folder(self, monkeypatch, tmp_path, argv):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("MEMANGA_CONFIG_DIR", "/preset")  # the flag wins
+        ns = _entry_helpers()
+        assert ns["_take_config_dir"](argv, os.environ) is None
+        assert argv == ["app"]
+        assert os.environ["MEMANGA_CONFIG_DIR"] == str(Path.cwd() / "x")
+        assert Path(os.environ["MEMANGA_CONFIG_DIR"]).is_absolute()
+        assert ns["_config_dir"]() == Path.cwd() / "x"
+
+    def test_the_last_flag_wins_and_home_is_expanded(self):
+        env = {"MEMANGA_CONFIG_DIR": "/preset"}
+        argv = ["app", "--config-dir", "first", "--config-dir=~/second"]
+        assert _entry_helpers()["_take_config_dir"](argv, env) is None
+        assert argv == ["app"]
+        assert env == {"MEMANGA_CONFIG_DIR": str(Path("~/second").expanduser().absolute())}
+
+    def test_other_arguments_keep_their_order(self):
+        env = {}
+        argv = ["app", "--verify-qml", "--config-dir", "lib", "-style", "fusion", "file.cbz"]
+        assert _entry_helpers()["_take_config_dir"](argv, env) is None
+        assert argv == ["app", "--verify-qml", "-style", "fusion", "file.cbz"]
+        assert env == {"MEMANGA_CONFIG_DIR": str(Path("lib").absolute())}
+
+    def test_without_the_flag_nothing_changes(self):
+        env = {"MEMANGA_CONFIG_DIR": "/preset"}
+        argv = ["app", "--verify-playwright"]
+        assert _entry_helpers()["_take_config_dir"](argv, env) is None
+        assert argv == ["app", "--verify-playwright"]
+        assert env == {"MEMANGA_CONFIG_DIR": "/preset"}
+
+    @pytest.mark.parametrize("argv", [
+        ["app", "--config-dir"],
+        ["app", "--config-dir="],
+        ["app", "--config-dir", "--verify-qml"],
+        ["app", "--config-dir", ""],
+        ["app", "--config-dir=good", "--config-dir"],
+    ])
+    def test_a_flag_without_a_directory_is_an_error(self, argv):
+        env = {"HOME": "/h"}
+        before = list(argv)
+        error = _entry_helpers()["_take_config_dir"](argv, env)
+        assert error == "--config-dir needs a directory"
+        assert env == {"HOME": "/h"} and argv == before
+
+    def test_the_start_stops_with_code_2_and_says_why(self, monkeypatch, capsys):
+        monkeypatch.setattr(sys, "argv", ["app", "--config-dir"])
+        monkeypatch.delenv("MEMANGA_CONFIG_DIR", raising=False)
+        with pytest.raises(SystemExit) as stopped:
+            _entry_helpers()["_apply_config_dir_flag"]()
+        assert stopped.value.code == 2
+        assert capsys.readouterr().err == "error: --config-dir needs a directory\n"
+        assert "MEMANGA_CONFIG_DIR" not in os.environ
+
+    def test_without_a_stderr_it_still_stops(self, monkeypatch):
+        # The windowed build, before its streams are repaired.
+        monkeypatch.setattr(sys, "argv", ["app", "--config-dir="])
+        monkeypatch.setattr(sys, "stderr", None)
+        with pytest.raises(SystemExit) as stopped:
+            _entry_helpers()["_apply_config_dir_flag"]()
+        assert stopped.value.code == 2
+
+    def test_it_is_the_first_step_of_both_starts(self):
+        src = (Path(memanga.__file__).parent / "gui" / "__main__.py").read_text()
+        start = src.split("if getattr(sys, 'frozen', False):", 1)[1]
+        frozen, source = start.split("\nelse:\n", 1)
+        steps = [line.strip() for line in frozen.splitlines()
+                 if line.strip() and not line.strip().startswith("#")]
+        assert steps[0] == "_apply_config_dir_flag()"
+        assert steps[1] == "_windowed = _ensure_valid_std_streams()"
+        steps = [line.strip() for line in source.splitlines()
+                 if line.strip() and not line.strip().startswith("#")]
+        assert steps[:2] == ["_apply_config_dir_flag()", "_configure_logging()"]
+        assert src.count("\n    _apply_config_dir_flag()\n") == 2
+
+
 class TestRestoreChildLibraryPath:
     """Issue #320: children of the frozen Linux app (the Playwright driver
     and browsers) get the system's library path, not the bundle's."""
