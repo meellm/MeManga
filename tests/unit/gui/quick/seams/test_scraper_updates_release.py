@@ -143,6 +143,22 @@ def test_a_failed_check_keeps_the_earlier_state(answer):
     assert answers[0]["state"] == "idle" and answers[0]["error"]
 
 
+
+def test_a_failed_fetch_is_answered_not_raised():
+    # The task runner logs a raised job with its traceback; the view-model
+    # already logs the failure once, so the job answers it instead.
+    error = ConnectionError("no route to host")
+    seam, runner, _fetched = _made(answer=error)
+    answers = []
+    seam.check(answers.append)
+    fn, _done, _failed = runner.jobs[0]
+    assert not isinstance(fn(), BaseException)
+    runner.finish()
+    assert answers[0]["state"] == "idle"
+    assert answers[0]["error"] == "no route to host"
+    assert answers[0]["exception"] is error
+
+
 def test_an_unknown_release_address_raises_before_anything():
     seam = ReleaseScraperUpdates(None, Settings(), version="0.6.0", catalog=list,
                                  repository="https://example.test/x", run=Runner())

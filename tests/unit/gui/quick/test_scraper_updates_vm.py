@@ -282,6 +282,68 @@ def test_a_failing_backend_returns_to_the_earlier_state_and_says_so(made):
     assert made.dialogs.opened == []
 
 
+
+def _offline_error():
+    import requests
+
+    return requests.exceptions.ConnectionError(
+        "HTTPSConnectionPool(host='api.github.com', port=443): Max retries exceeded "
+        "with url: /repos (Caused by NameResolutionError)")
+
+
+def _check_records(caplog):
+    return [record for record in caplog.records
+            if record.getMessage().startswith("Scraper updates could not be checked")]
+
+
+@pytest.mark.parametrize("when", ["raised", "answered"])
+def test_a_lost_connection_says_so_plainly_in_one_line(made, caplog, when):
+    from memanga.gui.quick.viewmodels.scraper_updates import CHECK_NO_NETWORK
+
+    if when == "raised":
+        made.seam.fail = _offline_error()
+    else:
+        made.seam.error = _offline_error()
+    with caplog.at_level("INFO", logger="memanga.gui.quick"):
+        made.vm.check()
+    assert made.toasts == [(CHECK_NO_NETWORK, "warning")]
+    assert "HTTPSConnectionPool" not in made.toasts[0][0]
+    records = _check_records(caplog)
+    assert len(records) == 1
+    assert records[0].levelname == "WARNING"
+    assert records[0].exc_info is None
+    assert made.vm.statusText == "Last checked 6 days ago"
+    assert made.vm.canCheck is True
+
+
+@pytest.mark.parametrize("when", ["raised", "answered"])
+def test_a_server_error_keeps_its_summary_in_one_line(made, caplog, when):
+    import requests
+
+    error = requests.exceptions.HTTPError("500 Server Error: Internal Server Error")
+    if when == "raised":
+        made.seam.fail = error
+    else:
+        made.seam.error = error
+    with caplog.at_level("INFO", logger="memanga.gui.quick"):
+        made.vm.check()
+    assert made.toasts == [("Scraper updates could not be checked: 500 Server Error: "
+                            "Internal Server Error", "error")]
+    records = _check_records(caplog)
+    assert len(records) == 1
+    assert records[0].exc_info is None
+
+
+def test_a_fault_of_the_code_keeps_its_traceback(made, caplog):
+    made.seam.fail = RuntimeError("a bug")
+    with caplog.at_level("INFO", logger="memanga.gui.quick"):
+        made.vm.check()
+    assert made.toasts == [("Scraper updates could not be checked: a bug", "error")]
+    records = _check_records(caplog)
+    assert len(records) == 1
+    assert records[0].exc_info is not None
+
+
 # 45
 def test_the_seam_is_real():
     from memanga.gui.quick import runtime

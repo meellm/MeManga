@@ -16,7 +16,7 @@ from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
 from ..core import source_list
-from ..core.errors import summarize_error
+from ..core.errors import network_failure, summarize_error
 from ..core.guard import guarded
 from . import detail_facts
 
@@ -32,6 +32,8 @@ OFFLINE = "You're offline. Scraper updates can be checked when you're back onlin
 UP_TO_DATE = "Scrapers are up to date"
 IN_LIBRARY = "In your library"
 CHECK_FAILED = "Scraper updates could not be checked: {summary}"
+CHECK_NO_NETWORK = ("Scraper updates could not be checked. Check your connection and try "
+                    "again.")
 UPDATE_FAILED = "The update failed: {summary}. Nothing was changed."
 PAGE_OPEN = "The download page for MeManga {version} is open. The new scrapers arrive with it."
 
@@ -133,8 +135,7 @@ class ScraperUpdatesViewModel(QObject):
         try:
             self._seam.check(self._checked)
         except Exception as error:
-            logger.warning("Scraper updates could not be checked", exc_info=error)
-            self._toast(CHECK_FAILED.format(summary=summarize_error(error)), "error")
+            self._check_failed(error)
         self.refresh()
 
     @Slot()
@@ -222,12 +223,26 @@ class ScraperUpdatesViewModel(QObject):
         try:
             self.refresh()
             if status.get("error"):
-                self._toast(CHECK_FAILED.format(summary=summarize_error(status["error"])),
-                            "error")
+                self._check_failed(status.get("exception") or status["error"])
             elif status.get("state") == "uptodate":
                 self._toast(UP_TO_DATE, "info")
         except Exception:
             logger.exception("The answer of the scraper update check was lost")
+
+    def _check_failed(self, error: Any) -> None:
+        """One log record and one toast per failed check: a lost
+        connection says so plainly; the network, the code host or its
+        answer (an ``OSError``, a bad answer, or only the text of one) in
+        one line; anything else keeps its traceback."""
+        if network_failure(error):
+            logger.warning("Scraper updates could not be checked: %s", summarize_error(error))
+            self._toast(CHECK_NO_NETWORK, "warning")
+            return
+        if isinstance(error, (OSError, ValueError, str)):
+            logger.warning("Scraper updates could not be checked: %s", summarize_error(error))
+        else:
+            logger.warning("Scraper updates could not be checked", exc_info=error)
+        self._toast(CHECK_FAILED.format(summary=summarize_error(error)), "error")
 
     def _applied(self, status: dict) -> None:
         if self._closed:

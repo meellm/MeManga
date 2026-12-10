@@ -32,6 +32,31 @@ def summarize_error(error, limit: int = SUMMARY_CHARS) -> str:
     return cut.rstrip(" ,;:-") + "…"
 
 
+def network_failure(error) -> bool:
+    """Whether ``error`` is a lost connection or a timeout: requests'
+    connection error or timeout, ``TimeoutError``, ``ConnectionError`` or
+    a failed name lookup, itself or within its cause chain (at most five
+    steps). Not every ``OSError``: a full disk is not a connection
+    problem."""
+    import socket
+
+    kinds: tuple = (TimeoutError, ConnectionError, socket.gaierror)
+    try:
+        import requests
+    except ImportError:
+        pass
+    else:
+        kinds += (requests.exceptions.ConnectionError, requests.exceptions.Timeout)
+    seen = error
+    for _step in range(6):
+        if seen is None:
+            return False
+        if isinstance(seen, kinds):
+            return True
+        seen = seen.__cause__ or seen.__context__
+    return False
+
+
 def notification_message(prefix, error) -> str:
     """``"<prefix> - <summary>"``, both parts redacted and bounded."""
     head = summarize_error(prefix, PREFIX_CHARS) or "Error"

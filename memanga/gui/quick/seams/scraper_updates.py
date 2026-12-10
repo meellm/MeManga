@@ -172,6 +172,13 @@ def release_endpoint(repository: str) -> str | None:
     return LATEST_RELEASE.format(owner=owner, repo=repo)
 
 
+class _Failed:
+    """A fetch that failed, answered as the job's result."""
+
+    def __init__(self, error: BaseException) -> None:
+        self.error = error
+
+
 class _MemorySettings:
     """Settings that live as long as the object (no application settings)."""
 
@@ -302,8 +309,19 @@ class ReleaseScraperUpdates:
         generation = self._generation
         fetch = self._fetch
 
+        def job() -> Any:
+            # A failure is answered, not raised: the task runner would log
+            # it again, with its traceback.
+            try:
+                return fetch(url)
+            except Exception as error:  # noqa: BLE001 (answered to failed)
+                return _Failed(error)
+
         def answered(data: Any) -> None:
             if generation != self._generation:
+                return
+            if isinstance(data, _Failed):
+                failed(data.error)
                 return
             try:
                 version, page = self._read(data, urlsplit(repository).hostname)
@@ -320,9 +338,10 @@ class ReleaseScraperUpdates:
             if generation != self._generation:
                 return
             self._state = previous
-            done({**self.status(), "error": str(error) or type(error).__name__})
+            done({**self.status(), "error": str(error) or type(error).__name__,
+                  "exception": error})
 
-        run(lambda: fetch(url), answered, failed)
+        run(job, answered, failed)
 
     @staticmethod
     def _read(data: Any, host: str | None) -> tuple[str, str]:
@@ -407,7 +426,7 @@ class FakeScraperUpdates:
         def answer() -> None:
             if self.error is not None:
                 self.state = previous
-                done({**self.status(), "error": str(self.error)})
+                done({**self.status(), "error": str(self.error), "exception": self.error})
                 return
             self.state = "available" if self.latest else "uptodate"
             if self.answered_at is not None:

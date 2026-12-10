@@ -93,3 +93,52 @@ def test_results_match_the_current_interface(value, summary, short, message, mor
     assert errors.has_more_detail("x", text) is more
     assert len(text) == length
     assert errors.incomplete_notice(length) == (NOTICE.format(length) if length else NO_NOTICE)
+
+
+# ── a lost connection, told apart from other failures ───────────────
+
+
+def _wrapped(cause):
+    try:
+        raise cause
+    except Exception as error:
+        try:
+            raise RuntimeError("the check failed") from error
+        except RuntimeError as outer:
+            return outer
+
+
+def _connection_errors():
+    import socket
+
+    import requests
+
+    return [requests.exceptions.ConnectionError("HTTPSConnectionPool(host='x'): Max retries"),
+            requests.exceptions.Timeout("read timed out"),
+            requests.exceptions.ReadTimeout("read timed out"),
+            socket.gaierror(-3, "Temporary failure in name resolution"),
+            TimeoutError("timed out"), ConnectionRefusedError(111, "refused")]
+
+
+@pytest.mark.parametrize("index", range(6))
+def test_a_lost_connection_is_a_network_failure(index):
+    error = _connection_errors()[index]
+    assert errors.network_failure(error) is True
+    assert errors.network_failure(_wrapped(error)) is True
+
+
+def test_other_failures_are_not_network_failures():
+    import errno
+
+    assert errors.network_failure(OSError(errno.ENOSPC, "No space left on device")) is False
+    assert errors.network_failure(ValueError("bad answer")) is False
+    assert errors.network_failure(_wrapped(ValueError("bad"))) is False
+    assert errors.network_failure(None) is False
+
+
+def test_the_cause_chain_is_followed_five_steps_only():
+    error = TimeoutError("timed out")
+    for _wrapper in range(5):
+        error = _wrapped(error)
+    assert errors.network_failure(error) is True
+    assert errors.network_failure(_wrapped(error)) is False

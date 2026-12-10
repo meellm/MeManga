@@ -36,6 +36,11 @@ PROGRESS_MS = 100
 FORMAT = "jpg"
 OFFLINE = "You're offline. This chapter is not on this device."
 NOT_OPENED = "This chapter could not be opened online."
+NO_CONNECTION = ("This chapter could not be opened online. Check your connection and try "
+                 "again.")
+# What a download error says when it wraps a lost connection without
+# keeping it as its cause.
+CONNECTION_WORDS = ("ConnectionPool", "Max retries exceeded", "timed out")
 ROOT_NAME = "online"
 
 # done(token, folder)
@@ -567,12 +572,17 @@ def expected_failure(error: BaseException) -> bool:
 
 def failure_text(error: BaseException, source: str) -> str:
     """What the reader says when a chapter could not be fetched."""
-    from ....downloader.errors import SourceUnavailableError
-    from ..core.errors import summarize_error
+    from ....downloader.errors import DownloaderError, SourceUnavailableError
+    from ..core.errors import network_failure, summarize_error
 
     if isinstance(error, SourceUnavailableError):
         host = getattr(error, "host", "") or source or "The source"
         return f"{host} asked to wait. Try again in a little while."
+    if network_failure(error) or (
+            isinstance(error, DownloaderError) and error.__cause__ is None
+            and error.__context__ is None
+            and any(word in str(error) for word in CONNECTION_WORDS)):
+        return NO_CONNECTION
     return f"{NOT_OPENED.rstrip('.')}: {summarize_error(error)}"
 
 

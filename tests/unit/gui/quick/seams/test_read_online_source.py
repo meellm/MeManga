@@ -209,6 +209,52 @@ def test_a_source_asking_to_wait_says_so(seam, fetch):
                         "img.source.test asked to wait. Try again in a little while.")]
 
 
+
+def _connection_error():
+    import requests
+
+    return requests.exceptions.ConnectionError(
+        "HTTPSConnectionPool(host='img.source.test', port=443): Max retries exceeded")
+
+
+def _wrapped_connection_error():
+    try:
+        raise _connection_error()
+    except Exception as error:
+        try:
+            raise DownloaderError("Failed to get pages") from error
+        except DownloaderError as wrapper:
+            return wrapper
+
+
+@pytest.mark.parametrize("error", [
+    _connection_error(),
+    _wrapped_connection_error(),
+    DownloaderError("Failed to get pages: HTTPSConnectionPool(host='x'): Max retries exceeded"),
+    DownloaderError("Failed to get pages: read timed out"),
+], ids=["connection", "wrapped", "text-only", "timed-out"])
+def test_a_lost_connection_reads_plainly(error):
+    text = ro.failure_text(error, "source.test")
+    assert text == ro.NO_CONNECTION
+    assert "ConnectionPool" not in text and "Max retries" not in text
+
+
+def test_a_lost_connection_from_the_fetch_says_so(seam, fetch):
+    fetch.error = _wrapped_connection_error()
+    token, answers = _open(seam)
+    assert answers == [("failed", token, ro.NO_CONNECTION)]
+
+
+def test_other_failures_keep_their_text():
+    busy = SourceUnavailableError("busy", host="img.source.test", retry_after=60)
+    assert ro.failure_text(busy, "source.test") == (
+        "img.source.test asked to wait. Try again in a little while.")
+    assert ro.failure_text(DownloaderError("no pages"), "source.test") == (
+        "This chapter could not be opened online: no pages")
+    assert ro.failure_text(ValueError("bad page"), "source.test") == (
+        "This chapter could not be opened online: bad page")
+
+
 def test_offline_answers_without_fetching(seam, controller, root, fetch):
     controller.network.is_online = False
     token, answers = _open(seam)
