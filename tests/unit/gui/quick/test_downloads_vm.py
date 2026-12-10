@@ -230,6 +230,26 @@ def test_failed_rows_dismiss_and_clear_keep_their_records(vm, controller):
     assert set(state.get_failed_chapters("M")) == {"1", "2"}
 
 
+def test_cancel_all_marks_every_running_row_at_once(vm, controller, dialogs):
+    # As the row's own cancel: the running chapters stop at their next
+    # page, seconds later, and their rows say so meanwhile.
+    _start(controller, "M:1", chapter="1")
+    _publish(controller, "download_progress", task_id="M:1", current=3, total=20)
+    _start(controller, "M:2", chapter="2")
+    _queue(controller, "M:3", chapter="3")
+    controller.worker.cancelled = (["M:3"], ["M:1", "M:2"])
+    vm.cancelAll()
+    dialogs.accept(dialogs.property("serial"))
+    assert controller.worker.actions == ["cancel_all"]
+    for tid in ("M:1", "M:2"):
+        row = vm.rows.row_for(tid)
+        assert (row["status"], row["pagesText"]) == ("cancelling", "Cancelling…")
+    _publish(controller, "download_progress", task_id="M:2", current=1, total=20)
+    assert vm.rows.row_for("M:2")["pagesText"] == "Cancelling…"
+    _publish(controller, "download_cancelled", task_id="M:1")
+    assert _row(vm, "M:1") is None
+
+
 def test_a_cancelled_running_row_says_so_at_once(vm, controller):
     # The chapter stops at its next page, seconds later: the row does not
     # look unchanged meanwhile, and late progress does not undo that.

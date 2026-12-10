@@ -447,9 +447,13 @@ class DownloadsViewModel(QObject):
             self._refresh()
             return
         self._controller.worker.cancel_download(task_id)
+        self._mark_cancelling(task_id)
+
+    def _mark_cancelling(self, task_id: str) -> None:
+        # A running chapter stops at its next page, which may take a few
+        # seconds: its row says so at once.
+        row = self._rows.row_for(task_id)
         if row and row.get("status") == "running":
-            # A running chapter stops at its next page, which may take a
-            # few seconds: the row says so at once.
             self._rows.upsert(task_id, status=CANCELLING, pagesText=CANCELLING_TEXT)
 
     @Slot()
@@ -496,6 +500,8 @@ class DownloadsViewModel(QObject):
             return
         for task_id in queued_ids:
             self._waiting.pop(task_id, None)
+        for task_id in running_ids:
+            self._mark_cancelling(task_id)
         self._toast(CANCELLED_TOAST, "warning")
         self._refresh()
 
