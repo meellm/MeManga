@@ -227,6 +227,8 @@ Item {
             readonly property real pageWidth: Math.min(1040, scroller.width
                                                        - 2 * Metrics.pagePadX(scroller.width))
             readonly property int columns: Math.max(1, Math.floor((pageWidth + 10) / 260))
+            // The grid itself has the keys, not a control above it that it holds.
+            readonly property bool ownsKeys: activeFocus && Window.activeFocusItem === grid
 
             objectName: "sourcesGrid"
             // One cell gap wider than the page: the last column's gap falls
@@ -254,11 +256,11 @@ Item {
             Keys.onEnterPressed: root.flipCurrent()
             // The current tile stays in view while the grid has the keys.
             onCurrentIndexChanged: {
-                if (activeFocus)
+                if (ownsKeys)
                     positionViewAtIndex(currentIndex, GridView.Contain)
             }
-            onActiveFocusChanged: {
-                if (activeFocus && count > 0)
+            onOwnsKeysChanged: {
+                if (ownsKeys && count > 0)
                     positionViewAtIndex(Math.max(0, currentIndex), GridView.Contain)
             }
 
@@ -284,7 +286,7 @@ Item {
                 height: 60
                 pal: root.pal
                 vm: root.vm
-                current: GridView.isCurrentItem && grid.activeFocus
+                current: GridView.isCurrentItem && grid.ownsKeys
             }
 
             footer: SupportedFooter {

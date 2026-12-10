@@ -313,6 +313,27 @@ def test_keyboard_reaches_every_control(qtbot, page, quick_window, find, named_i
     assert_quiet(quick_window)
 
 
+def test_the_first_control_taking_the_keys_keeps_the_page_at_the_top(qtbot, page,
+                                                                    quick_window, find,
+                                                                    named_items, assert_quiet):
+    # The page host hands the keys to the page's first control when it is
+    # shown. The grid holds that control; it scrolls to its current tile
+    # only when it has the keys itself.
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    scroller, grid = find(page, "pageScroller"), find(page, "sourcesGrid")
+    assert scroller.property("contentY") == pytest.approx(0)
+    find(page, "sourcesRecheckAll").forceActiveFocus(Qt.FocusReason.OtherFocusReason)
+    qtbot.waitUntil(lambda: grid.property("activeFocus") is True, timeout=2000)
+    assert scroller.property("contentY") == pytest.approx(0)
+    assert grid.property("ownsKeys") is False
+    assert not any(tile.property("current") for tile in named_items(grid, "sourceTile"))
+    grid.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    assert grid.property("ownsKeys") is True
+    assert_quiet(quick_window)
+
+
 def test_the_tab_walk_closes(qtbot, page, quick_window, find, tab_walk, assert_quiet):
     _activate(qtbot, quick_window)
     names = tab_walk(quick_window, find(page, "sourcesRecheckAll"))
