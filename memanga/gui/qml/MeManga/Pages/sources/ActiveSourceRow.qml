@@ -24,6 +24,11 @@ Item {
     required property int index
     property Scheme pal: Theme.palette
     property bool last: false
+    // The card's column for the checked texts (its widest): the rows'
+    // texts line up when one has no checked time.
+    property real checkedColumn: 0
+    readonly property real checkedWidth: checked.text !== "" ? checked.implicitWidth : 0
+    readonly property real checkedSpace: Math.max(checkedColumn, checkedWidth)
     readonly property bool narrow: width < 760
     readonly property real gap: 16
     // The first line's height: the domain column, the used text and the button.
@@ -118,7 +123,7 @@ Item {
 
         x: root.narrow ? domainColumn.x : more.x - root.gap - width
         y: root.narrow ? 13 + root.lineHeight + 6 : 13 + (root.lineHeight - height) / 2
-        width: health.width + (checked.text !== "" ? root.gap + checked.width : 0)
+        width: health.width + (root.checkedSpace > 0 ? root.gap + root.checkedSpace : 0)
         height: Math.max(health.height, checked.height)
 
         T.Control {
@@ -126,8 +131,8 @@ Item {
 
             objectName: "rowHealth"
             width: root.narrow ? Math.min(200, Math.max(0, more.x - root.gap - statusBox.x
-                                                        - (checked.text !== ""
-                                                           ? root.gap + checked.width : 0)))
+                                                        - (root.checkedSpace > 0
+                                                           ? root.gap + root.checkedSpace : 0)))
                                : 200
             height: healthLabel.implicitHeight
             hoverEnabled: root.healthDetail !== ""

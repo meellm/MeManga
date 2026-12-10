@@ -11,6 +11,16 @@ Card {
 
     required property SourcesViewModel vm
     readonly property int rowCount: rows.count
+    // The widest checked text of the rows: one column for all of them.
+    readonly property real checkedColumn: {
+        let widest = 0
+        for (let i = 0; i < rows.count; ++i) {
+            const row = rows.itemAt(i) as ActiveSourceRow
+            if (row)
+                widest = Math.max(widest, row.checkedWidth)
+        }
+        return widest
+    }
 
     signal menuRequested(string domain, bool excluded, Item anchor, bool fromKeyboard)
 
@@ -46,6 +56,7 @@ Card {
                 width: body.width
                 pal: root.pal
                 last: index === root.rowCount - 1
+                checkedColumn: root.checkedColumn
                 onMenuRequested: (domain, excluded, anchor, fromKeyboard) =>
                                  root.menuRequested(domain, excluded, anchor, fromKeyboard)
             }

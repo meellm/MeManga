@@ -395,6 +395,24 @@ def test_scrolled_to_the_tiles_the_tiles_stay_while_the_top_grows(qtbot, tiles, 
     assert_quiet(quick_window)
 
 
+@pytest.mark.parametrize("width", [1100, 700])
+def test_the_rows_line_up_when_one_has_no_checked_time(qtbot, page, quick_window, named_items,
+                                                       assert_quiet, width):
+    # mangapill.com was never checked: no checked time. Its texts still
+    # stand where the checked row's do.
+    from .test_library_shelf import _resize
+
+    _resize(qtbot, quick_window, width)
+    rows = _rows(named_items, page)
+    (checked,) = [r for r in rows if _one(named_items, r, "rowChecked").property("text")]
+    (never,) = [r for r in rows if not _one(named_items, r, "rowChecked").property("text")]
+    for name in ("rowUsed", "rowHealth"):
+        qtbot.waitUntil(lambda name=name: _scene(_one(named_items, checked, name)).x()
+                        == pytest.approx(_scene(_one(named_items, never, name)).x()),
+                        timeout=2000)
+    assert_quiet(quick_window)
+
+
 def test_offline_turns_recheck_off_and_says_why(fake_shell, sourcing, page, quick_window,
                                                 find, assert_quiet):
     # As every check and download action: off while offline, with the
