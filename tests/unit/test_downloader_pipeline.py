@@ -853,7 +853,7 @@ class TestDownloadChapterErrors:
         from memanga.downloader import download_chapter
         import memanga.downloader as dl
 
-        def _bad_setup(scraper, state):
+        def _bad_setup(scraper, state, config_dir=None):
             raise ValueError("bad mangadex setting")
 
         monkeypatch.setattr(dl.chapter, "get_scraper", lambda d: object())
@@ -867,6 +867,32 @@ class TestDownloadChapterErrors:
         with pytest.raises(ValueError, match="bad mangadex setting") as exc:
             download_chapter(manga, chapter, tmp_path, "pdf", fake_state)
         assert "Unsupported source" not in str(exc.value)
+
+    def test_config_dir_reaches_the_mangadex_setup(self, tmp_path, monkeypatch):
+        """A read without a state (reading online) takes the MangaDex
+        choices of the config folder it is given."""
+        from memanga.downloader import download_chapter
+        import memanga.downloader as dl
+
+        seen = []
+
+        def _setup(scraper, state, config_dir=None):
+            seen.append((state, config_dir))
+            raise ValueError("stop after the setup")
+
+        monkeypatch.setattr(dl.chapter, "get_scraper", lambda d: object())
+        monkeypatch.setattr(dl.chapter, "_configure_mangadex", _setup)
+        manga = {"title": "X", "url": "https://known.test/x",
+                 "source": "known.test"}
+        chapter = types.SimpleNamespace(
+            number="1", title="", url="https://known.test/c/1",
+            source="known.test", source_url="https://known.test/c/1",
+            is_backup=False)
+        library = tmp_path / "library"
+        with pytest.raises(ValueError, match="stop after the setup"):
+            download_chapter(manga, chapter, tmp_path, "jpg", None,
+                             config_dir=library)
+        assert seen == [(None, library)]
 
 
 # ─────────────────────────────────────────────────────────────────────────

@@ -171,6 +171,18 @@ def test_the_pages_land_in_the_token_s_folder(seam, root, fetch, controller, tmp
     assert written and all(root in p.parents for p in written)
 
 
+def test_the_fetch_takes_the_library_s_settings_and_records_nothing(seam, fetch,
+                                                                   controller):
+    entry = dict(ENTRY, group_names=["Group A", "Group B"], group_ids=["ga", "gb"])
+    _open(seam, entry)
+    ((_manga, chapter, _output_dir, options),) = fetch.calls
+    assert options["state"] is None
+    assert options["config_dir"] == controller.config.config_dir
+    # The listed entry's groups travel with the chapter: no state needed.
+    assert (chapter.group_names, chapter.group_ids) == (["Group A", "Group B"],
+                                                        ["ga", "gb"])
+
+
 def test_an_entry_without_its_source_is_fetched_from_the_named_one(seam, fetch):
     entry = {"number": "3", "url": "https://primary.test/3"}
     _open(seam, entry)

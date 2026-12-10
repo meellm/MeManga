@@ -436,6 +436,8 @@ class SourceReadOnline(_Setting):
         folder = self.root / str(token)
         fetch = self._fetch
         events = getattr(self._controller, "events", None)
+        # The open library's MangaDex choices; no state: nothing is recorded.
+        config_dir = getattr(getattr(self._controller, "config", None), "config_dir", None)
 
         def job() -> Path | _Broken:
             def pages(current: int, total: int) -> None:
@@ -448,7 +450,8 @@ class SourceReadOnline(_Setting):
             try:
                 result = fetch(manga, chapter, work, output_format=FORMAT, state=None,
                                progress_callback=pages, naming_template=None,
-                               cancel_event=stop, post_processing=None, allow_partial=False)
+                               cancel_event=stop, post_processing=None, allow_partial=False,
+                               config_dir=config_dir)
                 if result is None or not Path(result).is_dir():
                     raise OSError("no pages were written")
                 os.replace(result, folder)

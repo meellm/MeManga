@@ -72,6 +72,7 @@ def download_chapter(
     allow_partial: bool = False,
     partial_threshold: float = 0.0,
     on_partial=None,
+    config_dir: Optional[Path] = None,
 ) -> Optional[Path]:
     """
     Download a chapter and convert to PDF or EPUB.
@@ -109,6 +110,9 @@ def download_chapter(
         on_partial: Optional callable(failed_page_nums, total_pages) invoked
             when a partial download is accepted, so callers can log/surface
             it and record which pages are missing.
+        config_dir: The config folder whose MangaDex choices apply when no
+            ``state`` is given (reading online records nothing); None for
+            the default folder.
 
     Returns:
         Path to downloaded file, or None if failed
@@ -148,7 +152,7 @@ def download_chapter(
         scraper = get_scraper(source)
     except UnsupportedSourceError as e:
         raise DownloaderError(f"Unsupported source: {e}") from e
-    _configure_mangadex(scraper, state)
+    _configure_mangadex(scraper, state, config_dir=config_dir)
 
     # Bail before kicking off any expensive work if already cancelled.
     _check_cancel()

@@ -15,7 +15,7 @@ import pytest
 from memanga.gui.quick.reader.online import READS_ONLINE, OnlineReading
 from memanga.gui.quick.reader.session import FAILED, OPEN, OPENING, ReaderSession
 from memanga.gui.quick.seams.read_online import FakeReadOnline
-from memanga.gui.quick.viewmodels import reader_online
+from memanga.gui.quick.viewmodels import reader_online, reader_values
 from memanga.gui.quick.viewmodels.reader_values import ONLINE_RETRY, values
 
 from ..conftest import FakeWorker
@@ -246,17 +246,59 @@ def test_no_seam_reads_nothing_online(make_session, state, online, quick_open):
 
 # ── the view-model's side ───────────────────────────────────────────
 
+TAIL = " · not added to your downloads"
+
+
 def test_the_strip_values(make_session, online, quick_open):
     session = _session(make_session, online)
     session.open(ONLINE_MANGA, TITLE, "4", entering=False)
     shown = values(session)
-    assert shown["creditText"] == ("Reading online from mangadex.org"
-                                   " · nothing is saved to this device")
+    # A MangaDex chapter keeps its credit on the strip.
+    assert shown["creditText"] == "Reading online from MangaDex" + TAIL
     assert shown["readOnline"] is True
     assert values(session, fullscreen=True)["creditText"] == ""
     assert values(session, fullscreen=True)["readOnline"] is False
     session.open(ONLINE_MANGA, TITLE, "1", entering=False)
     assert values(session)["readOnline"] is False
+
+
+def test_the_strip_names_the_groups_of_a_mangadex_chapter(make_session, online, state,
+                                                         quick_open):
+    state.set_available_chapters(TITLE, [
+        {"number": "4", "title": "", "source": "mangadex.org", "source_url": "",
+         "url": "https://mangadex.org/chapter/4", "group_names": ["Group A", "Group B"],
+         "group_ids": ["ga", "gb"]}])
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    assert session.online is True
+    assert values(session)["creditText"] == (
+        "Reading online from MangaDex · Group A, Group B" + TAIL)
+
+
+def _where(credit="", host=""):
+    return SimpleNamespace(credit=credit, online_source=host)
+
+
+@pytest.mark.parametrize("session, where", [
+    (_where(host="mangapill.com"), "mangapill.com"),
+    (_where(credit="MangaDex · Group A", host="mangadex.org"), "MangaDex · Group A"),
+    (_where(), "the source"),
+], ids=["host", "credit", "neither"])
+def test_where_an_online_chapter_is_read_from(session, where):
+    assert reader_values.online_where(session) == where
+    assert reader_values.ONLINE_TEXT.format(where=where) == (
+        f"Reading online from {where}" + TAIL)
+
+
+def test_a_long_name_is_cut_and_the_sentence_stays_whole():
+    whole, long = "h" * 48, "h" * 49
+    assert reader_values.WHERE_MAX == 48
+    assert reader_values.online_where(_where(host=whole)) == whole
+    cut = reader_values.online_where(_where(host=long))
+    assert cut == "h" * 47 + "…" and len(cut) == 48
+    for where in (whole, cut):
+        assert reader_values.ONLINE_TEXT.format(where=where).endswith(
+            "· not added to your downloads")
 
 
 def _keeper(state, online_now=True, pending=()):

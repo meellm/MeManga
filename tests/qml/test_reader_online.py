@@ -21,7 +21,8 @@ from .test_reader_zoom import _active
 TITLE = "Online Series"
 LIBRARY = [{"title": TITLE, "status": "reading", "source": "mangadex.org",
             "url": "https://mangadex.org/title/online-series"}]
-ONLINE_TEXT = "Reading online from mangadex.org · nothing is saved to this device"
+# A MangaDex chapter: the strip keeps its credit.
+ONLINE_TEXT = "Reading online from MangaDex · not added to your downloads"
 
 
 @pytest.fixture

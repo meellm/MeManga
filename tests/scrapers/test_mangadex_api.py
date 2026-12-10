@@ -272,6 +272,35 @@ class TestGroupCreditAndRemoval:
         assert scraper.data_saver is True
         assert scraper.removed_group_ids == {"group-a"}
 
+    def test_downloader_reads_the_choices_of_a_given_config_folder(
+            self, scraper, config, tmp_path):
+        from memanga.config import Config
+        from memanga.downloader import _configure_mangadex
+        from memanga.state import State
+
+        library = Config(config_dir=tmp_path / "library")
+        library.set("mangadex.data_saver", True)
+        library.set("mangadex.removed_group_ids", ["group-b"])
+        library.save()
+        config.set("mangadex.data_saver", False)
+        config.set("mangadex.removed_group_ids", ["group-a"])
+        config.save()
+
+        # No state: the folder given.
+        _configure_mangadex(scraper, config_dir=library.config_dir)
+        assert scraper.data_saver is True
+        assert scraper.removed_group_ids == {"group-b"}
+        # A state's folder wins over the one given.
+        _configure_mangadex(scraper, State(config_dir=config.config_dir),
+                            config_dir=library.config_dir)
+        assert scraper.data_saver is False
+        assert scraper.removed_group_ids == {"group-a"}
+        # Neither: the default folder.
+        _configure_mangadex(scraper, State(config_dir=library.config_dir))
+        _configure_mangadex(scraper)
+        assert scraper.data_saver is False
+        assert scraper.removed_group_ids == {"group-a"}
+
 
 NODE = "https://node1.mangadex.network"
 

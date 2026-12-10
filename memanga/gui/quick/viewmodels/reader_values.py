@@ -17,7 +17,11 @@ logger = logging.getLogger("memanga.gui.quick")
 OPENING_TEXT = "Opening chapter…"
 # An online open once its pages arrive.
 LOADING_TEXT = "Loading page {current} of {total}…"
-ONLINE_TEXT = "Reading online from {source} · nothing is saved to this device"
+# ``where``: the chapter's credit (MangaDex and its groups), else the host
+# the pages come from. Cut here to WHERE_MAX characters, so the end of the
+# sentence always shows.
+ONLINE_TEXT = "Reading online from {where} · not added to your downloads"
+WHERE_MAX = 48
 ONLINE_RETRY = "Press R to try again."
 FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageText",
           "pageCount", "pageName", "controlsEnabled", "forceDark", "layout", "direction",
@@ -28,6 +32,14 @@ FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageTex
           "startHint", "pageText", "pageDescription", "percentText", "seekUnits",
           "seekUnit", "seekEnabled", "seekMirrored", "pageNumber", "hasPrevious",
           "hasNext", "fullscreen", "barsShown", "cursorHidden", "readOnline")
+
+
+def online_where(session: Any) -> str:
+    """Where an online chapter is read from, at most WHERE_MAX characters:
+    its credit, else its host, else "the source"."""
+    where = (str(getattr(session, "credit", "") or "")
+             or str(getattr(session, "online_source", "") or "") or "the source")
+    return where if len(where) <= WHERE_MAX else where[:WHERE_MAX - 1] + "…"
 
 
 def values(session: Any, fullscreen: bool = False) -> dict:
@@ -60,8 +72,7 @@ def values(session: Any, fullscreen: bool = False) -> dict:
         "chapterText": f"Chapter {chapter}" if chapter else "",
         "titleTip": f"{session.title} · Chapter {chapter}" if chapter else session.title,
         "creditText": ("" if fullscreen
-                       else ONLINE_TEXT.format(source=getattr(session, "online_source", "")
-                                               or "the source") if online
+                       else ONLINE_TEXT.format(where=online_where(session)) if online
                        else session.credit),
         "readOnline": online and not fullscreen,
         "messageText": message,
