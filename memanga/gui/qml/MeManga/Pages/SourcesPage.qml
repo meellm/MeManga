@@ -224,11 +224,11 @@ Item {
         GridView {
             id: grid
 
-            readonly property real pageWidth: Math.min(1040, scroller.width
-                                                       - 2 * Metrics.pagePadX(scroller.width))
+            readonly property real pageWidth: Math.min(1040, scroller.width - 2 * Metrics.pagePadX(scroller.width))
             readonly property int columns: Math.max(1, Math.floor((pageWidth + 10) / 260))
             // The grid itself has the keys, not a control above it that it holds.
             readonly property bool ownsKeys: activeFocus && Window.activeFocusItem === grid
+            readonly property HeaderAnchor keepsHeaderStill: HeaderAnchor { view: grid }
 
             objectName: "sourcesGrid"
             // One cell gap wider than the page: the last column's gap falls

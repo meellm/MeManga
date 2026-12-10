@@ -72,7 +72,10 @@ def sourcing(quick_services, monkeypatch):
         network=SimpleNamespace(is_online=True),
         toast=lambda text, kind="info": toasts.append((text, kind)))
     quick_services.sources.close()
-    vm = SourcesViewModel(controller, quick_services.nav, catalog=lambda: [], now=lambda: NOW)
+    # Empty unless a test fills it before the page is first shown.
+    catalog = []
+    vm = SourcesViewModel(controller, quick_services.nav, catalog=lambda: list(catalog),
+                          now=lambda: NOW)
     quick_services.sources = vm
 
     def send(event, **data):
@@ -80,7 +83,8 @@ def sourcing(quick_services, monkeypatch):
         events.poll()
         vm.refresh()
 
-    made = SimpleNamespace(vm=vm, controller=controller, toasts=toasts, send=send)
+    made = SimpleNamespace(vm=vm, controller=controller, toasts=toasts, send=send,
+                           catalog=catalog)
     yield made
     vm.close()
 
@@ -336,6 +340,58 @@ def test_the_first_control_taking_the_keys_keeps_the_page_at_the_top(qtbot, page
     find(page, "sourcesLanguage").forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Tab)
     qtbot.waitUntil(lambda: grid.property("ownsKeys") is True, timeout=2000)
+    assert_quiet(quick_window)
+
+
+@pytest.fixture
+def tiles(sourcing):
+    """Sixty supported sources, so the grid has tiles below its header."""
+    sourcing.catalog.extend(SimpleNamespace(domain=f"source{i:02}.example") for i in range(60))
+    return sourcing
+
+
+def _grow_the_top(qtbot, tiles, named_items, page, grid):
+    # A third source in the library adds a row to the card at the top: the
+    # grid's header grows after it was laid out, as it does when the page
+    # first fills in.
+    height = grid.property("headerItem").property("height")
+    tiles.controller.config.values["manga"].append({"title": "Pluto", "source": "comick.io"})
+    tiles.vm.refresh()
+    qtbot.waitUntil(lambda: len(named_items(page, "sourceRow")) == 3, timeout=2000)
+    qtbot.waitUntil(lambda: grid.property("headerItem").property("height") > height,
+                    timeout=2000)
+
+
+def test_the_page_stays_at_its_top_while_its_top_grows(qtbot, tiles, page, quick_window, find,
+                                                       named_items, assert_quiet):
+    # A grid whose header grows keeps its tiles still and moves the header
+    # up: the page opened scrolled down by what its top grew. At its top,
+    # the page keeps its top in view.
+    scroller, grid = find(page, "pageScroller"), find(page, "sourcesGrid")
+    qtbot.waitUntil(lambda: grid.property("count") == 60, timeout=2000)
+    assert scroller.property("contentY") == pytest.approx(0)
+    _grow_the_top(qtbot, tiles, named_items, page, grid)
+    qtbot.wait(50)
+    assert scroller.property("contentY") == pytest.approx(0)
+    assert find(page, "sourcesHeading").mapToItem(scroller, 0, 0).y() >= 0
+    assert_quiet(quick_window)
+
+
+def test_scrolled_to_the_tiles_the_tiles_stay_while_the_top_grows(qtbot, tiles, page,
+                                                                  quick_window, find,
+                                                                  named_items, assert_quiet):
+    scroller, grid = find(page, "pageScroller"), find(page, "sourcesGrid")
+    qtbot.waitUntil(lambda: grid.property("count") == 60, timeout=2000)
+    header = grid.property("headerItem").property("height")
+    grid.setProperty("contentY", grid.property("originY") + header + 140)
+    qtbot.waitUntil(lambda: any(tile.property("domain") == "source12.example"
+                                for tile in named_items(grid, "sourceTile")), timeout=2000)
+    (tile,) = [t for t in named_items(grid, "sourceTile")
+               if t.property("domain") == "source12.example"]
+    y = tile.mapToItem(scroller, 0, 0).y()
+    _grow_the_top(qtbot, tiles, named_items, page, grid)
+    qtbot.wait(50)
+    assert tile.mapToItem(scroller, 0, 0).y() == pytest.approx(y)
     assert_quiet(quick_window)
 
 
