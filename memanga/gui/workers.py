@@ -252,21 +252,27 @@ def _start_timer(delay: float, fn, *args) -> threading.Timer:
     return timer
 
 
-def download_source_key(manga, chapter) -> str:
-    """The source a queued chapter will be downloaded from, as one key
-    for every spelling of it: the chapter's own source (a backup chapter
-    names its backup), else the manga's primary. Domains served by one
-    scraper share its key (:func:`~memanga.scrapers.scraper_key`), as
-    they share its request spacing; an unknown domain keys by itself,
-    lower case and without ``www.``. No scraper is imported."""
+def download_source_domain(manga, chapter) -> str:
+    """The domain a queued chapter will be downloaded from, as people read
+    it: the chapter's own source (a backup chapter names its backup), else
+    the manga's primary; lower case, without ``www.``; "" when unknown."""
     source = getattr(chapter, "source", None)
     if not source:
         from ..downloader.sources import _get_sources_from_manga
         sources = _get_sources_from_manga(manga) if isinstance(manga, dict) else []
         source = sources[0].get("source") if sources else ""
     source = str(source or "").strip().lower()
-    if source.startswith("www."):
-        source = source[4:]
+    return source[4:] if source.startswith("www.") else source
+
+
+def download_source_key(manga, chapter) -> str:
+    """The source a queued chapter will be downloaded from, as one key
+    for every spelling of it (:func:`download_source_domain`). Domains
+    served by one scraper share its key
+    (:func:`~memanga.scrapers.scraper_key`), as they share its request
+    spacing; an unknown domain keys by itself. An internal name, never
+    shown: events give the domain beside it. No scraper is imported."""
+    source = download_source_domain(manga, chapter)
     if not source:
         return "unknown"
     from ..scrapers import scraper_key
@@ -869,6 +875,7 @@ class BackgroundWorker:
                     "title": manga["title"],
                     "chapter": chapter.number,
                     "source": source_key,
+                    "domain": download_source_domain(manga, chapter),
                 }, item))
         self._start_downloads(to_start)
         return task_id
@@ -1302,6 +1309,7 @@ class BackgroundWorker:
                     "title": item["manga"]["title"],
                     "chapter": item["chapter"].number,
                     "source": key,
+                    "domain": download_source_domain(item["manga"], item["chapter"]),
                 }, item))
                 self._hold_source_locked(key, item, deferred)
                 return

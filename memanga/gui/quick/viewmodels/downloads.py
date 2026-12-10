@@ -285,8 +285,9 @@ class DownloadsViewModel(QObject):
         # Queued again (deferred, or asked for again): it waits, with no
         # old pages or error.
         self._waiting[task_id] = (str(data.get("title") or ""), str(data.get("chapter") or ""))
-        if data.get("source"):
-            self._sources[task_id] = str(data["source"])
+        # The domain, as people read it ("source" is the scheduler's key).
+        if data.get("domain"):
+            self._sources[task_id] = str(data["domain"])
         self._remove(task_id)
         self._schedule()
 

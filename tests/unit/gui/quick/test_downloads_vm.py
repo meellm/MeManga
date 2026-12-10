@@ -49,11 +49,12 @@ def _toasts(controller):
 
 
 def _queue(controller, tid="M:1", title="M", chapter="1", source="a.test", **extra):
-    """A queued chapter, as the worker holds it (pending) and announces it."""
+    """A queued chapter, as the worker holds it (pending) and announces it:
+    an unknown domain is its own scheduling key."""
     controller.worker.active_tasks[tid] = threading.Event()
     controller.worker.counts["waiting"] += 1
     _publish(controller, "download_queued", task_id=tid, title=title, chapter=chapter,
-             source=source, **extra)
+             source=source, **{"domain": source, **extra})
 
 
 def _start(controller, tid="M:1", title="M", chapter="1", **extra):
@@ -163,6 +164,15 @@ def test_failed_row_queued_again_has_no_error(vm, controller):
     _start(controller)
     assert _row(vm) == ("running", "Starting…", pytest.approx(0.0))
     assert vm.rows.row_for("M:1")["subText"] == "a.test · PDF"
+
+
+def test_a_row_names_the_source_domain_not_the_scheduler_key(vm, controller):
+    # A known scraper's domains share one scheduling key ("module:Class");
+    # the row shows the domain the chapter comes from.
+    _queue(controller, source="mangapark_cc:MangaParkCCScraper", domain="mangapark.cc")
+    _start(controller)
+    assert vm.rows.row_for("M:1")["subText"] == "mangapark.cc · PDF"
+
 
 
 # 23

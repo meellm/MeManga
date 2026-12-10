@@ -788,6 +788,7 @@ class TestHoldLifetimeAndExplicitRequests:
             # can say so (the queued event names the source).
             assert seen["source_resumed"] == []
             assert [d["source"] for d in seen["download_queued"]] == ["a.test"]
+            assert [d["domain"] for d in seen["download_queued"]] == ["a.test"]
             assert worker.held_sources()["a.test"]["stopped"] is True
             assert not gated_downloads.wait_for(
                 lambda: gated_downloads.running, timeout=0.3)
@@ -3118,3 +3119,21 @@ class TestCloseTexts:
         assert head.split("\n") == ["Finishing before MeManga closes…"] + lines
         assert "cannot be interrupted" in tail
         assert tail.endswith("MeManga closes by itself when this is done.")
+
+
+def test_the_shown_domain_and_the_scheduling_key_are_apart():
+    # The key of a known scraper is its "module:Class" path, shared by
+    # its domains; events give the domain beside it for people to read.
+    from types import SimpleNamespace
+
+    from memanga.gui.workers import download_source_domain, download_source_key
+
+    manga = {"title": "T", "sources": [{"source": "www.MangaPark.cc",
+                                        "url": "https://mangapark.cc/title/1"}]}
+    chapter = SimpleNamespace(number="1", source=None)
+    assert download_source_domain(manga, chapter) == "mangapark.cc"
+    assert download_source_key(manga, chapter).endswith(":MangaParkCCScraper")
+    backup = SimpleNamespace(number="1", source="MangaDex.org")
+    assert download_source_domain(manga, backup) == "mangadex.org"
+    assert download_source_domain({"title": "T"}, SimpleNamespace(source="")) == ""
+    assert download_source_key({"title": "T"}, SimpleNamespace(source="")) == "unknown"
