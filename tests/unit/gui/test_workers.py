@@ -1497,6 +1497,19 @@ class TestCoverFetch:
         assert "Referer" not in headers
         assert "User-Agent" in headers
 
+    def test_mangadex_covers_get_the_client_user_agent(self):
+        # MangaDex answers a browser identity with an HTML page (200),
+        # so its covers never loaded; its scraper's agent gets the image.
+        from memanga.gui.workers import BROWSER_USER_AGENT_SHORT, cover_request_headers
+        from memanga.scrapers.mangadex import USER_AGENT
+        for url in ("https://uploads.mangadex.org/covers/abc/def.256.jpg",
+                    "https://mangadex.org/covers/abc/def.jpg"):
+            assert cover_request_headers(url)["User-Agent"] == USER_AGENT
+        # Other hosts, and look-alikes, keep the browser's.
+        for url in (self._CDN_URL, "https://notmangadex.org/c.jpg",
+                    "https://mangadex.org.example/c.jpg", "not a url"):
+            assert cover_request_headers(url)["User-Agent"] == BROWSER_USER_AGENT_SHORT
+
     def test_mangahere_cdn_url_gets_referer(self):
         # Issue #174: fmcdn.mangahere.com answers a refererless request
         # with a 403 HTML page, so the cover stayed blank.

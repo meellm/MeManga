@@ -64,6 +64,11 @@ _COVER_REFERERS = (
 )
 
 _COVER_USER_AGENT = BROWSER_USER_AGENT_SHORT
+# Hosts that answer a browser identity from a client that is no browser
+# with an HTML page (200) instead of the image: MangaDex's covers
+# (uploads.mangadex.org), as its API asks for an honest client
+# User-Agent. They get the one its scraper sends.
+_COVER_CLIENT_HOSTS = ("mangadex.org",)
 
 # Parallel cover downloads. Covers are small and come from many hosts;
 # a few at a time fills a library quickly without a burst on any site.
@@ -281,13 +286,27 @@ def download_source_key(manga, chapter) -> str:
 
 def cover_request_headers(url: str) -> Dict[str, str]:
     """Headers for a cover fetch, with a Referer for CDNs known to
-    require one."""
-    headers = {"User-Agent": _COVER_USER_AGENT}
+    require one and the client's own User-Agent where a browser's is
+    refused."""
+    headers = {"User-Agent": _cover_user_agent(url)}
     for marker, referer in _COVER_REFERERS:
         if marker in url:
             headers["Referer"] = referer
             break
     return headers
+
+
+def _cover_user_agent(url: str) -> str:
+    from urllib.parse import urlsplit
+
+    try:
+        host = (urlsplit(str(url)).hostname or "").lower()
+    except ValueError:
+        host = ""
+    if any(host == known or host.endswith("." + known) for known in _COVER_CLIENT_HOSTS):
+        from ..scrapers.mangadex import USER_AGENT
+        return USER_AGENT
+    return _COVER_USER_AGENT
 
 
 def check_failed_outright(payload) -> bool:
