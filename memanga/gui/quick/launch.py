@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings, Qt, QTimer, QUrl
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
 
@@ -380,6 +380,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     """
     # Before any window: sharp text at small sizes on low-dpi screens.
     QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
+    choose_renderer(QGuiApplication.platformName())
     load_fonts()
     settings = QSettings(SETTINGS_ORGANIZATION, SETTINGS_APPLICATION)
     # Decided once, before the window is made: its flags follow it.
@@ -484,17 +485,38 @@ def _choose_platform() -> None:
         _say(f"{reason}: the self-test runs on the offscreen platform")
 
 
+def choose_renderer(platform_name: str) -> str | None:
+    """Before the first window: Qt Quick's software renderer where OpenGL
+    cannot draw a window on the display Qt opened (``platform_name``; see
+    ``platform.graphics``), so the user gets a window where Qt would stop
+    the process. Returns why it was chosen, or None."""
+    from PySide6.QtQuick import QSGRendererInterface
+
+    from .platform.graphics import display_software_reason
+
+    reason = display_software_reason(platform_name, os.environ)
+    if reason is not None:
+        QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.Software)
+        logger.warning("OpenGL cannot draw a window here (%s); drawing with the "
+                       "software renderer.", reason)
+    return reason
+
+
 def _choose_graphics() -> bool:
     """On an Intel Mac, or a Mac without a Metal device, draw the self-test
-    with Qt Quick's software renderer (see ``platform.graphics``). A backend
-    chosen through Qt's own variables is kept. Returns whether the renderer
-    was set."""
+    with Qt Quick's software renderer (see ``platform.graphics``); elsewhere
+    as :func:`choose_renderer` decides for the interface. A backend chosen
+    through Qt's own variables is kept. Returns whether the renderer was
+    set."""
     from PySide6.QtQuick import QSGRendererInterface
 
     from .platform.graphics import metal_device_available, software_reason
 
     if sys.platform != "darwin":
-        return False
+        reason = choose_renderer(QGuiApplication.platformName())
+        if reason is not None:
+            _say(f"{reason}: the self-test draws with the software renderer")
+        return reason is not None
     if os.environ.get("QT_QUICK_BACKEND") or os.environ.get("QSG_RHI_BACKEND"):
         _say("graphics chosen by the environment")
         return False
@@ -577,6 +599,9 @@ def verify(*, deadline_seconds: float = VERIFY_DEADLINE_S, exit_process=os._exit
     # Put back afterwards: these settings are process-wide.
     render_type = QQuickWindow.textRenderType()
     graphics_api = QQuickWindow.graphicsApi()
+    # The software renderer is a scene graph backend, which setting the
+    # graphics API back does not undo.
+    scene_backend = QQuickWindow.sceneGraphBackend()
     graphics_set = False
     scene_info = os.environ.get("QSG_INFO")
     services = None
@@ -692,6 +717,7 @@ def verify(*, deadline_seconds: float = VERIFY_DEADLINE_S, exit_process=os._exit
         temp.cleanup()
         QQuickWindow.setTextRenderType(render_type)
         if graphics_set:
+            QQuickWindow.setSceneGraphBackend(scene_backend)
             QQuickWindow.setGraphicsApi(graphics_api)
         if scene_info is None:
             os.environ.pop("QSG_INFO", None)
