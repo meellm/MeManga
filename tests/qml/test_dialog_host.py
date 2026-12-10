@@ -267,3 +267,64 @@ def test_the_tab_walk_stays_in_the_confirm(qtbot, quick_window, find, answers, d
     assert names[0] == "confirmCancel"
     assert sorted(names) == ["confirmAccept", "confirmCancel", "dialogClose"]
     assert_quiet(quick_window)
+
+
+@pytest.mark.parametrize("close", ["accept", "cancel", "escape"])
+def test_the_keys_go_back_to_the_opener(qtbot, quick_window, find, answers, assert_quiet,
+                                        close):
+    # A closed dialog is destroyed with the keys, and Qt gave them to the
+    # window. They go back to the control that had them, with its ring.
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    _activate(qtbot, quick_window)
+    opener = find(quick_window.window, "addButton")
+    opener.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _confirm(quick_window, answers)
+    dialog = _dialog(qtbot, quick_window, find)
+    if close == "escape":
+        QTest.keyClick(quick_window.window, Qt.Key.Key_Escape)
+    else:
+        _click(quick_window, find(dialog, "confirmAccept" if close == "accept"
+                                  else "confirmCancel"))
+    _closed(qtbot, quick_window)
+    qtbot.waitUntil(lambda: _focused_name(quick_window) == "addButton", timeout=2000)
+    assert opener.property("visualFocus") is True
+    assert_quiet(quick_window)
+
+
+def test_a_pointer_opener_gets_the_keys_back_without_a_ring(qtbot, quick_window, find,
+                                                           answers, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    opener = find(quick_window.window, "addButton")
+    opener.forceActiveFocus(Qt.FocusReason.MouseFocusReason)
+    _confirm(quick_window, answers)
+    dialog = _dialog(qtbot, quick_window, find)
+    _click(quick_window, find(dialog, "confirmCancel"))
+    _closed(qtbot, quick_window)
+    qtbot.waitUntil(lambda: _focused_name(quick_window) == "addButton", timeout=2000)
+    assert opener.property("visualFocus") is False
+    assert_quiet(quick_window)
+
+
+def test_an_opener_hidden_meanwhile_is_left_alone(qtbot, quick_window, find, answers,
+                                                  assert_quiet):
+    # The dialog's page was left while it was open: its control is not
+    # given the keys on a page no longer shown.
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    page = find(quick_window.window, "page_library")
+    opener = find(page, "firstLaunchButton")
+    opener.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _confirm(quick_window, answers)
+    dialog = _dialog(qtbot, quick_window, find)
+    quick_window.services.nav.go("downloads")
+    qtbot.waitUntil(lambda: opener.property("visible") is False, timeout=2000)
+    _click(quick_window, find(dialog, "confirmCancel"))
+    _closed(qtbot, quick_window)
+    qtbot.wait(50)
+    assert opener.property("activeFocus") is False
+    assert_quiet(quick_window)

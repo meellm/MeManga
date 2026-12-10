@@ -173,6 +173,11 @@ Window {
         dialogs: App.dialogs
     }
 
+    FocusKeeper {
+        objectName: "focusKeeper"
+        dialogs: App.dialogs
+    }
+
     ToastHost {
         objectName: "toastHost"
         anchors.fill: parent

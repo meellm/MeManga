@@ -3,6 +3,7 @@ AppWindow 1.0 AppWindow.qml
 TitleBar 1.0 TitleBar.qml
 ToastHost 1.0 ToastHost.qml
 DialogHost 1.0 DialogHost.qml
+FocusKeeper 1.0 FocusKeeper.qml
 RequestLoader 1.0 RequestLoader.qml
 HeldLoader 1.0 HeldLoader.qml
 FirstRunLoaders 1.0 FirstRunLoaders.qml
