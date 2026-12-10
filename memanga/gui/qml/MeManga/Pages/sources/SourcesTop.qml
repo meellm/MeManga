@@ -126,7 +126,9 @@ Column {
             sidePadding: 14
             glyph: "retry"
             enabled: root.vm !== null && !root.vm.rechecking && !root.vm.activeEmpty
+                     && !App.shell.offline
             text: root.vm && root.vm.rechecking ? qsTr("Rechecking…") : qsTr("Recheck all")
+            Accessible.description: App.shell.offlineNote
             onClicked: root.vm.recheckAll()
         }
     }

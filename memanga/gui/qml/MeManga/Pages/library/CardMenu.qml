@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 // reading (when there is a reading position), check for updates, download
 // all, the reading status, and "Remove from library…" last.
 import QtQuick
+import MeManga.Backend
 import MeManga.Controls
 import MeManga.Theme
 
@@ -51,12 +52,17 @@ Menu {
         objectName: "menuCheck"
         pal: root.pal
         text: qsTr("Check for updates")
+        // Off while offline, as the other check and download actions.
+        enabled: !App.shell.offline
+        Accessible.description: App.shell.offlineNote
         onTriggered: root.checkChosen(root.key)
     }
     MenuItem {
         objectName: "menuDownloadAll"
         pal: root.pal
         text: qsTr("Download all")
+        enabled: !App.shell.offline
+        Accessible.description: App.shell.offlineNote
         onTriggered: root.downloadChosen(root.key)
     }
     MenuSeparator {

@@ -222,7 +222,7 @@ Rectangle {
         PillButton {
             objectName: "historyRowRetry"
             visible: root.failed
-            enabled: root.history !== null && !root.history.retryBusy
+            enabled: root.history !== null && !root.history.retryBusy && !App.shell.offline
             x: slot.width - width
             y: (slot.height - height) / 2
             pal: root.pal
@@ -235,6 +235,7 @@ Rectangle {
             text: qsTr("Retry")
             toolTip: qsTr("Retry this series' failed chapters")
             Accessible.name: qsTr("Retry the failed chapters of %1").arg(root.title)
+            Accessible.description: App.shell.offlineNote
             onClicked: root.history.retryRow(root.rowKey)
         }
     }

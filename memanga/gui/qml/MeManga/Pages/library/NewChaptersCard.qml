@@ -46,7 +46,9 @@ Card {
         px: 12.5
         tone: "accent"
         visible: root.total > 0
+        enabled: !App.shell.offline
         text: qsTr("Download all %1").arg(root.total)
+        Accessible.description: App.shell.offlineNote
         onClicked: root.getAllClicked()
     }
 
@@ -160,8 +162,10 @@ Card {
                     size: "s"
                     vertPadding: 6
                     sidePadding: 13
+                    enabled: !App.shell.offline
                     text: qsTr("Get")
                     Accessible.name: qsTr("Get new chapters of %1").arg(row.modelData.title)
+                    Accessible.description: App.shell.offlineNote
                     onClicked: root.getClicked(row.modelData.key)
                 }
             }
@@ -209,7 +213,9 @@ Card {
                 pal: root.pal
                 px: 12.5
                 tone: "accent"
+                enabled: !App.shell.offline
                 text: qsTr("Check now")
+                Accessible.description: App.shell.offlineNote
                 onClicked: root.checkClicked()
             }
         }

@@ -80,7 +80,9 @@ Column {
 
                 objectName: "settingsCheckNow"
                 pal: root.pal
+                enabled: !App.shell.offline
                 text: root.a ? root.a.checkLabel : ""
+                Accessible.description: App.shell.offlineNote
                 onClicked: root.a.checkNow()
             }
         }

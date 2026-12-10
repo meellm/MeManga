@@ -7,6 +7,7 @@ pragma ComponentBehavior: Bound
 // built once per count, so a refresh only changes texts and keeps the
 // link's focus.
 import QtQuick
+import MeManga.Backend
 import MeManga.Controls
 import MeManga.Theme
 
@@ -111,7 +112,8 @@ Item {
                 pal: root.pal
                 px: 12
                 text: root.checking ? qsTr("Checking…") : qsTr("Check now")
-                enabled: !root.checking
+                enabled: !root.checking && !App.shell.offline
+                Accessible.description: App.shell.offlineNote
                 onClicked: root.checkRequested()
             }
         }

@@ -20,6 +20,9 @@ OFF_FAILED = f"Check failed{SEP}auto-check off"
 OFFLINE = f"Offline{SEP}checks paused"
 CHECKING = f"Checking for new chapters{ELLIPSIS}"
 OFFLINE_TOAST = "You're offline. Connect to check for new chapters."
+# Why a check or download action is off while offline (its accessible
+# description; the banner above the page says the same).
+OFFLINE_NOTE = "You're offline. Checks and downloads are paused."
 EMPTY_TOAST = "Add a manga first. There is nothing to check yet."
 BADGE_EVENTS = ("download_queued", "download_started", "download_complete", "download_error",
                 "download_cancelled", "downloads_admitted", "source_hold", "source_resumed")
@@ -78,6 +81,9 @@ class ShellViewModel(QObject):
     def _get_offline(self) -> bool:
         return self._values[3]
 
+    def _get_offline_note(self) -> str:
+        return OFFLINE_NOTE if self._values[3] else ""
+
     def _get_downloads_badge(self) -> str:
         return self._values[4]
 
@@ -91,6 +97,7 @@ class ShellViewModel(QObject):
     statusTone = Property(str, _get_status_tone, notify=changed)
     checking = Property(bool, _get_checking, notify=changed)
     offline = Property(bool, _get_offline, notify=changed)
+    offlineNote = Property(str, _get_offline_note, notify=changed)
     downloadsBadge = Property(str, _get_downloads_badge, notify=changed)
     unread = Property(int, _get_unread, notify=changed)
     bellLabel = Property(str, _get_bell_label, notify=changed)

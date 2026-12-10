@@ -96,12 +96,16 @@ def test_next_check_without_a_time_reads_as_off(controller, shell):
 # 2
 def test_offline_follows_the_bus(controller, shell, event_bus):
     assert shell.property("offline") is False
+    assert shell.property("offlineNote") == ""
     event_bus.publish("network_offline", {})
     controller.pump.tick()
     assert shell.property("offline") is True
+    # Why the check and download actions are off meanwhile.
+    assert shell.property("offlineNote") == "You're offline. Checks and downloads are paused."
     event_bus.publish("network_online", {})
     controller.pump.tick()
     assert shell.property("offline") is False
+    assert shell.property("offlineNote") == ""
 
 
 def test_offline_starts_from_the_monitor(controller):

@@ -102,10 +102,13 @@ Row {
         visible: root.action === "download"
         implicitWidth: 34
         implicitHeight: 34
+        enabled: !App.shell.offline
+        opacity: enabled ? 1 : Theme.disabledOpacity
         hoverEnabled: true
         focusPolicy: root.tabPolicy
         Accessible.role: Accessible.Button
         Accessible.name: qsTr("Download %1").arg(root.title)
+        Accessible.description: App.shell.offlineNote
         Keys.onReturnPressed: downloadButton.clicked()
         Keys.onEnterPressed: downloadButton.clicked()
         onClicked: root.request(downloadButton, () => root.chapters.download(root.key))
@@ -160,8 +163,10 @@ Row {
         sidePadding: 13
         vertPadding: 7
         focusPolicy: root.tabPolicy
+        enabled: !App.shell.offline
         text: qsTr("Retry")
         Accessible.name: qsTr("Retry %1").arg(root.title)
+        Accessible.description: App.shell.offlineNote
         onClicked: root.request(retryButton, () => root.chapters.retry(root.key))
     }
 

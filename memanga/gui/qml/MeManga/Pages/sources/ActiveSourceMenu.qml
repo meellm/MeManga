@@ -2,6 +2,7 @@
 // it from search or include it again. Opened under the row's button; from
 // the keyboard the first item is current.
 import QtQuick
+import MeManga.Backend
 import MeManga.Controls
 import MeManga.Theme
 
@@ -30,6 +31,8 @@ Menu {
         objectName: "menuRecheck"
         pal: root.pal
         text: qsTr("Recheck %1").arg(root.domain)
+        enabled: !App.shell.offline
+        Accessible.description: App.shell.offlineNote
         onTriggered: root.recheckChosen(root.domain)
     }
     MenuItem {

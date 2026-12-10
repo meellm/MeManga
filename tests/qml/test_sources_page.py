@@ -12,6 +12,7 @@ import pytest
 
 from .test_library_shelf import _activate, _click, _key, _scene
 from .test_library_tools import Menu, _wait_closed
+from .test_shell_status import _bus, fake_shell  # noqa: F401  (fixture)
 
 NOW = datetime(2026, 12, 9, 12, 0)
 
@@ -331,6 +332,25 @@ def test_the_first_control_taking_the_keys_keeps_the_page_at_the_top(qtbot, page
     assert not any(tile.property("current") for tile in named_items(grid, "sourceTile"))
     grid.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     assert grid.property("ownsKeys") is True
+    assert_quiet(quick_window)
+
+
+def test_offline_turns_recheck_off_and_says_why(fake_shell, sourcing, page, quick_window,
+                                                find, assert_quiet):
+    # As every check and download action: off while offline, with the
+    # reason the banner gives.
+    from .test_library_shelf import _accessible
+
+    recheck = find(page, "sourcesRecheckAll")
+    assert recheck.property("enabled") is True
+    fake_shell.controller.events.publish("network_offline", {})
+    _bus(fake_shell)
+    assert recheck.property("enabled") is False
+    assert _accessible(recheck).property("description") == (
+        "You're offline. Checks and downloads are paused.")
+    fake_shell.controller.events.publish("network_online", {})
+    _bus(fake_shell)
+    assert recheck.property("enabled") is True
     assert_quiet(quick_window)
 
 

@@ -4034,32 +4034,39 @@ Module {
             index: 3
         }
         Property {
-            name: "downloadsBadge"
+            name: "offlineNote"
             type: "QString"
             isReadonly: true
             notify: "changed"
             index: 4
         }
         Property {
+            name: "downloadsBadge"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
             name: "unread"
             type: "int"
             isReadonly: true
             notify: "changed"
-            index: 5
+            index: 6
         }
         Property {
             name: "bellLabel"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 6
+            index: 7
         }
         Property {
             name: "settingsDirty"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 7
+            index: 8
         }
         Signal {
             name: "changed"
