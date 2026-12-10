@@ -42,10 +42,11 @@ class TestPauseResume:
 
 
 @pytest.fixture
-def gated_downloads(monkeypatch):
+def gated_downloads(monkeypatch, worker):
     """Patch the downloader with a fake that blocks until released,
     so tests can hold jobs "in flight" and observe real concurrency
-    (in total and per chapter ``source``).
+    (in total and per chapter ``source``). Afterwards ``worker`` starts
+    nothing more, and its started chapters end before the patch goes.
     """
     import time
     import memanga.downloader as dl
@@ -102,7 +103,11 @@ def gated_downloads(monkeypatch):
 
     monkeypatch.setattr(dl, "download_chapter", fake_download_chapter)
     yield h
+    # A chapter that started once a gate opened would otherwise call the
+    # next test's fake, before that test made its gates.
+    worker.stop_downloads()
     h.release_all()
+    assert h.wait_for(lambda: worker.owned_jobs()[0] == 0, timeout=10.0)
 
 
 class TestPauseResumeQueue:
