@@ -608,6 +608,7 @@ def verify(*, deadline_seconds: float = VERIFY_DEADLINE_S, exit_process=os._exit
     installed = False
     settings = None
     engine = None
+    probe = None
     try:
         folder = qml_dir()
         _say(f"platform={sys.platform} frozen={getattr(sys, 'frozen', False)}")
@@ -709,7 +710,8 @@ def verify(*, deadline_seconds: float = VERIFY_DEADLINE_S, exit_process=os._exit
         _say(f"FAIL:\n{traceback.format_exc()}")
         return 1
     finally:
-        _verify_cleanup(services, installed, engine)
+        _verify_cleanup(services, installed, engine, probe)
+        probe = None
         if settings is not None:
             settings.sync()
         # The settings object goes before its folder.
@@ -724,9 +726,11 @@ def verify(*, deadline_seconds: float = VERIFY_DEADLINE_S, exit_process=os._exit
         deadline.stop()
 
 
-def _verify_cleanup(services, installed: bool, engine) -> None:
+def _verify_cleanup(services, installed: bool, engine, probe=None) -> None:
     """Undo what :func:`verify` set up, in the order :func:`run` uses. Each
-    step runs even when an earlier one failed; failures are printed."""
+    step runs even when an earlier one failed; failures are printed. The
+    controls of ``probe`` go before the engine: deleted with it, they
+    would outlive its Theme singleton and read a null palette."""
     import traceback
 
     def step(action) -> None:
@@ -738,6 +742,10 @@ def _verify_cleanup(services, installed: bool, engine) -> None:
     def close_windows() -> None:
         for root in engine.rootObjects():
             root.close()
+
+    def delete_probe() -> None:
+        probe.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
     if services is not None:
         step(services.shell.close)
@@ -756,6 +764,8 @@ def _verify_cleanup(services, installed: bool, engine) -> None:
         step(services.first_run.close)
         step(services.browser_install.close)
         step(services.settings_page.close)
+    if probe is not None:
+        step(delete_probe)
     if engine is not None:
         step(close_windows)
         step(lambda: _dispose(engine))

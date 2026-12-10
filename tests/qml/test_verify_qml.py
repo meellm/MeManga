@@ -24,6 +24,17 @@ def test_verify_passes_in_this_checkout(qapp, capsys):
         runtime.services()
 
 
+def test_verify_cleans_up_without_theme_errors(qapp, capsys, caplog):
+    # Its probe controls go before the engine: deleted with it, they read
+    # the Theme singleton's palette after it had gone.
+    from memanga.gui.quick import launch
+
+    with caplog.at_level("WARNING", logger="memanga.gui.quick"):
+        assert launch.verify() == 0
+    assert "TypeError" not in caplog.text
+    assert "of null" not in caplog.text
+
+
 def test_verify_fails_when_the_qml_files_are_missing(qapp, capsys, monkeypatch, tmp_path):
     from memanga.gui.quick import launch, runtime
 
