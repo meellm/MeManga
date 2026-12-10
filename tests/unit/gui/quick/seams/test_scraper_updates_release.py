@@ -5,6 +5,10 @@ the runner, the fetch and the opener are fakes; nothing goes online."""
 
 from __future__ import annotations
 
+import json
+import socket
+import threading
+import time
 from datetime import datetime
 from types import SimpleNamespace
 
@@ -352,3 +356,163 @@ def test_a_bad_answer_leaves_the_stored_release(case):
     assert answers[0]["state"] == before["state"] == "available"
     assert seam.status() == before
     assert settings.values == stored
+
+
+# ── the total deadline, against a real loopback server ──────────────
+
+DEADLINE = 0.6
+READ_TIMEOUT = 0.4
+MARGIN = 0.3
+STATUS = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+
+
+class Server:
+    """A throw-away server on 127.0.0.1: each accepted connection has its
+    request read, then ``serve(client, stop)`` answers it."""
+
+    def __init__(self, serve):
+        self.serve = serve
+        self.accepted = 0
+        self.stop = threading.Event()
+        self.clients = []
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.listener.bind(("127.0.0.1", 0))
+        self.listener.listen(4)
+        self.listener.settimeout(0.05)
+        self.thread = threading.Thread(target=self._accept, daemon=True)
+        self.thread.start()
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.listener.getsockname()[1]}/release"
+
+    def _accept(self):
+        while not self.stop.is_set():
+            try:
+                client, _address = self.listener.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            self.accepted += 1
+            self.clients.append(client)
+            threading.Thread(target=self._answer, args=(client,), daemon=True).start()
+
+    def _answer(self, client):
+        try:
+            client.settimeout(5)
+            client.recv(65536)
+            self.serve(client, self.stop)
+        except OSError:
+            pass
+
+    def close(self):
+        self.stop.set()
+        for client in self.clients:
+            try:
+                client.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            client.close()
+        self.listener.close()
+        self.thread.join(5)
+
+
+def _drip(client, stop, data):
+    for byte in data:
+        if stop.wait(0.1):
+            return
+        client.sendall(bytes([byte]))
+
+
+def _slow_headers(client, stop):
+    # The status line and then one header byte every 0.1 s, never ending.
+    _drip(client, stop, STATUS)
+    _drip(client, stop, b"X-Slow: " + b"a" * 100_000)
+
+
+def _slow_body(client, stop):
+    client.sendall(STATUS + b"Content-Length: 4000\r\n\r\n")
+    _drip(client, stop, b" " * 4000)
+
+
+def _fast(client, stop):
+    body = json.dumps({"tag_name": "v0.7.0"}).encode()
+    client.sendall(STATUS + b"Content-Length: %d\r\nConnection: close\r\n\r\n" % len(body)
+                   + body)
+
+
+def _session():
+    import requests
+
+    session = requests.Session()
+    session.trust_env = False  # no proxy from the environment for 127.0.0.1
+    return session
+
+
+def _helper_ends(timeout=5):
+    helper = su._helper
+    if helper is not None:
+        helper.join(timeout)
+        assert not helper.is_alive()
+
+
+@pytest.fixture
+def serve():
+    servers = []
+
+    def start(answer):
+        server = Server(answer)
+        servers.append(server)
+        return server
+
+    yield start
+    for server in servers:
+        server.close()
+    _helper_ends()
+
+
+def _timed(server, session):
+    began = time.monotonic()
+    try:
+        return su._within(server.url, session=session, deadline_s=DEADLINE,
+                          timeout_s=READ_TIMEOUT)
+    finally:
+        _timed.took = time.monotonic() - began
+
+
+def test_slow_headers_end_at_the_deadline(serve):
+    server = serve(_slow_headers)
+    with pytest.raises(TimeoutError, match="took too long"):
+        _timed(server, _session())
+    assert DEADLINE - 0.05 <= _timed.took <= DEADLINE + MARGIN
+    assert server.accepted == 1
+
+
+def test_a_body_dripping_inside_one_chunk_is_cut_at_the_deadline(serve):
+    server = serve(_slow_body)
+    with pytest.raises(TimeoutError, match="took too long"):
+        _timed(server, _session())
+    assert DEADLINE - 0.05 <= _timed.took <= DEADLINE + MARGIN
+    helper = su._helper
+    helper.join(0.5)
+    assert not helper.is_alive()  # the cut ended the read
+
+
+def test_no_second_check_while_one_still_waits_for_headers(serve):
+    server = serve(_slow_headers)
+    with pytest.raises(TimeoutError, match="took too long"):
+        _timed(server, _session())
+    assert su._helper.is_alive()
+    with pytest.raises(TimeoutError, match="still waiting for the server"):
+        _timed(server, _session())
+    time.sleep(0.2)
+    assert server.accepted == 1  # no second connection
+
+
+def test_a_fast_answer_returns_and_leaves_no_thread(serve):
+    server = serve(_fast)
+    assert _timed(server, _session()) == {"tag_name": "v0.7.0"}
+    assert _timed.took < DEADLINE
+    su._helper.join(1)
+    assert not su._helper.is_alive()

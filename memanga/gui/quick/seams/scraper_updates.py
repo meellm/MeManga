@@ -13,6 +13,8 @@ in the application settings (group ``scrapers/``), never in the config.
 from __future__ import annotations
 
 import json
+import socket
+import threading
 import time
 from datetime import datetime
 from typing import Any, Callable, Iterable, Protocol
@@ -89,12 +91,15 @@ def _no_login(request: Any) -> Any:
 
 
 def _fetch_json(url: str, *, session: Any = None,
-                clock: Callable[[], float] = time.monotonic) -> dict:
+                clock: Callable[[], float] = time.monotonic,
+                deadline_s: float = DEADLINE_S, timeout_s: float = TIMEOUT_S) -> dict:
     """The JSON object of one GET of ``url``, which must be https on
-    RELEASE_HOST (else nothing is sent). Only HTTP 200 is read; a redirect
-    is a failure, never followed. The answer is refused past MAX_BYTES or
-    DEADLINE_S seconds after the request began. Raises on any failure;
-    the response is always closed."""
+    RELEASE_HOST (else nothing is sent, checked here on the calling
+    thread). Only HTTP 200 is read; a redirect is a failure, never
+    followed. The answer is refused past MAX_BYTES, and the call ends
+    ``deadline_s`` seconds after the request began whatever the server
+    does (see ``_within``). Raises on any failure; the response is always
+    closed."""
     try:
         parts = urlsplit(str(url))
         port = parts.port
@@ -103,40 +108,154 @@ def _fetch_json(url: str, *, session: Any = None,
     if (parts.scheme != "https" or parts.hostname != RELEASE_HOST or port is not None
             or "@" in parts.netloc):
         raise ValueError("the release address is not MeManga's")
-    start = clock()
+    return _within(url, session=session, clock=clock, deadline_s=deadline_s,
+                   timeout_s=timeout_s)
 
-    def in_time() -> None:
-        if clock() - start > DEADLINE_S:
-            raise TimeoutError("the release check took too long")
 
+class _Box:
+    """What the request's helper thread hands back, under ``lock``: the
+    response once its headers came, then the body or the error, then
+    ``finished``. ``abandoned``: the caller gave up; the helper keeps
+    nothing then."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.finished = threading.Event()
+        self.abandoned = False
+        self.response: Any = None
+        self.body: bytes | None = None
+        self.error: BaseException | None = None
+
+
+# The helper thread of the last check and its box; at most one is ever
+# left waiting.
+_helper_lock = threading.Lock()
+_helper: threading.Thread | None = None
+_helper_box: _Box | None = None
+
+
+def _within(url: str, *, session: Any = None, clock: Callable[[], float] = time.monotonic,
+            deadline_s: float = DEADLINE_S, timeout_s: float = TIMEOUT_S) -> dict:
+    """The request and its body read run on a helper thread; the caller
+    waits for it ``deadline_s`` seconds at most, then cuts the response and
+    raises ``TimeoutError``. So the check's job, its "checking" state, its
+    worker slot and a closing app's wait end at the deadline in every case.
+
+    A body read is cut at once (``_cut``) and its helper ends. A helper
+    still waiting for the headers cannot be reached through the HTTP
+    library: it ends when the server answers or one read waits
+    ``timeout_s``. Until then it is a daemon thread nothing waits for, and
+    the next check refuses to start while it is alive, so at most one is
+    ever left. The helper never touches Qt; a late result is dropped."""
+    global _helper, _helper_box
     if session is None:
         import requests
 
         session = requests
-    in_time()
-    response = session.get(url, headers={"Accept": "application/vnd.github+json",
-                                         "User-Agent": CLIENT},
-                           timeout=(TIMEOUT_S, TIMEOUT_S), allow_redirects=False,
-                           stream=True, auth=_no_login)
-    try:
-        in_time()
-        if response.status_code != 200:
-            raise OSError(f"the release check was answered with HTTP {response.status_code}")
-        declared = str(response.headers.get("Content-Length") or "").strip()
-        if declared.isdigit() and int(declared) > MAX_BYTES:
-            raise OSError("the release answer is too large")
-        body = bytearray()
-        for chunk in response.iter_content(chunk_size=16384):
-            body += chunk
-            if len(body) > MAX_BYTES:
-                raise OSError("the release answer is too large")
-            in_time()
-    finally:
-        response.close()
-    data = json.loads(bytes(body))
+    box = _Box()
+    start = clock()
+    with _helper_lock:
+        if (_helper is not None and _helper.is_alive() and _helper_box is not None
+                and not _helper_box.finished.is_set()):
+            raise TimeoutError("the release check is still waiting for the server")
+        _helper = threading.Thread(target=_read, args=(url, session, clock, start, box,
+                                                       deadline_s, timeout_s),
+                                   name="release-check", daemon=True)
+        _helper_box = box
+        _helper.start()
+    box.finished.wait(deadline_s)
+    with box.lock:
+        finished = box.finished.is_set()
+        response = None
+        if not finished:
+            box.abandoned = True
+            response, box.response = box.response, None
+    if response is not None:
+        _cut(response)
+    if not finished:
+        raise TimeoutError("the release check took too long")
+    if box.error is not None:
+        raise box.error
+    data = json.loads(box.body or b"")
     if not isinstance(data, dict):
         raise ValueError("the release answer was not understood")
     return data
+
+
+def _read(url: str, session: Any, clock: Callable[[], float], start: float, box: _Box,
+          deadline_s: float, timeout_s: float) -> None:
+    """The helper thread: one GET of ``url`` and its body, into ``box``.
+    The total time is also checked between chunks (``in_time``)."""
+
+    def in_time() -> None:
+        if clock() - start > deadline_s:
+            raise TimeoutError("the release check took too long")
+
+    body = bytearray()
+    failure: BaseException | None = None
+    try:
+        in_time()
+        response = session.get(url, headers={"Accept": "application/vnd.github+json",
+                                             "User-Agent": CLIENT},
+                               timeout=(timeout_s, timeout_s), allow_redirects=False,
+                               stream=True, auth=_no_login)
+        with box.lock:
+            if box.abandoned:
+                response.close()
+                return  # nothing kept
+            box.response = response
+        try:
+            in_time()
+            if response.status_code != 200:
+                raise OSError(
+                    f"the release check was answered with HTTP {response.status_code}")
+            declared = str(response.headers.get("Content-Length") or "").strip()
+            if declared.isdigit() and int(declared) > MAX_BYTES:
+                raise OSError("the release answer is too large")
+            for chunk in response.iter_content(chunk_size=16384):
+                body += chunk
+                if len(body) > MAX_BYTES:
+                    raise OSError("the release answer is too large")
+                in_time()
+        finally:
+            response.close()
+    except BaseException as error:  # noqa: BLE001 (handed to the caller)
+        failure = error
+    finally:
+        with box.lock:
+            box.response = None
+            if not box.abandoned:
+                if failure is not None:
+                    box.error = failure
+                else:
+                    box.body = bytes(body)
+            box.finished.set()
+
+
+def _cut(response: Any) -> None:
+    """End a body read in progress: shut the connection's socket down for
+    both directions, then close the response. Best effort, never raises.
+    The socket is the connection's (``response.raw.connection.sock``);
+    after an answer that closes the connection, the HTTP client keeps it on
+    the response only (``response.raw._fp.fp.raw._sock``), and newer HTTP
+    libraries can shut its reading side down themselves."""
+    raw = getattr(response, "raw", None)
+    try:
+        connection = getattr(raw, "connection", None) or getattr(raw, "_connection", None)
+        sock = getattr(connection, "sock", None)
+        if sock is None:
+            fp = getattr(getattr(raw, "_fp", None), "fp", None)
+            sock = getattr(getattr(fp, "raw", None), "_sock", None)
+        if sock is not None:
+            sock.shutdown(socket.SHUT_RDWR)
+        elif callable(getattr(raw, "shutdown", None)):
+            raw.shutdown()
+    except Exception:  # noqa: BLE001 (best effort)
+        pass
+    try:
+        response.close()
+    except Exception:  # noqa: BLE001 (best effort)
+        pass
 
 
 def parse_version(text: Any) -> tuple[int, ...] | None:
