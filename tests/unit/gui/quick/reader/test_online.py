@@ -207,6 +207,34 @@ def test_neighbours_include_online_chapters(make_session, state, online, quick_o
     assert session.neighbour(+1) is None and session.reads_online("4") is False
 
 
+def test_a_downloaded_chapter_whose_file_is_gone_says_so(make_session, state, online,
+                                                         quick_open):
+    # Recorded as downloaded, its file deleted: the missing-file message,
+    # never an online open (that is for chapters never downloaded).
+    state.add_downloaded_chapter(TITLE, "4")
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    assert session.state == FAILED and session.online is False
+    assert session.failure.startswith("Could not load chapter 4 images.")
+    assert online.seam.opens == []
+    assert session.reads_online("4") is False
+    # A listed chapter never downloaded still reads online.
+    session.open(ONLINE_MANGA, TITLE, "5", entering=False)
+    assert session.online is True and online.seam.opens == [(TITLE, "5")]
+
+
+def test_a_downloaded_neighbour_whose_file_is_gone_is_no_online_chapter(
+        make_session, state, online, quick_open):
+    for chapter in ("3", "4"):
+        state.add_downloaded_chapter(TITLE, chapter)
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "3", entering=False)
+    assert session.neighbour(+1) == "4"
+    assert session.reads_online("4") is False
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    assert session.state == FAILED and online.seam.opens == []
+
+
 def test_no_seam_reads_nothing_online(make_session, state, online, quick_open):
     state.add_downloaded_chapter(TITLE, "3")
     session = make_session()

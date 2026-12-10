@@ -25,7 +25,8 @@ chapters are the downloaded ones next to it, and those read online
 to the trash once the reader left it (``removals``, see removal.py).
 
 A chapter without a saved copy that can be read online (``online``, see
-online.py) opens from the folder of pages the seam answers with, through
+online.py), and never recorded as downloaded, opens from the folder of
+pages the seam answers with, through
 the same indexing; a saved copy always wins. Its place, its read mark and
 the trackers work as for a saved chapter; it is never recorded as
 downloaded and never goes to the removal queue.
@@ -189,7 +190,9 @@ class ReaderSession(QObject):
         resolved = (None if download_dir is None else
                     artifact.resolve(Path(download_dir), manga.get("title", ""), self.chapter))
         if resolved is None:
-            if not self._open_online(manga):
+            # A chapter recorded as downloaded whose file is gone says so;
+            # reading online is for chapters never downloaded.
+            if self._recorded(self.chapter) or not self._open_online(manga):
                 self._finish([])
             return
         path, is_folder = resolved
@@ -222,6 +225,13 @@ class ReaderSession(QObject):
         if self.state != OPENING:
             self.state = OPENING
             self.changed.emit()
+
+    def _recorded(self, chapter: str) -> bool:
+        """Whether the state records ``chapter`` of the open series as
+        downloaded (then it never reads online, its file gone or not)."""
+        controller = self._controller
+        return bool(controller is not None and self._series
+                    and controller.state.is_chapter_downloaded(self._series, str(chapter)))
 
     def _open_online(self, manga: dict) -> bool:
         """Ask the seam for the chapter when it can be read online: the
@@ -280,7 +290,7 @@ class ReaderSession(QObject):
         controller = self._controller
         if controller is None or not self._series or self._online.seam is None:
             return False
-        if controller.state.is_chapter_downloaded(self._series, str(chapter)):
+        if self._recorded(str(chapter)):
             return False
         entry = self._online.entry(controller.state, self._series, str(chapter))
         return self._online.can_read(self._manga, entry)
