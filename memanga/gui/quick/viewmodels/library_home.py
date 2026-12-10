@@ -165,8 +165,10 @@ def resume_target(manga: dict, state, chapter: str = "",
 def new_chapters(manga_list, state, exclude_key: str | None,
                  limit: int = 4) -> tuple[list[dict], int]:
     """Rows for the series with new chapters (most first, then by title),
-    ``exclude_key`` left out but counted, at most ``limit``; and the number
-    of new chapters over the whole library."""
+    at most ``limit``; and the number of new chapters over the whole
+    library. ``exclude_key`` (the hero's series) is left out but counted,
+    unless it is the only series with new chapters: the card would then
+    say "You are caught up" beside "Download all"."""
     pending = []
     total = 0
     for manga in manga_list:
@@ -179,11 +181,11 @@ def new_chapters(manga_list, state, exclude_key: str | None,
         if count <= 0:
             continue
         total += count
-        if title != exclude_key:
-            pending.append((count, manga))
+        pending.append((count, manga))
     pending.sort(key=lambda pair: (-pair[0], _title(pair[1]).lower()))
+    shown = [pair for pair in pending if _title(pair[1]) != exclude_key] or pending
     rows = []
-    for count, manga in pending[:limit]:
+    for count, manga in shown[:limit]:
         source = primary_source(manga)
         text = _new_chapters(count) + (f"{SEP}{source}" if source else "")
         title = _title(manga)

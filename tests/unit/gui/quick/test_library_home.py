@@ -218,6 +218,20 @@ def test_new_chapter_rows(state):
     assert [r["key"] for r in rows] == ["Berserk", "Eden", "Akira", "claymore"]
 
 
+def test_the_hero_s_series_has_its_row_when_it_is_the_only_one_with_new_chapters(state):
+    # Left out, the card would say "You are caught up" beside "Download all".
+    library = [_sourced("Eden"), _sourced("Akira")]
+    state.set_new_chapters("Eden", 26)
+    rows, total = home.new_chapters(library, state, exclude_key="Eden")
+    assert ([r["key"] for r in rows], total) == (["Eden"], 26)
+    state.set_new_chapters("Akira", 1)
+    rows, total = home.new_chapters(library, state, exclude_key="Eden")
+    assert ([r["key"] for r in rows], total) == (["Akira"], 27)
+    state.set_new_chapters("Eden", 0)
+    state.set_new_chapters("Akira", 0)
+    assert home.new_chapters(library, state, exclude_key="Eden") == ([], 0)
+
+
 # 7
 def test_first_launch_facts(config, tmp_path):
     from memanga.downloader.sources import get_supported_sources

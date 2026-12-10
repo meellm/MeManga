@@ -375,6 +375,19 @@ def test_caught_up(page, quick_window, home, find, assert_quiet):
     assert_quiet(quick_window)
 
 
+@pytest.mark.parametrize("new_counts", [{"Akira": 26}])
+def test_the_hero_s_series_alone_with_new_chapters_has_its_row(page, quick_window, find,
+                                                                named_items, assert_quiet):
+    # Akira is the hero. Left out of the card, it said "You are caught up"
+    # beside "Download all 26".
+    news = find(page, "newChaptersCard")
+    assert find(page, "newDownloadAll").property("text") == "Download all 26"
+    assert find(page, "newCaughtUp").property("visible") is False
+    (row,) = named_items(news, "newRow")
+    assert _one(named_items, row, "newRowTitle").property("text") == "Akira"
+    assert_quiet(quick_window)
+
+
 # 6
 @pytest.mark.parametrize("library_data", [[]])
 def test_first_launch(page, quick_window, find, named_items, assert_quiet):
