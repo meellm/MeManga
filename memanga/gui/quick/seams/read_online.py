@@ -17,6 +17,8 @@ import hashlib
 import itertools
 import logging
 import os
+import re
+import secrets
 import shutil
 import stat
 import threading
@@ -158,10 +160,16 @@ def _download_chapter(*args: Any, **kwargs: Any) -> Any:
     return download_chapter(*args, **kwargs)
 
 
+# A folder of this seam: an open's chapter ("<run>-<token>") or its work
+# ("w<run>-<token>"), ``run`` 16 lower-case hex digits. The plain names of
+# earlier builds ("12", "w12") are recognised as leftovers only.
+_OWN_NAME = re.compile(r"w?(?:[0-9a-f]{16}-)?[0-9]+")
+_RUN_ID = re.compile(r"[0-9a-f]{16}")
+
+
 def _own_name(name: str) -> bool:
-    """A folder of this seam: a token's chapter ("12") or its work ("w12")."""
-    digits = name[1:] if name.startswith("w") else name
-    return digits.isascii() and digits.isdigit()
+    """Whether ``name`` is one of this seam's folder names (ASCII only)."""
+    return _OWN_NAME.fullmatch(name) is not None
 
 
 def _cache_location() -> Path:
@@ -192,20 +200,26 @@ def _ignore(_value: Any = None) -> None:
 
 class SourceReadOnline(_Setting):
     """Fetches the chapter's pages from its source with the engine's chapter
-    download, as image files into ``{root}/w{token}``, then moves them to
-    ``{root}/{token}`` and answers with that folder. Nothing goes to the
-    download folder and nothing is recorded: the fetch gets no state, no
-    file name template and no post-processing.
+    download, as image files into ``{root}/w{run}-{token}``, then moves them
+    to ``{root}/{run}-{token}`` and answers with that folder. Nothing goes
+    to the download folder and nothing is recorded: the fetch gets no state,
+    no file name template and no post-processing.
 
     ``root`` defaults to ``online/<namespace>`` in the cache location: the
     open library's own folder; nothing outside it is listed, measured or
     deleted. Folders are deleted on a background thread only, and only one
-    no open, fetch or reader owns (``_claim``). The first open of a run
-    waits until what earlier runs left in the root is gone.
+    no open, fetch or reader owns (``_claim``).
+
+    A folder name is used by one open of one run, once: ``run`` is this
+    seam's own id (``run_id``, random by default), tokens are never handed
+    out twice. A name without this run's id is a leftover nobody in this
+    run owns or ever will, so any deleter may claim it at any time; a name
+    with it belongs to its token. The first open of a run starts a sweep
+    of the leftovers in the background and does not wait for it.
 
     ``fetch`` (the engine's ``download_chapter``), ``defer``, ``run``,
-    ``clock`` and ``pause`` (the sweep's pause between folders) are
-    arguments for tests. ``run`` answers the job's id, or 0 when it
+    ``clock``, ``pause`` (the sweep's pause between folders) and ``run_id``
+    are arguments for tests. ``run`` answers the job's id, or 0 when it
     refuses the job (as ``Tasks.run``); None counts as taken."""
 
     STUB = False
@@ -216,8 +230,13 @@ class SourceReadOnline(_Setting):
                  defer: Defer | None = None, run: Run | None = None,
                  fetch: Callable[..., Any] | None = None,
                  clock: Callable[[], float] | None = None,
-                 pause: Callable[[], None] | None = None) -> None:
+                 pause: Callable[[], None] | None = None,
+                 run_id: str | None = None) -> None:
         super().__init__(controller)
+        run_id = secrets.token_hex(8) if run_id is None else run_id
+        if _RUN_ID.fullmatch(run_id) is None:
+            raise ValueError("run_id must be 16 lower-case hex digits")
+        self._run_id = run_id
         self._root_path = root
         self._defer = defer if defer is not None else _later
         self._run = run
@@ -234,14 +253,15 @@ class SourceReadOnline(_Setting):
         # and still wanted, tokens whose fetch job has not answered,
         # folders a reader shows, and names claimed for deletion.
         self._lock = threading.Lock()
+        # The highest token handed out: a name of this run with a higher
+        # one has no open yet, so nothing may claim it.
+        self._last = 0
         self._pending: set[int] = set()
         self._working: set[int] = set()
         self._held: set[Path] = set()
         self._doomed: set[str] = set()
-        # The run's leftovers are gone; opens wait in ``_queued`` until then.
-        self._ready = False
-        self._sweeping = False
-        self._queued: list[Callable[[], None]] = []
+        # The sweep of earlier runs' leftovers was handed to the background.
+        self._leftovers_swept = False
         # The app is closing (``stop_all``): nothing starts, and clears and
         # deletes stop at the next folder.
         self._closing = False
@@ -256,10 +276,10 @@ class SourceReadOnline(_Setting):
         return self._root_path
 
     def clear(self) -> None:
-        """Delete the folders earlier runs left in the root (the first open
-        of a run has this done before it fetches). Never on the GUI
-        thread: called there, it is handed to the background."""
-        self._off_gui(lambda: self._sweep(leftovers=True))
+        """Delete the folders nobody owns, the ones earlier runs left among
+        them (the first open of a run starts the same sweep). Never on the
+        GUI thread: called there, it is handed to the background."""
+        self._off_gui(self._sweep)
 
     def open(self, manga: dict, entry: dict, done: Done, failed: Failed, *,
              progress: Progress | None = None) -> int:
@@ -270,6 +290,7 @@ class SourceReadOnline(_Setting):
         with self._lock:
             if self._closing:
                 return token
+            self._last = max(self._last, token)
             self._pending.add(token)
             self._stops[token] = threading.Event()
         if progress is not None:
@@ -293,10 +314,10 @@ class SourceReadOnline(_Setting):
 
     def stop_all(self) -> None:
         """The app is closing: every open is dropped and its fetch told to
-        stop, opens waiting for the first sweep never start, and a clear
-        or delete stops at its next folder (the next run's first open
-        removes what is left). A fetch job still answers, as after
-        ``cancel``. Calling it again does nothing more."""
+        stop, no open starts any more, and a clear or delete stops at its
+        next folder (what is left is a leftover for the next run). A fetch
+        job still answers, as after ``cancel``. Calling it again does
+        nothing more."""
         with self._lock:
             self._closing = True
             stops = list(self._stops.values())
@@ -306,7 +327,6 @@ class SourceReadOnline(_Setting):
             stop.set()
         self._progress.clear()
         self._forwarded.clear()
-        self._queued.clear()
 
     def cache_bytes(self) -> int:
         """Bytes the chapters read online take on disk (this library's)."""
@@ -328,9 +348,9 @@ class SourceReadOnline(_Setting):
 
     def release(self, folder: Path) -> None:
         """Delete ``folder`` in the background when it is one of this
-        seam's (a folder named by a token, or a token's work folder, right
-        under the root) and nobody owns it any more; anything else is
-        left. Only the path is checked here, nothing on disk."""
+        seam's (an open's folder or work folder, or a leftover, right under
+        the root) and nobody owns it any more; anything else is left. Only
+        the path is checked here, nothing on disk."""
         try:
             path = Path(folder)
         except TypeError:
@@ -343,23 +363,39 @@ class SourceReadOnline(_Setting):
 
     # ── ownership ──────────────────────────────────────────────────
 
-    def _owned(self, name: str, leftovers: bool) -> bool:
-        """Under the lock: whether an open, a fetch or a reader owns the
-        folder ``name``. For the sweep of leftovers, an open that has not
-        started (none starts before that sweep answered) owns nothing on
-        disk yet."""
-        token = int(name[1:] if name.startswith("w") else name)
-        waiting = token in self._pending and (self._ready or not leftovers)
-        return (waiting or token in self._working
-                or self.root / str(token) in self._held)
+    def _names(self, token: int) -> tuple[Path, Path]:
+        """The token's work folder and chapter folder: the only place a
+        folder name is made."""
+        return (self.root / f"w{self._run_id}-{token}",
+                self.root / f"{self._run_id}-{token}")
 
-    def _claim(self, name: str, leftovers: bool = False) -> bool:
+    def _token_of(self, name: str) -> int | None:
+        """The token of a folder name of this run, None for any other name
+        (a leftover of an earlier run, or of another seam)."""
+        bare = name[1:] if name.startswith("w") else name
+        run, dash, token = bare.partition("-")
+        if not dash or run != self._run_id or not (token.isascii() and token.isdigit()):
+            return None
+        return int(token)
+
+    def _owned(self, name: str) -> bool:
+        """Under the lock: whether an open, a fetch or a reader owns the
+        folder ``name``. A leftover is nobody's. A name of this run with a
+        token not handed out yet is owned already: no claim can come
+        before its open."""
+        token = self._token_of(name)
+        if token is None:
+            return False
+        return (token > self._last or token in self._pending or token in self._working
+                or self._names(token)[1] in self._held)
+
+    def _claim(self, name: str) -> bool:
         """Claim the folder ``name`` for deletion: false when it is not one
         of this seam's, is owned or is claimed already."""
         if not _own_name(name):
             return False
         with self._lock:
-            if name in self._doomed or self._owned(name, leftovers):
+            if name in self._doomed or self._owned(name):
                 return False
             self._doomed.add(name)
             return True
@@ -395,7 +431,7 @@ class SourceReadOnline(_Setting):
             return
         shutil.rmtree(path, ignore_errors=True)
 
-    def _sweep(self, leftovers: bool = False) -> None:
+    def _sweep(self) -> None:
         """Delete each unowned folder of the root; ownership is asked per
         folder, when it is claimed. From the SWEEP_PAUSE_FROM-th removed
         folder on, a pause after each (its name already given back)."""
@@ -407,7 +443,7 @@ class SourceReadOnline(_Setting):
         for name in names:
             if self._closing:
                 return
-            if self._claim(name, leftovers):
+            if self._claim(name):
                 try:
                     self._remove(name)
                 finally:
@@ -440,22 +476,12 @@ class SourceReadOnline(_Setting):
             sweep()
 
     def _sweep_leftovers(self) -> None:
-        """Once a run: sweep what earlier runs left, then start the opens
-        that waited, in order. A refused or failed sweep still lets them
-        start."""
-        if self._sweeping:
+        """Once a run, in the background: sweep what earlier runs left.
+        Nothing waits for it: no open of this run uses a leftover's name.
+        A refused sweep is tried again at the next open."""
+        if self._leftovers_swept:
             return
-        self._sweeping = True
-
-        def swept(_result: Any = None) -> None:
-            with self._lock:
-                self._ready = True
-            queued, self._queued = self._queued, []
-            for start in queued:
-                start()
-
-        if not self._submit(lambda: self._sweep(leftovers=True), swept, swept):
-            swept()
+        self._leftovers_swept = self._submit(self._sweep)
 
     # ── fetching ───────────────────────────────────────────────────
 
@@ -464,10 +490,7 @@ class SourceReadOnline(_Setting):
         with self._lock:
             if token not in self._pending:
                 return
-        if not self._ready:
-            self._queued.append(lambda: self._start(token, manga, entry, done, failed))
-            self._sweep_leftovers()
-            return
+        self._sweep_leftovers()
         if not self.online():
             self._finish(token, None)
             failed(token, OFFLINE)
@@ -484,8 +507,7 @@ class SourceReadOnline(_Setting):
         with self._lock:
             stop = self._stops.get(token) or threading.Event()
             self._working.add(token)
-        work = self.root / f"w{token}"
-        folder = self.root / str(token)
+        work, folder = self._names(token)
         fetch = self._fetch
         events = getattr(self._controller, "events", None)
         # The open library's MangaDex choices; no state: nothing is recorded.
