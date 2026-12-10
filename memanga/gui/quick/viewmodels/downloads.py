@@ -45,7 +45,7 @@ CANCELLING_TEXT = "Cancelling…"
 ROW_EVENTS = ("download_queued", "download_started", "download_progress",
               "download_complete", "download_error", "download_cancelled")
 REFRESH_EVENTS = ("source_hold", "source_resumed", "downloads_paused",
-                  "downloads_resumed", "downloads_admitted")
+                  "downloads_resumed", "downloads_admitted", "downloads_listing")
 # What QML reads, by position (see ``_current``).
 (STATUS, LIVE, PAUSED, FAILED_ONLY, UP_NEXT, HOLDS) = range(6)
 

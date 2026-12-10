@@ -492,7 +492,8 @@ class BackgroundWorker:
         for it and then handle its events). Refused once downloads are
         stopped; a counted job that starts after the stop does nothing. A
         submission the pool refuses gives its count back. ``listing``
-        marks a pending "Download all" listing.
+        marks a pending "Download all" listing; its start and its end are
+        announced (``downloads_listing``).
         """
         with self._lock:
             if self._shutdown:
@@ -501,12 +502,15 @@ class BackgroundWorker:
             if listing:
                 self._listings += 1
             try:
-                return self._pool.submit(self._run_writer, fn, args, listing)
+                future = self._pool.submit(self._run_writer, fn, args, listing)
             except RuntimeError:
                 self._writer_jobs -= 1
                 if listing:
                     self._listings -= 1
                 return None
+        if listing:
+            self._listing_changed()
+        return future
 
     def _run_writer(self, fn, args, listing):
         try:
@@ -520,6 +524,19 @@ class BackgroundWorker:
                 self._writer_jobs -= 1
                 if listing:
                     self._listings -= 1
+            if listing:
+                self._listing_changed()
+
+    def _listing_changed(self) -> None:
+        """Announces the count of pending "Download all" listings after it
+        changed. A listing is live work (Downloads offers "Cancel all"), and
+        no other event comes while it lists. Published after the count
+        changed, so a reader sees the new count; nothing once stopped."""
+        with self._lock:
+            if self._shutdown:
+                return
+            count = self._listings
+        self._events.publish("downloads_listing", {"listing": count})
 
     def _safe_submit(self, fn, *args, **kwargs):
         """Internal pool.submit wrapper that becomes a no-op after

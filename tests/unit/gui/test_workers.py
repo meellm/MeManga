@@ -3046,6 +3046,33 @@ class TestWriterJobs:
         assert worker.download_counts()["listing"] == 0
         event_bus.poll()
 
+    @pytest.mark.parametrize("queue_all, request_id, announced", [
+        (True, None, [1, 0]),   # Download all: the user's request
+        (True, 7, []),          # a page's own lookup
+        (False, None, []),      # the background sweep
+    ])
+    def test_a_download_all_announces_its_listing(
+            self, worker, event_bus, state, monkeypatch, queue_all,
+            request_id, announced):
+        # Nothing is queued while a "Download all" lists its chapters, so
+        # no download event tells the pages it is live work: its count is
+        # announced when it starts and again after it ended.
+        entered, gate = threading.Event(), threading.Event()
+        self._gated_check(monkeypatch, gate, entered)
+        seen = []
+        event_bus.subscribe("downloads_listing", lambda d: seen.append(d["listing"]))
+        worker.check_updates(self._manga("A"), state, config=None,
+                             force=True, queue_all=queue_all,
+                             request_id=request_id)
+        try:
+            assert entered.wait(5.0)
+            event_bus.poll()
+            assert seen == announced[:1]
+        finally:
+            gate.set()
+        assert _wait(lambda: event_bus.poll() >= 0 and seen == announced)
+        assert worker.download_counts()["listing"] == 0
+
     @pytest.mark.parametrize("offline", [False, True])
     def test_writers_are_refused_after_the_stop_without_an_event(
             self, worker, event_bus, state, monkeypatch, offline):

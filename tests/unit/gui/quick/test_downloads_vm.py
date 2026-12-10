@@ -108,6 +108,18 @@ def test_cancel_all_confirms_when_cancelling(vm, controller, dialogs):
     assert controller.toasts.shown == [("Cancelled all downloads", "warning")]
 
 
+def test_a_download_all_listing_shows_cancel_all_at_once(vm, controller, qtbot):
+    # Nothing is queued while it lists its chapters: its announcement is
+    # what offers "Cancel all", and what takes it away after.
+    assert vm.property("hasLiveWork") is False
+    controller.worker.counts["listing"] = 1
+    _publish(controller, "downloads_listing", listing=1)
+    qtbot.waitUntil(lambda: vm.property("hasLiveWork") is True, timeout=2000)
+    controller.worker.counts["listing"] = 0
+    _publish(controller, "downloads_listing", listing=0)
+    qtbot.waitUntil(lambda: vm.property("hasLiveWork") is False, timeout=2000)
+
+
 def test_cancel_all_reaches_a_download_all_still_listing(vm, controller, dialogs):
     # Nothing queued yet: the series are still being checked.
     controller.worker.counts["listing"] = 1
