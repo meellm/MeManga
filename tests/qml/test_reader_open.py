@@ -242,6 +242,10 @@ def test_the_credit_strip(qtbot, reader, quick_window, find, assert_quiet):
     assert text.property("text") == "MangaDex · Group A"
     assert text.property("leftPadding") == 22
     assert text.property("font").pixelSize() == 12
+    # An ordinary credit line is one label over the whole strip.
+    assert find(page, "readerCreditTail").property("visible") is False
+    assert text.property("width") == pytest.approx(credit.property("width"))
+    assert text.property("rightPadding") == 22
     assert _scene(body).y() == pytest.approx(82, abs=1)
     reader.nav.back()
     page = _page(qtbot, quick_window, find, title="Akira")

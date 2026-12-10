@@ -18,9 +18,12 @@ OPENING_TEXT = "Opening chapter…"
 # An online open once its pages arrive.
 LOADING_TEXT = "Loading page {current} of {total}…"
 # ``where``: the chapter's credit (MangaDex and its groups), else the host
-# the pages come from. Cut here to WHERE_MAX characters, so the end of the
-# sentence always shows.
-ONLINE_TEXT = "Reading online from {where} · not added to your downloads"
+# the pages come from, cut here to WHERE_MAX characters. The page shows the
+# head and the tail apart: only the head elides, so the end of the sentence
+# always shows, whatever the width of the name's letters.
+ONLINE_HEAD = "Reading online from {where}"
+ONLINE_TAIL = " · not added to your downloads"
+ONLINE_TEXT = ONLINE_HEAD + ONLINE_TAIL
 WHERE_MAX = 48
 ONLINE_RETRY = "Press R to try again."
 FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageText",
@@ -31,7 +34,8 @@ FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageTex
           "nextText", "nextName", "noNextText", "prevText", "prevName", "endHint",
           "startHint", "pageText", "pageDescription", "percentText", "seekUnits",
           "seekUnit", "seekEnabled", "seekMirrored", "pageNumber", "hasPrevious",
-          "hasNext", "fullscreen", "barsShown", "cursorHidden", "readOnline")
+          "hasNext", "fullscreen", "barsShown", "cursorHidden", "readOnline",
+          "creditTail")
 
 
 def online_where(session: Any) -> str:
@@ -45,7 +49,8 @@ def online_where(session: Any) -> str:
 def values(session: Any, fullscreen: bool = False) -> dict:
     """What the page shows for the session's current state (no credit
     line in fullscreen). A chapter read online has the online line in the
-    credit line's place (``readOnline``: with "Download this chapter")."""
+    credit line's place, its head in ``creditText`` and its end in
+    ``creditTail`` (``readOnline``: with "Download this chapter")."""
     state = session.state
     chapter = session.chapter
     online = bool(getattr(session, "online", False))
@@ -72,8 +77,9 @@ def values(session: Any, fullscreen: bool = False) -> dict:
         "chapterText": f"Chapter {chapter}" if chapter else "",
         "titleTip": f"{session.title} · Chapter {chapter}" if chapter else session.title,
         "creditText": ("" if fullscreen
-                       else ONLINE_TEXT.format(where=online_where(session)) if online
+                       else ONLINE_HEAD.format(where=online_where(session)) if online
                        else session.credit),
+        "creditTail": ONLINE_TAIL if online and not fullscreen else "",
         "readOnline": online and not fullscreen,
         "messageText": message,
         "pageCount": count,

@@ -155,6 +155,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
     chapterText = Property(str, _value("chapterText"), notify=changed)
     titleTip = Property(str, _value("titleTip"), notify=changed)
     creditText = Property(str, _value("creditText"), notify=changed)
+    creditTail = Property(str, _value("creditTail"), notify=changed)
     readOnline = Property(bool, _value("readOnline"), notify=changed)
     messageText = Property(str, _value("messageText"), notify=changed)
     pageCount = Property(int, _value("pageCount"), notify=changed)

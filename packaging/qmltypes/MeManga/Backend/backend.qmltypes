@@ -2888,354 +2888,361 @@ Module {
             index: 4
         }
         Property {
+            name: "creditTail"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 5
+        }
+        Property {
             name: "readOnline"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 5
+            index: 6
         }
         Property {
             name: "messageText"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 6
+            index: 7
         }
         Property {
             name: "pageCount"
             type: "int"
             isReadonly: true
             notify: "changed"
-            index: 7
+            index: 8
         }
         Property {
             name: "pageName"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 8
+            index: 9
         }
         Property {
             name: "controlsEnabled"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 9
+            index: 10
         }
         Property {
             name: "forceDark"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 10
+            index: 11
         }
         Property {
             name: "layout"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 11
+            index: 12
         }
         Property {
             name: "direction"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 12
+            index: 13
         }
         Property {
             name: "paged"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 13
+            index: 14
         }
         Property {
             name: "viewCount"
             type: "int"
             isReadonly: true
             notify: "changed"
-            index: 14
+            index: 15
         }
         Property {
             name: "viewIndex"
             type: "int"
             isReadonly: true
             notify: "changed"
-            index: 15
+            index: 16
         }
         Property {
             name: "fit"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 16
+            index: 17
         }
         Property {
             name: "coverAlone"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 17
+            index: 18
         }
         Property {
             name: "stripWidth"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 18
+            index: 19
         }
         Property {
             name: "pageGap"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 19
+            index: 20
         }
         Property {
             name: "canResetSeries"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 20
+            index: 21
         }
         Property {
             name: "noticeText"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 21
+            index: 22
         }
         Property {
             name: "zoomText"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 22
+            index: 23
         }
         Property {
             name: "canZoomIn"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 23
+            index: 24
         }
         Property {
             name: "canZoomOut"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 24
+            index: 25
         }
         Property {
             name: "clickZones"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 25
+            index: 26
         }
         Property {
             name: "boundary"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 26
+            index: 27
         }
         Property {
             name: "endPanel"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 27
+            index: 28
         }
         Property {
             name: "endTitle"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 28
+            index: 29
         }
         Property {
             name: "startTitle"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 29
+            index: 30
         }
         Property {
             name: "endText"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 30
+            index: 31
         }
         Property {
             name: "nextText"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 31
+            index: 32
         }
         Property {
             name: "nextName"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 32
+            index: 33
         }
         Property {
             name: "noNextText"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 33
+            index: 34
         }
         Property {
             name: "prevText"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 34
+            index: 35
         }
         Property {
             name: "prevName"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 35
+            index: 36
         }
         Property {
             name: "endHint"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 36
+            index: 37
         }
         Property {
             name: "startHint"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 37
+            index: 38
         }
         Property {
             name: "pageText"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 38
+            index: 39
         }
         Property {
             name: "pageDescription"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 39
+            index: 40
         }
         Property {
             name: "percentText"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 40
+            index: 41
         }
         Property {
             name: "seekUnits"
             type: "int"
             isReadonly: true
             notify: "changed"
-            index: 41
+            index: 42
         }
         Property {
             name: "seekUnit"
             type: "int"
             isReadonly: true
             notify: "changed"
-            index: 42
+            index: 43
         }
         Property {
             name: "seekEnabled"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 43
+            index: 44
         }
         Property {
             name: "seekMirrored"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 44
+            index: 45
         }
         Property {
             name: "pageNumber"
             type: "int"
             isReadonly: true
             notify: "changed"
-            index: 45
+            index: 46
         }
         Property {
             name: "hasPrevious"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 46
+            index: 47
         }
         Property {
             name: "hasNext"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 47
+            index: 48
         }
         Property {
             name: "fullscreen"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 48
+            index: 49
         }
         Property {
             name: "barsShown"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 49
+            index: 50
         }
         Property {
             name: "cursorHidden"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 50
+            index: 51
         }
         Property {
             name: "window"
             type: "ReaderWindowModel"
             isPointer: true
             isReadonly: true
-            index: 51
+            index: 52
         }
         Property {
             name: "contentWidth"
             type: "int"
             isReadonly: true
             notify: "geometryChanged"
-            index: 52
+            index: 53
         }
         Property {
             name: "contentHeight"
             type: "int"
             isReadonly: true
             notify: "geometryChanged"
-            index: 53
+            index: 54
         }
         Property {
             name: "stripEnd"
             type: "int"
             isReadonly: true
             notify: "geometryChanged"
-            index: 54
+            index: 55
         }
         Signal {
             name: "changed"

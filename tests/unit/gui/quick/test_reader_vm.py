@@ -157,6 +157,7 @@ def test_texts_per_state(controller):
     assert vm.property("messageText") == ""
     assert vm.property("pageCount") == 21
     assert vm.property("creditText") == "MangaDex · Group A"
+    assert vm.property("creditTail") == ""  # an ordinary credit line is one label
     assert vm.property("forceDark") is False
     assert len(seen) == 5
     session.show(OPEN)  # nothing differs: nothing announced

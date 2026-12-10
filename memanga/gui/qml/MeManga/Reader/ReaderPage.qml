@@ -76,9 +76,10 @@ FocusScope {
         }
     }
 
-    // The credit line, or for a chapter read online where it comes from
-    // and "Download this chapter" 14 px after the text (the text elides,
-    // the link never does). After the top bar in the tab order.
+    // The credit line, or for a chapter read online where it comes from,
+    // the end of that sentence and "Download this chapter" 14 px after it.
+    // Only the name elides; the sentence's end and the link never do.
+    // After the top bar in the tab order.
     Item {
         id: credit
 
@@ -95,16 +96,19 @@ FocusScope {
             height: parent.height
             // From the text's measure, not `implicitWidth`: an eliding
             // label's implicit width moves with its width (a binding loop).
-            width: keep.visible ? Math.max(0, Math.min(Math.ceil(creditMeasure.advanceWidth) + 22,
-                                                       credit.width - 22 - keep.width - 14))
-                                : credit.width
+            width: tail.visible || keep.visible
+                   ? Math.max(0, Math.min(Math.ceil(creditMeasure.advanceWidth) + 22,
+                                          credit.width - 22 - tail.width
+                                          - (keep.visible ? keep.width + 14 : 0)))
+                   : credit.width
             leftPadding: 22
-            rightPadding: keep.visible ? 0 : 22
+            rightPadding: tail.visible || keep.visible ? 0 : 22
             verticalAlignment: Text.AlignVCenter
             pal: root.pal
             text: root.vm.creditText
             font: Theme.sans(12)
             tone: "ink3"
+            Accessible.name: root.vm.creditText + root.vm.creditTail
         }
 
         TextMetrics {
@@ -114,11 +118,36 @@ FocusScope {
             text: creditText.text
         }
 
+        // The sentence's end, whole, right after the name.
+        Label {
+            id: tail
+
+            objectName: "readerCreditTail"
+            x: creditText.width
+            height: parent.height
+            width: visible ? Math.ceil(tailMeasure.advanceWidth) : 0
+            visible: root.vm.creditTail !== ""
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideNone
+            pal: root.pal
+            text: root.vm.creditTail
+            font: Theme.sans(12)
+            tone: "ink3"
+            Accessible.ignored: true
+        }
+
+        TextMetrics {
+            id: tailMeasure
+
+            font: tail.font
+            text: tail.text
+        }
+
         LinkButton {
             id: keep
 
             objectName: "readerKeepChapter"
-            x: creditText.width + 14
+            x: creditText.width + (tail.visible ? tail.width : 0) + 14
             anchors.verticalCenter: parent.verticalCenter
             visible: root.vm.readOnline
             focusPolicy: Qt.TabFocus

@@ -253,13 +253,19 @@ def test_the_strip_values(make_session, online, quick_open):
     session = _session(make_session, online)
     session.open(ONLINE_MANGA, TITLE, "4", entering=False)
     shown = values(session)
-    # A MangaDex chapter keeps its credit on the strip.
-    assert shown["creditText"] == "Reading online from MangaDex" + TAIL
+    # A MangaDex chapter keeps its credit on the strip. The head and the
+    # tail are shown apart (only the head elides), one sentence together.
+    assert shown["creditText"] == "Reading online from MangaDex"
+    assert shown["creditTail"] == TAIL == reader_values.ONLINE_TAIL
+    assert shown["creditText"] + shown["creditTail"] == (
+        "Reading online from MangaDex · not added to your downloads")
     assert shown["readOnline"] is True
     assert values(session, fullscreen=True)["creditText"] == ""
+    assert values(session, fullscreen=True)["creditTail"] == ""
     assert values(session, fullscreen=True)["readOnline"] is False
     session.open(ONLINE_MANGA, TITLE, "1", entering=False)
     assert values(session)["readOnline"] is False
+    assert values(session)["creditTail"] == ""
 
 
 def test_the_strip_names_the_groups_of_a_mangadex_chapter(make_session, online, state,
@@ -271,8 +277,8 @@ def test_the_strip_names_the_groups_of_a_mangadex_chapter(make_session, online, 
     session = _session(make_session, online)
     session.open(ONLINE_MANGA, TITLE, "4", entering=False)
     assert session.online is True
-    assert values(session)["creditText"] == (
-        "Reading online from MangaDex · Group A, Group B" + TAIL)
+    assert values(session)["creditText"] == "Reading online from MangaDex · Group A, Group B"
+    assert values(session)["creditTail"] == TAIL
 
 
 def _where(credit="", host=""):
@@ -286,6 +292,7 @@ def _where(credit="", host=""):
 ], ids=["host", "credit", "neither"])
 def test_where_an_online_chapter_is_read_from(session, where):
     assert reader_values.online_where(session) == where
+    assert reader_values.ONLINE_HEAD.format(where=where) == f"Reading online from {where}"
     assert reader_values.ONLINE_TEXT.format(where=where) == (
         f"Reading online from {where}" + TAIL)
 
@@ -364,7 +371,8 @@ def test_the_view_model_shows_the_strip_and_queues(controller, monkeypatch):
     monkeypatch.setattr(FakeSession, "online", True, raising=False)
     monkeypatch.setattr(FakeSession, "online_source", "mangadex.org", raising=False)
     r = _reader(controller)
-    assert r.vm.creditText.startswith("Reading online from mangadex.org")
+    assert r.vm.creditText == "Reading online from mangadex.org"
+    assert r.vm.creditTail == TAIL
     assert r.vm.readOnline is True
     r.session.manga = None  # nothing to queue: no notice
     r.vm.keepChapter()
