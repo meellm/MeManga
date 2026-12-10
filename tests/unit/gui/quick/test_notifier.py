@@ -51,6 +51,19 @@ def test_error_shortens_the_message_and_keeps_the_details(state, event_bus):
     assert seen == [{}]
 
 
+def test_a_secret_or_an_address_in_an_error_is_never_stored(state, event_bus, monkeypatch):
+    from memanga import output
+
+    monkeypatch.setattr(output, "_secrets", set())
+    output.register_secret("app-pass-1234")
+    Notifier(lambda: state, event_bus).error(
+        "Email test failed", "535 login app-pass-1234 for me@example.com rejected")
+    (note,) = state.get_notifications()
+    for text in (note["message"], note["details"]):
+        assert "app-pass-1234" not in text
+        assert "me@example.com" not in text
+
+
 def test_the_state_is_read_at_each_call(state, event_bus, isolated_home):
     from memanga.state import State
 

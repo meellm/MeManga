@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from .test_library_shelf import _accessible
+
 LIBRARY = [
     {"title": "Akira", "status": "reading",
      "sources": [{"source": "mangapill.com", "url": "https://mangapill.com/akira"}]},
@@ -303,6 +305,11 @@ def test_hero_opens_the_series(page, quick_window, find, assert_quiet, name):
     assert (nav.page, nav.mangaKey) == ("detail", "Akira")
     assert_quiet(quick_window)
 
+
+
+def test_the_hero_cover_is_named_by_its_series(page, quick_window, find, assert_quiet):
+    assert _accessible(find(page, "heroCoverButton")).property("name") == "Open Akira"
+    assert_quiet(quick_window)
 
 # 4
 def test_new_chapters_card(page, quick_window, find, named_items, assert_quiet):

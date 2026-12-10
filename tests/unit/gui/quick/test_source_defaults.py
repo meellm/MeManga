@@ -204,11 +204,10 @@ class TestFreshInstallUnaffected:
 # ── added here ──────────────────────────────────────────────────────
 
 def test_constants_match_the_widget_interface():
-    # Removed with the widget interface.
-    from memanga.gui.app import MeMangaApp
-
-    assert RECURATED_SOURCES == MeMangaApp._RECURATED_SOURCES
-    assert RECURATION_FLAG == MeMangaApp._RECURATION_FLAG
+    # The values the earlier interface used: a config it repaired is not
+    # repaired again.
+    assert RECURATED_SOURCES == ("asurascans.com",)
+    assert RECURATION_FLAG == "sources.recurated_asura"
 
 
 def test_build_backend_repairs_then_seeds(qapp, config, state, monkeypatch):

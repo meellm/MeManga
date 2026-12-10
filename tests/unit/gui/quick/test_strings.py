@@ -10,15 +10,13 @@ FIVE = ("reading", "plan", "on-hold", "completed", "dropped")
 
 
 def test_status_order_and_labels_match_the_current_interface():
-    # Parity with the widget interface; remove this comparison when
-    # memanga.gui.theme.tokens is deleted with it.
-    # Names from the submodule: memanga.gui.theme also has a function
-    # called `tokens`, which shadows the submodule as a package attribute.
-    from memanga.gui.theme.tokens import STATUS_ORDER, status_label
-
-    assert strings.STATUS_ORDER == STATUS_ORDER
-    for value in (*FIVE, "paused", None, "Some-Thing"):
-        assert strings.status_label(value) == status_label(value), value
+    # The order and labels the earlier interface showed, kept as values.
+    assert strings.STATUS_ORDER == FIVE
+    labels = {"reading": "Reading", "plan": "Plan to read", "on-hold": "On hold",
+              "completed": "Completed", "dropped": "Dropped", "paused": "On hold",
+              None: "Reading", "Some-Thing": "Some thing"}
+    for value, label in labels.items():
+        assert strings.status_label(value) == label, value
 
 
 def test_paused_is_read_as_on_hold():

@@ -75,9 +75,13 @@ def test_the_failure_detail_is_cut_as_the_widget_cuts_it():
 
 
 def test_the_texts_are_the_widget_texts():
-    from memanga.gui import _BROWSER_PROMPT_TEXT
-
-    assert steps.BROWSER_PROMPT_TEXT == _BROWSER_PROMPT_TEXT
+    # The question the earlier interface asked, kept as its text.
+    assert steps.BROWSER_PROMPT_TEXT == (
+        "Some sources need Firefox and Chromium browser components to load their pages.\n\n"
+        "Download them now? (about 250 MB, needs internet)\n\n"
+        "If you skip, MeManga opens right away. Sources that don't need a browser, such "
+        "as MangaDex, work as usual; sources that do need one will fail until the "
+        "components are installed. You can install them later in Settings → Advanced.")
     assert steps.FAILED_TEXT.startswith("Browser installation failed.\n\n")
     assert steps.FAILED_TEXT.endswith("playwright install firefox chromium")
     assert "--- details ---" not in steps.FAILED_TEXT

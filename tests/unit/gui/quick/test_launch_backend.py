@@ -59,6 +59,20 @@ def test_tracker_service_follows_the_controller(qapp, config, state, no_threads,
         controller.shutdown()
 
 
+@pytest.mark.parametrize("hosts, endpoints", [
+    (["192.0.2.1:80"], (("192.0.2.1", 80),)),
+    (["https://router.test"], ()),
+])
+def test_the_monitor_gets_the_configured_hosts_only(qapp, config, state, no_threads,
+                                                    hosts, endpoints):
+    config.set("gui.network_check_hosts", hosts)
+    controller = launch.build_backend(config, state, Toasts())
+    try:
+        assert controller.network._endpoints == endpoints
+    finally:
+        controller.shutdown()
+
+
 def test_a_bad_check_host_is_logged(qapp, config, state, no_threads, caplog):
     config.set("gui.network_check_hosts", ["example.com:443", "not a host"])
     with caplog.at_level("WARNING", logger="memanga.gui.quick"):

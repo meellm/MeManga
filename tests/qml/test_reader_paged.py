@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 
 from .reader_fakes import Readers
+from .test_library_shelf import _accessible
 from .test_reader_strip import TITLE, _box, _focused, _item, _items, _open, _until_sharp
 
 MODES = ("continuous", "single", "double")
@@ -219,4 +220,25 @@ def test_a_turn_shows_what_was_decoded_ahead(qtbot, make_paged, quick_window, fi
     # Only the view newly in reach is decoded.
     assert reader.queued[mark:] == [(4, *raster)]
     _until_sharp(qtbot, vm, 1)
+    assert_quiet(quick_window)
+
+
+def test_the_bars_controls_are_named_for_assistive_tech(qtbot, make_paged, quick_window, find,
+                                                        named_items, assert_quiet):
+    make_paged("single")
+    page, _strip = _open(qtbot, quick_window, find)
+    assert _accessible(find(page, "readerBack")).property("name") == "Back to series"
+    # The layouts are radio buttons; the current one says so.
+    for mode in MODES:
+        (button,) = named_items(page, f"layout_{mode}")
+        tip = button.property("toolTip")
+        assert tip
+        expected = f"{tip}, current layout" if mode == "single" else tip
+        assert _accessible(button).property("description") == expected
+    zoom = _accessible(find(page, "readerZoomLabel"))
+    assert zoom.property("name") == "Zoom"
+    assert zoom.property("description") == find(page, "readerZoomText").property("text")
+    field = _accessible(find(page, "readerPageField"))
+    assert field.property("name") == "Go to page"
+    assert field.property("description")
     assert_quiet(quick_window)

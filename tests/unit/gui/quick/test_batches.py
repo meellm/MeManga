@@ -87,6 +87,30 @@ def test_single_chapter_keeps_its_ordinary_notification(controller):
     assert _notes(controller).count("Downloaded M Ch. 1") == 1
 
 
+def test_a_finished_download_leaves_the_records_and_the_history_to_the_pipeline(controller):
+    # Issues #295, #240: the worker's chapter pipeline wrote the chapter
+    # records and the history before it published the end; no second set.
+    state = controller.state
+    state.add_failed_chapter("M", "1", "mock.test", "boom")
+    history = len(state.get("download_history", []))
+    controller.batches.on_download_complete(_done(1, None))
+    assert len(state.get("download_history", [])) == history
+    assert "Downloaded M Ch. 1" in _notes(controller)
+    assert "1" in state.get_failed_chapters("M")
+    assert not state.is_chapter_downloaded("M", "1")
+
+
+def test_a_partial_download_adds_no_second_warning(controller):
+    # The pipeline already added the partial warning.
+    state = controller.state
+    notes = len(state.get("notifications", []))
+    controller.batches.on_download_complete(_done(
+        1, None, source="mangadex.org", from_backup=True,
+        partial={"failed_pages": [4, 8], "total": 40}))
+    assert len(state.get("notifications", [])) == notes
+    assert state.get_partial_chapter("M", "1") is None
+
+
 def test_older_attempt_changes_no_batch_badge_or_notification(controller):
     controller.config.set("manga", [{"title": "M", "mode": "auto",
                               "source": "mock.test", "url": "u"}])

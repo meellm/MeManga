@@ -62,17 +62,34 @@ def test_incomplete_notice_wording():
             "Only the first part of this error is shown; the rest was not kept.")
 
 
-@pytest.mark.parametrize("value", [
-    "network down", "first\n second", LONG_ERROR, "auth password=hunter22", "", None,
-    ValueError("bad value"), "x" * 79, "x" * 80, "x" * 81,
-])
-def test_results_match_the_current_interface(value):
-    # Remove with memanga/gui/components/error_details.py.
-    from memanga.gui.components import error_details as widget
+LONG_HEAD = "All sources failed for 'Issue 342 Repro': mangapill.com"
+NOTICE = ("Only the first part of this error is shown: it was {} characters long and "
+          "the rest was not kept.")
+NO_NOTICE = "Only the first part of this error is shown; the rest was not kept."
 
-    assert errors.summarize_error(value) == widget.summarize_error(value)
-    assert errors.summarize_error(value, 30) == widget.summarize_error(value, 30)
-    assert errors.notification_message(value, value) == widget.notification_message(value, value)
+
+# The results the earlier interface gave for the same values, kept as values:
+# (value, summary, summary at 30, message, more detail, length for the notice).
+@pytest.mark.parametrize("value, summary, short, message, more, length", [
+    ("network down", "network down", "network down", "network down - network down", True, 12),
+    ("first\n second", "first second", "first second", "first second - first second",
+     True, 13),
+    (LONG_ERROR, LONG_HEAD + "…", "All sources failed for…",
+     f"{LONG_HEAD}… - {LONG_HEAD}…", True, 303),
+    ("auth password=hunter22", "auth password=***", "auth password=***",
+     "auth password=*** - auth password=***", True, 22),
+    ("", "", "", "Error - Unknown error", False, 0),
+    (None, "", "", "Error - Unknown error", False, 0),
+    (ValueError("bad value"), "bad value", "bad value", "bad value - bad value", True, 9),
+    ("x" * 79, "x" * 79, "x" * 29 + "…", "x" * 59 + "… - " + "x" * 79, True, 79),
+    ("x" * 80, "x" * 80, "x" * 29 + "…", "x" * 59 + "… - " + "x" * 80, True, 80),
+    ("x" * 81, "x" * 79 + "…", "x" * 29 + "…", "x" * 59 + "… - " + "x" * 79 + "…", True, 81),
+])
+def test_results_match_the_current_interface(value, summary, short, message, more, length):
+    assert errors.summarize_error(value) == summary
+    assert errors.summarize_error(value, 30) == short
+    assert errors.notification_message(value, value) == message
     text = "" if value is None else str(value)
-    assert errors.has_more_detail("x", text) == widget.has_more_detail("x", text)
-    assert errors.incomplete_notice(len(text)) == widget.incomplete_notice(len(text))
+    assert errors.has_more_detail("x", text) is more
+    assert len(text) == length
+    assert errors.incomplete_notice(length) == (NOTICE.format(length) if length else NO_NOTICE)

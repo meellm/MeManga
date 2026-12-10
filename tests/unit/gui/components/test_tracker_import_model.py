@@ -15,57 +15,17 @@ from PySide6.QtCore import Qt
 from memanga.gui import tracker_import as ti
 from memanga.gui import tracker_import_texts as tx
 from memanga.gui.components import tracker_import_model as tm
-from memanga.trackers.model import ANILIST, MAL
 
-from test_trackers_importer import NOW, SOURCE, Library, fetched, item
+from test_trackers_importer import NOW, SOURCE
 from test_trackers_importer import _guards  # noqa: F401  (autouse fixture)
+
+from ..test_tracker_import_requests import big_library
 
 ROWS = 2000
 CHECKED, UNCHECKED = Qt.CheckState.Checked, Qt.CheckState.Unchecked
 ROLES = (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.CheckStateRole,
          Qt.ItemDataRole.ToolTipRole, Qt.ItemDataRole.AccessibleTextRole,
          tm.KEY_ROLE, tm.SORT_ROLE)
-
-
-def big_library(root, n=ROWS):
-    """A library and lists giving ``n`` rows of every kind: in the
-    library, skipped, dropped, novels, needing a choice, suggested links,
-    merged rows whose lists disagree, pairs of new rows sharing a title,
-    and new reading rows (some at progress 0)."""
-    manga, items = [], []
-    for i in range(n):
-        media_id = 100_000 + i
-        kind = i % 50
-        if kind == 0:
-            manga.append({"title": f"Linked {i}", "sources": [],
-                          "trackers": {"anilist": {"id": media_id}}})
-            items.append(item(ANILIST, media_id, titles=(f"Linked {i}",)))
-        elif kind == 1:
-            items.append(item(ANILIST, media_id, "HIATUS", titles=(f"Odd {i}",)))
-        elif kind == 2:
-            items.append(item(ANILIST, media_id, "DROPPED", 10, titles=(f"Gone {i}",)))
-        elif kind == 3:
-            items.append(item(ANILIST, media_id, "CURRENT", 4, fmt="NOVEL",
-                              titles=(f"Novel {i}",)))
-        elif kind == 4:
-            manga += [{"title": f"Pair {i}", "sources": []},
-                      {"title": f"pair-{i}", "sources": []}]
-            items.append(item(ANILIST, media_id, titles=(f"Pair {i}",)))
-        elif kind == 5:
-            manga.append({"title": f"Match {i}", "sources": []})
-            items.append(item(ANILIST, media_id, "CURRENT", 7, titles=(f"Match {i}!",)))
-        elif kind == 6:
-            items.append(item(ANILIST, media_id, "CURRENT", 9, titles=(f"Both {i}",),
-                              mal_id=media_id, updated_at=200))
-            items.append(item(MAL, media_id, "dropped", 9, titles=(f"Both {i}",),
-                              updated_at=100))
-        elif i % 200 in (7, 8):
-            items.append(item(ANILIST, media_id, "CURRENT", 3, titles=(f"Twin {i // 200}",)))
-        else:
-            items.append(item(ANILIST, media_id, "CURRENT", i % 30,
-                              titles=(f"Series {i:04d}",)))
-    lib = Library(root, manga)
-    return lib, fetched(*items)
 
 
 class Counting:

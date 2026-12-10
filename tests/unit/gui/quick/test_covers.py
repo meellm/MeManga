@@ -254,6 +254,86 @@ def test_backfill_looks_up_titles_without_a_cover(covers, config, event_bus, loo
     assert pauses == [1.0, 1.0]
 
 
+def _turn_the_lookup_off(config, how):
+    if how == "source":
+        config.set("sources.disabled", ["mangadex.org", "other.test"])
+    else:
+        config.set("gui.mangadex_cover_fallback", False)
+
+
+@pytest.fixture
+def turning_off(monkeypatch, config):
+    """A MangaDex lookup that turns the lookup off right after its first
+    call, as if the user flipped the switch during the pass."""
+    import memanga.gui.cover_fallback as cf
+
+    seen = []
+    how = []
+
+    def lookup(title):
+        seen.append(title)
+        _turn_the_lookup_off(config, how[0])
+        return None
+
+    monkeypatch.setattr(cf, "fetch_mangadex_cover", lookup)
+    return seen, how
+
+
+@pytest.mark.parametrize("how", ["source", "setting"])
+def test_a_backfill_waiting_its_turn_stops_when_the_lookup_is_turned_off(
+        controller, covers, config, lookups, how):
+    config.set("manga", [{"title": "A"}, {"title": "B"}])
+    controller.worker.inline = False
+    covers.backfill()
+    assert len(controller.worker.jobs_submitted) == 1
+    _turn_the_lookup_off(config, how)
+    controller.worker.jobs_submitted[0]()
+    assert lookups == []
+    assert all("cover_lookup_failed" not in m for m in config.get("manga"))
+
+
+@pytest.mark.parametrize("how", ["source", "setting"])
+def test_a_backfill_stops_between_titles_when_the_lookup_is_turned_off(
+        covers, config, turning_off, how):
+    seen, chosen = turning_off
+    chosen.append(how)
+    config.set("manga", [{"title": "A"}, {"title": "B"}, {"title": "C"}])
+    covers.backfill()
+    assert seen == ["A"]
+    a, b, c = config.get("manga")
+    assert a.get("cover_lookup_failed") is True  # A really was looked up
+    assert "cover_lookup_failed" not in b
+    assert "cover_lookup_failed" not in c
+
+
+@pytest.mark.parametrize("how", ["source", "setting"])
+def test_a_repair_waiting_its_turn_stops_and_is_forgotten_when_the_lookup_is_turned_off(
+        controller, covers, config, lookups, how):
+    config.set("manga", [{"title": "Naruto", "cover_url": _DEAD_URL}])
+    controller.worker.inline = False
+    covers.on_cover_loaded({"url": _DEAD_URL, "error": True})
+    assert len(controller.worker.jobs_submitted) == 1
+    _turn_the_lookup_off(config, how)
+    controller.worker.jobs_submitted[0]()
+    assert lookups == []
+    assert config.get("manga")[0]["cover_url"] == _DEAD_URL
+    # Forgotten, so allowing the lookup again can still repair it.
+    assert covers._fallback_attempted == set()
+
+
+@pytest.mark.parametrize("how", ["source", "setting"])
+def test_a_repair_stops_between_titles_when_the_lookup_is_turned_off(
+        covers, config, turning_off, how):
+    seen, chosen = turning_off
+    chosen.append(how)
+    # Two entries share one broken URL, so one task covers both.
+    config.set("manga", [{"title": "A", "cover_url": _DEAD_URL},
+                         {"title": "B", "cover_url": _DEAD_URL}])
+    covers.on_cover_loaded({"url": _DEAD_URL, "error": True})
+    assert seen == ["A"]
+    assert [m["cover_url"] for m in config.get("manga")] == [_DEAD_URL] * 2
+
+
 @pytest.mark.parametrize("block", ["offline", "closing", "setting", "source"])
 def test_backfill_does_nothing_when_blocked(controller, covers, config, lookups, block):
     config.set("manga", [dict(m) for m in LIBRARY])

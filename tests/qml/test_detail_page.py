@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from .series_fakes import chapters, install
+from .test_library_shelf import _accessible
 
 LIBRARY = [
     {"title": "Berserk", "status": "reading", "author": "Kentaro Miura",
@@ -119,6 +120,14 @@ def test_read_button(page, quick_window, series, find, assert_quiet):
     assert (nav.page, nav.mangaKey, nav.chapter) == ("reader", "Berserk", "12")
     assert_quiet(quick_window)
 
+
+
+def test_remove_says_which_series_it_removes(page, quick_window, find, assert_quiet):
+    remove = find(page, "detailRemove")
+    assert remove.property("text") == "Remove"
+    assert _accessible(remove).property("description") == (
+        "Remove Berserk from the library (asks first)")
+    assert_quiet(quick_window)
 
 # 28
 def test_title_size_follows_the_window(qtbot, page, quick_window, find, assert_quiet):
