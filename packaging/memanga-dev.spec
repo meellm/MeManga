@@ -19,6 +19,7 @@ terminal — useful during development.
 """
 
 import os
+import sys
 from pathlib import Path
 
 import certifi
@@ -87,6 +88,16 @@ hidden_imports += [
     "PySide6.QtQuick",
     "memanga.gui.quick.launch",
 ]
+
+# The window chrome backend is imported by name (chrome_select.BACKENDS),
+# so the analysis does not find it. Only this platform's: the others
+# import bindings of their own platform.
+if sys.platform == "win32":
+    hidden_imports += ["memanga.gui.quick.platform.chrome_windows"]
+elif sys.platform == "darwin":
+    hidden_imports += ["memanga.gui.quick.platform.chrome_macos"]
+else:
+    hidden_imports += ["memanga.gui.quick.platform.chrome_linux"]
 
 datas = [
     (certifi_dir, "certifi"),

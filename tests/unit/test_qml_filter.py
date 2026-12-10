@@ -7,6 +7,7 @@ and no PyInstaller is needed.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import re
 from pathlib import Path
@@ -18,6 +19,7 @@ FILTER_PY = REPO_ROOT / "packaging" / "qml_filter.py"
 HOOK_PY = REPO_ROOT / "packaging" / "hooks" / "hook-PySide6.QtQml.py"
 SPECS = (REPO_ROOT / "packaging" / "memanga-release.spec",
          REPO_ROOT / "packaging" / "memanga-dev.spec")
+CHROME_SELECT = REPO_ROOT / "memanga" / "gui" / "quick" / "platform" / "chrome_select.py"
 
 
 def _load():
@@ -323,3 +325,58 @@ def test_release_spec_gates_before_the_notices_are_written():
     gates = text.index("_qml_filter.required_missing(_collected)")
     assert gpl < text.index("a.binaries = _qml_filter.filter_toc(a.binaries)") < gates
     assert gates < text.index("_notices.write_bundle_notices(")
+
+
+# The window chrome backends are imported by name, so each spec lists the
+# build platform's one (and only that one) under its platform condition.
+
+def _backends():
+    """``chrome_select.BACKENDS`` as {platform key: module}, read from the
+    file (no Qt)."""
+    tree = ast.parse(CHROME_SELECT.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if (isinstance(node, ast.Assign)
+                and [getattr(t, "id", "") for t in node.targets] == ["BACKENDS"]):
+            return {key: path.partition(":")[0]
+                    for key, path in ast.literal_eval(node.value).items()}
+    raise AssertionError("BACKENDS not found")
+
+
+def _strings(nodes):
+    return {node.value for stmt in nodes for node in ast.walk(stmt)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+
+
+def _chrome_branches(text):
+    """{platform key: strings added in its branch} of the spec's
+    ``if sys.platform == "win32" / elif "darwin" / else`` block that
+    adds a chrome backend."""
+    for node in ast.parse(text).body:
+        if not (isinstance(node, ast.If) and "chrome_" in ast.unparse(node)):
+            continue
+        branches = {}
+        while True:
+            assert ast.unparse(node.test).startswith("sys.platform == ")
+            branches[ast.literal_eval(node.test.comparators[0])] = _strings(node.body)
+            if len(node.orelse) == 1 and isinstance(node.orelse[0], ast.If):
+                node = node.orelse[0]
+                continue
+            branches["linux"] = _strings(node.orelse)
+            return branches
+    raise AssertionError("no platform block adds a window chrome backend")
+
+
+@pytest.mark.parametrize("spec", SPECS, ids=lambda p: p.name)
+def test_both_specs_hold_the_window_chrome_backend_of_their_platform(spec):
+    text = spec.read_text(encoding="utf-8")
+    backends = _backends()
+    assert set(backends) == {"linux", "win32", "darwin"}
+    branches = _chrome_branches(text)
+    assert set(branches) == set(backends)
+    for key, module in backends.items():
+        assert module in branches[key], (key, module)
+        assert not any(other in branches[key] for other in backends.values()
+                       if other != module), key
+    # Nowhere else: each module is named once in the spec.
+    for module in backends.values():
+        assert text.count(f'"{module}"') == 1, module

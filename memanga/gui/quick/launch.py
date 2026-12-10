@@ -35,7 +35,7 @@ from .core.source_defaults import (recurate_fixed_sources,
 from .core.toasts import Toasts
 from .core.weak import WeakCall
 from .platform.chrome import WindowChrome
-from .platform.chrome_select import ChromeWatch, mark_started
+from .platform.chrome_select import ChromeWatch, backend_problem, mark_started
 from .platform.chrome_select import make as make_chrome
 from .providers.icon import IconProvider
 from .providers.page import PageFillProvider, PageProvider
@@ -621,8 +621,9 @@ def _wait_first_frame(window) -> str:
 
 def verify(*, deadline_seconds: float = VERIFY_DEADLINE_S, exit_process=os._exit) -> int:
     """Start-up self-test of the Qt Quick interface in this build
-    (``--verify-qml``): the QML files, the fonts, the Qt modules and the
-    image providers are present and load. Returns 0 (pass) or 1 (fail)
+    (``--verify-qml``): the QML files, this platform's window chrome
+    backend, the fonts, the Qt modules and the image providers are
+    present and load. Returns 0 (pass) or 1 (fail)
     and never raises. Uses throw-away settings; the user's settings are
     neither read nor written.
 
@@ -667,6 +668,10 @@ def verify(*, deadline_seconds: float = VERIFY_DEADLINE_S, exit_process=os._exit
         _say(f"fonts_dir={fonts_dir()}")
         if not (folder / "Main.qml").is_file():
             return fail("the QML files are not in this build")
+        deadline.enter("window chrome backend")
+        problem = backend_problem(sys.platform)
+        if problem:
+            return fail(f"window chrome backend missing: {problem}")
         if (sys.platform.startswith("linux") and not os.environ.get("DISPLAY")
                 and not os.environ.get("WAYLAND_DISPLAY")):
             os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")

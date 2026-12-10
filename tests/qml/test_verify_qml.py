@@ -46,6 +46,22 @@ def test_verify_fails_when_the_qml_files_are_missing(qapp, capsys, monkeypatch, 
         runtime.services()
 
 
+def test_verify_fails_when_the_window_chrome_backend_is_missing(qapp, capsys, monkeypatch):
+    from memanga.gui.quick import launch, runtime
+
+    problem = ("memanga.gui.quick.platform.chrome_linux: ModuleNotFoundError: "
+               "No module named 'memanga.gui.quick.platform.chrome_linux'")
+    asked = []
+    monkeypatch.setattr(launch, "backend_problem",
+                        lambda platform: asked.append(platform) or problem)
+    assert launch.verify() == 1
+    _lines, last = _last_line(capsys)
+    assert last == f"[Verify] FAIL: window chrome backend missing: {problem}"
+    assert asked == [launch.sys.platform]
+    with pytest.raises(RuntimeError):
+        runtime.services()
+
+
 def test_verify_fails_when_a_font_is_missing(qapp, capsys, monkeypatch):
     from memanga.gui.quick import launch, runtime
 
@@ -123,8 +139,8 @@ def test_verify_puts_the_text_render_type_back(qapp, capsys):
     assert QQuickWindow.textRenderType() == before
 
 
-PHASES = ("application", "graphics", "fonts", "services", "engine", "modules", "images",
-          "first frame", "clean-up")
+PHASES = ("window chrome backend", "application", "graphics", "fonts", "services", "engine",
+          "modules", "images", "first frame", "clean-up")
 
 
 def test_verify_prints_each_phase_in_order(qapp, capsys):

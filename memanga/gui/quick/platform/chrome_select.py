@@ -18,8 +18,9 @@ default. The first of these decides, in this order:
 5. the key is false: the backend;
 6. the default of the platform and its window system (``default_for``).
 
-A backend that cannot be imported, made or installed leaves the system
-frame. A backend becomes a default only after it passed on that system
+A backend that cannot be made or installed leaves the system frame and
+is recorded. One missing from the build leaves it for that run only:
+nothing is recorded, so a fixed build tries again. A backend becomes a default only after it passed on that system
 (Linux on X11 so far); elsewhere the setting turns it on.
 """
 
@@ -51,6 +52,8 @@ FAILED_KEY = "chrome/failed"
 STARTING_KEY = "chrome/starting"
 # A start that did not reach its first frame.
 FAILED_START = "start"
+# The backend is not in this build (never recorded: not the session's fault).
+FAILED_MISSING = "missing"
 
 # (platform key, window system) -> the chrome used while the key is
 # missing; any other pair gets the system frame. The window system is
@@ -86,6 +89,8 @@ FALLBACK_TEXTS = {
     FAILED_START: ("MeManga's own title bar could not be started last time, so the system "
                    "title bar is used."),
     FAILED_INSTALL: "MeManga's own title bar could not be started, so the system title bar is used.",
+    FAILED_MISSING: ("MeManga's own title bar is missing from this build, so the system title "
+                     "bar is used."),
 }
 
 
@@ -210,13 +215,38 @@ def _load(path: str) -> type:
     return getattr(importlib.import_module(module), name)
 
 
+def backend_problem(platform: str, *, load: Callable[[str], type] = _load) -> str:
+    """Why the backend of ``platform`` cannot be imported, in one line
+    ("<module>: <error type>: <message>"); "" when it loads or the
+    platform has none. The class is not made and no setting is touched."""
+    path = BACKENDS.get(platform_key(platform))
+    if path is None:
+        return ""
+    try:
+        load(path)
+    except Exception as error:
+        message = " ".join(str(error).split())
+        return f"{path.partition(':')[0]}: {type(error).__name__}: {message}"
+    return ""
+
+
+def _failed_install(settings: Any) -> WindowChrome:
+    mark_started(settings)
+    record_failure(settings, FAILED_INSTALL)
+    chrome = WindowChrome()
+    chrome.fallback = FAILED_INSTALL
+    return chrome
+
+
 def make(platform: str, session: str, env: Mapping[str, str] | None, config: Any,
          settings: Any, *, load: Callable[[str], type] = _load) -> WindowChrome:
     """The chrome of this run. A marker left by a start that did not reach
     its first frame is cleared and, unless the environment forces the
     backend, recorded as a failure; the native chrome then says why in
-    ``fallback``. A backend that cannot be imported or made is logged,
-    recorded and replaced by the native one."""
+    ``fallback``. A backend missing from the build (an ImportError) is
+    logged in one line and replaced by the native one for this run only;
+    one that fails otherwise or cannot be made is logged, recorded and
+    replaced."""
     starting = is_starting(settings)
     mode, reason = decide(platform, session, env, config_choice(config),
                           bool(recorded_failure(settings)), starting)
@@ -231,14 +261,23 @@ def make(platform: str, session: str, env: Mapping[str, str] | None, config: Any
         return chrome
     mark_starting(settings)
     try:
-        chrome = load(BACKENDS[platform_key(platform)])()
+        cls = load(BACKENDS[platform_key(platform)])
+    except ImportError as error:
+        # A fault of the build, not of this session: nothing is recorded,
+        # so the next start (a fixed build) decides again.
+        logger.error("The window chrome backend is not in this build: %s", error)
+        mark_started(settings)
+        chrome = WindowChrome()
+        chrome.fallback = FAILED_MISSING
+        return chrome
     except Exception:
         logger.exception("The window chrome backend could not be made")
-        mark_started(settings)
-        record_failure(settings, FAILED_INSTALL)
-        chrome = WindowChrome()
-        chrome.fallback = FAILED_INSTALL
-    return chrome
+        return _failed_install(settings)
+    try:
+        return cls()
+    except Exception:
+        logger.exception("The window chrome backend could not be made")
+        return _failed_install(settings)
 
 
 class ChromeWatch(QObject):

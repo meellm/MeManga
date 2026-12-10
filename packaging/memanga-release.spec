@@ -112,6 +112,16 @@ if _IS_WINDOWS:
         "pywin32_ctypes.win32cred",
     ]
 
+# The window chrome backend is imported by name (chrome_select.BACKENDS),
+# so the analysis does not find it. Only this platform's: the others
+# import bindings of their own platform.
+if sys.platform == "win32":
+    hidden_imports += ["memanga.gui.quick.platform.chrome_windows"]
+elif sys.platform == "darwin":
+    hidden_imports += ["memanga.gui.quick.platform.chrome_macos"]
+else:
+    hidden_imports += ["memanga.gui.quick.platform.chrome_linux"]
+
 datas = [
     (certifi_dir, "certifi"),
     (stealth_path, "playwright_stealth"),

@@ -9,6 +9,7 @@ engine."""
 from __future__ import annotations
 
 import itertools
+import sys
 
 import pytest
 from PySide6.QtCore import QObject, Qt, Signal
@@ -162,13 +163,20 @@ def test_the_switch_shows_what_the_next_start_uses(platform):
 
 
 # S45 2
-def test_a_backend_that_cannot_be_made_gives_the_native_chrome():
+class Broken(WindowChrome):
+    def __init__(self):
+        raise RuntimeError("could not hook the window")
+
+
+def _loading_fails(_path):
+    raise RuntimeError("the backend module failed")
+
+
+@pytest.mark.parametrize("load", [_loading_fails, lambda _path: Broken],
+                         ids=["loading fails", "making fails"])
+def test_a_backend_that_cannot_be_made_gives_the_native_chrome(load):
     settings = AppSettings()
-
-    def broken(_path):
-        raise ImportError("no backend")
-
-    chrome = cs.make("linux", "xcb", {}, Config(), settings, load=broken)
+    chrome = cs.make("linux", "xcb", {}, Config(), settings, load=load)
     assert type(chrome) is WindowChrome
     assert chrome.mode == "native"
     assert chrome.fallback == "install"
@@ -176,6 +184,48 @@ def test_a_backend_that_cannot_be_made_gives_the_native_chrome():
     # The next start does not try again, even with the key false.
     assert cs.decide("linux", "xcb", {}, None, True, False) == (cs.NATIVE, "failed")
     assert cs.decide("linux", "xcb", {}, False, True, False) == (cs.NATIVE, "failed")
+
+
+def test_a_backend_missing_from_the_build_is_not_recorded(caplog):
+    settings = AppSettings()
+
+    def missing(path):
+        raise ModuleNotFoundError(f"No module named {path.partition(':')[0]!r}")
+
+    with caplog.at_level("INFO", logger="memanga.gui.quick"):
+        chrome = cs.make("linux", "xcb", {}, Config(), settings, load=missing)
+    assert type(chrome) is WindowChrome and chrome.mode == "native"
+    assert chrome.fallback == cs.FAILED_MISSING == "missing"
+    assert cs.recorded_failure(settings) == ""
+    assert cs.is_starting(settings) is False and settings.values == {}
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1 and not errors[0].exc_info
+    assert errors[0].getMessage().startswith(
+        "The window chrome backend is not in this build: No module named")
+    # A fixed build is tried again at the next start.
+    again = cs.make("linux", "xcb", {}, Config(), settings, load=lambda _path: Custom)
+    assert isinstance(again, Custom)
+
+
+def test_backend_problem_imports_only(caplog):
+    made = []
+
+    class Counted(WindowChrome):
+        def __init__(self):
+            made.append(True)
+            super().__init__()
+
+    def missing(path):
+        raise ModuleNotFoundError("No module named 'x'\n  (second line)")
+
+    assert cs.backend_problem("linux", load=lambda _path: Counted) == ""
+    assert made == []
+    assert cs.backend_problem("linux", load=missing) == (
+        "memanga.gui.quick.platform.chrome_linux: ModuleNotFoundError: "
+        "No module named 'x' (second line)")
+    assert cs.backend_problem("freebsd", load=missing) == ""
+    # The real backend of this checkout's platform loads.
+    assert cs.backend_problem(sys.platform) == ""
 
 
 def test_make_returns_the_backend_and_sets_the_marker():
@@ -247,12 +297,17 @@ def test_the_first_frame_clears_the_marker(qapp):
 
 
 def test_a_fallback_made_at_start_is_told_once(qapp):
-    for kind in ("start", "install"):
+    for kind in ("start", "install", "missing"):
         chrome, told = WindowChrome(), []
         chrome.fallback = kind
         watch = cs.ChromeWatch(chrome, AppSettings(), told.append, parent=chrome)
         watch.watch_start(Window())
         assert told == [cs.FALLBACK_TEXTS[kind]]
+    # A missing backend speaks of this build, never of a run before.
+    assert cs.FALLBACK_TEXTS["missing"] == (
+        "MeManga's own title bar is missing from this build, so the system title bar is used.")
+    assert "last time" not in cs.FALLBACK_TEXTS["missing"]
+    assert "missing" not in cs.FAILURE_TEXTS
 
 
 # S45 4
