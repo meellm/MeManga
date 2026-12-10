@@ -224,7 +224,7 @@ class SettingsViewModel(QObject):
             return True
         controller = self._controller
         fields = self._live_fields()
-        refused = settings_fields.check(self._draft, fields)
+        refused = settings_fields.check(self._draft, fields, self._saved)
         if refused:
             self._errors = dict(refused)
             key = next(iter(refused))
@@ -299,7 +299,7 @@ class SettingsViewModel(QObject):
         if controller is None or not fields:
             return False
         draft = {key: self._draft[key] for key in fields if key in self._draft}
-        refused = settings_fields.check(draft, fields)
+        refused = settings_fields.check(draft, fields, self._saved)
         if refused:
             self._errors = {**self._errors, **refused}
             self._publish()

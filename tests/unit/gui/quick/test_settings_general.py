@@ -83,6 +83,39 @@ def test_directory_problem(tmp_path):
     assert general.directory_problem(str(tmp_path / "new" / "folder")) == ""
 
 
+def test_a_folder_that_cannot_be_made_or_written_is_refused(tmp_path, monkeypatch):
+    # As the first run refuses it (memanga doctor's check).
+    from memanga import doctor
+
+    a_file = tmp_path / "notes.txt"
+    a_file.write_text("x", encoding="utf-8")
+    under_a_file = a_file / "Manga"
+    assert general.directory_access_problem(str(under_a_file)) == (
+        f"Download directory does not exist and cannot be created under {a_file}")
+    assert general.directory_access_problem(str(tmp_path / "new")) == ""
+    monkeypatch.setattr(doctor, "_probe_writable", lambda directory: "Permission denied")
+    assert general.directory_access_problem(str(tmp_path)) == (
+        "Download directory is not writable: Permission denied")
+    assert general.directory_access_problem(str(tmp_path / "new")) == (
+        f"Download directory does not exist and cannot be created under {tmp_path}")
+
+
+def test_only_a_changed_folder_is_asked_whether_it_can_be_used(tmp_path):
+    # A saved folder that stopped being usable (a drive taken away) does
+    # not block saving other settings; choosing one that cannot be used
+    # is refused, and so is any folder when nothing saved is given.
+    a_file = tmp_path / "notes.txt"
+    a_file.write_text("x", encoding="utf-8")
+    gone, fine = str(a_file / "Manga"), str(tmp_path / "Manga")
+    fields = {"download_dir": FIELDS["download_dir"]}
+    assert sf.check({"download_dir": gone}, fields, {"download_dir": gone}) == {}
+    reason = f"Download directory does not exist and cannot be created under {a_file}"
+    assert sf.check({"download_dir": gone}, fields, {"download_dir": fine}) == {
+        "download_dir": reason}
+    assert sf.check({"download_dir": gone}, fields) == {"download_dir": reason}
+    assert sf.check({"download_dir": fine}, fields, {"download_dir": gone}) == {}
+
+
 # 7
 def test_normalise_directory_expands_the_home_mark(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))

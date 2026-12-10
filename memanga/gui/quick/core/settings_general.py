@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from ....downloader.naming import _format_chapter_number
@@ -43,6 +44,23 @@ def directory_problem(value: Any, draft: dict | None = None) -> str:
     if path.exists() and not path.is_dir():
         return NOT_A_FOLDER
     return ""
+
+
+def directory_access_problem(value: Any, draft: dict | None = None) -> str:
+    """Why a newly chosen directory cannot be used, or "". As the first run
+    asks (``memanga doctor``'s check): an existing folder must be writable,
+    a new one creatable. Nothing is created; the folder appears with the
+    first download."""
+    path = Path(os.path.expanduser(str(value if value is not None else "").strip()))
+    from .... import doctor
+
+    try:
+        # The check reads these two from a config.
+        result = doctor.check_download_dir(SimpleNamespace(download_dir=path,
+                                                           delivery_mode=""))
+    except OSError as error:
+        return error.strerror or str(error)
+    return result.message if result.status == doctor.FAIL else ""
 
 
 def normalise_directory(value: Any, draft: dict | None = None) -> tuple[str, str]:
@@ -93,7 +111,8 @@ def _load_format(config: Any) -> str:
 FIELDS = (
     Field("download_dir", TAB, "delivery.download_dir", "str",
           load=lambda config: str(config.download_dir),
-          problem=directory_problem, normalise=normalise_directory),
+          problem=directory_problem, change_problem=directory_access_problem,
+          normalise=normalise_directory),
     Field("output_format", TAB, "delivery.output_format", "choice", default="pdf",
           choices=FORMATS, load=_load_format),
     Field("data_saver", TAB, "mangadex.data_saver", "bool", default=False),

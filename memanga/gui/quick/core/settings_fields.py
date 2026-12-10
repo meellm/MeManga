@@ -38,6 +38,10 @@ class Field:
     normalise: Callable[[Any, dict], tuple[Any, str]] | None = None
     # (value, draft) -> "" or the reason the save is refused.
     problem: Callable[[Any, dict], str] | None = None
+    # The same, asked only of a value that differs from the saved one (it
+    # may ask the system: a saved value that stopped passing, such as a
+    # folder on a drive taken away, never blocks other settings).
+    change_problem: Callable[[Any, dict], str] | None = None
     # (config, value) -> None; default: config.set(path, value).
     write: Callable[[Any, Any], None] | None = None
     # (draft) -> bool; False: not written (a row that is hidden).
@@ -115,10 +119,12 @@ def _whole(value: Any) -> bool:
     return True
 
 
-def check(draft: dict, fields: dict[str, Field] | None = None) -> dict:
+def check(draft: dict, fields: dict[str, Field] | None = None,
+          saved: dict | None = None) -> dict:
     """The fields a save refuses (key -> reason), in registry order: a
     number field whose text is not a whole number, and every field whose
-    ``problem`` names a reason."""
+    ``problem`` names a reason, or whose ``change_problem`` does for a
+    value that differs from ``saved`` (every value without it)."""
     refused = {}
     for key, field in _fields(fields).items():
         if key not in draft or not _applies(field, draft):
@@ -126,7 +132,11 @@ def check(draft: dict, fields: dict[str, Field] | None = None) -> dict:
         if field.kind == "int" and not _whole(draft[key]):
             refused[key] = NOT_A_NUMBER
             continue
-        reason = field.problem(draft[key], draft) if field.problem is not None else ""
+        value = draft[key]
+        reason = field.problem(value, draft) if field.problem is not None else ""
+        if not reason and field.change_problem is not None and (
+                saved is None or key not in saved or saved[key] != value):
+            reason = field.change_problem(value, draft)
         if reason:
             refused[key] = str(reason)
     return refused
