@@ -108,6 +108,21 @@ def test_cancel_all_confirms_when_cancelling(vm, controller, dialogs):
     assert controller.toasts.shown == [("Cancelled all downloads", "warning")]
 
 
+def test_cancel_all_reaches_a_download_all_still_listing(vm, controller, dialogs):
+    # Nothing queued yet: the series are still being checked.
+    controller.worker.counts["listing"] = 1
+    vm._refresh()
+    assert vm.property("hasLiveWork") is True
+    vm.cancelAll()
+    assert dialogs.property("confirmMessage") == (
+        "0 chapter(s) are downloading or waiting. 1 download request(s) still listing "
+        "chapters queue nothing. Chapters already saved stay.")
+    controller.worker.cancelled = ([], [])
+    dialogs.accept(dialogs.property("serial"))
+    assert controller.worker.actions == ["cancel_all"]
+    assert controller.toasts.shown == [("Cancelled all downloads", "warning")]
+
+
 # 19
 def test_cancel_all_drops_queued_flags(vm, controller, dialogs):
     _queue(controller, "sim-47", title="T")

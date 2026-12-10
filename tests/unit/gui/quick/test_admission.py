@@ -74,6 +74,16 @@ def test_explicit_download_queues_manual_manga(controller, sample_manga, queued)
     assert queued == ["1", "2"]
 
 
+def test_a_download_all_cancelled_while_listing_queues_nothing(controller, sample_manga,
+                                                              queued):
+    # "Cancel all" came while it was listing: its chapters stay unqueued
+    # and nothing claims a download.
+    _complete(controller, {"results": [_result(sample_manga, "1", "2")],
+                           "queue_all": True, "cancelled": True})
+    assert queued == []
+    assert _toasts(controller) == []
+
+
 def test_queued_jobs_carry_shared_email_settings(controller, sample_manga, monkeypatch):
     # Issue #296: one settings object per job when email delivery
     # applies; None for a manga that opted out (#341).

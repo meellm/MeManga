@@ -2991,6 +2991,33 @@ class TestWriterJobs:
         assert "check_complete" not in seen
         assert worker.download_counts()["listing"] == 0
 
+    def test_cancel_all_stops_a_download_all_still_listing(
+            self, worker, event_bus, state, monkeypatch):
+        # "Cancel all" while "Download all" checks its series: it stops at
+        # the next series and its result says so (it queues nothing). A
+        # request made after the cancel is not touched.
+        entered, gate = threading.Event(), threading.Event()
+        checked = self._gated_check(monkeypatch, gate, entered)
+        seen = []
+        event_bus.subscribe("check_complete", seen.append)
+        worker.check_updates(self._manga("A", "B"), state, config=None,
+                             force=True, queue_all=True)
+        try:
+            assert entered.wait(5.0)
+            assert worker.cancel_all() == ([], [])
+        finally:
+            gate.set()
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+        event_bus.poll()
+        assert checked == ["A"]
+        assert [d.get("cancelled") for d in seen] == [True]
+        worker.check_updates(self._manga("C"), state, config=None,
+                             force=True, queue_all=True)
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+        event_bus.poll()
+        assert checked == ["A", "C"]
+        assert "cancelled" not in seen[-1]
+
     @pytest.mark.parametrize("queue_all, request_id, listing", [
         (True, None, 1),     # Download all: the user's request
         (True, 7, 0),        # a page's own lookup

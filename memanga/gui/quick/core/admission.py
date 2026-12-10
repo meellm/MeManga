@@ -52,6 +52,8 @@ class Admission:
             self.retry_pending = False
         if check_failed_outright(data):
             return  # its error toast already says why
+        if data.get("cancelled"):
+            return  # "Cancel all" came while it was listing
         results = data.get("results", [])
         # Set by an explicit "Download All" / "Download from chapter" action.
         # Such a request must queue the resolved chapters regardless of mode;

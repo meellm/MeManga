@@ -401,6 +401,9 @@ class BackgroundWorker:
         # those the pending "Download all" listings (see _submit_writer).
         self._writer_jobs = 0
         self._listings = 0
+        # Bumped by cancel_all(): a listing started before it queues
+        # nothing (its check_complete says ``cancelled``).
+        self._listing_cancels = 0
         self._cancel_flags: Dict[str, threading.Event] = {}
         # Each call to search_manga() bumps _search_seq. Every event the
         # search task publishes carries that seq, and the UI drops
@@ -670,6 +673,13 @@ class BackgroundWorker:
             logger.debug("  '%s' source=%s status=%s", m.get('title'),
                          m.get('source', ''), m.get('status', 'reading'))
 
+        listing = bool(queue_all and request_id is None)
+        generation = self._listing_cancels
+
+        def _cancelled() -> bool:
+            # "Cancel all" came after this download request was made.
+            return listing and self._listing_cancels != generation
+
         def _task():
             try:
                 from ..downloader import check_for_updates
@@ -687,6 +697,8 @@ class BackgroundWorker:
                 if self._shutdown:
                     # Closing: stop at the next manga, publish nothing.
                     return
+                if _cancelled():
+                    break
                 status = manga.get("status", "reading")
                 if not force and status != "reading":
                     logger.debug("Skipping '%s' — status=%s", manga.get('title'), status)
@@ -761,17 +773,17 @@ class BackgroundWorker:
             logger.info("Check done: %d manga checked", len(results))
             if self._shutdown:
                 return
+            extra = {"cancelled": True} if _cancelled() else {}
             self._events.publish(
                 "check_complete",
                 _complete_payload(results, queue_all=queue_all,
                                   redownload=redownload,
-                                  retry_failed=only_failed, errors=errors),
+                                  retry_failed=only_failed, errors=errors, **extra),
             )
 
         # A user's download request that is still listing is pending work:
         # closing asks about it and waits for it.
-        self._submit_writer(_task,
-                            listing=bool(queue_all and request_id is None))
+        self._submit_writer(_task, listing=listing)
 
     # ------------------------------------------------------------------
     # Downloading
@@ -940,8 +952,12 @@ class BackgroundWorker:
         running ones are signalled and publish it themselves when they
         stop, so no chapter gets two. A source with nothing left queued or
         running loses its hold. The hosts' own requests to wait are kept.
+        A "Download all" still listing its chapters stops at its next
+        series, and its ``check_complete`` says ``cancelled``: it queues
+        nothing.
         """
         with self._lock:
+            self._listing_cancels += 1
             return self._cancel_all_locked(publish=True)
 
     def _cancel_all_locked(self, publish):

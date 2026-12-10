@@ -404,7 +404,8 @@ class DownloadsViewModel(QObject):
         except Exception:
             history = []
         today, disk_mb = history_totals(history, datetime.now())
-        live = bool(counts.get("running") or counts.get("waiting"))
+        # A "Download all" still listing its chapters is live work too.
+        live = bool(counts.get("running") or counts.get("waiting") or counts.get("listing"))
         stopped = any(info.get("stopped") for info in held.values())
         is_pending = getattr(worker, "is_pending", None)
         for task_id in list(self._waiting):
@@ -464,7 +465,11 @@ class DownloadsViewModel(QObject):
             return
         counts = self._controller.worker.download_counts()
         n = int(counts.get("running") or 0) + int(counts.get("waiting") or 0)
-        message = f"{n} chapter(s) are downloading or waiting. Chapters already saved stay."
+        listing = int(counts.get("listing") or 0)
+        message = f"{n} chapter(s) are downloading or waiting."
+        if listing:
+            message += f" {listing} download request(s) still listing chapters queue nothing."
+        message += " Chapters already saved stay."
         if self._dialogs is None:
             self._cancel_all_now()
             return
@@ -476,8 +481,10 @@ class DownloadsViewModel(QObject):
     def _cancel_all_now(self) -> None:
         # Under one lock the worker drops queued chapters (with their
         # events) and signals running ones; those settle when they stop.
-        queued_ids, running_ids = self._controller.worker.cancel_all()
-        if not queued_ids and not running_ids:
+        worker = self._controller.worker
+        listing = int(worker.download_counts().get("listing") or 0)
+        queued_ids, running_ids = worker.cancel_all()
+        if not queued_ids and not running_ids and not listing:
             return
         for task_id in queued_ids:
             self._waiting.pop(task_id, None)
