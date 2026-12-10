@@ -19,7 +19,7 @@ goes on, so a close can always finish.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable
+from typing import Any, Callable, Sequence
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
@@ -106,14 +106,16 @@ def last_save_text(path: Any, *, left_unsaved: bool, remove_after_read: bool,
 class CloseFlow(QObject):
     """One close of the window, from the first request to ``allowed``.
     ``save_reading_position`` is the reader's save point; ``close_window``
-    asks the window to close again; ``timers`` makes the two child
-    timers (tests)."""
+    asks the window to close again; ``stop_work`` are called once the
+    close goes on, before the work is waited for (the online chapters'
+    fetches); ``timers`` makes the two child timers (tests)."""
 
     changed = Signal()
 
     def __init__(self, controller: Any, dialogs: Any, *,
                  save_reading_position: Callable[[], object],
                  close_window: Callable[[], object],
+                 stop_work: Sequence[Callable[[], object]] = (),
                  timers: Callable[[QObject], Any] | None = None,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -121,6 +123,7 @@ class CloseFlow(QObject):
         self._dialogs = dialogs
         self._save_reading_position = save_reading_position
         self._close_window = close_window
+        self._stop_work = tuple(stop_work)
         self._state = IDLE
         self._wait_text = ""
         self._wait_serial = 0
@@ -240,6 +243,9 @@ class CloseFlow(QObject):
         controller = self._controller
         controller.closing = True
         self._attempt("stopping the downloads", controller.worker.stop_downloads)
+        # Work the wait would count, stopped first so it ends at once.
+        for stop in self._stop_work:
+            self._attempt("stopping the online chapters", stop)
         self._attempt("closing the dialogs", self._dialogs.close_all)
         if self._attempt("waiting for the work", controller.owned_settled, True):
             self._allow()

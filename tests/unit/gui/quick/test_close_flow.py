@@ -383,6 +383,38 @@ def test_a_step_that_raises_is_logged_and_the_close_goes_on(made, caplog):
         assert f"Closing: {what} failed" in failed
 
 
+def _flow_with(made, *stop_work):
+    calls = made.calls
+    return CloseFlow(made.controller, made.dialogs,
+                     save_reading_position=lambda: calls.append("save position"),
+                     close_window=lambda: calls.append("close window"),
+                     stop_work=stop_work, timers=lambda parent: FakeTimer(parent))
+
+
+def test_the_online_chapters_stop_before_the_work_is_waited_for(made):
+    flow = _flow_with(made, lambda: made.calls.append("stop online"),
+                      lambda: made.calls.append("stop more"))
+    made.controller.settled = [False, True]
+    assert flow.request() is False
+    calls = made.calls
+    assert calls.index("stop downloads") < calls.index("stop online") < calls.index(
+        "stop more") < calls.index("settled?")
+    assert calls.count("stop online") == 1
+
+
+def test_a_stop_that_raises_does_not_stop_the_close(made, caplog):
+    def broken():
+        raise RuntimeError("boom")
+
+    flow = _flow_with(made, broken, lambda: made.calls.append("stop more"))
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        assert flow.request() is False
+    assert flow.property("state") == ALLOWED
+    assert "stop more" in made.calls and "settled?" in made.calls
+    assert "Closing: stopping the online chapters failed" in [
+        r.getMessage() for r in caplog.records]
+
+
 def test_a_question_that_cannot_be_asked_goes_on(made, monkeypatch, caplog):
     def broken(*args, **kwargs):
         raise RuntimeError("no dialogs")

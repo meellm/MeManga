@@ -255,7 +255,8 @@ def build_services(config, state, settings=None, *, backend: bool = False,
         services.close_flow = CloseFlow(
             services.controller, services.dialogs,
             save_reading_position=services.reader.save_reading_position,
-            close_window=services.chrome.close)
+            close_window=services.chrome.close,
+            stop_work=(services.seams.read_online.stop_all,))
     register_reloads(services)
     return services
 

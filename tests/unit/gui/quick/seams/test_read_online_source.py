@@ -664,3 +664,57 @@ def test_a_cancelled_fetch_keeps_its_work_folder_until_it_answers(bg, root, runn
     assert (work / "001.jpg").exists()
     runner.work()  # the fetch sees the cancel and removes its own folder
     assert not work.exists() and answers == []
+
+
+# ── closing the app ─────────────────────────────────────────────────
+
+
+def test_stop_all_stops_every_open_and_nothing_answers(bg, root, runner, fetch):
+    first, first_answers = _open(bg)
+    second, second_answers = _open(bg)
+    assert len(runner.jobs) == 2  # both fetches handed over, not run yet
+    stops = [bg._stops[first], bg._stops[second]]
+    bg.stop_all()
+    assert all(stop.is_set() for stop in stops)
+    runner.work()  # the fetches see the stop and end
+    assert first_answers == [] and second_answers == []
+    assert not any((root / name).exists() for name in ("1", "w1", "2", "w2"))
+    assert bg._working == set() and bg._held == set() and bg._doomed == set()
+    bg.stop_all()  # again: nothing more happens
+    assert runner.jobs == []
+
+
+def test_after_stop_all_no_open_starts(controller, root, fetch, runner):
+    seam = SourceReadOnline(controller, root=root, defer=_now, run=runner, fetch=fetch)
+    waiting, answers = _open(seam)  # waits for the run's first sweep
+    seam.stop_all()
+    runner.work()  # the sweep answers: the waiting open does not start
+    later, later_answers = _open(seam)
+    runner.work()
+    assert later == waiting + 1
+    assert fetch.calls == [] and answers == [] and later_answers == []
+
+
+def test_a_clear_stops_at_the_next_folder_once_closing(bg, root, runner, removals):
+    for name in ("10", "11", "12"):
+        (root / name).mkdir(parents=True)
+    removals.before["10"] = bg.stop_all
+    bg.clear_cache()
+    runner.work()
+    assert sorted(p.name for p in root.iterdir()) == ["11", "12"]
+
+
+def test_a_delete_after_stop_all_leaves_the_folder(bg, root, runner):
+    _token, answers = _open(bg)
+    runner.work()
+    folder = answers[0][2]
+    bg.release(folder)
+    bg.stop_all()
+    runner.work()
+    assert folder.is_dir() and bg._doomed == set()
+
+
+def test_the_fake_records_stop_all():
+    fake = FakeReadOnline()
+    fake.stop_all()
+    assert fake.stops == 1

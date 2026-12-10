@@ -47,6 +47,7 @@ def test_the_services_build_the_flow_over_the_window_and_the_reader(qapp, config
         assert flow._dialogs is services.dialogs
         assert flow._close_window == services.chrome.close
         assert flow._save_reading_position == services.reader.save_reading_position
+        assert flow._stop_work == (services.seams.read_online.stop_all,)
         assert flow.property("state") == "idle"
     finally:
         _close_all(services)

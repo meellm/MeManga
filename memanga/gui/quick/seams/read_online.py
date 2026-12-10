@@ -56,7 +56,8 @@ class ReadOnline(Protocol):
     ``release`` deletes a folder ``open`` gave once its pages are let go
     (in the background);
     ``cache_bytes`` and ``clear_cache`` measure and empty the cache of
-    chapters read online (background work: never on the GUI thread)."""
+    chapters read online (background work: never on the GUI thread);
+    ``stop_all`` stops every open when the app closes."""
 
     def enabled(self) -> bool: ...
 
@@ -76,6 +77,8 @@ class ReadOnline(Protocol):
     def cache_bytes(self) -> int: ...
 
     def clear_cache(self) -> None: ...
+
+    def stop_all(self) -> None: ...
 
 
 def _later(ms: int, callback: Callable[[], None]) -> None:
@@ -221,6 +224,9 @@ class SourceReadOnline(_Setting):
         self._ready = False
         self._sweeping = False
         self._queued: list[Callable[[], None]] = []
+        # The app is closing (``stop_all``): nothing starts, and clears and
+        # deletes stop at the next folder.
+        self._closing = False
         events = getattr(controller, "events", None)
         if events is not None:
             events.subscribe(PROGRESS_EVENT, self._on_progress)
@@ -240,9 +246,12 @@ class SourceReadOnline(_Setting):
     def open(self, manga: dict, entry: dict, done: Done, failed: Failed, *,
              progress: Progress | None = None) -> int:
         """``progress(token, current, total)``, when given, follows the
-        pages as they arrive (at most once per PROGRESS_MS)."""
+        pages as they arrive (at most once per PROGRESS_MS). After
+        ``stop_all`` the token never starts and never answers."""
         token = next(self._tokens)
         with self._lock:
+            if self._closing:
+                return token
             self._pending.add(token)
             self._stops[token] = threading.Event()
         if progress is not None:
@@ -263,6 +272,23 @@ class SourceReadOnline(_Setting):
             stop.set()  # a fetch in progress stops
         self._progress.pop(token, None)
         self._forwarded.pop(token, None)
+
+    def stop_all(self) -> None:
+        """The app is closing: every open is dropped and its fetch told to
+        stop, opens waiting for the first sweep never start, and a clear
+        or delete stops at its next folder (the next run's first open
+        removes what is left). A fetch job still answers, as after
+        ``cancel``. Calling it again does nothing more."""
+        with self._lock:
+            self._closing = True
+            stops = list(self._stops.values())
+            self._pending.clear()
+            self._stops.clear()
+        for stop in stops:
+            stop.set()
+        self._progress.clear()
+        self._forwarded.clear()
+        self._queued.clear()
 
     def cache_bytes(self) -> int:
         """Bytes the chapters read online take on disk (this library's)."""
@@ -359,6 +385,8 @@ class SourceReadOnline(_Setting):
         except OSError:
             return
         for name in names:
+            if self._closing:
+                return
             if self._claim(name, leftovers):
                 try:
                     self._remove(name)
@@ -374,7 +402,8 @@ class SourceReadOnline(_Setting):
 
             def job(name: str = name) -> None:
                 try:
-                    self._remove(name)
+                    if not self._closing:
+                        self._remove(name)
                 finally:
                     self._unclaim(name)
 
@@ -573,6 +602,8 @@ class FakeReadOnline:
         # The cache: its size, and how often it was cleared.
         self.cache_size = 0
         self.clears = 0
+        # How often ``stop_all`` was called.
+        self.stops = 0
         self._tokens = itertools.count(1)
 
     def enabled(self) -> bool:
@@ -621,3 +652,6 @@ class FakeReadOnline:
     def clear_cache(self) -> None:
         self.clears += 1
         self.cache_size = 0
+
+    def stop_all(self) -> None:
+        self.stops += 1
