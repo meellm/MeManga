@@ -38,6 +38,9 @@ T.Popup {
     x: 0
     y: 42
     width: Math.min(280, maxWidth)
+    // A template Popup has no size of its own: without this its height,
+    // and so its background, would be 0 under the field and the list.
+    implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
     padding: 12
     focus: true
     modal: false

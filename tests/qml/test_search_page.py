@@ -12,8 +12,8 @@ from types import SimpleNamespace
 import pytest
 
 from .series_fakes import Config
-from .test_library_shelf import (_accessible, _activate, _click, _key, _one, _resize, _scene,
-                                 _type)
+from .test_library_shelf import (_accessible, _activate, _click, _key, _laid_out, _one,
+                                 _resize, _scene, _type)
 
 LIBRARY_URL = "https://mangadex.org/title/kept"
 CODES = ("en", "es", "fr", "de", "it", "pt", "tr", "ru", "id", "vi", "th", "ar", "ja", "ko",
@@ -483,6 +483,16 @@ def test_the_language_panel_opens_under_the_pill(qtbot, languages, page, quick_w
     fx, fy, fwidth, _fh = _box(field)
     assert (fx, fy, fwidth) == pytest.approx((102, 319, 256), abs=1)
     assert [r.property("label") for r in _shown(named_items, panel)] == ["English", "Spanish"]
+    # The panel's fill reaches 12 px under its footer: nothing is drawn
+    # straight over the page.
+    _laid_out(quick_window)
+    (footer,) = named_items(panel.property("contentItem"), "languageFooter")
+    footer_bottom = _box(footer)[1] + _box(footer)[3]
+    x, y, width, height = _box(background)
+    assert height > 0
+    assert y + height == pytest.approx(footer_bottom + 12, abs=1)
+    (fill,) = named_items(background, "languagePanelFill")
+    assert _box(fill) == pytest.approx((x, y, width, height), abs=1)
     assert_quiet(quick_window)
 
 
