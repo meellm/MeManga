@@ -200,3 +200,139 @@ def test_an_answer_after_close_is_dropped():
     seam.close()
     runner.finish()
     assert answers == []
+
+
+# ── the request itself: bounded, no redirect, one known address ────
+
+LATEST = "https://api.github.com/repos/owner/MeManga/releases/latest"
+
+
+class Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+
+class Response:
+    """A streamed answer: ``chunks`` read one by one (each moves the clock
+    by ``step`` seconds); records how many were read and the close."""
+
+    def __init__(self, status=200, chunks=(b'{"tag_name": "v0.7.0"}',), headers=None,
+                 clock=None, step=0.0):
+        self.status_code = status
+        self.headers = dict(headers or {})
+        self.chunks = list(chunks)
+        self.clock = clock
+        self.step = step
+        self.read = 0
+        self.closed = False
+
+    def iter_content(self, chunk_size=1):
+        for chunk in self.chunks:
+            self.read += 1
+            if self.clock is not None:
+                self.clock.now += self.step
+            yield chunk
+
+    def close(self):
+        self.closed = True
+
+
+class Session:
+    def __init__(self, response):
+        self.response = response
+        self.calls = []
+
+    def get(self, url, **kwargs):
+        self.calls.append((url, kwargs))
+        return self.response
+
+
+def _fetch(response, clock=None, url=LATEST):
+    session = Session(response)
+    try:
+        return su._fetch_json(url, session=session, clock=clock or Clock())
+    finally:
+        assert len(session.calls) <= 1
+
+
+def test_the_release_answer_is_read_with_a_bounded_request():
+    response = Response()
+    session = Session(response)
+    assert su._fetch_json(LATEST, session=session, clock=Clock()) == {"tag_name": "v0.7.0"}
+    [(url, options)] = session.calls
+    assert url == LATEST
+    assert options["allow_redirects"] is False and options["stream"] is True
+    assert options["timeout"] == (su.TIMEOUT_S, su.TIMEOUT_S)
+    assert options["headers"] == {"Accept": "application/vnd.github+json",
+                                  "User-Agent": "MeManga"}
+    request = object()
+    assert options["auth"](request) is request  # nothing from a .netrc file
+    assert response.closed
+
+
+BIG = 100_000
+FAILURES = {
+    "redirect elsewhere": lambda clock: Response(302, (), {"Location": "https://evil.test/"}),
+    "redirect same host": lambda clock: Response(302, (), {"Location": LATEST + "?x=1"}),
+    "404": lambda clock: Response(404, (b"{}",)),
+    "500": lambda clock: Response(500, (b"{}",)),
+    "length too large": lambda clock: Response(
+        200, (b"{}",), {"Content-Length": str(su.MAX_BYTES + 1)}),
+    "growing past the cap": lambda clock: Response(200, (b" " * BIG,) * 5),
+    "too slow": lambda clock: Response(200, (b" ",) * 5, clock=clock, step=8.0),
+    "a list": lambda clock: Response(200, (b"[1, 2]",)),
+    "not json": lambda clock: Response(200, (b"<html>",)),
+}
+
+
+@pytest.mark.parametrize("case", FAILURES)
+def test_a_bad_release_answer_fails_and_is_closed(case):
+    clock = Clock()
+    response = FAILURES[case](clock)
+    with pytest.raises((OSError, ValueError)):
+        _fetch(response, clock)
+    assert response.closed
+    if case == "length too large":
+        assert response.read == 0  # nothing read
+    if case == "growing past the cap":
+        assert response.read == 3  # stopped at the cap
+    if case == "too slow":
+        assert response.read == 3 and clock.now > su.DEADLINE_S
+
+
+@pytest.mark.parametrize("url", [
+    "https://evil.test/repos/owner/MeManga/releases/latest",
+    "http://api.github.com/repos/owner/MeManga/releases/latest",
+    "https://api.github.com.evil.test/repos/owner/MeManga/releases/latest",
+    "https://user@api.github.com/repos/owner/MeManga/releases/latest",
+    "https://api.github.com:8443/repos/owner/MeManga/releases/latest",
+])
+def test_another_address_is_refused_before_a_request(url):
+    session = Session(Response())
+    with pytest.raises(ValueError):
+        su._fetch_json(url, session=session, clock=Clock())
+    assert session.calls == []
+
+
+@pytest.mark.parametrize("case", FAILURES)
+def test_a_bad_answer_leaves_the_stored_release(case):
+    stored = {"scrapers/seen_version": "0.6.0", "scrapers/seen_sources": "[]",
+              "scrapers/latest_version": "0.6.5", "scrapers/latest_url": PAGE,
+              "scrapers/checked_at": "2026-12-08T10:00:00"}
+    settings = Settings(stored)
+    clock = Clock()
+    response = FAILURES[case](clock)
+    runner = Runner()
+    seam = ReleaseScraperUpdates(
+        None, settings, version="0.6.0", catalog=lambda: list(CATALOG), repository=REPO,
+        fetch=lambda url: su._fetch_json(url, session=Session(response), clock=clock),
+        run=runner, now=lambda: NOW)
+    before = seam.status()
+    answers = _check(seam, runner)
+    assert answers[0]["error"]
+    assert answers[0]["state"] == before["state"] == "available"
+    assert seam.status() == before
+    assert settings.values == stored

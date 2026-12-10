@@ -238,8 +238,17 @@ def test_repository_url_comes_from_the_project_urls(monkeypatch, project):
     def _missing(name):
         raise metadata.PackageNotFoundError(name)
 
+    # A build without the package metadata still knows the address.
     monkeypatch.setattr(metadata, "metadata", _missing)
-    assert gui._repository_url() is None
+    assert gui._repository_url() == gui.REPOSITORY_URL
+    fake["Project-URL"] = [f"Homepage, {REPO_HOME}"]
+    monkeypatch.setattr(metadata, "metadata", lambda name: _Meta())
+    assert gui._repository_url() == gui.REPOSITORY_URL
+
+
+def test_the_known_repository_address_is_the_project_s(project):
+    import memanga.gui as gui
+    assert gui.REPOSITORY_URL == project["urls"]["Repository"]
 
 
 def test_gui_flag_without_qt_exits_with_install_command(

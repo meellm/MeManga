@@ -345,18 +345,24 @@ def _ensure_logging() -> None:
 GUI_REQUIREMENTS = {"PySide6": "PySide6>=6.5.0"}
 
 
+# The Repository URL of pyproject.toml, for a build without the package
+# metadata.
+REPOSITORY_URL = "https://github.com/meellm/MeManga"
+
+
 def _repository_url():
-    """The Repository URL from the installed package metadata, or None."""
+    """The Repository URL from the installed package metadata, else
+    REPOSITORY_URL."""
     try:
         from importlib import metadata
         urls = metadata.metadata("memanga").get_all("Project-URL") or []
     except Exception:
-        return None
+        return REPOSITORY_URL
     for entry in urls:
         label, _, url = entry.partition(",")
         if label.strip().lower() == "repository" and url.strip():
             return url.strip()
-    return None
+    return REPOSITORY_URL
 
 
 def _windows():

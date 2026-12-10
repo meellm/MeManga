@@ -13,6 +13,7 @@ in the application settings (group ``scrapers/``), never in the config.
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime
 from typing import Any, Callable, Iterable, Protocol
 from urllib.parse import urlsplit
@@ -28,7 +29,12 @@ GROUP = "scrapers/"
 # nor a pre-release, with ``tag_name`` and ``html_url``.
 LATEST_RELEASE = "https://api.github.com/repos/{owner}/{repo}/releases/latest"
 API_HOST = "github.com"
+# The only host the check asks (the one LATEST_RELEASE names).
+RELEASE_HOST = "api.github.com"
 TIMEOUT_S = 10
+# The answer is a few kilobytes: a larger or slower one is refused.
+MAX_BYTES = 262144
+DEADLINE_S = 20
 CLIENT = "MeManga"
 
 
@@ -77,14 +83,60 @@ def _repository() -> str:
     return str(_repository_url() or "")
 
 
-def _fetch_json(url: str) -> Any:
-    import requests
+def _no_login(request: Any) -> Any:
+    """Sends the request as it is: no login from a .netrc file is added."""
+    return request
 
-    response = requests.get(url, timeout=TIMEOUT_S,
-                            headers={"Accept": "application/vnd.github+json",
-                                     "User-Agent": CLIENT})
-    response.raise_for_status()
-    return response.json()
+
+def _fetch_json(url: str, *, session: Any = None,
+                clock: Callable[[], float] = time.monotonic) -> dict:
+    """The JSON object of one GET of ``url``, which must be https on
+    RELEASE_HOST (else nothing is sent). Only HTTP 200 is read; a redirect
+    is a failure, never followed. The answer is refused past MAX_BYTES or
+    DEADLINE_S seconds after the request began. Raises on any failure;
+    the response is always closed."""
+    try:
+        parts = urlsplit(str(url))
+        port = parts.port
+    except ValueError:
+        raise ValueError("the release address is not MeManga's") from None
+    if (parts.scheme != "https" or parts.hostname != RELEASE_HOST or port is not None
+            or "@" in parts.netloc):
+        raise ValueError("the release address is not MeManga's")
+    start = clock()
+
+    def in_time() -> None:
+        if clock() - start > DEADLINE_S:
+            raise TimeoutError("the release check took too long")
+
+    if session is None:
+        import requests
+
+        session = requests
+    in_time()
+    response = session.get(url, headers={"Accept": "application/vnd.github+json",
+                                         "User-Agent": CLIENT},
+                           timeout=(TIMEOUT_S, TIMEOUT_S), allow_redirects=False,
+                           stream=True, auth=_no_login)
+    try:
+        in_time()
+        if response.status_code != 200:
+            raise OSError(f"the release check was answered with HTTP {response.status_code}")
+        declared = str(response.headers.get("Content-Length") or "").strip()
+        if declared.isdigit() and int(declared) > MAX_BYTES:
+            raise OSError("the release answer is too large")
+        body = bytearray()
+        for chunk in response.iter_content(chunk_size=16384):
+            body += chunk
+            if len(body) > MAX_BYTES:
+                raise OSError("the release answer is too large")
+            in_time()
+    finally:
+        response.close()
+    data = json.loads(bytes(body))
+    if not isinstance(data, dict):
+        raise ValueError("the release answer was not understood")
+    return data
 
 
 def parse_version(text: Any) -> tuple[int, ...] | None:
