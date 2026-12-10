@@ -1,7 +1,8 @@
 // One active download (a row of App.downloads.rows), 80 px high with a
 // 1 px line under it: the cover, the title and chapter over the bar and
 // the source line, the pages at the right of the title, and a round
-// cancel button (a failed row's dismisses it). The bar moves over 500 ms
+// cancel button (a failed row's dismisses it; a cancel on its way shows as
+// "Cancelling…" in place of the pages). The bar moves over 500 ms
 // once the row has its first value, while motion is on.
 import QtQuick
 import QtQuick.Templates as T

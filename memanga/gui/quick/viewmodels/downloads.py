@@ -40,6 +40,8 @@ NO_ACTIVE = "No active downloads"
 PAUSED_TOAST = "Downloads paused. Chapters already downloading finish."
 RESUMED_TOAST = "Downloads resumed"
 CANCELLED_TOAST = "Cancelled all downloads"
+CANCELLING = "cancelling"
+CANCELLING_TEXT = "Cancelling…"
 ROW_EVENTS = ("download_queued", "download_started", "download_progress",
               "download_complete", "download_error", "download_cancelled")
 REFRESH_EVENTS = ("source_hold", "source_resumed", "downloads_paused",
@@ -314,6 +316,8 @@ class DownloadsViewModel(QObject):
         task_id = data.get("task_id")
         if self._older(data) or self._rows.row_of(task_id) < 0:
             return
+        if self._rows.row_for(task_id).get("status") == CANCELLING:
+            return  # it stops at its next page; the row says so already
         current, total = int(data.get("current") or 0), int(data.get("total") or 0)
         self._rows.upsert(task_id, pagesText=pages_text(current, total),
                           progress=current / total if total > 0 else 0.0)
@@ -443,6 +447,10 @@ class DownloadsViewModel(QObject):
             self._refresh()
             return
         self._controller.worker.cancel_download(task_id)
+        if row and row.get("status") == "running":
+            # A running chapter stops at its next page, which may take a
+            # few seconds: the row says so at once.
+            self._rows.upsert(task_id, status=CANCELLING, pagesText=CANCELLING_TEXT)
 
     @Slot()
     @guarded

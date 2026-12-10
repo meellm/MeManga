@@ -21,7 +21,7 @@ ROLES = ("taskId", "title", "chapter", "status", "pagesText", "progress", "subTe
 DEFAULTS = {"taskId": "", "title": "", "chapter": "", "status": "running", "pagesText": "",
             "progress": 0.0, "subText": "", "coverUrl": "", "hue": 0, "letter": 0,
             "attempt": 0}
-LIVE = ("running",)
+LIVE = ("running", "cancelling")  # a cancelling row still runs
 FAILED = "failed"
 
 

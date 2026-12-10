@@ -218,6 +218,21 @@ def test_failed_rows_dismiss_and_clear_keep_their_records(vm, controller):
     assert set(state.get_failed_chapters("M")) == {"1", "2"}
 
 
+def test_a_cancelled_running_row_says_so_at_once(vm, controller):
+    # The chapter stops at its next page, seconds later: the row does not
+    # look unchanged meanwhile, and late progress does not undo that.
+    _start(controller)
+    _publish(controller, "download_progress", task_id="M:1", current=3, total=20)
+    vm.cancel("M:1")
+    assert controller.worker.actions == [("cancel_download", "M:1")]
+    row = vm.rows.row_for("M:1")
+    assert (row["status"], row["pagesText"]) == ("cancelling", "Cancelling…")
+    _publish(controller, "download_progress", task_id="M:1", current=4, total=20)
+    assert vm.rows.row_for("M:1")["pagesText"] == "Cancelling…"
+    _publish(controller, "download_cancelled", task_id="M:1")
+    assert _row(vm, "M:1") is None
+
+
 # 25
 def test_live_work_keeps_cancel_all(vm, controller, dialogs):
     _start(controller)
