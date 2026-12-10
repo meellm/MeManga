@@ -213,9 +213,14 @@ class FirstRunViewModel(QObject):
         if not self._dialogs.depth:
             self._retry.start()
 
+    def _ending(self) -> bool:
+        """Closed, or the app is closing: a question it closes was not
+        answered, and nothing more is asked."""
+        return self._closed or bool(getattr(self._controller, "closing", False))
+
     def _next(self) -> None:
         """Open the next step that applies, when nothing else is open."""
-        if self._closed or self._serial or self._waits["installer"]:
+        if self._ending() or self._serial or self._waits["installer"]:
             return
         dialogs = self._dialogs
         if not self._steps or dialogs is None:
@@ -259,10 +264,11 @@ class FirstRunViewModel(QObject):
 
     def _folder_closed(self) -> None:
         """Every way out records that the question was asked; a folder
-        that was used is shown wherever the folder shows."""
+        that was used is shown wherever the folder shows. Quitting the app
+        while it is open is no answer: it is asked at the next start."""
         self._serial = 0
         used, self._folder_used = self._folder_used, False
-        if self._closed:
+        if self._ending():
             return
         self._save(CONFIRMED_KEY, True)
         if used and self._controller is not None:
@@ -306,10 +312,11 @@ class FirstRunViewModel(QObject):
             self._dialogs.reject(self._serial)
 
     def _ask_closed(self) -> None:
-        """Esc and the close button are "Skip for now"."""
+        """Esc and the close button are "Skip for now"; quitting the app
+        while it is open is no answer."""
         self._serial = 0
         choice, self._choice = self._choice, SKIP
-        if self._closed:
+        if self._ending():
             return
         if choice == INSTALL:
             self._install()

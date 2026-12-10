@@ -225,6 +225,32 @@ def test_skip_is_remembered_and_said(controller, first_run):
     assert again.dialogs.depth == 0
 
 
+def test_quitting_during_the_folder_question_asks_it_again(controller, first_run):
+    # The close flow closes every dialog once the app is closing: that is
+    # no answer, and nothing more is asked meanwhile.
+    run = first_run(confirmed=False, probe=OK_PROBE)
+    _go(controller, run)
+    assert run.dialogs.kind == FOLDER_KIND
+    controller.closing = True
+    run.dialogs.close_all()
+    assert not _saved(controller).get(CONFIRMED_KEY)
+    assert run.dialogs.depth == 0
+    controller.closing = False
+    again = first_run(confirmed=False, probe=OK_PROBE)
+    _go(controller, again)
+    assert again.dialogs.kind == FOLDER_KIND
+
+
+def test_quitting_during_the_browser_question_skips_nothing(controller, first_run):
+    run = first_run()
+    _go(controller, run)
+    assert run.dialogs.kind == ASK_KIND
+    controller.closing = True
+    run.dialogs.close_all()
+    assert controller.config.get(install.SKIP_KEY) is not True
+    assert controller.toasts.shown == [] and run.dialogs.depth == 0
+
+
 def test_closing_the_question_is_a_skip(controller, first_run):
     run = first_run()
     _go(controller, run)
