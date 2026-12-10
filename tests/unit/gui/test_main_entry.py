@@ -60,6 +60,19 @@ class TestConfigDirFlag:
         assert argv == ["app"]
         assert env == {"MEMANGA_CONFIG_DIR": str(Path("~/second").expanduser().absolute())}
 
+    def test_a_folder_starting_with_a_dash_is_named_with_equals_or_a_path(self):
+        env = {}
+        argv = ["app", "--config-dir=-odd"]
+        assert _entry_helpers()["_take_config_dir"](argv, env) is None
+        assert argv == ["app"]
+        assert env == {"MEMANGA_CONFIG_DIR": str(Path("-odd").absolute())}
+        assert env["MEMANGA_CONFIG_DIR"].endswith("-odd")
+        env = {}
+        argv = ["app", "--config-dir", "./-odd", "-platform", "xcb"]
+        assert _entry_helpers()["_take_config_dir"](argv, env) is None
+        assert argv == ["app", "-platform", "xcb"]
+        assert env == {"MEMANGA_CONFIG_DIR": str(Path("./-odd").absolute())}
+
     def test_other_arguments_keep_their_order(self):
         env = {}
         argv = ["app", "--verify-qml", "--config-dir", "lib", "-style", "fusion", "file.cbz"]
@@ -80,6 +93,10 @@ class TestConfigDirFlag:
         ["app", "--config-dir", "--verify-qml"],
         ["app", "--config-dir", ""],
         ["app", "--config-dir=good", "--config-dir"],
+        ["app", "--config-dir", "-platform", "xcb"],
+        ["app", "--config-dir", "-style", "fusion"],
+        ["app", "--config-dir", "-"],
+        ["app", "--config-dir", "good", "--config-dir", "-platform", "xcb"],
     ])
     def test_a_flag_without_a_directory_is_an_error(self, argv):
         env = {"HOME": "/h"}

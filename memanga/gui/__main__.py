@@ -44,8 +44,11 @@ def _take_config_dir(argv: list, environ) -> str | None:
     follow that variable.
 
     Returns an error text, with ``argv`` and ``environ`` untouched, when a
-    flag has no directory: given last, empty, or followed by another
-    ``--option``. None otherwise (no flag is no change).
+    flag has no directory: given last, empty, or, in the separated form,
+    followed by anything starting with ``-`` (an option such as
+    ``-platform``, or a lone ``-``). None otherwise (no flag is no
+    change). A folder whose name starts with a dash is named with the
+    equals form (``--config-dir=-odd``) or a path (``--config-dir ./-odd``).
     """
     kept = argv[:1]
     chosen = None
@@ -54,7 +57,7 @@ def _take_config_dir(argv: list, environ) -> str | None:
         arg = argv[index]
         if arg == CONFIG_DIR_FLAG:
             value = argv[index + 1] if index + 1 < len(argv) else ""
-            if not value or value.startswith("--"):
+            if not value or value.startswith("-"):
                 return CONFIG_DIR_ERROR
             chosen = value
             index += 2
