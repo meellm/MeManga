@@ -193,6 +193,16 @@ def test_the_panel_follows_the_prototype(qtbot, adding, quick_window, find, name
     assert status.property("width") == pytest.approx(235, abs=1)
     assert _scene(status).x() - _right(chapter) == pytest.approx(14, abs=1)
     assert _scene(status).y() == pytest.approx(_scene(chapter).y(), abs=1)
+    # Every status reads in full ("Plan to read" is wider than a third);
+    # the segments still fill the track.
+    segments = _segments(named_items, status)
+    assert [s.property("text") for s in segments] == ["Reading", "Plan to read", "On hold"]
+    for segment in segments:
+        (label,) = named_items(segment, "segmentText")
+        assert label.property("truncated") is False, segment.property("text")
+        assert segment.property("width") >= segment.property("implicitWidth") - 0.5
+    assert sum(s.property("width") for s in segments) + 2 * 2 == pytest.approx(235 - 2 * 3,
+                                                                              abs=1)
     cancel, confirm = find(dialog, "addCancel"), find(dialog, "addConfirm")
     assert _scene(confirm).x() - _right(cancel) == pytest.approx(10, abs=1)
     assert _right(confirm) == pytest.approx(_right(panel) - 28, abs=1)

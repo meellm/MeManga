@@ -19,7 +19,7 @@ T.Control {
     property var model: [] // [{ value, label, glyph, enabled, toolTip (optional) }]
     property string value: ""
     property bool compact: false
-    property bool fill: false // segments share the width equally
+    property bool fill: false // segments share the width (see fillWidths)
     property bool pill: false
     property string track: "sunk" // "sunk", "sunk2" or "surface"
     property string currentDescription: "" // accessible description of the selected segment
@@ -36,6 +36,30 @@ T.Control {
                 w += s.implicitWidth
         }
         return w + row.spacing * Math.max(0, repeater.count - 1)
+    }
+
+    // With `fill`: each segment's width. They share the width equally, but
+    // none is narrower than its label (as flex items keep their content
+    // width): the others share the rest. Too narrow for every label, equal
+    // shares again.
+    readonly property var fillWidths: {
+        const n = repeater.count
+        const natural = []
+        for (let i = 0; i < n; ++i)
+            natural.push(repeater.itemAt(i) ? repeater.itemAt(i).implicitWidth : 0)
+        const total = content.width - row.spacing * Math.max(0, n - 1)
+        if (natural.reduce((sum, w) => sum + w, 0) > total)
+            return natural.map(() => total / Math.max(1, n))
+        const open = natural.map(() => true)
+        for (let pass = 0; pass < n; ++pass) {
+            const fixed = natural.reduce((sum, w, i) => sum + (open[i] ? 0 : w), 0)
+            const share = (total - fixed) / Math.max(1, open.filter(o => o).length)
+            const wide = natural.findIndex((w, i) => open[i] && w > share)
+            if (wide < 0)
+                return natural.map((w, i) => open[i] ? share : w)
+            open[wide] = false
+        }
+        return natural
     }
 
     readonly property font segmentFont: compact ? Theme.sans(12.5, Font.Medium)
@@ -128,9 +152,6 @@ T.Control {
         Flow {
             id: row
 
-            readonly property real segmentWidth: root.model.length > 0
-                ? (content.width - spacing * (root.model.length - 1)) / root.model.length : 0
-
             // A set width makes the Flow wrap; unset, it keeps one line
             // (also at the natural width, against rounding).
             width: root.wrap && !root.fill && content.width < root.naturalWidth - 0.5
@@ -152,7 +173,7 @@ T.Control {
                     readonly property string glyph: modelData.glyph || ""
 
                     objectName: "segment"
-                    width: root.fill ? row.segmentWidth : implicitWidth
+                    width: root.fill ? (root.fillWidths[index] ?? implicitWidth) : implicitWidth
                     topPadding: root.segmentPadV >= 0 ? root.segmentPadV : root.compact ? 6 : 9
                     bottomPadding: topPadding
                     leftPadding: root.segmentPadH >= 0 ? root.segmentPadH : root.compact ? 12 : 14
