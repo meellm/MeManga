@@ -315,6 +315,66 @@ class TestSourceFailureCategories:
         assert state.get_pending_backup("X", "10") is not None
 
 
+class TestSourceOutcomes:
+    """``report["sources"]``: how each source tried answered, in order."""
+
+    MANGA = {"title": "X", "sources": [
+        {"source": "primary.test", "url": "https://primary.test/x"},
+        {"source": "backup.test", "url": "https://backup.test/x"},
+    ]}
+
+    def _check(self, state, monkeypatch, answers):
+        from memanga.downloader import check_for_updates
+        from memanga.scrapers import UnsupportedSourceError
+        from memanga.scrapers.base import Chapter
+        import memanga.downloader as dl
+
+        class _Scraper:
+            def __init__(self, answer):
+                self.answer = answer
+
+            def get_chapters(self, url):
+                if isinstance(self.answer, Exception):
+                    raise self.answer
+                return [Chapter(str(n), "", f"u/{n}") for n in self.answer]
+
+        def _get(source):
+            if answers[source] is None:
+                raise UnsupportedSourceError(source)
+            return _Scraper(answers[source])
+
+        monkeypatch.setattr(dl.updates, "get_scraper", _get)
+        report = {"sources": ["of an earlier check"]}
+        try:
+            check_for_updates(self.MANGA, state, report=report)
+        except dl.DownloaderError:
+            report["raised"] = True
+        return report
+
+    @pytest.mark.parametrize("primary, backup, expected", [
+        (RuntimeError("HTTP 503"), [1], [(False, "HTTP 503"), (True, "")]),
+        ([1], RuntimeError("HTTP 522"), [(True, ""), (False, "HTTP 522")]),
+        ([], [1], [(False, "No chapters returned"), (True, "")]),
+    ], ids=["primary-down", "backup-down", "primary-empty"])
+    def test_each_source_answers_for_itself(self, state, monkeypatch, primary, backup,
+                                            expected):
+        report = self._check(state, monkeypatch,
+                             {"primary.test": primary, "backup.test": backup})
+        assert report["sources"] == [
+            {"source": source, "ok": ok, "error": error}
+            for source, (ok, error) in zip(("primary.test", "backup.test"), expected)]
+        assert "raised" not in report
+
+    def test_the_outcomes_are_there_when_every_source_failed(self, state, monkeypatch):
+        report = self._check(state, monkeypatch, {
+            "primary.test": None, "backup.test": RuntimeError("HTTP 522")})
+        assert report["raised"] is True
+        first, second = report["sources"]
+        assert first["source"] == "primary.test" and first["ok"] is False
+        assert first["error"].startswith("No scraper available for: primary.test.")
+        assert second == {"source": "backup.test", "ok": False, "error": "HTTP 522"}
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # Format conversion functions — each one is a pure file-output helper
 # ─────────────────────────────────────────────────────────────────────────

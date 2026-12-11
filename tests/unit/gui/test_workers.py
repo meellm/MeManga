@@ -1612,7 +1612,7 @@ class TestCheckUpdates:
         import memanga.downloader as downloader
         checked = []
 
-        def _fake_check(manga, _state, return_all=False):
+        def _fake_check(manga, _state, return_all=False, **_kw):
             checked.append(manga.get("title"))
             if manga.get("title") in fail:
                 raise RuntimeError("source down")
@@ -1699,6 +1699,81 @@ class TestCheckUpdates:
         assert done[0]["errors"] == len(published) == errors
         assert check_failed_outright(done[0]) is outright
 
+    def _check_sources(self, worker, event_bus, state, monkeypatch, answers):
+        """Check one series with a primary and a backup source through the
+        real check; ``answers``: chapter numbers, or the error, of each.
+        The published payloads of ``check_complete`` and ``check_error``."""
+        from memanga.downloader import updates
+        from memanga.scrapers.base import Chapter
+
+        class _Scraper:
+            def __init__(self, answer):
+                self.answer = answer
+
+            def get_chapters(self, _url):
+                if isinstance(self.answer, Exception):
+                    raise self.answer
+                return [Chapter(number=str(n), url=f"u/{n}") for n in self.answer]
+
+        monkeypatch.setattr(updates, "get_scraper",
+                            lambda source: _Scraper(answers[source]))
+        done, errors = [], []
+        event_bus.subscribe("check_complete", done.append)
+        event_bus.subscribe("check_error", errors.append)
+        worker.check_updates([{"title": "M", "status": "reading", "sources": [
+            {"source": source, "url": f"https://{source}/m"} for source in answers]}],
+            state, config=None, force=True)
+        assert _wait(lambda: event_bus.poll() >= 0 and done)
+        return done[0], errors
+
+    @staticmethod
+    def _health(state):
+        return {source: (entry["status"], entry.get("last_error_msg", ""))
+                for source, entry in state.get_all_source_health().items()}
+
+    def test_a_failing_primary_is_not_healthy_when_the_backup_answers(
+            self, worker, event_bus, state, monkeypatch):
+        done, errors = self._check_sources(worker, event_bus, state, monkeypatch, {
+            "primary.test": RuntimeError("HTTP 503"), "backup.test": [1, 2]})
+        assert self._health(state) == {"primary.test": ("warning", "HTTP 503"),
+                                       "backup.test": ("ok", "")}
+        # A backup that covers for the primary is no error of the series.
+        assert len(done["results"]) == 1 and done["errors"] == 0 and errors == []
+
+    def test_a_failing_backup_is_recorded(self, worker, event_bus, state, monkeypatch):
+        done, _errors = self._check_sources(worker, event_bus, state, monkeypatch, {
+            "primary.test": [1, 2], "backup.test": RuntimeError("HTTP 522")})
+        assert self._health(state) == {"primary.test": ("ok", ""),
+                                       "backup.test": ("warning", "HTTP 522")}
+        [result] = done["results"]
+        assert [c.number for c in result["all_chapters"]] == ["1", "2"]
+
+    def test_a_source_without_chapters_is_not_healthy(self, worker, event_bus, state,
+                                                      monkeypatch):
+        self._check_sources(worker, event_bus, state, monkeypatch, {
+            "primary.test": [], "backup.test": [1]})
+        assert self._health(state) == {
+            "primary.test": ("warning", "No chapters returned"), "backup.test": ("ok", "")}
+
+    def test_every_source_failing_records_each_and_reports_the_series(
+            self, worker, event_bus, state, monkeypatch):
+        done, errors = self._check_sources(worker, event_bus, state, monkeypatch, {
+            "primary.test": RuntimeError("HTTP 503"), "backup.test": RuntimeError("HTTP 522")})
+        assert self._health(state) == {"primary.test": ("warning", "HTTP 503"),
+                                       "backup.test": ("warning", "HTTP 522")}
+        assert done["results"] == [] and done["errors"] == 1
+        assert [e["error"] for e in errors] == [
+            "All sources failed for 'M': primary.test: HTTP 503; backup.test: HTTP 522"]
+
+    def test_a_check_that_breaks_before_a_source_blames_them_all(
+            self, worker, event_bus, state, monkeypatch):
+        self._run_check(worker, event_bus, state, monkeypatch, [
+            {"title": "Down one", "status": "reading", "sources": [
+                {"source": "primary.test", "url": "https://primary.test/m"},
+                "https://backup.test/m"]}], force=True, fail=("Down one",))
+        assert self._health(state) == {"primary.test": ("warning", "source down"),
+                                       "backup.test": ("warning", "source down")}
+
     def test_sweep_with_nothing_to_check_is_not_a_failure(
             self, worker, event_bus, state, monkeypatch):
         # The sweep passes over source-free and non-reading entries
@@ -1719,7 +1794,7 @@ class TestCheckUpdates:
         import time
         import memanga.downloader as downloader
 
-        def _fake_check(_manga, _state, return_all=False):
+        def _fake_check(_manga, _state, return_all=False, **_kw):
             return ([], []) if return_all else []
 
         monkeypatch.setattr(downloader, "check_for_updates", _fake_check)

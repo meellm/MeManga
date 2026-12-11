@@ -318,6 +318,15 @@ def check_failed_outright(payload) -> bool:
     return not payload.get("results") and bool(payload.get("errors"))
 
 
+def _record_source_health(state, outcomes) -> None:
+    """Record how each source of a check answered (the ``sources`` of
+    :func:`check_for_updates`'s ``report``), each under its own name."""
+    for outcome in outcomes:
+        if outcome["source"]:
+            state.update_source_health(outcome["source"], outcome["ok"],
+                                       error_msg=outcome["error"])
+
+
 def _with_downloaded_in_range(selected, listed, from_chapter, title, state):
     """``selected`` plus the chapters of ``listed`` (the primary source's
     full list) that start at ``from_chapter`` and are recorded as
@@ -700,7 +709,7 @@ class BackgroundWorker:
         def _task():
             try:
                 from ..downloader import check_for_updates
-                from ..downloader.sources import manga_has_source
+                from ..downloader.sources import _get_sources_from_manga, manga_has_source
             except Exception as e:
                 logger.exception("Failed to import downloader: %s", e)
                 self._events.publish(
@@ -737,18 +746,15 @@ class BackgroundWorker:
                     _progress_payload(i + 1, len(manga_list), title),
                 )
 
-                # Determine source domain for health tracking
-                sources = manga.get("sources", [])
-                domain = sources[0].get("source", "") if sources else manga.get("source", "")
-                logger.debug("Source domain: %s", domain)
-
+                # Filled by the check: how each source answered.
+                report = {}
                 try:
                     # A normal check makes the same call as before; only an
                     # explicit request carries its start.
                     range_kwargs = ({} if from_chapter is None
                                     else {"from_chapter": from_chapter})
                     new_chapters, all_chapters = check_for_updates(
-                        manga, state, return_all=True, **range_kwargs,
+                        manga, state, return_all=True, report=report, **range_kwargs,
                     )
                     counts = {}
                     if only_failed:
@@ -776,14 +782,14 @@ class BackgroundWorker:
                         "all_chapters": all_chapters,
                         **counts,
                     })
-                    # Mark source healthy
-                    if domain:
-                        state.update_source_health(domain, success=True)
+                    _record_source_health(state, report.get("sources", ()))
                 except Exception as e:
                     logger.exception("Check failed for '%s': %s", title, e)
-                    # Mark source unhealthy
-                    if domain:
-                        state.update_source_health(domain, success=False, error_msg=str(e))
+                    # A check that ended before it tried a source blames
+                    # every source the series has.
+                    _record_source_health(state, report.get("sources") or [
+                        {"source": source["source"], "ok": False, "error": str(e)}
+                        for source in _get_sources_from_manga(manga)])
                     self._events.publish(
                         "check_error", _error_payload(title, str(e)))
                     errors += 1

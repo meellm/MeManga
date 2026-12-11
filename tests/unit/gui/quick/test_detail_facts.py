@@ -125,3 +125,17 @@ def test_status_pills():
     assert [p["selected"] for p in df.status_pills("paused")] == [
         False, False, True, False, False]
     assert not any(p["selected"] for p in df.status_pills("finished"))
+
+
+@pytest.mark.parametrize("status, text, tone", [
+    ("ok", "Working", "ink3"),
+    ("warning", "Slow or failing", "amber"),
+    ("error", "Failing", "red"),
+    (None, "Not checked yet", "ink3"),
+])
+def test_the_sources_card_says_the_primarys_own_health(status, text, tone):
+    manga = {"sources": [{"source": "primary.test", "url": "u"},
+                         {"source": "backup.test", "url": "u"}]}
+    health = {"primary.test": {"status": status}, "backup.test": {"status": "ok"}}
+    card = df.sources(manga, health.get, NOW)
+    assert (card["primaryHealth"], card["primaryTone"]) == (text, tone)
