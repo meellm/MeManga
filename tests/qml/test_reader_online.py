@@ -17,7 +17,7 @@ from .series_fakes import Config
 from .test_reader_bottom_bar import TAB_ORDER, _key, _tab_until
 from .test_reader_fullscreen import _chrome, _Clock, _poll
 from .test_reader_open import _click, _focused
-from .test_reader_strip import _box, _until_sharp
+from .test_reader_strip import _box, _items, _row, _until_sharp
 from .test_reader_zoom import _active
 
 TITLE = "Online Series"
@@ -186,4 +186,26 @@ def test_the_pages_render(qtbot, online_reader, quick_window, find, assert_quiet
     assert vm.property("pageCount") == 3
     qtbot.waitUntil(lambda: vm.window.count > 0, timeout=2000)
     _until_sharp(qtbot, vm, 1)
+    assert_quiet(quick_window)
+
+
+def test_the_first_page_shows_while_the_others_arrive(qtbot, online_reader, quick_window, find,
+                                                      assert_quiet):
+    seam, folder = online_reader.seam, online_reader.folder
+    seam.hold = True
+    quick_window.services.nav.openReader(TITLE, "1")
+    vm = quick_window.services.reader
+    assert vm.property("state") == "opening"
+    seam.give_page(0, 3, folder / "001.jpg", 200, 300)
+    assert vm.property("state") == "open" and vm.property("pageCount") == 3
+    _until_sharp(qtbot, vm, 0)
+    items = _items(find(quick_window.window, "readerStrip"))
+    assert len(items) == 3  # 300 px each: all in the view
+    for number in (1, 2):
+        row = _row(vm, number)
+        assert row["pageState"] == "empty" and row["message"] == ""
+        assert row["a11yDescription"] == f"Page {number + 1} is loading"
+    seam.release_pending()
+    _until_sharp(qtbot, vm, 1)
+    _until_sharp(qtbot, vm, 2)
     assert_quiet(quick_window)

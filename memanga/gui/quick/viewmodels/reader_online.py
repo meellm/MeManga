@@ -1,10 +1,23 @@
-""""Download this chapter" in the reader, for a chapter read online: the
-chapter is asked of the download queue as from the series page, and the
-reader's notice says what happened. The open pages stay as they are; the
-next open of the chapter is from the device once it is downloaded."""
+"""The reader view-model's part for a chapter read online.
+
+Its pages arrive one by one: the session says when each can be shown and
+when no more will come, and the window takes them with the place held. A
+chapter that did not open, or whose pages did not all arrive, is opened
+again by R and by the Retry of a page that never arrived.
+
+"Download this chapter": the chapter is asked of the download queue as
+from the series page, and the reader's notice says what happened. The open
+pages stay as they are; the next open of the chapter is from the device
+once it is downloaded.
+
+``ReaderOnlineMixin`` is a mixin of :class:`reader.ReaderViewModel`, which
+holds ``_session``, ``_window``, ``_notice``, ``_inputs`` and ``_handed``
+and provides ``_refresh`` and ``_schedule_fits``.
+"""
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from ..core.chapter_download import request_chapter
@@ -13,6 +26,60 @@ from .library import OFFLINE_TOAST
 
 QUEUED = "Chapter {chapter} queued for download"
 PENDING = "Already in the download queue"
+NOT_NOW = "This chapter can't be read online right now"
+# How long the notice says why a chapter broke off.
+ENDED_MS = 4000
+
+logger = logging.getLogger("memanga.gui.quick")
+
+
+class ReaderOnlineMixin:
+    """The pages of a chapter read online as they arrive, and its retry."""
+
+    def _on_page_arrived(self, page: int) -> None:
+        """A page of the open chapter can be shown."""
+        try:
+            window = self._window
+            if self._handed != self._session.serial:
+                return
+            x, y = window.x, window.y
+            window.page_arrived(page, self._session.pages[page])
+            # A drag goes on from where the new layout put the place.
+            self._inputs.pan.shift(window.x - x, window.y - y)
+            self._refresh()
+        except Exception:
+            logger.exception("The reader could not take page %s", page)
+
+    def _on_pages_settled(self, text: str) -> None:
+        """Every page came, or ``text`` says why some never did."""
+        try:
+            if self._handed != self._session.serial:
+                return
+            self._window.settle(self._session.never_arrived)
+            if text:
+                self._notice.show(text, ENDED_MS)
+            # The read rule counts from here.
+            self._schedule_fits()
+            self._refresh()
+        except Exception:
+            logger.exception("The reader could not settle the chapter's pages")
+
+    def _retry_page(self, page: int) -> None:
+        if page in self._window.never_arrived:
+            self._retry_online()
+        else:
+            self._window.retry(page)
+
+    def _retry_online(self) -> bool:
+        """Open the chapter online again. False when there is nothing to
+        open again. Pages that cannot be asked for now stay as they are,
+        and the notice says so."""
+        if getattr(self._session, "retry", lambda: False)():
+            return True
+        if not self._window.never_arrived:
+            return False
+        self._notice.show(NOT_NOW)
+        return True
 
 
 def keep_chapter(controller: Any, session: Any, notice: Any) -> None:

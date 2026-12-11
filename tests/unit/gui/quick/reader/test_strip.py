@@ -7,7 +7,7 @@ from dataclasses import replace
 import pytest
 
 from memanga.gui.quick.reader.strip import (STRIP_BOTTOM, column_width, lay_out,
-                                            shape_sizes)
+                                            set_shape, shape_sizes)
 
 from .page_fakes import pages
 
@@ -37,6 +37,21 @@ def test_sizes_over_the_limit_or_missing_are_unknown():
     refs[1] = replace(refs[1], width=70000, height=70000)
     refs[2] = replace(refs[2], width=0, height=0)
     assert shape_sizes(refs) == [(800, 1200), None, None]
+
+
+def test_a_page_to_come_stands_in_with_the_shape_before_it():
+    refs = pages(5)
+    refs[1] = replace(refs[1], width=800, height=3000)
+    sizes = shape_sizes(refs, {0, 2, 4})
+    assert sizes == [None, (800, 3000), (800, 3000), (800, 1200), (800, 1200)]
+    # An arrival reshapes the pages to come after it, up to the next one.
+    set_shape(sizes, 0, (900, 900), {2, 4})
+    assert sizes == [(900, 900), (800, 3000), (800, 3000), (800, 1200), (800, 1200)]
+    sizes = shape_sizes(refs, {1, 2, 3, 4})
+    set_shape(sizes, 2, (900, 900), {1, 3, 4})
+    assert sizes == [(800, 1200), (800, 1200), (900, 900), (900, 900), (900, 900)]
+    set_shape(sizes, 3, None, {1, 4})  # arrived without a size
+    assert sizes[2:] == [(900, 900), None, (900, 900)]
 
 
 # 11

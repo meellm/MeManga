@@ -9,7 +9,8 @@ read, and so does a forward key or wheel step with it on screen; a
 paged turn that arrives on the view holding the last page marks it; a
 chapter that fits the view (one paged view) is marked just after it is
 first laid out. The reader's own moves (a restored place, a zoom, a
-layout switch) never mark.
+layout switch) never mark, and nothing does while pages of a chapter read
+online are still to come.
 
 With the settings on, an opened chapter asks for the next one
 (``reader/prefetch.py``) once it is on screen, and the chapters read in
@@ -218,7 +219,8 @@ class ReaderChaptersMixin:
                 self._notice.hide()
                 self._chapter_opening()
                 self._window.open(session.pages, getattr(session, "saved", None),
-                                  options=getattr(session, "options", None))
+                                  options=getattr(session, "options", None),
+                                  pending=session.pending)
                 self._schedule_fits()
                 if self._window.paged:
                     # Which way the chapter reads.
@@ -260,9 +262,9 @@ class ReaderChaptersMixin:
         self._defer(run)
 
     def _schedule_fits(self) -> None:
-        """Once the chapter is laid out, check on the next turn of the
-        event loop whether it fits the view."""
-        if self._fits_due is None or self._window.geometry is None:
+        """Once the chapter is laid out and every page is there, check on
+        the next turn of the event loop whether it fits the view."""
+        if self._fits_due is None or self._window.geometry is None or self._window.pending:
             return
         self._defer(self._on_fits_due)
 
@@ -291,6 +293,8 @@ class ReaderChaptersMixin:
         if not by_user:
             self._furthest = y
             return
+        if window.pending:
+            return  # not the chapter's end yet, wherever this is
         end = window.page_end()
         if min(y, end) > min(self._furthest, end):
             self._furthest = y
@@ -310,7 +314,7 @@ class ReaderChaptersMixin:
     def _finish_view(self) -> None:
         """A paged turn ended: the view holding the last page marks."""
         window = self._window
-        if not window.paged or not self._is_open() or not window.views:
+        if not window.paged or not self._is_open() or not window.views or window.pending:
             return
         if max(window.views[window.view_at()]) >= len(window.pages) - 1:
             self._mark()

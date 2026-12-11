@@ -1,6 +1,6 @@
 """The reader's side of reading a chapter online (the ``read_online``
 seam, ``seams/read_online.py``): the chapter's listed entry, the one open
-request of the session and its answer, the folder of pages let go once
+request of the session, its pages and its answer, the folder let go once
 the reader no longer shows them, and which chapters that are not on disk
 can be read so (the previous and next chapters).
 

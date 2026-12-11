@@ -976,3 +976,116 @@ def test_a_loader_given_is_left_to_its_owner(strip):
     s = strip()
     s.window.shutdown()
     assert all(owner is not s.loader for owner in retired._RETIRED)
+
+
+# ── S94: pages still to come (a chapter read online) ────────────────
+
+
+def _arriving(strip, count=10, arrived=(0,), saved=None, options=None, **kw):
+    """A window on ``count`` pages of which only ``arrived`` are there."""
+    s = strip(pages(1), **kw)
+    s.loader.requests.clear()
+    s.scrolls.clear()
+    refs = [ref if i in arrived else replace(ref, width=0, height=0)
+            for i, ref in enumerate(pages(count))]
+    s.window.open(refs, saved, options=options, pending=set(range(count)) - set(arrived))
+    return s
+
+
+def _sized(page, width=800, height=1200):
+    return replace(pages(page + 1)[page], width=width, height=height)
+
+
+def test_a_page_to_come_is_a_stand_in_and_is_not_asked_for(strip):
+    s = _arriving(strip)
+    assert s.loader.requests == [key(0)]
+    row = s.row(1)
+    assert row[4:6] == RASTER and row[STATE] == EMPTY and row[TILES] == []
+    assert (row[MESSAGE], row[CAN_RETRY]) == ("", False)
+    assert row[DESCRIPTION] == "Page 2 is loading"
+    assert s.row(0)[DESCRIPTION] == "Loading"
+    assert 1 not in s.window.failed and s.window.retry(1) is False
+
+
+def test_an_arrived_page_is_asked_for_when_it_is_near(strip):
+    s = _arriving(strip)
+    s.window.page_arrived(2, _sized(2))
+    assert s.new_requests(1) == [key(2)]
+    assert s.row(2)[DESCRIPTION] == "Loading"
+    s.window.page_arrived(9, _sized(9))  # far below the view
+    s.window.page_arrived(2, _sized(2))  # already there
+    assert s.new_requests(1) == [key(2)]
+    deliver(s.window, s.loader, key(2))
+    assert s.row(2)[STATE] == SHARP
+
+
+def test_an_arrival_holds_the_place(strip):
+    s = _arriving(strip)
+    s.window.scrolled(0, 5 * 1080 + 540)
+    # Above: it and the pages to come after it (the view's too) are taller.
+    s.window.page_arrived(2, _sized(2, 800, 2400))
+    place = 2 * 1080 + 3 * 2160 + 1080
+    assert s.window.geometry.heights == (1080, 1080, *[2160] * 8)
+    assert s.window.anchor() == Anchor(5, 0.5) and s.scrolls[-1] == place
+    # Below: nothing on screen moves.
+    s.window.page_arrived(7, _sized(7))
+    assert s.window.geometry.heights[6:] == (2160, 1080, 1080, 1080)
+    assert s.window.anchor() == Anchor(5, 0.5) and s.scrolls[-1] == place
+
+
+def test_the_saved_place_is_held_among_pages_to_come(strip):
+    s = _arriving(strip, saved=Saved(anchor=Anchor(5, 0.5)))
+    assert s.scrolls[-1] == 5 * 1080 + 540 and s.window.restoring is False
+    s.window.page_arrived(1, _sized(1, 800, 600))
+    assert s.window.anchor() == Anchor(5, 0.5)
+
+
+def test_pages_arrive_before_the_strip_reports_its_size(strip):
+    s = _arriving(strip, viewport=None)
+    s.window.page_arrived(1, _sized(1, 800, 600))
+    assert s.loader.requests == [] and s.window.rows() == []
+    s.window.set_viewport(WIDTH, HEIGHT, 1.0)
+    assert s.window.geometry.heights[:3] == (1080, 540, 540)
+    assert s.loader.requests == [key(0), key(1, (720, 540))]
+
+
+def test_an_arrived_page_over_the_limit_says_so(strip):
+    s = _arriving(strip, count=3)
+    s.window.page_arrived(1, _sized(1, 70000, 70000))
+    assert s.row(1)[STATE] == TOO_LARGE
+    assert all(request[0] != 1 for request in s.loader.requests)
+    assert s.row(2)[4:6] == RASTER
+
+
+def test_a_page_that_never_arrived_fails_and_has_no_file_to_retry(strip):
+    s = _arriving(strip, count=3, arrived=(0, 1))
+    s.window.settle({2})
+    row = s.row(2)
+    assert row[STATE] == FAILED and row[CAN_RETRY] is True
+    assert row[MESSAGE] == "Page 3 couldn't be loaded."
+    assert s.window.pending == set() and s.window.never_arrived == {2}
+    s.window.scrolled(0, s.window.page_end())  # on screen
+    assert s.window.retry(2) is False and s.window.retry_visible() == 0
+    assert all(request[0] != 2 for request in s.loader.requests)
+    s.window.open(pages(3))
+    assert s.window.never_arrived == set()
+
+
+def test_the_end_is_not_read_while_pages_are_to_come(strip):
+    s = _arriving(strip, count=3, arrived=(0, 2))
+    s.window.scrolled(0, s.window.page_end())
+    assert s.window.strip_read() is False
+    s.window.page_arrived(1, _sized(1))
+    assert s.window.strip_read() is True
+
+
+def test_spreads_follow_the_arriving_pages(strip):
+    s = _arriving(strip, count=7, options={"mode": "double", "cover_alone": True})
+    assert s.window.views == [(0, 0), (1, 2), (3, 4), (5, 6)]
+    s.window.go_to_view(1)
+    s.window.page_arrived(2, _sized(2, 1600, 1200))  # wide: alone
+    assert s.window.views[:3] == [(0, 0), (1, 1), (2, 2)]
+    assert s.window.current_page == 1 and s.pages_kept() == [1]
+    s.window.page_arrived(3, _sized(3))
+    assert s.window.views == [(0, 0), (1, 1), (2, 2), (3, 4), (5, 6)]
+    assert s.window.current_page == 1

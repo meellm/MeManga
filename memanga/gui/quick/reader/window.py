@@ -17,6 +17,12 @@ could not be loaded keeps a slot of at least ``FAILED_SLOT``
 laid out again with the place held. The window asks for places in two
 dimensions (``place_requested``) and is told every scroll (``scrolled``).
 
+A chapter read online opens before all its pages are there: a ``pending``
+page has a slot in the shape of the page before it and is never asked of
+the loader; ``page_arrived`` gives it its file and its shape with the place
+held, and ``settle`` ends the wait (a page that never arrived shows as
+failed, and only opening the chapter again can bring it).
+
 The zoom (``window_zoom``) multiplies every layout; it is kept from
 chapter to chapter, and while its steps keep coming nothing is decoded.
 At the chapter's ends a paged layout shows a panel instead of the view,
@@ -27,7 +33,7 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Callable
+from typing import Callable, Collection
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QImage
@@ -41,13 +47,14 @@ from .image_cache import ImageCache
 from .options import BUILT_INS, PAGED_MODES, VIEW_MODES
 from .position import PagedPlace, Saved
 from .retired import retire
-from .strip import StripGeometry, column_width, lay_out, shape_sizes, with_minimums
+from .strip import (StripGeometry, column_width, lay_out, set_shape, shape_size, shape_sizes,
+                    with_minimums)
 from .window_boundary import BoundaryMixin
 from .window_layouts import LayoutsMixin
 from .window_plan import paged_plan, strip_plan
 from .window_zoom import ZoomMixin
 from .zoom import ZOOM_SETTLE_MS, h_centre, place_h_centre
-from .window_rows import (DESCRIPTIONS, EMPTY, FAILED, PREVIEW, SHARP, TOO_LARGE,
+from .window_rows import (EMPTY, FAILED, PREVIEW, SHARP, TOO_LARGE, page_description,
                           page_message, page_tiles)
 
 logger = logging.getLogger("memanga.gui.quick")
@@ -222,9 +229,11 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
     # ── requests ────────────────────────────────────────────────────
 
     def open(self, pages: list[PageRef], saved: Saved | None = None, *,
-             options: dict | None = None) -> None:
+             options: dict | None = None, pending: Collection[int] = ()) -> None:
         """Show ``pages`` (a new chapter) from its start, or from ``saved``,
-        with ``options`` (``options.resolve``; the built-ins when None)."""
+        with ``options`` (``options.resolve``; the built-ins when None).
+        The pages of ``pending`` are still to come (:meth:`page_arrived`,
+        :meth:`settle`)."""
         self._loader.reset()
         self._cache.clear()
         self._resize_timer.stop()
@@ -233,7 +242,8 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
         self._reset_state()
         self._set_options(options if options is not None else BUILT_INS)
         self.pages = list(pages)
-        self.page_sizes = shape_sizes(self.pages)
+        self.pending = set(pending)
+        self.page_sizes = shape_sizes(self.pages, self.pending)
         # A page whose header declares more than the pixel limit is never
         # decoded: it shows its message from the start.
         self.too_large = {i for i, ref in enumerate(self.pages)
@@ -251,6 +261,29 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
         if self._viewport is not None and (self.pages or not self.paged):
             self._first_layout(always_place=True)
         self._announce()
+
+    def page_arrived(self, page: int, ref: PageRef) -> None:
+        """The pending ``page`` is there: it takes its shape (the pending
+        pages after it stand in with the same) with the place held, and is
+        asked for when it is near the reading position."""
+        if page not in self.pending:
+            return
+        self.pending.discard(page)
+        self.pages[page] = ref
+        if exceeds_pixel_limit(ref.width, ref.height):
+            self.too_large.add(page)
+            self.failed.add(page)
+        set_shape(self.page_sizes, page, shape_size(ref), self.pending)
+        self._sizes_changed()
+
+    def settle(self, never_arrived: Collection[int] = ()) -> None:
+        """No page is pending any more. Those of ``never_arrived`` could
+        not be loaded; having no file, :meth:`retry` cannot bring them."""
+        self.never_arrived = self.pending & set(never_arrived)
+        self.pending = set()
+        self.failed |= self.never_arrived
+        if not self._restack():
+            self._announce()
 
     def close(self) -> None:
         """No chapter: no rows, no pixels, no content."""
@@ -332,8 +365,8 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
         """Try a page that could not be loaded once more: back to its
         stand-in at its layout size (laid out again with the place held
         when its slot had grown), one request. Never a page too large to
-        show. True when asked."""
-        if (page not in self.failed or page in self.too_large
+        show or one that never arrived. True when asked."""
+        if (page not in self.failed or page in self.too_large or page in self.never_arrived
                 or not 0 <= page < len(self.pages)):
             return False
         self.failed.discard(page)
@@ -367,6 +400,9 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
     def _reset_state(self) -> None:
         self.pages: list[PageRef] = []
         self.page_sizes: list[tuple[int, int] | None] = []
+        # Pages still to come, and (failed too) those that never came.
+        self.pending: set[int] = set()
+        self.never_arrived: set[int] = set()
         self.too_large: set[int] = set()
         self.failed: set[int] = set()
         self.geometry: StripGeometry | paged.ViewGeometry | None = None
@@ -568,8 +604,8 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
             self.rasters = dict(plan.order)
         wanted = []
         for page, raster in plan.order:
-            if page in self.failed:
-                continue  # over the limit, or failed (Retry asks again)
+            if page in self.failed or page in self.pending:
+                continue  # over the limit, failed (Retry asks again) or to come
             key = (page, raster[0], raster[1])
             shown = self.shown.get(page)
             if shown is not None and shown[0] == key:
@@ -667,18 +703,25 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
             if (serial != self._loader.token or not self.pages or self.geometry is None
                     or self._viewport is None):
                 return  # the chapter changed meanwhile
-            if self.mode == "double":
-                # A page found wide is alone now; the view on screen keeps
-                # its first page.
-                self.views = paged.views_for(self.page_sizes, self.mode, self.cover_alone,
-                                             keep_start=self.current_page)
-                self.current_page = self.views[view_index(self.views, self.current_page)][0]
-            if self.paged:
-                self._keep_centre(self._lay_out_view)
-            else:
-                self._hold_position(self._lay_out)
+            self._sizes_changed()
         except Exception:
             logger.exception("The reader could not lay the pages out at their real size")
+
+    def _sizes_changed(self) -> None:
+        """``page_sizes`` differ: the spreads are made again and the pages
+        laid out with the place held (later, when there is no view yet)."""
+        if self.mode == "double":
+            # A page found wide is alone now; the view on screen keeps
+            # its first page.
+            self.views = paged.views_for(self.page_sizes, self.mode, self.cover_alone,
+                                         keep_start=self.current_page)
+            self.current_page = self.views[view_index(self.views, self.current_page)][0]
+        if self.geometry is None or self._viewport is None:
+            return
+        if self.paged:
+            self._keep_centre(self._lay_out_view)
+        else:
+            self._hold_position(self._lay_out)
 
     def _state(self, page: int) -> str:
         if page in self.failed:
@@ -702,8 +745,8 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
         tiles = ([] if shown is None or page in self.failed
                  else page_tiles(self._loader.token, page, shown[0][1], shown[0][2]))
         return (str(page), page, *self._box(page), state, tiles, f"Page {page + 1}",
-                page_message(page, state, self.pages[page]), DESCRIPTIONS[state],
-                state == FAILED)
+                page_message(page, state, self.pages[page]),
+                page_description(page, state, page in self.pending), state == FAILED)
 
     def _announce_geometry(self) -> None:
         size = (self.content_width, self.content_height)

@@ -12,6 +12,12 @@ DESCRIPTIONS = {EMPTY: "Loading", SHARP: "Shown", PREVIEW: "Shown, sharpening",
 PAGE_SOURCE = "image://page/"
 
 
+def page_description(page: int, state: str, pending: bool) -> str:
+    """What the page's item says about its state; ``pending``: the page is
+    still on its way from the source."""
+    return f"Page {page + 1} is loading" if pending else DESCRIPTIONS[state]
+
+
 def page_message(page: int, state: str, ref) -> str:
     """The text a page that cannot be shown says (page ``page`` of the
     chapter, ``ref`` its reference); "" for any other state."""

@@ -924,6 +924,8 @@ ROWS: dict[str, tuple[str, ...] | str] = {
     "RD51": (
         "tests/qml/test_reader_online.py::test_the_online_strip",
         "tests/unit/gui/quick/reader/test_online.py::test_a_chapter_without_a_copy_opens_online",
+        "tests/unit/gui/quick/reader/test_online.py::test_the_first_page_opens_the_chapter",
+        "tests/qml/test_reader_online.py::test_the_first_page_shows_while_the_others_arrive",
         "tests/unit/gui/quick/reader/test_online.py::test_no_prefetch_for_a_chapter_read_online",
     ),
     "RD52": (

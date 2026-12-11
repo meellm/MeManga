@@ -54,7 +54,10 @@ def test_pan_moves_the_other_way_from_its_start():
     pan.start(100, 200)
     assert pan.active is True  # a drag holds the fullscreen cursor
     assert pan.to(-20, -30) == (120, 230)
+    pan.shift(0, 40)  # the view was moved under it
+    assert pan.to(-20, -30) == (120, 270)
     pan.end()
+    pan.shift(0, 40)
     assert pan.to(1, 1) is None
     assert pan.active is False
 

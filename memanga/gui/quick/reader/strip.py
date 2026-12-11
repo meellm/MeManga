@@ -6,7 +6,7 @@ padding are the prototype's."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Collection, Sequence
 
 from ....image_limits import exceeds_pixel_limit
 from .layout import STRIP_MIN_WIDTH, strip_offsets, strip_page_size
@@ -29,16 +29,41 @@ def column_width(viewport_width: int, preset: str = DEFAULT_PRESET) -> int:
     return available if widest is None else min(available, widest)
 
 
-def shape_sizes(pages: Sequence) -> list[tuple[int, int] | None]:
-    """Each page's natural size as far as the layout may use it: None when
+def shape_size(ref) -> tuple[int, int] | None:
+    """A page's natural size as far as the layout may use it: None when
     the header gave none or declares more than the pixel limit (such a
     page is never shown, so its size must not stretch the layout)."""
+    if ref.width > 0 and ref.height > 0 and not exceeds_pixel_limit(ref.width, ref.height):
+        return (ref.width, ref.height)
+    return None
+
+
+def shape_sizes(pages: Sequence, pending: Collection[int] = ()
+                ) -> list[tuple[int, int] | None]:
+    """Each page's :func:`shape_size`. A page of ``pending`` (not there
+    yet) stands in with the shape of the nearest page before it that has
+    one."""
     sizes: list[tuple[int, int] | None] = []
-    for ref in pages:
-        usable = (ref.width > 0 and ref.height > 0
-                  and not exceeds_pixel_limit(ref.width, ref.height))
-        sizes.append((ref.width, ref.height) if usable else None)
+    shape = None
+    for index, ref in enumerate(pages):
+        if index not in pending:
+            size = shape_size(ref)
+            shape = size or shape
+            sizes.append(size)
+        else:
+            sizes.append(shape)
     return sizes
+
+
+def set_shape(sizes: list, page: int, size: tuple[int, int] | None,
+              pending: Collection[int]) -> None:
+    """``page`` arrived with ``size``: it goes into ``sizes``, and the
+    pages of ``pending`` right after it stand in with its shape."""
+    sizes[page] = size
+    page += 1
+    while size is not None and page in pending and page < len(sizes):
+        sizes[page] = size
+        page += 1
 
 
 @dataclass(frozen=True)

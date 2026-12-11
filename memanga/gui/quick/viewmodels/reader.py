@@ -18,7 +18,8 @@ size) is its own; every other one is the user's, and only the user's moves
 (and page turns) start the position autosave. The place is saved before
 the window lets go of the chapter (leaving, another chapter, closing).
 Every key runs the key map (``R`` and a page's Retry button try failed
-pages again; the reading keys scroll and turn, ``reader.turning``).
+pages again; the reading keys scroll and turn, ``reader.turning``). The
+pages of a chapter read online arrive one by one (``reader_online``).
 
 The zoom (``zoomText``, ``zoomIn``, ``zoomOut``; + / = / - and Ctrl+0) is
 100 % on entering the reader and kept from chapter to chapter. The page
@@ -59,7 +60,7 @@ from ..reader.zoom import label as zoom_label
 from .reader_chapters import ChapterBook, ReaderChaptersMixin
 from .reader_fullscreen import ReaderFullscreenMixin
 from .reader_input import Inputs, ReaderInputMixin
-from .reader_online import keep_chapter
+from .reader_online import ReaderOnlineMixin, keep_chapter
 from .reader_view_options import ReaderOptionsMixin
 from .reader_seek import ReaderSeekMixin
 from .reader_values import layout_values, library_entry, logged, values, wheel_lines
@@ -78,7 +79,7 @@ _ANNOUNCE_ROUNDS = 8
 @QmlElement
 @QmlUncreatable("ReaderViewModel is provided by App")
 class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
-                      ReaderFullscreenMixin, ReaderOptionsMixin, QObject):
+                      ReaderFullscreenMixin, ReaderOptionsMixin, ReaderOnlineMixin, QObject):
     """The reader's values; ``changed`` is emitted only when one of them
     differs."""
 
@@ -144,6 +145,8 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
         self._window.geometry_changed.connect(self._on_geometry_changed)
         self._window.place_requested.connect(self._on_place_requested)
         self._session.changed.connect(self._on_session_changed)
+        self._session.page_arrived.connect(self._on_page_arrived)
+        self._session.pages_settled.connect(self._on_pages_settled)
         self._notice.changed.connect(self._on_notice_changed)
         if nav is not None:
             nav.register(PAGE, self._activate, self._deactivate)
@@ -456,7 +459,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
     @logged("retry page {}")
     def retry(self, page: int) -> None:
         """A page's Retry button."""
-        self._window.retry(page)
+        self._retry_page(page)
 
     @Slot()
     @logged("download the chapter")

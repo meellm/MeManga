@@ -18,7 +18,8 @@ A mixin of :class:`reader.ReaderViewModel`, which holds ``_window``,
 ``pageEntryRequested``, the chapter ends (``reader_chapters``:
 ``_change_chapter``, ``_forward_at_end``) and fullscreen
 (``reader_fullscreen``: ``_toggle_fullscreen``, ``_leave_fullscreen``,
-``_fs_activity``).
+``_fs_activity``) and the online retry (``reader_online``:
+``_retry_online``).
 """
 
 from __future__ import annotations
@@ -132,8 +133,8 @@ class ReaderInputMixin:
             self._change_chapter(1 if name == "next_chapter" else -1, say=True)
         elif name not in NEEDS_OPEN:
             return False
-        elif name == "retry" and getattr(self._session, "retry", lambda: False)():
-            pass  # an online open that failed is asked again
+        elif name == "retry" and self._retry_online():
+            pass  # an online open that failed or broke off is asked again
         elif not self._is_open():
             pass  # a reading key without a chapter: used, nothing moves
         elif name == "fit":

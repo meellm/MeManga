@@ -27,10 +27,13 @@ class FakeSession(QObject):
     and ``shutdown``; ``autosaves`` counts ``note_position_change``.
     The neighbour chapters are ``neighbours`` ({+1: next, -1: previous})
     and ``later``; ``mark_read`` counts ``marks`` and syncs to
-    ``sync_names``."""
+    ``sync_names``. ``pending`` and ``never_arrived`` are the pages of a
+    chapter read online that are not there."""
 
     changed = Signal()
     position_saved = Signal()
+    page_arrived = Signal(int)
+    pages_settled = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -42,6 +45,7 @@ class FakeSession(QObject):
         self.autosaves = 0
         self.read_marked, self.syncing, self.sync_names = False, [], []
         self.neighbours, self.later, self.marks = {}, False, 0
+        self.pending, self.never_arrived = set(), set()
 
     def _place(self, name):
         self.places.append((name, self.position_source() is not None))

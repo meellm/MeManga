@@ -212,6 +212,12 @@ class Pan:
             return None
         return (self._start[0] - dx, self._start[1] - dy)
 
+    def shift(self, dx: float, dy: float) -> None:
+        """The view was moved under the drag by (``dx``, ``dy``), holding
+        what it shows: the drag goes on from there."""
+        if self._start is not None:
+            self._start = (self._start[0] + dx, self._start[1] + dy)
+
     @property
     def active(self) -> bool:
         """A drag is in progress."""

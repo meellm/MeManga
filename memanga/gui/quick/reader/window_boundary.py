@@ -69,9 +69,10 @@ class BoundaryMixin:
         return int(geometry.offsets[-1] + geometry.heights[-1])
 
     def strip_read(self) -> bool:
-        """The strip's read rule: the last page's bottom is on screen."""
+        """The strip's read rule: the last page's bottom is on screen, and
+        no page is still to come."""
         geometry = self._strip()
-        if geometry is None or self._viewport is None or self.restoring:
+        if geometry is None or self._viewport is None or self.restoring or self.pending:
             return False
         return layout_strip_read(geometry.offsets, geometry.heights, int(self.y),
                                  self._viewport[1])

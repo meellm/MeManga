@@ -1,16 +1,19 @@
 """Reading a chapter online in the reader (RD51): a chapter with no saved
-copy opens from the folder the ``read_online`` seam answers with, a saved
-copy always wins, stale answers and left chapters let their folder go,
-a failed open says why and R opens it again, reading is recorded as for a
+copy opens at the first page the ``read_online`` seam gives and takes the
+others as they arrive, a saved copy always wins, stale answers and left
+chapters let their folder go, a failed or broken off open says why and R
+opens it again, reading is recorded as for a
 saved chapter (never as a download), neighbours include online chapters,
 "Download this chapter" and the end hint."""
 
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from PySide6.QtCore import Qt
 
 from memanga.gui.quick.reader.online import READS_ONLINE, OnlineReading
 from memanga.gui.quick.reader.session import FAILED, OPEN, OPENING, ReaderSession
@@ -21,6 +24,7 @@ from memanga.gui.quick.viewmodels.reader_values import ONLINE_RETRY, values
 from ..conftest import FakeWorker
 from ..test_reader_chapters_vm import LTR, _reader
 from ..test_reader_vm import FakeSession
+from .page_fakes import pages
 from .page_files import write_pages
 from .test_session import (MANGA, TITLE, FakeEvents, _source, _with_services,  # noqa: F401
                            library, make_session, quick_open)
@@ -244,7 +248,110 @@ def test_no_seam_reads_nothing_online(make_session, state, online, quick_open):
     assert OnlineReading().readable(state, ONLINE_MANGA, TITLE, set()) == []
 
 
-# ── pages as they arrive (OnlineReading) ────────────────────────────
+# ── pages as they arrive ────────────────────────────────────────────
+
+TEXT = "The source did not answer."
+
+
+def _opening(make_session, online, chapter="4"):
+    """A session whose online open is held; the pages it says arrived and
+    the texts it settled with."""
+    online.seam.hold = True
+    session = _session(make_session, online)
+    arrived, settled = [], []
+    session.page_arrived.connect(arrived.append)
+    session.pages_settled.connect(settled.append)
+    session.open(ONLINE_MANGA, TITLE, chapter, entering=False)
+    return session, arrived, settled
+
+
+def _give(online, index, total=3):
+    online.seam.give_page(index, total, online.folder / f"{index + 1:03d}.jpg", 200, 300)
+
+
+def test_the_first_page_opens_the_chapter(make_session, online, quick_open):
+    session, arrived, settled = _opening(make_session, online)
+    seen = _states(session)
+    assert session.state == OPENING and session.pages == []
+    _give(online, 1)
+    assert session.state == OPEN and seen == [OPEN] and session.notice is False
+    assert len(session.pages) == 3 and session.pending == {0, 2}
+    page = session.pages[1]
+    assert (page.source, page.width, page.height) == (online.folder / "002.jpg", 200, 300)
+    assert (session.pages[0].width, session.pages[0].height) == (0, 0)
+    assert session.artifact_path == online.folder and arrived == []
+    online.seam.release_pending()
+    assert arrived == [0, 2] and settled == [""] and seen == [OPEN]
+    assert session.pending == set() and session.never_arrived == set()
+    assert [p.source.name for p in session.pages] == ["001.jpg", "002.jpg", "003.jpg"]
+
+
+def test_the_saved_place_is_read_at_the_first_page(make_session, online, state, quick_open):
+    state.set_reader_position(TITLE, "4", mode="continuous", page_index=2, page_offset=0.5,
+                              page_count=3)
+    session, _arrived, _settled = _opening(make_session, online)
+    _give(online, 0)
+    assert (session.saved.anchor.page, session.saved.anchor.offset) == (2, 0.5)
+
+
+def test_pages_of_a_chapter_left_change_nothing(make_session, online, quick_open):
+    session, arrived, settled = _opening(make_session, online)
+    _give(online, 0)
+    token, page, ended = online.seam._last
+    session.open(ONLINE_MANGA, TITLE, "1", entering=False)
+    before = list(session.pages)
+    page(token, 1, 3, online.folder / "002.jpg", 200, 300)
+    ended(token, TEXT)
+    assert session.pages == before and arrived == [] and settled == []
+    assert session.pending == set() and session.never_arrived == set()
+
+
+def test_leaving_while_pages_arrive_cancels_and_lets_the_folder_go(make_session, online,
+                                                                   quick_open):
+    session, _arrived, _settled = _opening(make_session, online)
+    _give(online, 0)
+    session.leave()
+    assert online.seam.cancelled == [1] and session.pending == set()
+    _run_later(online)
+    assert online.seam.released == [online.folder]
+
+
+def test_a_chapter_that_breaks_off_keeps_its_pages(make_session, online, quick_open):
+    session, _arrived, settled = _opening(make_session, online)
+    _give(online, 0)
+    online.seam.end(TEXT)
+    assert session.state == OPEN and len(session.pages) == 3
+    assert session.never_arrived == {1, 2} and session.pending == set()
+    assert settled == [TEXT] and online.seam.released == []
+
+
+def test_r_opens_a_broken_off_chapter_again_at_its_place(make_session, online, state,
+                                                         quick_open):
+    session, _arrived, _settled = _opening(make_session, online)
+    _give(online, 0)
+    assert session.retry() is False  # its pages are still to come
+    online.seam.end(TEXT)
+    _source(session)
+    online.seam.up = False
+    assert session.retry() is False and session.state == OPEN  # it keeps what it has
+    online.seam.up = True
+    assert session.retry() is True
+    assert session.state == OPENING and session.never_arrived == set()
+    assert online.seam.opens == [(TITLE, "4")] * 2
+    assert state.get_reader_position(TITLE, "4")["page_index"] == 1
+    online.seam.release_pending()
+    assert session.state == OPEN and session.saved.anchor.page == 1
+
+
+def test_nothing_is_read_while_pages_are_to_come(make_session, online, state, quick_open):
+    session, _arrived, _settled = _opening(make_session, online)
+    _give(online, 0)
+    assert session.mark_read() is False and not state.is_chapter_read(TITLE, "4")
+    online.seam.release_pending()
+    assert session.mark_read() is True and state.is_chapter_read(TITLE, "4")
+
+
+# ── the same, in OnlineReading ──────────────────────────────────────
 
 
 def _reading(online):
@@ -272,12 +379,13 @@ def test_the_folder_is_the_reader_s_from_the_first_page(online):
     assert told == [("page", 0, 3, page, 20, 30)]
     assert reading.folder == online.folder
     online.seam.release_pending()
-    assert told[1:] == [("done", online.folder)]
+    assert [what[0] for what in told[1:]] == ["page", "page", "done"]
+    assert told[-1] == ("done", online.folder)
     reading.let_go(now=True)
     assert online.seam.released == [online.folder] and reading.folder is None
 
 
-def test_a_chapter_that_breaks_off_keeps_its_pages(online):
+def test_the_folder_stays_for_a_chapter_that_breaks_off(online):
     reading, told, _start = _reading(online)
     online.seam.give_page(0, 3, online.folder / "page_000.png")
     online.seam.end("The source did not answer.")
@@ -462,4 +570,107 @@ def test_no_prefetch_for_a_chapter_read_online(controller, monkeypatch):
     for fn in list(r.due):
         fn()
     assert asked == []
+    r.vm.close()
+
+
+# ── the view-model while pages arrive ───────────────────────────────
+
+_K = Qt.Key
+NONE = Qt.KeyboardModifier.NoModifier.value
+
+
+def _arriving(controller, options=None, count=3, size=(800, 1200)):
+    """A reader on a chapter of which only the first page is there."""
+    r = _reader(controller, options, neighbours={+1: "13"})
+    r.session.show(OPEN, pages=pages(count, *size), pending=set(range(1, count)))
+    return r
+
+
+def _arrive(r, *indexes):
+    for index in indexes:
+        r.session.pending.discard(index)
+        r.session.page_arrived.emit(index)
+
+
+def _settled(r, never_arrived=(), text=""):
+    r.session.pending, r.session.never_arrived = set(), set(never_arrived)
+    r.session.pages_settled.emit(text)
+
+
+def _press(r, key):
+    return r.vm.key(key.value, NONE, False)
+
+
+def test_the_window_takes_the_pages_as_they_arrive(controller):
+    r = _arriving(controller)
+    assert r.vm.state == OPEN and r.vm.pageCount == 3 and r.window.pending == {1, 2}
+    _arrive(r, 2)
+    assert r.window.pending == {1}
+    assert (2, 720, 1080) in r.window._loader.requests
+    r.session.pages[1] = replace(r.session.pages[1], height=600)
+    _arrive(r, 1)
+    assert r.vm.contentHeight == 1080 + 540 + 1080 + 40
+    r.vm.close()
+
+
+def test_the_strip_s_end_neither_reads_nor_arms_until_settled(controller):
+    r = _arriving(controller)
+    _press(r, _K.Key_End)
+    _press(r, _K.Key_Space)
+    assert r.window.at_bottom() and r.session.marks == 0 and r.vm.noticeText == ""
+    _arrive(r, 1, 2)
+    _settled(r)
+    assert r.session.marks == 0
+    _press(r, _K.Key_Space)
+    assert r.session.marks == 1 and r.vm.noticeText == "Press again for Chapter 13"
+    r.vm.close()
+
+
+def test_the_last_view_shows_no_end_panel_until_settled(controller):
+    r = _arriving(controller, LTR, count=2)
+    _press(r, _K.Key_Right)
+    _press(r, _K.Key_Right)
+    assert r.vm.viewIndex == 1 and r.vm.boundary == "" and r.session.marks == 0
+    _arrive(r, 1)
+    _settled(r)
+    _press(r, _K.Key_Right)
+    assert r.session.marks == 1 and r.vm.boundary == "end"
+    r.vm.close()
+
+
+def test_a_chapter_that_fits_is_read_once_it_is_all_there(controller):
+    r = _arriving(controller, count=2, size=(800, 200))
+    assert r.due == []
+    _arrive(r, 1)
+    _settled(r)
+    for fn in list(r.due):
+        fn()
+    assert r.session.marks == 1
+    r.vm.close()
+
+
+def test_a_drag_goes_on_when_a_page_above_arrives(controller):
+    r = _arriving(controller, count=10)
+    r.vm.scrolled(0, 5 * 1080)
+    r.vm.panStarted()
+    r.session.pages[1] = replace(r.session.pages[1], height=2400)
+    _arrive(r, 1)
+    held = r.window.y
+    assert held == 1080 + 4 * 2160
+    r.vm.panned(0, -50)
+    assert r.window.y == held + 50
+    r.vm.close()
+
+
+def test_a_broken_off_chapter_says_why_and_retry_opens_it_again(controller):
+    r = _arriving(controller)
+    asked, answers = [], [True, True, False]
+    r.session.retry = lambda: asked.append(1) or answers.pop(0)
+    _settled(r, {1, 2}, TEXT)
+    assert r.vm.noticeText == TEXT and r.window.never_arrived == {1, 2}
+    r.vm.retry(2)
+    _press(r, _K.Key_R)
+    assert len(asked) == 2 and r.vm.noticeText == TEXT
+    r.vm.retry(1)  # it cannot open now
+    assert len(asked) == 3 and r.vm.noticeText == reader_online.NOT_NOW
     r.vm.close()

@@ -25,11 +25,14 @@ chapters are the downloaded ones next to it, and those read online
 to the trash once the reader left it (``removals``, see removal.py).
 
 A chapter without a saved copy that can be read online (``online``, see
-online.py), and never recorded as downloaded, opens from the folder of
-pages the seam answers with, through
-the same indexing; a saved copy always wins. Its place, its read mark and
-the trackers work as for a saved chapter; it is never recorded as
-downloaded and never goes to the removal queue.
+online.py), and never recorded as downloaded, opens at the first page that
+arrives, with a place for every page: the ones still to come are
+``pending`` (``page_arrived`` follows each), and the ones that never came
+are ``never_arrived`` once the fetch is over (``pages_settled``). It is not
+indexed: each page comes with its size. A saved copy always wins. Its
+place, its read mark (not before every page is settled) and the trackers
+work as for a saved chapter; it is never recorded as downloaded and never
+goes to the removal queue.
 """
 
 from __future__ import annotations
@@ -40,7 +43,8 @@ from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from .page_files import ChapterIndexer, FilesInUse, IndexJob, PageRef, index_chapter
+from .page_files import (KIND_IMAGE, ChapterIndexer, FilesInUse, IndexJob, PageRef,
+                         index_chapter)
 from ...tracker_texts import LABELS, PROVIDERS
 from . import artifact
 from .chapters import Order, sort_key
@@ -83,6 +87,9 @@ class ReaderSession(QObject):
 
     changed = Signal()
     position_saved = Signal()  # a save wrote (or cleared) the place
+    page_arrived = Signal(int)  # pages[index] can be shown now
+    # No page is pending any more; the text says why some never arrived ("").
+    pages_settled = Signal(str)
 
     def __init__(self, controller: Any = None, parent: QObject | None = None, *,
                  files: FilesInUse | None = None,
@@ -96,6 +103,10 @@ class ReaderSession(QObject):
         self.title = ""
         self.chapter = ""
         self.pages: list[PageRef] = []
+        # Of a chapter read online: the pages still to come, and the ones
+        # the fetch ended without. Both empty for a chapter on disk.
+        self.pending: set[int] = set()
+        self.never_arrived: set[int] = set()
         self.artifact_path: Path | None = None
         self._artifact_folder = False
         self.credit = ""
@@ -166,7 +177,7 @@ class ReaderSession(QObject):
         self._notice_timer.stop()
         self._indexer.cancel()
         self._job = None
-        self.pages = []
+        self._no_pages()
         self.artifact_path = None
         self._drop_online()
         self.notice = False
@@ -215,9 +226,8 @@ class ReaderSession(QObject):
             return  # shutting down: nothing opens
         self._job = job
         # The notice is due OPENING_NOTICE_MS after the open began, so its
-        # timer runs through the grace wait (an online open started it).
-        if not self._notice_timer.isActive() and not self.notice:
-            self._notice_timer.start(OPENING_NOTICE_MS)
+        # timer runs through the grace wait.
+        self._notice_timer.start(OPENING_NOTICE_MS)
         # Only an Event wait: the worker needs nothing from this thread.
         if job.done.wait(max(0, grace) / 1000) and job.pages is not None:
             self._finish(job.pages)
@@ -235,7 +245,7 @@ class ReaderSession(QObject):
 
     def _open_online(self, manga: dict) -> bool:
         """Ask the seam for the chapter when it can be read online: the
-        session is opening until the folder (or a refusal) arrives."""
+        session is opening until its first page (or a refusal) arrives."""
         entry = self._online.entry(self._controller.state, self._series, self.chapter)
         if not self._online.can_read(manga, entry):
             return False
@@ -245,10 +255,12 @@ class ReaderSession(QObject):
         self._notice_timer.start(OPENING_NOTICE_MS)
         self.changed.emit()
         serial = self.serial
-        self._online.start(manga, entry, lambda folder: self._on_online(serial, folder),
+        self._online.start(manga, entry, lambda _folder: self._on_online_done(serial),
                            lambda text: self._on_online_failed(serial, text),
                            lambda current, total: self._on_online_progress(serial, current,
-                                                                           total))
+                                                                           total),
+                           page=lambda *page: self._on_online_page(serial, *page),
+                           ended=lambda text: self._on_online_ended(serial, text))
         return True
 
     def _on_online_progress(self, serial: int, current: int, total: int) -> None:
@@ -257,11 +269,51 @@ class ReaderSession(QObject):
             self.loading = (min(current, total), total)
             self.changed.emit()
 
-    def _on_online(self, serial: int, folder: Path) -> None:
-        if serial != self.serial or self._closed or self.state != OPENING:
-            self._online.let_go()
+    def _on_online_page(self, serial: int, index: int, total: int, path: Path, width: int,
+                        height: int) -> None:
+        """A page can be shown: the first one opens the chapter, with
+        stand-ins for the others; each later one takes its place."""
+        if serial != self.serial or self._closed:
             return
-        self._index(folder, True, OPEN_GRACE_MS)
+        page = PageRef(path, KIND_IMAGE, width=width, height=height)
+        if self.state == OPENING:
+            if not 0 <= index < total:
+                return
+            self._notice_timer.stop()
+            self.notice = False
+            folder = path.parent
+            self.pages = [PageRef(folder / f"page_{i:03d}", KIND_IMAGE) for i in range(total)]
+            self.pages[index] = page
+            self.pending = set(range(total)) - {index}
+            self.artifact_path = folder
+            self._artifact_folder = True
+            self._read_saved()
+            self.state = OPEN
+            self.changed.emit()
+        elif self.state == OPEN and index in self.pending:
+            self.pages[index] = page
+            self.pending.discard(index)
+            self.page_arrived.emit(index)
+
+    def _on_online_done(self, serial: int) -> None:
+        """Every page was given."""
+        if serial != self.serial or self._closed:
+            return
+        if self.state == OPENING:
+            self._finish([])  # an answer without a page
+        else:
+            self._settle_pages("")
+
+    def _on_online_ended(self, serial: int, text: str) -> None:
+        """The fetch broke off after a page: what came stays."""
+        if serial == self.serial and not self._closed:
+            self._settle_pages(text)
+
+    def _settle_pages(self, text: str) -> None:
+        if self.state != OPEN:
+            return
+        self.never_arrived, self.pending = self.pending, set()
+        self.pages_settled.emit(text)
 
     def _on_online_failed(self, serial: int, text: str) -> None:
         if serial == self.serial and not self._closed and self.state == OPENING:
@@ -278,9 +330,17 @@ class ReaderSession(QObject):
         self.loading = None
 
     def retry(self) -> bool:
-        """Open again a chapter whose online open failed (R); False for any
-        other state."""
-        if self.state != FAILED or not self.online or self._closed:
+        """Open again a chapter whose online open failed, or an open one
+        whose pages did not all arrive, at its place (R). False for any
+        other state, and for an open one that could not open now (it keeps
+        the pages it has)."""
+        if not self.online or self._closed:
+            return False
+        if self.state == OPEN:
+            if not self.never_arrived or not (self._recorded(self.chapter)
+                                              or self.reads_online(self.chapter)):
+                return False
+        elif self.state != FAILED:
             return False
         self.open(self._manga, self.title, self.chapter, entering=False)
         return True
@@ -384,10 +444,12 @@ class ReaderSession(QObject):
         return False
 
     def mark_read(self) -> bool:
-        """Mark the open chapter read: once per visit. The trackers get
-        it only when it is newly read; its place is cleared and
-        ``chapter_read`` is published. Returns whether it was marked now."""
-        if self.read_marked or not self._series or not self.chapter or self._controller is None:
+        """Mark the open chapter read: once per visit, and not while pages
+        are pending. The trackers get it only when it is newly read; its
+        place is cleared and ``chapter_read`` is published. Returns whether
+        it was marked now."""
+        if (self.read_marked or self.pending or not self._series or not self.chapter
+                or self._controller is None):
             return False
         self.read_marked = True
         # A pending autosave must not bring back the place cleared below.
@@ -449,13 +511,25 @@ class ReaderSession(QObject):
             logger.exception("The reading position of chapter %s could not be saved",
                              self.chapter)
 
+    def _no_pages(self) -> None:
+        self.pages = []
+        self.pending = set()
+        self.never_arrived = set()
+
+    def _read_saved(self) -> None:
+        """The place saved for the chapter being opened, in its pages."""
+        if self.pages and self._series:
+            state = self._controller.state
+            self.saved = read_saved(state.get_reader_position(self._series, self.chapter),
+                                    len(self.pages))
+
     def _stop(self) -> None:
         self._notice_timer.stop()
         self._indexer.cancel()
         self._job = None
         self.state = IDLE
         self.notice = False
-        self.pages = []
+        self._no_pages()
 
     def _on_indexed(self, token: int) -> None:
         """The index job of the chapter being opened is done (queued from
@@ -488,10 +562,7 @@ class ReaderSession(QObject):
         self.notice = False
         # A page the indexer could not read keeps its place (a failure).
         self.pages = keep_unreadable(pages, self.artifact_path, self._artifact_folder)
-        if self.pages and self._series:
-            state = self._controller.state
-            self.saved = read_saved(state.get_reader_position(self._series, self.chapter),
-                                    len(self.pages))
+        self._read_saved()
         if not self.pages:
             self.state = FAILED
             if self._unavailable:

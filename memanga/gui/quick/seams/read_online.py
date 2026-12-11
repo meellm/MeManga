@@ -712,11 +712,12 @@ def failure_text(error: BaseException, source: str) -> str:
 
 
 class FakeReadOnline:
-    """Tests: ``folder`` for every open, answered at once (or held in
-    ``pending`` with ``hold``); ``on``, ``up`` and ``source`` answer the
-    questions; records ``opens``, ``cancelled`` and ``released``, and keeps
-    the last open's ``progress`` callback. With ``hold``, ``give_page`` and
-    ``end`` play the last open's pages and its failure after them."""
+    """Tests: ``folder`` for every open, its pages and then the answer given
+    at once (or held in ``pending`` with ``hold``); ``on``, ``up`` and
+    ``source`` answer the questions; records ``opens``, ``cancelled`` and
+    ``released``, and keeps the last open's ``progress`` callback. With
+    ``hold``, ``give_page`` and ``end`` play the last open's pages and its
+    failure after them; ``release_pending`` gives the rest."""
 
     STUB = False
     available = True
@@ -734,6 +735,7 @@ class FakeReadOnline:
         self.opens: list[tuple[str, str]] = []
         self.progress: Progress | None = None
         self._last: tuple[int, Page | None, Ended | None] = (0, None, None)
+        self._given: set[int] = set()  # pages the last open was given
         self.cancelled: list[int] = []
         self.released: list[Path] = []
         # The cache: its size, and how often it was cleared.
@@ -767,7 +769,11 @@ class FakeReadOnline:
         if self.fail_text:
             answer = (lambda: failed(token, self.fail_text))
         else:
-            answer = (lambda: done(token, self.folder))
+            given = self._given = set()
+
+            def answer() -> None:
+                self._give_rest(token, page, given)
+                done(token, self.folder)
         if self.hold:
             self.pending.append(answer)
         else:
@@ -779,10 +785,23 @@ class FakeReadOnline:
         for answer in pending:
             answer()
 
+    def _give_rest(self, token: int, page: Page | None, given: set[int]) -> None:
+        """Every page of ``folder`` not in ``given`` arrives."""
+        if page is None or self.folder is None:
+            return
+        from ..reader.page_files import index_chapter_folder
+
+        refs = index_chapter_folder(self.folder)
+        for index, ref in enumerate(refs):
+            if index not in given:
+                given.add(index)
+                page(token, index, len(refs), ref.source, ref.width, ref.height)
+
     def give_page(self, index: int, total: int, path: Path, width: int = 0,
                   height: int = 0) -> None:
         """The last open's page ``index`` arrives."""
         token, page, _ended = self._last
+        self._given.add(index)
         if page is not None:
             page(token, index, total, Path(path), width, height)
 
