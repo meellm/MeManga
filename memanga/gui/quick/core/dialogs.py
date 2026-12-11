@@ -141,6 +141,23 @@ class Dialogs(QObject):
         another one (a dialog that stays shown under a second one)."""
         return any(request.serial == serial for request in self._stack)
 
+    # ── while open ──────────────────────────────────────────────────
+
+    def update(self, serial: int, message: str) -> None:
+        """Change the message of the open question ``serial``."""
+        for request in self._stack:
+            if (request.serial == serial and request.kind == "confirm"
+                    and request.texts["message"] != message):
+                request.texts["message"] = message
+                self.changed.emit()
+
+    def dismiss(self, serial: int) -> None:
+        """Take request ``serial`` away, on top or under another one,
+        without an answer: neither of its callbacks runs."""
+        if self.holds(serial):
+            self._stack = [request for request in self._stack if request.serial != serial]
+            self.changed.emit()
+
     # ── answers ─────────────────────────────────────────────────────
 
     def _pop(self, serial: int) -> _Request | None:

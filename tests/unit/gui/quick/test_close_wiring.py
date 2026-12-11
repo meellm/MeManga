@@ -53,6 +53,22 @@ def test_the_services_build_the_flow_over_the_window_and_the_reader(qapp, config
         _close_all(services)
 
 
+def test_the_flow_reads_the_settings_page_s_draft_and_opens_the_page(qapp, config, state,
+                                                                     qsettings, no_threads):
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        flow, page = services.close_flow, services.settings_page
+        assert flow._settings_draft_dirty() is False
+        page.set("click_zones", not page.values["click_zones"])
+        assert flow._settings_draft_dirty() is True
+        assert flow.request() is False
+        assert flow.property("state") == "asking_draft"
+        assert (flow._open_settings.func, flow._open_settings.args) == (
+            services.nav.openSettings, ("",))
+    finally:
+        _close_all(services)
+
+
 def test_without_a_backend_there_is_no_flow(qapp, config, state, qsettings):
     services = launch.build_services(config, state, qsettings)
     assert services.close_flow is None

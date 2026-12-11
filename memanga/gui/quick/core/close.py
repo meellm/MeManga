@@ -1,14 +1,16 @@
 """Closing the window: the widget window's ``closeEvent`` and
 ``_close_window`` as a state machine over the dialog stack.
 
-The window's ``closing`` handler calls :meth:`CloseFlow.request`. A
-request while nothing runs starts the flow and is refused; the flow then
-asks what it must, one question at a time (each answer moves it on),
-saves, stops the downloads and waits, without a button, for the work
-still running. At the end it is ``allowed`` and closes the window again;
-that request is accepted. A request while the flow runs is refused and
+The window's ``closing`` handler calls :meth:`CloseFlow.request`, however
+the close was asked for (the title bar, the system's quit, a logout). A
+request while nothing runs starts the flow: it asks what it must, one
+question at a time (each answer moves it on), saves, stops the downloads
+and waits, without a button, for the work still running. With nothing to
+ask and nothing to wait for, that first request is accepted. Otherwise
+it is refused; at the end the flow is ``allowed`` and closes the window
+again, which is accepted. A request while the flow runs is refused and
 changes nothing. Keeping MeManga open, at any question, leaves
-everything as it was.
+everything as it was. Each step is logged.
 
 What comes after (the pump, the timers, the trackers, the final save,
 the worker and the network) stays in the controller's ``shutdown``.
@@ -32,6 +34,7 @@ QML_IMPORT_MAJOR_VERSION = 1
 logger = logging.getLogger("memanga.gui.quick")
 
 IDLE = "idle"
+ASKING_DRAFT = "asking_draft"
 ASKING_DOWNLOADS = "asking_downloads"
 ASKING_SETTINGS = "asking_settings"
 ASKING_STATE = "asking_state"
@@ -43,6 +46,7 @@ KEEP_DOWNLOADING_LABEL = "Keep downloading"
 STOP_AND_CLOSE_LABEL = "Stop and close"
 KEEP_OPEN_LABEL = "Keep MeManga open"
 CLOSE_UNSAVED_LABEL = "Close without saving"
+DRAFT_TEXT = "Your changes in Settings are not saved yet."
 WAIT_KIND = "closingWait"
 TICK_MS = 100
 
@@ -108,7 +112,9 @@ class CloseFlow(QObject):
     ``save_reading_position`` is the reader's save point; ``close_window``
     asks the window to close again; ``stop_work`` are called once the
     close goes on, before the work is waited for (the online chapters'
-    fetches); ``timers`` makes the two child timers (tests)."""
+    fetches); ``settings_draft_dirty``: whether the Settings page has
+    changes that are not saved, and ``open_settings`` shows them;
+    ``timers`` makes the two child timers (tests)."""
 
     changed = Signal()
 
@@ -116,6 +122,8 @@ class CloseFlow(QObject):
                  save_reading_position: Callable[[], object],
                  close_window: Callable[[], object],
                  stop_work: Sequence[Callable[[], object]] = (),
+                 settings_draft_dirty: Callable[[], bool] = lambda: False,
+                 open_settings: Callable[[], object] = lambda: None,
                  timers: Callable[[QObject], Any] | None = None,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -124,9 +132,15 @@ class CloseFlow(QObject):
         self._save_reading_position = save_reading_position
         self._close_window = close_window
         self._stop_work = tuple(stop_work)
+        self._settings_draft_dirty = settings_draft_dirty
+        self._open_settings = open_settings
         self._state = IDLE
+        # True while ``request`` runs: an end reached there is its answer.
+        self._requesting = False
         self._wait_text = ""
         self._wait_serial = 0
+        # The question asked last.
+        self._question = 0
         # "Close without saving" for the state: the teardown removes no
         # finished chapter and says so if the last save fails too.
         self.state_left_unsaved = False
@@ -156,15 +170,17 @@ class CloseFlow(QObject):
 
     @Slot(result=bool)
     def request(self) -> bool:
-        """The window asks to close: true only once the flow allows it.
-        A request while nothing runs starts the flow; one while it runs
-        changes nothing."""
-        if self._state == ALLOWED:
-            return True
-        if self._state != IDLE:
-            return False
-        self._ask_downloads()
-        return False
+        """The window asks to close: true only once the flow allows it,
+        which may be at once. A request while nothing runs starts the
+        flow; one while it runs changes nothing."""
+        logger.info("Close requested (%s)", self._state)
+        if self._state == IDLE:
+            self._requesting = True
+            try:
+                self._ask_draft()
+            finally:
+                self._requesting = False
+        return self._state == ALLOWED
 
     # ── the steps ───────────────────────────────────────────────────
 
@@ -185,27 +201,76 @@ class CloseFlow(QObject):
 
     def _keep(self) -> None:
         """A keep answer: everything stays as it was."""
+        logger.info("Close: kept open")
+        self._tick_timer.stop()
         self._set(IDLE)
 
     def _ask(self, state: str, message: str, keep: str, close: str,
-             go_on: Callable[[], None]) -> None:
+             go_on: Callable[[], None], kept: Callable[[], None] | None = None) -> bool:
+        """Ask, and whether it could be asked."""
         self._set(state)
         serial = self._attempt("asking", lambda: self._dialogs.confirm(
             TITLE, message, close, cancel_label=keep, danger=True, default="cancel",
-            on_confirm=go_on, on_cancel=self._keep))
+            on_confirm=go_on, on_cancel=kept or self._keep))
+        self._question = int(serial or 0)
         if serial is None:
             go_on()  # nobody can be asked: the close goes on
+        return serial is not None
+
+    def _ask_draft(self) -> None:
+        # Changes on the Settings page are lost with the window: asked
+        # first, so the answer "keep" has touched nothing.
+        if self._attempt("reading the settings draft", self._settings_draft_dirty, False):
+            logger.info("Close: asking about unsaved settings")
+            self._ask(ASKING_DRAFT, DRAFT_TEXT, KEEP_OPEN_LABEL, CLOSE_UNSAVED_LABEL,
+                      self._ask_downloads, kept=self._keep_draft)
+            return
+        self._ask_downloads()
+
+    def _keep_draft(self) -> None:
+        self._keep()
+        self._attempt("opening the settings", self._open_settings)
+
+    @staticmethod
+    def _has_work(counts: dict) -> bool:
+        # A worker already shut down starts nothing more.
+        return not counts.get("stopped") and bool(
+            counts.get("running") or counts.get("waiting") or counts.get("listing"))
 
     def _ask_downloads(self) -> None:
-        # Download work is asked about first, before anything is saved or
-        # stopped. A worker already shut down starts nothing more.
-        counts = self._attempt("reading the downloads", self._controller.download_work)
-        if counts and not counts.get("stopped") and (
-                counts.get("running") or counts.get("waiting") or counts.get("listing")):
-            self._ask(ASKING_DOWNLOADS, close_downloads_text(counts),
-                      KEEP_DOWNLOADING_LABEL, STOP_AND_CLOSE_LABEL, self._ask_settings)
+        # Download work is asked about before anything is saved or stopped.
+        counts = self._attempt("reading the downloads", self._controller.download_work, {})
+        if not self._has_work(counts):
+            logger.info("Close: no download work (worker stopped: %s)",
+                        bool(counts.get("stopped")))
+            self._ask_settings()
             return
+        logger.info("Close: asking about downloads (%s running, %s waiting, %s listing)",
+                    *(counts.get(name) or 0 for name in ("running", "waiting", "listing")))
+        if self._ask(ASKING_DOWNLOADS, close_downloads_text(counts), KEEP_DOWNLOADING_LABEL,
+                     STOP_AND_CLOSE_LABEL, self._downloads_answered):
+            self._tick_timer.start()
+
+    def _downloads_answered(self) -> None:
+        self._tick_timer.stop()
         self._ask_settings()
+
+    def _follow_downloads(self) -> None:
+        """While the question is open it follows the queue; when the work
+        ends by itself the question goes and the close goes on."""
+        counts = self._attempt("reading the downloads", self._controller.download_work)
+        if self._state != ASKING_DOWNLOADS:
+            return  # answered by what the read handled
+        if counts is None:
+            self._tick_timer.stop()  # unknown: the question stays as it is
+        elif self._has_work(counts):
+            self._attempt("updating the question", lambda: self._dialogs.update(
+                self._question, close_downloads_text(counts)))
+        else:
+            logger.info("Close: the downloads ended")
+            self._attempt("withdrawing the question",
+                          lambda: self._dialogs.dismiss(self._question))
+            self._downloads_answered()
 
     def _ask_settings(self) -> None:
         # The reader settings are written a moment after a change: written
@@ -214,6 +279,7 @@ class CloseFlow(QObject):
         # without asking about the settings again.
         config = self._controller.config
         if self._attempt("saving the settings", config.flush_pending, True) is False:
+            logger.info("Close: asking, the reader settings could not be saved")
             self._ask(ASKING_SETTINGS, settings_text(getattr(config, "config_path", "")),
                       KEEP_OPEN_LABEL, CLOSE_UNSAVED_LABEL, self._save_position)
             return
@@ -227,6 +293,7 @@ class CloseFlow(QObject):
         state = self._controller.state
         if not getattr(state, "load_error", False) and self._attempt(
                 "saving the state", state.flush_pending, True) is False:
+            logger.info("Close: asking, the library state could not be saved")
             self._ask(ASKING_STATE, state_text(getattr(state, "state_path", "")),
                       KEEP_OPEN_LABEL, CLOSE_UNSAVED_LABEL, self._close_unsaved)
             return
@@ -250,17 +317,21 @@ class CloseFlow(QObject):
         if self._attempt("waiting for the work", controller.owned_settled, True):
             self._allow()
             return
-        self._set(WAITING, self._status_text())
+        jobs = self._jobs()
+        logger.info("Close: waiting for %d", sum(jobs))
+        self._set(WAITING, closing_wait_text(*jobs))
         serial = self._attempt("showing the wait", lambda: self._dialogs.open(WAIT_KIND))
         self._wait_serial = int(serial or 0)
         self._tick_timer.start()
 
-    def _status_text(self) -> str:
-        jobs = self._attempt("counting the work", self._controller.owned_jobs, (0, 0))
-        return closing_wait_text(*jobs)
+    def _jobs(self) -> tuple[int, int]:
+        return self._attempt("counting the work", self._controller.owned_jobs, (0, 0))
 
     @Slot()
     def _tick(self) -> None:
+        if self._state == ASKING_DOWNLOADS:
+            self._follow_downloads()
+            return
         if self._state != WAITING:
             self._tick_timer.stop()
             return
@@ -272,11 +343,13 @@ class CloseFlow(QObject):
                 self._attempt("closing the wait", lambda: self._dialogs.accept(serial))
             self._allow()
             return
-        self._set(WAITING, self._status_text())
+        self._set(WAITING, closing_wait_text(*self._jobs()))
 
     def _allow(self) -> None:
+        logger.info("Close: allowed")
         self._set(ALLOWED, "")
-        self._close_timer.start()
+        if not self._requesting:
+            self._close_timer.start()
 
     @Slot()
     def _close_now(self) -> None:

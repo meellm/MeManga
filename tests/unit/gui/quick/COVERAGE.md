@@ -1740,12 +1740,12 @@ asks; nothing runs on sample data.
 
 | Widget test or row | Qt Quick tests |
 |---|---|
-| `test_app_close_downloads.py::TestCloseQuestion::test_idle_close_asks_nothing_and_shows_no_wait` | `test_close_flow.py::test_nothing_running_closes_on_the_second_request`, `test_no_wait_is_shown_when_the_work_has_ended` |
+| `test_app_close_downloads.py::TestCloseQuestion::test_idle_close_asks_nothing_and_shows_no_wait` | `test_close_flow.py::test_nothing_running_closes_on_the_first_request`, `test_no_wait_is_shown_when_the_work_has_ended` |
 | `test_app_close_downloads.py::TestCloseQuestion::test_keep_downloading_changes_nothing_and_asks_again` | `test_close_flow.py::test_keep_downloading_leaves_everything_as_it_was`, `test_download_work_is_asked_about_with_its_counts` |
 | `test_app_close_downloads.py::TestCloseQuestion::test_held_chapters_only_are_asked_about_and_stop_at_once` | `test_close_flow.py::test_download_work_is_asked_about_with_its_counts`, `test_the_texts_name_both_waiting_and_held` |
 | `test_app_close_downloads.py::TestCloseQuestion::test_a_pending_download_request_is_asked_about_and_queues_nothing` | `test_close_flow.py::test_download_work_is_asked_about_with_its_counts` (listing), `test_download_work_keeps_a_listing_added_while_handling` |
 | `test_app_close_downloads.py::TestCloseQuestion::test_a_finished_request_still_in_the_bus_is_handled_first` | `test_close_flow.py::test_download_work_counts_after_the_published_events` |
-| `test_app_close_downloads.py::TestCloseDrain::test_stop_drops_the_queue_and_records_running_ones_first` | `test_close_flow.py::test_nothing_running_closes_on_the_second_request` (the order), `test_owned_settled_needs_no_job_and_an_empty_queue` |
+| `test_app_close_downloads.py::TestCloseDrain::test_stop_drops_the_queue_and_records_running_ones_first` | `test_close_flow.py::test_nothing_running_closes_on_the_first_request` (the order), `test_owned_settled_needs_no_job_and_an_empty_queue` |
 | `test_app_close_downloads.py::TestCloseDrain::test_a_counted_job_in_flight_is_waited_for` | `test_close_flow.py::test_the_wait_follows_the_work_and_ends_with_it` |
 | `test_app_close_downloads.py::TestCloseDrain::test_a_loop_ended_from_outside_still_waits` | Replaced by design: the flow runs no nested loop (D2); a quit without the window asks nothing and `shutdown` still waits (`test_controller.py::test_shutdown_waits_for_owned_work`) |
 | `test_app_close_downloads.py::TestCloseDrain::test_the_wait_cannot_be_dismissed_and_ends_by_itself` | `tests/qml/test_close_flow.py::test_the_wait_has_no_button_shows_its_text_and_stays_on_escape`, `test_close_flow.py::test_a_wait_closed_from_elsewhere_still_ends` |

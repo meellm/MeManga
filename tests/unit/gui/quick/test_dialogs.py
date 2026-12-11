@@ -158,6 +158,41 @@ def test_holds_a_request_on_top_or_under_another(dialogs):
     assert dialogs.holds(0) is False
 
 
+# S99: an open question can change its message or be taken away.
+def test_update_changes_the_message_of_an_open_question(dialogs):
+    calls, yes, no = _recorder()
+    serial = dialogs.confirm("A", "two left", "OK", on_confirm=yes, on_cancel=no)
+    changes = []
+    dialogs.changed.connect(lambda: changes.append(1))
+    dialogs.update(serial, "two left")
+    dialogs.update(serial + 1, "other")
+    assert changes == [] and dialogs.confirmMessage == "two left"
+    dialogs.update(serial, "one left")
+    assert changes == [1]
+    assert (dialogs.serial, dialogs.depth) == (serial, 1)
+    assert (dialogs.confirmTitle, dialogs.confirmMessage) == ("A", "one left")
+    dialogs.update(dialogs.open("about"), "no message there")
+    dialogs.accept(dialogs.serial)
+    dialogs.accept(serial)
+    assert calls == ["confirm"]
+
+
+def test_dismiss_takes_a_request_away_without_an_answer(dialogs):
+    calls, yes, no = _recorder()
+    first = dialogs.confirm("A", "", "OK", on_confirm=yes, on_cancel=no)
+    second = dialogs.open("about", on_close=no)
+    dialogs.dismiss(first)  # under another one
+    assert (dialogs.depth, dialogs.serial) == (1, second)
+    dialogs.dismiss(second)
+    assert _props(dialogs) == EMPTY
+    changes = []
+    dialogs.changed.connect(lambda: changes.append(1))
+    dialogs.dismiss(second)
+    dialogs.accept(first)
+    dialogs.reject(second)
+    assert calls == [] and changes == []
+
+
 # S43: a notice is the confirm dialog with one button.
 def test_a_notice_has_one_button_and_closes_either_way(dialogs):
     closed = []

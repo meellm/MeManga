@@ -2,9 +2,9 @@
 // bar), the page host below it, dialogs and toasts above both, and the
 // global shortcuts and the mouse's Back button (off while a dialog is
 // open; Ctrl is Command on macOS).
-// A close goes through App.closeFlow, which asks, saves and waits first
-// and closes the window again when it is done. While MeManga draws its
-// own frame (`App.chrome.frameless`, fixed for the run) the window has no
+// A close goes through App.closeFlow, which asks, saves and waits first;
+// after a question or a wait it closes the window again. While MeManga
+// draws its own frame (`App.chrome.frameless`, fixed for the run) the window has no
 // system frame: a 1 px line marks its edge and the resize borders lie
 // over the pages, both only while it is neither maximised nor fullscreen.
 import QtQuick

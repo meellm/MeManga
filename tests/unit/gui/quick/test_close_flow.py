@@ -14,8 +14,8 @@ from PySide6.QtCore import QObject, Signal
 
 from memanga.gui.quick.core import close as close_mod
 from memanga.gui.quick.core.close import (
-    ALLOWED, ASKING_DOWNLOADS, ASKING_SETTINGS, ASKING_STATE, IDLE, WAIT_KIND, WAITING,
-    CloseFlow, last_save_text, settings_text, state_text)
+    ALLOWED, ASKING_DOWNLOADS, ASKING_DRAFT, ASKING_SETTINGS, ASKING_STATE, DRAFT_TEXT, IDLE,
+    WAIT_KIND, WAITING, CloseFlow, last_save_text, settings_text, state_text)
 from memanga.gui.quick.core.dialogs import Dialogs
 from memanga.gui.workers import close_downloads_text, closing_wait_text
 
@@ -147,10 +147,13 @@ def made(qapp):
     flow = CloseFlow(controller, dialogs,
                      save_reading_position=lambda: controller.calls.append("save position"),
                      close_window=lambda: controller.calls.append("close window"),
+                     settings_draft_dirty=lambda: found.dirty,
+                     open_settings=lambda: controller.calls.append("open settings"),
                      timers=make)
     tick, closer = timers
-    return SimpleNamespace(flow=flow, controller=controller, dialogs=dialogs,
-                           calls=controller.calls, tick=tick, closer=closer)
+    found = SimpleNamespace(flow=flow, controller=controller, dialogs=dialogs,
+                            calls=controller.calls, tick=tick, closer=closer, dirty=False)
+    return found
 
 
 def _state(made):
@@ -171,15 +174,25 @@ def _question(made):
 
 
 # 1, 11
-def test_nothing_running_closes_on_the_second_request(made):
+def test_nothing_running_closes_on_the_first_request(made):
     assert (made.tick.interval(), made.tick.isSingleShot()) == (100, False)
     assert (made.closer.interval(), made.closer.isSingleShot()) == (0, True)
-    assert made.flow.request() is False
+    assert made.flow.request() is True
     assert _state(made) == ALLOWED
     assert made.calls == SAVED
     assert made.controller.closing is True
     assert made.dialogs.depth == 0
-    # The window is closed again once the asking handler returned.
+    # The answer closes the window: it is not closed a second time.
+    assert not made.closer.isActive() and not made.tick.isActive()
+    assert made.flow.request() is True
+    assert made.calls == SAVED
+
+
+def test_after_a_question_the_window_is_closed_again_once(made):
+    made.controller.counts["running"] = 1
+    assert made.flow.request() is False
+    _answer(made, close=True)
+    # Once the handler that answered returned.
     assert made.closer.isActive() and "close window" not in made.calls
     made.closer.fire()
     assert made.calls.count("close window") == 1
@@ -229,7 +242,125 @@ def test_keep_downloading_leaves_everything_as_it_was(made):
     assert _state(made) == IDLE
     assert made.calls == ["download work"]
     assert made.controller.closing is False
-    assert not made.closer.isActive()
+    assert not made.closer.isActive() and not made.tick.isActive()
+
+
+# S99: the question follows the queue while it is open.
+def test_the_downloads_question_shows_the_counts_there_are_now(made):
+    made.controller.counts.update(running=1, waiting=2)
+    made.flow.request()
+    serial = made.dialogs.serial
+    changes = []
+    made.dialogs.changed.connect(lambda: changes.append(1))
+    made.tick.fire()
+    assert changes == []
+    made.controller.counts.update(waiting=0)
+    made.tick.fire()
+    assert changes == [1]
+    assert made.dialogs.confirmMessage == close_downloads_text(dict(NO_WORK, running=1))
+    assert (made.dialogs.serial, _state(made)) == (serial, ASKING_DOWNLOADS)
+
+
+def test_the_question_goes_and_the_close_goes_on_when_the_downloads_end(made):
+    made.controller.counts["running"] = 1
+    assert made.flow.request() is False
+    made.controller.counts["running"] = 0
+    made.calls.clear()
+    made.tick.fire()
+    assert (_state(made), made.dialogs.depth) == (ALLOWED, 0)
+    assert made.calls == SAVED
+    assert not made.tick.isActive()
+    made.closer.fire()
+    assert made.calls[-1] == "close window"
+
+
+def test_the_next_question_comes_after_the_withdrawn_one(made):
+    made.controller.counts["running"] = 1
+    made.controller.config.answers = [False]
+    made.flow.request()
+    made.controller.counts["running"] = 0
+    made.tick.fire()
+    assert (_state(made), made.dialogs.depth) == (ASKING_SETTINGS, 1)
+    assert made.dialogs.confirmMessage == settings_text("settings.yaml")
+    assert not made.tick.isActive()
+
+
+def test_a_failed_read_leaves_the_question_to_the_user(made, caplog):
+    def broken():
+        raise RuntimeError("boom")
+
+    made.controller.counts["running"] = 1
+    made.flow.request()
+    made.controller.download_work = broken
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        made.tick.fire()
+    assert (_state(made), made.dialogs.depth) == (ASKING_DOWNLOADS, 1)
+    assert not made.tick.isActive()
+    _answer(made, close=False)
+    assert _state(made) == IDLE
+
+
+# S99: changes on the Settings page that are not saved.
+def test_a_settings_draft_is_asked_about_first_and_keeping_opens_it(made):
+    made.dirty = True
+    made.controller.counts["running"] = 1
+    assert made.flow.request() is False
+    assert _state(made) == ASKING_DRAFT
+    assert _question(made) == ("MeManga", DRAFT_TEXT, "Keep MeManga open",
+                               "Close without saving", True, False)
+    assert made.calls == []
+    _answer(made, close=False)
+    assert _state(made) == IDLE
+    assert made.calls == ["open settings"]
+    assert made.controller.closing is False
+
+
+def test_closing_without_the_draft_goes_on_to_the_downloads(made):
+    made.dirty = True
+    made.controller.counts["running"] = 1
+    made.flow.request()
+    _answer(made, close=True)
+    assert _state(made) == ASKING_DOWNLOADS
+    _answer(made, close=True)
+    assert _state(made) == ALLOWED
+    assert made.calls == SAVED
+    assert made.flow.state_left_unsaved is False
+
+
+# S99: what a report of a close can be read from.
+def test_each_step_is_logged(made, caplog):
+    controller = made.controller
+    made.dirty = True
+    controller.counts.update(running=1, waiting=2)
+    controller.config.answers = [False]
+    controller.state.answers = [False]
+    controller.settled = [False, True]
+    controller.jobs = [(2, 1)]
+    with caplog.at_level(logging.INFO, logger="memanga.gui.quick"):
+        made.flow.request()
+        _answer(made, close=False)
+        made.flow.request()
+        made.flow.request()
+        for _ in range(4):
+            _answer(made, close=True)
+        made.tick.fire()
+    draft = "Close: asking about unsaved settings"
+    assert [r.getMessage() for r in caplog.records] == [
+        "Close requested (idle)", draft, "Close: kept open",
+        "Close requested (idle)", draft, "Close requested (asking_draft)",
+        "Close: asking about downloads (1 running, 2 waiting, 0 listing)",
+        "Close: asking, the reader settings could not be saved",
+        "Close: asking, the library state could not be saved",
+        "Close: waiting for 3", "Close: allowed"]
+
+
+def test_a_close_that_asks_nothing_says_so_in_the_log(made, caplog):
+    made.controller.counts.update(running=1, stopped=True)
+    with caplog.at_level(logging.INFO, logger="memanga.gui.quick"):
+        made.flow.request()
+    assert [r.getMessage() for r in caplog.records] == [
+        "Close requested (idle)", "Close: no download work (worker stopped: True)",
+        "Close: allowed"]
 
 
 # 4
@@ -295,12 +426,13 @@ def test_the_reading_position_is_saved_between_the_two_saves_once(made):
 
 # 7
 def test_a_request_while_the_flow_runs_changes_nothing(made):
+    made.dirty = True
     made.controller.counts["running"] = 1
     made.controller.config.answers = [False]
     made.controller.state.answers = [False]
     made.controller.settled = [False]
     made.flow.request()
-    for expected in (ASKING_DOWNLOADS, ASKING_SETTINGS, ASKING_STATE):
+    for expected in (ASKING_DRAFT, ASKING_DOWNLOADS, ASKING_SETTINGS, ASKING_STATE):
         assert _state(made) == expected
         before, serial, depth = list(made.calls), made.dialogs.serial, made.dialogs.depth
         assert made.flow.request() is False
@@ -372,8 +504,10 @@ def test_a_step_that_raises_is_logged_and_the_close_goes_on(made, caplog):
     controller.worker.stop_downloads = broken
     made.flow._save_reading_position = broken
     made.flow._close_window = broken
+    made.dirty = True  # a question, so the window is closed again after it
     with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
         assert made.flow.request() is False
+        _answer(made, close=True)
         made.closer.fire()
     assert _state(made) == ALLOWED
     failed = [r.getMessage() for r in caplog.records]
@@ -408,7 +542,7 @@ def test_a_stop_that_raises_does_not_stop_the_close(made, caplog):
 
     flow = _flow_with(made, broken, lambda: made.calls.append("stop more"))
     with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
-        assert flow.request() is False
+        assert flow.request() is True
     assert flow.property("state") == ALLOWED
     assert "stop more" in made.calls and "settled?" in made.calls
     assert "Closing: stopping the online chapters failed" in [
@@ -422,8 +556,9 @@ def test_a_question_that_cannot_be_asked_goes_on(made, monkeypatch, caplog):
     made.controller.counts["running"] = 1
     monkeypatch.setattr(made.dialogs, "confirm", broken)
     with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
-        made.flow.request()
+        assert made.flow.request() is True
     assert _state(made) == ALLOWED
+    assert not made.tick.isActive()
     assert "Closing: asking failed" in [r.getMessage() for r in caplog.records]
 
 

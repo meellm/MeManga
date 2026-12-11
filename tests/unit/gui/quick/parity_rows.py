@@ -107,7 +107,7 @@ ROWS: dict[str, tuple[str, ...] | str] = {
         "tests/unit/gui/quick/test_close_flow.py::test_a_state_that_cannot_be_saved_asks_and_only_closing_marks_it",
     ),
     "SH24": (
-        "tests/unit/gui/quick/test_close_flow.py::test_nothing_running_closes_on_the_second_request",
+        "tests/unit/gui/quick/test_close_flow.py::test_nothing_running_closes_on_the_first_request",
     ),
     "SH25": (
         "tests/unit/gui/quick/test_settings_data_vm.py::test_import_merge_reads_writes_reloads_and_toasts",

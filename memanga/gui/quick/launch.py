@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+from functools import partial
 from pathlib import Path
 from typing import Callable
 
@@ -263,12 +264,14 @@ def build_services(config, state, settings=None, *, backend: bool = False,
                                       appearance=services.appearance)
     if services.controller is not None:
         # Closing the window asks, saves and waits first (App.closeFlow);
-        # its last step closes the window again.
+        # after a question or a wait its last step closes it again.
         services.close_flow = CloseFlow(
             services.controller, services.dialogs,
             save_reading_position=services.reader.save_reading_position,
             close_window=services.chrome.close,
-            stop_work=(services.seams.read_online.stop_all,))
+            stop_work=(services.seams.read_online.stop_all,),
+            settings_draft_dirty=partial(getattr, services.settings_page, "dirty"),
+            open_settings=partial(services.nav.openSettings, ""))
     register_reloads(services)
     return services
 
