@@ -72,10 +72,18 @@ class OnlineReading:
 
     def start(self, manga: dict, entry: dict, done: Callable[[Path], None],
               failed: Callable[[str], None],
-              progress: Callable[[int, int], None] | None = None) -> None:
+              progress: Callable[[int, int], None] | None = None,
+              page: Callable[[int, int, Path, int, int], None] | None = None,
+              ended: Callable[[str], None] | None = None) -> None:
         """Ask for the chapter's folder; ``done(folder)`` or ``failed(text)``
         follow (perhaps at once), ``progress(current, total)`` while its pages
-        arrive. Any earlier request is cancelled."""
+        arrive. Any earlier request is cancelled.
+
+        ``page(index, total, path, width, height)`` gets each page as soon
+        as it can be shown; from the first one on ``folder`` is the
+        chapter's. ``ended(text)`` follows instead of ``failed`` when the
+        request fails after that: the pages given stay until
+        :meth:`let_go`."""
         self.cancel()
         self._serial += 1
         serial = self._serial
@@ -101,7 +109,23 @@ class OnlineReading:
             if serial == self._serial and self._waiting and progress is not None:
                 progress(current, total)
 
-        token = self._seam.open(dict(manga), dict(entry), answered, refused, progress=pages)
+        def arrived(_token: int, index: int, total: int, path: Path, width: int,
+                    height: int) -> None:
+            if serial != self._serial or not self._waiting:
+                return
+            self.folder = Path(path).parent
+            page(index, total, Path(path), width, height)
+
+        def broke_off(_token: int, text: str) -> None:
+            if serial != self._serial or not self._waiting:
+                return
+            self._waiting = False
+            self._token = None
+            ended(str(text))
+
+        token = self._seam.open(dict(manga), dict(entry), answered, refused, progress=pages,
+                                page=arrived if page is not None else None,
+                                ended=broke_off if ended is not None else None)
         if self._waiting:
             self._token = token
 

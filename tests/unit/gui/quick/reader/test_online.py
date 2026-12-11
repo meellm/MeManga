@@ -244,6 +244,77 @@ def test_no_seam_reads_nothing_online(make_session, state, online, quick_open):
     assert OnlineReading().readable(state, ONLINE_MANGA, TITLE, set()) == []
 
 
+# ── pages as they arrive (OnlineReading) ────────────────────────────
+
+
+def _reading(online):
+    """OnlineReading over the held fake; everything it is told, in order."""
+    online.seam.hold = True
+    reading = OnlineReading(online.seam, defer=online.later.append)
+    told = []
+
+    def start():
+        reading.start(ONLINE_MANGA, {"number": "4"},
+                      lambda folder: told.append(("done", folder)),
+                      lambda text: told.append(("failed", text)),
+                      page=lambda *page: told.append(("page", *page)),
+                      ended=lambda text: told.append(("ended", text)))
+
+    start()
+    return reading, told, start
+
+
+def test_the_folder_is_the_reader_s_from_the_first_page(online):
+    reading, told, _start = _reading(online)
+    assert reading.folder is None
+    page = online.folder / "page_000.png"
+    online.seam.give_page(0, 3, page, 20, 30)
+    assert told == [("page", 0, 3, page, 20, 30)]
+    assert reading.folder == online.folder
+    online.seam.release_pending()
+    assert told[1:] == [("done", online.folder)]
+    reading.let_go(now=True)
+    assert online.seam.released == [online.folder] and reading.folder is None
+
+
+def test_a_chapter_that_breaks_off_keeps_its_pages(online):
+    reading, told, _start = _reading(online)
+    online.seam.give_page(0, 3, online.folder / "page_000.png")
+    online.seam.end("The source did not answer.")
+    assert told[1:] == [("ended", "The source did not answer.")]
+    assert reading.folder == online.folder and online.seam.released == []
+    reading.cancel()  # it was over: nothing to cancel
+    assert online.seam.cancelled == []
+
+
+def test_a_cancelled_request_forwards_nothing(online):
+    reading, told, _start = _reading(online)
+    reading.cancel()
+    online.seam.give_page(0, 3, online.folder / "page_000.png")
+    online.seam.end("The source did not answer.")
+    assert told == [] and reading.folder is None
+
+
+def test_a_replaced_request_forwards_nothing(online):
+    reading, told, start = _reading(online)
+    first = online.seam._last
+    start()
+    assert online.seam.cancelled == [1]
+    token, page, ended = first
+    page(token, 0, 3, online.folder / "page_000.png", 20, 30)
+    ended(token, "The source did not answer.")
+    assert told == [] and reading.folder is None
+    online.seam.give_page(1, 3, online.folder / "page_001.png")
+    assert [what[:2] for what in told] == [("page", 1)]
+
+
+def test_a_caller_without_pages_asks_for_none(online):
+    online.seam.hold = True
+    reading = OnlineReading(online.seam, defer=online.later.append)
+    reading.start(ONLINE_MANGA, {"number": "4"}, lambda folder: None, lambda text: None)
+    assert online.seam._last == (1, None, None)
+
+
 # ── the view-model's side ───────────────────────────────────────────
 
 TAIL = " · not added to your downloads"

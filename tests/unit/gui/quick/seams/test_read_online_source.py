@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import io
 import itertools
 import logging
 import shutil
@@ -15,13 +16,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 
 from memanga.downloader.errors import DownloaderError, SourceUnavailableError
 from memanga.gui.quick.seams import read_online as ro
 from memanga.gui.quick.seams.read_online import FakeReadOnline, SourceReadOnline
 
-# The seam's run id in these tests: an open's folders are "<RUN>-<token>"
-# and "w<RUN>-<token>".
+# The seam's run id in these tests: an open's folder is "<RUN>-<token>".
 RUN = "0123456789abcdef"
 ENTRY = {"number": "12.5", "url": "https://source.test/12.5", "source": "source.test"}
 MANGA = {"title": "Berserk", "sources": [{"url": "https://primary.test/b",
@@ -41,27 +42,42 @@ def _inline(fn, done, failed):
         done(result)
 
 
+def _png(width, height):
+    data = io.BytesIO()
+    Image.new("RGB", (width, height), "white").save(data, "PNG")
+    return data.getvalue()
+
+
+PAGE = _png(20, 30)
+PAGES = ["page_000.png", "page_001.png", "page_002.png"]
+
+
 class Fetch:
-    """The engine's ``download_chapter`` for an image format: pages into
-    ``output_dir/<title>/Chapter <n>``, progress per page, a cancel raises."""
+    """The engine's ``download_chapter`` with ``page_dir``: each page is
+    written there, announced and counted; a cancel raises. ``error`` is
+    raised after ``saved`` pages; ``between`` runs after each page."""
 
     def __init__(self, pages=3):
         self.pages = pages
         self.calls = []
         self.error = None
+        self.saved = 0
+        self.between = lambda: None
 
     def __call__(self, manga, chapter, output_dir, **options):
         self.calls.append((manga, chapter, output_dir, options))
-        for page in range(1, self.pages + 1):
+        folder = options["page_dir"]
+        for index in range(self.pages):
             if options["cancel_event"].is_set():
                 raise InterruptedError("Download cancelled")
-            options["progress_callback"](page, self.pages)
-        if self.error is not None:
-            raise self.error
-        folder = output_dir / manga["title"] / f"Chapter {chapter.number}"
-        folder.mkdir(parents=True)
-        for page in range(1, self.pages + 1):
-            (folder / f"{page:03d}.jpg").write_bytes(b"page")
+            if self.error is not None and index >= self.saved:
+                raise self.error
+            folder.mkdir(parents=True, exist_ok=True)
+            path = folder / f"page_{index:03d}.png"
+            path.write_bytes(PAGE)
+            options["on_page"](index, self.pages, path)
+            options["progress_callback"](index + 1, self.pages)
+            self.between()
         return folder
 
 
@@ -97,11 +113,6 @@ def seam(controller, root, fetch, clock):
 def _folder(root, token):
     """The chapter folder of this run's ``token``."""
     return root / f"{RUN}-{token}"
-
-
-def _work(root, token):
-    """The work folder of this run's ``token``."""
-    return root / f"w{RUN}-{token}"
 
 
 def _ready(seam):
@@ -169,16 +180,14 @@ def test_the_pages_land_in_the_token_s_folder(seam, root, fetch, controller, tmp
     token, answers = _open(seam)
     folder = _folder(root, token)
     assert answers == [("done", token, folder)]
-    assert sorted(p.name for p in folder.iterdir()) == ["001.jpg", "002.jpg", "003.jpg"]
-    assert not _work(root, token).exists()
+    assert _pages(folder) == PAGES
+    assert [p.name for p in root.iterdir()] == [folder.name]
     ((manga, chapter, output_dir, options),) = fetch.calls
-    assert output_dir == _work(root, token)
+    assert output_dir == options["page_dir"] == folder
     assert (chapter.number, chapter.url, chapter.source) == (
         "12.5", "https://source.test/12.5", "source.test")
-    # Nothing recorded and nothing delivered: no state, no template, no hook.
-    assert options["state"] is None
-    assert options["output_format"] == "jpg"
-    assert options["naming_template"] is None and options["post_processing"] is None
+    # Nothing recorded and nothing delivered: no state, no hook.
+    assert options["state"] is None and options["post_processing"] is None
     assert options["allow_partial"] is False
     assert isinstance(options["cancel_event"], threading.Event)
     # Nothing written outside the cache root.
@@ -214,7 +223,7 @@ def test_a_failure_cleans_up_and_says_why(seam, root, fetch):
     fetch.error = RuntimeError("HTTP 500")
     token, answers = _open(seam)
     assert answers == [("failed", token, "This chapter could not be opened online: HTTP 500")]
-    assert not _folder(root, token).exists() and not _work(root, token).exists()
+    assert not _folder(root, token).exists()
 
 
 def test_a_source_asking_to_wait_says_so(seam, fetch):
@@ -286,7 +295,7 @@ def test_a_cancel_stops_the_fetch_and_nothing_answers(seam, root, fetch):
     later[0]()
     assert fetch.calls[0][3]["cancel_event"].is_set()
     assert answers == []
-    assert not _folder(root, token).exists() and not _work(root, token).exists()
+    assert not _folder(root, token).exists()
 
 
 def _through_the_task_runner(controller, root, fetch, clock, event_bus, inline=True):
@@ -363,6 +372,140 @@ def test_progress_of_a_running_open_follows_the_clock(seam, event_bus, clock):
     assert seen == [1, 3, 5]
 
 
+# ── pages as they arrive ────────────────────────────────────────────
+
+
+def _open_paged(seam, ended=True):
+    """An open that takes pages; everything it is told, in order."""
+    told = []
+    options = {"ended": lambda t, text: told.append(("ended", text))} if ended else {}
+    token = seam.open(MANGA, ENTRY, lambda t, folder: told.append(("done", folder)),
+                      lambda t, text: told.append(("failed", text)),
+                      page=lambda t, index, total, path, width, height: told.append(
+                          ("page", index, total, path.name, width, height)), **options)
+    return token, told
+
+
+def _arrivals(*indexes):
+    return [("page", index, 3, PAGES[index], 20, 30) for index in indexes]
+
+
+def test_each_page_is_given_once_and_before_the_answer(controller, root, fetch, clock,
+                                                       event_bus):
+    seam, _worker = _through_the_task_runner(controller, root, fetch, clock, event_bus)
+    token, told = _open_paged(seam)
+    assert told == []  # published from the fetch's thread, given on the GUI's
+    event_bus.poll()
+    assert told == [*_arrivals(0, 1, 2), ("done", _folder(root, token))]
+
+
+def test_pages_are_given_while_the_chapter_is_fetched(bg, root, fetch, runner, event_bus):
+    counts = []
+    token, told = _open_paged(bg)
+    fetch.between = lambda: (event_bus.poll(), counts.append(len(told)))
+    answer = runner.take()
+    assert counts == [1, 2, 3] and told == _arrivals(0, 1, 2)
+    answer()
+    assert told[3:] == [("done", _folder(root, token))]
+
+
+def test_an_answer_before_the_page_events_brings_the_pages_first(seam, root, event_bus):
+    token, told = _open_paged(seam)  # answered before the bus is polled
+    expected = [*_arrivals(0, 1, 2), ("done", _folder(root, token))]
+    assert told == expected
+    event_bus.poll()  # the events come late: nothing is given twice
+    assert told == expected
+
+
+def test_a_failure_before_any_page_is_a_failed_open(seam, root, fetch):
+    fetch.error = RuntimeError("HTTP 500")
+    token, told = _open_paged(seam)
+    assert told == [("failed", "This chapter could not be opened online: HTTP 500")]
+    assert not _folder(root, token).exists() and seam._held == set()
+
+
+def test_a_failure_after_a_page_keeps_the_pages(bg, root, fetch, runner):
+    fetch.error, fetch.saved = OSError("connection reset"), 2
+    token, told = _open_paged(bg)
+    runner.work()
+    folder = _folder(root, token)
+    assert told[:2] == _arrivals(0, 1) and len(told) == 3
+    assert told[2][0] == "ended"
+    assert told[2][1].startswith("This chapter could not be opened online")
+    bg.clear_cache()
+    runner.work()
+    assert _pages(folder) == PAGES[:2]  # held by the reader
+    bg.release(folder)
+    runner.work()
+    assert not folder.exists()
+
+
+def test_a_failure_after_a_page_without_ended_is_a_failed_open(seam, root, fetch):
+    fetch.error, fetch.saved = OSError("connection reset"), 2
+    token, told = _open_paged(seam, ended=False)
+    assert [what[0] for what in told] == ["failed"]
+    assert not _folder(root, token).exists() and seam._held == set()
+
+
+def test_a_cancel_after_a_page_ends_the_pages_and_deletes_the_folder(bg, root, fetch, runner,
+                                                                     event_bus, removals):
+    token, told = _open_paged(bg)
+    folder = _folder(root, token)
+
+    def first_page_only():
+        event_bus.poll()
+        bg.cancel(token)
+
+    fetch.between = first_page_only
+    runner.work()
+    event_bus.poll()
+    assert told == _arrivals(0)
+    assert not folder.exists() and removals.on_gui() == []
+    assert bg._page == {} and bg._given == {} and bg._working == set()
+
+
+def test_a_cancel_after_the_fetch_broke_off_deletes_its_pages(bg, root, fetch, runner,
+                                                              removals):
+    fetch.error, fetch.saved = OSError("connection reset"), 1
+    token, told = _open_paged(bg)
+    answer = runner.take()  # its pages are kept for the reader...
+    assert _pages(_folder(root, token)) == PAGES[:1]
+    bg.cancel(token)  # ...which moved on before the answer
+    answer()
+    runner.work()
+    assert told == [] and not _folder(root, token).exists()
+    assert removals.on_gui() == []
+
+
+def test_a_page_qt_cannot_read_becomes_a_jpeg(tmp_path, monkeypatch):
+    from memanga.gui.quick.reader import page_files
+
+    monkeypatch.setattr(page_files, "page_file_size", lambda path: None)
+    page = tmp_path / "page_004.webp"
+    page.write_bytes(PAGE)
+    shown = tmp_path / "page_004.jpg"
+    assert ro._showable(page) == (shown, 20, 30)
+    assert shown.read_bytes().startswith(b"\xff\xd8")
+    assert [p.name for p in tmp_path.glob("page_*")] == [shown.name]
+
+
+def test_a_page_nothing_can_read_is_given_without_a_size(tmp_path):
+    page = tmp_path / "page_000.jpg"
+    page.write_bytes(b"not an image")
+    assert ro._showable(page) == (page, 0, 0)
+    assert page.read_bytes() == b"not an image"
+
+
+def test_the_fake_gives_pages_and_breaks_off(tmp_path):
+    fake = FakeReadOnline(tmp_path)
+    fake.hold = True
+    token, told = _open_paged(fake)
+    fake.give_page(1, 3, tmp_path / PAGES[1], 20, 30)
+    fake.end("The source did not answer.")
+    fake.release_pending()
+    assert told == [*_arrivals(1), ("ended", "The source did not answer.")]
+
+
 # ── its folders ─────────────────────────────────────────────────────
 
 
@@ -406,20 +549,20 @@ def test_the_first_open_empties_only_its_own_root(controller, root, tmp_path, fe
     assert sibling.exists()
 
 
-def test_clear_cache_keeps_held_and_in_work_folders(seam, root):
+def test_clear_cache_keeps_held_and_arriving_folders(seam, root):
     _token, answers = _open(seam)
     held = answers[0][2]
     later = []
     seam._run = lambda fn, done, failed: later.append(fn)
     fetching, _answers = _open(seam)
-    work = _work(root, fetching)
-    work.mkdir()
+    arriving = _folder(root, fetching)
+    arriving.mkdir()
     for stray in ("99", "w98"):
         (root / stray).mkdir()
     seam.clear_cache()
     assert len(later) == 2  # the fetch, and the clear handed to the background
     later.pop()()
-    assert sorted(p.name for p in root.iterdir()) == sorted([held.name, work.name])
+    assert sorted(p.name for p in root.iterdir()) == sorted([held.name, arriving.name])
 
 
 def test_the_fake_answers_at_once(tmp_path):
@@ -533,9 +676,6 @@ def _pages(folder):
     return sorted(p.name for p in folder.iterdir())
 
 
-PAGES = ["001.jpg", "002.jpg", "003.jpg"]
-
-
 def test_the_namespace_is_the_config_folder_s_hash(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     folder = tmp_path / "library"
@@ -566,12 +706,12 @@ def test_each_library_reads_online_in_its_own_folder(tmp_path, monkeypatch, fetc
     assert first == second == 1
     held_one, held_two = one_answers[0][2], two_answers[0][2]
     assert (held_one, held_two) == (_folder(one.root, 1), _folder(two.root, 1))
-    assert [call[2] for call in fetch.calls] == [_work(one.root, 1), _work(two.root, 1)]
+    assert [call[2] for call in fetch.calls] == [held_one, held_two]
 
     stray = two.root / "99"
     stray.mkdir()
     (stray / "page.png").write_bytes(b"x" * 300)
-    assert one.cache_bytes() == 3 * len(b"page")
+    assert one.cache_bytes() == 3 * len(PAGE)
     one.clear()
     one.clear_cache()
     assert _pages(held_two) == PAGES and stray.is_dir()
@@ -608,7 +748,7 @@ def test_the_first_open_does_not_wait_and_the_leftovers_still_go(controller, roo
     assert sorted(p.name for p in root.iterdir()) == sorted(
         [_folder(root, first).name, _folder(root, second).name])
     assert _pages(_folder(root, first)) == PAGES
-    assert (_folder(root, first) / "001.jpg").read_bytes() == b"page"
+    assert (_folder(root, first) / PAGES[0]).read_bytes() == PAGE
     assert filled == [False, False]
     assert removals.calls and removals.on_gui() == []
 
@@ -658,8 +798,8 @@ def test_release_deletes_in_the_background_only_its_own(bg, root, runner, remova
 
 def test_a_failed_fetch_cleans_up_on_its_own_thread(controller, root, runner, removals):
     def broken(manga, chapter, output_dir, **options):
-        (output_dir / "Berserk").mkdir(parents=True)
-        _folder(root, 1).mkdir()  # a partial result
+        output_dir.mkdir(parents=True)
+        (output_dir / PAGES[0]).write_bytes(b"half a pa")
         raise OSError("connection reset")
 
     seam = SourceReadOnline(controller, root=root, defer=_now, run=runner, fetch=broken,
@@ -668,9 +808,8 @@ def test_a_failed_fetch_cleans_up_on_its_own_thread(controller, root, runner, re
     runner.work()
     assert [answer[:2] for answer in answers] == [("failed", token)]
     assert answers[0][2].startswith("This chapter could not be opened online")
-    assert not _folder(root, 1).exists() and not _work(root, 1).exists()
-    assert {path.name for path, _gui in removals.calls} >= {_folder(root, 1).name,
-                                                            _work(root, 1).name}
+    assert not _folder(root, 1).exists()
+    assert _folder(root, 1) in [path for path, _gui in removals.calls]
     assert removals.on_gui() == []
 
 
@@ -703,13 +842,13 @@ def test_an_open_reserved_while_a_clear_runs_keeps_its_folder(bg, root, runner, 
     _held, answers = _open(bg)
     runner.work()
     (root / "10").mkdir()
-    _work(root, 2).mkdir()  # the next open's work folder, being written
+    _folder(root, 2).mkdir()  # the next open's folder, being written
     reserved = []
     removals.before["10"] = lambda: reserved.append(_open(bg)[0])
     bg.clear_cache()
-    runner.take()()  # the clear: it listed the work folder before the open was made
+    runner.take()()  # the clear: it listed the folder before the open was made
     assert reserved == [2]
-    assert not (root / "10").exists() and _work(root, 2).is_dir()
+    assert not (root / "10").exists() and _folder(root, 2).is_dir()
     assert _folder(root, 1).is_dir()
 
 
@@ -727,17 +866,18 @@ def test_a_fetch_answering_during_a_clear_keeps_its_folder(bg, root, runner, rem
     assert not (root / "10").exists()
 
 
-def test_a_cancelled_fetch_keeps_its_work_folder_until_it_answers(bg, root, runner):
+def test_a_cancelled_fetch_keeps_its_folder_until_it_answers(bg, root, runner):
     token, answers = _open(bg)
-    work = _work(root, token)
-    work.mkdir(parents=True)
-    (work / "001.jpg").write_bytes(b"page")
+    folder = _folder(root, token)
+    folder.mkdir(parents=True)
+    (folder / PAGES[0]).write_bytes(PAGE)
     bg.cancel(token)
     bg.clear_cache()
     runner.take(-1)()  # the clear, before the fetch job ran
-    assert (work / "001.jpg").exists()
+    bg.release(folder)  # the reader that showed its pages lets it go
+    assert (folder / PAGES[0]).exists()
     runner.work()  # the fetch sees the cancel and removes its own folder
-    assert not work.exists() and answers == []
+    assert not folder.exists() and answers == []
 
 
 # ── one folder name per open of one run ─────────────────────────────
@@ -810,13 +950,14 @@ def test_a_clear_holding_a_stale_name_never_meets_the_first_open(controller, roo
         held.append(resume.wait(10))
 
     def fetch(manga, chapter, output_dir, **options):
-        folder = output_dir / manga["title"] / f"Chapter {chapter.number}"
+        folder = options["page_dir"]
         folder.mkdir(parents=True)
-        for page in (1, 2, 3):
-            (folder / f"{page:03d}.jpg").write_bytes(b"page")
+        for index, name in enumerate(PAGES):
+            (folder / name).write_bytes(PAGE)
+            options["on_page"](index, len(PAGES), folder / name)
             with seam._lock:
                 doomed_seen.append(set(seam._doomed))
-            if page == 1:
+            if index == 0:
                 writing.set()
                 assert go.wait(10)
         return folder
@@ -841,7 +982,7 @@ def test_a_clear_holding_a_stale_name_never_meets_the_first_open(controller, roo
     token, answers = _open(seam)  # the run's first open
     assert [fn for fn, _thread in threads.started][:2] == [seam._sweep, seam._sweep]
     assert len(threads.started) == 3  # the clear, the first open's sweep, the fetch
-    work, folder = _work(root, token), _folder(root, token)
+    folder = _folder(root, token)
     if when == "after-the-first-sweep":
         threads.join(1)  # the first open's sweep runs to its end...
         threads.join(2)  # ...and the fetch too, while the clear is held
@@ -854,13 +995,12 @@ def test_a_clear_holding_a_stale_name_never_meets_the_first_open(controller, roo
     assert held == [True]
     assert answers == [("done", token, folder)]
     assert _pages(folder) == PAGES
-    assert (folder / "001.jpg").read_bytes() == b"page"
-    assert not work.exists()
+    assert (folder / PAGES[0]).read_bytes() == PAGE
     assert not (root / "1").exists() and not (root / "w1").exists()
     assert claimed in claims
-    assert {work.name, folder.name}.isdisjoint(claims)
+    assert folder.name not in claims
     assert len(doomed_seen) == 3
-    assert all({work.name, folder.name}.isdisjoint(seen) for seen in doomed_seen)
+    assert all(folder.name not in seen for seen in doomed_seen)
     assert seam._doomed == set()
     assert removals.on_gui() == []
 
@@ -879,16 +1019,14 @@ def test_another_run_s_names_are_leftovers_this_run_s_are_owned(controller, root
         assert not any(path.exists() for path in others)
 
     token, answers = _open(seam)
-    work, folder = _work(root, token), _folder(root, token)
-    work.mkdir(parents=True)
-    folder.mkdir()
+    folder = _folder(root, token)
+    folder.mkdir(parents=True)
     sweep()  # pending, not started
-    assert work.is_dir() and folder.is_dir()
-    folder.rmdir()
+    assert folder.is_dir()
     deferred.pop()()  # it starts: the fetch is handed over, not run
     assert token in seam._working
     sweep()  # working
-    assert work.is_dir()
+    assert folder.is_dir()
     runner.work()
     assert answers == [("done", token, folder)] and folder in seam._held
     sweep()  # held by the reader
@@ -987,8 +1125,7 @@ def test_stop_all_stops_every_open_and_nothing_answers(bg, root, runner, fetch):
     assert all(stop.is_set() for stop in stops)
     runner.work()  # the fetches see the stop and end
     assert first_answers == [] and second_answers == []
-    assert not any(path.exists() for token in (1, 2)
-                   for path in (_folder(root, token), _work(root, token)))
+    assert not any(_folder(root, token).exists() for token in (1, 2))
     assert bg._working == set() and bg._held == set() and bg._doomed == set()
     bg.stop_all()  # again: nothing more happens
     assert runner.jobs == []

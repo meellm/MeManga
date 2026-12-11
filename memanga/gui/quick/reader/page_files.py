@@ -206,6 +206,15 @@ def _probe_size(device) -> Optional[Tuple[int, int]]:
     return (size.width(), size.height())
 
 
+def page_file_size(path: Path) -> Optional[Tuple[int, int]]:
+    """Natural size of the image file *path*, as _probe_size answers it.
+    Safe on any thread."""
+    try:
+        return _probe_size(str(path))
+    except Exception:
+        return None
+
+
 def _probe_bytes(data: bytes) -> Optional[Tuple[int, int]]:
     buf = QBuffer()
     buf.setData(QByteArray(data))
@@ -608,10 +617,7 @@ def index_chapter_folder(folder: Path, cancelled=None) -> List[PageRef]:
                    if f.suffix.lower() in IMAGE_EXTENSIONS)
     for f in files:
         _check(cancelled)
-        try:
-            size = _probe_size(str(f))
-        except Exception:
-            size = None
+        size = page_file_size(f)
         if size is None:
             continue
         pages.append(PageRef(f, KIND_IMAGE, width=size[0], height=size[1]))

@@ -1077,6 +1077,110 @@ class TestPartialChapterTolerance:
 # ─────────────────────────────────────────────────────────────────────────
 
 
+class TestPagesIntoAFolder:
+    """``page_dir`` and ``on_page``: reading a chapter while it arrives."""
+
+    _manga = {"title": "X", "url": "https://cdn.test/x", "source": "cdn.test"}
+
+    @pytest.fixture(autouse=True)
+    def _no_waits(self, monkeypatch):
+        import memanga.downloader as dl
+        monkeypatch.setattr(dl.chapter.time, "sleep", lambda s: None)
+
+    def _run(self, monkeypatch, tmp_path, scraper, state=None, **kwargs):
+        import memanga.downloader as dl
+        from memanga.downloader import download_chapter
+        monkeypatch.setattr(dl.chapter, "get_scraper", lambda d: scraper)
+        return download_chapter(self._manga, _partial_chapter(),
+                                tmp_path / "out", state=state, **kwargs)
+
+    def test_the_pages_land_in_the_folder_and_nothing_else_happens(
+            self, tmp_path, fake_state, monkeypatch):
+        import memanga.downloader as dl
+        hooks = []
+        monkeypatch.setattr(dl.chapter, "_run_post_processing",
+                            lambda *a, **k: hooks.append(a))
+        folder = tmp_path / "cache" / "pages"
+        seen = []
+        got = self._run(monkeypatch, tmp_path, _PartialScraper(3, set()),
+                        fake_state, output_format="epub", page_dir=folder,
+                        on_page=lambda *page: seen.append(page))
+        assert got == folder
+        names = ["page_000.jpg", "page_001.jpg", "page_002.jpg"]
+        assert sorted(p.name for p in folder.iterdir()) == names
+        assert sorted(seen) == [(i, 3, folder / name)
+                                for i, name in enumerate(names)]
+        assert not (tmp_path / "out").exists() and hooks == []
+
+    def test_a_page_is_announced_before_it_is_counted(self, tmp_path,
+                                                      monkeypatch):
+        calls = []
+        self._run(monkeypatch, tmp_path, _PartialScraper(2, set()),
+                  page_dir=tmp_path / "pages",
+                  on_page=lambda index, total, path: calls.append(
+                      ("page", path.exists())),
+                  progress_callback=lambda done, total: calls.append(done))
+        assert calls == [("page", True), 1, ("page", True), 2]
+
+    def test_a_page_saved_by_a_retry_is_announced_then(self, tmp_path,
+                                                       monkeypatch):
+        scraper = _PartialScraper(3, {1})
+        original, seen = scraper.download_image, []
+
+        def second_time_lucky(url, path):
+            saved = original(url, path)
+            if url.endswith("/p1.jpg"):
+                scraper._fail.clear()
+            return saved
+
+        monkeypatch.setattr(scraper, "download_image", second_time_lucky)
+        self._run(monkeypatch, tmp_path, scraper, max_retries=1,
+                  page_dir=tmp_path / "pages",
+                  on_page=lambda index, total, path: seen.append(index))
+        assert sorted(seen[:2]) == [0, 2] and seen[2:] == [1]
+
+    def test_a_failed_page_is_never_announced_and_the_folder_stays(
+            self, tmp_path, monkeypatch):
+        from memanga.downloader import DownloaderError
+        folder, seen = tmp_path / "pages", []
+        with pytest.raises(DownloaderError) as exc:
+            self._run(monkeypatch, tmp_path, _PartialScraper(3, {1}),
+                      max_retries=1, page_dir=folder,
+                      on_page=lambda index, total, path: seen.append(index))
+        assert exc.value.failed_pages == [2]
+        assert sorted(seen) == [0, 2]
+        assert sorted(p.name for p in folder.iterdir()) == [
+            "page_000.jpg", "page_002.jpg"]
+
+    def test_a_failing_callback_does_not_fail_the_chapter(
+            self, tmp_path, monkeypatch, caplog):
+        def broken(index, total, path):
+            raise RuntimeError("the reader is gone")
+
+        folder = tmp_path / "pages"
+        assert self._run(monkeypatch, tmp_path, _PartialScraper(2, set()),
+                         page_dir=folder, on_page=broken) == folder
+        assert caplog.text.count("Page callback failed") == 2
+
+    def test_a_cancel_leaves_the_pages_to_the_caller(self, tmp_path,
+                                                     monkeypatch):
+        import threading
+        cancel, folder = threading.Event(), tmp_path / "pages"
+        with pytest.raises(InterruptedError):
+            self._run(monkeypatch, tmp_path, _PartialScraper(2, set()),
+                      page_dir=folder, cancel_event=cancel,
+                      on_page=lambda *page: cancel.set())
+        assert list(folder.iterdir())
+
+    def test_on_page_without_a_folder_keeps_the_output(self, tmp_path,
+                                                       monkeypatch):
+        seen = []
+        out = self._run(monkeypatch, tmp_path, _PartialScraper(2, set()),
+                        on_page=lambda index, total, path: seen.append(index))
+        assert out.suffix == ".pdf" and out.is_file()
+        assert sorted(seen) == [0, 1]
+
+
 class _InvalidPageScraper(_PartialScraper):
     """Reports success for every page, but writes ``bodies[idx]`` instead
     of a JPEG for the chosen indexes. ``bad_attempts`` limits how many
