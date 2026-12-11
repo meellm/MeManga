@@ -984,6 +984,16 @@ Module {
             name: "activate"
             Parameter { name: "num"; type: "QString" }
         }
+        Method {
+            name: "menuFor"
+            type: "QVariantList"
+            Parameter { name: "num"; type: "QString" }
+        }
+        Method {
+            name: "act"
+            Parameter { name: "num"; type: "QString" }
+            Parameter { name: "item"; type: "QString" }
+        }
     }
     Component {
         name: "CloseFlow"

@@ -3,9 +3,10 @@ pragma ComponentBehavior: Bound
 // unread count, "Download from chapter…", "Mark all read" and the sort
 // pill (the pills on their own line, right-aligned, when the header does
 // not fit), the filter chips, the list, a text when there is nothing to
-// list, and under a long list "Showing the latest 12 · Show all N". Tab
-// order: the download pill, "Mark all read", the sort pill, the chips,
-// the list, the current row's buttons, the link.
+// list, and under a long list "Showing the latest 12 · Show all N". A
+// chapter's menu opens over the list. Tab order: the download pill, "Mark
+// all read", the sort pill, the chips, the list, the current row's
+// buttons, the link.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -33,6 +34,17 @@ Column {
                                   choice => choice.value === chapters.sort))
                             : -1
         menu.openAt(pill, 0, pill.height + 4, index)
+    }
+    // Focus after the chapter menu a key opened: its row, or the filters
+    // when the list no longer shows any.
+    function refocus(num) {
+        if (!visible || App.dialogs.depth > 0)
+            return
+        const index = chapters.model.rowOf(num)
+        if (chapterList.count > 0)
+            chapterList.takeFocus(index >= 0 ? index : Math.max(0, chapterList.view.currentIndex))
+        else
+            chips.focusChip(0)
     }
 
     objectName: "chaptersSection"
@@ -169,6 +181,25 @@ Column {
         chapters: root.chapters
         scroller: root.scroller
         frameTop: root.contentTop + y
+        // Placed in the list, not in the row: a row scrolled out of view
+        // may go while its menu is open.
+        onMenuRequested: (num, anchor, x, y, fromKeyboard) => {
+            const at = anchor.mapToItem(chapterList, x, y)
+            chapterMenu.openFor(num, chapterList, at.x, at.y, fromKeyboard)
+        }
+    }
+
+    ChapterMenu {
+        id: chapterMenu
+
+        pal: root.pal
+        chapters: root.chapters
+        // After the list has followed the action. A menu the pointer
+        // opened leaves focus where it was.
+        onClosed: {
+            if (chapterMenu.byKey)
+                Qt.callLater(root.refocus, chapterMenu.num)
+        }
     }
 
     Item {

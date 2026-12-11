@@ -4,7 +4,7 @@ pragma ComponentBehavior: Bound
 // more, its items at the right, ChapterActions). Every value comes from
 // the model; the row keeps nothing of its own, so a recycled row shows its
 // new chapter at once. A click outside the buttons opens the reader when
-// the chapter is on disk or reads online.
+// the chapter is on disk or reads online; a right click asks for its menu.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -37,6 +37,8 @@ Item {
 
     // An action hid the focused button: the list takes focus back.
     signal focusLost()
+    // A right click at x, y of the row.
+    signal menuRequested(real x, real y)
 
     objectName: "chapterRow_" + key
 
@@ -63,6 +65,13 @@ Item {
             if (root.canOpen)
                 root.chapters.open(root.key)
         }
+    }
+
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        // On release: no pointer event follows the opening, so nothing
+        // takes focus back from the menu.
+        onTapped: eventPoint => root.menuRequested(eventPoint.position.x, eventPoint.position.y)
     }
 
     Item {

@@ -304,3 +304,59 @@ def test_percent():
     assert chapter_rows.percent(1, 0) == -1
     assert chapter_rows.percent("x", 10) == -1
     assert chapter_rows.percent(None, None) == -1
+
+
+UNSENT = {"error": "SMTP refused"}
+
+
+def _menu(ctx, num, sending=None, network_up=True) -> list[dict]:
+    return chapter_rows.menu(ctx, _row(ctx, num, sending=sending), network_up)
+
+
+def _labels(items) -> list[str]:
+    """The labels in order, "-" for a separator."""
+    return [text for item in items
+            for text in (["-"] if item["separatorBefore"] else []) + [item["label"]]]
+
+
+# S96
+@pytest.mark.parametrize("over, num, labels", [
+    ({"downloaded": {"1"}}, "1", ["Read", "-", "Mark as read"]),
+    ({"downloaded": {"1"}, "read": {"1"}}, "1", ["Read", "-", "Mark as unread"]),
+    ({"downloaded": {"1"}, "current": "1"}, "1", ["Read", "-", "Mark as read"]),
+    ({"merged": {"1": {}}, "openable": {"1"}}, "1",
+     ["Read online", "-", "Mark as read", "-", "Download"]),
+    ({"merged": {"1": {}}}, "1", ["Mark as read", "-", "Download"]),
+    ({"failed": {"1": {}}}, "1", ["Mark as read", "-", "Retry download"]),
+    ({"pending": {"1"}}, "1", ["Mark as read"]),
+    ({"downloaded": {"1"}, "unavailable": {"1"}, "undelivered": {"1": UNSENT}}, "1",
+     ["Mark as read"]),
+    ({"downloaded": {"1", "2"}, "read": {"2"}}, "2",
+     ["Read", "-", "Mark as unread", "Mark previous as read"]),
+    ({"downloaded": {"1", "2"}, "read": {"1"}}, "2", ["Read", "-", "Mark as read"]),
+    # Every place of the menu is taken.
+    ({"downloaded": {"1", "2"}, "partials": {"2": {"total_pages": 9}},
+      "undelivered": {"2": UNSENT}}, "2",
+     ["Read", "-", "Mark as read", "Mark previous as read", "-", "Retry download",
+      "Send to Kindle again"]),
+], ids=["on-disk", "read", "reading", "online", "remote", "failed", "queued", "unavailable",
+        "read-with-unread-before", "nothing-unread-before", "all"])
+def test_the_menu_lists_what_applies(over, num, labels):
+    assert _labels(_menu(_ctx(**over), num, sending=set())) == labels
+
+
+def test_the_menu_while_offline_and_while_sending():
+    remote = _ctx(merged={"1": {}})
+    assert [(i["id"], i["enabled"]) for i in _menu(remote, "1", network_up=False)] == [
+        ("markRead", True), ("download", False)]
+    failed = _ctx(failed={"1": {}})
+    assert [(i["id"], i["enabled"]) for i in _menu(failed, "1", network_up=False)] == [
+        ("markRead", True), ("retry", False)]
+    unsent = _ctx(downloaded={"1"}, undelivered={"1": UNSENT})
+    assert "send" not in [i["id"] for i in _menu(unsent, "1", sending={(TITLE, "1")})]
+
+
+def test_up_to_follows_the_reading_order():
+    ctx = _ctx(merged={n: {} for n in ("10", "2", "10.5", "1", "11", "9")})
+    assert chapter_rows.up_to(ctx, "10") == ["1", "2", "9", "10"]
+    assert chapter_rows.up_to(ctx, "10.5") == ["1", "2", "9", "10", "10.5"]

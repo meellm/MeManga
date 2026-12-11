@@ -1,7 +1,8 @@
 """The series page's chapter list (``App.detail.chapters``): the rows of
 the shown series, its filter and sort, how many rows are shown, the
-row actions (download, retry, send to Kindle again, open), and the
-"Download chapters" dialog's view model (``range``).
+row actions (download, retry, send to Kindle again, open), a row's menu
+(``menuFor``, ``act``), and the "Download chapters" dialog's view model
+(``range``).
 
 The context is read once per refresh (``chapter_rows.context``); the
 filter, the sort and showing all rows rebuild from it. Download events of
@@ -237,7 +238,8 @@ class ChaptersViewModel(QObject):
         if ctx is None or not self._title or self._controller is None:
             return
         unread = [num for num in ctx["merged"] if num not in ctx["read"]]
-        read_marks.offer_mark_all(self._controller, self._title, unread, self.refresh)
+        read_marks.offer_mark_all(self._controller, self._title, unread, self.refresh,
+                                  whole_list=True)
 
     @Slot()
     @guarded
@@ -269,6 +271,24 @@ class ChaptersViewModel(QObject):
             self.download(num)
         elif action in ("retry", "retryPartial"):
             self.retry(num)
+
+    @Slot(str, result="QVariantList")
+    @guarded
+    def menuFor(self, num: str) -> list:
+        """Chapter ``num``'s menu items (``chapter_rows.menu``)."""
+        values = self._row_values(str(num))
+        return chapter_rows.menu(self._ctx, values, self._network_up()) if values else []
+
+    @Slot(str, str)
+    @guarded
+    def act(self, num: str, item: str) -> None:
+        """Run ``item`` (an id of ``menuFor``) for chapter ``num``."""
+        num = str(num)
+        run = {"open": self.open, "markRead": self._mark_read, "markUnread": self._mark_unread,
+               "markPrevious": self._mark_previous, "download": self.download,
+               "retry": self.retry, "send": self.send}.get(str(item))
+        if run is not None and self._ctx is not None and num in self._ctx["merged"]:
+            run(num)
 
     # ── the shown series ────────────────────────────────────────────
 
@@ -331,10 +351,23 @@ class ChaptersViewModel(QObject):
         if is_pending is None:
             def is_pending(_task_id: str) -> bool:
                 return False
-        network = getattr(controller, "network", None)
         return self._read_context(manga, controller.state, controller.config, is_pending,
-                                  self._read_online,
-                                  network is None or bool(network.is_online))
+                                  self._read_online, self._network_up())
+
+    def _network_up(self) -> bool:
+        network = getattr(self._controller, "network", None)
+        return network is None or bool(network.is_online)
+
+    def _mark_read(self, num: str) -> None:
+        read_marks.offer_mark_all(self._controller, self._title, [num], self.refresh)
+
+    def _mark_unread(self, num: str) -> None:
+        read_marks.offer_unmark(self._controller, self._title, [num], self.refresh)
+
+    def _mark_previous(self, num: str) -> None:
+        """Every chapter up to and including ``num``."""
+        read_marks.offer_mark_all(self._controller, self._title,
+                                  chapter_rows.up_to(self._ctx, num), self.refresh)
 
     def _sending(self) -> set | None:
         """Kindle resends running."""
@@ -356,8 +389,7 @@ class ChaptersViewModel(QObject):
         if manga is None or row.get("action") not in actions:
             return
         controller = self._controller
-        network = getattr(controller, "network", None)
-        if network is not None and not network.is_online:
+        if not self._network_up():
             controller.toast(OFFLINE_TOAST, "warning")
             return
         is_pending = getattr(controller.worker, "is_pending", None)

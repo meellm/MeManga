@@ -274,3 +274,37 @@ def test_activate_runs_the_rows_main_action(make_vm, controller, nav, requests_m
     vm.activate("35")  # busy now: nothing
     assert len(requests_made) == 3
     assert len(nav.calls) == 2
+
+
+# S96
+def test_the_menu_runs_the_rows_actions(make_vm, controller, nav, requests_made, undelivered,
+                                        kindle, sent):
+    vm = make_vm()
+    assert [item["id"] for item in vm.menuFor("40")] == ["open", "markRead", "markPrevious",
+                                                         "send"]
+    vm.act("40", "open")
+    assert nav.calls == [("openReader", TITLE, "40")]
+    vm.act("35", "download")
+    vm.act("36", "retry")
+    assert [r["chapter"].number for r in requests_made] == ["35", "36"]
+    vm.act("40", "send")
+    assert [args[1] for args, _kwargs in sent] == ["40"]
+
+
+def test_the_menu_of_nothing(make_vm, controller, nav, requests_made):
+    vm = make_vm()
+    assert vm.menuFor("999") == []
+    vm.act("999", "markRead")  # not a chapter of the series
+    vm.act("40", "nonsense")
+    vm.act("40", "")
+    assert (nav.calls, requests_made, controller.toasts.shown) == ([], [], [])
+    assert controller.state.get_read_chapters(TITLE) == ["38"]
+
+
+def test_the_menus_download_is_off_while_offline(make_vm, controller, requests_made):
+    vm = make_vm()
+    controller.network.is_online = False
+    assert [(i["id"], i["enabled"]) for i in vm.menuFor("35")][-1] == ("download", False)
+    vm.act("35", "download")  # went offline while the menu was open
+    assert controller.toasts.shown == [(OFFLINE_TOAST, "warning")]
+    assert requests_made == []

@@ -1,6 +1,7 @@
 """The series page's chapter list as plain data: one context read per
-refresh, then counts, the shown numbers and one row tuple per chapter
-(the roles of ``models.chapters.ROLES``, in order).
+refresh, then counts, the shown numbers, one row tuple per chapter (the
+roles of ``models.chapters.ROLES``, in order) and the items of a row's
+menu.
 
 The merging, counting and filter rules are the widget series page's
 (``_chapter_context``, ``_chapter_row_visible``); sorting uses the
@@ -249,3 +250,40 @@ def row(ctx: dict, num: str, live: dict, sending: set | None, now: datetime) -> 
 def rows(ctx: dict, nums: list[str], live: dict, sending: set | None,
          now: datetime) -> list[tuple]:
     return [row(ctx, num, live, sending, now) for num in nums]
+
+
+def up_to(ctx: dict, num: str) -> list[str]:
+    """The chapters up to and including ``num``, in reading order."""
+    last = chapter_order_key(num)
+    return sorted((n for n in ctx["merged"] if chapter_order_key(n) <= last),
+                  key=chapter_order_key)
+
+
+def menu(ctx: dict, values: dict, network_up: bool) -> list[dict]:
+    """The menu of the row with the roles ``values``: ``{id, label,
+    enabled, separatorBefore}`` per item that applies, in groups: open,
+    mark, then download and send. A download is off while offline, as the
+    row's button. A chapter unavailable at its group's request can only be
+    marked."""
+    num, action = values["key"], values["action"]
+    available = values["kind"] != "unavailable"
+    opening = []
+    if available and values["canOpen"]:
+        opening.append(("open", "Read" if num in ctx["downloaded"] else "Read online", True))
+    marking = [("markUnread", "Mark as unread", True) if num in ctx["read"]
+               else ("markRead", "Mark as read", True)]
+    if any(n != num and n not in ctx["read"] for n in up_to(ctx, num)):
+        marking.append(("markPrevious", "Mark previous as read", True))
+    fetching = []
+    if available and action == "download":
+        fetching.append(("download", "Download", network_up))
+    if available and action in ("retry", "retryPartial"):
+        fetching.append(("retry", "Retry download", network_up))
+    if available and values["send"] == "send":
+        fetching.append(("send", "Send to Kindle again", True))
+    items: list[dict] = []
+    for group in (opening, marking, fetching):
+        for index, (key, label, enabled) in enumerate(group):
+            items.append({"id": key, "label": label, "enabled": enabled,
+                          "separatorBefore": bool(items) and index == 0})
+    return items

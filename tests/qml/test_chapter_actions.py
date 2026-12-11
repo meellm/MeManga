@@ -1,6 +1,6 @@
 """The chapter list's filter chips and row actions on the series page:
 the chips and their keys, the download circle, Retry, Send, a crowded
-action slot, and the keyboard path to a row's buttons."""
+action slot, the keyboard path to a row's buttons, and the chapter menu."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import pytest
 from .series_fakes import chapters, install
 from .test_chapter_list import (PITCH, _activate, _click, _key, _key_at, _one, _rows,
                                 _scene, _show_row)
+from .test_library_tools import Menu, _wait_closed
 
 LIBRARY = [
     {"title": "Berserk", "status": "reading",
@@ -212,4 +213,78 @@ def test_keyboard_reaches_the_current_rows_buttons(qtbot, page, series, quick_wi
     scroller = find(page, "pageScroller")
     top = frame.property("frameTop") + 7 * PITCH
     assert scroller.property("contentY") <= top
+    assert_quiet(quick_window)
+
+
+def _labels(menu):
+    """The menu's shown texts, top to bottom, "-" for a separator."""
+    return [row.property("text") if row.objectName() else "-" for row in menu._shown_rows()]
+
+
+# S96
+def test_right_click_opens_the_chapter_menu(qtbot, page, series, quick_window, find,
+                                            assert_quiet):
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtTest import QTest
+
+    _activate(qtbot, quick_window)
+    menu = Menu(page, "chapterMenu")
+    frame = find(page, "chapterList")
+
+    def open_on(row):
+        QTest.mouseClick(quick_window.window, Qt.MouseButton.RightButton,
+                         Qt.KeyboardModifier.NoModifier,
+                         row.mapToScene(QPointF(60, 20)).toPoint())
+        menu.wait_open(qtbot, quick_window.window)
+
+    row = _show_row(qtbot, series, find, page, 2)  # chapter 38: partial, not sent
+    open_on(row)
+    assert series.nav.page == "detail"
+    assert menu.menu.property("parent") == frame
+    assert menu.menu.property("x") == pytest.approx(60, abs=1)
+    assert menu.menu.property("y") == pytest.approx(2 * PITCH + 20, abs=1)
+    assert _labels(menu) == ["Read", "-", "Mark as read", "Mark previous as read", "-",
+                             "Retry download", "Send to Kindle again"]
+    _key(quick_window, Qt.Key.Key_Escape)
+    _wait_closed(qtbot, menu, quick_window.window)
+
+    row = _show_row(qtbot, series, find, page, 5)  # chapter 35: only listed
+    open_on(row)
+    assert _labels(menu) == ["Mark as read", "Mark previous as read", "-", "Download"]
+    _click(quick_window, menu._shown_rows()[0])
+    _wait_closed(qtbot, menu, quick_window.window)
+    assert series.controller.state.get_read_chapters("Berserk") == ["35"]
+    assert row.property("mark") == "read"
+    assert_quiet(quick_window)
+
+
+@pytest.mark.parametrize("keys", ["menu", "shift+f10"])
+def test_keys_open_the_chapter_menu_of_the_current_row(qtbot, page, series, quick_window, find,
+                                                       assert_quiet, keys):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    menu = Menu(page, "chapterMenu")
+    view = find(page, "chapterRows")
+    _show_row(qtbot, series, find, page, 1)
+    view.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Down)  # chapter 39, being read
+    _key(quick_window, Qt.Key.Key_F10)  # without Shift: nothing
+    assert not menu.opened
+    if keys == "menu":
+        _key(quick_window, Qt.Key.Key_Menu)
+    else:
+        _key(quick_window, Qt.Key.Key_F10, Qt.KeyboardModifier.ShiftModifier)
+    menu.wait_open(qtbot, quick_window.window)
+    assert (menu.menu.property("x"), menu.menu.property("y")) == (
+        pytest.approx(12, abs=1), pytest.approx(PITCH + 12, abs=1))
+    assert _labels(menu) == ["Read", "-", "Mark as read", "Mark previous as read"]
+    focus = quick_window.window.activeFocusItem()
+    assert focus.property("text") == "Read"
+    _key(quick_window, Qt.Key.Key_Escape)
+    _wait_closed(qtbot, menu, quick_window.window)
+    qtbot.waitUntil(lambda: view.property("activeFocus") is True, timeout=2000)
+    assert view.property("currentIndex") == 1
+    row = _rows(view)["chapterRow_39"]
+    qtbot.waitUntil(lambda: row.property("ringOn") is True, timeout=2000)
     assert_quiet(quick_window)
