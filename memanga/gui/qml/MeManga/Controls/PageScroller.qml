@@ -13,6 +13,9 @@ Flickable {
     property real maxWidth: Metrics.pageMaxWidth
     property real topPad: Metrics.pagePadTop
     property real bottomPad: Metrics.pagePadBottom
+    // The height of a bar laid over the viewport's bottom; a control
+    // scrolled into view is never left behind it.
+    property real bottomInset: 0
     property alias spacing: column.spacing
     default property alias content: column.data
 
@@ -42,8 +45,8 @@ Flickable {
         const margin = 12
         if (top - margin < contentY)
             contentY = Math.max(0, top - margin)
-        else if (bottom + margin > contentY + height)
-            contentY = Math.min(maxContentY, bottom + margin - height)
+        else if (bottom + margin > contentY + height - bottomInset)
+            contentY = Math.min(maxContentY, bottom + margin - height + bottomInset)
     }
     // The reason a control or a text field took the focus; other items
     // have none (undefined). Untyped: the focus item may be any of them.

@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from .test_library_shelf import _activate, _click, _key, _scene
-from .test_settings_general import _box, _focused, _in, _open_tab, _right
+from .test_settings_general import _box, _focused, _footer_stops, _in, _open_tab, _right
 from .test_settings_kindle import Events, KindleConfig, Worker
 
 
@@ -205,7 +205,7 @@ def test_tab_order_of_the_advanced_tab(qtbot, tuning, quick_window, find, rail_t
                     "settingToggle", "settingToggle", "settingToggle", "settingToggle",
                     "settingsExport", "settingsImportMerge", "settingsImportReplace",
                     "settingsClearCache", "settingField", "settingsInstallBrowsers",
-                    "settingsOpenLogs", "settingsReset", "settingsDiscard", "settingsSave"]
+                    "settingsOpenLogs", *_footer_stops(page)]
     assert_quiet(quick_window)
 
 

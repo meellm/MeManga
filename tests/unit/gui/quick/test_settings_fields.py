@@ -184,7 +184,7 @@ def test_reset_replaces_the_sections_and_keeps_the_blocked_groups():
     config.set("mangadex.removed_group_ids", ["g1", "g2"])
     config.set("manga", [{"title": "Berserk"}])
     assert sf.reset(config) is False
-    assert config.get("delivery.download_dir") == "~/Manga"
+    assert config.get("delivery.download_dir") == "~/Comics"
     assert config.get("gui.max_concurrent_downloads") == 2
     assert config.get("mangadex.data_saver") is False
     assert config.get("mangadex.removed_group_ids") == ["g1", "g2"]
@@ -200,12 +200,37 @@ def test_reset_reports_cleared_probe_hosts():
     assert config.get("gui.network_check_hosts") is None
 
 
+def test_reset_keeps_the_download_folder_and_its_first_run_answer():
+    config = Config()
+    config.set("delivery.download_dir", "~/Comics")
+    config.set("delivery.output_format", "cbz")
+    config.set("gui.download_dir_confirmed", True)
+    config.set("gui.max_concurrent_downloads", 6)
+    sf.reset(config)
+    assert config.get("delivery.download_dir") == "~/Comics"
+    assert config.get("delivery.output_format") == "pdf"
+    assert config.get("gui.download_dir_confirmed") is True
+    assert config.get("gui.max_concurrent_downloads") == 2
+
+
+def test_reset_without_a_folder_or_an_answer_takes_the_defaults():
+    config = Config()
+    del config.data["delivery"]["download_dir"]
+    sf.reset(config)
+    assert config.get("delivery.download_dir") == "~/Manga"
+    assert config.get("gui.download_dir_confirmed") is None
+
+
 def test_a_failed_reset_restores_the_sections():
     config = Config()
     config.set("delivery.download_dir", "~/Comics")
+    config.set("delivery.output_format", "epub")
+    config.set("gui.download_dir_confirmed", True)
     config.set("mangadex.removed_group_ids", ["g1"])
     config.fail = True
     with pytest.raises(OSError):
         sf.reset(config)
     assert config.get("delivery.download_dir") == "~/Comics"
+    assert config.get("delivery.output_format") == "epub"
+    assert config.get("gui.download_dir_confirmed") is True
     assert config.get("mangadex.removed_group_ids") == ["g1"]

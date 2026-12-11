@@ -6,6 +6,11 @@ pragma ComponentBehavior: Bound
 // the page is narrower than rail + 28 + 460 the rail goes above the panel.
 // A new tab starts at the top; the focus goes to the rail when it was in
 // the panel that went. A refused save scrolls to the field and focuses it.
+// While there are unsaved changes and the footer is not fully in view, a
+// copy of it is pinned to the page's bottom (same x and width as the
+// content, 18 px under it, opaque page colour across the page); the
+// footer in the content keeps its place but is out of use until it
+// scrolls into view. The keys follow from one to the other.
 import QtQuick
 import MeManga.Backend
 import MeManga.Controls
@@ -24,6 +29,14 @@ Item {
     // CSS clamp(40px, 5.6vw, 60px) and line-height 1.
     readonly property real headingPx: Math.max(40, Math.min(60, 0.056 * Window.width))
     property bool panelHadFocus: false
+    // The footer's bottom edge in the scroller's content.
+    readonly property real footerBottom: scroller.topPad + body.y + content.y + footer.y
+                                         + footer.height
+    // Unsaved changes and the footer not fully in view.
+    readonly property bool wantPinned: vm !== null && vm.hasFooter && vm.dirty
+                                       && footerBottom > scroller.contentY + scroller.height + 0.5
+    // Follows wantPinned; set by its handler so that the keys move first.
+    property bool pinned: false
 
     function inside(item, ancestor) {
         for (let p = item; p; p = p.parent) {
@@ -56,6 +69,18 @@ Item {
         if (row.control)
             row.control.forceActiveFocus(Qt.OtherFocusReason)
     }
+
+    // The button with the keys hands them to the same button of the
+    // footer taking over (no scroll).
+    onWantPinnedChanged: {
+        const from = root.wantPinned ? footer : pinnedFooter
+        const to = root.wantPinned ? pinnedFooter : footer
+        const which = from.focusedButton
+        root.pinned = root.wantPinned
+        if (which !== "")
+            to.focusButton(which)
+    }
+    Component.onCompleted: root.pinned = root.wantPinned
 
     onShownTabChanged: {
         scroller.scrollToTop()
@@ -91,6 +116,7 @@ Item {
         pal: root.pal
         maxWidth: 1040
         spacing: 0
+        bottomInset: root.pinned ? pinnedBar.height : 0
 
         Item {
             width: 1
@@ -152,12 +178,57 @@ Item {
                 }
 
                 SettingsFooter {
+                    id: footer
+
                     objectName: "settingsFooter"
                     width: parent.width
                     visible: root.vm !== null && root.vm.hasFooter
+                    enabled: !root.pinned
                     pal: root.pal
+                    Accessible.ignored: root.pinned
                 }
             }
+        }
+    }
+
+    // After the scroller: Tab reaches it after the panel's last control.
+    Rectangle {
+        id: pinnedBar
+
+        objectName: "settingsPinnedBar"
+        y: root.height - height
+        width: root.width
+        height: pinnedFooter.implicitHeight + 18
+        color: root.pal.bg
+        enabled: root.pinned
+        visible: root.pinned || opacity > 0
+        opacity: root.pinned ? 1 : 0
+
+        Behavior on opacity {
+            enabled: Theme.motion
+
+            NumberAnimation {
+                duration: 120
+            }
+        }
+
+        // Nothing under the bar takes a click; the wheel scrolls the page.
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            hoverEnabled: true
+            onWheel: wheel => scroller.scrollBy(wheel.pixelDelta.y !== 0
+                                                ? -wheel.pixelDelta.y
+                                                : -wheel.angleDelta.y / 120 * Metrics.wheelStep)
+        }
+
+        SettingsFooter {
+            id: pinnedFooter
+
+            pinned: true
+            x: scroller.x - scroller.contentX + body.parent.x + content.x
+            width: content.width
+            pal: root.pal
         }
     }
 }

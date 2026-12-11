@@ -53,7 +53,7 @@ SAVED_WITH = "Settings saved."
 DISCARDED = "Changes discarded"
 RESET_TITLE = "Reset settings to defaults?"
 RESET_MESSAGE = ("Every setting on these tabs goes back to its default. Your library, your "
-                 "accounts and your blocked groups are kept.")
+                 "download folder, your accounts and your blocked groups are kept.")
 RESET_LABEL = "Reset"
 RESET_DONE = "Settings reset to defaults"
 RESET_HOSTS = ("Settings reset to defaults.\nYour connection-check hosts were cleared; the "

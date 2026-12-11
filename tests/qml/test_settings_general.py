@@ -178,6 +178,14 @@ def _focused(quick_window):
     return item.objectName() if item is not None else ""
 
 
+def _footer_stops(page):
+    """The footer's Tab stops while there are unsaved changes: those of the
+    copy pinned to the page's bottom while it is in use (the footer itself
+    not fully in view), else the footer's own."""
+    suffix = "Pinned" if page.property("pinned") else ""
+    return [name + suffix for name in ("settingsReset", "settingsDiscard", "settingsSave")]
+
+
 # 23
 def test_the_tab_follows_the_prototype(qtbot, general, quick_window, find, named_items,
                                        assert_quiet):
@@ -445,15 +453,88 @@ def test_tab_order_of_the_general_tab(qtbot, general, quick_window, find, rail_t
     rail_tab(page, "general").forceActiveFocus(Qt.FocusReason.TabFocusReason)
     # Where MeManga has a title bar of its own, its switch follows the cards.
     title_bar = ["settingToggle"] if general.g.property("titleBarRow") else []
+    # The footer is below the fold at 1100 x 750: its pinned copy follows
+    # the last control.
     expected = ["themeCard_dark", *title_bar, "segment", "settingField", "settingsBrowse",
                 "settingSlider", "settingToggle", "settingField", "settingsVariable",
                 "settingsVariable", "settingsVariable", "settingsVariable",
-                "settingsReset", "settingsDiscard", "settingsSave"]
+                "settingsResetPinned", "settingsDiscardPinned", "settingsSavePinned"]
     seen = []
     for _ in expected:
         _key(quick_window, Qt.Key.Key_Tab)
         seen.append(_focused(quick_window))
     assert seen == expected
+    assert page.property("pinned") is True
+    assert_quiet(quick_window)
+
+
+# S100
+def test_the_save_bar_is_pinned_while_dirty_and_the_footer_is_out_of_view(
+        qtbot, general, quick_window, find, assert_quiet):
+    page = _open(qtbot, quick_window, find)
+    bar = find(page, "settingsPinnedBar")
+    footer = find(page, "settingsFooter")
+    scroller = find(page, "pageScroller")
+    content = find(page, "settingsContent")
+    assert _bottom(footer) > _bottom(scroller)  # below the fold at 1100 x 750
+    assert page.property("pinned") is False  # nothing to save: nothing pinned
+    assert bar.property("visible") is False
+    assert footer.property("enabled") is True
+    general.vm.set("max_concurrent", 3)
+    qtbot.waitUntil(lambda: bar.property("visible") is True, timeout=2000)
+    pinned = find(page, "settingsFooterPinned")
+    assert bar.property("opacity") == pytest.approx(1)
+    assert _bottom(bar) == pytest.approx(_bottom(page), abs=1)
+    assert (_scene(bar).x(), bar.property("width")) == pytest.approx(
+        (_scene(page).x(), page.property("width")), abs=1)
+    assert (_scene(pinned).x(), pinned.property("width")) == pytest.approx(
+        (_scene(content).x(), content.property("width")), abs=1)
+    assert _scene(pinned).y() == pytest.approx(_scene(bar).y(), abs=1)
+    assert bar.property("height") == pytest.approx(pinned.property("height") + 18, abs=1)
+    assert find(page, "settingsSaveTextPinned").property("text") == "Unsaved changes"
+    assert find(page, "settingsDiscardPinned").property("visible") is True
+    assert footer.property("enabled") is False
+    assert _accessible(footer).property("ignored") is True
+    # Scrolled to the end, the footer is in view: the copy goes.
+    scroller.setProperty("contentY", scroller.property("maxContentY"))
+    qtbot.waitUntil(lambda: bar.property("visible") is False, timeout=2000)
+    assert footer.property("enabled") is True
+    scroller.setProperty("contentY", 0)
+    qtbot.waitUntil(lambda: bar.property("visible") is True, timeout=2000)
+    general.vm.discard()
+    qtbot.waitUntil(lambda: bar.property("visible") is False, timeout=2000)
+    assert page.property("pinned") is False
+    assert footer.property("enabled") is True
+    assert_quiet(quick_window)
+
+
+# S100
+def test_the_keys_follow_the_save_bar_and_never_hide_behind_it(
+        qtbot, general, quick_window, find, named_items, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    page = _open(qtbot, quick_window, find)
+    bar = find(page, "settingsPinnedBar")
+    scroller = find(page, "pageScroller")
+    general.vm.set("max_concurrent", 3)
+    qtbot.waitUntil(lambda: bar.property("visible") is True, timeout=2000)
+    # A control reached with Tab is scrolled above the bar, not under it.
+    last = named_items(page, "settingsVariable")[-1]
+    last.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    qtbot.waitUntil(lambda: last.property("activeFocus") is True, timeout=2000)
+    assert bar.property("visible") is True
+    assert _bottom(last) <= _scene(bar).y() + 0.5
+    # The pinned Save hands the keys to the footer's when that comes into
+    # view, and takes them back when it goes out of view.
+    pinned_save = find(page, "settingsSavePinned")
+    pinned_save.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    qtbot.waitUntil(lambda: _focused(quick_window) == "settingsSavePinned", timeout=2000)
+    scroller.setProperty("contentY", scroller.property("maxContentY"))
+    qtbot.waitUntil(lambda: _focused(quick_window) == "settingsSave", timeout=2000)
+    assert bar.property("visible") is False
+    scroller.setProperty("contentY", 0)
+    qtbot.waitUntil(lambda: _focused(quick_window) == "settingsSavePinned", timeout=2000)
     assert_quiet(quick_window)
 
 

@@ -10,7 +10,8 @@ from types import SimpleNamespace
 import pytest
 
 from .test_library_shelf import _activate, _click, _key, _scene
-from .test_settings_general import Config, _box, _bottom, _focused, _in, _open_tab, _right
+from .test_settings_general import (Config, _box, _bottom, _focused, _footer_stops, _in,
+                                    _open_tab, _right)
 
 
 class ReaderConfig(Config):
@@ -126,7 +127,7 @@ def test_tab_order_of_the_reader_tab(qtbot, reading, quick_window, find, rail_ta
         seen.append(_focused(quick_window))
     assert seen == ["segment", "segment", "segment", "settingToggle", "segment", "segment",
                     "segment", "settingToggle", "settingToggle", "settingToggle",
-                    "settingToggle", "settingsReset", "settingsDiscard", "settingsSave"]
+                    "settingToggle", *_footer_stops(page)]
     assert_quiet(quick_window)
 
 

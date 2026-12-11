@@ -11,12 +11,18 @@ import copy
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
+from .download_location import CONFIRMED_KEY, FOLDER_KEY
+
 KINDS = ("bool", "str", "int", "choice")
 # The preference sections a reset puts back (the widget's list); the
 # library, the accounts and the blocked groups are kept.
 RESET_SECTIONS = ("delivery", "email", "cron", "gui", "partial_chapters", "reader", "mangadex")
 BLOCKED_GROUPS = "mangadex.removed_group_ids"
 PROBE_HOSTS = "gui.network_check_hosts"
+# Kept by a reset when set: the download folder is a place, not a
+# preference (resetting it would hide every downloaded chapter), and the
+# first-run question about it is not asked again.
+RESET_KEEPS = (FOLDER_KEY, CONFIRMED_KEY)
 
 
 @dataclass(frozen=True)
@@ -195,17 +201,21 @@ def write(config: Any, values: dict, fields: dict[str, Field] | None = None) -> 
 
 def reset(config: Any) -> bool:
     """Put the preference sections back to their defaults, keep the
-    blocked groups, save. On a failed save every section is put back and
-    the error is raised on. True when the user's own connection-check
-    hosts were cleared."""
+    blocked groups, the download folder and its first-run answer, save.
+    On a failed save every section is put back and the error is raised
+    on. True when the user's own connection-check hosts were cleared."""
     defaults = config._default_config()
     blocked = list(config.get(BLOCKED_GROUPS, []) or [])
+    kept = {key: config.get(key) for key in RESET_KEEPS}
     had_hosts = bool(config.get(PROBE_HOSTS, []))
     old = {section: copy.deepcopy(config.get(section)) for section in RESET_SECTIONS}
     try:
         for section in RESET_SECTIONS:
             config.set(section, copy.deepcopy(defaults[section]))
         config.set(BLOCKED_GROUPS, blocked)
+        for key, value in kept.items():
+            if value is not None:
+                config.set(key, value)
         config.save()
     except Exception:
         for section, value in old.items():

@@ -224,6 +224,7 @@ def test_reset_asks_first(made):
     assert (asked.title, asked.label, asked.danger) == (
         "Reset settings to defaults?", "Reset", True)
     assert asked.message.startswith("Every setting on these tabs goes back to its default.")
+    assert "your download folder" in asked.message
     assert made.vm.values["workers"] == 6  # nothing yet
     asked.on_confirm()
     assert made.vm.values["workers"] == 2

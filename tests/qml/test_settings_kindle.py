@@ -12,7 +12,8 @@ from types import SimpleNamespace
 import pytest
 
 from .test_library_shelf import _activate, _click, _key, _scene, _type
-from .test_settings_general import Config, _box, _bottom, _focused, _in, _open_tab, _right
+from .test_settings_general import (Config, _box, _bottom, _focused, _footer_stops, _in,
+                                    _open_tab, _right)
 
 
 class KindleConfig(Config):
@@ -282,7 +283,7 @@ def test_tab_order_of_the_kindle_tab(qtbot, kindle, quick_window, find, rail_tab
     assert seen == ["segment", "segment", "settingField", "settingField", "settingField",
                     "settingToggle", "settingsCheckLogin", "settingsSendTest", "settingField",
                     "settingField", "segment", "settingField", "settingField",
-                    "settingsReset", "settingsDiscard", "settingsSave"]
+                    *_footer_stops(page)]
     assert_quiet(quick_window)
 
 
