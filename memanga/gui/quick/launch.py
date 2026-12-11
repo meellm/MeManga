@@ -38,6 +38,7 @@ from .core.weak import WeakCall
 from .platform.chrome import WindowChrome
 from .platform.chrome_select import ChromeWatch, backend_problem, mark_started
 from .platform.chrome_select import make as make_chrome
+from .platform.color_scheme import SchemeSync
 from .platform.window_place import TITLE_BAR, PlaceKeeper, WindowPlace
 from .providers.icon import IconProvider
 from .providers.page import PageFillProvider, PageProvider
@@ -467,6 +468,8 @@ def _run(qapp, config, state, explicit_config_dir) -> int | None:
     chrome = make_chrome(sys.platform, session, os.environ, config, settings)
     services = build_services(config, state, settings, backend=True,
                               explicit_config_dir=explicit_config_dir, chrome=chrome)
+    # Before the window: the system draws its title bar in this scheme.
+    SchemeSync(qapp, services.appearance)
     # The window is made with a system title bar unless it is frameless.
     services.window_place = WindowPlace(settings, title_bar=0 if chrome.frameless else TITLE_BAR)
     runtime.install(services)
