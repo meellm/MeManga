@@ -13,9 +13,6 @@ from pathlib import Path
 # setup would treat as a third-party logger.
 logger = logging.getLogger("memanga.gui.entry")
 
-# Previous sessions' runtime.log files kept next to the current one.
-RUNTIME_LOG_BACKUPS = 3
-
 
 def _config_dir() -> Path:
     """Directory the app uses for state, logs and crash reports.
@@ -205,247 +202,24 @@ def _configure_ca_bundle(bundle_dir: str) -> str | None:
 
 
 def _ensure_valid_std_streams() -> bool:
-    """Guarantee real, file-descriptor-backed standard streams.
+    """Point standard streams nobody can read at ``runtime.log`` (see
+    :meth:`memanga.gui.runtime_log.RuntimeLog.repair_std_streams`).
 
-    A PyInstaller ``console=False`` (windowed) build starts with
-    ``sys.stdout`` / ``sys.stderr`` / ``sys.stdin`` set to ``None`` on
-    Windows, because there is no attached console. Two things break as a
-    direct result:
-
-      1. Any code that treats the stream as a file object — e.g.
-         ``sys.stdout.flush()`` in the update-check worker — raises
-         ``AttributeError: 'NoneType' object has no attribute 'flush'``.
-
-      2. Playwright launches its Node driver as a child process and
-         wires the child's stderr to ``sys.stderr.fileno()``. With
-         ``sys.stderr`` set to ``None`` it instead lets the child
-         inherit the parent's stderr handle, which does not exist in a
-         windowed process.
-
-    Pointing the missing streams at a real, writable log file restores a
-    valid file descriptor and leaves a diagnostic trail for bug reports —
-    log records and tracebacks then land in ``runtime.log`` instead of
-    vanishing, which is what makes a frozen Playwright failure
-    diagnosable at all.
-
-    Returns ``True`` when streams had to be repaired (i.e. this is the
-    windowed build), ``False`` when they were already usable (the console
-    dev build, or running from source), so the caller can apply the other
-    windowed-only workarounds.
-    """
-    def _is_usable(stream) -> bool:
-        if stream is None:
-            return False
-        try:
-            fd = stream.fileno()
-        except (AttributeError, OSError, ValueError):
-            return False
-        return isinstance(fd, int) and fd >= 0
-
-    need_out = not _is_usable(sys.stdout)
-    need_err = not _is_usable(sys.stderr)
-    need_in = not _is_usable(sys.stdin)
-    if not (need_out or need_err or need_in):
-        return False
-
-    # Before opening anything: the repairs below dup2 onto descriptors
-    # 0-2, which would silently close a config directory lock opened on
-    # a free one of them.
-    _reserve_std_fds()
-
-    if need_out or need_err:
-        log = None
-        try:
-            log = _open_runtime_log(_config_dir())
-        except OSError:
-            # No writable config dir — fall back to the null device.
-            # It still provides a valid fd, which is all the Playwright
-            # driver needs; the output is simply discarded.
-            try:
-                log = open(os.devnull, "w", encoding="utf-8")
-            except OSError:
-                log = None
-        if log is not None:
-            _point_std_streams(log, need_out, need_err)
-            if log is _runtime_log_file:
-                # Issue #226: launch_gui() moves the log along if it
-                # switches config directories.
-                from memanga.gui import set_runtime_log_mover
-                set_runtime_log_mover(_move_runtime_log)
-
-    if need_in:
-        try:
-            _devnull_in = open(os.devnull, "r", encoding="utf-8")
-            sys.stdin = _devnull_in
-            try:
-                os.dup2(_devnull_in.fileno(), 0)
-            except (OSError, ValueError, AttributeError):
-                pass
-        except OSError:
-            pass
-
-    return True
-
-
-def _reserve_std_fds() -> None:
-    """Open the null device on any closed descriptor 0, 1 or 2.
-
-    Files opened later (the config directory lock, runtime.log) then get
-    descriptors above 2, so pointing the standard handles at the log or
-    the null device cannot close them. Issue #226: with descriptor 0
-    free, the lock landed on it and the stdin repair dropped the lock, so
-    a second launch rotated this session's runtime.log.
-    """
-    for fd in (0, 1, 2):
-        try:
-            os.fstat(fd)
-            continue
-        except OSError:
-            pass
-        try:
-            null = os.open(os.devnull, os.O_RDWR)
-        except OSError:
-            return
-        if null != fd:
-            try:
-                os.dup2(null, fd)
-            except OSError:
-                pass
-            os.close(null)
-        else:
-            os.set_inheritable(fd, True)
-
-
-def _point_std_streams(log, out: bool, err: bool) -> None:
-    """Point ``sys.stdout`` (``out``) and/or ``sys.stderr`` (``err``) at
-    ``log``.
-
-    Also point the process's OS-level standard handles at the log.
-    Playwright's Node driver is a child process: on Windows a windowed
-    build leaves the real stdout/stderr handles invalid, and a child that
-    inherits those handles — rather than reading ``sys.stderr.fileno()``
-    — gets broken ones and the driver fails to start. ``dup2`` makes the
-    inherited descriptors valid too.
-    """
-    if out:
-        sys.stdout = log
-    if err:
-        sys.stderr = log
-    try:
-        _fd = log.fileno()
-        if out:
-            os.dup2(_fd, 1)
-        if err:
-            os.dup2(_fd, 2)
-    except (OSError, ValueError, AttributeError):
-        pass
-
-
-# This session's runtime.log, its config directory, and the lock on that
-# directory taken for it; the lock is held until exit (launch_gui() joins
-# it) or until launch_gui() switches directories.
-_runtime_log_file = None
-_runtime_log_dir = None
-_runtime_log_lock = None
-
-
-def _open_runtime_log(config_dir: Path):
-    """Open this session's ``runtime.log``, keeping earlier sessions.
-
-    Issue #226: earlier logs rotate to ``runtime.log.1`` (newest) up to
-    ``runtime.log.3`` instead of being truncated, so a failure from the
-    session before a restart is still there for a bug report. Each file
-    holds one session, so the set stays bounded.
-
-    Only the instance holding the config directory lock rotates. A
-    second launch while one is running (it stops at the "already
-    running" dialog) appends to the running instance's log instead of
-    moving or truncating it, as does a launch that could not take the
-    lock at all and any launch whose rotation failed because the file is
-    still open elsewhere (Windows).
-    """
-    global _runtime_log_file, _runtime_log_dir, _runtime_log_lock
-    from memanga.output import rotate_log_file
-    from memanga.process_lock import ConfigDirBusy, ConfigDirLock, ConfigDirLockError
-
-    config_dir.mkdir(parents=True, exist_ok=True)
-    path = config_dir / "runtime.log"
-    lock = ConfigDirLock(config_dir)
-    try:
-        lock.acquire()
-    except (ConfigDirBusy, ConfigDirLockError):
-        # Another instance may be writing this log: it holds the lock, or
-        # no lock could be taken to rule that out (launch_gui() reports
-        # the latter).
-        lock = None
-        mode = "a"
-    else:
-        mode = "w" if rotate_log_file(path, RUNTIME_LOG_BACKUPS) else "a"
-    try:
-        log = open(path, mode, encoding="utf-8", buffering=1)
-    except OSError:
-        if lock is not None:
-            lock.release()
-        raise
-    _runtime_log_file, _runtime_log_dir = log, config_dir
-    if lock is not None:
-        _runtime_log_lock = lock
-    return log
-
-
-def _move_runtime_log(new_dir: Path) -> None:
-    """Continue this session's ``runtime.log`` in ``new_dir``.
-
-    Called by launch_gui() with the config folder it locked. That is
-    the folder this entry opened the log in, unless another process
-    moved the legacy folder to the platform folder in between (issue
-    #249). Then the log is reopened in ``new_dir`` (rotating that
-    folder's earlier sessions under its lock, which this process now
-    holds), the standard streams are pointed at it, and the lock on the
-    old, recreated folder is let go rather than held for the session.
-
-    The old file object is flushed but not closed: code that kept a
-    reference to the old stream must not start failing.
-
-    If the new log cannot be opened, the old one stays in use and keeps
-    its lock for the session; without it, another launch on the old
-    folder would rotate the file this process is still writing.
-    """
-    global _runtime_log_lock
-    if _runtime_log_file is None or _same_dir(_runtime_log_dir, new_dir):
-        return
-    old_file, old_lock = _runtime_log_file, _runtime_log_lock
-    try:
-        new_file = _open_runtime_log(Path(new_dir))
-    except OSError:
-        logger.warning("Could not move runtime.log to %s", new_dir)
-        return
-    if _runtime_log_lock is old_lock:
-        _runtime_log_lock = None  # no lock was taken on new_dir
-    out, err = sys.stdout is old_file, sys.stderr is old_file
-    try:
-        old_file.flush()
-    except (OSError, ValueError):
-        pass
-    _point_std_streams(new_file, out, err)
-    logger.info("Config folder moved; runtime.log continues in %s", new_dir)
-    # Only now is the old file no longer the active log.
-    if old_lock is not None:
-        old_lock.release()
-
-
-def _same_dir(a, b) -> bool:
-    return (os.path.normcase(os.path.realpath(a))
-            == os.path.normcase(os.path.realpath(b)))
+    Returns ``True`` when streams had to be repaired (the windowed build),
+    so the caller can apply the other windowed-only workarounds."""
+    from memanga.gui.runtime_log import session
+    return session.repair_std_streams(_config_dir)
 
 
 def _configure_logging() -> None:
-    """Log to stderr with timestamps (``runtime.log`` in the windowed
-    build). INFO by default; ``MEMANGA_LOG_LEVEL`` overrides it."""
+    """Log to stderr and ``runtime.log`` with timestamps. INFO by default;
+    ``MEMANGA_LOG_LEVEL`` overrides it."""
+    from memanga.gui import _ensure_runtime_log
     from memanga.output import configure_logging, resolve_log_level
 
     configure_logging(resolve_log_level(default=logging.INFO),
                       timestamps=True)
+    _ensure_runtime_log(_config_dir())
 
 
 def _install_windowed_subprocess_defaults() -> None:

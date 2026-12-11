@@ -13,7 +13,8 @@ import sys
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSettings, Qt, QTimer, QUrl, Slot
+from PySide6.QtCore import (QCoreApplication, QEvent, QObject, QSettings, Qt, QTimer, QtMsgType,
+                            QUrl, Slot, qInstallMessageHandler)
 from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
@@ -65,6 +66,15 @@ from .viewmodels.tracker_import import TrackerImportViewModel
 from .viewmodels.trackers import TrackersViewModel
 
 logger = logging.getLogger("memanga.gui.quick")
+qt_logger = logging.getLogger("memanga.qt")
+
+QT_LEVELS = {
+    QtMsgType.QtDebugMsg: logging.DEBUG,
+    QtMsgType.QtInfoMsg: logging.INFO,
+    QtMsgType.QtWarningMsg: logging.WARNING,
+    QtMsgType.QtCriticalMsg: logging.ERROR,
+    QtMsgType.QtFatalMsg: logging.ERROR,
+}
 
 FONT_FILES = (
     "Geist-Regular.ttf",
@@ -417,14 +427,32 @@ class DrawWatch(QObject):
         self._quit(1)
 
 
+def log_qt_message(kind, context, text) -> None:
+    """Qt's message handler while the interface runs: what Qt and the QML
+    report goes to the log (``memanga.qt``) instead of stderr alone, with
+    the file and line when Qt names them and the text does not."""
+    place = getattr(context, "file", None)
+    where = f" ({place}:{context.line})" if place and str(place) not in str(text) else ""
+    qt_logger.log(QT_LEVELS.get(kind, logging.WARNING), "%s%s", text, where)
+
+
 def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     """Run the Qt Quick interface until its window closes.
 
     Returns the event loop's exit code, or None when the QML could not be
     loaded (the caller then says the window could not open).
     ``explicit_config_dir`` (``--config-dir``) is kept for the scheduled
-    check the Advanced settings install.
+    check the Advanced settings install. Qt's messages go to the log until
+    it returns.
     """
+    before = qInstallMessageHandler(log_qt_message)
+    try:
+        return _run(qapp, config, state, explicit_config_dir)
+    finally:
+        qInstallMessageHandler(before)
+
+
+def _run(qapp, config, state, explicit_config_dir) -> int | None:
     # Before any window: sharp text at small sizes on low-dpi screens.
     QQuickWindow.setTextRenderType(QQuickWindow.TextRenderType.NativeTextRendering)
     session = QGuiApplication.platformName()

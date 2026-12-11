@@ -36,7 +36,7 @@ def fake_qt(qapp, monkeypatch):
     import memanga.gui.quick.launch as quick_launch
 
     calls = {"critical": [], "warning": [], "windows": [], "explicit": [],
-             "startup": []}
+             "startup": [], "runtime_log": []}
     real_app = PySide6.QtWidgets.QApplication
 
     class FakeApplication(metaclass=_forwarding(real_app)):
@@ -71,6 +71,9 @@ def fake_qt(qapp, monkeypatch):
         calls["explicit"].append(explicit_config_dir)
         return 0
 
+    # One log per process, and it takes over the standard streams: its own
+    # tests (test_runtime_log.py) start it.
+    monkeypatch.setattr(gui, "_ensure_runtime_log", calls["runtime_log"].append)
     monkeypatch.setattr(PySide6.QtWidgets, "QApplication", FakeApplication)
     monkeypatch.setattr(PySide6.QtWidgets, "QMessageBox", FakeMessageBox)
     monkeypatch.setattr(quick_launch, "run", run_quick)
@@ -319,11 +322,10 @@ class TestMoveRaceWithDirectGui:
         lock is let go instead of being held for the whole session."""
         import os
         import sys
-        from pathlib import Path
 
-        import memanga
         from memanga import config as config_mod
         from memanga import gui
+        from memanga.gui.runtime_log import RuntimeLog
 
         legacy, native = dirs
         # The other process finished its move before the entry started.
@@ -333,15 +335,13 @@ class TestMoveRaceWithDirectGui:
         (legacy / config_mod.MOVED_NOTE).write_text("moved", encoding="utf-8")
         (native / "runtime.log").write_text("earlier session\n", encoding="utf-8")
 
-        src = (Path(memanga.__file__).parent / "gui" / "__main__.py").read_text()
-        entry: dict = {}
-        exec(src.split("if getattr(sys")[0], entry)
-        old_log = entry["_open_runtime_log"](legacy)
+        session = RuntimeLog()
+        old_log = session.open(legacy)
         old_log.write("entry\n")
         monkeypatch.setattr(sys, "stderr", old_log)
         dup2 = []
         monkeypatch.setattr(os, "dup2", lambda fd, target: dup2.append(target))
-        monkeypatch.setattr(gui, "_runtime_log_mover", entry["_move_runtime_log"])
+        monkeypatch.setattr(gui, "_runtime_log_mover", session.move)
         real = config_mod.default_config_dir
         calls = []
 
@@ -370,12 +370,13 @@ class TestMoveRaceWithDirectGui:
         assert lock_holder.can_lock(legacy)
         assert not lock_holder.can_lock(native)
         assert dup2 == [2]
+        assert fake_qt["runtime_log"] == [native]
         assert (legacy / "runtime.log").read_text(encoding="utf-8") == "entry\n"
         assert (native / "runtime.log").read_text(encoding="utf-8") == "window\n"
         # The platform folder's previous session was rotated, not lost.
         assert (native / "runtime.log.1").read_text(
             encoding="utf-8") == "earlier session\n"
-        lock = entry["_runtime_log_lock"]
+        lock = session.lock
         assert lock.acquired and lock.config_dir == native
         new_log.close()
         lock.release()

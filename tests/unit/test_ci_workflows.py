@@ -654,12 +654,14 @@ def test_desktop_build_runs_on_branches_that_change_the_packaging(desktop):
     assert on["push"]["paths"] == [
         "packaging/**", "build_app.py", "requirements/build.txt",
         "pyproject.toml", "memanga/gui/__init__.py", "memanga/gui/__main__.py",
-        "memanga/gui/quick/launch.py", "memanga/gui/assets/fonts/**",
+        "memanga/gui/runtime_log.py", "memanga/gui/quick/launch.py",
+        "memanga/gui/assets/fonts/**",
         ".github/workflows/desktop-build.yml"]
     # The start path of the built app, the frozen-only startup code (the
     # browsers' library path) and the self-tests every built app runs are
     # proven on the branch, not first on a tag.
-    for path in ("__init__.py", "__main__.py", "quick/launch.py", "assets/fonts"):
+    for path in ("__init__.py", "__main__.py", "runtime_log.py", "quick/launch.py",
+                 "assets/fonts"):
         assert (ROOT / "memanga" / "gui" / path).exists(), path
 
 

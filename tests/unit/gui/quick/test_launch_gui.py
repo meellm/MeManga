@@ -48,7 +48,8 @@ def steps(fake_qt, monkeypatch):
     monkeypatch.setattr(qt, "setStyle", lambda self, style: order.append(f"style {style}"))
     monkeypatch.setattr(gui, "_load_app_icon", step("icon"))
     monkeypatch.setattr(process_lock.ConfigDirLock, "acquire", acquire)
-    monkeypatch.setattr(gui, "_follow_runtime_log", step("runtime log"))
+    monkeypatch.setattr(gui, "_follow_runtime_log", step("log follows"))
+    monkeypatch.setattr(gui, "_ensure_runtime_log", step("runtime log"))
     monkeypatch.setattr(gui, "_startup_problem",
                         lambda config, state: order.append("files") or real_problem(config, state))
     monkeypatch.setattr(quick_launch, "run", run)
@@ -60,7 +61,7 @@ def test_the_steps_run_in_order(cfg_dir, steps):
     assert _launch() == 0
     assert order == ["logging", "desktop build", "gui dependencies", "app id",
                      "desktop file name", "application", "style Fusion", "icon", "lock",
-                     "runtime log", "files", "qt quick"]
+                     "log follows", "runtime log", "files", "qt quick"]
 
 
 @pytest.mark.parametrize("code", [0, 3])

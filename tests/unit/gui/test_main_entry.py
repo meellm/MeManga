@@ -26,6 +26,8 @@ from pathlib import Path
 import pytest
 
 import memanga
+from memanga.gui import runtime_log
+from memanga.gui.runtime_log import RuntimeLog
 
 
 def _entry_helpers() -> dict:
@@ -400,25 +402,24 @@ def test_log_dir_follows_env_config_dir(isolated_home, monkeypatch, tmp_path):
     assert not native.exists()
 
 
-def _end_session(ns, log):
+def _end_session(session):
     """End one launch: close its runtime.log and release the config
     directory lock it took."""
-    log.close()
-    lock = ns["_runtime_log_lock"]
-    if lock is not None:
-        lock.release()
-    ns["_runtime_log_lock"] = None
+    session.file.close()
+    if session.lock is not None:
+        session.lock.release()
+    session.lock = None
 
 
 def test_runtime_log_rotates_instead_of_truncating(tmp_path):
     """Issue #226: each launch keeps the earlier sessions' runtime.log
     (newest in .1) rather than wiping the only diagnostic trail."""
-    ns = _entry_helpers()
-    for session in ("first", "second", "third", "fourth", "fifth"):
-        log = ns["_open_runtime_log"](tmp_path)
-        assert ns["_runtime_log_lock"].acquired
-        log.write(f"{session}\n")
-        _end_session(ns, log)
+    for name in ("first", "second", "third", "fourth", "fifth"):
+        session = RuntimeLog()
+        log = session.open(tmp_path)
+        assert session.lock.acquired
+        log.write(f"{name}\n")
+        _end_session(session)
 
     assert (tmp_path / "runtime.log").read_text() == "fifth\n"
     assert (tmp_path / "runtime.log.1").read_text() == "fourth\n"
@@ -434,11 +435,11 @@ def test_second_launch_does_not_touch_running_instance_log(tmp_path,
     instead of rotating or truncating the running instance's log."""
     (tmp_path / "runtime.log").write_text("running instance\n")
     lock_holder.hold(tmp_path)
-    ns = _entry_helpers()
+    session = RuntimeLog()
 
-    log = ns["_open_runtime_log"](tmp_path)
+    log = session.open(tmp_path)
     log.write("second launch\n")
-    _end_session(ns, log)
+    _end_session(session)
 
     assert (tmp_path / "runtime.log").read_text() == (
         "running instance\nsecond launch\n")
@@ -452,11 +453,11 @@ def test_runtime_log_appends_when_rotation_fails(tmp_path, monkeypatch):
 
     (tmp_path / "runtime.log").write_text("earlier\n")
     monkeypatch.setattr(output, "rotate_log_file", lambda *a, **k: False)
-    ns = _entry_helpers()
+    session = RuntimeLog()
 
-    log = ns["_open_runtime_log"](tmp_path)
+    log = session.open(tmp_path)
     log.write("this session\n")
-    _end_session(ns, log)
+    _end_session(session)
 
     assert (tmp_path / "runtime.log").read_text() == "earlier\nthis session\n"
 
@@ -478,14 +479,14 @@ def test_runtime_log_appends_when_lock_cannot_be_taken(tmp_path, monkeypatch):
     rotated = []
     monkeypatch.setattr(output, "rotate_log_file",
                         lambda *a, **k: rotated.append(a) or True)
-    ns = _entry_helpers()
+    session = RuntimeLog()
 
-    log = ns["_open_runtime_log"](tmp_path)
+    log = session.open(tmp_path)
     log.write("this launch\n")
-    _end_session(ns, log)
+    _end_session(session)
 
     assert rotated == []
-    assert ns["_runtime_log_lock"] is None
+    assert session.lock is None
     assert (tmp_path / "runtime.log").read_text() == (
         "running instance\nthis launch\n")
     assert not (tmp_path / "runtime.log.1").exists()
@@ -495,35 +496,38 @@ def test_runtime_log_stays_when_window_uses_its_folder(tmp_path, monkeypatch):
     """launch_gui() locking the folder the entry chose changes nothing."""
     import sys
 
-    ns = _entry_helpers()
-    log = ns["_open_runtime_log"](tmp_path)
+    session = RuntimeLog()
+    log = session.open(tmp_path)
     monkeypatch.setattr(sys, "stderr", log)
 
-    ns["_move_runtime_log"](tmp_path)
+    session.move(tmp_path)
 
     assert sys.stderr is log
-    assert ns["_runtime_log_lock"].acquired
-    assert ns["_runtime_log_lock"].config_dir == tmp_path
-    _end_session(ns, log)
+    assert session.lock.acquired
+    assert session.lock.config_dir == tmp_path
+    _end_session(session)
 
 
-def _fail_open_in(ns, folder):
-    """Make the entry's open() of a runtime.log in ``folder`` fail."""
+def _fail_open_in(monkeypatch, folder):
+    """Make opening a runtime.log in ``folder`` fail; returns the failing
+    folders, to be emptied when it may work again."""
     import builtins
 
     def _open(path, *args, **kwargs):
-        if Path(path).parent == folder:
+        if Path(path).parent in failing:
             raise PermissionError(13, "Permission denied", str(path))
         return builtins.open(path, *args, **kwargs)
-    ns["open"] = _open
+    failing = [folder]
+    monkeypatch.setattr(runtime_log, "open", _open, raising=False)
+    return failing
 
 
-def _runtime_log_session(ns, folder, monkeypatch):
+def _runtime_log_session(session, folder, monkeypatch):
     """Start a session whose stdout and stderr write to runtime.log in
     ``folder``; returns the log and the os.dup2 targets used later."""
     import sys
 
-    log = ns["_open_runtime_log"](folder)
+    log = session.open(folder)
     monkeypatch.setattr(sys, "stdout", log)
     monkeypatch.setattr(sys, "stderr", log)
     dup2 = []
@@ -539,22 +543,22 @@ def test_failed_runtime_log_move_keeps_old_log_locked(tmp_path, monkeypatch,
     import sys
 
     old, new = tmp_path / "old", tmp_path / "new"
-    ns = _entry_helpers()
-    log, dup2 = _runtime_log_session(ns, old, monkeypatch)
-    old_lock = ns["_runtime_log_lock"]
-    _fail_open_in(ns, new)
+    session = RuntimeLog()
+    log, dup2 = _runtime_log_session(session, old, monkeypatch)
+    old_lock = session.lock
+    _fail_open_in(monkeypatch, new)
 
-    ns["_move_runtime_log"](new)
+    session.move(new)
 
     assert sys.stdout is log and sys.stderr is log
     assert dup2 == []
-    assert ns["_runtime_log_file"] is log
-    assert ns["_runtime_log_lock"] is old_lock and old_lock.acquired
+    assert session.file is log
+    assert session.lock is old_lock and old_lock.acquired
     assert not lock_holder.can_lock(old)
     assert lock_holder.can_lock(new)
     log.write("still here\n")
 
-    _end_session(ns, log)
+    _end_session(session)
     assert lock_holder.can_lock(old)
     assert (old / "runtime.log").read_text().endswith("still here\n")
     assert not (old / "runtime.log.1").exists()
@@ -568,13 +572,13 @@ def test_runtime_log_move_after_failed_one_hands_over_lock(tmp_path,
     import sys
 
     old, new = tmp_path / "old", tmp_path / "new"
-    ns = _entry_helpers()
-    log, dup2 = _runtime_log_session(ns, old, monkeypatch)
-    _fail_open_in(ns, new)
-    ns["_move_runtime_log"](new)
-    del ns["open"]
+    session = RuntimeLog()
+    log, dup2 = _runtime_log_session(session, old, monkeypatch)
+    failing = _fail_open_in(monkeypatch, new)
+    session.move(new)
+    failing.clear()
 
-    ns["_move_runtime_log"](new)
+    session.move(new)
 
     new_log = sys.stderr
     try:
@@ -582,11 +586,11 @@ def test_runtime_log_move_after_failed_one_hands_over_lock(tmp_path,
         assert dup2 == [1, 2]
         assert lock_holder.can_lock(old)
         assert not lock_holder.can_lock(new)
-        assert ns["_runtime_log_lock"].config_dir == new
+        assert session.lock.config_dir == new
         new_log.write("window\n")
     finally:
         log.close()
-    _end_session(ns, new_log)
+    _end_session(session)
     assert lock_holder.can_lock(new)
     assert (new / "runtime.log").read_text().endswith("window\n")
 
@@ -640,9 +644,9 @@ def test_std_stream_repair_keeps_config_dir_lock(tmp_path, lock_holder):
             time.sleep(0.05)
 
         assert not lock_holder.can_lock(tmp_path)
-        ns = _entry_helpers()
-        log = ns["_open_runtime_log"](tmp_path)
-        assert ns["_runtime_log_lock"] is None
+        session = RuntimeLog()
+        log = session.open(tmp_path)
+        assert session.lock is None
         log.write("second launch\n")
         log.close()
     finally:

@@ -250,7 +250,7 @@ def _set_windows_app_user_model_id():
         pass
 
 
-# Issue #226: the windowed entry (gui/__main__.py) opens runtime.log in
+# Issue #226: the module entry (gui/__main__.py) opens runtime.log in
 # the config folder it selected, under that folder's lock, and registers
 # how to move both to the folder the window ends up locking, should
 # another process have moved the legacy folder in between (#249).
@@ -337,6 +337,19 @@ def _ensure_logging() -> None:
         return
     # Same defaults as the module entry point (gui/__main__.py).
     configure_logging(resolve_log_level(default=logging.INFO), timestamps=True)
+
+
+def _ensure_runtime_log(config_dir) -> None:
+    """Write this session's ``runtime.log`` in ``config_dir``, however the
+    app was started (:mod:`memanga.gui.runtime_log`). Called after the
+    logging setup by the module entry (gui/__main__.py) and by
+    :func:`launch_gui`; only the first call in a process does anything."""
+    from .runtime_log import session
+    try:
+        session.start(config_dir)
+    except Exception:
+        # A diagnostic log must never stop the window from opening.
+        logger.exception("Could not set up runtime.log in %s", config_dir)
 
 
 # Issue #219: the Qt runtime comes with the ``gui`` extra, not with the
@@ -539,6 +552,9 @@ def launch_gui(config=None, state=None, explicit_config_dir=None):
             sys.exit(1)
         lock = _lock(config_dir)
     _follow_runtime_log(config_dir)
+    # The module entry opened it already; the memanga-gui script and
+    # `memanga --gui` start here.
+    _ensure_runtime_log(config_dir)
 
     if config is None:
         config = Config(config_dir, tolerate_errors=True)
