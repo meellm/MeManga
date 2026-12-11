@@ -56,9 +56,9 @@ class FakeUser32:
 
     def metric(self, index, dpi):
         self._call("metric", index, dpi)
-        # 4 + 4 at 96 DPI, as Windows 10 and 11 give.
+        # 4 + 4 and a 23 px caption at 96 DPI, as Windows 10 and 11 give.
         return {cw.SM_CXSIZEFRAME: 4, cw.SM_CYSIZEFRAME: 4,
-                cw.SM_CXPADDEDBORDER: 4}[index] * dpi // 96
+                cw.SM_CXPADDEDBORDER: 4, cw.SM_CYCAPTION: 23}[index] * dpi // 96
 
     def is_zoomed(self, hwnd):
         self._call("is_zoomed", hwnd)
@@ -286,6 +286,22 @@ def test_release_stops_answering(made):
     assert chrome._filter_app is None
     assert _hit(chrome, 700, 130) == cw.NOT_HANDLED
     chrome.release()
+
+
+# S97: made at 1100 x 750 the window becomes 1116 x 789 here; asked for
+# as it is, it would grow by the frame at every start.
+@pytest.mark.parametrize("dpi", [96, 192])
+def test_the_rect_to_ask_for_is_without_the_system_frame(made, dpi):
+    chrome, _window, user32, *_rest = made
+    user32.dpi_value = dpi
+    assert chrome.asked_rect((192, 69, 1116, 789)) == (200, 100, 1100, 750)
+
+
+def test_with_the_system_title_bar_the_rect_to_ask_for_is_the_window_s(qapp):
+    chrome = cw.WindowsChrome(user32=FakeUser32(broken={"frame_changed"}))
+    chrome.attach(HwndWindow())
+    assert chrome.mode == "native"
+    assert chrome.asked_rect((200, 100, 1100, 750)) == (200, 100, 1100, 750)
 
 
 def test_bar_values_from_qml_are_checked():

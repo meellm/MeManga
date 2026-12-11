@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from .core.toasts import Toasts
     from .platform.chrome import WindowChrome
     from .platform.chrome_select import ChromeWatch
+    from .platform.window_place import PlaceKeeper, WindowPlace
     from .seams import Seams
     from .viewmodels.add_manga import AddMangaViewModel
     from .viewmodels.browser_install import BrowserInstallViewModel
@@ -111,6 +112,10 @@ class Services:
     # Records a window chrome failure for the next start and tells it
     # (``platform.chrome_select``; made by ``launch.run``).
     chrome_watch: ChromeWatch | None = None
+    # Where the window opens (``App.windowPlace``; None gives the design's
+    # size) and what stores it for the next start; made by ``launch.run``.
+    window_place: WindowPlace | None = None
+    place_keeper: PlaceKeeper | None = None
 
 
 _installed: Services | None = None

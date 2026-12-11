@@ -102,11 +102,14 @@ def test_close_services_closes_each_view_model_then_the_controller():
 
     services = SimpleNamespace(**{name: closer(name) for name in VIEW_MODELS})
     services.controller = SimpleNamespace(shutdown=lambda: order.append(("controller", {})))
+    services.place_keeper = SimpleNamespace(flush=lambda: order.append(("window place", {})))
     launch.close_services(services, state_left_unsaved=True)
-    assert [name for name, _ in order] == list(VIEW_MODELS) + ["controller"]
+    assert [name for name, _ in order] == ["window place", *VIEW_MODELS, "controller"]
     assert dict(order)["reader"] == {"state_left_unsaved": True}
     order.clear()
+    services.place_keeper = None  # the window was never made
     launch.close_services(services)
+    assert [name for name, _ in order] == [*VIEW_MODELS, "controller"]
     assert dict(order)["reader"] == {"state_left_unsaved": False}
 
 

@@ -633,16 +633,23 @@ Module {
             index: 24
         }
         Property {
+            name: "windowPlace"
+            type: "WindowPlace"
+            isPointer: true
+            isReadonly: true
+            index: 25
+        }
+        Property {
             name: "version"
             type: "QString"
             isReadonly: true
-            index: 25
+            index: 26
         }
         Property {
             name: "windowTitle"
             type: "QString"
             isReadonly: true
-            index: 26
+            index: 27
         }
         Method {
             name: "font"
@@ -5487,6 +5494,44 @@ Module {
             name: "startResize"
             type: "bool"
             Parameter { name: "edges"; type: "int" }
+        }
+    }
+    Component {
+        name: "WindowPlace"
+        accessSemantics: "reference"
+        prototype: "QObject"
+        exports: ["MeManga.Backend/WindowPlace 1.0"]
+        isCreatable: false
+        exportMetaObjectRevisions: [256]
+        Property {
+            name: "x"
+            type: "int"
+            isReadonly: true
+            index: 0
+        }
+        Property {
+            name: "y"
+            type: "int"
+            isReadonly: true
+            index: 1
+        }
+        Property {
+            name: "width"
+            type: "int"
+            isReadonly: true
+            index: 2
+        }
+        Property {
+            name: "height"
+            type: "int"
+            isReadonly: true
+            index: 3
+        }
+        Property {
+            name: "maximized"
+            type: "bool"
+            isReadonly: true
+            index: 4
         }
     }
 }

@@ -21,6 +21,7 @@ from .core.dialogs import Dialogs
 from .core.nav import Nav
 from .core.toasts import Toasts
 from .platform.chrome import WindowChrome
+from .platform.window_place import WindowPlace
 from .viewmodels.add_manga import AddMangaViewModel
 from .viewmodels.browser_install import BrowserInstallViewModel
 from .viewmodels.detail import DetailViewModel
@@ -161,6 +162,9 @@ class App(QObject):
     def _get_close_flow(self) -> CloseFlow:
         return self._services.close_flow
 
+    def _get_window_place(self) -> WindowPlace:
+        return self._services.window_place
+
     def _get_version(self) -> str:
         return self._services.version
 
@@ -197,5 +201,6 @@ class App(QObject):
     trackerImport = Property(TrackerImportViewModel, _get_tracker_import, constant=True)
     firstRun = Property(FirstRunViewModel, _get_first_run, constant=True)
     closeFlow = Property(CloseFlow, _get_close_flow, constant=True)
+    windowPlace = Property(WindowPlace, _get_window_place, constant=True)
     version = Property(str, _get_version, constant=True)
     windowTitle = Property(str, _get_window_title, constant=True)

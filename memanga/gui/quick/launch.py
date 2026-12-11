@@ -38,6 +38,7 @@ from .core.weak import WeakCall
 from .platform.chrome import WindowChrome
 from .platform.chrome_select import ChromeWatch, backend_problem, mark_started
 from .platform.chrome_select import make as make_chrome
+from .platform.window_place import TITLE_BAR, PlaceKeeper, WindowPlace
 from .providers.icon import IconProvider
 from .providers.page import PageFillProvider, PageProvider
 from .providers.shadow import ShadowProvider
@@ -348,6 +349,8 @@ def close_services(services: runtime.Services, state_left_unsaved: bool = False)
     the controller's shutdown. ``state_left_unsaved``: the user closed
     although the state could not be saved, so the reader moves no chapter
     read to the trash."""
+    if services.place_keeper is not None:
+        services.place_keeper.flush()
     services.shell.close()
     services.library.close()
     services.search.close()
@@ -464,6 +467,8 @@ def _run(qapp, config, state, explicit_config_dir) -> int | None:
     chrome = make_chrome(sys.platform, session, os.environ, config, settings)
     services = build_services(config, state, settings, backend=True,
                               explicit_config_dir=explicit_config_dir, chrome=chrome)
+    # The window is made with a system title bar unless it is frameless.
+    services.window_place = WindowPlace(settings, title_bar=0 if chrome.frameless else TITLE_BAR)
     runtime.install(services)
     engine, warnings = build_engine()
     roots = engine.rootObjects()
@@ -483,6 +488,9 @@ def _run(qapp, config, state, explicit_config_dir) -> int | None:
     draw_watch.watch(roots[0])
     services.chrome.attach(roots[0])
     services.chrome_watch.watch_start(roots[0])
+    # After ``attach``, which may change the window's client area.
+    services.place_keeper = PlaceKeeper(settings, asked_rect=services.chrome.asked_rect)
+    services.place_keeper.watch(roots[0])
     del roots
     services.controller.start()
     # Once the loop runs, over the window it is about.

@@ -96,6 +96,11 @@ class WindowChrome(QObject):
         """The window followed now (None before ``attach``)."""
         return self._window
 
+    def asked_rect(self, rect: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+        """The ``(x, y, width, height)`` to make the window with so that
+        it is at ``rect`` once this chrome is installed."""
+        return rect
+
     def _on_state_changed(self, _state=None) -> None:
         self.changed.emit()
 

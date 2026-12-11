@@ -59,6 +59,7 @@ TME_LEAVE = 0x00000002
 TME_NONCLIENT = 0x00000010
 
 # GetSystemMetricsForDpi indexes.
+SM_CYCAPTION = 4
 SM_CXSIZEFRAME = 32
 SM_CYSIZEFRAME = 33
 SM_CXPADDEDBORDER = 92
@@ -356,6 +357,19 @@ class WindowsChrome(WindowChrome):
         padded = self._user32.metric(SM_CXPADDEDBORDER, dpi)
         return (self._user32.metric(SM_CXSIZEFRAME, dpi) + padded,
                 self._user32.metric(SM_CYSIZEFRAME, dpi) + padded)
+
+    def asked_rect(self, rect: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+        """Without the frame: the window is made with the system's, and
+        its client area grows by it when the filter is installed."""
+        if not self._active or self._hwnd is None:
+            return rect
+        dpi = self._user32.dpi(self._hwnd)
+        ratio = dpi / USER_DEFAULT_DPI
+        side, bottom = self._frame(dpi)
+        top = bottom + self._user32.metric(SM_CYCAPTION, dpi)
+        side, top, bottom = (int(round(part / ratio)) for part in (side, top, bottom))
+        x, y, width, height = rect
+        return x + side, y + top, width - 2 * side, height - top - bottom
 
     def _calc_size(self, wparam: int, lparam: int) -> tuple[bool, int]:
         """With ``wParam`` true, ``lParam`` points to NCCALCSIZE_PARAMS,

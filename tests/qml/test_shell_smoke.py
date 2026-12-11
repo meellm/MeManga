@@ -16,6 +16,37 @@ def test_window_size_and_minimum(quick_window):
     assert (window.minimumWidth(), window.minimumHeight()) == (900, 600)
 
 
+# S97: the window opens at the stored size, inside any test screen. The
+# place itself is not asserted: a test platform may ignore it.
+@pytest.mark.parametrize("maximized", [False, True])
+def test_the_window_opens_with_its_stored_size_and_state(qtbot, quick_services, request,
+                                                         maximized):
+    from PySide6.QtGui import QWindow
+
+    from memanga.gui.quick.platform.window_place import (MAXIMIZED_KEY, RECT_KEY, PlaceKeeper,
+                                                         WindowPlace)
+
+    settings = quick_services.settings
+    settings.setValue(RECT_KEY, "0,0,900,640")
+    settings.setValue(MAXIMIZED_KEY, maximized)
+    place = quick_services.window_place = WindowPlace(settings, screens=[(0, 0, 1920, 1040)])
+    made = request.getfixturevalue("quick_window")
+    assert made.warnings == []
+    keeper = PlaceKeeper(settings, parent=place)
+    keeper.watch(made.window)
+    if maximized:
+        qtbot.waitUntil(lambda: made.window.visibility() == QWindow.Visibility.Maximized,
+                        timeout=2000)
+    else:
+        assert made.window.visibility() == QWindow.Visibility.Windowed
+        assert (made.window.width(), made.window.height()) == (900, 640)
+        made.window.resize(950, 660)
+        qtbot.waitUntil(lambda: (made.window.width(), made.window.height()) == (950, 660),
+                        timeout=2000)
+    keeper.flush()
+    assert settings.value(RECT_KEY).endswith(",900,640" if maximized else ",950,660")
+
+
 def test_window_title_carries_the_version(quick_window):
     assert quick_window.window.title() == "MeManga v9.9.9"
 

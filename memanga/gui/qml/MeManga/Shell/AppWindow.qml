@@ -16,16 +16,21 @@ Window {
 
     readonly property Scheme pal: Theme.palette
     readonly property bool shortcutsOn: App.dialogs.depth === 0
+    // Where the window opens; from then on it has its own place.
+    readonly property WindowPlace place: App.windowPlace
 
     // "Add manga", Ctrl+N and the first-launch cards: the add dialog.
     signal addRequested()
 
     objectName: "appWindow"
     flags: App.chrome.frameless ? (Qt.Window | Qt.FramelessWindowHint) : Qt.Window
-    visible: true
     title: App.windowTitle
-    width: Metrics.windowWidth
-    height: Metrics.windowHeight
+    x: place ? place.x : 0
+    y: place ? place.y : 0
+    width: place ? place.width : Metrics.windowWidth
+    height: place ? place.height : Metrics.windowHeight
+    visible: true
+    visibility: place && place.maximized ? Window.Maximized : Window.AutomaticVisibility
     minimumWidth: Metrics.windowMinWidth
     minimumHeight: Metrics.windowMinHeight
     color: pal.bg
