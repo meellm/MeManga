@@ -123,6 +123,16 @@ datas = [
 # for `playwright install firefox chromium` on first launch.
 datas += collect_data_files("playwright", include_py_files=False)
 
+# Which build this is: build_info.json at the bundle root, as in the
+# release spec (written into PyInstaller's work folder).
+import importlib.util as _ilu
+
+_version_resource_spec = _ilu.spec_from_file_location(
+    "memanga_version_resource", os.path.join(project_root, "packaging", "version_resource.py"))
+_version_resource = _ilu.module_from_spec(_version_resource_spec)
+_version_resource_spec.loader.exec_module(_version_resource)
+datas.append((str(_version_resource.write_build_info(workpath)), "."))
+
 
 a = Analysis(
     [os.path.join(project_root, "memanga", "gui", "__main__.py")],
@@ -177,8 +187,6 @@ a = Analysis(
 # packaging/qml_filter.py allows, drop Qt's QML debugging plugins, and stop
 # the build when a forbidden Qt library is still collected or a QML module
 # the interface needs is missing. No warning-only path.
-import importlib.util as _ilu
-
 _qml_filter_spec = _ilu.spec_from_file_location(
     "memanga_qml_filter", os.path.join(project_root, "packaging", "qml_filter.py"))
 _qml_filter = _ilu.module_from_spec(_qml_filter_spec)

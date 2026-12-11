@@ -146,6 +146,19 @@ datas = [
 ]
 datas += collect_data_files("playwright", include_py_files=False)
 
+# Which build this is: build_info.json (commit and build date) at the
+# bundle root, shown by About as the "Build" row. Written into PyInstaller's
+# work folder, never into the source tree; packaging/version_resource.py
+# also renders the Windows version resource below.
+import importlib.util as _ilu
+
+_version_resource_spec = _ilu.spec_from_file_location(
+    "memanga_version_resource", os.path.join(project_root, "packaging", "version_resource.py"))
+_version_resource = _ilu.module_from_spec(_version_resource_spec)
+_version_resource_spec.loader.exec_module(_version_resource)
+_build_info = _version_resource.build_info()
+datas.append((str(_version_resource.write_build_info(workpath, _build_info)), "."))
+
 
 a = Analysis(
     [os.path.join(project_root, "memanga", "gui", "__main__.py")],
@@ -227,8 +240,6 @@ a = Analysis(
 # release/ and the release workflow keeps it as a build record. It is not
 # part of the app or the downloads. Generation fails if any bundled
 # component, native libraries included, has no license text.
-import importlib.util as _ilu
-
 _notices_spec = _ilu.spec_from_file_location(
     "memanga_third_party_notices",
     os.path.join(project_root, "packaging", "third_party_notices.py"),
@@ -368,6 +379,15 @@ if _sys.platform == "darwin":
         if not os.path.isabs(_entitlements_file):
             _entitlements_file = os.path.join(project_root, _entitlements_file)
 
+# The Windows version resource of MeManga.exe (Properties > Details), from
+# the one version source: file and product version numbers, and the
+# product version text with the commit. Other platforms have none.
+_version_file = None
+if _IS_WINDOWS:
+    _version_file = str(_version_resource.write_resource(
+        workpath, _version_resource.source_version(Path(project_root)),
+        _build_info.get("commit"), _version_resource.copyright_line(Path(project_root))))
+
 # The EXE holds only the bootloader and the Python archive, and COLLECT
 # lays the libraries out next to it as separate files.
 exe = EXE(
@@ -389,6 +409,7 @@ exe = EXE(
     # under %APPDATA%/memanga/error.log if anything crashes.
     console=False,
     icon=_icon,
+    version=_version_file,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=_target_arch,

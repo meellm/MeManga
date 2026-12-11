@@ -131,12 +131,25 @@ def test_installer_needs_inno_setup_6_3_and_its_defines():
     guard = lines.index("#if VER < EncodeVer(6,3,0)")
     assert lines[guard + 1].startswith("#error ")
     assert lines[guard + 2] == "#endif"
-    for name in ("AppVersion", "AppSourceDir", "OutputDir"):
+    for name in ("AppVersion", "AppFileVersion", "AppSourceDir", "OutputDir"):
         i = lines.index(f"#ifndef {name}")
         assert lines[i + 1].startswith(f"#error Define {name}"), name
         assert lines[i + 2] == "#endif", name
         assert guard < i < lines.index("[Setup]")
     assert text.isascii()
+
+
+def test_installer_carries_the_version_in_its_own_resource():
+    setup = _setup()
+    assert setup["VersionInfoVersion"] == "{#AppFileVersion}"
+    assert setup["VersionInfoProductTextVersion"] == "{#AppVersion}"
+
+
+def test_iscc_passes_the_numeric_form_of_a_pre_release(tmp_path):
+    cmd = wp.iscc_command(Path("ISCC.exe"), version="1.0.0rc1",
+                          app_dir=tmp_path, out_dir=tmp_path)
+    assert "/DAppVersion=1.0.0rc1" in cmd
+    assert "/DAppFileVersion=1.0.0.0" in cmd
 
 
 def test_installer_icon_is_the_app_icon():
@@ -293,6 +306,7 @@ def test_iscc_command_passes_absolute_paths(tmp_path, monkeypatch):
     assert cmd == [
         "ISCC.exe",
         "/DAppVersion=1.2.3",
+        "/DAppFileVersion=1.2.3.0",
         f"/DAppSourceDir={(tmp_path / 'release' / 'MeManga').resolve()}",
         f"/DOutputDir={tmp_path.resolve()}",
         str(ISS.resolve()),
@@ -435,6 +449,17 @@ def test_installer_gate_covers_install_run_and_uninstall():
     assert "the Start Menu shortcut is still there" in text
     assert "$hadUserData -and -not (Test-Path -LiteralPath $userData)" in text
     assert "function Fail" in text and "exit $gateExit" in text
+
+
+def test_installer_gate_checks_the_exe_version_resource():
+    code = _gate_code()
+    assert "$exeVersionInfo = (Get-Item -LiteralPath $exe).VersionInfo" in code
+    assert 'if (-not $exeFileVersion) { Fail "$exe has no file version" }' in code
+    assert "if ($exeFileVersion -ne $Version)" in code
+    assert "-not $exeProductVersion.StartsWith($Version)" in code
+    # After the install, before the app is started.
+    assert (code.index("is missing after the install") < code.index("$exeVersionInfo =")
+            < code.index("'--verify-playwright'"))
 
 
 # The CI run of c92dadd died in this gate with "The property 'Count'

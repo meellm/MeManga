@@ -20,6 +20,7 @@ The JSON report shape is a stable contract for scripts; bump
 import json
 import os
 import platform
+import re
 import shlex
 import subprocess
 import sys
@@ -817,8 +818,41 @@ def _qt_version() -> Optional[str]:
         return None
 
 
+BUILD_INFO_FILE = "build_info.json"
+_BUILD_COMMIT = re.compile(r"[0-9a-f]{7,40}")
+_BUILD_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def build_info() -> Dict[str, str]:
+    """The packaged build's identity (``build_info.json``, written by the
+    build into the bundle root): ``commit`` and ``built`` when they are
+    well-formed. A run from source, a missing or broken file gives {}."""
+    if not getattr(sys, "frozen", False):
+        return {}
+    try:
+        path = Path(getattr(sys, "_MEIPASS")) / BUILD_INFO_FILE
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    info = {}
+    commit, built = data.get("commit"), data.get("built")
+    if isinstance(commit, str) and _BUILD_COMMIT.fullmatch(commit):
+        info["commit"] = commit
+    if isinstance(built, str) and _BUILD_DATE.fullmatch(built):
+        info["built"] = built
+    return info
+
+
+def _build_text(info: Dict[str, str]) -> Optional[str]:
+    """"<commit> · <date>", either alone, or None."""
+    parts = [info[key] for key in ("commit", "built") if info.get(key)]
+    return " · ".join(parts) or None
+
+
 def about_basics() -> Dict[str, Any]:
-    """Fast About fields: versions, install mode and platform."""
+    """Fast About fields: versions, build, install mode and platform."""
     package_dir = Path(__file__).resolve().parent
     try:
         mode = _install_mode(package_dir, _distribution_info(package_dir))
@@ -826,6 +860,7 @@ def about_basics() -> Dict[str, Any]:
         mode = "unknown"
     return {
         "version": __version__,
+        "build": _build_text(build_info()),
         "install_mode": mode,
         "frozen": bool(getattr(sys, "frozen", False)),
         "python": f"{platform.python_version()} ({platform.python_implementation()})",
@@ -908,8 +943,11 @@ def about_rows(info: Dict[str, Any]) -> List[Tuple[str, str]]:
     fields from checks that have not finished read "Checking…".
     """
     mode = info.get("install_mode") or "unknown"
+    # A packaged build names itself; a run from source has no such row.
+    build = [("Build", str(info["build"]))] if info.get("build") else []
     return [
         ("MeManga", str(info.get("version") or "unknown")),
+        *build,
         ("Install", _INSTALL_LABELS.get(mode, mode)),
         ("Frozen", _yes_no(info.get("frozen"))),
         ("Python", str(info.get("python") or "unknown")),

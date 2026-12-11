@@ -14,12 +14,14 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import QObject, Signal
 
-from .test_library_shelf import _activate, _click, _key, _scene
+from .test_library_shelf import _accessible, _activate, _click, _key, _scene
 from .test_settings_advanced import AdvancedConfig
 from .test_settings_general import _bottom, _box, _focused, _in, _open_tab, _right, _settled
 from .test_settings_kindle import Events, Worker
 
-BASICS = {"version": "0.6.0", "install_mode": "pip", "frozen": False,
+# A packaged build: the details list has a Build row after the version.
+BASICS = {"version": "0.6.0", "build": "c9c75aa1b2c3 · 2026-12-11",
+          "install_mode": "pip", "frozen": False,
           "python": "3.12.1 (CPython)", "os": "Linux-6.1-x86_64", "machine": "x86_64",
           "qt": "6.8.1 (PySide6 6.8.1)", "playwright": "1.49.0"}
 CHECKS = {"keyring": {"available": True, "backend": "SecretService", "plaintext": False},
@@ -173,13 +175,16 @@ def test_show_details_lists_the_rows_and_hide_removes_them(qtbot, about, quick_w
     def listed():
         # The list's column places its new lines on its next polish.
         lines = named_items(listing, "settingsDiagnosticsLine")
-        return (len(lines) == 10 and len({round(_scene(line).y()) for line in lines}) == 10
+        return (len(lines) == 11 and len({round(_scene(line).y()) for line in lines}) == 11
                 and abs(_scene(listing).y() - _bottom(toggle) - 8) <= 1)
 
     qtbot.waitUntil(listed, timeout=2000)
     lines = named_items(listing, "settingsDiagnosticsLine")
     tops = [_scene(line).y() for line in lines]
-    assert tops == sorted(tops) and len(set(tops)) == 10
+    assert tops == sorted(tops) and len(set(tops)) == 11
+    by_top = sorted(lines, key=lambda line: _scene(line).y())
+    assert [_accessible(line).property("name") for line in by_top[:2]] == [
+        "MeManga: 0.6.0", "Build: c9c75aa1b2c3 · 2026-12-11"]
     assert _scene(listing).y() - _bottom(toggle) == pytest.approx(8, abs=1)
     reveal(toggle)
     _click(quick_window, toggle)

@@ -25,6 +25,7 @@ tested on every CI platform. Compiling needs ISCC, so on Windows only.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -43,6 +44,15 @@ INNO_FOLDERS = ("Inno Setup 7", "Inno Setup 6")
 
 class PackagingError(Exception):
     """The Windows download could not be made."""
+
+
+def _version_resource():
+    """packaging/version_resource.py, which owns the numeric file version."""
+    spec = importlib.util.spec_from_file_location(
+        "memanga_version_resource", HERE.parent / "version_resource.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def source_version(root: Path = ROOT) -> str:
@@ -105,10 +115,12 @@ def find_iscc(environ=None, which=shutil.which) -> Path | None:
 
 def iscc_command(iscc, *, version: str, app_dir, out_dir, script=ISS) -> list[str]:
     """argv that compiles the installer. Paths are absolute: ISCC resolves
-    relative paths against the script's folder."""
+    relative paths against the script's folder. AppFileVersion is the
+    numeric form of the version (the setup's version resource)."""
     return [
         str(iscc),
         f"/DAppVersion={version}",
+        f"/DAppFileVersion={_version_resource().file_version(version)}",
         f"/DAppSourceDir={Path(app_dir).resolve()}",
         f"/DOutputDir={Path(out_dir).resolve()}",
         str(Path(script).resolve()),

@@ -7,8 +7,11 @@
 ; (issue #381), as in the portable .zip.
 ;
 ; Built by packaging/windows/windows_package.py, which passes:
-;   ISCC /DAppVersion=<version> /DAppSourceDir=<one-folder app>
+;   ISCC /DAppVersion=<version> /DAppFileVersion=<a.b.c.d>
+;        /DAppSourceDir=<one-folder app>
 ;        /DOutputDir=<folder for the setup> packaging\windows\memanga.iss
+; AppFileVersion is the numeric form of AppVersion
+; (packaging/version_resource.py), for the setup's own version resource.
 ; Relative paths below are relative to this file's folder.
 
 ; x64compatible (x64 Windows and Arm64 Windows 11) needs Inno Setup 6.3.
@@ -17,6 +20,9 @@
 #endif
 #ifndef AppVersion
   #error Define AppVersion: ISCC /DAppVersion=<version>
+#endif
+#ifndef AppFileVersion
+  #error Define AppFileVersion: ISCC /DAppFileVersion=<a.b.c.d>
 #endif
 #ifndef AppSourceDir
   #error Define AppSourceDir: ISCC /DAppSourceDir=<one-folder app>
@@ -31,6 +37,9 @@
 AppId={{3E5C0849-F277-482B-B150-9652DD9FEC7E}
 AppName=MeManga
 AppVersion={#AppVersion}
+; The setup's own version resource: numbers, and the version as text.
+VersionInfoVersion={#AppFileVersion}
+VersionInfoProductTextVersion={#AppVersion}
 AppPublisher=MeManga
 AppPublisherURL=https://github.com/meellm/MeManga
 AppSupportURL=https://github.com/meellm/MeManga/issues

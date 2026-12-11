@@ -4,7 +4,8 @@ Release gate for MeManga-windows-x64-setup.exe (issue #320).
 
 .DESCRIPTION
 Installs the setup silently for the current user, as a user would get it,
-checks the installed app and its uninstall entry, runs the installed
+checks the installed app, its version resource and its uninstall entry,
+runs the installed
 MeManga.exe --verify-playwright and --verify-qml, then uninstalls it
 silently and checks that the program folder, its uninstall entry and its
 shortcut are gone while the user's settings folder is kept. Any failure
@@ -135,6 +136,18 @@ try {
     if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
         Show-Log $installLog 'install log'
         Fail "$exe is missing after the install"
+    }
+
+    # The version resource built from memanga/__init__.py: its file version
+    # is the project version, and its product version starts with it.
+    $exeVersionInfo = (Get-Item -LiteralPath $exe).VersionInfo
+    $exeFileVersion = "$($exeVersionInfo.FileVersion)".Trim()
+    $exeProductVersion = "$($exeVersionInfo.ProductVersion)".Trim()
+    Write-Host "MeManga.exe file version: '$exeFileVersion', product version: '$exeProductVersion'"
+    if (-not $exeFileVersion) { Fail "$exe has no file version" }
+    if ($exeFileVersion -ne $Version) { Fail "the file version of $exe is '$exeFileVersion', expected '$Version'" }
+    if (-not $exeProductVersion.StartsWith($Version)) {
+        Fail "the product version of $exe is '$exeProductVersion', expected it to start with '$Version'"
     }
 
     $entries = @(Get-UninstallEntries)
