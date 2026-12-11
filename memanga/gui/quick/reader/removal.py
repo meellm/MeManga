@@ -158,20 +158,20 @@ class Removals(QObject):
     def _remove(self, title: str, chapter: str, path: Path) -> None:
         """Move the chapter's file or folder to the trash and drop it from
         the downloaded set, when the setting is still on. A file already
-        gone counts as moved, without a notification."""
+        gone counts as moved, without a notification. The notification
+        names the chapter and the trash and carries no details."""
         controller = self._controller
         if getattr(controller.config, "reader_remove_after_read", False) is not True:
             return
         name = self._trash.trash_name()
         if path.exists() or path.is_symlink():
             try:
-                location = self._trash.move_to_trash(path)
+                self._trash.move_to_trash(path)
             except OSError as error:
                 self._notify("error", f"Couldn't move {title} Chapter {chapter} to the {name} "
                                       f"after reading, so it was kept: {error}")
                 return
-            self._notify("system", f"Moved {title} Chapter {chapter} to the {name} after reading.",
-                         f"Now in the {name} at: {location}" if location else None)
+            self._notify("system", f"Moved {title} Chapter {chapter} to the {name} after reading.")
         self._forget(path)
         controller.state.remove_downloaded_chapter(title, chapter)
         controller.events.publish("chapter_removed", {"title": title, "chapter": chapter})

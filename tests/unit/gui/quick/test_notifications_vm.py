@@ -377,12 +377,25 @@ def test_show_details_reads_the_full_text(made):
     made.vm.showDetails(rows["Check failed: Dune - refused"])
     assert made.details.shown == [
         ("Traceback: timed out after 30 s", "Check failed: Blue Lock - timed out",
-         {"complete": True, "total_chars": None}),
+         {"title": "Error details", "complete": True, "total_chars": None}),
         ("first part and the rest of it, whole....", "Check failed: Akira - refused",
-         {"complete": True, "total_chars": 40}),
+         {"title": "Error details", "complete": True, "total_chars": 40}),
         ("only part", "Check failed: Dune - refused",
-         {"complete": False, "total_chars": 90_000}),
+         {"title": "Error details", "complete": False, "total_chars": 90_000}),
     ]
+
+
+def test_details_are_titled_by_kind_and_a_row_without_details_has_no_link(made):
+    made.state.add("system", "Moved T Chapter 3 to the Trash after reading.", NOW)
+    made.state.add("download", "Akira chapter 2 saved", NOW, details="Saved as CBZ, 41 pages")
+    made.show()
+    rows = {r["message"]: r for r in _rows(made.vm)}
+    assert rows["Moved T Chapter 3 to the Trash after reading."]["hasDetails"] is False
+    assert rows["Akira chapter 2 saved"]["hasDetails"] is True
+    made.vm.showDetails(rows["Akira chapter 2 saved"]["rowKey"])
+    made.vm.showDetails(rows["Check failed: Blue Lock - timed out"]["rowKey"])
+    assert [kw["title"] for _text, _summary, kw in made.details.shown] == [
+        "Details", "Error details"]
 
 
 # 18

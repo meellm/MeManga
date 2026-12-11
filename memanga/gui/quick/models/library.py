@@ -11,6 +11,7 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 
 from ....chapters import format_chapter_value
 from ..core import strings
+from ..core.text_fold import fold
 from .base import RoleListModel
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -95,14 +96,15 @@ def build_row(manga: dict, state) -> tuple:
 def filter_and_sort(manga_list, state, status_filter: str, query: str,
                     sort_by: str) -> list[dict]:
     """The series shown: ``status_filter`` ("all" or a status key; "paused"
-    counts as "on-hold"), the title containing ``query`` (trimmed, any
-    case), in the order of ``sort_by`` (an unknown key sorts by title)."""
-    needle = str(query or "").strip().lower()
+    counts as "on-hold"), the title containing ``query`` (trimmed; case,
+    accents and the dotted i do not matter, ``text_fold``), in the order
+    of ``sort_by`` (an unknown key sorts by title)."""
+    needle = fold(str(query or "").strip())
     results = []
     for manga in manga_list:
         if status_filter != "all" and strings.status_key(manga.get("status")) != status_filter:
             continue
-        if needle and needle not in str(manga.get("title", "")).lower():
+        if needle and needle not in fold(str(manga.get("title", ""))):
             continue
         results.append(manga)
 

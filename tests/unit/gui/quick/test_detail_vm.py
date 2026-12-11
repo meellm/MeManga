@@ -5,6 +5,7 @@ status and the read button."""
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -384,4 +385,142 @@ def test_the_chapter_list_gets_the_seam(controller, nav):
         assert (row["subLine"], row["canOpen"]) == ("New · reads online", True)
     finally:
         vm.close()
+
+
+# ── S102: the newest chapter and what is really on this device ─────────
+
+def _held_worker(controller):
+    """Background looks wait in ``jobs_submitted`` until the test runs them."""
+    controller.worker.inline = False
+    return controller.worker.jobs_submitted
+
+
+def _answer(event_bus, jobs, index=0):
+    jobs.pop(index)()
+    event_bus.poll()
+
+
+def test_latest_is_the_newest_listed_chapter(make_vm, controller, nav):
+    state = controller.state
+    state.set_available_chapters("Berserk", [{"number": str(n)} for n in range(1, 125)])
+    for n in ("1", "2", "3"):
+        state.add_downloaded_chapter("Berserk", n)
+    vm = make_vm()
+    nav.open("Berserk")
+    assert vm.property("facts")[0]["label"] == "Latest: Chapter 124"
+
+
+def test_no_listing_no_latest(make_vm, controller, nav):
+    controller.state.add_downloaded_chapter("Berserk", "3")
+    vm = make_vm()
+    nav.open("Berserk")
+    assert vm.property("facts")[0]["label"] == ""
+
+
+def test_the_device_label_comes_from_a_look_at_the_folders(make_vm, controller, nav,
+                                                           event_bus):
+    from memanga.gui.quick.core.device_files import MB
+
+    jobs = _held_worker(controller)
+    folder = Path(controller.config.download_dir) / "Berserk"
+    folder.mkdir(parents=True)
+    with open(folder / "Berserk - Chapter 0001.000.cbz", "wb") as handle:
+        handle.truncate(3 * MB)
+    for n in ("1", "2", "3"):
+        controller.state.add_downloaded_chapter("Berserk", n)
+    vm = make_vm()
+    nav.open("Berserk")
+    assert vm.property("facts")[1] == {"value": "3 on this device", "label": ""}
+    assert len(jobs) == 1  # off the interface thread
+    _answer(event_bus, jobs)
+    assert vm.property("facts")[1]["label"] == "3 MB · CBZ · 2 not found"
+    # A saved chapter: looked at again; an older answer is dropped.
+    with open(folder / "Berserk - Chapter 0002.000.pdf", "wb") as handle:
+        handle.truncate(MB)
+    _handler(vm, "download_complete")({"title": "Claymore", "chapter": "1"})
+    assert jobs == []  # another series
+    _handler(vm, "download_complete")({"title": "Berserk", "chapter": "2"})
+    _handler(vm, "chapter_removed")({"title": "Berserk", "chapter": "9"})
+    assert len(jobs) == 2
+    _answer(event_bus, jobs, 1)
+    vm._on_refresh_timeout()
+    assert vm.property("facts")[1]["label"] == "4 MB · PDF, CBZ · 1 not found"
+    (folder / "Berserk - Chapter 0002.000.pdf").unlink()
+    _answer(event_bus, jobs)  # the first of the two: stale, dropped
+    assert vm.property("facts")[1]["label"] == "4 MB · PDF, CBZ · 1 not found"
+
+
+def test_an_answer_for_another_series_is_dropped(make_vm, controller, nav, event_bus):
+    jobs = _held_worker(controller)
+    controller.state.add_downloaded_chapter("Berserk", "1")
+    controller.state.add_downloaded_chapter("Claymore", "1")
+    vm = make_vm()
+    nav.open("Berserk")
+    nav.open("Claymore")
+    assert len(jobs) == 2
+    _answer(event_bus, jobs)  # Berserk's
+    assert vm.property("facts")[1] == {"value": "1 on this device", "label": ""}
+    _answer(event_bus, jobs)
+    assert vm.property("facts")[1]["label"] == ""  # no folder: never a guessed format
+
+
+def test_a_left_page_drops_its_look_and_a_reload_waits_for_the_next_visit(
+        make_vm, controller, nav, event_bus):
+    from memanga.gui.quick.core.device_files import MB
+
+    jobs = _held_worker(controller)
+    folder = Path(controller.config.download_dir) / "Berserk"
+    folder.mkdir(parents=True)
+    with open(folder / "Berserk - Chapter 0001.000.cbz", "wb") as handle:
+        handle.truncate(3 * MB)
+    controller.state.add_downloaded_chapter("Berserk", "1")
+    vm = make_vm()
+    nav.open("Berserk")
+    nav.leave()
+    vm.reload()
+    assert len(jobs) == 1  # no look while another page is shown
+    refreshes = []
+    real_refresh = vm.refresh
+    vm.refresh = lambda *a, **kw: (refreshes.append(1), real_refresh(*a, **kw))
+    _answer(event_bus, jobs)  # answered after the page was left: dropped
+    assert refreshes == [] and vm.property("facts")[1]["label"] == ""
+    nav.open("Berserk")
+    _answer(event_bus, jobs)
+    assert vm.property("facts")[1]["label"] == "3 MB · CBZ"
+    # The same answer again computes nothing.
+    vm.reload()
+    refreshes.clear()
+    _answer(event_bus, jobs)
+    assert refreshes == []
+
+
+def test_make_primary_offers_undo(make_vm, controller, nav):
+    from .test_primary_swap import DEX, FIRST, PILL, SECOND, TITLE, _entry, _series
+
+    vm = make_vm([_series()])
+    nav.open(TITLE)
+    vm.makePrimary()
+    assert controller.toasts.shown == [("mangadex.org is now the primary source", "success")]
+    assert controller.toasts.actions[-1][0] == "Undo"
+    assert [s["url"] for s in _entry(controller)["sources"]] == [DEX, PILL]
+    controller.toasts.act()
+    assert _entry(controller)["sources"] == [dict(FIRST), dict(SECOND)]
+    assert controller.toasts.shown[-1] == ("Primary source restored.", "success")
+    assert vm.property("sources")["primary"] == "mangapill.com"
+
+
+def test_a_failed_swap_back_says_so(make_vm, controller, nav, monkeypatch):
+    from .test_primary_swap import TITLE, _series
+
+    vm = make_vm([_series()])
+    nav.open(TITLE)
+    vm.makePrimary()
+
+    def broken():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(controller.config, "save", broken)
+    controller.toasts.act()
+    assert controller.toasts.shown[-1] == ("The sources were not changed (OSError).", "error")
+    assert vm.property("sources")["primary"] == "mangadex.org"
 

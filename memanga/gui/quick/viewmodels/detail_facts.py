@@ -12,6 +12,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Callable
 
+from ....chapters import chapter_value
 from ....downloader.updates import DEFAULT_FALLBACK_DELAY_DAYS
 from ..core import strings
 from . import library_home
@@ -114,30 +115,44 @@ def progress(read: int, total: int, new: int) -> dict:
             "a11y": f"{read} {count}, {percent} percent"}
 
 
-def facts(*, read: int, total: int, last_chapter: Any, last_updated: Any, downloaded: int,
-          output_format: str, last_check: Any, next_due: Any, now: datetime,
-          online: bool = False) -> list[dict]:
+def latest_listed(available: Any) -> dict | None:
+    """The listed chapter with the highest number (the first of equal
+    ones); None without a numbered one."""
+    best, best_key = None, None
+    for entry in available or []:
+        if not isinstance(entry, dict):
+            continue
+        key = chapter_value(entry.get("number"))
+        if key is not None and (best_key is None or key > best_key):
+            best, best_key = entry, key
+    return best
+
+
+def facts(*, read: int, total: int, latest: dict | None, downloaded: int, device: str,
+          last_check: Any, next_due: Any, now: datetime, online: bool = False) -> list[dict]:
     """The three facts under the progress bar: what is unread and the
-    latest chapter, what is on this device (``online``: chapters are read
-    online), the last and next check."""
+    newest listed chapter (``latest``, its age when it has a date), what
+    is on this device (``device``: what a look at the folders found, see
+    ``core.device_files``; ``online``: chapters are read online), the
+    last and next check."""
     if total <= 0:
         unread = NO_CHAPTERS
     else:
         left = max(0, total - read)
         unread = CAUGHT_UP if left == 0 else f"{left} unread"
-    latest = ""
-    chapter = chapter_text(last_chapter)
+    label = ""
+    chapter = chapter_text((latest or {}).get("number"))
     if chapter:
-        latest = f"Latest: Chapter {chapter}"
-        age = relative(parse_time(last_updated), now)
+        label = f"Latest: Chapter {chapter}"
+        age = relative(parse_time((latest or {}).get("date")), now)
         if age:
-            latest += f", {age}"
+            label += f", {age}"
     downloaded = max(0, int(downloaded))
-    device = (str(output_format or "").upper() if downloaded > 0
+    device = (str(device or "") if downloaded > 0
               else READ_ONLINE if online else NOTHING_DOWNLOADED)
     next_check = (f"Next check {next_due:%H:%M}" if isinstance(next_due, datetime)
                   else AUTO_OFF)
-    return [{"value": unread, "label": latest},
+    return [{"value": unread, "label": label},
             {"value": f"{downloaded} on this device", "label": device},
             {"value": library_home.caught_up_text(last_check, now), "label": next_check}]
 

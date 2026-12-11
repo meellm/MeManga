@@ -23,6 +23,9 @@ Rectangle {
     required property bool unread
     required property bool hasDetails
     required property string a11yName
+    // The notification's kind: the Details link speaks of an error only
+    // on an error row.
+    property string kind: ""
 
     objectName: "notificationRow"
     height: Math.max(62, texts.height + 24)
@@ -118,8 +121,9 @@ Rectangle {
             px: 12.5
             weight: Font.DemiBold
             text: qsTr("Details")
-            toolTip: qsTr("Show the full error")
-            Accessible.name: qsTr("Show full error details")
+            toolTip: root.kind === "error" ? qsTr("Show the full error") : qsTr("Show the full text")
+            Accessible.name: root.kind === "error" ? qsTr("Show full error details")
+                                                   : qsTr("Show full details")
             Accessible.description: root.message
             onClicked: root.vm.showDetails(root.rowKey)
         }

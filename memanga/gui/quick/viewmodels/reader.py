@@ -513,13 +513,11 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
         if entering:
             # 100 % on entering; another chapter keeps the zoom.
             self._window.zoom = 1.0
+        self._progress_asked(manga, title, chapter)
         self._session.open(manga, title, chapter, entering=entering)
-        if manga is not None and title:
-            # The most recent chapter opened (the read set waits for the
-            # chapter's end).
-            self._controller.state.set_reading_progress(title, chapter)
 
     def _deactivate(self) -> None:
+        self._progress_due = None
         self._leave_fullscreen()
         self._inside = False
         self._notice.hide()
@@ -529,6 +527,10 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
         self._window.set_viewport(0, 0, 1)
 
     def _on_session_changed(self) -> None:
+        try:
+            self._write_progress()
+        except Exception:
+            logger.exception("The reading progress could not be saved")
         try:
             self._hand_pages()
             self._refresh()

@@ -30,6 +30,7 @@ from ..core.guard import guarded
 from ..core.weak import WeakCall
 from ..models.notifications import ROLES, NotificationsModel
 from . import notification_rows
+from .error_details import title_for
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -210,13 +211,14 @@ class NotificationsViewModel(QObject):
     @Slot(str)
     @guarded
     def showDetails(self, key: str) -> None:
-        """Open the full error of row ``key``."""
+        """Open the full details of row ``key``, titled by its kind."""
         key = str(key)
         if self._controller is None or self._error_details is None or key not in self._keys:
             return
         entry = self._entries[self._keys.index(key)]
         text, complete = self._controller.state.notifications.full_details(entry)
         self._error_details.show(text, summary=str(entry.get("message") or ""),
+                                 title=title_for(entry.get("type")),
                                  complete=bool(complete),
                                  total_chars=entry.get("details_chars"))
 

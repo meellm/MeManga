@@ -114,6 +114,9 @@ def test_activation_opens_the_session_and_writes_the_progress(controller):
     vm, session = _make(controller, nav)
     _activate(nav, "Berserk", "12")
     assert session.calls == [("open", "Berserk", "Berserk", "12", True)]
+    # Written once the chapter opened (S102), not when it is asked for.
+    assert not controller.state.get_reading_progress("Berserk")
+    session.show(OPEN, pages=pages(3))
     assert controller.state.get_reading_progress("Berserk")["last_chapter"] == "12"
     _activate(nav, "Berserk", "13")
     assert session.calls[-1] == ("open", "Berserk", "Berserk", "13", False)
@@ -129,7 +132,29 @@ def test_a_series_not_in_the_library_opens_nothing_and_writes_nothing(controller
     vm, session = _make(controller, nav)
     _activate(nav, "Gone", "1")
     assert session.calls == [("open", None, "Gone", "1", True)]
+    session.show(FAILED, failure="This series is not in the library.")
     assert not controller.state.get_reading_progress("Gone")
+    vm.close()
+
+
+# S102
+def test_a_chapter_that_failed_to_open_leaves_the_progress(controller):
+    nav = FakeNav()
+    vm, session = _make(controller, nav)
+    controller.state.set_reading_progress("Berserk", "10")
+    _activate(nav, "Berserk", "12")
+    session.show(FAILED, failure="The source did not answer.")
+    assert controller.state.get_reading_progress("Berserk")["last_chapter"] == "10"
+    session.show(OPEN, pages=pages(3))  # R opened it
+    assert controller.state.get_reading_progress("Berserk")["last_chapter"] == "12"
+    controller.state.set_reading_progress("Berserk", "10")
+    session.show(OPEN, pages=pages(4))  # opened again: written once per request
+    assert controller.state.get_reading_progress("Berserk")["last_chapter"] == "10"
+    nav.hooks["reader"][1]()  # left before the next one opened
+    _activate(nav, "Berserk", "13")
+    nav.hooks["reader"][1]()
+    session.show(OPEN, pages=pages(3))
+    assert controller.state.get_reading_progress("Berserk")["last_chapter"] == "10"
     vm.close()
 
 

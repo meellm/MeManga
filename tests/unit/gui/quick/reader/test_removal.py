@@ -156,9 +156,10 @@ def test_leaving_removes_at_the_first_idle_tick(tmp_path):
     assert r.trash.moved == [path] and not path.exists()
     assert r.controller.state.removed == [(TITLE, "3")]
     assert r.events.calls == [("chapter_removed", {"title": TITLE, "chapter": "3"})]
-    location = str(tmp_path / "trash" / path.name)
+    # The message names the chapter and the trash; no details, so no
+    # Details link on the row.
     assert r.notifier.calls == [("system", "Moved T Chapter 3 to the Trash after reading.",
-                                 f"Now in the Trash at: {location}")]
+                                 None)]
     assert r.forgotten == [path]
     assert r.timer.active is False and r.removals.queue == []
 

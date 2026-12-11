@@ -166,6 +166,18 @@ def test_query_is_case_insensitive_and_trimmed(state):
     assert len(filter_and_sort(manga, state, "all", "   ", "title")) == 3
 
 
+# S102
+def test_query_ignores_accents_and_the_dotted_i(state):
+    manga = [{"title": "İstanbul Diaries"}, {"title": "ISTANBUL NIGHTS"}, {"title": "ISI"},
+             {"title": "Café Latte"}, {"title": "Berserk"}]
+    # Which titles match; their order is the title sort's (not folded).
+    assert set(_titles(filter_and_sort(manga, state, "all", "istanbul", "title"))) == {
+        "İstanbul Diaries", "ISTANBUL NIGHTS"}
+    assert _titles(filter_and_sort(manga, state, "all", "ısı", "title")) == ["ISI"]
+    assert _titles(filter_and_sort(manga, state, "all", "cafe", "title")) == ["Café Latte"]
+    assert _titles(filter_and_sort(manga, state, "all", "CAFÉ", "title")) == ["Café Latte"]
+
+
 def test_sort_by_title_ignores_case(state):
     manga = [{"title": "beta"}, {"title": "Alpha"}, {"title": "Gamma"}]
     assert _titles(filter_and_sort(manga, state, "all", "", "title")) == [

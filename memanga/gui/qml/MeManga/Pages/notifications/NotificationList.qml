@@ -85,6 +85,7 @@ Column {
                 pal: root.pal
                 vm: root.vm
                 rowKey: entry.rowKey
+                kind: entry.kind
                 titleText: entry.titleText
                 message: entry.message
                 glyph: entry.glyph

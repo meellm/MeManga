@@ -9,6 +9,10 @@ The mode's rules and texts are the widget series page's
 are ignored; the ones about this series, arriving together, cause one
 refresh 300 ms after the first. Events that arrive while another page is
 shown only mark the page stale.
+
+"N on this device" says what a look at the series' folders found (size,
+formats, the recorded chapters not found), done on a worker when the page
+is shown and when a chapter of the series is saved or removed.
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ from __future__ import annotations
 import logging
 import weakref
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
@@ -24,10 +29,11 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 from ....email_settings import kindle_scope, manga_sends_to_kindle
 from ... import tracker_texts
 from ...tracker_detail import is_auto, progress_facts
-from ..core import strings
+from ..core import device_files, strings
 from ..core.entries import write_entry
 from ..core.guard import guarded
 from ..core.reload import GONE_TEXT, handled_by_reload
+from ..reader import artifact
 from . import detail_facts, library_home
 from .chapters import ChaptersViewModel
 from .library import OFFLINE_TOAST
@@ -47,6 +53,7 @@ REFRESH_EVENTS = ("check_complete", "check_complete_silent", "download_complete"
 NOTHING_TO_READ = "Nothing downloaded yet. Download a chapter to start reading."
 CHECKING = "Checking for updates..."
 MODE_CHOICES = ({"value": "auto", "label": "Auto"}, {"value": "manual", "label": "Manual"})
+PRIMARY_RESTORED = "Primary source restored."
 
 
 def _empty(key: str) -> dict:
@@ -107,6 +114,10 @@ class DetailViewModel(QObject):
         # A check asked from this page for this series is running.
         self._checking = False
         self._now: Callable[[], datetime] = datetime.now
+        # (key, OnDevice or None): the last look at the series' folders,
+        # and the number of the look whose answer is awaited.
+        self._device: tuple[str, Any] = ("", None)
+        self._device_serial = 0
         self._values = _empty("")
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
@@ -118,7 +129,9 @@ class DetailViewModel(QObject):
         self._chapters = ChaptersViewModel(controller, nav, self, dialogs, read_online)
         if controller is not None:
             special = {"check_complete": self._on_check_complete,
-                       "check_error": self._on_check_error}
+                       "check_error": self._on_check_error,
+                       "download_complete": self._on_files_changed,
+                       "chapter_removed": self._on_files_changed}
             for event in REFRESH_EVENTS:
                 self._subscribe(event, special.get(event, self._on_event))
             auto_check = getattr(controller, "auto_check", None)
@@ -131,6 +144,7 @@ class DetailViewModel(QObject):
                 self._key = str(nav.mangaKey or "")
                 self.refresh()
                 self._follow_chapters()
+                self._look_on_device()
 
     # ── what QML reads ──────────────────────────────────────────────
 
@@ -280,13 +294,28 @@ class DetailViewModel(QObject):
     @Slot()
     @guarded
     def makePrimary(self) -> None:
-        """"Make primary": the backup source becomes the primary one."""
-        swap = getattr(self._controller, "primary_swap", None)
+        """"Make primary": the backup source becomes the primary one, with
+        Undo (the swap is its own inverse)."""
+        controller = self._controller
+        swap = getattr(controller, "primary_swap", None)
         if swap is None or self._entry() is None:
             return
-        done, text = swap.swap(self._key)
-        self._controller.toast(text, "success" if done else "error")
-        self.refresh(force=not done)
+        key = self._key
+        done, text = swap.swap(key)
+        undo = getattr(controller, "undo", None)
+        if not done or undo is None:
+            controller.toast(text, "success" if done else "error")
+            self.refresh(force=not done)
+            return
+
+        def restore() -> tuple[str, str]:
+            back, said = swap.swap(key)
+            if not self._closed:
+                self.refresh(force=not back)
+            return (PRIMARY_RESTORED, "success") if back else (said, "error")
+
+        undo.offer(text, "success", restore=restore)
+        self.refresh()
 
     @Slot()
     @guarded
@@ -346,6 +375,10 @@ class DetailViewModel(QObject):
         if self._entry() is not None:
             self.refresh(force=True)
             self._chapters.refresh()
+            # The folders are looked at again on the page (at the next
+            # visit when another page is shown).
+            if self._nav is None or self._nav.page == PAGE:
+                self._look_on_device()
             return
         current = self._nav is not None and self._nav.page == PAGE
         self._key = self._left = ""
@@ -366,6 +399,7 @@ class DetailViewModel(QObject):
     def close(self) -> None:
         """Stop following the bus, the auto-check and the page changes."""
         self._closed = True
+        self._device_serial += 1  # an answer still on its way is dropped
         self._refresh_timer.stop()
         self._chapters.close()
         controller = self._controller
@@ -432,12 +466,12 @@ class DetailViewModel(QObject):
         status = strings.status_key(manga.get("status"))
         now = self._now()
         reading = (state.get_reading_progress(title) or {}).get("last_chapter")
-        record = state.get_manga_state(title) or {}
+        downloaded = len(state.get_downloaded_chapters(title) or [])
+        on_device = self._device[1] if self._device[0] == self._key else None
         facts = detail_facts.facts(
-            read=read, total=total, last_chapter=record.get("last_chapter"),
-            last_updated=record.get("last_updated"),
-            downloaded=len(state.get_downloaded_chapters(title) or []),
-            output_format=getattr(controller.config, "output_format", "") or "",
+            read=read, total=total,
+            latest=detail_facts.latest_listed(state.get_available_chapters(title)),
+            downloaded=downloaded, device=device_files.label(on_device, downloaded),
             last_check=state.get("last_check"), next_due=self._next_due(), now=now,
             online=self._reads_online())
         config = controller.config
@@ -477,6 +511,38 @@ class DetailViewModel(QObject):
         self.refresh()
         self._follow_chapters()
         self._watch_links(self._key)
+        self._look_on_device()
+
+    @guarded
+    def _look_on_device(self) -> None:
+        """Look at the shown series' folders on a worker (they may be on a
+        slow drive). Until the first answer for this series the label is
+        empty; an answer for another series or an older look is dropped."""
+        self._device_serial += 1
+        serial, key = self._device_serial, self._key
+        if self._device[0] != key:
+            self._device = (key, None)
+        controller = self._controller
+        tasks = getattr(controller, "tasks", None)
+        download_dir = getattr(getattr(controller, "config", None), "download_dir", None)
+        if self._closed or tasks is None or not download_dir or self._entry() is None:
+            return
+        root = Path(download_dir)
+        tasks.run(lambda: device_files.look(artifact.series_dirs(root, key)),
+                  lambda found: self._on_device(serial, key, found),
+                  lambda _error: self._on_device(serial, key, None))
+
+    def _on_device(self, serial: int, key: str, found: Any) -> None:
+        """The answer of the latest look; the page is computed again only
+        when it differs from the one held."""
+        if (self._closed or serial != self._device_serial or key != self._key
+                or self._device == (key, found)):
+            return
+        self._device = (key, found)
+        try:
+            self.refresh()
+        except Exception:
+            logger.exception("Series page refresh failed")
 
     @guarded
     def _watch_links(self, key: str) -> None:
@@ -491,6 +557,8 @@ class DetailViewModel(QObject):
 
     def _deactivate(self) -> None:
         self._watch_links("")
+        # A look still on its way is dropped: the next visit looks again.
+        self._device_serial += 1
         # The values stay: the page may still be drawn during the change.
         if self._refresh_timer.isActive():
             self._refresh_timer.stop()
@@ -500,6 +568,16 @@ class DetailViewModel(QObject):
         if handled_by_reload(self._controller, self, data):
             return
         if self._about_this_series(data):
+            self._schedule()
+
+    def _on_files_changed(self, data=None) -> None:
+        """A chapter of this series was saved or removed: its folders are
+        looked at again (at the next visit when another page is shown)."""
+        if handled_by_reload(self._controller, self, data):
+            return
+        if self._about_this_series(data):
+            if self._nav is None or self._nav.page == PAGE:
+                self._look_on_device()
             self._schedule()
 
     def _on_check_complete(self, data=None) -> None:

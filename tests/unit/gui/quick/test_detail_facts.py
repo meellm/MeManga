@@ -89,9 +89,10 @@ def test_progress_without_chapters_and_singulars():
 
 # 7
 def _facts(**overrides):
-    values = {"read": 12, "total": 86, "last_chapter": "86.0",
-              "last_updated": (NOW - timedelta(days=3)).isoformat(), "downloaded": 4,
-              "output_format": "epub", "last_check": NOW.replace(hour=14, minute=5).isoformat(),
+    values = {"read": 12, "total": 86,
+              "latest": {"number": "86.0", "date": (NOW - timedelta(days=3)).isoformat()},
+              "downloaded": 4, "device": "126 MB · EPUB",
+              "last_check": NOW.replace(hour=14, minute=5).isoformat(),
               "next_due": NOW.replace(hour=16, minute=5), "now": NOW}
     values.update(overrides)
     return df.facts(**values)
@@ -100,18 +101,31 @@ def _facts(**overrides):
 def test_facts():
     assert _facts() == [
         {"value": "74 unread", "label": "Latest: Chapter 86, 3 days ago"},
-        {"value": "4 on this device", "label": "EPUB"},
+        {"value": "4 on this device", "label": "126 MB · EPUB"},
         {"value": "Last checked 14:05", "label": "Next check 16:05"},
     ]
 
 
 def test_facts_edges():
-    facts = _facts(read=86, last_updated="not a time", downloaded=0, last_check=None,
-                   next_due=None)
+    facts = _facts(read=86, latest={"number": "86", "date": "not a time"}, downloaded=0,
+                   last_check=None, next_due=None)
     assert facts[0] == {"value": "Caught up", "label": "Latest: Chapter 86"}
     assert facts[1] == {"value": "0 on this device", "label": "Nothing downloaded yet"}
     assert facts[2] == {"value": "Not checked yet", "label": "Auto-check is off"}
-    assert _facts(total=0, last_chapter=None)[0] == {"value": "No chapters yet", "label": ""}
+    assert _facts(total=0, latest=None)[0] == {"value": "No chapters yet", "label": ""}
+    # Not looked at yet: no guessed format.
+    assert _facts(device="")[1] == {"value": "4 on this device", "label": ""}
+
+
+# S102
+def test_latest_is_the_highest_listed_chapter():
+    listing = [{"number": str(n)} for n in range(1, 125)]
+    listing.insert(3, {"number": "Extra"})
+    assert df.latest_listed(listing) == {"number": "124"}
+    assert _facts(latest=df.latest_listed(listing))[0]["label"] == "Latest: Chapter 124"
+    assert df.latest_listed([{"number": "10.5"}, {"number": "10"}]) == {"number": "10.5"}
+    assert df.latest_listed([]) is None and df.latest_listed(None) is None
+    assert df.latest_listed([{"number": "Oneshot"}, "odd"]) is None
 
 
 # 8

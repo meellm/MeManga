@@ -82,6 +82,20 @@ def test_text_and_summary_are_masked(qapp):
     vm.close()
 
 
+def test_only_an_error_is_titled_error_details(qapp):
+    from memanga.gui.quick.viewmodels.error_details import title_for
+
+    assert title_for("error") == "Error details"
+    assert [title_for(kind) for kind in ("download", "system", "check", "", None)] == [
+        "Details"] * 5
+    vm, _clipboard = _made()
+    vm.show("Saved as CBZ", title=title_for("download"))
+    assert vm.title == "Details"
+    vm.show("Traceback", title=title_for("error"))
+    assert vm.title == "Error details"
+    vm.close()
+
+
 # 22
 def test_incomplete_details_carry_the_notice(qapp):
     vm, _clipboard = _made()

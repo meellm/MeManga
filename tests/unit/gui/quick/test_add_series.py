@@ -51,6 +51,35 @@ def test_derive_title():
     assert add_series.derive_title("") == "Untitled"
 
 
+# S102
+@pytest.mark.parametrize("url", [
+    "https://mangadex.org/title/0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b",
+    "https://mangadex.org/title/0E1F2A3B-4C5D-4E6F-8A9B-0C1D2E3F4A5B/",
+    "https://mangapill.com/manga/12345",
+    "https://comick.io/comic/65a3f0c2b1d94e7f8a0c",
+])
+def test_a_link_without_a_name_suggests_no_title(url):
+    assert add_series.derive_title(url) == ""
+    shown = add_series.judge_link(_Config(), {"url": url, "title": "", "backupOn": False,
+                                              "backupUrl": ""})
+    if shown["urlState"] == add_series.OK:
+        assert (shown["shownTitle"], shown["titleProblem"], shown["canAdd"]) == (
+            "", "Type the title: this link does not include one.", False)
+    typed = add_series.judge_link(_Config(), {"url": url, "title": "Typed", "backupOn": False,
+                                              "backupUrl": ""})
+    assert typed["titleProblem"] == ""
+
+
+@pytest.mark.parametrize("url, title", [
+    ("https://mangadex.org/title/0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b/one-piece", "One Piece"),
+    ("https://mangapill.com/manga/2/one-piece", "One Piece"),
+    ("https://mangadex.org/title/cafe-babe", "Cafe Babe"),
+    ("https://mangadex.org/title/deadbeef", "Deadbeef"),  # short hex: a name
+])
+def test_a_slug_still_gives_the_title(url, title):
+    assert add_series.derive_title(url) == title
+
+
 def test_title_problem_order():
     config = _Config([
         {"title": "A:B", "url": "https://mangadex.org/title/x/"},

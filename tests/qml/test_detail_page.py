@@ -205,7 +205,10 @@ def test_facts_in_three_cells(page, quick_window, find, named_items, assert_quie
     assert [_scene_x(c) for c in cells] == [pytest.approx(x, abs=1) for x in (341, 583, 825)]
     values = [_one(named_items, c, "factValue").property("text") for c in cells]
     assert values == ["74 unread", "1 on this device", "Not checked yet"]
-    assert _one(named_items, cells[1], "factLabel").property("text") == "EPUB"
+    assert _one(named_items, cells[0], "factLabel").property("text") == "Latest: Chapter 86"
+    # The device label names what a look at the folders found; this fake
+    # controller runs no look, so the label stays empty and keeps its line.
+    assert _one(named_items, cells[1], "factLabel").property("text") == ""
     assert_quiet(quick_window)
 
 

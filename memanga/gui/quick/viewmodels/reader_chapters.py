@@ -1,6 +1,7 @@
 """The reader view-model's chapter ends: the read rule, the panels'
 values, the strip's arming notice and changing the chapter (N, P, the
-panels' buttons and a second key press at an edge).
+panels' buttons and a second key press at an edge); and the reading
+progress, written once the chapter asked for has opened.
 
 The read rule (the widget reader's ``_on_scroll``, ``_forward_at_end``,
 ``_mark_read_if_unscrollable`` and ``_go_to_view``): in the strip, the
@@ -89,6 +90,9 @@ class ReaderChaptersMixin:
         # The serial whose "fits the view" check is due (after its first
         # layout) and the one it was made for.
         self._fits_due: int | None = None
+        # (title, chapter) asked for and not opened yet: its reading
+        # progress is written when it opens.
+        self._progress_due: tuple[str, str] | None = None
         self._deferred: list = []
         self._defer = defer if defer is not None else self._defer_to_next_turn
         self._prefetch = Prefetch(self._controller) if self._controller is not None else None
@@ -231,6 +235,25 @@ class ReaderChaptersMixin:
             self._inputs.reset()
             self._notice.hide()
             self._window.close()
+
+    # ── the reading progress ────────────────────────────────────────
+
+    def _progress_asked(self, manga: Any, title: str, chapter: str) -> None:
+        """A chapter of a series in the library was asked for. It becomes
+        the series' reading progress once it has opened (a chapter that
+        fails to load leaves "Resume" as it was; the read set waits for
+        the chapter's end)."""
+        self._progress_due = (title, chapter) if manga is not None and title else None
+
+    def _write_progress(self) -> None:
+        """The chapter asked for opened: it is the series' reading
+        progress, once per request."""
+        due = self._progress_due
+        session = self._session
+        if due is None or session.state != OPEN or (session.title, session.chapter) != due:
+            return
+        self._progress_due = None
+        self._controller.state.set_reading_progress(*due)
 
     # ── the read rule ───────────────────────────────────────────────
 

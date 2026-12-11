@@ -11,6 +11,7 @@ import), stricter than the widget's host test. No Qt.
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -18,7 +19,11 @@ STATUSES = ("reading", "plan", "on-hold")
 DEFAULT_DELAY = 2
 MAX_DELAY = 99
 UNTITLED = "Untitled"
+NO_TITLE = "Type the title: this link does not include one."
 EMPTY, OK, UNSUPPORTED, INVALID = "empty", "ok", "unsupported", "invalid"
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
+_DIGITS = re.compile(r"[0-9]+")
+_HEX = re.compile(r"[0-9a-f]{16,}", re.I)
 
 
 def judge_url(text: str) -> tuple[str, str]:
@@ -37,13 +42,24 @@ def judge_url(text: str) -> tuple[str, str]:
     return INVALID, ""
 
 
+def is_identifier(segment: str) -> bool:
+    """Whether a path segment is an identifier, not a name: a UUID, only
+    digits, or at least 16 hexadecimal characters."""
+    return bool(_UUID.fullmatch(segment) or _DIGITS.fullmatch(segment)
+                or _HEX.fullmatch(segment))
+
+
 def derive_title(url: str) -> str:
     """The widget's title for an address without one: the last path
-    segment, "-" as spaces, in title case; else "Untitled"."""
+    segment, "-" as spaces, in title case; else "Untitled". "" when that
+    segment is an identifier (``is_identifier``): the address names no
+    title and the user types one."""
     try:
         last = urlsplit(str(url or "").strip()).path.rstrip("/").split("/")[-1]
     except ValueError:
         return UNTITLED
+    if is_identifier(last):
+        return ""
     return last.replace("-", " ").title() or UNTITLED
 
 
@@ -100,7 +116,9 @@ def judge_link(config: Any, draft: dict) -> dict:
     typed = draft["title"].strip()
     effective = typed or (derive_title(draft["url"]) if ok else "")
     problem = ""
-    if config is not None and effective:
+    if ok and not effective:
+        problem = NO_TITLE
+    elif config is not None and effective:
         problem = title_problem(config, effective, draft["url"] if ok else "")
     backup = ""
     if draft["backupOn"] and draft["backupUrl"].strip():

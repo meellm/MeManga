@@ -8,6 +8,8 @@ from __future__ import annotations
 import logging
 from typing import Any, Iterable
 
+from .text_fold import fold
+
 logger = logging.getLogger("memanga.gui.quick")
 
 
@@ -130,11 +132,11 @@ def entries(catalog: Iterable[Any], config: Any, languages: Any,
 
 
 def matches(entry: dict, query: str, language: str) -> bool:
-    """Whether ``entry`` passes the filter: ``query`` (ignoring case) in
-    one of its domains, and ``language`` "all", its code, or "unknown" for
-    an entry without one."""
-    text = str(query or "").strip().lower()
-    if text and not any(text in host(d) for d in entry["domains"]):
+    """Whether ``entry`` passes the filter: ``query`` (ignoring case and
+    accents, ``text_fold``) in one of its domains, and ``language``
+    "all", its code, or "unknown" for an entry without one."""
+    text = fold(str(query or "").strip())
+    if text and not any(text in fold(host(d)) for d in entry["domains"]):
         return False
     if language in ("", "all"):
         return True

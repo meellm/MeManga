@@ -27,11 +27,19 @@ logger = logging.getLogger("memanga.gui.quick")
 
 KIND = "errorDetails"
 TITLE = "Error details"
+# The dialog's title for anything that is not an error.
+PLAIN_TITLE = "Details"
 COPY = "Copy details"
 COPIED = "Copied"
 COPIED_MS = 1500
 FULL = "Full error details"
 PARTIAL = "Partial error details"
+
+
+def title_for(kind: Any) -> str:
+    """The dialog's title for a notification of ``kind``: only an error
+    is called one."""
+    return TITLE if str(kind or "") == "error" else PLAIN_TITLE
 
 
 def _system_clipboard() -> Any:

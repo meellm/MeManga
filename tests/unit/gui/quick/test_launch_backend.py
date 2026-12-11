@@ -235,7 +235,8 @@ def test_build_services_gives_a_reader_view_model(qapp, config, state, qsettings
         services.nav.openReader("Alpha", "1")
         assert services.reader.property("state") == "failed"
         assert services.reader.property("chapterText") == "Chapter 1"
-        assert state.get_reading_progress("Alpha")["last_chapter"] == "1"
+        # A chapter that did not open is not recorded as the one being read.
+        assert "last_chapter" not in state.get_reading_progress("Alpha")
     finally:
         services.shell.close()
         services.library.close()

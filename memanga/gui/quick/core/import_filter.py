@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any, Iterable
 
 from ... import tracker_import_texts as IT
+from .text_fold import fold
 
 SHOWS = ("all", "selected", "not_selected", "needs_choice", "disagree", "in_library",
          "skipped")
@@ -54,11 +55,12 @@ def has_status(view: Any, status: str) -> bool:
 
 
 def matches_text(view: Any, needle: str) -> bool:
-    """``needle`` (any case) in the title or one of the list titles."""
-    wanted = str(needle or "").strip().casefold()
+    """``needle`` (any case or accent, ``text_fold``) in the title or one
+    of the list titles."""
+    wanted = fold(str(needle or "").strip())
     if not wanted:
         return True
-    return any(wanted in str(title).casefold() for title in (view.title, *view.titles))
+    return any(wanted in fold(str(title)) for title in (view.title, *view.titles))
 
 
 def shown_keys(views: Iterable[Any], text: str = "", show: str = "all",
