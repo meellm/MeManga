@@ -385,14 +385,19 @@ def test_a_chapter_reopens_where_it_was_left(qtbot, make_reader, quick_window, f
 # 22
 def test_the_place_is_saved_on_leaving_and_cleared_at_the_top(qtbot, make_reader, quick_window,
                                                               find, assert_quiet):
+    from shiboken6 import isValid
+
     reader = make_reader()
-    _page, strip = _open(qtbot, quick_window, find)
+    page, strip = _open(qtbot, quick_window, find)
     strip.setProperty("contentY", 3 * 1080 + 540)  # as the user
     reader.nav.back()
     record = reader.state.get_reader_position(TITLE, "1")
     assert (record["mode"], record["page_index"], record["page_count"]) == (
         "continuous", 3, PAGES)
     assert record["page_offset"] == pytest.approx(0.5, abs=0.01)
+    # The page left is deleted on a later turn of the event loop; until
+    # then it would be found in place of the new one.
+    qtbot.waitUntil(lambda: not isValid(page), timeout=2000)
     _page, strip = _open(qtbot, quick_window, find)
     qtbot.waitUntil(lambda: strip.property("contentY") == pytest.approx(3 * 1080 + 540, abs=1),
                     timeout=2000)

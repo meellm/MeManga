@@ -193,6 +193,7 @@ def test_keyboard_reaches_the_current_rows_buttons(qtbot, page, series, quick_wi
     button = _one(named_items, row, "chapterDownload")
     _key(quick_window, Qt.Key.Key_Tab)
     qtbot.waitUntil(lambda: button.property("activeFocus") is True, timeout=2000)
+    assert row.property("ringOn") is False  # the button has its own
     others = [b for r in _rows(view).values() if r is not row
               for b in named_items(r, "chapterDownload")]
     assert others and all(b.property("activeFocusOnTab") is False for b in others)
@@ -269,6 +270,8 @@ def test_keys_open_the_chapter_menu_of_the_current_row(qtbot, page, series, quic
     _show_row(qtbot, series, find, page, 1)
     view.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Down)  # chapter 39, being read
+    row = _rows(view)["chapterRow_39"]
+    qtbot.waitUntil(lambda: row.property("ringOn") is True, timeout=2000)
     _key(quick_window, Qt.Key.Key_F10)  # without Shift: nothing
     assert not menu.opened
     if keys == "menu":

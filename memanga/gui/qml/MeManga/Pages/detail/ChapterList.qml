@@ -149,8 +149,11 @@ Item {
             pal: frame.pal
             chapters: frame.chapters
             isCurrent: ListView.isCurrentItem
-            // The list is a focus scope: its own focus, not a row button's.
-            ringOn: isCurrent && list.activeFocus && list.Window.activeFocusItem === list
+            // The list is a focus scope and gives its current row the focus
+            // of that scope: the keys are on the row, or on the list itself
+            // after a button let go of them. A row button has its own ring.
+            ringOn: isCurrent && list.activeFocus
+                    && (row.activeFocus || list.Window.activeFocusItem === list)
             onFocusLost: frame.takeFocus(index)
             onMenuRequested: (x, y) => frame.menuRequested(row.key, row, x, y, false)
         }
