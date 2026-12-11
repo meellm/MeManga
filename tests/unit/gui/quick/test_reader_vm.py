@@ -399,6 +399,40 @@ def test_retry_never_raises(controller, monkeypatch, caplog):
     vm.close()
 
 
+# S101
+def test_retry_asks_the_session_first_then_the_window(controller):
+    vm, session, window, loader = _reading(controller)
+    asked, answers = [], [False, True]
+    session.retry = lambda failed_pages=False: asked.append(failed_pages) or answers.pop(0)
+    deliver(window, loader, (1, 720, 1080), failed=True)
+    mark = len(loader.requests)
+    vm.retry(1)  # the file did not change: the page is asked again
+    assert asked == [True]
+    assert loader.requests[mark:] == [(1, 720, 1080)]
+    deliver(window, loader, (1, 720, 1080), failed=True)
+    mark = len(loader.requests)
+    vm.retry(1)  # it changed: the session opens the chapter again
+    assert asked == [True, True]
+    assert loader.requests[mark:] == []
+    assert 1 in window.failed
+    vm.close()
+
+
+# S101
+def test_r_asks_the_session_first_then_the_pages_on_screen(controller):
+    vm, session, window, loader = _reading(controller)
+    asked, answers = [], [False, True]
+    session.retry = lambda failed_pages=False: asked.append(failed_pages) or answers.pop(0)
+    assert vm.key(R, NONE, False) is True
+    assert asked == [False]  # no page failed
+    deliver(window, loader, (0, 720, 1080), failed=True)
+    mark = len(loader.requests)
+    assert vm.key(R, NONE, False) is True
+    assert asked == [False, True]
+    assert loader.requests[mark:] == []  # opened again: no page retry
+    vm.close()
+
+
 # ── S53: the layouts ────────────────────────────────────────────────
 
 _K = Qt.Key

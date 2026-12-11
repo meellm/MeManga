@@ -253,7 +253,7 @@ def test_a_corrupt_archive_fails_with_one_warning(make_session, library, qtbot, 
     warnings = [r for r in caplog.records
                 if r.name == INDEX_LOG and r.levelno == logging.WARNING]
     assert len(warnings) == 1
-    assert session.failure.startswith("Could not load chapter 1 images.")
+    assert session.failure.startswith("Chapter 1 could not be read.")
 
 
 def test_an_index_error_fails_and_a_later_open_works(make_session, library, qtbot,
@@ -821,3 +821,147 @@ def test_the_session_exposes_its_series(removing):
     assert session.manga is None
     session.open(MANGA, TITLE, "2", entering=False)
     assert session.manga is MANGA
+
+
+# ── S101: a damaged chapter file says so, and R reads it again ─────────
+
+def _png():
+    import io
+
+    from PIL import Image
+
+    buffer = io.BytesIO()
+    Image.new("RGB", (80, 120), (200, 30, 30)).save(buffer, "PNG")
+    return buffer.getvalue()
+
+
+def _write_cbz(path, pages):
+    """The archive at ``path`` written anew with ``pages`` (name, bytes)."""
+    import zipfile
+
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in pages:
+            archive.writestr(name, data)
+
+
+def test_r_reads_a_replaced_archive_again_at_the_same_place(make_session, library,
+                                                            quick_open):
+    from memanga.gui.quick.reader import page_files
+
+    good = _png()
+    path = library.files["3"]
+    _write_cbz(path, [("p1.png", good), ("p2.png", b"garbage"), ("p3.png", good),
+                      ("p4.png", good)])
+    session = make_session()
+    session.open(MANGA, TITLE, "3", entering=False)
+    assert session.state == OPEN
+    assert [p.member for p in session.pages] == ["p1.png", "p2.png", "p3.png", "p4.png"]
+    broken = session.pages[1]
+    _source(session, (Anchor(2, 0.25), 1000.0, 3000.0, False))
+    # Repaired: a rebuilt archive whose members have other names.
+    _write_cbz(path, [(f"{i:03d}.png", good) for i in range(1, 5)])
+    with pytest.raises(KeyError):
+        page_files._decode(broken)  # the old page reference can never load again
+    serial = session.serial
+    assert session.retry(failed_pages=True) is True
+    assert (session.state, session.serial) == (OPEN, serial + 1)
+    assert [p.member for p in session.pages] == ["001.png", "002.png", "003.png", "004.png"]
+    assert all(p.width == 80 and p.height == 120 for p in session.pages)
+    assert session.saved == Saved(anchor=Anchor(2, 0.25))
+
+
+def test_r_keeps_an_unchanged_chapter_and_one_without_a_failed_page(make_session, library,
+                                                                    quick_open):
+    good = _png()
+    path = library.files["3"]
+    _write_cbz(path, [("p1.png", good), ("p2.png", b"garbage")])
+    session = make_session()
+    session.open(MANGA, TITLE, "3", entering=False)
+    _source(session)
+    serial = session.serial
+    assert session.retry(failed_pages=True) is False  # nothing changed: the page retry runs
+    _write_cbz(path, [("a.png", good), ("b.png", good)])
+    assert session.retry() is False  # no page failed
+    assert (session.state, session.serial) == (OPEN, serial)
+    assert [p.member for p in session.pages] == ["p1.png", "p2.png"]
+
+
+def test_a_chapter_read_in_this_visit_reopens_at_its_place(make_session, library,
+                                                           quick_open):
+    good = _png()
+    path = library.files["3"]
+    _write_cbz(path, [("p1.png", good), ("p2.png", b"garbage"), ("p3.png", good)])
+    session = make_session()
+    session.open(MANGA, TITLE, "3", entering=False)
+    _source(session, (Anchor(2, 0.5), 2000.0, 2000.0, False))
+    assert session.mark_read() is True  # its saved place is cleared
+    _write_cbz(path, [("x1.png", good), ("x2.png", good), ("x3.png", good)])
+    assert session.retry(failed_pages=True) is True
+    assert session.saved == Saved(anchor=Anchor(2, 0.5))
+    # The kept place is for that open only (and none was saved).
+    session.position_source = None
+    session.open(MANGA, TITLE, "3", entering=False)
+    assert session.saved is None
+
+
+def test_a_damaged_file_is_named_and_r_reads_it_once_replaced(make_session, library,
+                                                              quick_open):
+    from memanga.gui.quick.reader.session import unreadable_text
+    from memanga.gui.quick.viewmodels.reader_values import ONLINE_RETRY, values
+
+    path = library.files["1"]
+    path.write_bytes(b"not a zip file")
+    session = make_session()
+    session.open(MANGA, TITLE, "1", entering=False)
+    assert session.state == FAILED
+    assert session.failure == unreadable_text("1", path) == (
+        f"Chapter 1 could not be read.\n\nFile: {path}\n"
+        "The file may be damaged. Download it again to replace it.")
+    assert values(session)["messageText"] == f"{session.failure}\n\n{ONLINE_RETRY}"
+    _write_cbz(path, [("a.png", _png()), ("b.png", _png())])
+    assert session.retry() is True
+    assert (session.state, len(session.pages)) == (OPEN, 2)
+
+
+def test_r_looks_for_a_missing_file_again(make_session, library, config, quick_open):
+    from memanga.gui.quick.reader.session import missing_text
+    from memanga.gui.quick.viewmodels.reader_values import ONLINE_RETRY, values
+
+    session = make_session()
+    session.open(MANGA, TITLE, "9", entering=False)
+    assert session.failure == missing_text("9", Path(config.download_dir) / TITLE)
+    assert values(session)["messageText"].endswith(f"\n\n{ONLINE_RETRY}")
+    assert session.retry() is True and session.state == FAILED  # still not there
+    _write_cbz(library.folder / f"{TITLE} - Chapter 9.cbz", [("a.png", _png())])
+    assert session.retry() is True
+    assert (session.state, len(session.pages)) == (OPEN, 1)
+
+
+def test_r_has_nothing_to_open_outside_the_library(make_session, library, quick_open):
+    from memanga.gui.quick.viewmodels.reader_values import values
+
+    session = make_session()
+    session.open(None, "Gone", "1", entering=False)
+    assert session.failure == NOT_IN_LIBRARY
+    assert session.retry() is False
+    assert values(session)["messageText"] == NOT_IN_LIBRARY
+
+
+def test_the_signature_follows_a_replaced_file_or_page(tmp_path):
+    from memanga.gui.quick.reader.unreadable import chapter_signature
+
+    archive = tmp_path / "c.cbz"
+    _write_cbz(archive, [("p1.png", b"garbage")])
+    before = chapter_signature(archive, False)
+    assert before is not None and before == chapter_signature(archive, False)
+    _write_cbz(archive, [("page-1.png", _png())])
+    assert chapter_signature(archive, False) != before
+    folder = tmp_path / "Chapter 1"
+    folder.mkdir()
+    (folder / "01.png").write_bytes(b"garbage")
+    (folder / "02.png").write_bytes(_png())
+    before = chapter_signature(folder, True)
+    assert before == chapter_signature(folder, True)
+    (folder / "01.png").write_bytes(_png())  # replaced in place: same name, same count
+    assert chapter_signature(folder, True) != before
+    assert chapter_signature(tmp_path / "gone.cbz", False) is None

@@ -665,7 +665,7 @@ def test_a_drag_goes_on_when_a_page_above_arrives(controller):
 def test_a_broken_off_chapter_says_why_and_retry_opens_it_again(controller):
     r = _arriving(controller)
     asked, answers = [], [True, True, False]
-    r.session.retry = lambda: asked.append(1) or answers.pop(0)
+    r.session.retry = lambda failed_pages=False: asked.append(1) or answers.pop(0)
     _settled(r, {1, 2}, TEXT)
     assert r.vm.noticeText == TEXT and r.window.never_arrived == {1, 2}
     r.vm.retry(2)

@@ -18,7 +18,8 @@ size) is its own; every other one is the user's, and only the user's moves
 (and page turns) start the position autosave. The place is saved before
 the window lets go of the chapter (leaving, another chapter, closing).
 Every key runs the key map (``R`` and a page's Retry button try failed
-pages again; the reading keys scroll and turn, ``reader.turning``). The
+pages again, or the whole chapter when it failed to open or its file
+changed on disk; the reading keys scroll and turn, ``reader.turning``). The
 pages of a chapter read online arrive one by one (``reader_online``).
 
 The zoom (``zoomText``, ``zoomIn``, ``zoomOut``; + / = / - and Ctrl+0) is

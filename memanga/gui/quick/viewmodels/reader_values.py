@@ -25,6 +25,8 @@ ONLINE_HEAD = "Reading online from {where}"
 ONLINE_TAIL = " · not added to your downloads"
 ONLINE_TEXT = ONLINE_HEAD + ONLINE_TAIL
 WHERE_MAX = 48
+# Under the message of a chapter that failed to open and that R opens
+# again (online, or on disk: its file may be there or replaced now).
 ONLINE_RETRY = "Press R to try again."
 FIELDS = ("state", "title", "chapterText", "titleTip", "creditText", "messageText",
           "pageCount", "pageName", "controlsEnabled", "forceDark", "layout", "direction",
@@ -62,7 +64,8 @@ def values(session: Any, fullscreen: bool = False) -> dict:
                    else OPENING_TEXT)
         page_name = f"Chapter {chapter}, opening"
     elif state == FAILED:
-        message = f"{session.failure}\n\n{ONLINE_RETRY}" if online else session.failure
+        retryable = online or bool(getattr(session, "retryable", False))
+        message = f"{session.failure}\n\n{ONLINE_RETRY}" if retryable else session.failure
         page_name = f"Chapter {chapter}, could not be opened"
     elif state == OPEN:
         # The pages are the body (a chapter without pages has failed).

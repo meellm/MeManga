@@ -3,7 +3,9 @@
 Its pages arrive one by one: the session says when each can be shown and
 when no more will come, and the window takes them with the place held. A
 chapter that did not open, or whose pages did not all arrive, is opened
-again by R and by the Retry of a page that never arrived.
+again by R and by the Retry of a page that never arrived. R and a page's
+Retry also open a chapter on disk again when its file changed since it
+was read (a damaged file replaced).
 
 "Download this chapter": the chapter is asked of the download queue as
 from the series page, and the reader's notice says what happened. The open
@@ -65,16 +67,21 @@ class ReaderOnlineMixin:
             logger.exception("The reader could not settle the chapter's pages")
 
     def _retry_page(self, page: int) -> None:
+        """A page's Retry: a page that never arrived asks the chapter
+        online again; any other asks the session first (a chapter file
+        changed on disk is read again), then the window."""
         if page in self._window.never_arrived:
             self._retry_online()
-        else:
+        elif getattr(self._session, "online", False) or not self._retry_online():
             self._window.retry(page)
 
     def _retry_online(self) -> bool:
-        """Open the chapter online again. False when there is nothing to
+        """Open the chapter again: online, or from a file that changed on
+        disk (see ``ReaderSession.retry``). False when there is nothing to
         open again. Pages that cannot be asked for now stay as they are,
         and the notice says so."""
-        if getattr(self._session, "retry", lambda: False)():
+        retry = getattr(self._session, "retry", None)
+        if retry is not None and retry(failed_pages=bool(self._window.failed)):
             return True
         if not self._window.never_arrived:
             return False

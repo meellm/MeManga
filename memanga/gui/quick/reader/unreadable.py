@@ -8,12 +8,17 @@ its failure box with Retry and the page count stays right.
 
 Only image archives (.cbz, .zip) and image folders are listed again;
 PDF and EPUB pages come from the document itself. When nothing was
-readable the chapter stays empty (the "could not load" message).
+readable the chapter stays empty (the "could not be read" message).
+
+``chapter_signature`` tells whether the chapter's file or folder changed
+since it was indexed: a damaged chapter replaced on disk is then read
+again, as its pages may have other names now.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import zipfile
 from pathlib import Path
 
@@ -28,6 +33,24 @@ from .page_files import (
 logger = logging.getLogger(__name__)
 
 ARCHIVES = (".cbz", ".zip")
+
+
+def _stat_key(st: os.stat_result) -> tuple[int, int, int]:
+    return (st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def chapter_signature(path: Path, is_folder: bool) -> tuple | None:
+    """What changes when the chapter on disk is replaced or written again:
+    the (inode, size, modification time) of a file; of a folder, the same
+    for each entry by name, so a page written again in place shows too.
+    None when it cannot be read (gone). Detection, not a guarantee."""
+    try:
+        if not is_folder:
+            return _stat_key(os.stat(path))
+        with os.scandir(path) as entries:
+            return tuple(sorted((entry.name, *_stat_key(entry.stat())) for entry in entries))
+    except OSError:
+        return None
 
 
 def _archive_names(path: Path) -> list[str]:

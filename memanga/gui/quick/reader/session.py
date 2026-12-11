@@ -33,6 +33,12 @@ indexed: each page comes with its size. A saved copy always wins. Its
 place, its read mark (not before every page is settled) and the trackers
 work as for a saved chapter; it is never recorded as downloaded and never
 goes to the removal queue.
+
+A chapter file that is there but gives no page says it may be damaged
+(``unreadable_text``); one that is not there says it may not have been
+downloaded (``missing_text``). R (``retry``) opens a chapter that failed
+to open again, and an open chapter on disk with a failed page whose file
+changed since it was indexed (``chapter_signature``), at its place.
 """
 
 from __future__ import annotations
@@ -54,7 +60,7 @@ from .options import BUILT_INS, resolve
 from .position import PagedPlace, Saved, read_saved, record_for, record_for_view
 from .removal import Removals
 from .retired import retire
-from .unreadable import keep_unreadable
+from .unreadable import chapter_signature, keep_unreadable
 
 logger = logging.getLogger("memanga.gui.quick")
 
@@ -79,6 +85,13 @@ def missing_text(chapter: str, folder: Path) -> str:
     return (f"Could not load chapter {chapter} images.\n\n"
             f"Looked in: {folder}\n"
             f"The file may not have been downloaded yet.")
+
+
+def unreadable_text(chapter: str, path: Path) -> str:
+    """The chapter's file is there but no page could be read from it."""
+    return (f"Chapter {chapter} could not be read.\n\n"
+            f"File: {path}\n"
+            f"The file may be damaged. Download it again to replace it.")
 
 
 class ReaderSession(QObject):
@@ -109,6 +122,11 @@ class ReaderSession(QObject):
         self.never_arrived: set[int] = set()
         self.artifact_path: Path | None = None
         self._artifact_folder = False
+        # The chapter's file as it was when indexed (chapter_signature).
+        self._signature: tuple | None = None
+        # (serial, record): the place an open of that serial starts at
+        # instead of the saved one (R reading a changed file again).
+        self._held: tuple[int, dict | None] | None = None
         self.credit = ""
         self.failure = ""
         # Read online (no saved copy), and from which source.
@@ -179,6 +197,7 @@ class ReaderSession(QObject):
         self._job = None
         self._no_pages()
         self.artifact_path = None
+        self._signature = None
         self._drop_online()
         self.notice = False
         self.failure = ""
@@ -214,6 +233,8 @@ class ReaderSession(QObject):
         when the indexer reports back."""
         self.artifact_path = path
         self._artifact_folder = is_folder
+        # Taken before the index: a change while it runs shows later.
+        self._signature = chapter_signature(path, is_folder)
         try:
             job = self._indexer.request(path, is_folder)
         except RuntimeError as error:
@@ -329,19 +350,39 @@ class ReaderSession(QObject):
         self.online_source = ""
         self.loading = None
 
-    def retry(self) -> bool:
-        """Open again a chapter whose online open failed, or an open one
-        whose pages did not all arrive, at its place (R). False for any
-        other state, and for an open one that could not open now (it keeps
-        the pages it has)."""
-        if not self.online or self._closed:
+    @property
+    def retryable(self) -> bool:
+        """Whether R would open the chapter that failed to open again."""
+        return (self.state == FAILED and not self._closed and self._manga is not None
+                and not self._unavailable)
+
+    def retry(self, failed_pages: bool = False) -> bool:
+        """R and a page's Retry. Opens again: a chapter that failed to open
+        (online: asked again; on disk: looked for and indexed again, its
+        file may be there now); an online one whose pages did not all
+        arrive, at its place; one on disk with ``failed_pages`` whose file
+        changed since it was indexed, at its place (its pages may have
+        other names now). False otherwise, then the window's page retry
+        runs, and for an online one that could not open now (it keeps the
+        pages it has)."""
+        if self._closed:
             return False
-        if self.state == OPEN:
+        if self.state == FAILED:
+            if not self.retryable:
+                return False
+        elif self.state != OPEN:
+            return False
+        elif self.online:
             if not self.never_arrived or not (self._recorded(self.chapter)
                                               or self.reads_online(self.chapter)):
                 return False
-        elif self.state != FAILED:
+        elif (not failed_pages or self.artifact_path is None
+              or chapter_signature(self.artifact_path, self._artifact_folder)
+              == self._signature):
             return False
+        else:
+            self._hold_place()
+            logger.info("Chapter %s changed on disk; opening it again", self.chapter)
         self.open(self._manga, self.title, self.chapter, entering=False)
         return True
 
@@ -392,19 +433,11 @@ class ReaderSession(QObject):
         for a chapter without pages or read in this visit, without a place,
         or while the saved place is still being restored (never left)."""
         if (self.state != OPEN or not self.pages or self.read_marked or not self._series
-                or self.position_source is None or self._controller is None):
+                or self._controller is None):
             return
-        place = self.position_source()
-        if place is None:
+        known, record = self._place_record()
+        if not known:
             return
-        if isinstance(place, PagedPlace):
-            record = record_for_view(place.mode, place.views, place.current_page,
-                                     len(self.pages))
-        else:
-            anchor, y, maximum, restoring = place
-            if restoring:
-                return
-            record = record_for(anchor, y, maximum, len(self.pages))
         state = self._controller.state
         if record is None:
             state.clear_reader_position(self._series, self.chapter)
@@ -487,6 +520,29 @@ class ReaderSession(QObject):
         if self.artifact_path == path:
             self.artifact_path = None
 
+    def _place_record(self) -> tuple[bool, dict | None]:
+        """(known, record) of the window's place: ``known`` False without
+        a place or while the saved one is still being restored; ``record``
+        None at the chapter's start."""
+        if self.position_source is None:
+            return False, None
+        place = self.position_source()
+        if place is None:
+            return False, None
+        if isinstance(place, PagedPlace):
+            return True, record_for_view(place.mode, place.views, place.current_page,
+                                         len(self.pages))
+        anchor, y, maximum, restoring = place
+        if restoring:
+            return False, None
+        return True, record_for(anchor, y, maximum, len(self.pages))
+
+    def _hold_place(self) -> None:
+        """The next open starts where the window is now, also when the
+        chapter was read in this visit (its saved place is cleared)."""
+        known, record = self._place_record()
+        self._held = (self.serial + 1, record) if known else None
+
     def _linked_names(self) -> list[str]:
         links = (self._manga or {}).get("trackers")
         if not isinstance(links, dict):
@@ -517,8 +573,13 @@ class ReaderSession(QObject):
         self.never_arrived = set()
 
     def _read_saved(self) -> None:
-        """The place saved for the chapter being opened, in its pages."""
+        """The place saved for the chapter being opened, in its pages (the
+        place held for this open, if any)."""
+        held, self._held = self._held, None
         if self.pages and self._series:
+            if held is not None and held[0] == self.serial:
+                self.saved = read_saved(held[1], len(self.pages))
+                return
             state = self._controller.state
             self.saved = read_saved(state.get_reader_position(self._series, self.chapter),
                                     len(self.pages))
@@ -569,6 +630,8 @@ class ReaderSession(QObject):
                 self.failure = UNAVAILABLE
             elif self.online:
                 self.failure = ONLINE_EMPTY
+            elif self.artifact_path is not None and self.artifact_path.exists():
+                self.failure = unreadable_text(self.chapter, self.artifact_path)
             else:
                 download_dir = self._controller.config.download_dir
                 self.failure = missing_text(self.chapter,

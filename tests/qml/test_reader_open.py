@@ -233,6 +233,8 @@ def test_a_missing_chapter_says_so_centred(qtbot, reader, quick_window, find, as
 
 # 32
 def test_the_credit_strip(qtbot, reader, quick_window, find, assert_quiet):
+    from shiboken6 import isValid
+
     page = _page(qtbot, quick_window, find)
     credit = find(page, "readerCredit")
     body = find(page, "readerBody")
@@ -248,6 +250,9 @@ def test_the_credit_strip(qtbot, reader, quick_window, find, assert_quiet):
     assert text.property("rightPadding") == 22
     assert _scene(body).y() == pytest.approx(82, abs=1)
     reader.nav.back()
+    # The page left is deleted on a later turn of the event loop; until
+    # then it would be found in place of the new one.
+    qtbot.waitUntil(lambda: not isValid(page), timeout=2000)
     page = _page(qtbot, quick_window, find, title="Akira")
     credit = find(page, "readerCredit")
     body = find(page, "readerBody")
