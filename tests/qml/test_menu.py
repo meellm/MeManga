@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from .test_library_shelf import _wait_for
+
 MENU = """
 import QtQuick
 import MeManga.Controls
@@ -113,7 +115,7 @@ def _accessible(item):
 def _activate(qtbot, quick_window):
     window = quick_window.window
     window.requestActivate()
-    qtbot.waitUntil(window.isActive, timeout=2000)
+    _wait_for(qtbot, window.isActive, window.activeChanged)
 
 
 def _open(qtbot, holder, at=None):
@@ -144,7 +146,8 @@ def _click(quick_window, item):
 
 
 def _closed(qtbot, menu):
-    qtbot.waitUntil(lambda: menu.property("visible") is False, timeout=2000)
+    # The popup is hidden when its exit transition ends.
+    _wait_for(qtbot, lambda: menu.property("visible") is False, menu.visibleChanged)
 
 
 def test_menu_panel_look(qtbot, quick_window, make_item, assert_quiet):

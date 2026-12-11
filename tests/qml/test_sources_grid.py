@@ -11,7 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from .test_library_shelf import _accessible, _activate, _click, _key, _resize, _scene, _type
+from .test_library_shelf import (_accessible, _activate, _click, _key, _resize, _scene, _type,
+                                 _wait_for)
 from .test_library_tools import Menu, _wait_closed
 from .test_sources_page import Config, State, Worker
 
@@ -121,6 +122,28 @@ def _inside_window(item, height=750):
     return y >= 0 and y + h <= height
 
 
+# Waits after a key press, on the signals that carry the change (the grid's
+# count reads its model live; a scroll moves the grid's content item).
+
+def _wait_count(qtbot, grid, sourcing, count):
+    model = sourcing.vm.supported
+    _wait_for(qtbot, lambda: grid.property("count") == count,
+              model.countChanged, model.modelReset, model.rowsInserted, model.rowsRemoved)
+
+
+def _wait_inside_window(qtbot, grid, item):
+    _wait_for(qtbot, lambda: _inside_window(item),
+              grid.property("contentItem").yChanged, item.yChanged)
+
+
+def _wait_switch(qtbot, sourcing, tile, on):
+    _wait_for(qtbot, lambda: tile.property("on") is on, sourcing.vm.supported.dataChanged)
+
+
+def _wait_active_focus(qtbot, item):
+    _wait_for(qtbot, lambda: item.property("activeFocus") is True, item.activeFocusChanged)
+
+
 # 21
 def test_the_grid_follows_the_prototype(qtbot, page, quick_window, find, named_items,
                                         assert_quiet):
@@ -183,7 +206,7 @@ def test_typing_in_the_filter_narrows_the_grid(qtbot, page, sourcing, quick_wind
     field = find(page, "sourcesFilter")
     field.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _type(quick_window, "lector")
-    qtbot.waitUntil(lambda: grid.property("count") == 1, timeout=2000)
+    _wait_count(qtbot, grid, sourcing, 1)
     assert sourcing.vm.query == "lector"
     shown = find(page, "supportedShown")
     assert shown.property("text") == f"Showing 1 of {SHOWN} sources. {NOTE}"
@@ -193,7 +216,7 @@ def test_typing_in_the_filter_narrows_the_grid(qtbot, page, sourcing, quick_wind
     _tx, ty, _w, theight = _box(tile)
     assert _box(shown)[1] == pytest.approx(ty + theight + 16, abs=1)
     _type(quick_window, "qq")
-    qtbot.waitUntil(lambda: grid.property("count") == 0, timeout=2000)
+    _wait_count(qtbot, grid, sourcing, 0)
     empty = find(page, "supportedEmpty")
     assert empty.property("visible") is True
     assert empty.property("text") == 'No source matches "lectorqq".'
@@ -208,12 +231,12 @@ def test_esc_clears_the_filter(qtbot, page, sourcing, quick_window, find, assert
     field = find(page, "sourcesFilter")
     field.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _type(quick_window, "mangadex")
-    qtbot.waitUntil(lambda: grid.property("count") == 1, timeout=2000)
+    _wait_count(qtbot, grid, sourcing, 1)
     _key(quick_window, Qt.Key.Key_Escape)
     assert field.property("text") == ""
     # No wait for the filter's pause: an empty field shows every source at once.
     assert sourcing.vm.query == ""
-    qtbot.waitUntil(lambda: grid.property("count") == SHOWN, timeout=2000)
+    _wait_count(qtbot, grid, sourcing, SHOWN)
     assert field.property("activeFocus") is True
     assert quick_window.services.nav.page == "sources"
     assert_quiet(quick_window)
@@ -229,8 +252,8 @@ def test_ctrl_f_focuses_the_filter(qtbot, page, quick_window, find, assert_quiet
     _scroll_to(qtbot, grid, 1500)
     assert not _inside_window(field)
     _key(quick_window, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
-    qtbot.waitUntil(lambda: field.property("activeFocus") is True, timeout=2000)
-    qtbot.waitUntil(lambda: _inside_window(field), timeout=2000)
+    _wait_active_focus(qtbot, field)
+    _wait_inside_window(qtbot, grid, field)
     assert_quiet(quick_window)
 
 
@@ -249,12 +272,12 @@ def test_a_click_on_a_switch_changes_it_and_the_count_line(qtbot, page, sourcing
     toggle = _one(named_items, tile, "sourceToggle")
     assert toggle.property("checked") is True
     _click(quick_window, toggle)
-    qtbot.waitUntil(lambda: tile.property("on") is False, timeout=2000)
+    _wait_switch(qtbot, sourcing, tile, False)
     assert toggle.property("checked") is False
     assert domain in sourcing.controller.config.values["sources.disabled"]
     assert counts.property("text") == "246 scrapers / 311 domains · 197 included in search"
     _click(quick_window, toggle)
-    qtbot.waitUntil(lambda: tile.property("on") is True, timeout=2000)
+    _wait_switch(qtbot, sourcing, tile, True)
     assert toggle.property("checked") is True
     assert domain not in sourcing.controller.config.values["sources.disabled"]
     assert counts.property("text") == before
@@ -295,14 +318,15 @@ def test_the_language_menu_filters_and_focus_returns(qtbot, page, sourcing, quic
     assert rows[0].property("hint") == str(SHOWN)
     assert _focused_text(quick_window) == "All languages"
     _key(quick_window, Qt.Key.Key_Down)
-    qtbot.waitUntil(lambda: _focused_text(quick_window) == "English", timeout=2000)
+    _wait_for(qtbot, lambda: _focused_text(quick_window) == "English",
+              quick_window.window.activeFocusItemChanged)
     _key(quick_window, Qt.Key.Key_Return)
     _wait_closed(qtbot, menu, quick_window.window)
     english = sum(1 for info in CATALOG if info.language == "en" and not info.nsfw)
-    qtbot.waitUntil(lambda: grid.property("count") == english, timeout=2000)
+    _wait_count(qtbot, grid, sourcing, english)
     assert sourcing.vm.language == "en"
     assert pill.property("text") == "Language: English"
-    qtbot.waitUntil(lambda: pill.property("activeFocus") is True, timeout=2000)
+    _wait_active_focus(qtbot, pill)
     assert pill.property("visualFocus") is True
     # By the pointer: the menu opens on a click, and Esc leaves the choice.
     _click(quick_window, pill)
@@ -331,15 +355,15 @@ def test_arrow_keys_and_space_work_in_the_grid(qtbot, page, sourcing, quick_wind
         _key(quick_window, Qt.Key.Key_Down)
     assert grid.property("currentIndex") == 29
     current = grid.property("currentItem")
-    qtbot.waitUntil(lambda: _inside_window(current), timeout=2000)
+    _wait_inside_window(qtbot, grid, current)
     assert current.property("current") is True
     assert current.property("canToggle") is True
     domain = current.property("domain")
     _key(quick_window, Qt.Key.Key_Space)
-    qtbot.waitUntil(lambda: current.property("on") is False, timeout=2000)
+    _wait_switch(qtbot, sourcing, current, False)
     assert domain in sourcing.controller.config.values["sources.disabled"]
     _key(quick_window, Qt.Key.Key_Return)
-    qtbot.waitUntil(lambda: current.property("on") is True, timeout=2000)
+    _wait_switch(qtbot, sourcing, current, True)
     assert domain not in sourcing.controller.config.values["sources.disabled"]
     assert grid.property("activeFocus") is True
     assert_quiet(quick_window)

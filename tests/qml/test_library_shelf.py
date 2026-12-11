@@ -72,10 +72,32 @@ def _resize(qtbot, quick_window, width, height=750):
     qtbot.waitUntil(lambda: window.contentItem().width() == pytest.approx(width), timeout=2000)
 
 
+# A wait on a change ends when the change is seen; a slow machine spends
+# this only on a real failure.
+SIGNAL_WAIT_MS = 10000
+
+
+def _wait_for(qtbot, condition, *signals, timeout=SIGNAL_WAIT_MS):
+    """Waits until ``condition()`` holds: checked now, then again each time
+    one of ``signals`` fires (no timer polls). Call it right after the
+    action that makes the change: nothing runs in between, so a change the
+    action made at once is seen by the first check, and a later one fires a
+    signal that is already connected."""
+    if condition():
+        return
+    blocker = qtbot.waitSignal(signals[0], timeout=timeout, raising=True,
+                               check_params_cb=lambda *_args: bool(condition()))
+    for signal in signals[1:]:
+        blocker.connect(signal)
+    with blocker:
+        pass
+    assert condition()
+
+
 def _activate(qtbot, quick_window):
     window = quick_window.window
     window.requestActivate()
-    qtbot.waitUntil(window.isActive, timeout=2000)
+    _wait_for(qtbot, window.isActive, window.activeChanged)
 
 
 def _scene(item, x=0.0, y=0.0):
