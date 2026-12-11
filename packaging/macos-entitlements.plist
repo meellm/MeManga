@@ -6,16 +6,16 @@
   final `codesign` of MeManga.app in .github/workflows/release.yml.
 
   Two conservative hardened-runtime exceptions, commonly used for
-  PyInstaller / PySide6 one-file apps. Neither is proven strictly required
-  for MeManga; they are kept so the hardened runtime does not break the
-  one-file launch path:
+  PyInstaller / PySide6 apps. Neither is proven strictly required for
+  MeManga; they are kept so the hardened runtime does not break the
+  launch:
 
   - allow-unsigned-executable-memory: tolerates writable+executable memory
     such as ctypes / cffi callback trampolines in bundled extensions.
-  - disable-library-validation: the one-file bootloader unpacks the bundled
-    Python runtime and extension modules into a temporary directory and
-    loads them from there; this avoids launch failures if any of those
-    binaries is not signed with the release Team ID.
+  - disable-library-validation: the bootloader loads the bundled Python
+    runtime and extension modules from Contents/Frameworks; this avoids
+    launch failures if any of those binaries is not signed with the release
+    Team ID, such as a library the user replaced.
 
   Deliberately absent: app sandbox, get-task-allow (a debug entitlement
   that notarization rejects), allow-jit, and every hardware/data access

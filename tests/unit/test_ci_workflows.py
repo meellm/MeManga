@@ -745,7 +745,8 @@ def test_every_leg_verifies_the_qt_quick_interface(desktop):
     assert windows["shell"] == "pwsh"
     assert '-ArgumentList "--verify-qml" -PassThru -Wait' in windows["run"]
     assert "runtime.log" in windows["run"] and "exit 1" in windows["run"]
-    assert '"./release/${{ matrix.artifact_name }}" --verify-qml ||' in (
+    assert ('"release/MeManga.app/Contents/MacOS/${{ matrix.artifact_name }}" '
+            '--verify-qml ||') in (
         verify["runner.os == 'macOS'"][1]["run"])
     assert '"./release/MeManga/${{ matrix.artifact_name }}" --verify-qml ||' in (
         verify["runner.os == 'Linux'"][1]["run"])

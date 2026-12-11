@@ -7,17 +7,19 @@ MeManga RELEASE build — end-user app.
 Output:
     release/MeManga/MeManga.exe   (Windows; plus _internal/)
     release/MeManga/MeManga       (Linux; plus _internal/)
-    release/MeManga               (macOS; one file, wrapped into
-                                   MeManga.app by packaging/macos_app.py)
+    release/MeManga.app           (macOS; finished and signed by
+                                   packaging/macos_app.py and the release
+                                   workflow)
     release/THIRD_PARTY_NOTICES.txt  (build record; not part of the app)
 
 This produces the app that ships on the GitHub release page:
     - No console window (clean double-click on Windows)
     - GUI only — no separate CLI .exe
-    - Windows / Linux: one folder, not UPX-compressed, so the LGPL
-      components (Qt, PySide6, Shiboken6, img2pdf) stay separate files
-      users can replace (issue #381). The release workflow archives the
-      folder as .zip / .tar.gz.
+    - One folder (on macOS the app bundle), not UPX-compressed, so
+      nothing is unpacked at the start and the LGPL components (Qt,
+      PySide6, Shiboken6, img2pdf) stay separate files users can replace
+      (issue #381). The release workflow archives the folder as .zip /
+      .tar.gz and puts the bundle on a disk image.
     - On first launch the app downloads Playwright's Firefox driver
       under the user's local %APPDATA% (~80 MB, one-time) so we
       don't have to bundle 200 MB of browser into every download.
@@ -76,9 +78,8 @@ RELEASE_DIR = ROOT / "release"
 # of the app itself.
 NOTICES = "THIRD_PARTY_NOTICES.txt"
 NOTICES_TOOL = PACKAGING / "third_party_notices.py"
-# Windows / Linux builds are one folder (issue #381); macOS stays one file
-# for the .app wrapper and its signing.
-ONEDIR = platform.system() != "Darwin"
+# The same one-folder build (issue #381) is an app bundle on macOS.
+MACOS = platform.system() == "Darwin"
 # Lines of a failed tool's output printed again under the failure, so the
 # cause stands next to it at the end of a long CI log.
 TAIL_LINES = 40
@@ -139,7 +140,7 @@ def verify_imports() -> bool:
 
 
 def run_pyinstaller() -> bool:
-    layout = "one-folder" if ONEDIR else "one-file"
+    layout = "app bundle" if MACOS else "one-folder"
     print(f"\n=== Building release (PyInstaller, {layout}, no console) ===")
     if not SPEC.exists():
         print(f"  ! spec missing: {SPEC}")
@@ -197,20 +198,20 @@ def _remove(path: Path) -> None:
 
 
 def collect_artifact() -> Path | None:
-    # One-folder: dist/MeManga/ holds the launcher and _internal/.
-    # One-file (macOS): dist/MeManga is the executable itself.
-    src = DIST_TMP / "MeManga" if ONEDIR else DIST_TMP / _exe_name()
-    launcher = src / _exe_name() if ONEDIR else src
-    if not launcher.is_file():
-        print(f"\n! Expected output not found: {launcher}")
+    # Windows / Linux: dist/MeManga/ holds the launcher and _internal/.
+    # macOS: dist/MeManga.app is made from that folder, which stays behind.
+    src = DIST_TMP / ("MeManga.app" if MACOS else "MeManga")
+    launcher = Path("Contents", "MacOS", "MeManga") if MACOS else Path(_exe_name())
+    if not (src / launcher).is_file():
+        print(f"\n! Expected output not found: {src / launcher}")
         return None
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)
     dest = RELEASE_DIR / src.name
     _remove(dest)
     shutil.move(str(src), str(dest))
-    launcher = dest / _exe_name() if ONEDIR else dest
+    exe = dest / launcher
     try:
-        launcher.chmod(launcher.stat().st_mode | 0o755)
+        exe.chmod(exe.stat().st_mode | 0o755)
     except Exception:
         pass
     # The release spec writes the third-party notices next to the binary
@@ -262,10 +263,11 @@ def main(argv: list[str] | None = None) -> int:
     artifact = collect_artifact()
     if not artifact:
         return 1
-    if ONEDIR and not check_bundle(artifact):
+    # The macOS bundle has its own gate: macos_app.py validate, on the disk
+    # image (packaging/macos/check_dmg.sh).
+    if not MACOS and not check_bundle(artifact):
         return 1
-    files = [artifact] if artifact.is_file() else [
-        f for f in artifact.rglob("*") if f.is_file() and not f.is_symlink()]
+    files = [f for f in artifact.rglob("*") if f.is_file() and not f.is_symlink()]
     size_mb = sum(f.stat().st_size for f in files) / (1024 * 1024)
     print(f"\n=== Release build complete ===")
     print(f"Output: {artifact}  ({size_mb:.1f} MB)")

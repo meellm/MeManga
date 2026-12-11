@@ -9,8 +9,8 @@ two distinct macOS assets.
 
 #163: those assets shipped as raw extensionless Mach-O executables, which
 GitHub serves as application/octet-stream — a browser download opens them
-in TextEdit and drops the exec bit. The fix wraps the binary in a
-`MeManga.app` bundle via `packaging/macos_app.py`; since #320 the app ships
+in TextEdit and drops the exec bit. The app is a `MeManga.app` bundle,
+finished by `packaging/macos_app.py`; since #320 it ships
 on a `.dmg` with a link to /Applications (it was a `.zip` before). A
 downloaded app that is not Developer ID signed and notarized can fail
 Gatekeeper ("MeManga is damaged"). That needs paid Apple credentials, so
@@ -195,6 +195,7 @@ def test_workflow_verifies_architecture_before_upload():
     assert step.get("if") == "runner.os == 'macOS'"
     run = step.get("run", "")
     assert "lipo -archs" in run
+    assert 'bin="release/MeManga.app/Contents/MacOS/${{ matrix.artifact_name }}"' in run
     assert ARCH_EXPR in run
 
 
@@ -365,13 +366,14 @@ def test_install_page_documents_linux_targz_launch_path():
 
 # ── issue #163: macOS assets ship as launchable .app packages ───────────
 def test_workflow_packages_macos_app_bundle():
-    """A macOS-gated step must build the .app via the helper. It goes on
+    """A macOS-gated step must finish the .app via the helper. It goes on
     the disk image only after it is signed (see the signing tests below)."""
     step = _step_named("Package macOS app bundle")
     assert step is not None, "macOS .app packaging step missing"
     assert step.get("if") == "runner.os == 'macOS'"
     run = step.get("run", "")
     assert "packaging/macos_app.py build" in run
+    assert "--app release/MeManga.app" in run and "--icon packaging/icon.icns" in run
     # Packing here would ship the bundle before it is signed.
     assert "ditto -c" not in run and "hdiutil" not in run and "make_dmg" not in run
 
@@ -419,34 +421,53 @@ def test_read_macho_arch_identifies_slices():
     assert macos_app.read_macho_arch(b"\x00\x00") is None
 
 
+def _bundle(tmp_path, launcher, *, libraries=True):
+    """MeManga.app as PyInstaller's BUNDLE lays it out, before macos_app.py
+    finishes it: native code in Frameworks, data in Resources."""
+    app = tmp_path / "MeManga.app"
+    files = {"MacOS/MeManga": launcher, "Resources/certifi/cacert.pem": b"certificates",
+             "Info.plist": plistlib.dumps({"CFBundleExecutable": "MeManga"})}
+    if libraries:
+        files["Frameworks/Python"] = _fake_macho("arm64")
+        files["Frameworks/PySide6/Qt/lib/QtCore.framework/Versions/A/QtCore"] = (
+            _fake_macho("arm64"))
+    for rel, data in files.items():
+        path = app / "Contents" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    return app
+
+
 @needs_posix_modes
-def test_build_app_bundle_layout(tmp_path):
-    exe = tmp_path / "MeManga"
-    exe.write_bytes(_fake_macho("arm64"))
+def test_finish_app_bundle_writes_its_files_and_keeps_the_rest(tmp_path):
+    app = _bundle(tmp_path, _fake_macho("arm64"))
+    contents = app / "Contents"
+    (contents / "Frameworks" / "certifi").symlink_to("../Resources/certifi")
     icon = tmp_path / "icon.icns"
     icon.write_bytes(b"icns-bytes")
+    before = {p.relative_to(app).as_posix() for p in app.rglob("*")}
 
-    app = macos_app.build_app_bundle(exe, tmp_path / "out", icon_path=icon,
-                                     version="9.9.9")
+    assert macos_app.finish_app_bundle(app, icon_path=icon, version="9.9.9") == app
 
-    inner = app / "Contents" / "MacOS" / "MeManga"
-    assert inner.is_file()
+    inner = contents / "MacOS" / "MeManga"
     assert inner.stat().st_mode & stat.S_IXUSR, "inner binary not executable"
-    assert (app / "Contents" / "PkgInfo").read_bytes() == b"APPL????"
-    assert (app / "Contents" / "Resources" / "icon.icns").is_file()
+    assert (contents / "PkgInfo").read_bytes() == b"APPL????"
+    assert (contents / "Resources" / "icon.icns").read_bytes() == b"icns-bytes"
+    assert {p.relative_to(app).as_posix() for p in app.rglob("*")} - before == {
+        "Contents/PkgInfo", "Contents/Resources/icon.icns"}
+    link = contents / "Frameworks" / "certifi"
+    assert link.is_symlink() and (link / "cacert.pem").read_bytes() == b"certificates"
 
-    info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
+    info = plistlib.loads((contents / "Info.plist").read_bytes())
     assert info["CFBundleExecutable"] == "MeManga"
+    assert info["CFBundleIdentifier"] == "com.memanga.MeManga"
     assert info["CFBundlePackageType"] == "APPL"
     assert info["CFBundleShortVersionString"] == "9.9.9"
     assert info["CFBundleIconFile"] == "icon.icns"
 
 
-def test_build_app_bundle_without_icon_omits_icon_key(tmp_path):
-    exe = tmp_path / "MeManga"
-    exe.write_bytes(_fake_macho("x86_64"))
-
-    app = macos_app.build_app_bundle(exe, tmp_path / "out")
+def test_finish_app_bundle_without_icon_omits_icon_key(tmp_path):
+    app = macos_app.finish_app_bundle(_bundle(tmp_path, _fake_macho("x86_64")))
 
     info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
     assert "CFBundleIconFile" not in info
@@ -463,33 +484,27 @@ def test_build_app_bundle_without_icon_omits_icon_key(tmp_path):
     (b"\xca\xfe\xba\xbe" + b"\x00" * 8, "14.0"),
     (b"not a mach-o binary\n", "14.0"),
 ], ids=["arm64", "x86_64", "universal", "unknown"])
-def test_build_app_bundle_defaults_the_minimum_macos_by_arch(tmp_path, header, floor):
-    exe = tmp_path / "MeManga"
-    exe.write_bytes(header)
-    app = macos_app.build_app_bundle(exe, tmp_path / "out")
+def test_finish_app_bundle_defaults_the_minimum_macos_by_arch(tmp_path, header, floor):
+    app = macos_app.finish_app_bundle(_bundle(tmp_path, header))
     info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
     assert info["LSMinimumSystemVersion"] == floor
 
 
-def test_build_app_bundle_takes_the_minimum_macos(tmp_path):
-    exe = tmp_path / "MeManga"
-    exe.write_bytes(_fake_macho("x86_64"))
-    app = macos_app.build_app_bundle(exe, tmp_path / "out", min_macos="13.5")
+def test_finish_app_bundle_takes_the_minimum_macos(tmp_path):
+    app = macos_app.finish_app_bundle(_bundle(tmp_path, _fake_macho("x86_64")),
+                                      min_macos="13.5")
     info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
     assert info["LSMinimumSystemVersion"] == "13.5"
     with pytest.raises(ValueError):
-        macos_app.build_app_bundle(exe, tmp_path / "out", min_macos="latest")
+        macos_app.finish_app_bundle(app, min_macos="latest")
 
 
 def test_build_cli_takes_the_minimum_macos(tmp_path, capsys):
-    exe = tmp_path / "MeManga"
-    exe.write_bytes(_fake_macho("arm64"))
-    assert macos_app.main(["build", "--exe", str(exe), "--dest", str(tmp_path / "out"),
-                           "--min-macos", "14.0"]) == 0
+    app = _bundle(tmp_path, _fake_macho("arm64"))
+    assert macos_app.main(["build", "--app", str(app), "--min-macos", "14.0"]) == 0
     assert "LSMinimumSystemVersion 14.0" in capsys.readouterr().out
     with pytest.raises(SystemExit):
-        macos_app.main(["build", "--exe", str(exe), "--dest", str(tmp_path / "out"),
-                        "--min-macos", "14.x"])
+        macos_app.main(["build", "--app", str(app), "--min-macos", "14.x"])
 
 
 def test_workflow_passes_each_macos_leg_its_floor():
@@ -503,18 +518,16 @@ def test_workflow_passes_each_macos_leg_its_floor():
     assert '--min-macos "${{ matrix.macos_min }}"' in run
 
 
-def test_build_app_bundle_missing_exe_raises(tmp_path):
-    try:
-        macos_app.build_app_bundle(tmp_path / "nope", tmp_path / "out")
-    except FileNotFoundError:
-        return
-    raise AssertionError("expected FileNotFoundError for a missing exe")
+def test_finish_app_bundle_needs_a_bundle_with_a_launcher(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        macos_app.finish_app_bundle(tmp_path / "MeManga.app")
+    (tmp_path / "MeManga.app" / "Contents" / "Frameworks").mkdir(parents=True)
+    with pytest.raises(FileNotFoundError):
+        macos_app.finish_app_bundle(tmp_path / "MeManga.app")
 
 
 def _build_and_zip(tmp_path, arch="x86_64"):
-    exe = tmp_path / "MeManga"
-    exe.write_bytes(_fake_macho(arch))
-    app = macos_app.build_app_bundle(exe, tmp_path / "out", version="1.0.0")
+    app = macos_app.finish_app_bundle(_bundle(tmp_path, _fake_macho(arch)), version="1.0.0")
     zip_path = tmp_path / f"MeManga-macos-{arch}.zip"
     macos_app.zip_app_bundle(app, zip_path)
     return app, zip_path
@@ -538,10 +551,70 @@ def test_zip_preserves_executable_bit(tmp_path):
     assert mode & stat.S_IXUSR, f"inner binary archived without exec bit ({mode:04o})"
 
 
+@needs_posix_modes
+def test_zip_keeps_links_as_links(tmp_path):
+    """The bundle links Frameworks and Resources to each other."""
+    app = _bundle(tmp_path, _fake_macho("arm64"))
+    (app / "Contents" / "Frameworks" / "certifi").symlink_to("../Resources/certifi")
+    (app / "Contents" / "Resources" / "Python").symlink_to("../Frameworks/Python")
+    zip_path = macos_app.zip_app_bundle(app, tmp_path / "out.zip")
+    with zipfile.ZipFile(zip_path) as zf:
+        for rel, target in (("Frameworks/certifi", b"../Resources/certifi"),
+                            ("Resources/Python", b"../Frameworks/Python")):
+            entry = zf.getinfo(f"MeManga.app/Contents/{rel}")
+            assert stat.S_ISLNK(entry.external_attr >> 16)
+            assert zf.read(entry) == target
+        assert not [n for n in zf.namelist() if n.startswith(
+            "MeManga.app/Contents/Frameworks/certifi/")]
+
+
 def test_validate_flags_wrong_architecture(tmp_path):
-    _, zip_path = _build_and_zip(tmp_path, "arm64")
-    problems = macos_app.validate_app_bundle(zip_path, expected_arch="x86_64")
-    assert any("architecture" in p for p in problems), problems
+    app, zip_path = _build_and_zip(tmp_path, "arm64")
+    for path in (app, zip_path):
+        problems = macos_app.validate_app_bundle(path, expected_arch="x86_64")
+        assert any("architecture" in p for p in problems), problems
+
+
+def test_validate_flags_a_bundle_without_its_libraries(tmp_path):
+    app = macos_app.finish_app_bundle(
+        _bundle(tmp_path, _fake_macho("arm64"), libraries=False))
+    zip_path = macos_app.zip_app_bundle(app, tmp_path / "out.zip")
+    for path in (app, zip_path):
+        problems = macos_app.validate_app_bundle(path)
+        assert any("Contents/Frameworks is missing or empty" in p for p in problems), problems
+
+
+@pytest.mark.parametrize("missing, problem", [
+    ("Python", "no Python library in Contents/Frameworks"),
+    ("PySide6/Qt/lib/QtCore.framework/Versions/A/QtCore",
+     "no Qt Core library in Contents/Frameworks"),
+])
+def test_validate_names_the_missing_library(tmp_path, missing, problem):
+    app = macos_app.finish_app_bundle(_bundle(tmp_path, _fake_macho("arm64")))
+    (app / "Contents" / "Frameworks" / missing).unlink()
+    zip_path = macos_app.zip_app_bundle(app, tmp_path / "out.zip")
+    for path in (app, zip_path):
+        assert problem in macos_app.validate_app_bundle(path)
+
+
+@needs_posix_modes
+def test_a_dangling_link_is_not_a_library(tmp_path):
+    app = macos_app.finish_app_bundle(_bundle(tmp_path, _fake_macho("arm64")))
+    python = app / "Contents" / "Frameworks" / "Python"
+    python.unlink()
+    python.symlink_to("Python.framework/Versions/3.12/Python")
+    zip_path = macos_app.zip_app_bundle(app, tmp_path / "out.zip")
+    for path in (app, zip_path):
+        assert macos_app.validate_app_bundle(path) == [
+            "no Python library in Contents/Frameworks"]
+
+
+@needs_posix_modes
+def test_validate_flags_a_launcher_that_lost_its_exec_bit(tmp_path):
+    app = macos_app.finish_app_bundle(_bundle(tmp_path, _fake_macho("arm64")))
+    (app / "Contents" / "MacOS" / "MeManga").chmod(0o644)
+    assert macos_app.validate_app_bundle(app) == [
+        "MeManga.app/Contents/MacOS/MeManga is not executable"]
 
 
 def test_validate_flags_missing_exec_bit(tmp_path):
@@ -562,11 +635,10 @@ def test_validate_flags_missing_exec_bit(tmp_path):
 
 
 def test_validate_flags_non_macho_binary(tmp_path):
-    """A wrapper around a non-Mach-O file (e.g. a text doc) is not a
+    """A bundle whose launcher is no Mach-O file (e.g. a text doc) is not a
     launchable app and must be flagged."""
-    exe = tmp_path / "MeManga"
-    exe.write_bytes(b"this is not a mach-o binary\n")
-    app = macos_app.build_app_bundle(exe, tmp_path / "out")
+    app = macos_app.finish_app_bundle(
+        _bundle(tmp_path, b"this is not a mach-o binary\n"))
     problems = macos_app.validate_app_bundle(app, expected_arch="x86_64")
     assert any("Mach-O" in p for p in problems), problems
 
@@ -664,7 +736,7 @@ def test_signed_only_steps_are_gated_on_notarization_output():
 
 
 def test_unsigned_path_keeps_app_package_gates():
-    """Without credentials the leg still builds, self-tests, wraps, packs
+    """Without credentials the leg still builds, self-tests, finishes, packs
     and checks MeManga.app; only the paid-signing steps are skipped."""
     for name in UNSIGNED_PATH_STEPS:
         step = _step_named(name)
@@ -706,10 +778,12 @@ def test_workflow_imports_developer_id_certificate():
 
 
 def test_build_step_threads_signing_identity_and_entitlements():
-    """PyInstaller can only sign a one-file build's embedded binaries at
-    build time, so the identity + entitlements must reach the spec — and
-    only when notarization is enabled; unsigned builds get no identity."""
+    """PyInstaller signs the libraries it collects, so the identity +
+    entitlements must reach the spec — and only when notarization is
+    enabled; unsigned builds get no identity. A bundle it cannot sign
+    fails the build instead of being a warning."""
     env = _step_named("Build release executable").get("env", {})
+    assert env["PYINSTALLER_STRICT_BUNDLE_CODESIGN_ERROR"] == "1"
     identity = env.get("MEMANGA_CODESIGN_IDENTITY", "")
     assert NOTARIZED in identity
     assert "secrets.MACOS_CODESIGN_IDENTITY" in identity
@@ -816,9 +890,10 @@ def test_workflow_launches_final_signed_app():
     assert (_step_index("Notarize and staple macOS app bundle")
             < _step_index("Verify Playwright works inside the signed macOS app")
             < _step_index("Build macOS disk image"))
-    # The earlier raw-binary gate is kept as well.
-    assert _step_named(
-        "Verify Playwright works inside the built executable (macOS)") is not None
+    # The gate on the app as it was built is kept as well.
+    built = _step_named("Verify Playwright works inside the built executable (macOS)")
+    assert ('"release/MeManga.app/Contents/MacOS/${{ matrix.artifact_name }}" '
+            '--verify-playwright') in built["run"]
 
 
 def test_workflow_builds_the_disk_image_from_the_final_app():
@@ -978,9 +1053,8 @@ def _fake_signed_macho(arch: str) -> bytes:
 
 
 def _signed_app(tmp_path, arch="arm64", *, stapled=True):
-    exe = tmp_path / "MeManga"
-    exe.write_bytes(_fake_signed_macho(arch))
-    app = macos_app.build_app_bundle(exe, tmp_path / "out", version="1.0.0")
+    app = macos_app.finish_app_bundle(_bundle(tmp_path, _fake_signed_macho(arch)),
+                                      version="1.0.0")
     seal = app / macos_app.SIGNATURE_SEAL_REL
     seal.parent.mkdir(parents=True)
     seal.write_bytes(b"<plist/>")

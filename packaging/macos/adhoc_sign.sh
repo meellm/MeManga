@@ -12,6 +12,9 @@
 # Privacy & Security > Open Anyway. Ad-hoc signing adds no trust; it only
 # makes the bundle consistent.
 #
+# --deep also signs every library in Contents/Frameworks, so the seal is
+# made over code signed the same way.
+#
 # The notarized path signs the bundle with the Developer ID identity
 # instead and does not run this script.
 set -euo pipefail
@@ -33,7 +36,7 @@ plist="$app/Contents/Info.plist"
 python="${PYTHON:-python3}"
 bundle_id="$("$python" -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["CFBundleIdentifier"])' "$plist")"
 
-codesign --force --sign - "$app"
+codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 
 details="$(codesign --display --verbose=4 "$app" 2>&1)"

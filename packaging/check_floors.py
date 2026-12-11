@@ -29,15 +29,15 @@ after the Linux build. It reads every ELF file in the one-folder app with
 `objdump -T` and fails if any needs a GLIBC_ symbol version above the
 floor, which is what the downloaded app asks of the user's system.
 
-    python packaging/check_floors.py macho release/MeManga --macos 14.0 --arch arm64
+    python packaging/check_floors.py macho release/MeManga.app --macos 14.0 --arch arm64
 
 after the macOS build. It reads the minimum macOS (LC_BUILD_VERSION, or
-LC_VERSION_MIN_MACOSX of older binaries) of the one-file executable and of
-every binary packed inside it, of a universal binary the leg's slice, and
-fails if any is above the floor.
+LC_VERSION_MIN_MACOSX of older binaries) of the app's launcher and of
+every other Mach-O file in the bundle, of a universal binary the leg's
+slice, and fails if any is above the floor.
 
 Exits 1 with the reasons on any problem. Pure stdlib, plus objdump for
-`elf` and PyInstaller's archive reader for `macho`.
+`elf`.
 """
 
 from __future__ import annotations
@@ -320,40 +320,22 @@ def macos_min(data: bytes, arch: str | None = None) -> tuple[int, ...] | None:
     return _thin_macos_min(data)
 
 
-def archive_members(path: Path) -> list[tuple[str, bytes]] | None:
-    """(name, bytes) of every binary and data file a PyInstaller one-file
-    executable packs inside; None when `path` is no such executable."""
-    from PyInstaller.archive.readers import ArchiveReadError, CArchiveReader
-    try:
-        archive = CArchiveReader(str(path))
-    except (ArchiveReadError, OSError, struct.error):
-        return None
-    return [(name, archive.extract(name)) for name, entry in sorted(archive.toc.items())
-            if entry[-1] in ("b", "x")]
-
-
-def check_macho(root, macos, arch=None, members=None) -> tuple[list[str], list[str]]:
+def check_macho(root, macos, arch=None) -> tuple[list[str], list[str]]:
     """(report lines, problems) for every Mach-O file of the built macOS
-    app, which is the PyInstaller one-file executable: the file itself and
-    every binary packed inside it (of a universal one, the `arch` slice).
-    `members` reads the packed files (archive_members by default, which
-    needs PyInstaller, as the build environment has)."""
+    app at `root`, MeManga.app: its launcher and every library in it (of a
+    universal one, the `arch` slice). Links inside the bundle are skipped;
+    what they point at is read where it is."""
     root = Path(root)
     if arch is not None and arch not in CPU_TYPES:
         return [], [f"no macOS architecture {arch!r}"]
     macos = _three(macos)
-    if not root.is_file():
-        return [], [f"{root} is not a file"]
-    try:
-        packed = (members or archive_members)(root)
-    except ImportError as exc:
-        return [], [f"cannot read the packed files without PyInstaller: {exc}"]
-    if not packed:
-        # Fail closed: the bootloader alone says nothing about the
-        # libraries the app unpacks and loads.
-        return [], [f"{root} is not a PyInstaller one-file executable with packed files"]
-    files = [(root.name, root.read_bytes())]
-    files += [(f"{root.name}/{name}", data) for name, data in packed]
+    launcher = root / "Contents" / "MacOS" / root.stem
+    if not launcher.is_file():
+        return [], [f"{root} is not an app with a launcher"]
+    launcher_label = launcher.relative_to(root.parent).as_posix()
+    files = ((path.relative_to(root.parent).as_posix(), path.read_bytes())
+             for path in sorted(root.rglob("*"))
+             if path.is_file() and not path.is_symlink())
     highest = {}
     for label, data in files:
         found = macos_min(data, arch)
@@ -361,8 +343,12 @@ def check_macho(root, macos, arch=None, members=None) -> tuple[list[str], list[s
             highest[label] = _three(found)
         elif data[:4] in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe"):
             return [], [f"{label} is a Mach-O file that names no minimum macOS"]
-    if root.name not in highest:
-        return [], [f"{root} is not a Mach-O executable that names its minimum macOS"]
+    if launcher_label not in highest:
+        return [], [f"{launcher} is not a Mach-O executable that names its minimum macOS"]
+    if len(highest) == 1:
+        # Fail closed: the launcher alone says nothing about the libraries
+        # the app loads.
+        return [], [f"{root} has no Mach-O file besides its launcher"]
     count = len(highest)
     problems = over_floor(highest, macos, "macOS")
     top = max(highest.values())
@@ -383,7 +369,7 @@ def main(argv=None) -> int:
     e.add_argument("path", type=Path, help="the one-folder app")
     e.add_argument("--glibc", required=True, help="the Linux floor, e.g. 2.31")
     m = sub.add_parser("macho", help="every Mach-O file of the built macOS app")
-    m.add_argument("path", type=Path, help="the one-file executable or the .app")
+    m.add_argument("path", type=Path, help="the built MeManga.app")
     m.add_argument("--macos", required=True, help="the macOS floor, e.g. 14.0")
     m.add_argument("--arch", choices=tuple(CPU_TYPES), required=True,
                    help="the leg's architecture (the slice of a universal binary)")

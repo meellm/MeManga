@@ -67,7 +67,8 @@ def test_scripts_are_strict_ascii_bash(script):
 
 def test_adhoc_sign_seals_the_bundle_and_proves_it():
     code = _code(ADHOC_SIGN)
-    assert 'codesign --force --sign - "$app"' in code
+    # The libraries inside are signed before the bundle is sealed.
+    assert 'codesign --force --deep --sign - "$app"' in code
     assert 'codesign --verify --deep --strict --verbose=2 "$app"' in code
     assert 'grep -qx "Signature=adhoc"' in code
     assert 'grep -qx "Identifier=$bundle_id"' in code
@@ -98,6 +99,8 @@ def test_check_dmg_mounts_read_only_and_always_detaches():
     assert '"$app/Contents/MacOS/MeManga" --verify-playwright' in code
     # Everything else is checked before the app is run.
     assert code.index("--require-signed") < code.index("--verify-playwright")
+    # The Qt Quick self-test's time is printed, not judged.
+    assert 'echo "Qt Quick self-test, start to exit: $((SECONDS - started)) s"' in code
 
 
 def test_check_dmg_developer_id_path_checks_notarization():
@@ -248,9 +251,16 @@ def _fake_signed_macho(arch):
 
 
 def _app(dest, arch="arm64", *, sealed=True):
-    exe = dest.parent / f"exe-{arch}"
-    exe.write_bytes(_fake_signed_macho(arch))
-    app = macos_app.build_app_bundle(exe, dest, version="1.0.0")
+    """MeManga.app in `dest`, laid out as PyInstaller's BUNDLE does."""
+    app = dest / "MeManga.app"
+    for rel in ("MacOS/MeManga", "Frameworks/Python.framework/Versions/3.12/Python",
+                "Frameworks/PySide6/Qt/lib/QtCore.framework/Versions/A/QtCore"):
+        path = app / "Contents" / rel
+        path.parent.mkdir(parents=True)
+        path.write_bytes(_fake_signed_macho(arch))
+    (app / "Contents" / "Frameworks" / "Python").symlink_to(
+        "Python.framework/Versions/3.12/Python")
+    macos_app.finish_app_bundle(app, version="1.0.0")
     if sealed:
         seal = app / macos_app.SIGNATURE_SEAL_REL
         seal.parent.mkdir(parents=True)
@@ -276,7 +286,7 @@ def test_adhoc_sign_signs_verifies_and_accepts_an_adhoc_signature(tools, tmp_pat
     result = tools.run(ADHOC_SIGN, app)
     assert result.returncode == 0, result.stderr
     calls = tools.calls("codesign")
-    assert calls[0] == f"--force --sign - {app}"
+    assert calls[0] == f"--force --deep --sign - {app}"
     assert calls[1] == f"--verify --deep --strict --verbose=2 {app}"
     assert f"OK: {app} is ad-hoc signed as {macos_app.BUNDLE_IDENTIFIER}" in result.stdout
 

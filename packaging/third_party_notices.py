@@ -164,7 +164,7 @@ _QT_FOR_PYTHON_LICENSE = "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only"
 _PYPI_SOURCE = "https://pypi.org/project/{name}/{version}/#files"
 
 # How a user replaces the LGPL components in each kind of distribution.
-LAYOUTS = ("onedir", "onefile", "site-packages")
+LAYOUTS = ("onedir", "app", "site-packages")
 
 # Bundled files that are not available under the LGPL and that MeManga does
 # not use: Qt Virtual Keyboard (GPL-3.0 or commercial only) arrives through
@@ -932,17 +932,18 @@ _REPLACEMENT = {
         "copied from the build system (listed below) are separate files in "
         "_internal as well.",
     ),
-    "onefile": (
-        "This download is a single executable (inside MeManga.app on macOS), "
-        "so the LGPL components cannot be swapped in place. To use a modified "
-        "version, build MeManga from its source at the release tag that "
-        "matches this download: install the pinned dependencies, PyInstaller "
-        "included, with `pip install --no-deps -r requirements/build.txt`, "
-        "install the modified component in their place, "
-        "then run `python build_app.py --no-install`, which builds from the "
-        "packages already installed (without --no-install it reinstalls the "
-        "pinned versions over yours), and on macOS then `python "
-        "packaging/macos_app.py build --exe release/MeManga --dest release`.",
+    "app": (
+        "This download is an app bundle, and the LGPL components are separate, "
+        "uncompressed files inside MeManga.app: the Qt libraries and plugins "
+        "and the PySide6 modules under Contents/Frameworks/PySide6, Shiboken6 "
+        "under Contents/Frameworks/shiboken6, and their Python parts as plain "
+        ".py source files under Contents/Resources, with img2pdf as "
+        "Contents/Resources/img2pdf.py. To use a modified version, replace "
+        "those files with an interface-compatible build of the same release, "
+        "sign the changed app again with `codesign --force --deep --sign - "
+        "MeManga.app` and start MeManga as usual. The native libraries the "
+        "build copied from the build system (listed below) are separate files "
+        "in Contents/Frameworks as well.",
     ),
     "site-packages": (
         "The LGPL components are ordinary Python packages installed in this "
@@ -1090,13 +1091,13 @@ DOCKER_NOTE = (
 def write_bundle_notices(paths, output, *, label: str, project_root: Path = ROOT,
                          extra: tuple[str, ...] = ("pyinstaller",),
                          generated_dirs=(), dists=None, overrides=None,
-                         layout: str = "onefile", qt: str = "",
+                         layout: str = "onedir", qt: str = "",
                          embedded=None, assets=None) -> Path:
     """Write the notices for a PyInstaller bundle whose collected source
     files are `paths`. Called from packaging/memanga-release.spec. Raises
     NoticesError, writing nothing, when any bundled file has no license
     text or is not available under the LGPL (GPL_ONLY): the release gate
-    has no warning-only path. `layout` ("onedir" or "onefile") selects the
+    has no warning-only path. `layout` ("onedir", or "app" on macOS) selects the
     replacement instructions in the LGPL section; `qt` is the Qt version
     the PySide6 wheels carry. Third-party files inside the project (the
     fonts) need an entry in packaging/third_party_assets.json, and its

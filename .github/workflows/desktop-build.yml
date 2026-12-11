@@ -64,8 +64,9 @@ jobs:
         include:
           # Windows and Linux ship the one-folder app (issue #381) archived
           # under the asset's base name; artifact_name is the launcher inside
-          # release/MeManga/. macOS ships the one-file executable in an .app
-          # inside a .dmg (issue #320).
+          # release/MeManga/. macOS ships the same build as MeManga.app
+          # inside a .dmg (issue #320); artifact_name is its launcher in
+          # Contents/MacOS.
           # platform names the leg's workflow artifacts. macos_min and
           # glibc_floor are the leg's compatibility floor (issue #320).
           # Windows also ships an installer, setup_name (issue #320),
@@ -76,7 +77,7 @@ jobs:
             asset_name: MeManga-windows-x64.zip
             setup_name: MeManga-windows-x64-setup.exe
           # macos-latest is an Apple Silicon (arm64) runner. The built
-          # binary ships wrapped in MeManga.app (issue #163), so the
+          # app is a bundle, MeManga.app (issue #163), so the
           # download is a normal double-clickable app, not a raw
           # extensionless Mach-O that opens in TextEdit, on a disk image
           # with a link to /Applications to drag it onto (issue #320).
@@ -285,19 +286,20 @@ jobs:
       - name: Build release executable
         # build_app.py produces the app under `release/` (the one-folder
         # release/MeManga/ on Windows / Linux, which it checks with
-        # `third_party_notices.py check-bundle`; the one-file
-        # release/MeManga on macOS) and sweeps the build/ + dist/ scratch
-        # dirs afterwards.
+        # `third_party_notices.py check-bundle`; release/MeManga.app on
+        # macOS) and sweeps the build/ + dist/ scratch dirs afterwards.
         #
         # MEMANGA_TARGET_ARCH pins the macOS CPU slice (see
         # packaging/memanga-release.spec). It is empty on Windows/Linux,
         # where the spec ignores it and follows the build host.
         #
         # With macOS notarization enabled, MEMANGA_CODESIGN_IDENTITY /
-        # MEMANGA_ENTITLEMENTS_FILE make PyInstaller sign every embedded
-        # binary and the executable with the Developer ID identity and
+        # MEMANGA_ENTITLEMENTS_FILE make PyInstaller sign every bundled
+        # library and the launcher with the Developer ID identity and
         # hardened runtime (issue #163). The identity is empty on unsigned
         # macOS builds and on Windows/Linux, where the spec ignores both.
+        # PYINSTALLER_STRICT_BUNDLE_CODESIGN_ERROR fails the macOS build when
+        # the bundle cannot be signed, which is only a warning otherwise.
         #
         # --no-install: it builds from the environment installed and
         # checked above rather than installing into it again.
@@ -305,6 +307,7 @@ jobs:
           MEMANGA_TARGET_ARCH: ${{ matrix.target_arch }}
           MEMANGA_CODESIGN_IDENTITY: ${{ steps.notarization.outputs.macos_notarization == 'enabled' && secrets.MACOS_CODESIGN_IDENTITY || '' }}
           MEMANGA_ENTITLEMENTS_FILE: ${{ runner.os == 'macOS' && 'packaging/macos-entitlements.plist' || '' }}
+          PYINSTALLER_STRICT_BUNDLE_CODESIGN_ERROR: "1"
         run: python build_app.py --no-install
 
       - name: Check third-party notices
@@ -351,7 +354,7 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          bin="release/${{ matrix.artifact_name }}"
+          bin="release/MeManga.app/Contents/MacOS/${{ matrix.artifact_name }}"
           archs=$(lipo -archs "$bin")
           echo "lipo -archs $bin -> $archs"
           if [ "$archs" != "${{ matrix.target_arch }}" ]; then
@@ -361,8 +364,8 @@ jobs:
 
       - name: Check the macOS app needs no newer macOS than its floor
         # Issue #320: what the download asks of the user's system. The
-        # minimum macOS (LC_BUILD_VERSION) of the executable and of every
-        # binary packed inside it, the leg's slice of a universal one; one
+        # minimum macOS (LC_BUILD_VERSION) of the launcher and of every
+        # library in the bundle, the leg's slice of a universal one; one
         # above the floor fails the build.
         if: runner.os == 'macOS'
         shell: bash
@@ -370,7 +373,7 @@ jobs:
           MACOS_FLOOR: ${{ matrix.macos_min }}
           TARGET_ARCH: ${{ matrix.target_arch }}
         run: |
-          python packaging/check_floors.py macho "release/${{ matrix.artifact_name }}" \
+          python packaging/check_floors.py macho release/MeManga.app \
             --macos "$MACOS_FLOOR" --arch "$TARGET_ARCH"
 
       - name: Verify Playwright works inside the built executable (Windows)
@@ -405,7 +408,7 @@ jobs:
         if: runner.os == 'macOS'
         shell: bash
         run: |
-          "./release/${{ matrix.artifact_name }}" --verify-playwright || {
+          "release/MeManga.app/Contents/MacOS/${{ matrix.artifact_name }}" --verify-playwright || {
             echo "::error::Playwright self-test failed in the built executable"
             echo "----- runtime.log -----"
             cat "$HOME/.config/memanga/runtime.log" 2>/dev/null || true
@@ -433,12 +436,12 @@ jobs:
           }
 
       - name: Verify the Qt Quick interface in the built executable (macOS)
-        # The same self-test on the one-file macOS executable.
+        # The same self-test on the launcher in the macOS bundle.
         if: runner.os == 'macOS'
         timeout-minutes: 5
         shell: bash
         run: |
-          "./release/${{ matrix.artifact_name }}" --verify-qml || {
+          "release/MeManga.app/Contents/MacOS/${{ matrix.artifact_name }}" --verify-qml || {
             echo "::error::the Qt Quick self-test failed in the built executable"
             for log in "$HOME/Library/Application Support/memanga/runtime.log" \
                        "$HOME/.config/memanga/runtime.log"; do
@@ -462,20 +465,17 @@ jobs:
           }
 
       - name: Package macOS app bundle (MeManga.app)
-        # Root-cause fix for issue #163. GitHub serves the raw one-file
-        # Mach-O as application/octet-stream, so a browser download lands
-        # as an extensionless document (opens in TextEdit) and loses its
-        # executable bit (mode 0644). Wrap the just-verified binary in a
-        # minimal MeManga.app so users get a normal app to double-click.
-        # It is then signed below: ad-hoc without the Apple credentials,
-        # or with the Developer ID, notarized and stapled when they are
-        # set, before it goes on the release disk image.
+        # Finish the bundle PyInstaller built (issue #163): write its
+        # Info.plist with the leg's minimum macOS, PkgInfo and the icon.
+        # That breaks the signature it was built with. It is signed again
+        # below: ad-hoc without the Apple credentials, or with the
+        # Developer ID, notarized and stapled when they are set, before it
+        # goes on the release disk image.
         if: runner.os == 'macOS'
         shell: bash
         run: |
           python packaging/macos_app.py build \
-            --exe "release/${{ matrix.artifact_name }}" \
-            --dest release \
+            --app release/MeManga.app \
             --icon packaging/icon.icns \
             --min-macos "${{ matrix.macos_min }}"
 
@@ -489,11 +489,11 @@ jobs:
         run: bash packaging/macos/adhoc_sign.sh release/MeManga.app
 
       - name: Sign macOS app bundle
-        # PyInstaller already signed the one-file executable and every
-        # binary embedded in it. The hand-built MeManga.app wrapper still
-        # needs its own seal over Info.plist and Resources, so the bundle
-        # is signed with the same Developer ID identity, hardened runtime,
-        # secure timestamp and entitlements, then verified strictly.
+        # PyInstaller already signed the launcher and every library in the
+        # bundle. Info.plist was written after that, so the bundle needs a
+        # new seal: it is signed with the same Developer ID identity,
+        # hardened runtime, secure timestamp and entitlements, then
+        # verified strictly, the libraries included.
         if: steps.notarization.outputs.macos_notarization == 'enabled'
         shell: bash
         env:

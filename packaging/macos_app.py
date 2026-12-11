@@ -1,32 +1,28 @@
 #!/usr/bin/env python3
 """macOS `.app` packaging for the MeManga RELEASE build (issue #163).
 
-`build_app.py` + PyInstaller produce a single-file Mach-O executable
-(`release/MeManga`). GitHub serves that extensionless file as
-`application/octet-stream`, so a browser download lands as a raw document
-that opens in TextEdit instead of a runnable app — and the executable bit
-is lost over the download (mode 0644). This module turns that verified
-binary into a normal, double-clickable macOS app:
+GitHub serves a raw executable as `application/octet-stream`, so a browser
+download lands as a document that opens in TextEdit, without its
+executable bit. MeManga ships as a normal, double-clickable macOS app:
 
-    release/MeManga            (one-file exe from build_app.py)
-      -> release/MeManga.app   (minimal bundle wrapping the exe)
-      -> MeManga-macos-<arch>.dmg (packaging/macos/make_dmg.sh, issue #320)
-
-The bundle is intentionally the smallest thing Launch Services accepts as
-an application:
+    release/MeManga.app            (build_app.py, from PyInstaller)
+      -> finished here             (Info.plist, PkgInfo, icon)
+      -> signed                    (packaging/macos/adhoc_sign.sh, or
+                                    codesign with a Developer ID)
+      -> MeManga-macos-<arch>.dmg  (packaging/macos/make_dmg.sh, issue #320)
 
     MeManga.app/
       Contents/
         Info.plist             (CFBundleExecutable = MeManga, APPL)
-        PkgInfo                 ("APPL????")
-        MacOS/MeManga           (the one-file exe, mode 0755)
-        Resources/icon.icns     (optional app icon)
+        PkgInfo                ("APPL????")
+        MacOS/MeManga          (the launcher, mode 0755)
+        Frameworks/            (Python, Qt and the other native code)
+        Resources/             (data files, icon.icns)
 
-We wrap the already-built binary rather than switching the PyInstaller
-spec to a BUNDLE target: the one-file exe is the artifact the release
-already verifies (arch via `lipo`, Playwright self-test), so wrapping it
-keeps the launch behaviour identical and adds nothing that only a real
-macOS run could prove.
+PyInstaller's BUNDLE lays out Frameworks and Resources, with relative
+links between them, so nothing is unpacked when the app starts. This
+module owns Info.plist: `build` writes it into that bundle. That breaks the
+signature PyInstaller gave the bundle, so it is signed afterwards.
 
 Everything here is pure stdlib and platform-independent so the whole
 `build -> zip -> validate` pipeline is exercised by the unit tests on the
@@ -53,12 +49,12 @@ only: an ad-hoc signature has the same shape.
 The bundle's LSMinimumSystemVersion is the leg's compatibility floor
 (issue #320): macOS 14.0 for the Apple silicon build and 13.5 for the
 Intel build. `build --min-macos` sets it; without it the floor is taken
-from the executable's own architecture, and a universal or unknown binary
+from the launcher's own architecture, and a universal or unknown binary
 gets the higher one.
 
 CLI:
-    python packaging/macos_app.py build    --exe release/MeManga --dest release \
-        [--min-macos 14.0]
+    python packaging/macos_app.py build    --app release/MeManga.app \
+        --icon packaging/icon.icns [--min-macos 14.0]
     python packaging/macos_app.py zip      --app release/MeManga.app --out out.zip
     python packaging/macos_app.py validate --path out.zip --arch x86_64
     python packaging/macos_app.py validate --path out.zip --arch arm64 \
@@ -68,6 +64,8 @@ CLI:
 from __future__ import annotations
 
 import argparse
+import fnmatch
+import os
 import plistlib
 import shutil
 import stat
@@ -91,6 +89,14 @@ STAPLED_TICKET_REL = "Contents/CodeResources"
 # higher floor, so the bundle never claims more than a slice supports.
 MIN_MACOS = {"arm64": "14.0", "x86_64": "13.5"}
 MIN_MACOS_FALLBACK = "14.0"
+
+FRAMEWORKS_REL = "Contents/Frameworks"
+# Native libraries the app cannot start without, by file name: as a
+# framework or as a plain library.
+REQUIRED_LIBRARIES = (
+    ("Python library", ("Python", "libpython3*.dylib")),
+    ("Qt Core library", ("QtCore", "libQt6Core*.dylib")),
+)
 
 # ── Mach-O architecture detection ───────────────────────────────────────
 # Parsing the header ourselves keeps the arch check identical on the Linux
@@ -167,8 +173,8 @@ def has_code_signature(data: bytes) -> bool:
     return False
 
 
-# ── Building the .app bundle ────────────────────────────────────────────
-def _source_version() -> str:
+# ── Finishing the .app bundle ────────────────────────────────────────────
+def source_version() -> str:
     """Read `__version__` from memanga/__init__.py — the same string the app
     shows in its title bar — so Finder's "Get Info" matches the release."""
     init = Path(__file__).resolve().parent.parent / "memanga" / "__init__.py"
@@ -216,52 +222,38 @@ def _info_plist(app_name: str, version: str, has_icon: bool,
     return plistlib.dumps(info)
 
 
-def build_app_bundle(
-    exe_path,
-    dest_dir,
+def finish_app_bundle(
+    app,
     *,
     icon_path=None,
     version: str | None = None,
-    app_name: str = APP_NAME,
     min_macos: str | None = None,
 ) -> Path:
-    """Wrap the one-file executable `exe_path` in `<dest_dir>/<app_name>.app`
-    and return the bundle path. The inner binary is written mode 0755 — that
-    executable bit is the whole point of #163. `min_macos` is the
-    LSMinimumSystemVersion; by default the floor of the executable's
-    architecture (MIN_MACOS)."""
-    exe_path = Path(exe_path)
-    dest_dir = Path(dest_dir)
-    if not exe_path.is_file():
-        raise FileNotFoundError(f"executable not found: {exe_path}")
+    """Write Info.plist, PkgInfo and the icon into `app`, the
+    `<name>.app` PyInstaller built, and return it. Everything else in the
+    bundle stays as it is, except that the launcher is made executable —
+    that bit is the whole point of #163. `min_macos` is the
+    LSMinimumSystemVersion; by default the floor of the launcher's
+    architecture (MIN_MACOS). Sign the bundle after this."""
+    app = Path(app)
+    app_name = app.stem
+    contents = app / "Contents"
+    launcher = contents / "MacOS" / app_name
+    if not launcher.is_file():
+        raise FileNotFoundError(f"app launcher not found: {launcher}")
     if min_macos is None:
-        with exe_path.open("rb") as fh:
+        with launcher.open("rb") as fh:
             min_macos = default_min_macos(fh.read(8))
     min_macos = _check_min_macos(min_macos)
+    launcher.chmod(0o755)  # rwxr-xr-x — launchable
 
-    app = dest_dir / f"{app_name}.app"
-    contents = app / "Contents"
-    macos = contents / "MacOS"
-    resources_dir = contents / "Resources"
-    # Start clean so a rerun never leaves stale files inside the bundle.
-    if app.exists():
-        shutil.rmtree(app)
-    macos.mkdir(parents=True)
-    resources_dir.mkdir(parents=True)
-
-    inner = macos / app_name
-    shutil.copyfile(exe_path, inner)
-    inner.chmod(0o755)  # rwxr-xr-x — launchable
-
-    has_icon = False
-    if icon_path:
-        icon_path = Path(icon_path)
-        if icon_path.is_file():
-            shutil.copyfile(icon_path, resources_dir / "icon.icns")
-            has_icon = True
+    icon = contents / "Resources" / "icon.icns"
+    if icon_path and Path(icon_path).is_file():
+        icon.parent.mkdir(exist_ok=True)
+        shutil.copyfile(icon_path, icon)
 
     (contents / "Info.plist").write_bytes(
-        _info_plist(app_name, version or _source_version(), has_icon, min_macos)
+        _info_plist(app_name, version or source_version(), icon.is_file(), min_macos)
     )
     # Legacy 8-byte type/creator record. Modern macOS reads Info.plist, but
     # a well-formed bundle still carries it: 'APPL' type, '????' creator.
@@ -272,17 +264,18 @@ def build_app_bundle(
 # ── Zipping the bundle ──────────────────────────────────────────────────
 # The release leg archives with `ditto` (canonical macOS tool). This
 # portable zipper produces an equivalent archive for the unit tests and for
-# any host without `ditto`. A one-file wrapper bundle contains no symlinks
-# or resource forks, so a plain zip is a faithful representation — the only
-# thing that must survive is the exec bit, stored in each entry's Unix mode.
+# any host without `ditto`. Two things must survive: the exec bit and the
+# symbolic links between Frameworks and Resources. Both are stored in each
+# entry's Unix mode; a link's content is its target.
 _DIR_MODE = 0o755
 _EXEC_MODE = 0o755
 _DATA_MODE = 0o644
 
 
-def _write_entry(zf, arcname, data, mode, *, is_dir=False):
+def _write_entry(zf, arcname, data, mode, *, is_dir=False, is_link=False):
     zi = zipfile.ZipInfo(arcname)
-    type_bits = stat.S_IFDIR if is_dir else stat.S_IFREG
+    type_bits = (stat.S_IFDIR if is_dir else stat.S_IFLNK if is_link
+                 else stat.S_IFREG)
     # Unix permission bits live in the top 16 bits of external_attr, and
     # extractors only honour them when "version made by" says Unix (3).
     # Without this the unzipped binary is rw-r--r-- and the app can't
@@ -299,7 +292,8 @@ def _write_entry(zf, arcname, data, mode, *, is_dir=False):
 
 def zip_app_bundle(app_dir, zip_path, *, app_name: str = APP_NAME) -> Path:
     """Zip `<app_dir>` (a `*.app`) into `zip_path` with the bundle kept as the
-    top-level `<app_name>.app/` folder and Unix exec bits preserved."""
+    top-level `<app_name>.app/` folder, its Unix exec bits and its symbolic
+    links preserved."""
     app_dir = Path(app_dir)
     zip_path = Path(zip_path)
     top = f"{app_name}.app"
@@ -308,10 +302,8 @@ def zip_app_bundle(app_dir, zip_path, *, app_name: str = APP_NAME) -> Path:
         for path in sorted(app_dir.rglob("*")):
             rel = f"{top}/{path.relative_to(app_dir).as_posix()}"
             if path.is_symlink():
-                # A one-file wrapper has no symlinks; refuse to silently
-                # flatten one if the layout ever grows to include them.
-                raise ValueError(f"unexpected symlink in bundle: {path}")
-            if path.is_dir():
+                _write_entry(zf, rel, os.readlink(path), _EXEC_MODE, is_link=True)
+            elif path.is_dir():
                 _write_entry(zf, rel + "/", b"", _DIR_MODE, is_dir=True)
             else:
                 exec_bit = path.stat().st_mode & stat.S_IXUSR
@@ -367,6 +359,17 @@ def _check_signed_shape(exe_data: bytes | None, present, app_name: str, *,
     return problems
 
 
+def _check_libraries(names) -> list[str]:
+    """Problems with the native libraries of the bundle: `names` are the
+    regular files (no links) under Contents/Frameworks. Without them the
+    launcher starts and fails at once."""
+    files = {name.rsplit("/", 1)[-1] for name in names}
+    if not files:
+        return [f"{FRAMEWORKS_REL} is missing or empty — the app has no libraries"]
+    return [f"no {what} in {FRAMEWORKS_REL}" for what, patterns in REQUIRED_LIBRARIES
+            if not any(fnmatch.fnmatchcase(name, p) for name in files for p in patterns)]
+
+
 def _validate_dir(app: Path, app_name: str, expected_arch, *,
                   require_signed=False, require_stapled=False) -> list[str]:
     problems: list[str] = []
@@ -385,6 +388,10 @@ def _validate_dir(app: Path, app_name: str, expected_arch, *,
 
     problems += _check_plist(plist.read_bytes() if plist.is_file() else None,
                              app_name)
+    frameworks = app / FRAMEWORKS_REL
+    problems += _check_libraries(
+        [p.relative_to(frameworks).as_posix() for p in frameworks.rglob("*")
+         if p.is_file() and not p.is_symlink()])
     problems += _check_signed_shape(
         exe_data, lambda rel: (app / rel).is_file(), app_name,
         require_signed=require_signed, require_stapled=require_stapled)
@@ -417,6 +424,11 @@ def _validate_zip(zip_path: Path, app_name: str, expected_arch, *,
             problems.append(f"missing {plist_rel}")
         else:
             problems += _check_plist(zf.read(plist_rel), app_name)
+        problems += _check_libraries(
+            [name for name, zi in by_name.items()
+             if name.startswith(f"{app_name}.app/{FRAMEWORKS_REL}/")
+             and not name.endswith("/")
+             and not stat.S_ISLNK(zi.external_attr >> 16)])
     problems += _check_signed_shape(
         exe_data, lambda rel: f"{app_name}.app/{rel}" in by_name, app_name,
         require_signed=require_signed, require_stapled=require_stapled)
@@ -429,8 +441,9 @@ def validate_app_bundle(path, *, app_name: str = APP_NAME,
                         require_stapled: bool = False) -> list[str]:
     """Return a list of problems (empty == a launchable app package) for a
     `.app` directory or a `.zip` archive of one. Checks the launcher binary
-    exists with its exec bit, the Info.plist names it, and — when
-    `expected_arch` is given — the Mach-O architecture matches.
+    exists with its exec bit, the Info.plist names it, the Python and Qt
+    libraries are in Contents/Frameworks, and — when `expected_arch` is
+    given — the launcher's Mach-O architecture matches.
 
     `require_signed` also demands the bundle's code signature seal and an
     embedded Mach-O signature on the launcher; `require_stapled` demands a
@@ -452,10 +465,10 @@ def validate_app_bundle(path, *, app_name: str = APP_NAME,
 
 # ── CLI ─────────────────────────────────────────────────────────────────
 def _cmd_build(args) -> int:
-    app = build_app_bundle(args.exe, args.dest, icon_path=args.icon,
-                           version=args.version, min_macos=args.min_macos)
+    app = finish_app_bundle(args.app, icon_path=args.icon,
+                            version=args.version, min_macos=args.min_macos)
     info = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
-    print(f"built {app} (LSMinimumSystemVersion {info['LSMinimumSystemVersion']})")
+    print(f"finished {app} (LSMinimumSystemVersion {info['LSMinimumSystemVersion']})")
     if args.zip:
         zip_app_bundle(app, args.zip)
         print(f"zipped {args.zip}")
@@ -495,22 +508,23 @@ def _min_macos_arg(value: str) -> str:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
-        description="Package the MeManga release binary as a macOS .app.")
+        description="Package the MeManga release build as a macOS .app.")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
-    b = sub.add_parser("build", help="wrap the one-file exe into MeManga.app")
-    b.add_argument("--exe", required=True, help="path to the one-file binary")
-    b.add_argument("--dest", required=True, help="dir to create the .app in")
+    b = sub.add_parser("build", help="write Info.plist, PkgInfo and the icon "
+                                     "into the .app PyInstaller built")
+    b.add_argument("--app", required=True, help="path to MeManga.app, changed in place")
     b.add_argument("--icon", help="optional .icns for Contents/Resources")
     b.add_argument("--version", help="override CFBundleShortVersionString")
     b.add_argument("--min-macos", type=_min_macos_arg,
                    help="LSMinimumSystemVersion, e.g. 14.0; default: the floor "
-                        "of the executable's architecture (arm64 14.0, "
+                        "of the launcher's architecture (arm64 14.0, "
                         "x86_64 13.5)")
     b.add_argument("--zip", help="also write a .zip of the built bundle here")
     b.set_defaults(func=_cmd_build)
 
-    z = sub.add_parser("zip", help="zip an existing .app, preserving exec bits")
+    z = sub.add_parser("zip", help="zip an existing .app, preserving exec "
+                                  "bits and links")
     z.add_argument("--app", required=True)
     z.add_argument("--out", required=True)
     z.set_defaults(func=_cmd_zip)

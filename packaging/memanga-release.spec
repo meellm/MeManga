@@ -9,13 +9,16 @@ filesystem collision between a `MeManga` output and the lowercase
 `memanga/` source package on macOS / Windows.
 
 Layout (issue #381):
-  - Windows / Linux: one folder, `MeManga/` with the MeManga[.exe]
-    launcher and its `_internal/` files. The LGPL components (Qt,
-    PySide6, Shiboken6, img2pdf) stay separate files a user can
-    replace; their Python parts are collected as .py source.
-  - macOS: one file, which packaging/macos_app.py wraps in MeManga.app
-    and the release workflow signs and notarizes. Its notices explain
-    how to rebuild with a modified component instead.
+  - One folder on every platform, so nothing is unpacked when the app
+    starts. The LGPL components (Qt, PySide6, Shiboken6, img2pdf) stay
+    separate files a user can replace; their Python parts are collected
+    as .py source.
+  - Windows / Linux: `MeManga/` with the MeManga[.exe] launcher and its
+    `_internal/` files.
+  - macOS: the same folder as `MeManga.app`, with the native code in
+    Contents/Frameworks and the data in Contents/Resources.
+    packaging/macos_app.py writes its Info.plist, and the release
+    workflow signs and notarizes it.
   - No UPX anywhere: it would rewrite the bundled LGPL libraries, and
     packed Mach-O binaries invalidate their code signature.
 
@@ -42,8 +45,7 @@ import playwright_stealth
 from PyInstaller.utils.hooks import collect_data_files
 
 _IS_WINDOWS = sys.platform == "win32"
-# One-folder everywhere but macOS (see the docstring).
-_ONEDIR = sys.platform != "darwin"
+_IS_MACOS = sys.platform == "darwin"
 
 
 block_cipher = None
@@ -312,7 +314,7 @@ try:
         label=_notices_label,
         project_root=Path(project_root),
         generated_dirs=(workpath,),
-        layout="onedir" if _ONEDIR else "onefile",
+        layout="app" if _IS_MACOS else "onedir",
         qt=_qt_version(),
     )
 except _notices.NoticesError as exc:
@@ -347,14 +349,13 @@ if _sys.platform == "darwin":
 
 # Developer ID signing for the macOS release (issue #163). Downloaded apps
 # must be Developer ID signed with the hardened runtime and notarized or
-# Gatekeeper reports them as "damaged". A one-file build embeds its
-# libraries inside the executable, so they can only be signed here, before
-# PyInstaller packs them; with an identity set PyInstaller signs every
-# collected binary plus the bootloader with `--options=runtime
-# --timestamp`. The release workflow exports MEMANGA_CODESIGN_IDENTITY
-# from its signing secrets when notarization is enabled. Left unset (local builds, Windows, Linux) both
-# values stay None and PyInstaller falls back to its default ad-hoc
-# signature on macOS, exactly as before.
+# Gatekeeper reports them as "damaged". With an identity set PyInstaller
+# signs every collected binary, the launcher and the bundle with
+# `--options=runtime --timestamp`; the workflow signs the bundle once more
+# after its Info.plist is written. The release workflow exports
+# MEMANGA_CODESIGN_IDENTITY from its signing secrets when notarization is
+# enabled. Left unset (local builds, Windows, Linux) both values stay None
+# and PyInstaller falls back to its default ad-hoc signature on macOS.
 _codesign_identity = None
 _entitlements_file = None
 if _sys.platform == "darwin":
@@ -367,16 +368,13 @@ if _sys.platform == "darwin":
         if not os.path.isabs(_entitlements_file):
             _entitlements_file = os.path.join(project_root, _entitlements_file)
 
-# One-folder (Windows / Linux): the EXE holds only the bootloader and the
-# Python archive, and COLLECT lays the libraries out next to it as
-# separate files. One-file (macOS): everything is packed into the EXE.
-_exe_contents = [a.scripts] if _ONEDIR else [a.scripts, a.binaries, a.zipfiles, a.datas]
-
+# The EXE holds only the bootloader and the Python archive, and COLLECT
+# lays the libraries out next to it as separate files.
 exe = EXE(
     pyz,
-    *_exe_contents,
+    a.scripts,
     [],
-    exclude_binaries=_ONEDIR,
+    exclude_binaries=True,
     name="MeManga",
     debug=False,
     bootloader_ignore_signals=False,
@@ -398,14 +396,28 @@ exe = EXE(
     entitlements_file=_entitlements_file,
 )
 
-if _ONEDIR:
-    coll = COLLECT(
-        exe,
-        a.binaries,
-        a.zipfiles,
-        a.datas,
-        strip=False,
-        upx=False,
-        upx_exclude=[],
-        name="MeManga",
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.zipfiles,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name="MeManga",
+)
+
+if _IS_MACOS:
+    # The bundle takes its identifier and version from the one place that
+    # owns them; packaging/macos_app.py then writes the full Info.plist.
+    _macos_app_spec = _ilu.spec_from_file_location(
+        "memanga_macos_app", os.path.join(project_root, "packaging", "macos_app.py"))
+    _macos_app = _ilu.module_from_spec(_macos_app_spec)
+    _macos_app_spec.loader.exec_module(_macos_app)
+    app = BUNDLE(
+        coll,
+        name=f"{_macos_app.APP_NAME}.app",
+        icon=_icon,
+        bundle_identifier=_macos_app.BUNDLE_IDENTIFIER,
+        version=_macos_app.source_version(),
     )

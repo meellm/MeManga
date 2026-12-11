@@ -847,8 +847,8 @@ def test_build_app_moves_notices_into_release_dir():
     assert "DIST_TMP / NOTICES" in text and "RELEASE_DIR / NOTICES" in text
 
 
-@pytest.mark.parametrize("onedir", [True, False])
-def test_notices_stay_out_of_every_payload(tmp_path, monkeypatch, onedir):
+@pytest.mark.parametrize("macos", [False, True])
+def test_notices_stay_out_of_every_payload(tmp_path, monkeypatch, macos):
     """The notices are generated and checked for every desktop build, but no
     download carries them: the spec adds nothing to what PyInstaller packs
     once they are written, and build_app.py leaves them beside the app in
@@ -864,22 +864,23 @@ def test_notices_stay_out_of_every_payload(tmp_path, monkeypatch, onedir):
     monkeypatch.setattr(build_app, "DIST_TMP", dist)
     monkeypatch.setattr(build_app, "BUILD_TMP", build)
     monkeypatch.setattr(build_app, "RELEASE_DIR", release)
-    monkeypatch.setattr(build_app, "ONEDIR", onedir)
-    exe = build_app._exe_name()
-    if onedir:
-        (dist / "MeManga" / "_internal").mkdir(parents=True)
-        (dist / "MeManga" / exe).write_bytes(b"launcher")
-    else:
-        dist.mkdir()
-        (dist / exe).write_bytes(b"launcher")
+    monkeypatch.setattr(build_app, "MACOS", macos)
+    exe = "MeManga" if macos else build_app._exe_name()
+    # On macOS the folder the bundle is made from stays in dist/.
+    (dist / "MeManga" / "_internal").mkdir(parents=True)
+    (dist / "MeManga" / exe).write_bytes(b"launcher")
+    if macos:
+        (dist / "MeManga.app" / "Contents" / "MacOS").mkdir(parents=True)
+        (dist / "MeManga.app" / "Contents" / "MacOS" / exe).write_bytes(b"launcher")
     build.mkdir()
     (dist / build_app.NOTICES).write_text("notices\n", encoding="utf-8")
 
     app = build_app.collect_artifact()
 
-    assert app == release / ("MeManga" if onedir else exe)
+    assert app == release / ("MeManga.app" if macos else "MeManga")
+    assert sorted(p.name for p in release.iterdir()) == [app.name, build_app.NOTICES]
     assert (release / build_app.NOTICES).read_text(encoding="utf-8") == "notices\n"
-    shipped = list(app.rglob("*")) if onedir else [app]
+    shipped = list(app.rglob("*"))
     assert shipped and not [p for p in shipped if "THIRD_PARTY_NOTICES" in p.name]
     assert not dist.exists() and not build.exists()
 
@@ -1020,7 +1021,7 @@ def test_lgpl_section_for_the_qt_for_python_68_fix_release(tmp_path, project, py
     site = tmp_path / "site"
     comps = [notices.dist_component(_qt68_dist(site, name))
              for name in ("PySide6_Essentials", "shiboken6")]
-    text = _render(project, python, comps, layout="onefile")
+    text = _render(project, python, comps, layout="app")
 
     section = _lgpl_text(text)
     assert f"  PySide6_Essentials 6.8.0.2 ({QT_FOR_PYTHON_SPDX})" in section
@@ -1039,7 +1040,7 @@ def test_lgpl_section_for_the_qt_for_python_68_fix_release(tmp_path, project, py
 
 @pytest.mark.parametrize("layout, phrase", [
     ("onedir", "replace those files"),
-    ("onefile", "run `python build_app.py --no-install`"),
+    ("app", "replace those files"),
     ("site-packages", "with pip"),
 ])
 def test_lgpl_section_explains_replacement_per_layout(tmp_path, project, python,
@@ -1400,10 +1401,14 @@ def test_check_bundle_flags_a_font_no_entry_covers(tmp_path, project, python):
 
 def test_release_spec_builds_replaceable_onedir_without_upx():
     text = SPEC.read_text(encoding="utf-8")
-    assert '_ONEDIR = sys.platform != "darwin"' in text
-    assert "exclude_binaries=_ONEDIR" in text
-    assert "coll = COLLECT(" in text and "if _ONEDIR:" in text
-    assert text.index("exe = EXE(") < text.index("coll = COLLECT(")
+    # One folder on every platform, and from it the bundle on macOS.
+    assert "exclude_binaries=True" in text
+    assert text.index("exe = EXE(") < text.index("\ncoll = COLLECT(")
+    assert text.index("\ncoll = COLLECT(") < text.index("\nif _IS_MACOS:\n    # The bundle")
+    bundle = text.split("app = BUNDLE(", 1)[1]
+    assert "        coll,\n" in bundle
+    assert "bundle_identifier=_macos_app.BUNDLE_IDENTIFIER" in bundle
+    assert "version=_macos_app.source_version()" in bundle
     assert "upx=True" not in text and "upx=_sys" not in text
     assert text.count("upx=False") == 2
     assert ('module_collection_mode={"img2pdf": "py", "PySide6": "py", '
@@ -1414,7 +1419,7 @@ def test_release_spec_builds_replaceable_onedir_without_upx():
     drop = text.index("a.binaries = [e for e in a.binaries if not _notices.gpl_only(e[0])]")
     assert "a.datas = [e for e in a.datas if not _notices.gpl_only(e[0])]" in text
     assert drop < text.index("_notices.write_bundle_notices(")
-    assert 'layout="onedir" if _ONEDIR else "onefile"' in text
+    assert 'layout="app" if _IS_MACOS else "onedir"' in text
     assert "qt=_qt_version()" in text
 
 
@@ -1505,12 +1510,12 @@ def test_windows_build_leaves_out_only_the_system_ucrt():
 
 def test_build_app_collects_onedir_and_checks_it():
     text = BUILD_APP.read_text(encoding="utf-8")
-    assert 'ONEDIR = platform.system() != "Darwin"' in text
-    assert 'DIST_TMP / "MeManga" if ONEDIR' in text
+    assert 'MACOS = platform.system() == "Darwin"' in text
+    assert 'DIST_TMP / ("MeManga.app" if MACOS else "MeManga")' in text
     assert "dest / NOTICES" not in text
     assert '"check-bundle"' in text
     assert '"--notices", str(RELEASE_DIR / NOTICES)' in text
-    assert "if ONEDIR and not check_bundle(artifact):" in text
+    assert "if not MACOS and not check_bundle(artifact):" in text
 
 
 def test_workflow_ships_windows_as_zipped_onedir_and_gates_it():
@@ -1630,22 +1635,16 @@ def test_workflow_checks_release_tag_before_building():
         "release_tag": "${{ github.ref_name }}"}
 
 
-def test_onefile_rebuild_route_keeps_the_modified_component(tmp_path, project, python):
-    section = _lgpl_text(_render(project, python, _lgpl_components(tmp_path),
-                                 layout="onefile"))
+def test_the_macos_route_replaces_files_and_signs_again(tmp_path, project, python):
+    section = _lgpl_text(_render(project, python, _lgpl_components(tmp_path), layout="app"))
     flat = " ".join(section.split())
-    # Pins first, then the modified component, then a build that does not
-    # reinstall the pins over it, then the macOS wrapper.
-    steps = ("PyInstaller included",
-             "pip install --no-deps -r requirements/build.txt",
-             "install the modified component",
-             "run `python build_app.py --no-install`",
-             "packaging/macos_app.py build --exe release/MeManga --dest release")
+    steps = ("Contents/Frameworks/PySide6", "Contents/Frameworks/shiboken6",
+             "Contents/Resources/img2pdf.py", "replace those files",
+             "`codesign --force --deep --sign - MeManga.app`")
     positions = [flat.index(s) for s in steps]
     assert positions == sorted(positions)
-    # Wrapping never splits a command at a hyphen.
-    for line in section.splitlines():
-        assert not line.rstrip().endswith("-"), line
+    # The folder of the Windows and Linux builds is not in the bundle.
+    assert "_internal" not in flat
 
 
 def _load_build_app():
