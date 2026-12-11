@@ -40,9 +40,13 @@ def test_the_window_opens_with_its_stored_size_and_state(qtbot, quick_services, 
     else:
         assert made.window.visibility() == QWindow.Visibility.Windowed
         assert (made.window.width(), made.window.height()) == (900, 640)
-        made.window.resize(950, 660)
-        qtbot.waitUntil(lambda: (made.window.width(), made.window.height()) == (950, 660),
-                        timeout=2000)
+        # width() reads the platform window, which has the new size at
+        # once; the keeper hears of it with the change signals, delivered
+        # later from the event queue. Wait for those.
+        with qtbot.waitSignals([made.window.widthChanged, made.window.heightChanged],
+                               timeout=2000):
+            made.window.resize(950, 660)
+        assert (made.window.width(), made.window.height()) == (950, 660)
     keeper.flush()
     assert settings.value(RECT_KEY).endswith(",900,640" if maximized else ",950,660")
 

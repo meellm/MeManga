@@ -40,6 +40,7 @@ from .platform.chrome import WindowChrome
 from .platform.chrome_select import ChromeWatch, backend_problem, mark_started
 from .platform.chrome_select import make as make_chrome
 from .platform.color_scheme import SchemeSync
+from .platform.quit_route import QuitRoute
 from .platform.window_place import TITLE_BAR, PlaceKeeper, WindowPlace
 from .providers.icon import IconProvider
 from .providers.page import PageFillProvider, PageProvider
@@ -300,6 +301,7 @@ def register_reloads(services: runtime.Services) -> None:
 
 def build_engine() -> tuple[QQmlApplicationEngine, list[str]]:
     """A QML engine with Main.qml loaded, and the warnings it reported.
+    The system's quit goes through its window's close (``QuitRoute``).
 
     The services must be installed first (:func:`runtime.install`): the
     ``App`` singleton reads them when the QML creates it.
@@ -324,6 +326,10 @@ def build_engine() -> tuple[QQmlApplicationEngine, list[str]]:
     engine.addImageProvider("page", PageProvider(_page_image))
     engine.addImageProvider("pagefill", PageFillProvider())
     engine.load(QUrl.fromLocalFile(str(folder / "Main.qml")))
+    roots = engine.rootObjects()
+    # Kept by the engine for its Python override; the window owns it, so
+    # the filter goes with the window.
+    engine.quit_route = QuitRoute(roots[0]) if roots else None
     return engine, warnings
 
 
