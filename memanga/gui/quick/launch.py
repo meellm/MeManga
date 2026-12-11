@@ -26,6 +26,7 @@ from ..tracker_service import TrackerService
 from ..workers import BackgroundWorker
 from . import runtime
 from .core.appearance import Appearance
+from .core.cache_paths import work_root
 from .core.close import CloseFlow, last_save_text
 from .core.controller import AppController
 from .core.covers import Covers
@@ -155,6 +156,18 @@ def build_backend(config, state, toasts) -> AppController:
     controller.attach_covers(Covers(controller, cover_cache, parent=controller,
                                     render_dir=config.config_dir / "cover-renders"))
     return controller
+
+
+def start_work_folder(services: runtime.Services, cache: Path | None = None) -> bool:
+    """Chapter downloads of this run fetch their pages into the library's
+    work folder in the cache (``work/<namespace>``); the folders an earlier,
+    killed run left there are removed first, in the background. Called
+    before the controller starts, so before any download is queued. False
+    without a worker or when the job was refused."""
+    worker = services.worker
+    if worker is None:
+        return False
+    return worker.use_work_root(work_root(services.controller, cache)) is not None
 
 
 def build_services(config, state, settings=None, *, backend: bool = False,
@@ -504,6 +517,7 @@ def _run(qapp, config, state, explicit_config_dir) -> int | None:
     services.place_keeper = PlaceKeeper(settings, asked_rect=services.chrome.asked_rect)
     services.place_keeper.watch(roots[0])
     del roots
+    start_work_folder(services)
     services.controller.start()
     # Once the loop runs, over the window it is about.
     QTimer.singleShot(0, services.first_run.start)

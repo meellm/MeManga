@@ -13,7 +13,6 @@ background thread only.
 
 from __future__ import annotations
 
-import hashlib
 import itertools
 import logging
 import os
@@ -26,7 +25,12 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
-from PySide6.QtCore import QStandardPaths, QTimer
+from PySide6.QtCore import QTimer
+
+# Looked up here at each use, so ``_cache_location`` can be replaced on
+# this module.
+from ..core.cache_paths import cache_location as _cache_location
+from ..core.cache_paths import namespace
 
 logger = logging.getLogger("memanga.gui.quick")
 
@@ -179,24 +183,6 @@ _RUN_ID = re.compile(r"[0-9a-f]{16}")
 def _own_name(name: str) -> bool:
     """Whether ``name`` is one of this seam's folder names (ASCII only)."""
     return _OWN_NAME.fullmatch(name) is not None
-
-
-def _cache_location() -> Path:
-    return Path(QStandardPaths.writableLocation(
-        QStandardPaths.StandardLocation.CacheLocation))
-
-
-def namespace(controller: Any) -> str:
-    """The cache folder of the library ``controller`` opened: the first 16
-    hex digits of SHA-256 of its config folder (made absolute, nothing
-    read from disk), or "default" without one. The config folder's lock
-    lets one app run per library, so each name has one owner."""
-    config = getattr(controller, "config", None)
-    folder = getattr(config, "config_dir", None)
-    if not folder or not isinstance(folder, (str, os.PathLike)):
-        return "default"
-    path = os.path.abspath(os.fspath(folder))
-    return hashlib.sha256(path.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 def _showable(path: Path) -> tuple[Path, int, int]:

@@ -3,9 +3,13 @@ Background worker for long-running operations.
 Wraps ThreadPoolExecutor; publishes events to the EventBus.
 """
 
+import functools
 import itertools
 import logging
 import math
+import os
+import shutil
+import stat
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -446,6 +450,10 @@ class BackgroundWorker:
         # entry points short-circuit (with a friendly event) instead
         # of timing out per-source against an unreachable host.
         self.network = None
+        # The folder chapter downloads fetch their pages into (a "dl-*"
+        # folder each); None: the system temp folder. Set by
+        # use_work_root() once the folder's leftovers are listed.
+        self._work_root: Optional[Path] = None
 
     def _is_offline(self) -> bool:
         """True only when we've actively confirmed we're offline.
@@ -546,6 +554,40 @@ class BackgroundWorker:
                 return
             count = self._listings
         self._events.publish("downloads_listing", {"listing": count})
+
+    def use_work_root(self, root):
+        """Fetch chapter pages into ``root`` (the library's work folder in
+        the cache) from now on, and remove the ``dl-*`` folders an earlier
+        run left there (a run killed mid-download). Once per run, on the
+        shared pool: the folder is listed first and only then given to new
+        downloads, so no folder of this run is ever in that listing; a
+        chapter that starts before uses the system temp folder. Only real
+        folders are removed, never links; errors are ignored. Returns the
+        job's future, or None when it was refused (closing)."""
+        return self._safe_submit(self._sweep_work_root, Path(root))
+
+    def _sweep_work_root(self, root: Path) -> None:
+        from ..downloader.chapter import WORK_PREFIX
+
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            names = sorted(n for n in os.listdir(root) if n.startswith(WORK_PREFIX))
+        except OSError as e:
+            logger.warning("Download work folder not usable, using the temp folder: %s", e)
+            return
+        self._work_root = root
+        removed = 0
+        for name in names:
+            path = root / name
+            try:
+                if not stat.S_ISDIR(os.lstat(path).st_mode):
+                    continue
+            except OSError:
+                continue
+            shutil.rmtree(path, ignore_errors=True)
+            removed += 1
+        if removed:
+            logger.info("Removed %d download work folder(s) left by an earlier run", removed)
 
     def _safe_submit(self, fn, *args, **kwargs):
         """Internal pool.submit wrapper that becomes a no-op after
@@ -1208,6 +1250,11 @@ class BackgroundWorker:
         )
         # Collaborators are looked up when the job runs, not bound at
         # import, so they can be replaced on their own modules.
+        download = downloader.download_chapter
+        work_root = self._work_root
+        if work_root is not None:
+            # The pages go to the library's work folder in the cache.
+            download = functools.partial(download, work_root=work_root)
         pipeline = ChapterPipeline(
             options=options,
             state=item["state"],
@@ -1216,7 +1263,7 @@ class BackgroundWorker:
                 delete_after_send=options.delete_after_send,
                 attempt=item.get("_seq"),
             ),
-            download=downloader.download_chapter,
+            download=download,
             find_backup=downloader._find_chapter_on_backup,
             send=emailer.send_to_kindle,
             app_password=lambda: options.email.app_password,

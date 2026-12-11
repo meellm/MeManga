@@ -611,3 +611,37 @@ def test_every_service_that_reloads_is_registered(qapp, config, state, qsettings
                      "notifications", "error_details", "settings_page"):
             getattr(services, name).close()
         controller.shutdown()
+
+
+def test_the_run_gives_downloads_the_library_s_work_folder(tmp_path):
+    from types import SimpleNamespace
+
+    from memanga.gui.quick.core.cache_paths import namespace
+
+    class Worker:
+        def __init__(self, answer):
+            self.roots, self.answer = [], answer
+
+        def use_work_root(self, root):
+            self.roots.append(root)
+            return self.answer
+
+    controller = SimpleNamespace(config=SimpleNamespace(config_dir=tmp_path / "library"))
+    worker = Worker(object())
+    services = SimpleNamespace(worker=worker, controller=controller)
+    assert launch.start_work_folder(services, cache=tmp_path / "cache") is True
+    assert worker.roots == [tmp_path / "cache" / "work" / namespace(controller)]
+    assert launch.start_work_folder(SimpleNamespace(worker=Worker(None),
+                                                    controller=controller),
+                                    cache=tmp_path / "cache") is False
+    assert launch.start_work_folder(SimpleNamespace(worker=None, controller=None)) is False
+    # Nothing is made here: the worker's job makes the folder.
+    assert not (tmp_path / "cache").exists()
+
+
+def test_the_run_starts_the_work_folder_before_the_controller():
+    import inspect
+
+    source = inspect.getsource(launch._run)
+    assert source.index("start_work_folder(services)") \
+        < source.index("services.controller.start()")

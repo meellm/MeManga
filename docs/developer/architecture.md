@@ -128,7 +128,10 @@ nothing and reports progress to a `ChapterReporter`.
 1. The scraper returns the page URLs.
 2. Pages are fetched into a temporary folder by four threads. A page counts
    only if the saved bytes are an image. Failed pages are tried again
-   `max_retries` times.
+   `max_retries` times. The folder is in the system temp folder, or a
+   `dl-*` folder in the caller's `work_root`: the desktop app's queue uses
+   `work/<library>` in the user's cache folder and removes what a killed
+   run left there when it starts.
 3. If pages are still missing, the chapter fails, unless partial chapters
    are allowed and the share of missing pages is within the threshold.
 4. The pages are written in the output format (`memanga/downloader/formats/`)

@@ -686,6 +686,19 @@ def test_the_namespace_is_the_config_folder_s_hash(tmp_path, monkeypatch):
     assert ro.namespace(None) == ro.namespace(_library(None)) == "default"
 
 
+def test_downloads_work_in_their_own_folder_of_the_same_library(tmp_path):
+    from memanga.gui.quick.core import cache_paths
+
+    # One owner of the name: reading online and the download queue agree.
+    assert ro.namespace is cache_paths.namespace
+    library = _library(tmp_path / "library")
+    cache = tmp_path / "cache"
+    assert cache_paths.work_root(library, cache) \
+        == cache / "work" / cache_paths.namespace(library)
+    assert cache_paths.work_root(None, cache) == cache / "work" / "default"
+    assert not cache.exists()  # nothing is made
+
+
 def test_each_library_reads_online_in_its_own_folder(tmp_path, monkeypatch, fetch):
     cache = tmp_path / "cache"
     monkeypatch.setattr(ro, "_cache_location", lambda: cache)

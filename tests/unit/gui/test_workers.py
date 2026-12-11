@@ -1308,6 +1308,106 @@ class TestDownloadChapter:
         assert errors
 
 
+class TestWorkRoot:
+    """Chapter downloads fetch into the library's work folder in the cache;
+    the ``dl-*`` folders an earlier, killed run left there are removed once,
+    in the background, before the folder is used."""
+
+    def test_leftovers_are_removed_and_the_rest_is_kept(self, worker, tmp_path):
+        import os
+
+        root = tmp_path / "work" / "lib"
+        (root / "dl-abc" / "sub").mkdir(parents=True)
+        (root / "dl-abc" / "sub" / "page_000.jpg").write_bytes(b"x" * 64)
+        (root / "dl-def").mkdir()
+        (root / "dl-file").write_text("a file, not a folder", encoding="utf-8")
+        (root / "other").mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "keep.txt").write_text("kept", encoding="utf-8")
+        try:
+            os.symlink(outside, root / "dl-link", target_is_directory=True)
+            linked = True
+        except (OSError, NotImplementedError):
+            linked = False  # no link rights (Windows without developer mode)
+        future = worker.use_work_root(root)
+        assert future is not None
+        future.result(timeout=10)
+        names = sorted(p.name for p in root.iterdir())
+        assert names == sorted(["dl-file", "other"] + (["dl-link"] if linked else []))
+        assert (outside / "keep.txt").read_text(encoding="utf-8") == "kept"
+        assert worker._work_root == root
+
+    def test_the_folder_is_listed_before_it_is_used(self, worker, tmp_path, monkeypatch):
+        import os
+
+        root = tmp_path / "work"
+        (root / "dl-old").mkdir(parents=True)
+        listdir = os.listdir
+
+        def listing_then_a_new_download(path):
+            names = listdir(path)
+            # Nothing of this run uses the folder until it is listed.
+            assert worker._work_root is None
+            (root / "dl-new").mkdir()
+            return names
+
+        monkeypatch.setattr(os, "listdir", listing_then_a_new_download)
+        worker._sweep_work_root(root)
+        monkeypatch.undo()
+        assert sorted(p.name for p in root.iterdir()) == ["dl-new"]
+        assert worker._work_root == root
+
+    def test_a_missing_folder_is_made_and_an_unusable_one_is_not_used(self, worker,
+                                                                      tmp_path):
+        root = tmp_path / "cache" / "work" / "lib"
+        worker._sweep_work_root(root)
+        assert root.is_dir() and worker._work_root == root
+        blocked = tmp_path / "a-file"
+        blocked.write_text("x", encoding="utf-8")
+        other = type(worker)(worker._events)
+        try:
+            other._sweep_work_root(blocked)
+            assert other._work_root is None
+        finally:
+            other.shutdown()
+
+    def test_downloads_get_the_work_root_once_it_is_set(self, worker, monkeypatch,
+                                                        state, tmp_path):
+        import types
+        import memanga.downloader as dl
+
+        calls = []
+        done = threading.Event()
+
+        def fake_download_chapter(manga, chapter, output_dir, output_format, **kwargs):
+            calls.append(kwargs.get("work_root"))
+            done.set()
+            return tmp_path / "out" / "M" / f"Chapter {chapter.number}.cbz"
+
+        monkeypatch.setattr(dl, "download_chapter", fake_download_chapter)
+
+        def download(number):
+            done.clear()
+            worker.download_chapter({"title": "M"}, types.SimpleNamespace(number=number),
+                                    str(tmp_path / "out"), "cbz", state)
+            assert done.wait(10)
+
+        download("1")
+        root = tmp_path / "work"
+        worker.use_work_root(root).result(timeout=10)
+        download("2")
+        assert calls == [None, root]
+
+    def test_nothing_is_swept_after_shutdown(self, event_bus, tmp_path):
+        from memanga.gui.workers import BackgroundWorker
+
+        closed = BackgroundWorker(event_bus)
+        closed.shutdown()
+        assert closed.use_work_root(tmp_path / "work") is None
+        assert not (tmp_path / "work").exists()
+
+
 class TestPingSources:
     def test_dispatches_to_pool(self, worker, state, monkeypatch):
         # Patch requests.head so we don't hit the network.

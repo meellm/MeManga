@@ -29,6 +29,9 @@ logger = logging.getLogger(__name__)
 
 OutputFormat = Literal["pdf", "epub", "cbz", "zip", "jpg", "png", "webp"]
 
+# The name prefix of a download's temporary folder in a caller's work root.
+WORK_PREFIX = "dl-"
+
 # Default number of times a failed page download is retried
 DEFAULT_PAGE_RETRIES = 3
 
@@ -76,6 +79,7 @@ def download_chapter(
     config_dir: Optional[Path] = None,
     page_dir: Optional[Path] = None,
     on_page=None,
+    work_root: Optional[Path] = None,
 ) -> Optional[Path]:
     """
     Download a chapter and convert to PDF or EPUB.
@@ -127,6 +131,11 @@ def download_chapter(
             called this function. Pages come in the order they finish; one
             that fails is announced only if a retry saves it. An exception
             it raises is logged and ignored.
+        work_root: Without ``page_dir``, the pages are fetched into a
+            temporary ``dl-*`` folder made inside this folder (made when
+            missing) instead of the system temp folder; it is removed when
+            the download ends, however it ends. A folder a killed process
+            left there is the caller's to sweep.
 
     Returns:
         Path to downloaded file (``page_dir`` when given), or None if failed
@@ -171,9 +180,23 @@ def download_chapter(
     # Bail before kicking off any expensive work if already cancelled.
     _check_cancel()
 
-    # The images go to the caller's folder, or to a temp directory.
-    with (tempfile.TemporaryDirectory() if page_dir is None
-          else nullcontext(page_dir)) as temp_dir:
+    # The images go to the caller's folder, or to a temp directory (in the
+    # caller's work folder when given).
+    if page_dir is not None:
+        workspace = nullcontext(page_dir)
+    else:
+        workspace = None
+        if work_root is not None:
+            try:
+                Path(work_root).mkdir(parents=True, exist_ok=True)
+                workspace = tempfile.TemporaryDirectory(dir=work_root, prefix=WORK_PREFIX)
+            except OSError as e:
+                # An unusable work folder does not stop the download.
+                logger.warning("Work folder %s not usable (%s); using the temp folder",
+                               work_root, e)
+        if workspace is None:
+            workspace = tempfile.TemporaryDirectory()
+    with workspace as temp_dir:
         temp_path = Path(temp_dir)
 
         # Get page URLs. Its waits end on cancel; a cancel is never
