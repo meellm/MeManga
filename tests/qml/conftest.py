@@ -297,7 +297,10 @@ def reveal(qtbot, quick_window):
     rule for a control reached with Tab) and waits until it is in view.
     A click lands only on what the window shows. Measured on the laid-out
     window, as a click measures it: rows just shown or changed move the
-    item, and the scroller's end, only on their next polish.
+    item, and the scroller's end, only on their next polish. A bar laid
+    over the scroller's bottom (``bottomInset``: the settings page's
+    pinned save bar while there are unsaved changes) takes the clicks
+    there, so the view ends above it, as in the scroller's own rule.
 
     The window is the test's own: ``item.window()`` would make the
     window's wrapper a child of the item's (the bindings' return value
@@ -323,10 +326,14 @@ def reveal(qtbot, quick_window):
             top = item.mapToItem(scroller, QPointF(0, 0)).y()
             return top, top + item.height()
 
+        def visible_height():
+            # Read each time: the bar comes and goes as the page scrolls.
+            return scroller.height() - (scroller.property("bottomInset") or 0.0)
+
         def shown():
             laid_out()
             top, bottom = span()
-            height = scroller.height()
+            height = visible_height()
             if top >= 0 and bottom <= height:
                 return True
             offset = scroller.property("contentY")
@@ -337,7 +344,7 @@ def reveal(qtbot, quick_window):
             scroller.setProperty("contentY", target)
             laid_out()
             top, bottom = span()
-            return top >= 0 and bottom <= height
+            return top >= 0 and bottom <= visible_height()
 
         qtbot.waitUntil(shown, timeout=2000)
     return show

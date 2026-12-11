@@ -355,7 +355,7 @@ def test_images_shows_the_image_types_and_another_format_hides_them(
 
 # 27
 def test_a_variable_is_inserted_at_the_cursor(qtbot, general, quick_window, find,
-                                              named_items, assert_quiet):
+                                              named_items, reveal, assert_quiet):
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
@@ -372,6 +372,10 @@ def test_a_variable_is_inserted_at_the_cursor(qtbot, general, quick_window, find
     # A selection is replaced: select "{title}" after the inserted text.
     for _ in range(len("{title}")):
         _key(quick_window, Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+    # The change made the draft dirty: the pinned save bar may now cover
+    # the links; the click goes to the link where the window shows it.
+    reveal(links["{date}"])
+    assert field.property("selectedText") == "{title}"
     _click(quick_window, links["{date}"])
     expected = "{source}{date}" + TEMPLATE[len("{title}"):]
     qtbot.waitUntil(lambda: field.property("text") == expected, timeout=2000)

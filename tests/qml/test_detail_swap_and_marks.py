@@ -95,8 +95,17 @@ def test_make_primary_swaps_the_card(qtbot, series, page, quick_window, find, as
     qtbot.waitUntil(lambda: find(page, "primaryDomain").property("text") == "mangapill.com",
                     timeout=2000)
     assert find(page, "backupDomain").property("text") == "mangadex.org"
-    assert series.toasts[-1] == ("mangapill.com is now the primary source", "success")
+    # The swap is offered with Undo (S102), through the undo toasts.
+    toast = series.undo_toasts.shown[-1]
+    assert (toast.text, toast.kind, toast.label) == (
+        "mangapill.com is now the primary source", "success", "Undo")
     assert find(page, "sourcesMakePrimary").property("visible") is True
+    series.undo_toasts.act()
+    qtbot.waitUntil(lambda: find(page, "primaryDomain").property("text") == "mangadex.org",
+                    timeout=2000)
+    assert find(page, "backupDomain").property("text") == "mangapill.com"
+    restored = series.undo_toasts.shown[-1]
+    assert (restored.text, restored.kind) == ("Primary source restored.", "success")
     assert_quiet(quick_window)
 
 
