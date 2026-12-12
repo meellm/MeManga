@@ -626,6 +626,28 @@ def test_the_strip_s_end_neither_reads_nor_arms_until_settled(controller):
     r.vm.close()
 
 
+def test_the_strip_at_its_end_stays_there_as_pages_of_other_shapes_arrive(controller):
+    r = _arriving(controller)
+    window = r.window
+    _press(r, _K.Key_End)
+    assert window.y > 0 and window.at_bottom()
+    r.session.pages[1] = replace(r.session.pages[1], height=2400)
+    _arrive(r, 1)
+    assert window.geometry.heights == (1080, 2160, 2160)
+    assert window.at_bottom() and window.y == window.maximum()
+    r.session.pages[2] = replace(r.session.pages[2], height=1800)
+    _arrive(r, 2)
+    _settled(r)
+    r.vm.panelHeight(120)
+    # The end panel is under the last page and in view; nothing read yet.
+    assert r.vm.endPanel is True and window.tail == 152
+    assert window.at_bottom() and window.y == window.maximum()
+    assert r.session.marks == 0
+    _press(r, _K.Key_Space)
+    assert r.session.marks == 1 and r.vm.noticeText == "Press again for Chapter 13"
+    r.vm.close()
+
+
 def test_the_strip_shows_no_end_panel_while_pages_are_to_come(controller):
     r = _arriving(controller)
     assert r.vm.endPanel is False

@@ -1089,3 +1089,62 @@ def test_spreads_follow_the_arriving_pages(strip):
     s.window.page_arrived(3, _sized(3))
     assert s.window.views == [(0, 0), (1, 1), (2, 2), (3, 4), (5, 6)]
     assert s.window.current_page == 1
+
+
+# ── S109: a strip at its bottom stays there as pages arrive ─────────
+
+
+def _shaped(strip, sizes):
+    """A strip on pages of ``sizes`` (width, height); None is a page
+    still to come."""
+    s = strip(pages(1))
+    s.scrolls.clear()
+    refs = [_sized(i, *size) if size else replace(pages(i + 1)[i], width=0, height=0)
+            for i, size in enumerate(sizes)]
+    s.window.open(refs, pending={i for i, size in enumerate(sizes) if size is None})
+    return s
+
+
+def _at_bottom(s):
+    return (s.window.at_bottom() and s.window.y == s.window.maximum()
+            and s.scrolls[-1] == s.window.maximum())
+
+
+def test_a_strip_at_its_bottom_stays_there_as_pages_of_other_shapes_arrive(strip):
+    s = _shaped(strip, [(800, 600), None, None])
+    s.window.scrolled(0, s.window.maximum())
+    assert s.window.y > 0 and s.window.at_bottom()
+    s.window.page_arrived(1, _sized(1, 800, 2400))  # page 3 stands in with it
+    assert s.window.geometry.heights == (540, 2160, 2160)
+    assert _at_bottom(s)
+    s.window.page_arrived(2, _sized(2, 800, 1800))
+    assert s.window.geometry.heights == (540, 2160, 1620)
+    assert _at_bottom(s)
+
+
+def test_a_strip_above_its_bottom_holds_its_top_page_as_pages_arrive(strip):
+    s = _shaped(strip, [(800, 600), None, None])
+    s.window.scrolled(0, 270)
+    assert 0 < s.window.y < s.window.maximum()
+    s.window.page_arrived(1, _sized(1, 800, 2400))
+    assert s.window.anchor() == Anchor(0, 0.5) and s.scrolls[-1] == 270
+    assert not s.window.at_bottom()
+
+
+def test_a_chapter_shorter_than_the_view_stays_at_its_top_as_pages_arrive(strip):
+    s = _shaped(strip, [(800, 200), None])
+    assert s.window.maximum() == 0 and s.window.y == 0 and s.window.at_bottom()
+    s.window.page_arrived(1, _sized(1, 800, 2400))
+    assert s.window.maximum() > 0
+    assert s.window.y == 0 and s.scrolls[-1] == 0
+
+
+def test_a_strip_at_its_bottom_stays_there_when_missing_pages_take_their_slots(strip):
+    # Wide pages: the slots of pages that never arrived grow to their
+    # minimum height.
+    s = _shaped(strip, [(800, 1200), (800, 40), None, None])
+    s.window.scrolled(0, s.window.maximum())
+    assert s.window.y > 0 and s.window.at_bottom()
+    s.window.settle({2, 3})
+    assert s.window.geometry.heights[1:] == (36, 96, 96)
+    assert _at_bottom(s)

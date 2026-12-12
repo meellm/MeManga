@@ -264,25 +264,29 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
 
     def page_arrived(self, page: int, ref: PageRef) -> None:
         """The pending ``page`` is there: it takes its shape (the pending
-        pages after it stand in with the same) with the place held, and is
-        asked for when it is near the reading position."""
+        pages after it stand in with the same) with the place held (a
+        strip view at the bottom stays at the bottom), and is asked for
+        when it is near the reading position."""
         if page not in self.pending:
             return
+        keep = self._keeps_bottom()
         self.pending.discard(page)
         self.pages[page] = ref
         if exceeds_pixel_limit(ref.width, ref.height):
             self.too_large.add(page)
             self.failed.add(page)
         set_shape(self.page_sizes, page, shape_size(ref), self.pending)
-        self._sizes_changed()
+        self._sizes_changed(keep_bottom=keep)
 
     def settle(self, never_arrived: Collection[int] = ()) -> None:
         """No page is pending any more. Those of ``never_arrived`` could
-        not be loaded; having no file, :meth:`retry` cannot bring them."""
+        not be loaded; having no file, :meth:`retry` cannot bring them
+        (a strip view at the bottom stays at the bottom)."""
+        keep = self._keeps_bottom()
         self.never_arrived = self.pending & set(never_arrived)
         self.pending = set()
         self.failed |= self.never_arrived
-        if not self._restack():
+        if not self._restack(keep_bottom=keep):
             self._announce()
 
     def close(self) -> None:
@@ -461,9 +465,16 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
         return {page: TOO_LARGE_SLOT if page in self.too_large else FAILED_SLOT
                 for page in self.failed}
 
-    def _restack(self) -> bool:
+    def _keeps_bottom(self) -> bool:
+        """A strip view at its bottom that stays there through a layout
+        change of pages arriving; never one at the top (a chapter shorter
+        than the view is at both)."""
+        return not self.paged and self.y > 0 and self.at_bottom()
+
+    def _restack(self, keep_bottom: bool = False) -> bool:
         """Lay the slots out again after a page failed or was retried,
-        holding the place; False when no slot changed."""
+        holding the place (in the strip, the bottom with ``keep_bottom``);
+        False when no slot changed."""
         if self.geometry is None:
             return False
         if self.paged:
@@ -486,7 +497,7 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
         def change() -> None:
             self.geometry = geometry
 
-        self._hold_position(change)
+        self._hold_position(change, keep_bottom=keep_bottom)
         return True
 
     def _resolve_start(self) -> float:
@@ -707,9 +718,10 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
         except Exception:
             logger.exception("The reader could not lay the pages out at their real size")
 
-    def _sizes_changed(self) -> None:
+    def _sizes_changed(self, keep_bottom: bool = False) -> None:
         """``page_sizes`` differ: the spreads are made again and the pages
-        laid out with the place held (later, when there is no view yet)."""
+        laid out with the place held (in the strip, the bottom with
+        ``keep_bottom``; later, when there is no view yet)."""
         if self.mode == "double":
             # A page found wide is alone now; the view on screen keeps
             # its first page.
@@ -721,7 +733,7 @@ class PageWindow(LayoutsMixin, ZoomMixin, BoundaryMixin, QObject):
         if self.paged:
             self._keep_centre(self._lay_out_view)
         else:
-            self._hold_position(self._lay_out)
+            self._hold_position(self._lay_out, keep_bottom=keep_bottom)
 
     def _state(self, page: int) -> str:
         if page in self.failed:
