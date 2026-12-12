@@ -13,13 +13,19 @@ not part of either list.
 Start with a library of at least two manga, one with new chapters, and one
 downloaded chapter.
 
-## Sidebar
+## Title bar
 
-- [ ] Each nav item is announced by its plain name ("Library", "Downloads",
-      "Search", "Notifications", "Sources", "Settings"), without stray padding.
-- [ ] Items with a count badge also announce what the number means
-      (for example "2 manga in library", "3 unread notifications").
-- [ ] The auto-check bar in the footer is announced as "Auto-check progress".
+- [ ] The page tabs are announced as tabs in a list named "Pages", each by
+      its plain name ("Library", "Search", "Downloads", "Sources",
+      "Settings"), and the selected one as selected.
+- [ ] With downloads running, the Downloads tab says "Downloads, 3 in
+      progress"; with unsaved settings, the Settings tab says "Settings,
+      unsaved changes".
+- [ ] The bell is announced as "Notifications", or "Notifications, 3
+      unread" when there are unread ones.
+- [ ] The check status is a button announced by its text (for example
+      "Caught up · next check 18:00") with the description "Check for new
+      chapters now".
 
 ## Library
 
@@ -82,7 +88,7 @@ under [Keyboard](https://meellm.github.io/MeManga/desktop/reader#keyboard) on th
 ## Focus ring
 
 - [ ] `Tab` and `Shift+Tab` show a clearly visible ring on every stop:
-      sidebar items, buttons (including primary ones), tabs, chips, text
+      page tabs, buttons (including primary ones), other tabs, chips, text
       fields, drop-downs, check boxes, Library cards and rows,
       continue-reading cards and theme cards.
 - [ ] Clicking a button with the mouse does not leave a ring on it.

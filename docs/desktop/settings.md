@@ -1,11 +1,12 @@
 # Settings
 
 This page covers the settings of the desktop app that you are most likely to
-change. Open **Settings** in the sidebar of the app. Changes apply when you
-choose **Save settings**, except the theme, which switches at once.
+change. Open the **Settings** tab at the top of the window. Changes apply
+when you choose **Save settings**, except the theme, which switches at once.
 
-While there are unsaved changes, the bar with **Save settings**, **Discard**
-and **Reset to defaults** stays at the bottom of the page. Closing MeManga
+While there are unsaved changes, the **Settings** tab shows a dot, and the
+bar with **Save settings**, **Discard** and **Reset to defaults** stays in
+view at the bottom of the page when you scroll. Closing MeManga
 first asks about them: **Keep MeManga open** goes back to Settings, **Close
 without saving** drops them. **Reset to defaults** asks before it resets,
 and keeps your library, your download folder, your accounts and your blocked

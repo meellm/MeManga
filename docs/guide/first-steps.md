@@ -13,16 +13,18 @@ downloading any chapters. If MeManga is not installed yet, start with
    bring the window back at its last size and place, maximised if it was.
    On Wayland the system places it, so only the size and the maximised
    state come back. <Badge type="info" text="Not in v0.6.0" />
-3. The sidebar has the main areas:
+3. The tabs at the top of the window open the main areas, and the bell
+   next to **Add manga** opens **Notifications**. In v0.6.0 they are all in
+   the sidebar.
 
 | Area | What it is for |
 |---|---|
 | Library | The series you follow |
-| Downloads | Chapters being downloaded |
 | Search | Find a series across the enabled sources |
-| Notifications | Messages from MeManga |
+| Downloads | Chapters being downloaded |
 | Sources | The sites MeManga can read |
 | Settings | Download folder, output format, email delivery and more |
+| Notifications (the bell) | Messages from MeManga |
 
 To follow a series, use **Add manga** in the Library, or find it with
 **Search**.

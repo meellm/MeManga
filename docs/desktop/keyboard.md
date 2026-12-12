@@ -43,7 +43,9 @@ not leave one.
 
 - When you open a page from a control on another page, such as a card,
   focus moves to the first control of the new page.
-- Choosing a page in the sidebar keeps focus in the sidebar.
+- The page tabs at the top of the window are one Tab stop: Left and Right
+  move between them, and Enter or Space opens one. Choosing a tab keeps
+  focus on it.
 - After a card's quick action, focus returns to that card.
 
 For a step-by-step pass with the keyboard and a screen reader, see the
