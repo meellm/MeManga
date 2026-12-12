@@ -757,7 +757,7 @@ class BackgroundWorker:
 
         def _task():
             try:
-                from ..downloader import check_for_updates
+                from ..downloader import DownloaderError, check_for_updates
                 from ..downloader.sources import _get_sources_from_manga, manga_has_source
             except Exception as e:
                 logger.exception("Failed to import downloader: %s", e)
@@ -833,7 +833,12 @@ class BackgroundWorker:
                     })
                     _record_source_health(state, report.get("sources", ()))
                 except Exception as e:
-                    logger.exception("Check failed for '%s': %s", title, e)
+                    if isinstance(e, DownloaderError):
+                        # Handled: each source's answer is already logged
+                        # and the user is told; no traceback.
+                        logger.error("Check failed for '%s': %s", title, e)
+                    else:
+                        logger.exception("Check failed for '%s': %s", title, e)
                     # A check that ended before it tried a source blames
                     # every source the series has.
                     _record_source_health(state, report.get("sources") or [

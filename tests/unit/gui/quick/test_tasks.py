@@ -46,6 +46,54 @@ def test_exception_reaches_failed_and_is_logged(event_bus, caplog):
     assert any(r.exc_info for r in caplog.records)
 
 
+def _records_of(tasks, event_bus, caplog, error, **kwargs):
+    """Run a job raising ``error``; the errors ``failed`` got and the
+    records logged."""
+    errors = []
+
+    def broken():
+        raise error
+
+    with caplog.at_level(logging.DEBUG, logger="memanga.gui.quick"):
+        tasks.run(broken, errors.append, errors.append, **kwargs)
+        event_bus.poll()
+    return errors, [r for r in caplog.records if r.name == "memanga.gui.quick"]
+
+
+def test_an_expected_error_is_logged_without_a_traceback(event_bus, caplog):
+    error = ValueError("not a backup")
+    errors, records = _records_of(Tasks(event_bus, FakeWorker()), event_bus, caplog,
+                                  error, expected=(ValueError,))
+    assert errors == [error]
+    assert [(r.levelno, r.getMessage(), r.exc_info) for r in records] == [
+        (logging.INFO, "Background task 1 ended: not a backup", None)]
+
+
+def test_an_unexpected_error_keeps_its_traceback(event_bus, caplog):
+    error = KeyError("bug")
+    errors, records = _records_of(Tasks(event_bus, FakeWorker()), event_bus, caplog,
+                                  error, expected=(ValueError,))
+    assert errors == [error]
+    [record] = records
+    assert record.levelno == logging.WARNING and record.exc_info[0] is KeyError
+
+
+def test_without_expected_every_error_keeps_its_traceback(event_bus, caplog):
+    errors, records = _records_of(Tasks(event_bus, FakeWorker()), event_bus, caplog,
+                                  ValueError("bad page"))
+    [record] = records
+    assert record.levelno == logging.WARNING and record.exc_info[0] is ValueError
+    assert [str(e) for e in errors] == ["bad page"]
+
+
+def test_a_scope_passes_expected_through(event_bus, caplog):
+    scope = Tasks(event_bus, FakeWorker()).scope()
+    errors, records = _records_of(scope, event_bus, caplog, ValueError("not a backup"),
+                                  expected=(ValueError,))
+    assert [str(e) for e in errors] == ["not a backup"]
+    assert [(r.levelno, r.exc_info) for r in records] == [(logging.INFO, None)]
+
+
 def test_a_cancelled_task_reaches_failed_without_a_warning(event_bus, caplog):
     # The downloader's cancel event ends a fetch with InterruptedError: a
     # cancel, not a failure to report.

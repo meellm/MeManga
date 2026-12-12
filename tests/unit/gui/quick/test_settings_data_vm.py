@@ -10,6 +10,7 @@ import, export, cache and logs tests of
 from __future__ import annotations
 
 import json
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -295,6 +296,23 @@ def test_a_bad_file_never_reaches_the_question(made):
                               "update MeManga", "error")
     assert _titles(made) == ["Berserk"] and made.reloads == []
     assert made.notifier.errors == []
+
+
+def test_a_bad_file_is_logged_without_a_traceback(made, caplog):
+    # The user was told in a toast; the log keeps tracebacks for the
+    # unexpected.
+    bad = made.folder / "bad.json"
+    bad.write_text("{not json", encoding="utf-8")
+    made.pickers.answers = [str(bad)]
+
+    with caplog.at_level(logging.DEBUG):
+        made.d.importMerge()
+        made.finish()
+
+    assert made.toasts == [(NOT_JSON, "error")]
+    assert [r for r in caplog.records if r.exc_info] == []
+    assert [r.levelno for r in caplog.records
+            if r.getMessage().endswith(f"ended: {NOT_JSON}")] == [logging.INFO]
 
 
 # 25

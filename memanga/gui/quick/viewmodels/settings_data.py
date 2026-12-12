@@ -255,8 +255,10 @@ class DataSettings(QObject):
         if not path:
             return
         self._set(backupBusy="reading", backupText=READING)
+        # A file that is not a backup is an answer, told in a toast.
         if not self._run(functools.partial(read_backup, path),
-                         functools.partial(self._read, replace), self._read_failed):
+                         functools.partial(self._read, replace), self._read_failed,
+                         expected=(BackupProblem,)):
             self._read_failed(RuntimeError("the backup could not be read"))
 
     def _read(self, replace: bool, result: Any) -> None:
@@ -446,10 +448,11 @@ class DataSettings(QObject):
         self.changed.emit()
 
     def _run(self, job: Callable[[], Any], done: Callable[[Any], Any],
-             failed: Callable[[BaseException], Any]) -> int:
+             failed: Callable[[BaseException], Any], *,
+             expected: tuple[type[BaseException], ...] = ()) -> int:
         if self._scope is None:
             return 0
-        return self._scope.run(job, done, failed)
+        return self._scope.run(job, done, failed, expected=expected)
 
     def _set(self, **values: Any) -> None:
         new = {**self._values, **values}

@@ -36,9 +36,13 @@ class Tasks:
         self._handler = self._on_done
         events.subscribe(EVENT, self._handler)
 
-    def run(self, fn: Callable[[], Any], done: Done, failed: Failed | None = None) -> int:
+    def run(self, fn: Callable[[], Any], done: Done, failed: Failed | None = None, *,
+            expected: tuple[type[BaseException], ...] = ()) -> int:
         """Run ``fn`` in the background. Returns its id, or 0 when the worker
-        refused it (stopped, or none): then no callback ever runs."""
+        refused it (stopped, or none): then no callback ever runs.
+
+        ``expected``: exception classes the caller handles as an answer (a
+        file that is not a backup); they are logged without a traceback."""
         if self._worker is None:
             return 0
         task_id = next(self._ids)
@@ -52,7 +56,10 @@ class Tasks:
                 logger.debug("Background task %d was cancelled", task_id)
                 events.publish(EVENT, {"id": task_id, "ok": False, "error": error})
             except Exception as error:
-                logger.warning("Background task %d failed", task_id, exc_info=True)
+                if expected and isinstance(error, expected):
+                    logger.info("Background task %d ended: %s", task_id, error)
+                else:
+                    logger.warning("Background task %d failed", task_id, exc_info=True)
                 events.publish(EVENT, {"id": task_id, "ok": False, "error": error})
             else:
                 events.publish(EVENT, {"id": task_id, "ok": True, "value": value})
@@ -101,7 +108,8 @@ class TaskScope:
         self._tasks = tasks
         self._ids: set[int] = set()
 
-    def run(self, fn: Callable[[], Any], done: Done, failed: Failed | None = None) -> int:
+    def run(self, fn: Callable[[], Any], done: Done, failed: Failed | None = None, *,
+            expected: tuple[type[BaseException], ...] = ()) -> int:
         holder: dict[str, int] = {}
 
         def finish(callback: Callable | None) -> Callable[[Any], None]:
@@ -111,7 +119,7 @@ class TaskScope:
                     callback(arg)
             return call
 
-        task_id = self._tasks.run(fn, finish(done), finish(failed))
+        task_id = self._tasks.run(fn, finish(done), finish(failed), expected=expected)
         if task_id:
             holder["id"] = task_id
             self._ids.add(task_id)

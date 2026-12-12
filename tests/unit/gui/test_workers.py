@@ -1888,6 +1888,40 @@ class TestCheckUpdates:
         assert [e["error"] for e in errors] == [
             "All sources failed for 'M': primary.test: HTTP 503; backup.test: HTTP 522"]
 
+    @staticmethod
+    def _check_failed_records(caplog):
+        return [r for r in caplog.records if r.name == "memanga.gui.workers"
+                and r.getMessage().startswith("Check failed for")]
+
+    def test_a_handled_check_failure_is_logged_without_a_traceback(
+            self, worker, event_bus, state, monkeypatch, caplog):
+        # Every source answering 404: each is logged where it failed and
+        # the user is told; the series' line needs no traceback.
+        import logging
+        with caplog.at_level(logging.DEBUG, logger="memanga.gui.workers"):
+            done, errors = self._check_sources(worker, event_bus, state, monkeypatch, {
+                "primary.test": RuntimeError("HTTP 404"),
+                "backup.test": RuntimeError("HTTP 404")})
+        [record] = self._check_failed_records(caplog)
+        assert record.levelno == logging.ERROR and not record.exc_info
+        assert record.getMessage() == (
+            "Check failed for 'M': All sources failed for 'M': "
+            "primary.test: HTTP 404; backup.test: HTTP 404")
+        assert done["results"] == [] and done["errors"] == 1 and len(errors) == 1
+        assert self._health(state) == {"primary.test": ("warning", "HTTP 404"),
+                                       "backup.test": ("warning", "HTTP 404")}
+
+    def test_an_unexpected_check_failure_keeps_its_traceback(
+            self, worker, event_bus, state, monkeypatch, caplog):
+        import logging
+        with caplog.at_level(logging.DEBUG, logger="memanga.gui.workers"):
+            self._run_check(worker, event_bus, state, monkeypatch, [
+                {"title": "Down one", "status": "reading",
+                 "source": "mock.test", "url": "u"}], force=True, fail=("Down one",))
+        [record] = self._check_failed_records(caplog)
+        assert record.levelno == logging.ERROR
+        assert record.exc_info and record.exc_info[0] is RuntimeError
+
     def test_a_check_that_breaks_before_a_source_blames_them_all(
             self, worker, event_bus, state, monkeypatch):
         self._run_check(worker, event_bus, state, monkeypatch, [
