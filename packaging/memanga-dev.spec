@@ -73,6 +73,8 @@ hidden_imports += [
     "bs4",
     "playwright",
     "playwright.sync_api",
+    # The version the diagnostics show: the bundle has no dist-info.
+    "playwright._repo_version",
     "playwright_stealth",
     "certifi",
     "PySide6",

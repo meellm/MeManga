@@ -800,10 +800,30 @@ _INSTALL_LABELS = {
 }
 
 
+def _version_text(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) and value else None
+
+
 def _package_version(name: str) -> Optional[str]:
+    """The installed version of ``name``, or None when it is not there.
+
+    A packaged build carries some packages without their metadata; then
+    the version the package records in itself is used
+    (``<name>._repo_version.version``, then ``<name>.__version__``)."""
+    import importlib
     from importlib import metadata
     try:
         return metadata.version(name)
+    except Exception:
+        pass
+    try:
+        found = _version_text(importlib.import_module(f"{name}._repo_version").version)
+    except Exception:
+        found = None
+    if found:
+        return found
+    try:
+        return _version_text(importlib.import_module(name).__version__)
     except Exception:
         return None
 

@@ -111,6 +111,17 @@ def _build_matrix():
     return data["jobs"]["build"]["strategy"]["matrix"]["include"]
 
 
+@pytest.mark.parametrize("spec", [SPEC, REPO_ROOT / "packaging" / "memanga-dev.spec"],
+                         ids=["release", "dev"])
+def test_spec_bundles_the_playwright_version_module(spec):
+    """The bundle has no Playwright dist-info; the diagnostics read the
+    version from ``playwright._repo_version``, so the module must be in
+    the bundle whatever else imports it."""
+    text = spec.read_text(encoding="utf-8")
+    hidden = text.split("\nhidden_imports += [", 1)[1].split("]", 1)[0]
+    assert '"playwright._repo_version"' in hidden
+
+
 def test_workflow_ships_both_macos_arch_assets():
     """Release must produce clearly named Intel and Apple Silicon assets,
     each pinned to its own architecture and shipped as an app on a disk

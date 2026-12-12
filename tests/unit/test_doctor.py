@@ -907,6 +907,66 @@ class TestAbout:
         assert rows["Install"] == "source checkout"
         assert rows["Frozen"] == "no"
 
+    FAKE = "memanga_about_fake_package"
+
+    def _no_metadata(self, monkeypatch):
+        from importlib import metadata
+
+        def missing(name):
+            raise metadata.PackageNotFoundError(name)
+        monkeypatch.setattr(metadata, "version", missing)
+
+    def _fake_package(self, monkeypatch, repo_version=None, dunder=None):
+        """A package without metadata; each version is set when given."""
+        package = types.ModuleType(self.FAKE)
+        if dunder is not None:
+            package.__version__ = dunder
+        monkeypatch.setitem(sys.modules, self.FAKE, package)
+        if repo_version is not None:
+            module = types.ModuleType(f"{self.FAKE}._repo_version")
+            module.version = repo_version
+            monkeypatch.setitem(sys.modules, f"{self.FAKE}._repo_version", module)
+
+    def test_the_metadata_version_comes_first(self, monkeypatch):
+        import importlib
+        from importlib import metadata
+        monkeypatch.setattr(metadata, "version", lambda name: "9.9.9")
+
+        def no_import(name, *args):
+            raise AssertionError(f"imported {name}")
+        monkeypatch.setattr(importlib, "import_module", no_import)
+        assert doctor._package_version("playwright") == "9.9.9"
+
+    def test_a_package_without_metadata_names_its_own_version(self, monkeypatch):
+        # A packaged build carries Playwright without its dist-info.
+        self._no_metadata(monkeypatch)
+        self._fake_package(monkeypatch, repo_version="1.2.3", dunder="0.0.1")
+        assert doctor._package_version(self.FAKE) == "1.2.3"
+
+    def test_the_dunder_version_is_the_last_resort(self, monkeypatch):
+        self._no_metadata(monkeypatch)
+        self._fake_package(monkeypatch, dunder="4.5.6")
+        assert doctor._package_version(self.FAKE) == "4.5.6"
+
+    @pytest.mark.parametrize("repo_version, dunder", [
+        (None, None),
+        (123, None),
+        ("", ""),
+        (None, ("1", "0")),
+    ])
+    def test_no_usable_version_is_none(self, monkeypatch, repo_version, dunder):
+        self._no_metadata(monkeypatch)
+        self._fake_package(monkeypatch, repo_version=repo_version, dunder=dunder)
+        assert doctor._package_version(self.FAKE) is None
+
+    def test_an_absent_package_is_not_installed(self, monkeypatch):
+        self._no_metadata(monkeypatch)
+        monkeypatch.delitem(sys.modules, self.FAKE, raising=False)
+        assert doctor._package_version(self.FAKE) is None
+        rows = dict(doctor.about_rows(self._info(
+            playwright=doctor._package_version(self.FAKE))))
+        assert rows["Playwright"] == "not installed"
+
     def test_format_redacts_as_a_safety_net(self):
         home = str(Path.home())
         text = doctor.format_about(self._info(os=f"{home}/odd", machine="me@example.com"))
