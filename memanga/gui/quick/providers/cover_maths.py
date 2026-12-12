@@ -25,7 +25,9 @@ from typing import Callable
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (QBrush, QColor, QFont, QGradient, QImage, QImageIOHandler,
-                           QImageReader, QLinearGradient, QPainter)
+                           QLinearGradient, QPainter)
+
+from .image_readers import pinned_reader
 
 STRIPE = 12.0  # logical px per band; period 24
 CHROMA = 0.05
@@ -225,10 +227,12 @@ def _covering_size(stored: QSize, oriented: QSize, box: QSize) -> QSize | None:
 def read_scaled(path: str, spec: CoverSpec) -> QImage | None:
     """The cover file at ``path`` decoded at about the box's size (the
     decoder scales JPEG and WebP while decoding), turned as its EXIF data
-    says, then :func:`fitted`. None when it is missing or not an image."""
-    reader = QImageReader(path)
-    # Cover files are named .jpg whatever they hold (PNG, WebP).
-    reader.setDecideFormatFromContent(True)
+    says, then :func:`fitted`. None when it is missing or not an image.
+    Cover files are named .jpg whatever they hold (PNG, WebP): the format
+    comes from the file's leading bytes."""
+    reader = pinned_reader(path)
+    if reader is None:
+        return None
     reader.setAutoTransform(True)
     stored = reader.size()
     if stored.isValid() and not stored.isEmpty():

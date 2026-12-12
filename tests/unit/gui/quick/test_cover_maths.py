@@ -188,6 +188,27 @@ def test_read_scaled_refuses_what_is_not_an_image(qapp, tmp_path):
     assert cm.read_scaled(str(tmp_path / "missing.jpg"), _spec(kind="u")) is None
 
 
+@pytest.mark.parametrize("fmt", ["PNG", "WEBP"])
+def test_read_scaled_reads_a_cover_by_its_bytes_not_its_name(qapp, tmp_path, fmt):
+    from PIL import Image
+    from PySide6.QtGui import QImageReader
+
+    if fmt.lower().encode() not in [bytes(f.data()) for f in QImageReader.supportedImageFormats()]:
+        pytest.skip(f"this Qt build has no {fmt} image reader")
+    path = tmp_path / f"{KEY}.jpg"
+    Image.new("RGB", (60, 90), (0, 255, 0)).save(path, fmt)
+    result = cm.read_scaled(str(path), _spec(kind="u"))
+    assert result is not None
+    assert _close(_rgb(result, 60, 90), (0, 255, 0), 8)
+
+
+def test_read_scaled_refuses_a_document_named_as_a_cover(qapp, tmp_path):
+    path = tmp_path / f"{KEY}.jpg"
+    path.write_bytes(b'<svg xmlns="http://www.w3.org/2000/svg" width="60" height="90">'
+                     b'<rect width="60" height="90" fill="lime"/></svg>')
+    assert cm.read_scaled(str(path), _spec(kind="u")) is None
+
+
 # 11: what the render workers draw
 def test_render_reads_the_cover_of_a_u_spec(qapp, tmp_path):
     from PySide6.QtGui import QColor, QImage

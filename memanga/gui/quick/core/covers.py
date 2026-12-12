@@ -32,7 +32,7 @@ from typing import Any, Callable
 from PySide6.QtCore import Property, QObject, QTimer, QUrl, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
-from ..providers import cover_maths
+from ..providers import cover_maths, image_readers
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -86,6 +86,8 @@ class Covers(QObject):
                  sleep: Callable[[float], None] = time.sleep,
                  render_dir: Path | None = None, executor: Any = None) -> None:
         super().__init__(parent)
+        # GUI thread, before the render pool: image_readers' notes.
+        image_readers.warm_image_loader()
         self._controller = controller
         self._cache = cache
         self._sleep = sleep

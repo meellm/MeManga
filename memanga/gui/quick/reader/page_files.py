@@ -25,11 +25,18 @@ interpreter lock for the whole call, including the creation of the image
 handler and the read of the device (_probe_size on the index workers,
 _read_image on the decode workers); QImageReader.read() releases it while
 it decodes. A worker held up inside size() or canRead() therefore holds
-up every Python thread, the window included. Keep header reads on the
-workers few and short, and do not add image reader calls there on the
-assumption that they run without the interpreter lock. One stop of the
-window during a chapter open has been seen in the tests with a worker in
-size(); its cause is not known.
+up every Python thread, the window included. Off the GUI thread a Python
+thread keeps the interpreter lock inside Qt only in calls that take no
+signal/slot mutex: the GUI thread holds such a mutex while it waits for
+the interpreter lock during a model reset, and a worker whose content
+probe waited for it in size() once froze a chapter open. So no reader
+probes the content (pinned_reader is told the format by the leading
+bytes), and Qt's image loader, paint engine and GUI thread pool (smooth
+scaling) are first used on the GUI thread (warm_image_loader, called by
+PageLoader and ChapterIndexer); the rules are in
+providers/image_readers.py. Qt PDF objects, which the workers and the
+render lane's thread make and connect while holding the interpreter
+lock, are not covered by these rules.
 """
 
 from __future__ import annotations
@@ -57,6 +64,7 @@ from PySide6.QtGui import QImage, QImageReader, QPainter, QPixmap
 
 from ....image_limits import (MAX_PAGE_PIXELS, ImageTooLargeError,
                               check_image_size, exceeds_pixel_limit)
+from ..providers.image_readers import pinned_reader, warm_image_loader
 
 logger = logging.getLogger(__name__)
 
@@ -68,8 +76,8 @@ logger = logging.getLogger(__name__)
 QImageReader.setAllocationLimit(-(-MAX_PAGE_PIXELS * 4 // (1 << 20)))
 
 # Every extension the archive writer can name a page with
-# (downloader/formats/cbz.py); Qt's content probe below still decides
-# whether a page is actually readable.
+# (downloader/formats/cbz.py); the page's leading bytes still decide
+# whether it is actually readable (pinned_reader).
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".gif",
                     ".bmp", ".tif", ".tiff", ".avif", ".heic")
 
@@ -203,13 +211,16 @@ def _close_held(record: _HeldPdf):
         logger.debug("Closing %s failed: %s", record.path, e)
 
 
-def _probe_size(device) -> Optional[Tuple[int, int]]:
-    """Natural size of the image on *device*, read from its header.
+def _probe_size(device, head: Optional[bytes] = None
+                ) -> Optional[Tuple[int, int]]:
+    """Natural size of the image on *device* (a file name or an open
+    QIODevice; *head*: its first bytes, when known), read from its header.
 
-    None when Qt can't read it as an image at all; (0, 0) when it is an
-    image whose size the header doesn't give away."""
-    reader = QImageReader(device)
-    if not reader.canRead():
+    None when Qt can't read it as an image at all (no signature, or no
+    reader for it); (0, 0) when it is an image whose size the header
+    doesn't give away."""
+    reader = pinned_reader(device, head)
+    if reader is None or not reader.canRead():
         return None
     size = reader.size()
     if not size.isValid():
@@ -231,7 +242,7 @@ def _probe_bytes(data: bytes) -> Optional[Tuple[int, int]]:
     buf.setData(QByteArray(data))
     buf.open(QIODevice.OpenModeFlag.ReadOnly)
     try:
-        return _probe_size(buf)
+        return _probe_size(buf, data)
     finally:
         buf.close()
 
@@ -925,8 +936,11 @@ def _on_white(page: QImage) -> QImage:
 
 def _read_image(device) -> QImage:
     """The image on *device* (a file name or an open QIODevice), refused
-    before decoding when its header declares more than the pixel limit."""
-    reader = QImageReader(device)
+    before decoding when its header declares more than the pixel limit.
+    A null image when its leading bytes name no format Qt reads."""
+    reader = pinned_reader(device)
+    if reader is None:
+        return QImage()
     size = reader.size()
     if size.isValid():
         check_image_size(size.width(), size.height())
@@ -1700,6 +1714,7 @@ class PageLoader(QObject):
     def __init__(self, parent=None, max_workers: int = 2,
                  files: Optional[FilesInUse] = None):
         super().__init__(parent)
+        warm_image_loader()  # GUI thread, before the pool (module notes)
         self._max_workers = max_workers
         self._executor: Optional[ThreadPoolExecutor] = None
         self._token = 0
@@ -1879,6 +1894,7 @@ class ChapterIndexer(QObject):
     def __init__(self, files: FilesInUse, parent=None,
                  max_workers: int = 2):
         super().__init__(parent)
+        warm_image_loader()  # GUI thread, before the pool (module notes)
         self._files = files
         self._max_workers = max_workers
         self._executor: Optional[ThreadPoolExecutor] = None

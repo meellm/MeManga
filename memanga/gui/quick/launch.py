@@ -46,6 +46,7 @@ from .platform.menu_macos import menu_for
 from .platform.quit_route import QuitRoute
 from .platform.window_place import TITLE_BAR, PlaceKeeper, WindowPlace
 from .providers.icon import IconProvider
+from .providers.image_readers import warm_image_loader
 from .providers.page import PageFillProvider, PageProvider
 from .providers.shadow import ShadowProvider
 from .seams import Seams
@@ -182,6 +183,9 @@ def build_services(config, state, settings=None, *, backend: bool = False,
     chosen for this run (the native one when not given)."""
     from ... import __version__
 
+    # On this (the GUI) thread before any service starts a pool that
+    # decodes or paints images (providers/image_readers.py).
+    warm_image_loader()
     if settings is None:
         settings = QSettings(SETTINGS_ORGANIZATION, SETTINGS_APPLICATION)
     motion = os.environ.get("MEMANGA_REDUCED_MOTION") != "1"

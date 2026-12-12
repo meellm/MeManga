@@ -44,6 +44,7 @@ FILE_RULES = {
     # Image maths stays importable without QtQuick (engine-free tests).
     "providers/shadow_maths.py": {"QtCore": ANY, "QtGui": ANY},
     "providers/cover_maths.py": {"QtCore": ANY, "QtGui": ANY},
+    "providers/image_readers.py": {"QtCore": ANY, "QtGui": ANY},
     "providers/icon_render.py": {"QtCore": ANY, "QtGui": ANY, "QtSvg": ANY},
     "providers/page_maths.py": {"QtCore": ANY, "QtGui": ANY},
     # The fullscreen bars' policy is plain values; its mixin needs a timer.
@@ -209,6 +210,58 @@ def test_view_models_do_not_import_blocking_libraries():
         for path in sorted((QUICK / folder).rglob("*.py")):
             used = {m.split(".")[0] for m, _ in _imports(path)} & BLOCKING
             assert not used, f"{path.relative_to(ROOT)} imports {sorted(used)}"
+
+
+# The one module that makes image readers, each told its format, so no
+# worker probes an image's content (its notes say why).
+IMAGE_READERS = "providers/image_readers.py"
+
+
+def _image_read_problems(source: str, relative: str) -> list[str]:
+    """Image reads in *source* that may probe the content: a QImageReader
+    made outside IMAGE_READERS, fromData/loadFromData without a format,
+    and setDecideFormatFromContent(True)."""
+    problems = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+        where = f"{relative}:{node.lineno}"
+        if name == "QImageReader" and relative != IMAGE_READERS:
+            problems.append(f"{where} makes a QImageReader (use pinned_reader)")
+        elif name in ("fromData", "loadFromData") and len(node.args) + len(node.keywords) < 2:
+            problems.append(f"{where} reads image data without a format")
+        elif name == "setDecideFormatFromContent" and not (
+                node.args and isinstance(node.args[0], ast.Constant)
+                and node.args[0].value is False):
+            problems.append(f"{where} lets the reader decide from the content")
+    return problems
+
+
+def test_images_are_read_only_by_readers_told_their_format():
+    problems = []
+    for path in _quick_files():
+        relative = path.relative_to(QUICK).as_posix()
+        problems += _image_read_problems(path.read_text(encoding="utf-8"), relative)
+    assert problems == []
+
+
+def test_the_image_read_check_finds_each_probing_read():
+    source = "\n".join([
+        "reader = QImageReader(path)",
+        "reader = QtGui.QImageReader(device, b'png')",
+        "image = QImage.fromData(data)",
+        "image.loadFromData(data)",
+        "reader.setDecideFormatFromContent(True)",
+        "fine = QImage.fromData(data, 'png')",
+        "QImageReader.setAllocationLimit(512)",
+        "reader.setDecideFormatFromContent(False)",
+    ])
+    problems = _image_read_problems(source, "reader/x.py")
+    assert [p.split(" ", 1)[0] for p in problems] == [
+        "reader/x.py:1", "reader/x.py:2", "reader/x.py:3", "reader/x.py:4", "reader/x.py:5"]
+    assert _image_read_problems("r = QImageReader(path)", IMAGE_READERS) == []
 
 
 # ── the removed widget interface ────────────────────────────────────

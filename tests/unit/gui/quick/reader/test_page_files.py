@@ -363,6 +363,95 @@ class TestIndexing:
         assert ".ppm" in archive_member_extensions()
 
 
+# ── The format comes from the leading bytes ─────────────────────────────
+
+_SVG = (b'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="60">'
+        b'<rect width="40" height="60" fill="red"/></svg>')
+
+
+class TestFormatFromTheBytes:
+    """Readers are told the format the leading bytes name (no content
+    probe): a misnamed page still reads, a document under a page name
+    does not."""
+
+    def test_an_svg_named_as_a_page_is_not_a_page(self, qapp, tmp_path):
+        from memanga.gui.quick.reader import page_files
+        from memanga.gui.quick.reader.page_files import (DECODE_FAILED,
+                                                    KIND_ZIP, PageRef,
+                                                    decode_failure_reason,
+                                                    index_chapter_file,
+                                                    render_page)
+        cbz = tmp_path / "c.cbz"
+        with zipfile.ZipFile(cbz, "w") as zf:
+            zf.writestr("page000.png", _SVG)
+            zf.writestr("page001.jpg", _jpg((40, 60)))
+        assert page_files._probe_bytes(_SVG) is None
+        assert [p.member for p in index_chapter_file(cbz)] == ["page001.jpg"]
+        ref = PageRef(cbz, KIND_ZIP, member="page000.png", width=40, height=60)
+        img, natural = render_page(ref, 40, 60)
+        assert img.isNull() and natural == (0, 0)
+        assert decode_failure_reason() == DECODE_FAILED
+
+    def test_misnamed_pages_read_at_their_size(self, qapp, tmp_path):
+        from memanga.gui.quick.reader.page_files import (decode_page,
+                                                    index_chapter_file,
+                                                    index_chapter_folder)
+        cbz = tmp_path / "c.cbz"
+        with zipfile.ZipFile(cbz, "w") as zf:
+            zf.writestr("page000.png", _jpg((30, 50)))
+            zf.writestr("page001.jpg", _png((20, 70)))
+        folder = tmp_path / "folder"
+        folder.mkdir()
+        (folder / "p0.png").write_bytes(_jpg((30, 50)))
+        (folder / "p1.jpg").write_bytes(_png((20, 70)))
+        for pages in (index_chapter_file(cbz), index_chapter_folder(folder)):
+            assert [(p.width, p.height) for p in pages] == [(30, 50), (20, 70)]
+            for p in pages:
+                img = decode_page(p)
+                assert (img.width(), img.height()) == (p.width, p.height)
+
+    def test_a_png_signature_with_a_broken_body_reads_nothing(self, qapp):
+        from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+        from memanga.gui.quick.reader import page_files
+        broken = b"\x89PNG\r\n\x1a\n" + b"\x00" * 56
+        # No size from the header: not a page, or the whole-entry retry.
+        assert page_files._probe_bytes(broken) in (None, (0, 0))
+        buf = QBuffer()
+        buf.setData(QByteArray(broken))
+        buf.open(QIODevice.OpenModeFlag.ReadOnly)
+        try:
+            assert page_files._read_image(buf).isNull()
+        finally:
+            buf.close()
+
+    def test_a_misnamed_page_over_the_limit_is_refused_from_its_header(
+            self, qapp, tmp_path, monkeypatch):
+        from memanga import image_limits
+        from memanga.gui.quick.reader.page_files import (DECODE_TOO_LARGE,
+                                                    KIND_IMAGE, PageRef,
+                                                    decode_failure_reason,
+                                                    render_page)
+        path = tmp_path / "p.jpg"
+        path.write_bytes(_png((40, 60)))
+        ref = PageRef(path, KIND_IMAGE, width=40, height=60)
+        monkeypatch.setattr(image_limits, "MAX_PAGE_PIXELS", 40 * 60 - 1)
+        img, natural = render_page(ref, 20, 30)
+        assert img.isNull() and natural == (0, 0)
+        assert decode_failure_reason() == DECODE_TOO_LARGE
+
+    def test_the_pool_owners_warm_the_image_loader(self, qapp, monkeypatch):
+        from memanga.gui.quick.providers import image_readers
+        from memanga.gui.quick.reader.page_files import (ChapterIndexer,
+                                                    FilesInUse, PageLoader)
+        for make in (PageLoader, lambda: ChapterIndexer(FilesInUse())):
+            monkeypatch.setattr(image_readers, "_formats", None)
+            owner = make()
+            try:
+                assert image_readers._formats
+            finally:
+                owner.shutdown()
+
+
 # ── Decode / scale ───────────────────────────────────────────────────────
 
 
