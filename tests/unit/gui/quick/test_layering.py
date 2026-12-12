@@ -1,7 +1,8 @@
 """The Qt Quick interface's Python side keeps its layers: each part imports
 only the Qt modules its layer allows, and only the GUI entry points import
 it. The earlier widget interface is gone: nothing names its packages, and
-only the start path and the file pickers use Qt Widgets."""
+only the start path, the file pickers and the macOS menu bar use Qt
+Widgets."""
 
 from __future__ import annotations
 
@@ -56,6 +57,10 @@ FILE_RULES = {
 # Single files that may import more than their layer.
 EXTRA = {
     "platform/pickers.py": {"QtWidgets": ANY},
+    # The native macOS menu bar: a parentless QMenuBar is the only one Qt
+    # gives a plain Qt Quick window. These two names, imported when the
+    # bar is built (LAZY_QT_WIDGETS).
+    "platform/menu_macos.py": {"QtWidgets": {"QMenu", "QMenuBar"}},
     # PDF chapters are indexed and rendered with Qt PDF (imported lazily).
     "reader/page_files.py": {"QtPdf": ANY},
 }
@@ -216,8 +221,13 @@ _REMOVED_PATH = re.compile(r"\bmemanga\.gui\.(?:%s)\b" % "|".join(WIDGET_MODULES
 # This file names them to check for them.
 _THIS = Path(__file__).resolve()
 # The only modules that use Qt Widgets: the start path (the application and
-# the messages before the window), the Qt Quick start and the file pickers.
-QT_WIDGETS_USERS = {GUI / "__init__.py", QUICK / "launch.py", QUICK / "platform" / "pickers.py"}
+# the messages before the window), the Qt Quick start, the file pickers and
+# the macOS menu bar (QMenuBar, the native menu bar; see EXTRA).
+QT_WIDGETS_USERS = {GUI / "__init__.py", QUICK / "launch.py", QUICK / "platform" / "pickers.py",
+                    QUICK / "platform" / "menu_macos.py"}
+# Users that import Qt Widgets only inside a function (or for type
+# checking): loading the module loads no Qt Widgets.
+LAZY_QT_WIDGETS = {QUICK / "platform" / "menu_macos.py"}
 
 
 def _python_files(*folders):
@@ -258,6 +268,50 @@ def test_only_the_start_path_and_the_pickers_import_qt_widgets():
              if any(m == "PySide6.QtWidgets" or m.startswith("PySide6.QtWidgets.")
                     for m in _imported_modules(path))}
     assert users == QT_WIDGETS_USERS
+
+
+def _module_level_qt_widgets(path: Path) -> list[int]:
+    """Lines of the imports of Qt Widgets that run when ``path`` loads:
+    in the module's body, outside ``if TYPE_CHECKING:``."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    functions = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
+
+    def run_at_load(node):
+        # A function's body runs when it is called, not when it is defined.
+        yield node
+        for child in ast.iter_child_nodes(node):
+            if not isinstance(child, functions):
+                yield from run_at_load(child)
+
+    lines = []
+    for node in tree.body:
+        if isinstance(node, functions) or (
+                isinstance(node, ast.If)
+                and ast.unparse(node.test) in ("TYPE_CHECKING", "typing.TYPE_CHECKING")):
+            continue
+        for inner in run_at_load(node):
+            modules = ([alias.name for alias in inner.names] if isinstance(inner, ast.Import)
+                       else [inner.module or ""] if isinstance(inner, ast.ImportFrom) else [])
+            if any(m == "PySide6.QtWidgets" or m.startswith("PySide6.QtWidgets.")
+                   for m in modules):
+                lines.append(inner.lineno)
+    return lines
+
+
+@pytest.mark.parametrize("path", sorted(LAZY_QT_WIDGETS),
+                         ids=lambda p: p.relative_to(QUICK).as_posix())
+def test_the_macos_menu_bar_imports_qt_widgets_only_when_built(path):
+    assert path in QT_WIDGETS_USERS
+    assert _module_level_qt_widgets(path) == []
+
+
+def test_the_module_level_check_finds_a_top_import_and_spares_lazy_ones(tmp_path):
+    path = tmp_path / "sample.py"
+    path.write_text("from typing import TYPE_CHECKING\n"
+                    "if TYPE_CHECKING:\n    from PySide6.QtWidgets import QMenu\n"
+                    "def build():\n    from PySide6.QtWidgets import QMenuBar\n"
+                    "from PySide6.QtWidgets import QDialog\n", encoding="utf-8")
+    assert _module_level_qt_widgets(path) == [6]
 
 
 @pytest.mark.parametrize("folder", ["memanga", "tests", "packaging", ".github"])

@@ -41,6 +41,7 @@ from .platform.chrome import WindowChrome
 from .platform.chrome_select import ChromeWatch, backend_problem, mark_started
 from .platform.chrome_select import make as make_chrome
 from .platform.color_scheme import SchemeSync
+from .platform.menu_macos import menu_for
 from .platform.quit_route import QuitRoute
 from .platform.window_place import TITLE_BAR, PlaceKeeper, WindowPlace
 from .providers.icon import IconProvider
@@ -513,6 +514,10 @@ def _run(qapp, config, state, explicit_config_dir) -> int | None:
     draw_watch.watch(roots[0])
     services.chrome.attach(roots[0])
     services.chrome_watch.watch_start(roots[0])
+    # macOS: the app, File and Window menus; None elsewhere. Kept until
+    # the loop returned.
+    menu_bar = menu_for(sys.platform, nav=services.nav, dialogs=services.dialogs,
+                        window=roots[0], close_flow=services.close_flow)
     # After ``attach``, which may change the window's client area.
     services.place_keeper = PlaceKeeper(settings, asked_rect=services.chrome.asked_rect)
     services.place_keeper.watch(roots[0])
@@ -526,6 +531,9 @@ def _run(qapp, config, state, explicit_config_dir) -> int | None:
     finally:
         # The chrome stops answering the window's messages first.
         services.chrome.release()
+        if menu_bar is not None:
+            # Deleted with the engine's posted deletions, before it.
+            menu_bar.deleteLater()
         # The background side ends first, while the QML it feeds still
         # exists. The frame stops following it first.
         flow = services.close_flow
