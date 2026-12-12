@@ -255,6 +255,56 @@ def test_titles(text, expected):
     assert chapter_rows.row_title("5", text) == expected
 
 
+FRIEREN = "Sousou no Frieren"
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Sousou no Frieren Chapter 301", "Chapter 301"),
+    ("SOUSOU  NO frieren chapter 301", "chapter 301"),
+    ("Sousou No Frieren - The Journey", "Chapter 12 · The Journey"),
+    ("Sousou no Frieren – The Journey", "Chapter 12 · The Journey"),
+    ("Sousou no Frieren — The Journey", "Chapter 12 · The Journey"),
+    ("Sousou no Frieren: The Journey", "Chapter 12 · The Journey"),
+    ("Sousou no Frieren · The Journey", "Chapter 12 · The Journey"),
+    ("Sousou no Frieren | The Journey", "Chapter 12 · The Journey"),
+    ("Sousou no Frieren-The Journey", "Chapter 12 · The Journey"),
+    ("Sousou no Frieren", "Chapter 12"),
+    ("sousou no frieren :", "Chapter 12"),
+    ("Sousou no Frierens", "Chapter 12 · Sousou no Frierens"),
+    ("The Journey", "Chapter 12 · The Journey"),
+    ("Chapter 12: Sousou no Frieren", "Chapter 12: Sousou no Frieren"),
+    ("", "Chapter 12"),
+])
+def test_a_title_leaves_out_the_series(text, expected):
+    assert chapter_rows.row_title("12", text, FRIEREN) == expected
+    assert chapter_rows.row_title("12", text, "  sousou   NO frieren ") == expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("Berserker's Rest", "Chapter 12 · Berserker's Rest"),
+    ("Berserk Chapter 12", "Chapter 12"),
+])
+def test_only_the_series_as_a_whole_word_goes(text, expected):
+    assert chapter_rows.row_title("12", text, "Berserk") == expected
+
+
+@pytest.mark.parametrize("series", ["", None, "   "])
+def test_no_series_keeps_the_title(series):
+    assert chapter_rows.row_title("12", "Berserk Chapter 12", series) == \
+        "Chapter 12 · Berserk Chapter 12"
+    assert chapter_rows.row_title("12", "Eclipse", series) == "Chapter 12 · Eclipse"
+
+
+def test_a_row_shows_the_title_without_the_series():
+    ctx = _ctx(title=FRIEREN, downloaded={"301"},
+               merged={"301": {"number": "301", "title": "Sousou no Frieren Chapter 301"}})
+    row = _row(ctx, "301")
+    assert row["title"] == "Chapter 301"
+    assert row["a11yName"] == "Chapter 301, Unread, on this device"
+    ctx["merged"]["301"]["title"] = "Sousou no Frieren - Departure"
+    assert _row(ctx, "301")["title"] == "Chapter 301 · Departure"
+
+
 # 7
 def test_dates():
     assert chapter_rows.row_date("2026-12-05T10:00:00", NOW) == "3 days ago"

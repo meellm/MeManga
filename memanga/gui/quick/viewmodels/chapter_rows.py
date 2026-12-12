@@ -27,6 +27,8 @@ SORT_LABELS = {"newest": "Newest first", "oldest": "Oldest first"}
 SEP = " · "
 TIP_CHARS = 600
 READS_ONLINE = "reads online"
+# What may stand between a series title and the rest of a chapter's title.
+TITLE_SEPARATORS = "-–—:·|"
 # The kinds a chapter that is not on disk has; read online when it can be.
 ONLINE_KINDS = ("remote", "readRemote", "external")
 
@@ -155,10 +157,24 @@ def percent(current: Any, total: Any) -> int:
     return max(0, min(99, math.floor(100 * current / total)))
 
 
-def row_title(num: str, text: Any) -> str:
+def _without_series(title: str, series: str) -> str:
+    """``title`` without the series title it starts with and the spaces and
+    separators after it (case and spacing ignored). A series title that is
+    only the start of a longer word stays."""
+    series = " ".join(series.split())
+    if not series or title[:len(series)].casefold() != series.casefold():
+        return title
+    rest = title[len(series):]
+    if rest and rest[0] != " " and rest[0] not in TITLE_SEPARATORS:
+        return title
+    return rest.lstrip(" " + TITLE_SEPARATORS)
+
+
+def row_title(num: str, text: Any, series: Any = "") -> str:
     """"Chapter N", the source's title when it names the chapter itself, or
-    "Chapter N · title"."""
-    title = " ".join(str(text or "").split())
+    "Chapter N · title"; a ``series`` title the source's title starts with
+    is left out first."""
+    title = _without_series(" ".join(str(text or "").split()), str(series or ""))
     if not title:
         return f"Chapter {num}"
     if title.casefold().startswith(("chapter", "ch.")):
@@ -242,7 +258,7 @@ def row(ctx: dict, num: str, live: dict, sending: set | None, now: datetime) -> 
         tip = _tip(undelivered)
         if sending is not None:
             send = "sending" if (title, num) in sending else "send"
-    name = row_title(num, entry.get("title"))
+    name = row_title(num, entry.get("title"), title)
     return (num, name, kind, mark, strong, sub, tone, tip, row_date(entry.get("date"), now),
             can_open, action, busy, send, f"{name}, {sub.replace(SEP, ', ')}")
 
