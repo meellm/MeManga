@@ -169,7 +169,9 @@ class ReaderChaptersMixin:
                 read_text += " · syncing to " + " and ".join(syncing)
         return {
             "boundary": boundary,
-            "endPanel": is_open and (not window.paged or boundary == "end"),
+            # Not while pages are to come: the chapter is not read yet.
+            "endPanel": (is_open and not window.pending
+                         and (not window.paged or boundary == "end")),
             "endTitle": f"End of Chapter {chapter}" if chapter else "",
             "startTitle": f"Start of Chapter {chapter}" if chapter else "",
             "endText": read_text,

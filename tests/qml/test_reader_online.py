@@ -205,7 +205,12 @@ def test_the_first_page_shows_while_the_others_arrive(qtbot, online_reader, quic
         row = _row(vm, number)
         assert row["pageState"] == "empty" and row["message"] == ""
         assert row["a11yDescription"] == f"Page {number + 1} is loading"
+    # Not read yet: no end panel, and the strip ends at the last slot.
+    panel = find(quick_window.window, "endPanelStrip")
+    assert panel.property("visible") is False and vm._window.tail == 0
     seam.release_pending()
     _until_sharp(qtbot, vm, 1)
     _until_sharp(qtbot, vm, 2)
+    qtbot.waitUntil(lambda: panel.property("visible") is True and vm._window.tail > 32,
+                    timeout=2000)
     assert_quiet(quick_window)

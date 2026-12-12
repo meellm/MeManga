@@ -22,7 +22,7 @@ from memanga.gui.quick.viewmodels import reader_online, reader_values
 from memanga.gui.quick.viewmodels.reader_values import ONLINE_RETRY, values
 
 from ..conftest import FakeWorker
-from ..test_reader_chapters_vm import LTR, _reader
+from ..test_reader_chapters_vm import LTR, _opened, _reader
 from ..test_reader_vm import FakeSession
 from .page_fakes import pages
 from .page_files import write_pages
@@ -626,15 +626,47 @@ def test_the_strip_s_end_neither_reads_nor_arms_until_settled(controller):
     r.vm.close()
 
 
+def test_the_strip_shows_no_end_panel_while_pages_are_to_come(controller):
+    r = _arriving(controller)
+    assert r.vm.endPanel is False
+    _arrive(r, 2)
+    assert r.vm.endPanel is False  # page 2 is still to come
+    _arrive(r, 1)
+    assert r.vm.endPanel is True  # nothing is pending: the chapter is all there
+    _settled(r)
+    assert r.vm.endPanel is True
+    r.vm.close()
+
+
+def test_the_strip_s_end_panel_shows_after_a_chapter_breaks_off(controller):
+    r = _arriving(controller)
+    _settled(r, {1, 2}, TEXT)
+    assert r.vm.endPanel is True and r.window.never_arrived == {1, 2}
+    r.vm.close()
+
+
+def test_forward_keys_at_the_strip_s_end_never_cross_while_pages_are_to_come(controller):
+    r = _arriving(controller)
+    _press(r, _K.Key_End)
+    _press(r, _K.Key_Space)
+    assert r.window.at_bottom() and r.vm._turning.armed_at is None
+    assert r.vm.noticeText == "" and r.vm.endPanel is False
+    r.now[0] += 0.5
+    _press(r, _K.Key_Space)
+    assert _opened(r) == [] and r.vm._turning.armed_at is None
+    r.vm.close()
+
+
 def test_the_last_view_shows_no_end_panel_until_settled(controller):
     r = _arriving(controller, LTR, count=2)
     _press(r, _K.Key_Right)
     _press(r, _K.Key_Right)
     assert r.vm.viewIndex == 1 and r.vm.boundary == "" and r.session.marks == 0
+    assert r.vm.endPanel is False
     _arrive(r, 1)
     _settled(r)
     _press(r, _K.Key_Right)
-    assert r.session.marks == 1 and r.vm.boundary == "end"
+    assert r.session.marks == 1 and r.vm.boundary == "end" and r.vm.endPanel is True
     r.vm.close()
 
 
