@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 import requests
 
 from memanga import __version__
-from memanga.scrapers.base import BaseScraper
+from memanga.scrapers.base import BaseScraper, request_scope
 
 from memanga.scrapers.mangadex import MangaDexScraper
 
@@ -472,6 +473,67 @@ class TestImageReports:
         assert fetched == [old_url] * 3 + [new_url]
         assert [(r["url"], r["success"]) for r in reports] == [
             (old_url, False)] * 3 + [(new_url, True)]
+
+
+class _CancelInPause:
+    """A cancel event that is set the moment the spacing pause waits on
+    it; records the seconds asked for."""
+
+    def __init__(self):
+        self.waits = []
+
+    def is_set(self):
+        return bool(self.waits)
+
+    def wait(self, seconds=None):
+        self.waits.append(seconds)
+        return True
+
+
+class TestImageCancel:
+    @pytest.fixture
+    def watched(self, scraper, monkeypatch):
+        """No sleep, request, report or node refresh may happen; the
+        spacing clock is put back afterwards."""
+        import time
+
+        calls = {"get": [], "reports": [], "refreshed": []}
+        monkeypatch.setattr(time, "sleep", lambda s: pytest.fail(f"slept {s} s"))
+        monkeypatch.setattr(scraper.session, "get",
+                            lambda url, **k: calls["get"].append(url) or _ok())
+        monkeypatch.setattr(requests, "post",
+                            lambda url, **k: calls["reports"].append(k["json"]))
+        monkeypatch.setattr(scraper, "_refresh_node",
+                            lambda *a: calls["refreshed"].append(a))
+        last = scraper._last_request
+        yield calls
+        scraper._last_request = last
+
+    def test_a_cancel_before_the_call_sends_nothing(self, scraper, watched, tmp_path):
+        cancel = threading.Event()
+        cancel.set()
+        path = tmp_path / "page.png"
+        with request_scope(cancel=cancel):
+            assert scraper.download_image(f"{NODE}/data/hash/page.png", path) is False
+        assert watched == {"get": [], "reports": [], "refreshed": []}
+        assert not path.exists()
+
+    def test_a_cancel_in_the_spacing_pause_sends_nothing(self, scraper, watched, tmp_path):
+        import time
+
+        cancel = _CancelInPause()
+        scraper._last_request = time.time()
+        url = f"{NODE}/data/hash/page.png"
+        with request_scope(cancel=cancel):
+            assert scraper.download_image(url, tmp_path / "page.png") is False
+        assert len(cancel.waits) == 1 and 0 < cancel.waits[0] <= scraper._rate_limit
+        assert watched == {"get": [], "reports": [], "refreshed": []}
+        # The rate lock was let go: the next page under a new scope is sent.
+        scraper._last_request = 0.0
+        with request_scope(cancel=threading.Event()):
+            assert scraper.download_image(url, tmp_path / "page.png") is True
+        assert watched["get"] == [url] and len(watched["reports"]) == 1
+        assert watched["refreshed"] == []
 
 
 def test_cover_fallback_uses_versioned_api_identity(monkeypatch):

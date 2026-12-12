@@ -12,7 +12,8 @@ from urllib.parse import urlparse
 
 import requests
 from memanga import __version__
-from .base import BaseScraper, Chapter, Manga, _retry
+from .base import (BaseScraper, Chapter, Manga, _pause, _raise_if_cancelled, _retry,
+                   _spacing_turn, current_request_scope)
 
 
 USER_AGENT = f"MeManga/{__version__} (+https://github.com/meellm/MeManga)"
@@ -260,13 +261,16 @@ class MangaDexScraper(BaseScraper):
         url = f"{base}{sep}{rest}"
 
         def _attempt():
-            # Same spacing and retry budget as BaseScraper._request, but each
-            # attempt is reported on its own.
-            with self._rate_lock:
+            # Same spacing, cancel and retry budget as BaseScraper._request,
+            # but each attempt is reported on its own.
+            scope = current_request_scope()
+            with _spacing_turn(self._rate_lock, scope):
                 elapsed = time.time() - self._last_request
                 if elapsed < self._rate_limit:
-                    time.sleep(self._rate_limit - elapsed)
+                    _pause(self._rate_limit - elapsed, scope)
                 self._last_request = time.time()
+            # A request never sent is not reported.
+            _raise_if_cancelled(scope)
 
             start = time.monotonic()
             response = None
@@ -288,6 +292,10 @@ class MangaDexScraper(BaseScraper):
                 base_delay=1.0,
                 exceptions=(requests.RequestException,),
             )
+        except InterruptedError:
+            # Cancelled: the node did not fail; the caller sees the cancel.
+            logger.debug("Stopped retrieving %s: cancelled", url)
+            return False
         except Exception as exc:
             logger.debug("Failed to retrieve %s: %s", url, exc)
             self._refresh_node(chapter_hash, base)
