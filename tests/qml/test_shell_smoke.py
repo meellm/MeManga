@@ -29,10 +29,13 @@ def test_the_window_opens_with_its_stored_size_and_state(qtbot, quick_services, 
     settings = quick_services.settings
     settings.setValue(RECT_KEY, "0,0,900,640")
     settings.setValue(MAXIMIZED_KEY, maximized)
-    place = quick_services.window_place = WindowPlace(settings, screens=[(0, 0, 1920, 1040)])
+    screen = (0, 0, 1920, 1040)
+    place = quick_services.window_place = WindowPlace(settings, screens=[screen])
     made = request.getfixturevalue("quick_window")
     assert made.warnings == []
-    keeper = PlaceKeeper(settings, parent=place)
+    # The same screen: a test platform's own may be smaller than the
+    # window, which would then fill it and not be stored.
+    keeper = PlaceKeeper(settings, screens=lambda: [screen], parent=place)
     keeper.watch(made.window)
     if maximized:
         qtbot.waitUntil(lambda: made.window.visibility() == QWindow.Visibility.Maximized,

@@ -6,7 +6,8 @@ Two keys of the per-user interface settings:
   maximised nor fullscreen), in Qt's device independent pixels;
 - ``window/maximized``.
 
-Fullscreen and minimised are never stored. ``WindowPlace`` reads the keys
+Fullscreen and minimised are never stored, nor a rectangle that fills a
+screen (a maximise or full screen on its way). ``WindowPlace`` reads the keys
 once, before the window is made; ``PlaceKeeper`` follows the window and
 writes them. Wayland places windows itself: there the size and the
 maximised state come back, the position does not.
@@ -122,6 +123,18 @@ def place(stored: Any, maximized: bool, screens: Sequence[Rect], minimum: tuple[
     return (*rect, maximized)
 
 
+def fills_a_screen(rect: Rect, screens: Sequence[Rect]) -> bool:
+    """Whether ``rect`` covers the available area of one of ``screens``,
+    each edge within ``ROUNDING``: a maximised or full-screen window
+    reported before its state (macOS reports the full-screen rectangle
+    while the window is still windowed)."""
+    x, y, width, height = rect
+    return any(x <= left + ROUNDING and y <= top + ROUNDING
+               and x + width >= left + across - ROUNDING
+               and y + height >= top + down - ROUNDING
+               for left, top, across, down in screens)
+
+
 def available_areas() -> list[Rect]:
     """The available area of every screen, the primary one first."""
     primary = QGuiApplication.primaryScreen()
@@ -170,16 +183,22 @@ class PlaceKeeper(QObject):
     """Stores the window's normal rectangle and whether it is maximised.
 
     A change counts once the window has rested for ``SETTLE_MS``: Windows
-    reports the maximised rectangle just before the maximised state.
+    reports the maximised rectangle just before the maximised state. A
+    rectangle that fills a screen is never stored, however long it rested:
+    macOS reports the full-screen one before the state, later than that.
     ``asked_rect``: turns the window's rectangle into the one to make it
-    with (``WindowChrome.asked_rect``). ``timer``: makes the timer (tests)."""
+    with (``WindowChrome.asked_rect``). ``screens``: the available areas
+    now (tests). ``timer``: makes the timer (tests)."""
 
     def __init__(self, settings: Any, *, asked_rect: Callable[[Rect], Rect] = lambda rect: rect,
+                 screens: Callable[[], Sequence[Rect]] = available_areas,
                  timer: Callable[[QObject], Any] | None = None,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._settings = settings
         self._asked_rect = asked_rect
+        self._screens = screens
+        self._screens_failed = False
         self._window: Any = None
         self._windowed = False
         # The windowed rectangle seen last, not settled yet.
@@ -243,10 +262,22 @@ class PlaceKeeper(QObject):
         self._timer.stop()
         self._write()
 
+    def _fills_a_screen(self, rect: Rect) -> bool:
+        """``fills_a_screen`` over the screens there are now; False when
+        they cannot be read (logged once)."""
+        try:
+            return fills_a_screen(rect, self._screens())
+        except Exception:
+            if not self._screens_failed:
+                self._screens_failed = True
+                logger.exception("The screens could not be read for the window's place")
+            return False
+
     def _write(self) -> None:
         seen, self._seen = self._seen, None
-        if seen is not None and (self._rect is None or any(
-                abs(new - old) > ROUNDING for new, old in zip(seen, self._rect))):
+        changed = seen is not None and (self._rect is None or any(
+            abs(new - old) > ROUNDING for new, old in zip(seen, self._rect)))
+        if changed and not self._fills_a_screen(seen):
             self._rect = seen
         now = (self._rect, self._maximized)
         if now == self._written:

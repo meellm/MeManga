@@ -120,6 +120,34 @@ def test_the_screens_are_the_system_s_unless_given(qapp, qsettings):
     assert WindowPlace(qsettings).width >= MINIMUM[0]
 
 
+MAC_AREA = (0, 38, 1920, 1102)
+
+
+@pytest.mark.parametrize("rect, screens, fills", [
+    (SCREEN, [SCREEN], True),
+    ((-8, -8, 1936, 1056), [SCREEN], True),
+    # macOS: the full-screen content area over the available one.
+    ((0, 38, 1920, 1205), [MAC_AREA], True),
+    ((2, 0, 1918, 1040), [SCREEN], True),
+    ((0, 2, 1920, 1038), [SCREEN], True),
+    ((0, 0, 1918, 1040), [SCREEN], True),
+    ((0, 0, 1920, 1038), [SCREEN], True),
+    ((3, 0, 1917, 1040), [SCREEN], False),
+    ((0, 3, 1920, 1037), [SCREEN], False),
+    ((0, 0, 1917, 1040), [SCREEN], False),
+    ((0, 0, 1920, 1037), [SCREEN], False),
+    ((300, 120, 1000, 700), [SCREEN], False),
+    ((0, 0, 960, 1040), [SCREEN], False),  # a snapped half
+    # Each screen is judged on its own.
+    ((-1280, 0, 1280, 984), [SCREEN, LEFT_SCREEN], True),
+    ((-1280, 0, 1280, 984), [SCREEN], False),
+    ((-1280, 0, 3200, 1040), [SCREEN, LEFT_SCREEN], True),
+    (SCREEN, [], False),
+])
+def test_a_rectangle_that_covers_a_screen_s_area_fills_it(rect, screens, fills):
+    assert wp.fills_a_screen(rect, screens) is fills
+
+
 def test_the_facade_shows_the_place():
     from memanga.gui.quick.facade import App
 
@@ -221,6 +249,8 @@ class Window(QObject):
 
 
 def _keeper(settings, window, **kwargs):
+    # The screens are given: the system's differ between test machines.
+    kwargs.setdefault("screens", lambda: [SCREEN])
     made = PlaceKeeper(settings, timer=Timer, **kwargs)
     made.watch(window)
     return made, made._timer
@@ -255,6 +285,73 @@ def test_the_maximised_rectangle_never_becomes_the_normal_one(kept):
     window.show_as(_V.Windowed)
     timer.fire()
     assert settings.stored == ("300,120,1000,700", False)
+
+
+def _mac_keeper():
+    settings = Settings(rect="300,120,1000,700", maximized="false")
+    window = Window()
+    keeper, timer = _keeper(settings, window, screens=lambda: [MAC_AREA])
+    window.move(200, 120, 1000, 700)
+    timer.fire()
+    assert settings.stored == ("200,120,1000,700", False)
+    return settings, window, keeper, timer
+
+
+def test_the_full_screen_rectangle_reported_before_the_state_is_not_stored(qapp):
+    settings, window, keeper, timer = _mac_keeper()
+    writes = settings.writes
+    # macOS: the full-screen rectangle, the state still windowed, for
+    # longer than the settle time.
+    window.move(0, 38, 1920, 1205)
+    timer.fire()
+    assert settings.writes == writes
+    assert settings.stored == ("200,120,1000,700", False)
+    window.show_as(_V.FullScreen)
+    assert not timer.active
+    keeper.flush()
+    assert settings.writes == writes
+    assert settings.stored == ("200,120,1000,700", False)
+
+
+def test_back_from_full_screen_the_normal_place_holds_and_a_move_is_stored(qapp):
+    settings, window, _keeper_, timer = _mac_keeper()
+    window.move(0, 38, 1920, 1205)
+    timer.fire()
+    window.show_as(_V.FullScreen)
+    window.show_as(_V.Windowed)
+    window.move(200, 120, 1000, 700)
+    writes = settings.writes
+    timer.fire()
+    assert settings.writes == writes
+    window.move(300, 150, 1000, 700)
+    timer.fire()
+    assert settings.stored == ("300,150,1000,700", False)
+
+
+def test_a_window_stretched_over_the_whole_area_keeps_the_last_smaller_size(kept):
+    settings, window, keeper, timer = kept
+    window.move(0, 0, 1920, 1040)
+    timer.fire()
+    keeper.flush()
+    assert settings.writes == 0
+    assert settings.stored == ("300,120,1000,700", "false")
+
+
+def test_screens_that_cannot_be_read_store_the_rectangle_and_log_once(qapp, caplog):
+    def broken():
+        raise RuntimeError("no screens")
+
+    settings = Settings(rect="300,120,1000,700", maximized="false")
+    window = Window()
+    _keeper_, timer = _keeper(settings, window, screens=broken)
+    with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
+        window.move(310, 130, 1000, 700)
+        timer.fire()
+        window.move(0, 0, 1920, 1040)
+        timer.fire()
+    assert settings.stored == ("0,0,1920,1040", False)
+    assert [record.getMessage() for record in caplog.records] == [
+        "The screens could not be read for the window's place"]
 
 
 @pytest.mark.parametrize("visibility", [_V.FullScreen, _V.Minimized, _V.Hidden])
