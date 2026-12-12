@@ -16,6 +16,7 @@ from memanga.gui.quick.reader.position import Saved
 from memanga.gui.quick.reader.session import FAILED, IDLE, OPEN, OPENING, ReaderSession
 from memanga.gui.quick.reader.window import PageWindow
 from memanga.gui.quick.seams.read_online import FakeReadOnline
+from memanga.gui.quick.viewmodels import reader_input
 from memanga.gui.quick.viewmodels.reader import ReaderViewModel
 
 from .conftest import FakeNav
@@ -366,7 +367,8 @@ class RoutingNav(FakeNav):
 
 def _online_reader(controller, tmp_path):
     """A view model with a real session on chapter 5 of TITLE read online
-    (4 to 7 listed, none on disk); the seam holds every answer."""
+    (4 to 7 listed, none on disk) and a clock the test moves (``now``);
+    the seam holds every answer."""
     folder = tmp_path / "online"
     write_pages(folder, 3)
     controller.config.set("manga", [dict(ONLINE_MANGA)])
@@ -378,11 +380,12 @@ def _online_reader(controller, tmp_path):
     session = ReaderSession(controller, read_online=seam, online_defer=lambda _fn: None)
     nav = RoutingNav()
     window = PageWindow(None, loader=FakeLoader(), defer=lambda _fn: None)
+    now = [100.0]
     vm = ReaderViewModel(controller, nav, session=session, window=window,
-                         defer=lambda _fn: None)
+                         clock=lambda: now[0], defer=lambda _fn: None)
     vm.viewport(1100, 696, 1.0)
     _activate(nav, TITLE, "5")
-    return SimpleNamespace(vm=vm, session=session, seam=seam, nav=nav, folder=folder)
+    return SimpleNamespace(vm=vm, session=session, seam=seam, nav=nav, folder=folder, now=now)
 
 
 def test_n_while_a_chapter_opens_online_leaves_it(controller, tmp_path, quick_open):
@@ -397,6 +400,7 @@ def test_n_while_a_chapter_opens_online_leaves_it(controller, tmp_path, quick_op
     assert (session.chapter, session.state) == ("6", OPENING)
     assert seam.opens == [(TITLE, "5"), (TITLE, "6")] and seam.cancelled == [1]
     late.append(seam._last)
+    r.now[0] += 0.3  # a second press, not a held key
     assert vm.key(N, NONE, False) is True
     assert _opened(r)[-1] == ("openReader", TITLE, "7")
     assert session.chapter == "7" and seam.cancelled == [1, 2]
@@ -458,6 +462,68 @@ def test_a_held_n_or_p_changes_no_chapter(controller):
     r.session.show(OPEN, pages=pages(3))
     assert r.vm.key(N, NONE, True) is False
     assert _opened(r) == []
+    r.vm.close()
+
+
+# ── a key repeated within a moment is held (S118) ───────────────────
+
+def test_a_held_n_while_a_chapter_opens_online_moves_one_chapter(controller, tmp_path,
+                                                                 quick_open):
+    # X11 can send a repeat without its flag: the time tells it.
+    r = _online_reader(controller, tmp_path)
+    vm, session, seam = r.vm, r.session, r.seam
+    assert vm.key(N, NONE, False) is True
+    for _ in range(3):
+        r.now[0] += 0.04
+        assert vm.key(N, NONE, False) is False
+    assert _opened(r) == [("openReader", TITLE, "6")]
+    assert session.chapter == "6" and seam.cancelled == [1]
+    r.now[0] += 0.3  # let go, then a press
+    assert vm.key(N, NONE, False) is True
+    assert _opened(r)[-1] == ("openReader", TITLE, "7") and len(_opened(r)) == 2
+    vm.close()
+
+
+@pytest.mark.parametrize("key, chapter", [(N, "13"), (P, "11")])
+@pytest.mark.parametrize("state", [OPENING, OPEN])
+def test_a_quick_second_n_or_p_is_held(controller, key, chapter, state):
+    r = (_opening if state == OPENING else _reader)(controller, neighbours=NEIGHBOURS)
+    assert r.vm.state == state
+    assert r.vm.key(key, NONE, False) is True
+    r.now[0] += 0.04
+    assert r.vm.key(key, NONE, False) is False
+    assert _opened(r) == [("openReader", "Berserk", chapter)]
+    r.vm.close()
+
+
+def test_a_chapter_handed_over_keeps_the_key_held(controller):
+    r = _reader(controller, neighbours=NEIGHBOURS)
+    assert r.vm.key(N, NONE, False) is True
+    r.session.show(OPEN, chapter="13", pages=pages(20))  # the next chapter's pages
+    r.now[0] += 0.04
+    assert r.vm.key(N, NONE, False) is False
+    assert _opened(r) == [("openReader", "Berserk", "13")]
+    r.vm.close()
+
+
+def test_quick_reading_keys_stay_presses(controller, monkeypatch):
+    r = _reader(controller, LTR)
+    flags = []
+    key_action = reader_input.key_action
+
+    def spy(key, modifiers, auto_repeat, **kwargs):
+        flags.append(auto_repeat)
+        return key_action(key, modifiers, auto_repeat, **kwargs)
+
+    monkeypatch.setattr(reader_input, "key_action", spy)
+    for key in (RIGHT, RIGHT):
+        r.now[0] += 0.04
+        assert r.vm.key(key, NONE, False) is True
+    assert r.vm.viewIndex == 2  # two turns
+    for key in (SPACE, SPACE):
+        r.now[0] += 0.04
+        assert r.vm.key(key, NONE, False) is True
+    assert flags == [False] * 4  # each a press (KEY), none a repeat
     r.vm.close()
 
 

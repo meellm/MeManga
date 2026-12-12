@@ -28,7 +28,8 @@ from contextlib import contextmanager
 
 from PySide6.QtCore import Qt
 
-from ..reader.input import PagedWheel, Pan, Pinch, ZoomWheel, key_action, wheel_pixels, zone
+from ..reader.input import (NEVER_HELD, HeldKeys, PagedWheel, Pan, Pinch, ZoomWheel,
+                             key_action, wheel_pixels, zone)
 from ..reader.options import FIT_NAMES
 from ..reader.session import OPEN
 from ..reader.turning import POINTER
@@ -59,8 +60,11 @@ class Inputs:
         self.paged_wheel = PagedWheel()
         self.pinch = Pinch()
         self.pan = Pan()
+        self.held_keys = HeldKeys()
 
     def reset(self) -> None:
+        # ``held_keys`` stays: a key held down goes on across a chapter
+        # change.
         self.zoom_wheel.reset()
         self.paged_wheel.reset()
         self.pinch.end()
@@ -109,9 +113,16 @@ class ReaderInputMixin:
 
     def _key(self, key: int, modifiers: int, auto_repeat: bool) -> bool:
         """Run the key map's action for ``key``; True when the key is the
-        reader's, moved or not. Esc leaves fullscreen before the reader."""
+        reader's, moved or not. Esc leaves fullscreen before the reader.
+        A never-held key repeated within a moment counts as held whatever
+        its flag says; the reading keys keep the flag (a quick double turn
+        stays two presses)."""
         window = self._window
-        action = key_action(int(key), int(modifiers), bool(auto_repeat),
+        key, auto_repeat = int(key), bool(auto_repeat)
+        held = self._inputs.held_keys.seen(key, auto_repeat, self._clock())
+        if key in NEVER_HELD:
+            auto_repeat = held
+        action = key_action(key, int(modifiers), auto_repeat,
                             paged=window.paged, direction=window.direction)
         if action is None:
             return False

@@ -24,6 +24,8 @@ _K = Qt.Key
 F, F11, N = _K.Key_F.value, _K.Key_F11.value, _K.Key_N.value
 CTRL = Qt.KeyboardModifier.ControlModifier.value
 HEIGHT = 750.0
+# Seconds between two presses of one key: more than the held gap.
+AGAIN = 0.3
 
 
 class FakeChrome(QObject):
@@ -93,7 +95,10 @@ def _reader(controller, *, chrome=True, applies=True, options=None, neighbours=N
                            timer=timer, chrome=fake)
 
 
-def _press(r, key, modifiers=NONE, held=False):
+def _press(r, key, modifiers=NONE, held=False, after=0.0):
+    """A press ``after`` seconds; the same key again within a moment is
+    held (S118), so a second press comes ``after=AGAIN``."""
+    r.now[0] += after
     return r.vm.key(key, modifiers, held)
 
 
@@ -121,7 +126,7 @@ def test_f_enters_and_leaves_a_normal_window(controller):
     assert r.chrome.calls == [True]
     assert r.vm.property("noticeText") == NOTICE
     assert r.timer.active is True and r.timer.interval == 100 and r.timer.single is False
-    assert _press(r, F) is True
+    assert _press(r, F, after=AGAIN) is True
     assert _on(r) is False
     assert r.chrome.calls == [True, False]
     assert r.vm.property("noticeText") == ""
@@ -138,7 +143,7 @@ def test_f11_and_the_button_do_the_same(controller):
     assert _on(r) is False
     r.vm.toggleFullscreen()
     assert _on(r) is True
-    assert _press(r, F11) is True
+    assert _press(r, F11, after=AGAIN) is True
     assert _on(r) is False
     assert r.chrome.calls == [True, False, True, False]
     r.vm.close()
@@ -155,6 +160,24 @@ def test_held_keys_and_ctrl_f_do_nothing(controller):
     r.vm.close()
 
 
+# S118: a repeat without its flag (X11) is told by the time
+def test_f_again_within_a_moment_is_held(controller):
+    r = _reader(controller)
+    assert _press(r, F) is True
+    assert _press(r, F, after=0.04) is False
+    assert _on(r) is True and r.chrome.calls == [True]
+    r.vm.close()
+
+
+def test_esc_again_within_a_moment_leaves_only_fullscreen(controller):
+    r = _reader(controller)
+    _press(r, F, after=AGAIN)
+    assert _press(r, ESC, after=AGAIN) is True
+    assert _press(r, ESC, after=0.04) is False
+    assert _on(r) is False and r.nav.calls == []
+    r.vm.close()
+
+
 # S60-13 (test_field_then_fullscreen_then_the_reader; the field closes
 # itself in QML)
 def test_esc_leaves_fullscreen_before_the_reader(controller):
@@ -163,7 +186,7 @@ def test_esc_leaves_fullscreen_before_the_reader(controller):
     assert _press(r, ESC) is True
     assert _on(r) is False
     assert r.nav.calls == []
-    assert _press(r, ESC) is True
+    assert _press(r, ESC, after=AGAIN) is True
     assert r.nav.calls == [("back",)]
     r.vm.close()
 
@@ -233,7 +256,7 @@ def test_the_credit_is_hidden_in_fullscreen_and_back(controller):
     assert r.vm.property("creditText") == "Scans by a group"
     _press(r, F)
     assert r.vm.property("creditText") == ""
-    _press(r, F)
+    _press(r, F, after=AGAIN)
     assert r.vm.property("creditText") == "Scans by a group"
     r.vm.close()
 
@@ -325,7 +348,7 @@ def test_another_notice_stays_and_follows_the_leave(controller):
     r = _reader(controller)
     _press(r, F)
     r.vm.notice.show("Saved as default")
-    _press(r, F)
+    _press(r, F, after=AGAIN)
     assert r.vm.property("noticeText") == "Saved as default"
     r.vm.close()
 
@@ -351,7 +374,7 @@ def test_entering_and_leaving_never_read(controller):
     r = _reader(controller)
     _press(r, F)
     r.vm.viewport(1100, 750, 1.0)  # the body takes the window
-    _press(r, F)
+    _press(r, F, after=AGAIN)
     r.vm.viewport(1100, 650, 1.0)
     assert r.session.marks == 0 and r.session.autosaves == 0
     r.vm.close()
@@ -387,7 +410,7 @@ def test_a_chapter_still_opening_keeps_it(controller):
     _press(r, F)
     r.session.show(OPENING, chapter="13", notice=True)
     assert _on(r) is True
-    assert _press(r, F) is True  # every state
+    assert _press(r, F, after=AGAIN) is True  # every state
     assert _on(r) is False
     r.vm.close()
 
@@ -397,7 +420,7 @@ def test_f_never_changes_the_fit(controller):
     r = _reader(controller, options={"mode": "single", "direction": "ltr"})
     fit, entry = r.vm.property("fit"), dict(controller.config.get("manga")[0])
     _press(r, F)
-    _press(r, F)
+    _press(r, F, after=AGAIN)
     assert r.vm.property("fit") == fit
     assert controller.config.get("manga")[0] == entry
     r.vm.close()

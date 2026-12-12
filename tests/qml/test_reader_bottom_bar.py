@@ -279,7 +279,9 @@ def test_empty_input_and_esc_change_nothing(qtbot, make_view, quick_window, find
                                             assert_quiet):
     from PySide6.QtCore import Qt
 
-    reader = make_view("single")
+    # A clock the test moves: G again within a moment would be held.
+    now = [100.0]
+    reader = make_view("single", clock=lambda: now[0])
     window = _active(qtbot, quick_window)
     page, _strip = _open(qtbot, quick_window, find)
     vm = reader.vm
@@ -293,6 +295,7 @@ def test_empty_input_and_esc_change_nothing(qtbot, make_view, quick_window, find
     assert find(page, "readerPageEntryPlaceholder").property("visible") is True
     _key(window, Qt.Key.Key_Return)
     assert entry.property("visible") is False and vm.property("viewIndex") == 0
+    now[0] += 0.3
     _key(window, Qt.Key.Key_G)
     qtbot.waitUntil(lambda: entry.property("visible") is True, timeout=2000)
     _key(window, Qt.Key.Key_9)

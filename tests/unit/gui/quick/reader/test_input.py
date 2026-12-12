@@ -8,8 +8,8 @@ from __future__ import annotations
 import pytest
 from PySide6.QtCore import Qt
 
-from memanga.gui.quick.reader.input import (PagedWheel, Pan, Pinch, ZoomWheel, key_action,
-                                            wheel_pixels, zone)
+from memanga.gui.quick.reader.input import (HELD_GAP_S, NEVER_HELD, HeldKeys, PagedWheel, Pan,
+                                            Pinch, ZoomWheel, key_action, wheel_pixels, zone)
 from memanga.gui.quick.reader.turning import KEY, REPEAT
 
 
@@ -138,6 +138,46 @@ def test_held_keys_read_and_letters_wait():
     assert held(_K.Key_Plus) == ("zoom", 1)
     for key in (_K.Key_B, _K.Key_R, _K.Key_N, _K.Key_F, _K.Key_F11, _K.Key_Escape):
         assert held(key) is None
+
+
+# S118: a key repeated within a moment is held, whatever its flag says
+N, P = _K.Key_N.value, _K.Key_P.value
+
+
+def test_a_key_again_within_the_gap_is_held():
+    keys = HeldKeys()
+    assert keys.seen(N, False, 0.0) is False
+    assert keys.seen(N, False, HELD_GAP_S) is False  # the gap itself is a press
+    assert keys.seen(N, False, 1.0) is False
+    assert keys.seen(N, False, 1.04) is True
+    assert keys.seen(N, False, 1.34) is False
+
+
+def test_a_run_of_repeats_with_a_missed_flag_stays_held():
+    # X11 can send a repeat as a release and a fresh press: every tenth
+    # here; the run keeps the window open.
+    keys = HeldKeys()
+    seen = [keys.seen(N, i % 10 != 0, 20.0 + i * 0.04) for i in range(50)]
+    assert seen == [False] + [True] * 49
+
+
+def test_another_key_in_between_starts_over():
+    keys = HeldKeys()
+    keys.seen(N, False, 1.0)
+    assert keys.seen(P, False, 1.04) is False
+    assert keys.seen(N, False, 1.08) is False
+
+
+def test_the_flag_is_always_held():
+    keys = HeldKeys()
+    assert keys.seen(N, True, 1.0) is True
+    assert keys.seen(P, True, 5.0) is True
+
+
+def test_the_never_held_keys_are_the_letters_f11_and_escape():
+    assert NEVER_HELD == {_K.Key_R.value, N, P, _K.Key_G.value, _K.Key_F.value,
+                          _K.Key_B.value, _K.Key_W.value, _K.Key_H.value, _K.Key_O.value,
+                          _K.Key_F11.value, _K.Key_Escape.value}
 
 
 # S56-2

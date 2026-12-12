@@ -338,6 +338,7 @@ def test_the_menu_takes_esc_first(qtbot, make_view, quick_window, find, assert_q
     assert vm.property("fullscreen") is True and nav.property("page") == "reader"
     _key(window, Qt.Key.Key_Escape)
     assert vm.property("fullscreen") is False and nav.property("page") == "reader"
+    reader.clock.now += 0.3  # a second press: within a moment it would be held
     _key(window, Qt.Key.Key_Escape)
     assert nav.property("page") == "detail"
     assert_quiet(quick_window)
@@ -463,6 +464,7 @@ def test_the_real_window_goes_fullscreen_and_back(qtbot, make_view, quick_window
         reader.vm.toggleFullscreen()
         pytest.skip("the platform does not report the fullscreen state")
     assert quick_window.services.chrome.property("fullscreen") is True
+    reader.clock.now += 0.3  # a second press: within a moment it would be held
     _key(window, Qt.Key.Key_F)
     qtbot.waitUntil(lambda: window.visibility() == before, timeout=3000)
     assert reader.vm.property("fullscreen") is False

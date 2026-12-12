@@ -39,6 +39,27 @@ FIT_KEYS = {_K.Key_B.value: "page", _K.Key_W.value: "width", _K.Key_H.value: "he
 LETTERS = {_K.Key_R.value: ("retry",), _K.Key_N.value: ("next_chapter",),
            _K.Key_P.value: ("prev_chapter",), _K.Key_G.value: ("go_to_page",),
            _K.Key_F.value: ("fullscreen",)}
+# A never-held key seen again this soon is its own repeat, whatever the
+# platform's flag says (X11 can miss it).
+HELD_GAP_S = 0.12
+NEVER_HELD = frozenset({*LETTERS, *FIT_KEYS, _K.Key_F11.value, _K.Key_Escape.value})
+
+
+class HeldKeys:
+    """Tells a held key by time as well as by the platform's flag: the
+    same key again within ``HELD_GAP_S`` of its last event is held."""
+
+    def __init__(self) -> None:
+        self._key: int | None = None
+        self._at = 0.0
+
+    def seen(self, key: int, auto_repeat: bool, now: float) -> bool:
+        """Whether ``key`` at ``now`` is held. Every event is remembered,
+        flagged or not, so a run of repeats keeps the window open; another
+        key in between starts over."""
+        held = bool(auto_repeat) or (key == self._key and now - self._at < HELD_GAP_S)
+        self._key, self._at = key, now
+        return held
 
 
 def key_action(key: int, modifiers: int, auto_repeat: bool, *, paged: bool,

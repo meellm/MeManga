@@ -164,6 +164,7 @@ def test_g_asks_for_the_page_entry_only_with_pages(controller):
     assert r.vm.key(G, NONE, False) is True
     assert asked == [1]
     r.session.show(FAILED, failure="gone")
+    r.now[0] += 0.3  # a second press, not a held key
     r.vm.key(G, NONE, False)
     assert asked == [1]
     r.vm.close()

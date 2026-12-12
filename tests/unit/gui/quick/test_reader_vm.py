@@ -89,19 +89,27 @@ class FakeSession(QObject):
         self.changed.emit()
 
 
-def _make(controller, nav=None, session=None, window=None):
+def _make(controller, nav=None, session=None, window=None, clock=None):
     controller.config.set("manga", [dict(m) for m in LIBRARY])
     session = session or FakeSession()
-    vm = ReaderViewModel(controller, nav or FakeNav(), session=session, window=window)
+    vm = ReaderViewModel(controller, nav or FakeNav(), session=session, window=window,
+                         clock=clock)
     return vm, session
 
 
-def _windowed(controller, nav=None):
+def _windowed(controller, nav=None, clock=None):
     """A view model whose page window asks a fake loader."""
     loader = FakeLoader()
     window = PageWindow(None, loader=loader, defer=lambda _fn: None)
-    vm, session = _make(controller, nav, window=window)
+    vm, session = _make(controller, nav, window=window, clock=clock)
     return vm, session, window, loader
+
+
+def _ticking():
+    """A clock the test moves (``now``): the same key pressed again
+    within a moment is held (S118)."""
+    now = [100.0]
+    return now, lambda: now[0]
 
 
 def _activate(nav, title, chapter):
@@ -197,10 +205,12 @@ def test_texts_per_state(controller):
 # 25
 def test_escape_goes_back(controller):
     nav = FakeNav()
-    vm, _session = _make(controller, nav)
+    now, clock = _ticking()
+    vm, _session = _make(controller, nav, clock=clock)
     assert vm.key(ESC, NONE, False) is True
     assert nav.calls == [("back",)]
     shift = Qt.KeyboardModifier.ShiftModifier.value
+    now[0] += 0.3
     assert vm.key(ESC, shift, False) is False
     assert vm.key(ESC, NONE, True) is False
     assert vm.key(Qt.Key.Key_X.value, NONE, False) is False
@@ -337,10 +347,10 @@ def test_page_image(controller):
 R = Qt.Key.Key_R.value
 
 
-def _reading(controller, nav=None):
+def _reading(controller, nav=None, clock=None):
     """A windowed view model at the top of a 40-page chapter; the strip's
     answer to placeRequested (a synchronous move) is simulated."""
-    vm, session, window, loader = _windowed(controller, nav)
+    vm, session, window, loader = _windowed(controller, nav, clock)
     vm.placeRequested.connect(lambda x, y: vm.scrolled(x, y))
     vm.viewport(1100, 696, 1.0)
     session.show(OPEN, pages=pages(40))
@@ -394,13 +404,15 @@ def test_close_saves_before_the_window_shuts_down(controller):
 
 # 19
 def test_r_retries_the_failed_pages_on_screen(controller):
-    vm, _session, window, loader = _reading(controller)
+    now, clock = _ticking()
+    vm, _session, window, loader = _reading(controller, clock=clock)
     deliver(window, loader, (0, 720, 1080), failed=True)
     mark = len(loader.requests)
     ctrl = Qt.KeyboardModifier.ControlModifier.value
     assert vm.key(R, ctrl, False) is False
     assert vm.key(R, NONE, True) is False
     assert loader.requests[mark:] == []
+    now[0] += 0.3
     assert vm.key(R, NONE, False) is True
     assert loader.requests[mark:] == [(0, 720, 1080)]
     vm.close()
@@ -445,13 +457,15 @@ def test_retry_asks_the_session_first_then_the_window(controller):
 
 # S101
 def test_r_asks_the_session_first_then_the_pages_on_screen(controller):
-    vm, session, window, loader = _reading(controller)
+    now, clock = _ticking()
+    vm, session, window, loader = _reading(controller, clock=clock)
     asked, answers = [], [False, True]
     session.retry = lambda failed_pages=False: asked.append(failed_pages) or answers.pop(0)
     assert vm.key(R, NONE, False) is True
     assert asked == [False]  # no page failed
     deliver(window, loader, (0, 720, 1080), failed=True)
     mark = len(loader.requests)
+    now[0] += 0.3
     assert vm.key(R, NONE, False) is True
     assert asked == [False, True]
     assert loader.requests[mark:] == []  # opened again: no page retry
@@ -468,11 +482,11 @@ SHIFT = Qt.KeyboardModifier.ShiftModifier.value
 CTRL = Qt.KeyboardModifier.ControlModifier.value
 
 
-def _paged(controller, options=None, nav=None):
+def _paged(controller, options=None, nav=None, clock=None):
     """A windowed view model on chapter 12 of Berserk (40 pages, opened
     with ``options``); writes of the configuration are recorded."""
     nav = nav or FakeNav()
-    vm, session, window, loader = _windowed(controller, nav)
+    vm, session, window, loader = _windowed(controller, nav, clock)
     saves = []
     controller.config.save_later = lambda: saves.append("later")
     vm.placeRequested.connect(lambda x, y: vm.scrolled(x, y))
@@ -917,7 +931,8 @@ def test_reading_keys_scroll_the_strip_as_the_users_move(controller):
 
 # S56-13 (TestPagedFit::test_fit_keys_change_and_remember_the_fit)
 def test_fit_keys_change_and_remember_the_fit(controller, caplog):
-    vm, session, window, _saves = _paged(controller, {"mode": "single"})
+    now, clock = _ticking()
+    vm, session, window, _saves = _paged(controller, {"mode": "single"}, clock=clock)
     seen = []
     vm.changed.connect(lambda: seen.append(vm.fit))
     for letter, fit in (("W", "width"), ("H", "height"), ("O", "original"), ("B", "page")):
@@ -935,12 +950,14 @@ def test_fit_keys_change_and_remember_the_fit(controller, caplog):
     vm.key(LETTER["B"], NONE, False)
     assert vm.noticeText == "Fit: Page"
     vm.setOption("direction", "ltr")
+    now[0] += 0.3
     vm.key(LETTER["B"], NONE, False)
     assert vm.noticeText == "Left to right"
     assert vm.key(LETTER["W"], CTRL, False) is False
     assert vm.key(LETTER["W"], NONE, True) is False
     vm.setLayout("continuous")
     shown = vm.noticeText
+    now[0] += 0.3
     assert vm.key(LETTER["W"], NONE, False) is True  # the strip has no fit
     assert window.fit == "page"
     assert vm.noticeText == shown
@@ -952,11 +969,13 @@ def test_fit_keys_change_and_remember_the_fit(controller, caplog):
 # never turn, change the layout or the fit (S60:
 # test_reader_fullscreen_vm.py).
 def test_the_fullscreen_keys_are_used_and_never_turn(controller):
-    vm, _session, _window, _saves = _paged(controller, {"mode": "single"})
+    now, clock = _ticking()
+    vm, _session, _window, _saves = _paged(controller, {"mode": "single"}, clock=clock)
     before = (vm.layout, vm.fit)
     for key in (LETTER["F"], F11):
         assert vm.key(key, NONE, False) is True
         assert vm.fullscreen is True
+        now[0] += 0.3
         assert vm.key(key, NONE, False) is True
         assert vm.fullscreen is False
     assert vm.viewIndex == 0
