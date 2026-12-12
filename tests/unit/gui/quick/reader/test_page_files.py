@@ -409,7 +409,7 @@ class TestRenderPage:
 
     # Every page is decoded whole and then smooth-scaled, so what the
     # reader shows is exactly that; a PDF's JPEG stream is read like an
-    # archive page (QImageReader, which releases the interpreter lock).
+    # archive page (QImageReader, whose read() releases the interpreter lock).
 
     @staticmethod
     def _cbz_jpeg(tmp_path, size):

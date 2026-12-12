@@ -260,11 +260,57 @@ jobs:
         run: |
           python -m pip install --require-hashes -r requirements/dev.txt
           python -m pip install --no-deps -e .
+      - name: Install the debugger for a hang dump
+        # The qml shard's watcher (next step) dumps every thread with gdb.
+        # Without it the run goes on and a stuck run gets Python stacks only.
+        if: matrix.qml == '1'
+        timeout-minutes: 5
+        continue-on-error: true
+        run: |
+          apt_options="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Languages=none"
+          if command -v gdb >/dev/null; then exit 0; fi
+          timeout 120 sudo apt-get $apt_options update \
+            && timeout 120 sudo apt-get $apt_options install -y --no-install-recommends gdb \
+            || echo "::warning::gdb could not be installed; a stuck run gets Python stacks only"
+      # A test that runs for more than 300 s prints the Python stacks of
+      # its worker (nothing is stopped). In the qml shard a watcher also
+      # takes a native dump of every thread once the run passes
+      # HANG_DEADLINE_S, then aborts pytest so the Python stacks follow:
+      # a stuck run ends with its stacks instead of at the job's timeout.
+      # gdb needs sudo: the runner refuses to attach to a process that is
+      # not a child.
       - name: Run tests
         env:
           MEMANGA_QML_TESTS: ${{ matrix.qml || '0' }}
           QT_QUICK_BACKEND: software
-        run: python -m pytest -n auto --dist ${{ matrix.dist }} ${{ matrix.paths }}
+          HANG_DEADLINE_S: ${{ matrix.qml == '1' && '900' || '' }}
+        run: |
+          watcher=""
+          if [ -n "$HANG_DEADLINE_S" ]; then
+            (
+              sleep "$HANG_DEADLINE_S" || exit 0  # stopped: the run ended in time
+              echo "::error::The tests ran past ${HANG_DEADLINE_S} s; dumping every thread."
+              pids=""
+              for pid in $(pgrep -f pytest); do
+                pids="$pids $pid $(pgrep -P "$pid" | tr '\n' ' ' || true)"
+              done
+              if command -v gdb >/dev/null; then
+                for pid in $pids; do
+                  sudo gdb -p "$pid" -batch -ex "set pagination off" -ex "thread apply all bt" || true
+                done
+              fi
+              for pid in $pids; do kill -ABRT "$pid" 2>/dev/null || true; done
+              pkill -ABRT -f pytest || true
+            ) &
+            watcher=$!
+          fi
+          status=0
+          python -m pytest -o faulthandler_timeout=300 -n auto --dist ${{ matrix.dist }} ${{ matrix.paths }} || status=$?
+          if [ -n "$watcher" ]; then
+            pkill -P "$watcher" || true
+            kill "$watcher" 2>/dev/null || true
+          fi
+          exit "$status"
 
   compat:
     # The non-GUI unit tests on the oldest and newest supported Python
@@ -420,5 +466,6 @@ jobs:
         run: |
           python -m pip install --require-hashes -r requirements/dev.txt
           python -m pip install --no-deps -e .
+      # A test that runs for more than 300 s prints its Python stacks.
       - name: Run tests
-        run: python -m pytest -n auto --dist worksteal tests/qml
+        run: python -m pytest -o faulthandler_timeout=300 -n auto --dist worksteal tests/qml

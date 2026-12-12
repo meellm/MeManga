@@ -140,6 +140,41 @@ def test_qml_engine_tests_run_only_where_they_are_enabled(ci):
     assert selected == ["tests/qml"]
 
 
+def test_a_test_that_stops_prints_its_stacks(ci):
+    # A worker stuck in one test prints its Python stacks after 300 s;
+    # nothing is stopped by it.
+    for name in ("tests", "qml-compat"):
+        lines = _pytest_runs(ci["jobs"][name])
+        assert lines, name
+        for line in lines:
+            assert "-o faulthandler_timeout=300" in line, (name, line)
+            assert "-n auto" in line, (name, line)
+
+
+def test_a_stuck_qml_shard_ends_with_a_native_dump(ci):
+    # Linux qml shard only: past its deadline every thread of pytest and
+    # its workers is dumped with gdb, then they are aborted (Python stacks
+    # too), well before the job's timeout.
+    job = ci["jobs"]["tests"]
+    (run,) = [s for s in job["steps"] if s.get("name") == "Run tests"]
+    assert run["env"]["HANG_DEADLINE_S"] == "${{ matrix.qml == '1' && '900' || '' }}"
+    deadline = int(re.search(r"&& '(\d+)'", run["env"]["HANG_DEADLINE_S"]).group(1))
+    assert 0 < deadline < job["timeout-minutes"] * 60
+    assert deadline <= 900  # about four times a green run: a hang wastes little
+    text = run["run"]
+    assert 'thread apply all bt' in text and "-ABRT" in text
+    assert 'sleep "$HANG_DEADLINE_S"' in text
+    assert text.splitlines()[-1] == 'exit "$status"'  # pytest's own result
+    (debugger,) = [s for s in job["steps"]
+                   if s.get("name") == "Install the debugger for a hang dump"]
+    assert debugger["if"] == "matrix.qml == '1'"
+    assert debugger["continue-on-error"] is True
+    names = [s.get("name") for s in job["steps"]]
+    assert names.index("Install the debugger for a hang dump") < names.index("Run tests")
+    for other in ("compat", "compat-macos", "qml-compat"):
+        assert "HANG_DEADLINE_S" not in str(ci["jobs"][other]), other
+
+
 def test_quick_tests_are_left_out_of_the_gui_shard(ci):
     shards = _shards(ci)
     assert shards["gui"] == (["tests/unit/gui"], ["tests/unit/gui/quick"])

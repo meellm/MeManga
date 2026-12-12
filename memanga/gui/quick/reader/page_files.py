@@ -17,8 +17,19 @@ lock. The reader's page loader therefore hands whole-page PDF renders to
 a render lane (PdfRenderLane): Qt PDF's own page renderer renders on a Qt
 thread that never holds the interpreter lock, while the decode worker
 waits. Every Qt PDF call, and every document's destruction, happens
-under _QT_PDF_LANE, so no Python thread waits for Qt's lock while
+under _QT_PDF_LANE, so no Python thread waits for Qt PDF's lock while
 holding the interpreter lock.
+
+Image headers are different: QImageReader.size() and canRead() keep the
+interpreter lock for the whole call, including the creation of the image
+handler and the read of the device (_probe_size on the index workers,
+_read_image on the decode workers); QImageReader.read() releases it while
+it decodes. A worker held up inside size() or canRead() therefore holds
+up every Python thread, the window included. Keep header reads on the
+workers few and short, and do not add image reader calls there on the
+assumption that they run without the interpreter lock. One stop of the
+window during a chapter open has been seen in the tests with a worker in
+size(); its cause is not known.
 """
 
 from __future__ import annotations
@@ -76,7 +87,7 @@ _PDF_MAX_SIDE = 8192
 # Held by the one Python thread that is in Qt PDF, from before it creates
 # a document until after that document is destroyed, and by the render
 # lane for the same span around each render. Qt PDF has one process-wide
-# lock of its own, and no binding call releases the interpreter lock, so
+# lock of its own, and no Qt PDF binding call releases the interpreter lock, so
 # a Python thread that called into Qt PDF while the lane renders would
 # wait for Qt's lock holding the interpreter lock, stopping the window.
 # The reader's index and decode workers take it; the GUI thread does only
