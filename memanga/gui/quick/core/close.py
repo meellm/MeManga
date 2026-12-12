@@ -26,6 +26,7 @@ from typing import Any, Callable, Sequence
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
+from ...counts import plural, verb
 from ...workers import close_downloads_text, closing_wait_text
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -98,10 +99,10 @@ def last_save_text(path: Any, *, left_unsaved: bool, remove_after_read: bool,
                 "may still list it as downloaded.")
     if late:
         # Their records were in the changes that were not saved.
-        text += (f" {late} chapter(s) finished downloading while "
-                 "closing; their files are saved, but that could "
-                 "not be recorded, so MeManga may download them "
-                 "again.")
+        text += (f" {plural(late, 'chapter')} finished downloading while "
+                 f"closing; {verb(late, 'its file is', 'their files are')} saved, "
+                 "but that could not be recorded, so MeManga may download "
+                 f"{verb(late, 'it', 'them')} again.")
     return text
 
 

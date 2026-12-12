@@ -319,7 +319,9 @@ def test_check_that_checked_nothing_claims_no_success(controller, event_bus, que
     # Mixed sweep: one manga checked, another failed.
     ("auto", (), 1, "No new chapters found"),
     ("manual", ("1", "2"), 1,
-     "2 new chapter(s) available — open the manga to download"),
+     "2 new chapters available — open the manga to download"),
+    ("manual", ("1",), 0,
+     "1 new chapter available — open the manga to download"),
 ])
 def test_check_with_results_keeps_its_outcome(controller, event_bus, sample_manga,
                                               mode, numbers, errors, expected):
@@ -378,7 +380,7 @@ def test_admission_says_what_really_happened(controller):
         "listed": 300, "saved": 2}], "queue_all": True})
     assert len(admitted) == 293
     assert controller.toasts.shown == [
-        ("Queued 293 chapter(s). 5 already in the queue, 2 already saved.", "success")]
+        ("Queued 293 chapters. 5 already in the queue, 2 already saved.", "success")]
 
 
 def test_second_identical_request_is_only_already_queued(controller, monkeypatch):
@@ -419,7 +421,7 @@ def test_retry_failed_admission_queues_saved_chapters(controller, queued):
         "listed": 9, "not_listed": 1}], "queue_all": True, "retry_failed": True})
     assert queued == ["2", "7"]
     assert _toasts(controller) == [
-        "Retrying 2 failed chapter(s). 1 not listed by the source."]
+        "Retrying 2 failed chapters. 1 not listed by the source."]
     assert controller.admission.retry_pending is False
 
 
@@ -433,7 +435,7 @@ def test_redownload_names_only_saved_chapters_as_again(controller, queued, monke
     controller.admission.on_check_complete({"results": [{
         "manga": MANUAL, "chapters": _chapters("1", "3"), "all_chapters": [],
         "listed": 2}], "queue_all": True, "redownload": True})
-    assert _toasts(controller) == ["Queued 2 chapter(s), 1 to download again."]
+    assert _toasts(controller) == ["Queued 2 chapters, 1 to download again."]
     assert reads == ["M"]
 
 
@@ -473,7 +475,7 @@ def test_auto_series_are_queued_after_the_controller_handled_the_check(
     assert queued == ["4", "5"]
     assert admitted == [{"queued": 2}]
     assert controller.toasts.shown == [
-        ("Found 2 new chapter(s). Queued 2.", "success")]
+        ("Found 2 new chapters. Queued 2.", "success")]
 
 
 def test_one_toast_per_check(controller, event_bus, sample_manga):
@@ -483,7 +485,7 @@ def test_one_toast_per_check(controller, event_bus, sample_manga):
     for _ in range(3):
         controller.pump.tick()
     assert controller.toasts.shown == [
-        ("2 new chapter(s) available — open the manga to download", "info")]
+        ("2 new chapters available — open the manga to download", "info")]
 
 
 def test_nothing_is_queued_while_closing(controller, sample_manga, queued, admitted):

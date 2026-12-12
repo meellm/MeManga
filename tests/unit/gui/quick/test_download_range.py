@@ -199,14 +199,14 @@ def test_accept(made, monkeypatch):
     assert vm.accept() is True
     assert asked == [(["8", "9", "10"], TITLE)]
     assert made.owner.marked == [["8", "9", "10"]]
-    assert made.toasts == [("Queued 3 chapter(s), 1 to download again.", "info")]
+    assert made.toasts == [("Queued 3 chapters, 1 to download again.", "info")]
 
     result.update(queued=0, not_queued=3, numbers=[], problem="Chapter URL missing")
     assert vm.accept() is True
     assert made.toasts[-1] == ("Chapter URL missing", "error")
     result.update(queued=2, not_queued=1, numbers=["8", "9"], again=0, problem="")
     vm.accept()
-    assert made.toasts[-1] == ("Queued 2 chapter(s). 1 not queued.", "warning")
+    assert made.toasts[-1] == ("Queued 2 chapters. 1 not queued.", "warning")
 
 
 # 13

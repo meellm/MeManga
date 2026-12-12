@@ -14,7 +14,7 @@ from memanga.gui.quick.viewmodels import notification_rows as rows
 NOW = datetime(2026, 12, 9, 15, 0)
 
 
-def _entry(kind="check", message="Found 2 new chapter(s)", when="2026-12-09T14:05:00",
+def _entry(kind="check", message="Found 2 new chapters", when="2026-12-09T14:05:00",
            read=False, **extra):
     return {"type": kind, "message": message, "timestamp": when, "read": read, **extra}
 

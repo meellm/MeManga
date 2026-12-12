@@ -243,7 +243,7 @@ def test_enter_queues_and_closes(qtbot, page, series, quick_window, find, assert
     worker = series.controller.worker
     assert worker.downloads == [("Berserk", n) for n in QUEUED]
     assert series.controller.batches.ended == [("Berserk", [f"Berserk:{n}" for n in QUEUED])]
-    assert series.toasts[-1] == ("Queued 17 chapter(s).", "info")
+    assert series.toasts[-1] == ("Queued 17 chapters.", "info")
     model = series.vm._chapters._model
     qtbot.waitUntil(lambda: model.byKey("37")["busyText"] == "Queued", timeout=2000)
     assert series.nav.page == "detail"

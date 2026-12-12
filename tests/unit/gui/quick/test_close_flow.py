@@ -229,7 +229,7 @@ def test_a_stopped_worker_is_not_asked_about(made):
 
 def test_the_texts_name_both_waiting_and_held(made):
     text = close_downloads_text(dict(NO_WORK, running=1, waiting=4, held=2, paused=True))
-    assert text.startswith("1 chapter(s) are downloading and 4 are waiting. 2 of the "
+    assert text.startswith("1 chapter is downloading and 4 are waiting. 2 of the "
                            "waiting ones are held because a source asked to wait. "
                            "Downloads are paused.")
 
@@ -582,9 +582,14 @@ def test_the_last_save_texts():
     removal = last_save_text("state.json", left_unsaved=False, remove_after_read=True,
                              trash_name="Recycle Bin", late=2)
     assert "moved to the Recycle Bin while closing" in removal
-    assert removal.endswith(" 2 chapter(s) finished downloading while closing; their files "
+    assert removal.endswith(" 2 chapters finished downloading while closing; their files "
                             "are saved, but that could not be recorded, so MeManga may "
                             "download them again.")
+    one = last_save_text("state.json", left_unsaved=False, remove_after_read=False,
+                         trash_name="Trash", late=1)
+    assert one.endswith(" 1 chapter finished downloading while closing; its file is "
+                        "saved, but that could not be recorded, so MeManga may "
+                        "download it again.")
 
 
 def test_the_module_texts_and_labels():

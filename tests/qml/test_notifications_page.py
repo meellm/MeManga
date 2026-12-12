@@ -84,7 +84,7 @@ def _three(state):
     state.add("error", "Check failed: Blue Lock - timed out", NOW - timedelta(minutes=55),
               details="Traceback (most recent call last):\n  TimeoutError: timed out after 30 s")
     state.add("download", "Blue Lock chapter 12 saved", NOW - timedelta(minutes=10), read=True)
-    state.add("check", "Found 2 new chapter(s)", NOW - timedelta(days=1), read=True)
+    state.add("check", "Found 2 new chapters", NOW - timedelta(days=1), read=True)
     # Newest first: download (Today), error (Today), check (Yesterday).
     state.log.sort(key=lambda e: e["timestamp"])
 

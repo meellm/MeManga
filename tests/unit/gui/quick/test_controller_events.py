@@ -246,7 +246,9 @@ def test_source_hold_is_silent_while_closing(controller, state):
 def test_source_resumed_toasts_only_with_waiting_chapters(controller):
     controller.on_source_resumed({"host": "example.test", "waiting": 0})
     controller.on_source_resumed({"source": "example", "waiting": 2})
-    assert controller.toasts.shown == [("example: continuing 2 waiting chapter(s)", "info")]
+    controller.on_source_resumed({"host": "example.test", "waiting": 1})
+    assert controller.toasts.shown == [("example: continuing 2 waiting chapters", "info"),
+                                       ("example.test: continuing 1 waiting chapter", "info")]
 
 
 # ── checks ──────────────────────────────────────────────────────────
@@ -309,13 +311,21 @@ def test_new_chapters_are_notified_once(controller, state, silent, event_bus):
                                   "errors": []})
     event_bus.poll()
     (note,) = state.get_notifications()
-    assert (note["type"], note["message"]) == ("check", "Found 2 new chapter(s)")
+    assert (note["type"], note["message"]) == ("check", "Found 2 new chapters")
     assert added == [{}]
     assert state.get_new_chapters("M") == 2
     assert state.get("last_check") is not None
     assert state.get("check_history")[-1]["new_chapters"] == 2
     assert silent == [{}]
     assert controller.trackers.drains == ["check"]
+
+
+def test_one_new_chapter_is_said_in_the_singular(controller, state, silent, event_bus):
+    controller.on_check_complete({"results": [_result(new=(4,), listed=(1, 2, 3, 4))],
+                                  "errors": []})
+    event_bus.poll()
+    (note,) = state.get_notifications()
+    assert (note["type"], note["message"]) == ("check", "Found 1 new chapter")
 
 
 def test_queue_all_is_not_news(controller, state, silent, event_bus):

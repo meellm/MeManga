@@ -16,6 +16,7 @@ from typing import Any, Callable
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from ... import tracker_service
+from ...counts import plural
 from ...events import EventBus
 from ...workers import check_failed_outright, source_hold_message
 from ....perf import timed
@@ -301,7 +302,7 @@ class AppController(QObject):
         if total_new > 0 and not data.get("queue_all"):
             # An explicit download request's chapters are not "new"; its
             # admission and batch say what happened.
-            self.notifier.add("check", f"Found {total_new} new chapter(s)")
+            self.notifier.add("check", f"Found {plural(total_new, 'new chapter')}")
         # No-news checks are silent — adding a "No new chapters found"
         # notification on every auto-check makes the bell badge bounce
         # back to "1" right after Mark all read.
@@ -342,7 +343,7 @@ class AppController(QObject):
         if waiting:
             self.toast(
                 f"{data.get('host') or data.get('source')}: continuing "
-                f"{waiting} waiting chapter(s)", "info")
+                f"{plural(waiting, 'waiting chapter')}", "info")
 
     def on_kindle_sent(self, data) -> None:
         # Issue #338: with delete-after-send on, say what happened to the

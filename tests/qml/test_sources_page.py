@@ -272,7 +272,7 @@ def test_recheck_all_disables_itself_while_running(qtbot, page, sourcing, quick_
     assert button.property("enabled") is True
     _click(quick_window, button)
     assert sourcing.controller.worker.pings == [["mangadex.org", "mangapill.com"]]
-    assert sourcing.toasts == [("Checking 2 source(s)…", "info")]
+    assert sourcing.toasts == [("Checking 2 sources…", "info")]
     qtbot.waitUntil(lambda: button.property("enabled") is False, timeout=2000)
     assert button.property("text") == "Rechecking…"
     sourcing.send("sources_health_updated", count=2)

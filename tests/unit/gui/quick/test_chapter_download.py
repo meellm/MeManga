@@ -198,9 +198,11 @@ def test_one_chapter_with_and_without_options(controller, requests_made, kindle)
 
 @pytest.mark.parametrize("result, toast", [
     ({"queued": 3, "already_queued": 0, "not_queued": 0, "again": 0},
-     ("Queued 3 chapter(s).", "info")),
+     ("Queued 3 chapters.", "info")),
+    ({"queued": 1, "already_queued": 0, "not_queued": 0, "again": 0},
+     ("Queued 1 chapter.", "info")),
     ({"queued": 2, "already_queued": 1, "not_queued": 1, "again": 0},
-     ("Queued 2 chapter(s). 1 already in the queue, 1 not queued.", "warning")),
+     ("Queued 2 chapters. 1 already in the queue, 1 not queued.", "warning")),
     ({"queued": 0, "already_queued": 0, "not_queued": 2, "again": 0, "problem": URL_MISSING},
      (URL_MISSING, "error")),
 ])

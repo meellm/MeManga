@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 from ....perf import timed
+from ...counts import plural
 from ...workers import admission_message, check_failed_outright
 from .errors import summarize_error
 
@@ -98,7 +99,8 @@ class Admission:
             )
             if manual_with_new:
                 controller.toast(
-                    f"{manual_with_new} new chapter(s) available — open the manga to download",
+                    f"{plural(manual_with_new, 'new chapter')} available — open the manga "
+                    "to download",
                     "info")
             else:
                 controller.toast("No new chapters found", "info")

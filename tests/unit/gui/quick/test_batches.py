@@ -51,7 +51,7 @@ def test_failures_past_five_are_counted_not_listed(controller):
     notes = _notes(controller)
     assert sum(m.startswith("Failed: M") for m in notes) == 5
     [summary] = [m for m in notes if m.startswith("M: ")]
-    assert summary.startswith("M: 7 failed (2 failure(s) without")
+    assert summary.startswith("M: 7 failed (2 failures without their own")
 
 
 def test_all_cancelled_posts_nothing(controller):

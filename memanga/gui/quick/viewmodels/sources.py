@@ -27,6 +27,7 @@ from typing import Any, Callable
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
+from ...counts import plural
 from ..core import source_list
 from ..core.errors import summarize_error
 from ..core.guard import guarded
@@ -224,7 +225,7 @@ class SourcesViewModel(QObject):
         domains = self._domains_to_probe(list(self._active_domains()), say_none=True)
         if not domains:
             return
-        self._controller.toast(f"Checking {len(domains)} source(s)…", "info")
+        self._controller.toast(f"Checking {plural(len(domains), 'source')}…", "info")
         self._rechecking = True
         self._probe(domains)
 

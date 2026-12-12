@@ -219,7 +219,7 @@ def test_never_checked_has_no_time():
 def test_recheck_all_probes_the_active_sources_once(made):
     made.vm.recheckAll()
     assert made.controller.worker.pings == [["mangadex.org", "mangapill.com"]]
-    assert made.toasts == [("Checking 2 source(s)…", "info")]
+    assert made.toasts == [("Checking 2 sources…", "info")]
     assert made.vm.rechecking is True
     assert all(r["busy"] for r in _rows(made.vm))
     made.vm.recheckAll()

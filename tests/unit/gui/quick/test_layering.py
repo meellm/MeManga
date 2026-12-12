@@ -166,8 +166,8 @@ def test_widget_module_check_reads_relative_and_allowed_imports():
 
 # The modules the Qt Quick interface uses from outside quick/ (besides the
 # GUI entry points).
-SHARED = ("_subprocess.py", "cache.py", "cover_fallback.py", "download_events.py", "events.py",
-          "network_status.py", "tracker_detail.py", "tracker_import.py",
+SHARED = ("_subprocess.py", "cache.py", "counts.py", "cover_fallback.py", "download_events.py",
+          "events.py", "network_status.py", "tracker_detail.py", "tracker_import.py",
           "tracker_import_texts.py", "tracker_service.py", "tracker_texts.py", "trash.py",
           "workers.py")
 

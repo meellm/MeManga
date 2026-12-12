@@ -94,7 +94,7 @@ def test_cancel_all_confirms_when_cancelling(vm, controller, dialogs):
     assert dialogs.property("kind") == "confirm"
     assert dialogs.property("confirmTitle") == "Cancel all downloads?"
     assert dialogs.property("confirmMessage") == (
-        "1 chapter(s) are downloading or waiting. Chapters already saved stay.")
+        "1 chapter is downloading or waiting. Chapters already saved stay.")
     assert dialogs.property("confirmLabel") == "Cancel all"
     assert dialogs.property("cancelLabel") == "Keep downloading"
     assert dialogs.property("confirmDanger") is True
@@ -127,8 +127,8 @@ def test_cancel_all_reaches_a_download_all_still_listing(vm, controller, dialogs
     assert vm.property("hasLiveWork") is True
     vm.cancelAll()
     assert dialogs.property("confirmMessage") == (
-        "0 chapter(s) are downloading or waiting. 1 download request(s) still listing "
-        "chapters queue nothing. Chapters already saved stay.")
+        "0 chapters are downloading or waiting. 1 download request still listing "
+        "chapters queues nothing. Chapters already saved stay.")
     controller.worker.cancelled = ([], [])
     dialogs.accept(dialogs.property("serial"))
     assert controller.worker.actions == ["cancel_all"]
@@ -153,7 +153,7 @@ def test_stopped_source_turns_the_button_into_resume(vm, controller):
              waiting=4, stopped=True)
     # The hold itself is announced once, by the controller (as the widget
     # window did), when the event arrives.
-    notice = ("img.a.test keeps limiting requests. 4 chapter(s) are waiting. Press Resume "
+    notice = ("img.a.test keeps limiting requests. 4 chapters are waiting. Press Resume "
               "all on the Downloads page, or Download all again, to try again.")
     assert controller.toasts.shown == [(notice, "warning")]
     vm._refresh()
@@ -226,7 +226,7 @@ def test_failed_rows_dismiss_and_clear_keep_their_records(vm, controller):
     assert _row(vm, "M:1") is None and controller.worker.actions == []
     vm.clearFailed()
     assert vm.rows.count == 0
-    assert _toasts(controller) == ["Cleared 1 failed row(s). Their records are kept."]
+    assert _toasts(controller) == ["Cleared 1 failed row. Its record is kept."]
     assert set(state.get_failed_chapters("M")) == {"1", "2"}
 
 
@@ -289,7 +289,7 @@ def test_held_and_stopped_rows_follow_the_worker(vm, controller):
     vm._refresh()
     assert vm.property("holdLines") == [{
         "key": "a.test", "stopped": False,
-        "text": "img.a.test asked to wait · 1 chapter(s) continue by themselves"}]
+        "text": "img.a.test asked to wait · 1 chapter continues by itself"}]
     assert vm.property("pauseLabel") == "Pause all"
     controller.worker.held["a.test"]["stopped"] = True
     vm._refresh()
@@ -300,6 +300,34 @@ def test_held_and_stopped_rows_follow_the_worker(vm, controller):
     controller.worker.held.clear()
     vm._refresh()
     assert vm.property("holdLines") == [] and vm.property("pauseLabel") == "Pause all"
+
+
+@pytest.mark.parametrize("waiting, tail", [(1, "1 chapter continues by itself"),
+                                           (2, "2 chapters continue by themselves")])
+def test_a_hold_line_counts_its_chapters(waiting, tail):
+    held = {"a.test": {"host": "img.a.test", "stopped": False, "waiting": waiting}}
+    assert downloads_mod.hold_lines(held)[0]["text"] == f"img.a.test asked to wait · {tail}"
+
+
+def test_clearing_two_failed_rows_says_so(vm, controller):
+    for n in ("1", "2"):
+        controller.state.add_failed_chapter("M", n, "a.test", "HTTP 404")
+        _start(controller, f"M:{n}", chapter=n)
+        _fail(controller, f"M:{n}", chapter=n, error="HTTP 404")
+    vm._refresh()
+    vm.clearFailed()
+    assert vm.rows.count == 0
+    assert _toasts(controller) == ["Cleared 2 failed rows. Their records are kept."]
+
+
+def test_cancel_all_counts_in_the_plural(vm, controller, dialogs):
+    _queue(controller, "M:1")
+    _queue(controller, "M:2", chapter="2")
+    controller.worker.counts["listing"] = 2
+    vm.cancelAll()
+    assert dialogs.property("confirmMessage") == (
+        "2 chapters are downloading or waiting. 2 download requests still listing "
+        "chapters queue nothing. Chapters already saved stay.")
 
 
 # 27

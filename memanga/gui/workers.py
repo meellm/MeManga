@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional
 import requests
 
 from ..email_settings import EmailSettings
+from .counts import plural, verb
 from .events import EventBus
 
 logger = logging.getLogger(__name__)
@@ -122,10 +123,10 @@ def source_hold_message(data) -> str:
     host = data.get("host") or data.get("source") or "A source"
     waiting = int(data.get("waiting") or 0)
     seconds = data.get("seconds") or 0
-    chapters = f"{waiting} chapter(s) are waiting"
+    chapters = f"{plural(waiting, 'chapter')} {verb(waiting, 'is', 'are')} waiting"
     if not data.get("stopped"):
-        return (f"{host} asked to wait {wait_text(seconds)}. "
-                f"{chapters} and will continue by themselves.")
+        return (f"{host} asked to wait {wait_text(seconds)}. {chapters} and will "
+                f"continue by {verb(waiting, 'itself', 'themselves')}.")
     if seconds > SOURCE_HOLD_MAX:
         return (f"{host} asked to wait {wait_text(seconds)}. {chapters}. "
                 "After that, press Resume all on the Downloads page, or "
@@ -150,7 +151,7 @@ def admission_message(queued, *, already_queued=0, saved=0, not_queued=0,
     tail = (" " + ", ".join(extras) + ".") if extras else ""
     if retry_failed:
         if queued:
-            head = f"Retrying {queued} failed chapter(s)."
+            head = f"Retrying {plural(queued, 'failed chapter')}."
         elif already_queued or not_queued:
             # There are failed chapters; none could be added now.
             head = "Nothing new to retry."
@@ -160,16 +161,18 @@ def admission_message(queued, *, already_queued=0, saved=0, not_queued=0,
             head += f" {not_listed} not listed by the source."
         return head + tail
     if not explicit:
-        return f"Found {selected} new chapter(s). Queued {queued}." + tail
+        return f"Found {plural(selected, 'new chapter')}. Queued {queued}." + tail
     if queued:
         if again and again >= queued:
-            return f"Queued {queued} chapter(s) to download again." + tail
+            return f"Queued {plural(queued, 'chapter')} to download again." + tail
         if again:
-            return (f"Queued {queued} chapter(s), {again} to download again."
+            return (f"Queued {plural(queued, 'chapter')}, {again} to download again."
                     + tail)
-        return f"Queued {queued} chapter(s)." + tail
+        return f"Queued {plural(queued, 'chapter')}." + tail
     if listed and saved >= listed and not already_queued and not not_queued:
-        return f"All {listed} listed chapter(s) are already saved."
+        if listed == 1:
+            return "The listed chapter is already saved."
+        return f"All {listed} listed chapters are already saved."
     if extras:
         return "Nothing new to queue." + tail
     return "No chapters to download"
@@ -189,7 +192,8 @@ def batch_summary(label, saved=0, partial=0, failed=0, unlisted_failures=0) -> s
         (failed, f"{failed} failed")) if n]
     line = f"{label}: " + ", ".join(parts)
     if unlisted_failures:
-        line += (f" ({unlisted_failures} failure(s) without their own "
+        line += (f" ({plural(unlisted_failures, 'failure')} without "
+                 f"{verb(unlisted_failures, 'its', 'their')} own "
                  "notification; see the Downloads page or 'memanga failed')")
     return line
 
@@ -222,15 +226,17 @@ def close_downloads_text(counts) -> str:
     held = int(counts.get("held") or 0)
     parts = []
     if running and waiting:
-        parts.append(f"{running} chapter(s) are downloading and "
-                     f"{waiting} are waiting.")
+        parts.append(f"{plural(running, 'chapter')} {verb(running, 'is', 'are')} "
+                     f"downloading and {waiting} {verb(waiting, 'is', 'are')} waiting.")
     elif running:
-        parts.append(f"{running} chapter(s) are downloading.")
+        parts.append(f"{plural(running, 'chapter')} {verb(running, 'is', 'are')} "
+                     "downloading.")
     elif waiting:
-        parts.append(f"{waiting} chapter(s) are waiting to download.")
+        parts.append(f"{plural(waiting, 'chapter')} {verb(waiting, 'is', 'are')} "
+                     "waiting to download.")
     if held and waiting:
-        parts.append(f"{held} of the waiting ones are held because a "
-                     "source asked to wait.")
+        parts.append(f"{held} of the waiting ones {verb(held, 'is', 'are')} held "
+                     "because a source asked to wait.")
     if counts.get("paused"):
         parts.append("Downloads are paused.")
     if counts.get("listing"):
@@ -243,9 +249,10 @@ def closing_wait_text(downloads, other) -> str:
     ``other`` counted jobs are still ending."""
     lines = ["Finishing before MeManga closes…"]
     if downloads:
-        lines.append(f"{downloads} chapter(s) are stopping or being saved.")
+        lines.append(f"{plural(downloads, 'chapter')} {verb(downloads, 'is', 'are')} "
+                     "stopping or being saved.")
     if other:
-        lines.append(f"{other} other task(s) are finishing.")
+        lines.append(f"{plural(other, 'other task')} {verb(other, 'is', 'are')} finishing.")
     return "\n".join(lines) + (
         "\n\nA request already sent to a site cannot be interrupted; it "
         "ends when the site answers or the request times out. A chapter "

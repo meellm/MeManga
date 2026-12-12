@@ -924,17 +924,23 @@ class TestAttemptIdentity:
 class TestAdmissionMessage:
     @pytest.mark.parametrize("args, kwargs, expected", [
         ((293,), dict(already_queued=5, saved=2, listed=300),
-         "Queued 293 chapter(s). 5 already in the queue, 2 already saved."),
-        ((298,), dict(saved=2, listed=300), "Queued 298 chapter(s). 2 already saved."),
+         "Queued 293 chapters. 5 already in the queue, 2 already saved."),
+        ((298,), dict(saved=2, listed=300), "Queued 298 chapters. 2 already saved."),
         ((0,), dict(already_queued=104, saved=3),
          "Nothing new to queue. 104 already in the queue, 3 already saved."),
         ((0,), dict(saved=107, listed=107),
-         "All 107 listed chapter(s) are already saved."),
+         "All 107 listed chapters are already saved."),
+        ((0,), dict(saved=2, listed=2), "All 2 listed chapters are already saved."),
+        ((0,), dict(saved=1, listed=1), "The listed chapter is already saved."),
         ((0,), dict(), "No chapters to download"),
-        ((107,), dict(again=107), "Queued 107 chapter(s) to download again."),
+        ((107,), dict(again=107), "Queued 107 chapters to download again."),
+        ((1,), dict(again=1), "Queued 1 chapter to download again."),
+        ((2,), dict(again=2), "Queued 2 chapters to download again."),
         # Only chapters that were saved are "again".
-        ((2,), dict(again=1), "Queued 2 chapter(s), 1 to download again."),
-        ((1,), dict(again=0), "Queued 1 chapter(s)."),
+        ((2,), dict(again=1), "Queued 2 chapters, 1 to download again."),
+        ((3,), dict(again=1), "Queued 3 chapters, 1 to download again."),
+        ((1,), dict(again=0), "Queued 1 chapter."),
+        ((2,), dict(), "Queued 2 chapters."),
         # Retry while the failed chapter is already queued: nothing new,
         # never "no failed chapters".
         ((0,), dict(retry_failed=True, already_queued=1),
@@ -946,11 +952,15 @@ class TestAdmissionMessage:
          "Nothing new to retry. 2 not listed by the source. "
          "1 already in the queue, 1 not queued."),
         ((3,), dict(retry_failed=True, not_listed=1),
-         "Retrying 3 failed chapter(s). 1 not listed by the source."),
+         "Retrying 3 failed chapters. 1 not listed by the source."),
+        ((1,), dict(retry_failed=True), "Retrying 1 failed chapter."),
+        ((2,), dict(retry_failed=True), "Retrying 2 failed chapters."),
         ((0,), dict(retry_failed=True, not_listed=2),
          "No failed chapters to retry. 2 not listed by the source."),
-        ((5,), dict(explicit=False, selected=5), "Found 5 new chapter(s). Queued 5."),
-        ((1,), dict(not_queued=2), "Queued 1 chapter(s). 2 not queued."),
+        ((5,), dict(explicit=False, selected=5), "Found 5 new chapters. Queued 5."),
+        ((1,), dict(explicit=False, selected=1), "Found 1 new chapter. Queued 1."),
+        ((2,), dict(explicit=False, selected=2), "Found 2 new chapters. Queued 2."),
+        ((1,), dict(not_queued=2), "Queued 1 chapter. 2 not queued."),
     ])
     def test_message(self, args, kwargs, expected):
         from memanga.gui.workers import admission_message
@@ -958,8 +968,14 @@ class TestAdmissionMessage:
 
     @pytest.mark.parametrize("counts, expected", [
         (dict(saved=280, partial=3, failed=17, unlisted_failures=12),
-         "One Piece: 280 saved, 3 partial, 17 failed (12 failure(s) without "
+         "One Piece: 280 saved, 3 partial, 17 failed (12 failures without "
          "their own notification; see the Downloads page or 'memanga failed')"),
+        (dict(failed=6, unlisted_failures=1),
+         "One Piece: 6 failed (1 failure without its own notification; see the "
+         "Downloads page or 'memanga failed')"),
+        (dict(failed=7, unlisted_failures=2),
+         "One Piece: 7 failed (2 failures without their own notification; see the "
+         "Downloads page or 'memanga failed')"),
         (dict(saved=41), "One Piece: 41 saved"),
     ])
     def test_batch_summary(self, counts, expected):
@@ -970,14 +986,21 @@ class TestAdmissionMessage:
 class TestSourceHoldMessage:
     @pytest.mark.parametrize("data, expected", [
         ({"host": "x.test", "waiting": 5, "seconds": 120, "stopped": False},
-         "x.test asked to wait 2 min. 5 chapter(s) are waiting and will "
+         "x.test asked to wait 2 min. 5 chapters are waiting and will "
          "continue by themselves."),
         ({"host": "x.test", "waiting": 5, "seconds": 120, "stopped": True},
-         "x.test keeps limiting requests. 5 chapter(s) are waiting. Press "
+         "x.test keeps limiting requests. 5 chapters are waiting. Press "
+         "Resume all on the Downloads page, or Download all again, to try "
+         "again."),
+        ({"host": "x.test", "waiting": 1, "seconds": 120, "stopped": True},
+         "x.test keeps limiting requests. 1 chapter is waiting. Press "
          "Resume all on the Downloads page, or Download all again, to try "
          "again."),
         ({"host": "x.test", "waiting": 1, "seconds": 45, "stopped": False},
-         "x.test asked to wait 45 s. 1 chapter(s) are waiting and will "
+         "x.test asked to wait 45 s. 1 chapter is waiting and will "
+         "continue by itself."),
+        ({"host": "x.test", "waiting": 2, "seconds": 45, "stopped": False},
+         "x.test asked to wait 45 s. 2 chapters are waiting and will "
          "continue by themselves."),
     ])
     def test_message(self, data, expected):
@@ -3329,19 +3352,27 @@ class TestDownloadCounts:
 class TestCloseTexts:
     @pytest.mark.parametrize("counts, start", [
         (dict(running=2, waiting=5),
-         "2 chapter(s) are downloading and 5 are waiting."),
-        (dict(running=2), "2 chapter(s) are downloading."),
-        (dict(waiting=5), "5 chapter(s) are waiting to download."),
+         "2 chapters are downloading and 5 are waiting."),
+        (dict(running=1, waiting=1), "1 chapter is downloading and 1 is waiting."),
+        (dict(running=1, waiting=3), "1 chapter is downloading and 3 are waiting."),
+        (dict(running=2, waiting=1), "2 chapters are downloading and 1 is waiting."),
+        (dict(running=2), "2 chapters are downloading."),
+        (dict(running=1), "1 chapter is downloading."),
+        (dict(waiting=5), "5 chapters are waiting to download."),
+        (dict(waiting=1), "1 chapter is waiting to download."),
         (dict(waiting=5, held=3),
-         "5 chapter(s) are waiting to download. 3 of the waiting ones are "
+         "5 chapters are waiting to download. 3 of the waiting ones are "
+         "held because a source asked to wait."),
+        (dict(waiting=5, held=1),
+         "5 chapters are waiting to download. 1 of the waiting ones is "
          "held because a source asked to wait."),
         (dict(running=1, waiting=4, paused=True),
-         "1 chapter(s) are downloading and 4 are waiting. Downloads are "
+         "1 chapter is downloading and 4 are waiting. Downloads are "
          "paused."),
         (dict(listing=1),
          "A download request is still looking up its chapters."),
         (dict(running=1, listing=2),
-         "1 chapter(s) are downloading. A download request is still "
+         "1 chapter is downloading. A download request is still "
          "looking up its chapters."),
     ])
     def test_question(self, counts, start):
@@ -3353,10 +3384,12 @@ class TestCloseTexts:
         assert text.endswith("To get the rest later, use Download all again.")
 
     @pytest.mark.parametrize("downloads, other, lines", [
-        (2, 0, ["2 chapter(s) are stopping or being saved."]),
-        (0, 1, ["1 other task(s) are finishing."]),
-        (3, 2, ["3 chapter(s) are stopping or being saved.",
-                "2 other task(s) are finishing."]),
+        (2, 0, ["2 chapters are stopping or being saved."]),
+        (1, 0, ["1 chapter is stopping or being saved."]),
+        (0, 1, ["1 other task is finishing."]),
+        (0, 2, ["2 other tasks are finishing."]),
+        (3, 2, ["3 chapters are stopping or being saved.",
+                "2 other tasks are finishing."]),
         (0, 0, []),
     ])
     def test_wait(self, downloads, other, lines):

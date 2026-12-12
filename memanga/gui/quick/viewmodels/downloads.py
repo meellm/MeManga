@@ -21,6 +21,7 @@ from typing import Any, Callable
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
+from ...counts import plural, verb
 from ..core.covers import hue_for, letter_for
 from ..core.errors import summarize_error
 from ..core.guard import guarded
@@ -129,7 +130,8 @@ def hold_lines(held: dict) -> list[dict]:
         if info.get("stopped"):
             text = f"Stopped · {host} kept asking to wait · {n} waiting"
         else:
-            text = f"{host} asked to wait · {n} chapter(s) continue by themselves"
+            text = (f"{host} asked to wait · {plural(n, 'chapter')} "
+                    f"{verb(n, 'continues by itself', 'continue by themselves')}")
         lines.append({"key": str(key), "host": host, "text": text,
                       "stopped": bool(info.get("stopped"))})
     return [{k: v for k, v in line.items() if k != "host"}
@@ -478,9 +480,10 @@ class DownloadsViewModel(QObject):
         counts = self._controller.worker.download_counts()
         n = int(counts.get("running") or 0) + int(counts.get("waiting") or 0)
         listing = int(counts.get("listing") or 0)
-        message = f"{n} chapter(s) are downloading or waiting."
+        message = f"{plural(n, 'chapter')} {verb(n, 'is', 'are')} downloading or waiting."
         if listing:
-            message += f" {listing} download request(s) still listing chapters queue nothing."
+            message += (f" {plural(listing, 'download request')} still listing chapters "
+                        f"{verb(listing, 'queues', 'queue')} nothing.")
         message += " Chapters already saved stay."
         if self._dialogs is None:
             self._cancel_all_now()
@@ -513,7 +516,8 @@ class DownloadsViewModel(QObject):
         if had_rows and self._rows.count == 0:
             self.emptied.emit()
         if cleared:
-            self._toast(f"Cleared {cleared} failed row(s). Their records are kept.", "info")
+            self._toast(f"Cleared {plural(cleared, 'failed row')}. "
+                        f"{verb(cleared, 'Its record is', 'Their records are')} kept.", "info")
         self._refresh()
 
     @Slot(str)

@@ -310,7 +310,7 @@ def test_up_next_and_hold_lines(qtbot, page, downloading, quick_window, find, na
     assert up_next.property("font").pixelSize() == 13
     (line,) = _visible(named_items, page, "holdText")
     assert line.property("text") == (
-        "mangadex.org asked to wait · 6 chapter(s) continue by themselves")
+        "mangadex.org asked to wait · 6 chapters continue by themselves")
     assert _visible(named_items, page, "holdResume") == []
     assert_quiet(quick_window)
 
@@ -344,8 +344,7 @@ def test_clear_failed_replaces_the_buttons(qtbot, page, downloading, quick_windo
     assert find(page, "downloadsPause").property("visible") is False
     assert find(page, "downloadsCancelAll").property("visible") is False
     _click(quick_window, clear)
-    assert downloading.toasts == [("Cleared 1 failed row(s). Their records are kept.",
-                                   "info")]
+    assert downloading.toasts == [("Cleared 1 failed row. Its record is kept.", "info")]
     qtbot.waitUntil(lambda: find(page, "downloadsActions").property("visible") is False,
                     timeout=2000)
     assert_quiet(quick_window)

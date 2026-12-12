@@ -144,7 +144,7 @@ class Details:
 
 def _state():
     state = State()
-    state.add("check", "Found 2 new chapter(s)", NOW - timedelta(days=1), read=True)
+    state.add("check", "Found 2 new chapters", NOW - timedelta(days=1), read=True)
     state.add("download", "Blue Lock chapter 12 saved", NOW - timedelta(hours=3))
     state.add("error", "Check failed: Blue Lock - timed out", NOW - timedelta(hours=1),
               details="Traceback: timed out after 30 s")
@@ -296,7 +296,7 @@ def test_empty_texts(made):
     made.show()
     assert made.vm.emptyText == "All caught up. New chapters and download events appear here."
     assert (made.vm.canClear, made.vm.canMarkRead) == (False, False)
-    made.state.add("check", "Found 1 new chapter(s)", NOW)
+    made.state.add("check", "Found 1 new chapter", NOW)
     made.vm._controller.notifier.changed()
     made.send()
     made.vm._refresh_timer.fire()

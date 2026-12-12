@@ -99,8 +99,8 @@ def test_the_notifications_list_holds_the_newest_hundred(qtbot, noting, quick_wi
     from memanga.gui.quick.viewmodels.notifications import LIMIT
 
     for n in range(NOTIFICATIONS):
-        noting.state.add("check", f"Found {n} new chapter(s)", NOW - timedelta(minutes=n),
-                         read=True)
+        noting.state.add("check", f"Found {n} new chapter{'' if n == 1 else 's'}",
+                         NOW - timedelta(minutes=n), read=True)
     noting.state.log.sort(key=lambda e: e["timestamp"])
     page = _open_notifications(qtbot, quick_window, find)
     rows = _notification_rows(qtbot, named_items, page, LIMIT)
