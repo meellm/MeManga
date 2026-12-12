@@ -34,9 +34,11 @@ probes the content (pinned_reader is told the format by the leading
 bytes), and Qt's image loader, paint engine and GUI thread pool (smooth
 scaling) are first used on the GUI thread (warm_image_loader, called by
 PageLoader and ChapterIndexer); the rules are in
-providers/image_readers.py. Qt PDF objects, which the workers and the
-render lane's thread make and connect while holding the interpreter
-lock, are not covered by these rules.
+providers/image_readers.py. The render lane's host thread makes no Qt
+object that connects and makes no connection: the page renderer is made
+and connected on the GUI thread and handed to it. Qt PDF documents are
+made on worker threads and on the host thread; they take no signal/slot
+mutex.
 """
 
 from __future__ import annotations
@@ -58,8 +60,8 @@ from urllib.parse import unquote
 from xml.etree import ElementTree
 
 import shiboken6
-from PySide6.QtCore import (QBuffer, QByteArray, QIODevice, QObject, QSize,
-                            Qt, QThread, Signal, Slot)
+from PySide6.QtCore import (QBuffer, QByteArray, QCoreApplication, QIODevice,
+                            QObject, QSize, Qt, QThread, Signal, Slot)
 from PySide6.QtGui import QImage, QImageReader, QPainter, QPixmap
 
 from ....image_limits import (MAX_PAGE_PIXELS, ImageTooLargeError,
@@ -1162,6 +1164,7 @@ class _RenderJob:
         self.image: Optional[QImage] = None
         self.error: Optional[str] = None
         self.abandoned = False
+        self.refused = False  # its lane retired: the worker renders it
 
     def is_stale(self) -> bool:
         if self._stale is None:
@@ -1219,7 +1222,7 @@ def _stop_lanes_at_exit():
 
 
 def _new_pdf_renderer():
-    """The lane's page renderer, made on its host thread."""
+    """The lane's page renderer, made on the GUI thread (module notes)."""
     from PySide6.QtPdf import QPdfPageRenderer
     return QPdfPageRenderer()
 
@@ -1266,17 +1269,10 @@ class _LaneBridge(QObject):
             self._end_active(error="Qt PDF render lane failed")
 
     def _start(self, job: _RenderJob):
-        from PySide6.QtPdf import QPdfPageRenderer
         self._active = job
         try:
             _QT_PDF_LANE.acquire()
             self._holds_lane = True
-            if self._renderer is None:
-                renderer = _new_pdf_renderer()
-                renderer.setRenderMode(
-                    QPdfPageRenderer.RenderMode.MultiThreaded)
-                renderer.pageRendered.connect(self._on_rendered)
-                self._renderer = renderer
             if job.data is not None:
                 self._buf = _pdf_buffer(job.data)
                 self._doc = _open_qt_pdf(self._buf)
@@ -1289,9 +1285,11 @@ class _LaneBridge(QObject):
             if request_id and request_id <= self._last_id:
                 # An earlier request with the same page, size and options
                 # is still pending in the renderer and was never answered:
-                # this one would never be rendered. Start a new renderer.
+                # this one would never be rendered. The renderer goes, the
+                # lane retires: later pages render on the decode workers.
                 self._lane._count("rebuilt")
                 self._drop_renderer()
+                self._lane._retire()
                 raise ValueError("Qt PDF render request was not taken")
             if not request_id:
                 raise ValueError("Qt PDF render request was not taken")
@@ -1388,17 +1386,27 @@ class PdfRenderLane:
     module registry until a wait() has seen the thread finish."""
 
     def __init__(self):
-        from PySide6.QtPdf import QPdfPageRenderer  # noqa: F401  (present)
+        from PySide6.QtPdf import QPdfPageRenderer
+        app = QCoreApplication.instance()
+        if app is None or (shiboken6.getCppPointer(QThread.currentThread())
+                           != shiboken6.getCppPointer(app.thread())):
+            raise RuntimeError("the PDF render lane is made on the GUI thread")
         self._jobs: deque = deque()
         self._jobs_lock = threading.Lock()
-        self._closed = False
+        self._closed = self._retired = False
         self._stats = dict.fromkeys(
             ("submitted", "requested", "rendered", "finished", "failed",
              "abandoned", "rebuilt"), 0)
         thread = QThread()
         thread.setObjectName(LANE_THREAD_NAME)
         bridge = _LaneBridge(self)
+        # Made and connected here, then handed over (module notes).
+        renderer = _new_pdf_renderer()
+        renderer.setRenderMode(QPdfPageRenderer.RenderMode.MultiThreaded)
+        renderer.pageRendered.connect(bridge._on_rendered)
+        bridge._renderer = renderer
         bridge.moveToThread(thread)
+        renderer.moveToThread(thread)
         self._thread = thread
         self._bridge = bridge
         thread.start()
@@ -1416,7 +1424,7 @@ class PdfRenderLane:
 
     def stats(self) -> Dict[str, int]:
         """Counts of jobs submitted, renders requested and delivered, and
-        jobs finished, failed, abandoned; renderer rebuilds."""
+        jobs finished, failed, abandoned; renderers dropped (it retired)."""
         with self._jobs_lock:
             return dict(self._stats)
 
@@ -1434,15 +1442,16 @@ class PdfRenderLane:
         job = _RenderJob(None if data is not None else Path(ref.source),
                          data, 0 if data is not None else ref.page,
                          (ref.width, ref.height), stale)
-        if not self._submit(job):
-            if job.is_stale():
-                raise _RenderAbandoned()
-            return None
-        while not job.done.wait(LANE_WAIT_SLICE_S):
+        taken = self._submit(job)
+        while taken and not job.done.wait(LANE_WAIT_SLICE_S):
             if self._thread.isFinished():
                 # Nobody is left to answer it.
                 self._finish(job, error="Qt PDF render lane stopped",
                              abandoned=job.is_stale())
+        if not taken or job.refused:
+            if job.is_stale():
+                raise _RenderAbandoned()
+            return None
         if job.abandoned:
             raise _RenderAbandoned()
         if job.error is not None:
@@ -1472,12 +1481,21 @@ class PdfRenderLane:
 
     def _submit(self, job: _RenderJob) -> bool:
         with self._jobs_lock:
-            if self._closed or self._thread.isFinished():
+            if self._closed or self._retired or self._thread.isFinished():
                 return False
             self._jobs.append(job)
             self._stats["submitted"] += 1
         self._wake()
         return True
+
+    def _retire(self):
+        """No more jobs; queued ones are refused (their workers render)."""
+        with self._jobs_lock:
+            self._retired = True
+            while self._jobs:
+                job = self._jobs.popleft()
+                job.refused = True
+                job.done.set()
 
     def _wake(self):
         try:

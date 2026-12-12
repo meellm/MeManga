@@ -1,4 +1,5 @@
-"""Image reads, scales and paints on worker threads never wait for Qt's
+"""Image reads, scales and paints, and Qt PDF work, on worker threads
+(and on the PDF render lane's host thread) never wait for Qt's
 signal/slot mutexes while they keep the interpreter lock.
 
 The GUI thread holds two of those mutexes while a model reset fires a
@@ -48,9 +49,11 @@ def _run(case: str, folder: Path, timeout: float) -> tuple[int | None, str, str]
 # Work that must be stuck while the locks are held: a reader that probes
 # the content (as every reader once did), and the scale and paint cases
 # without the application's warm-up (Qt then builds its GUI thread pool
-# or its paint engine on the worker). Each shows the hold reaches what
-# the matching case below checks.
-CONTROLS = ["control", "scale-cold", "paint-cold"]
+# or its paint engine on the worker), and the PDF page renderer made off
+# the GUI thread (its constructor connects; the lane's host thread once
+# made it). Each shows the hold reaches what the matching case below
+# checks.
+CONTROLS = ["control", "scale-cold", "paint-cold", "pdf-renderer-cold"]
 
 
 @pytest.mark.parametrize("case", CONTROLS)
@@ -73,6 +76,12 @@ EXPECTED = {
                                        "converted": [1000, 1500], "cover": [120, 180]},
     "paint": lambda result: result == {"white": [800, 1200], "placeholder": [120, 180],
                                        "saved": True},
+    # Qt PDF documents take no pool mutex: sized at 150 dpi (60 x 40 pt),
+    # rendered from the file and from a buffer.
+    "pdf-index": lambda result: result == {"index": [125, 83]},
+    "pdf-inline": lambda result: result == {"file": [60, 40], "buffer": [60, 40]},
+    # The lane's host thread starts a job without making the renderer.
+    "pdf-lane": lambda result: result == {"requested": 1},
 }
 
 

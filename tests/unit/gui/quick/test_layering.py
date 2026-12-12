@@ -264,6 +264,76 @@ def test_the_image_read_check_finds_each_probing_read():
     assert _image_read_problems("r = QImageReader(path)", IMAGE_READERS) == []
 
 
+def _pdf_renderer_problems(source: str, relative: str) -> list[str]:
+    """Qt PDF page renderers made or connected off the GUI thread: a
+    QPdfPageRenderer made outside _new_pdf_renderer, _new_pdf_renderer
+    called outside PdfRenderLane.__init__, and a connect() in a
+    _LaneBridge method other than __init__ (those run on the render
+    lane's host thread; page_files.py's notes say why)."""
+    problems = []
+
+    def visit(node, owner, function):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                visit(child, child.name, None)
+                continue
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                visit(child, owner, child.name)
+                continue
+            if isinstance(child, ast.Call):
+                func = child.func
+                name = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+                where = f"{relative}:{child.lineno}"
+                if name == "QPdfPageRenderer" and function != "_new_pdf_renderer":
+                    problems.append(f"{where} makes a QPdfPageRenderer (use _new_pdf_renderer)")
+                elif name == "_new_pdf_renderer" and (owner, function) != ("PdfRenderLane",
+                                                                          "__init__"):
+                    problems.append(f"{where} makes the page renderer off the GUI thread")
+                elif name == "connect" and owner == "_LaneBridge" and function != "__init__":
+                    problems.append(f"{where} connects on the render lane's host thread")
+            visit(child, owner, function)
+
+    visit(ast.parse(source), None, None)
+    return problems
+
+
+def test_the_pdf_page_renderer_is_made_and_connected_on_the_gui_thread():
+    import inspect
+
+    from memanga.gui.quick.reader import page_files
+
+    problems = []
+    for path in _quick_files():
+        relative = path.relative_to(QUICK).as_posix()
+        problems += _pdf_renderer_problems(path.read_text(encoding="utf-8"), relative)
+    assert problems == []
+    made_in = inspect.getsource(page_files.PdfRenderLane.__init__)
+    assert "_new_pdf_renderer()" in made_in and "pageRendered.connect(" in made_in
+
+
+def test_the_pdf_renderer_check_finds_each_place_off_the_gui_thread():
+    source = "\n".join([
+        "def _new_pdf_renderer():",
+        "    return QPdfPageRenderer()",
+        "class PdfRenderLane:",
+        "    def __init__(self):",
+        "        renderer = _new_pdf_renderer()",
+        "        renderer.pageRendered.connect(bridge._on_rendered)",
+        "class _LaneBridge(QObject):",
+        "    def __init__(self, lane):",
+        "        self.wake.connect(self._pump)",
+        "    def _start(self, job):",
+        "        renderer = _new_pdf_renderer()",
+        "        renderer.pageRendered.connect(self._on_rendered)",
+        "        other = QtPdf.QPdfPageRenderer()",
+        "def worker():",
+        "    return QPdfPageRenderer()",
+    ])
+    problems = _pdf_renderer_problems(source, "reader/x.py")
+    assert [p.split(" ", 1)[0] for p in problems] == [
+        "reader/x.py:11", "reader/x.py:12", "reader/x.py:13", "reader/x.py:15"]
+
+
 # ── the removed widget interface ────────────────────────────────────
 
 REMOVED = [GUI / "app.py", GUI / "focus.py", GUI / "pages", GUI / "components", GUI / "theme",

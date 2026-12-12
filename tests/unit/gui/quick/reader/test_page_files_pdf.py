@@ -1697,12 +1697,13 @@ class TestPdfRenderLane:
         assert all(destroyed)
         assert _open_fds(pdf) == 0 and _open_fds(bad_file) == 0
 
-    def test_a_reused_request_fails_its_job_and_rebuilds_the_renderer(
-            self, qapp, qtbot, tmp_path, monkeypatch):
+    def test_a_reused_request_fails_its_job_and_retires_the_lane(
+            self, qapp, qtbot, tmp_path, monkeypatch, python_renders):
         # 15 (N3): a renderer that answers with the id of a request still
         # pending (Qt does so for one that was never rendered) would leave
-        # the job unanswered forever: it fails at once, and the next job
-        # renders on a new renderer.
+        # the job unanswered forever: it fails at once, the renderer goes
+        # and the lane retires (a renderer is made only on the GUI
+        # thread); the next page renders on a decode worker.
         from PySide6.QtPdf import QPdfPageRenderer
         from memanga.gui.quick.reader import page_files as rp
         pdf = _vector_pdf(tmp_path / "v.pdf", count=3)
@@ -1734,13 +1735,15 @@ class TestPdfRenderLane:
                 assert _no_job_counts(files, pdf)
             assert [got[i][2] for i in range(3)] == [
                 "ok", rp.DECODE_FAILED, "ok"]
-            assert made == ["Reusing", "QPdfPageRenderer"]
+            assert made == ["Reusing"]
+            assert len(python_renders) == 1
+            assert python_renders[0].startswith("memanga-reader")
             lane = loader._lane
             assert lane.thread.isRunning()
             stats = lane.stats()
             assert stats["rebuilt"] == 1
             assert stats["failed"] == 1
-            assert stats["requested"] == stats["rendered"] == 2
+            assert stats["requested"] == stats["rendered"] == 1
             assert _open_fds(pdf) == 0
         finally:
             loader.shutdown()
