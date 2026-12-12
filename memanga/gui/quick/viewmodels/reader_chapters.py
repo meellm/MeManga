@@ -370,10 +370,12 @@ class ReaderChaptersMixin:
             self._nav.openReader(self._session.title, chapter)
 
     def _change_chapter(self, direction: int, *, say: bool) -> None:
-        """N, P and the panels' buttons: an open or failed chapter of a
-        library series. N without a next chapter says so (``say``)."""
+        """N, P and the panels' buttons: an opening, open or failed chapter
+        of a library series. N without a next chapter says so (``say``).
+        A chapter still opening is left as by Back: its open is ended by
+        the next one and it is neither read nor the reading progress."""
         session = self._session
-        if session.state not in (OPEN, FAILED):
+        if session.state not in (OPENING, OPEN, FAILED):
             return
         if self._neighbour(direction) is not None:
             self._cross(direction)

@@ -13,12 +13,15 @@ from PySide6.QtCore import Qt
 
 from memanga.gui.quick.reader.layout import Anchor
 from memanga.gui.quick.reader.position import Saved
-from memanga.gui.quick.reader.session import FAILED, OPEN
+from memanga.gui.quick.reader.session import FAILED, IDLE, OPEN, OPENING, ReaderSession
 from memanga.gui.quick.reader.window import PageWindow
+from memanga.gui.quick.seams.read_online import FakeReadOnline
 from memanga.gui.quick.viewmodels.reader import ReaderViewModel
 
 from .conftest import FakeNav
 from .reader.page_fakes import FakeLoader, pages
+from .reader.page_files import write_pages
+from .reader.test_session import MANGA, TITLE, quick_open  # noqa: F401
 from .test_reader_vm import LIBRARY, NONE, FakeSession, _activate
 
 _K = Qt.Key
@@ -342,6 +345,128 @@ def test_n_works_on_a_failed_chapter(controller):
     r.session.show(FAILED, failure="gone")
     r.vm.key(N, NONE, False)
     assert _opened(r) == [("openReader", "Berserk", "13")]
+    r.vm.close()
+
+
+# ── changing the chapter while it opens (S113) ──────────────────────
+
+ONLINE_MANGA = dict(MANGA, url="https://mangadex.org/title/test-manga", source="mangadex.org")
+PAGE_DOWN = _K.Key_PageDown.value
+
+
+class RoutingNav(FakeNav):
+    """As ``Nav.openReader`` on the reader page: the reader is activated
+    again with the chapter asked for."""
+
+    def openReader(self, key, chapter):
+        super().openReader(key, chapter)
+        self._hook("reader", 0)({"mangaKey": key, "chapter": chapter,
+                                 "settingsTab": "general"})
+
+
+def _online_reader(controller, tmp_path):
+    """A view model with a real session on chapter 5 of TITLE read online
+    (4 to 7 listed, none on disk); the seam holds every answer."""
+    folder = tmp_path / "online"
+    write_pages(folder, 3)
+    controller.config.set("manga", [dict(ONLINE_MANGA)])
+    controller.state.set_available_chapters(TITLE, [
+        {"number": n, "title": "", "source": "mangadex.org", "source_url": "",
+         "url": f"https://mangadex.org/chapter/{n}"} for n in ("4", "5", "6", "7")])
+    seam = FakeReadOnline(folder)
+    seam.hold = True
+    session = ReaderSession(controller, read_online=seam, online_defer=lambda _fn: None)
+    nav = RoutingNav()
+    window = PageWindow(None, loader=FakeLoader(), defer=lambda _fn: None)
+    vm = ReaderViewModel(controller, nav, session=session, window=window,
+                         defer=lambda _fn: None)
+    vm.viewport(1100, 696, 1.0)
+    _activate(nav, TITLE, "5")
+    return SimpleNamespace(vm=vm, session=session, seam=seam, nav=nav, folder=folder)
+
+
+def test_n_while_a_chapter_opens_online_leaves_it(controller, tmp_path, quick_open):
+    r = _online_reader(controller, tmp_path)
+    vm, session, seam, state = r.vm, r.session, r.seam, controller.state
+    assert session.state == OPENING and session.pages == []
+    assert seam.opens == [(TITLE, "5")]
+    assert (vm.hasPrevious, vm.hasNext) == (True, True)
+    late = [seam._last]
+    assert vm.key(N, NONE, False) is True
+    assert _opened(r) == [("openReader", TITLE, "6")]
+    assert (session.chapter, session.state) == ("6", OPENING)
+    assert seam.opens == [(TITLE, "5"), (TITLE, "6")] and seam.cancelled == [1]
+    late.append(seam._last)
+    assert vm.key(N, NONE, False) is True
+    assert _opened(r)[-1] == ("openReader", TITLE, "7")
+    assert session.chapter == "7" and seam.cancelled == [1, 2]
+    for token, page, _ended in late:  # pages for 5 and 6 arrive late
+        page(token, 0, 3, r.folder / "001.jpg", 200, 300)
+    assert (session.chapter, session.state, session.pages) == ("7", OPENING, [])
+    assert not state.is_chapter_read(TITLE, "5") and not state.is_chapter_read(TITLE, "6")
+    # Nothing written: the entry's progress keeps its unset values.
+    progress = state.get_reading_progress(TITLE)
+    assert (progress.get("last_chapter"), progress.get("last_read")) == (None, None)
+    seam.give_page(0, 3, r.folder / "001.jpg", 200, 300)  # chapter 7's first page
+    assert (session.chapter, session.state) == ("7", OPEN)
+    assert state.get_reading_progress(TITLE)["last_chapter"] == "7"
+    vm.close()
+
+
+def _opening(controller, **kwargs):
+    """A reader whose chapter 12 is opening again (no page yet; a chapter
+    on disk being indexed or one read online look the same here)."""
+    r = _reader(controller, **kwargs)
+    r.session.show(OPENING, pages=[])
+    assert r.vm.state == OPENING
+    return r
+
+
+def test_n_and_p_change_the_chapter_while_it_opens(controller):
+    r = _opening(controller, neighbours=NEIGHBOURS)
+    assert (r.vm.hasPrevious, r.vm.hasNext) == (True, True)
+    assert r.vm.key(N, NONE, False) is True
+    assert r.vm.key(P, NONE, False) is True
+    r.vm.nextChapter()
+    r.vm.previousChapter()
+    assert _opened(r) == [("openReader", "Berserk", "13"), ("openReader", "Berserk", "11")] * 2
+    r.vm.close()
+
+
+@pytest.mark.parametrize("later, text", [(False, "You are caught up"),
+                                         (True, "The next chapter is not downloaded")])
+def test_n_on_the_last_chapter_while_it_opens_says_so(controller, later, text):
+    r = _opening(controller, neighbours={-1: "11"}, later=later)
+    assert r.vm.key(N, NONE, False) is True
+    assert r.vm.noticeText == text and _opened(r) == []
+    r.vm.close()
+
+
+def test_reading_keys_while_a_chapter_opens_move_nothing(controller):
+    r = _opening(controller, neighbours=NEIGHBOURS)
+    for key in (END, HOME, SPACE, PAGE_DOWN, END, SPACE):
+        r.now[0] += 0.5
+        assert r.vm.key(key, NONE, False) is True
+    assert _opened(r) == [] and r.vm.noticeText == ""
+    r.vm.close()
+
+
+def test_a_held_n_or_p_changes_no_chapter(controller):
+    r = _opening(controller, neighbours=NEIGHBOURS)
+    assert r.vm.key(N, NONE, True) is False
+    assert r.vm.key(P, NONE, True) is False
+    r.session.show(OPEN, pages=pages(3))
+    assert r.vm.key(N, NONE, True) is False
+    assert _opened(r) == []
+    r.vm.close()
+
+
+def test_n_does_nothing_without_a_chapter(controller):
+    r = _reader(controller, neighbours=NEIGHBOURS)
+    r.session.show(IDLE, pages=[])
+    assert r.vm.key(N, NONE, False) is True
+    r.vm.nextChapter()
+    assert _opened(r) == [] and r.vm.noticeText == ""
     r.vm.close()
 
 
