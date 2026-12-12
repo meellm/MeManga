@@ -227,7 +227,7 @@ def _settings(qapp, browser):
     scheduler = Scheduler()
     vm = SettingsViewModel(
         controller, Nav(), None, pickers=FakePickers(),
-        mail={"override_of": lambda: None, "stored_of": lambda cfg: ""},
+        mail={"override_of": lambda: None, "stored_of": lambda cfg, **_: ("", False)},
         advanced={"shell": Shell(), "scraper_updates": Scrapers(),
                   "daily_check": SimpleNamespace(reschedule=lambda: None),
                   "install": scheduler.install, "remove": scheduler.remove,

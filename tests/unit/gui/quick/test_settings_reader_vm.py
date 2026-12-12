@@ -41,7 +41,8 @@ def made(qapp, controller, appearance, event_bus):
 
     event_bus.subscribe(reader.READ_ONLINE_EVENT, heard)
     vm = SettingsViewModel(controller, Nav(), None, pickers=FakePickers(), appearance=appearance,
-                           mail={"override_of": lambda: None, "stored_of": lambda cfg: ""})
+                           mail={"override_of": lambda: None,
+                                 "stored_of": lambda cfg, **_: ("", False)})
     found = SimpleNamespace(vm=vm, r=vm.reader, config=controller.config,
                             appearance=appearance, events=events, bus=event_bus)
     yield found
@@ -179,7 +180,8 @@ def test_a_closed_settings_page_and_its_reader_tab_go_with_the_last_reference(
     gc.disable()
     try:
         vm = SettingsViewModel(controller, Nav(), None, appearance=appearance,
-                               mail={"override_of": lambda: None, "stored_of": lambda cfg: ""})
+                               mail={"override_of": lambda: None,
+                                     "stored_of": lambda cfg, **_: ("", False)})
         vm.set("read_online", False)
         vm.save()
         vm.resetToDefaults()

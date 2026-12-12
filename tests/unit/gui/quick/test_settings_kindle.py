@@ -175,7 +175,7 @@ def test_test_inputs_order_of_problems():
         return None
 
     def nothing(cfg):
-        return ""
+        return "", False
 
     def problem(draft, typed="", need_kindle=True):
         inputs, text, key = kindle.test_inputs(draft, typed, config, need_kindle=need_kindle,
@@ -200,7 +200,7 @@ def test_test_inputs_take_the_values_as_typed():
                    smtp_timeout="12")
     inputs, text, key = kindle.test_inputs(draft, f" {SECRET} ", KindleConfig(),
                                            need_kindle=True, override_of=lambda: None,
-                                           stored_of=lambda cfg: "stored")
+                                           stored_of=lambda cfg: ("stored", False))
     assert (text, key) == ("", "")
     assert inputs == kindle.TestInputs(kindle="me@kindle.com", sender="me@mail.example",
                                        server="smtp.mail.example", port=465, password=SECRET,
@@ -209,7 +209,7 @@ def test_test_inputs_take_the_values_as_typed():
     inputs, _text, _key = kindle.test_inputs({**draft, "smtp_timeout": "900"}, SECRET,
                                              KindleConfig(), need_kindle=False,
                                              override_of=lambda: None,
-                                             stored_of=lambda cfg: "")
+                                             stored_of=lambda cfg: ("", False))
     assert inputs.timeout == 60
 
 
@@ -218,7 +218,8 @@ def test_the_environment_password_wins_and_is_named():
     draft = _draft(sender_email="me@mail.example")
     inputs, text, _key = kindle.test_inputs(
         draft, "typed", KindleConfig(), need_kindle=False,
-        override_of=lambda: (SMTP_PASSWORD_ENV, "from-env"), stored_of=lambda cfg: "stored")
+        override_of=lambda: (SMTP_PASSWORD_ENV, "from-env"),
+        stored_of=lambda cfg: ("stored", False))
     assert text == ""
     assert (inputs.password, inputs.override) == ("from-env", SMTP_PASSWORD_ENV)
     assert kindle.override_name(lambda: (SMTP_PASSWORD_ENV, "from-env")) == SMTP_PASSWORD_ENV
@@ -231,7 +232,8 @@ def test_an_unusable_variable_is_a_problem():
 
     inputs, text, key = kindle.test_inputs(_draft(sender_email="me@mail.example"), "typed",
                                            KindleConfig(), need_kindle=False,
-                                           override_of=broken, stored_of=lambda cfg: "")
+                                           override_of=broken,
+                                           stored_of=lambda cfg: ("", False))
     assert inputs is None
     assert text == ("The password variable cannot be used. "
                     "MEMANGA_SMTP_PASSWORD_FILE file /run/pw is empty")
@@ -246,13 +248,62 @@ def test_the_stored_password_is_used_when_none_is_typed():
 
     def stored_of(cfg):
         seen.append(cfg)
-        return "stored-password"
+        return "stored-password", False
 
     inputs, _text, _key = kindle.test_inputs(_draft(sender_email="me@mail.example"), "  ",
                                              config, need_kindle=False,
                                              override_of=lambda: None, stored_of=stored_of)
     assert inputs.password == "stored-password"
     assert seen == [config]
+    # A typed password does not read the stored one.
+    inputs, _text, _key = kindle.test_inputs(_draft(sender_email="me@mail.example"), "typed",
+                                             config, need_kindle=False,
+                                             override_of=lambda: None, stored_of=stored_of)
+    assert (inputs.password, seen) == ("typed", [config])
+
+
+def test_an_unread_keyring_says_so_and_asks_for_the_field():
+    draft = _draft(sender_email="me@mail.example")
+
+    def problem(stored):
+        inputs, text, key = kindle.test_inputs(draft, "", KindleConfig(), need_kindle=False,
+                                               override_of=lambda: None,
+                                               stored_of=lambda cfg: stored)
+        assert inputs is None
+        return text, key
+
+    assert problem(("", True)) == (kindle.UNREAD_PASSWORD, "app_password")
+    assert problem(("", False)) == (kindle.NEED_PASSWORD, "app_password")
+    # A password the config file still holds is used: nothing is missing.
+    inputs, text, _key = kindle.test_inputs(draft, "", KindleConfig(), need_kindle=False,
+                                            override_of=lambda: None,
+                                            stored_of=lambda cfg: ("from-file", False))
+    assert (inputs.password, text) == ("from-file", "")
+
+
+def test_the_stored_state_never_asks_for_a_prompt():
+    config = KindleConfig()
+    calls = []
+
+    def stored_of(answer):
+        def read(cfg, **kwargs):
+            calls.append((cfg, kwargs))
+            return answer
+        return read
+
+    assert kindle.stored_state(config, stored_of(("kept", False))) == "saved"
+    assert kindle.stored_state(config, stored_of(("", False))) == "none"
+    assert kindle.stored_state(config, stored_of(("", True))) == "unread"
+    assert calls == [(config, {"prompt": False})] * 3
+
+
+def test_the_stored_state_reads_the_keyring_through_the_gateway(memory_keyring, monkeypatch):
+    monkeypatch.delenv("MEMANGA_SMTP_PASSWORD", raising=False)
+    monkeypatch.delenv("MEMANGA_SMTP_PASSWORD_FILE", raising=False)
+    config = KindleConfig()
+    assert kindle.stored_state(config) == "none"
+    memory_keyring.set_password("memanga", "app_password", "kept")
+    assert kindle.stored_state(config) == "saved"
 
 
 # 10
@@ -275,7 +326,8 @@ def test_result_texts():
 def test_no_text_built_here_contains_the_password():
     draft = _draft(kindle_email="me@kindle.com", sender_email="me@mail.example")
     texts = [kindle.test_inputs({**draft, key: ""}, SECRET, KindleConfig(), need_kindle=True,
-                                override_of=lambda: None, stored_of=lambda cfg: SECRET)[1]
+                                override_of=lambda: None,
+                                stored_of=lambda cfg: (SECRET, False))[1]
              for key in ("kindle_email", "sender_email", "smtp_server", "smtp_port")]
     texts += [kindle.result_text(error, action)[0]
               for error in (None, EmailAuthError(SECRET), EmailTimeoutError(SECRET))
@@ -284,6 +336,6 @@ def test_no_text_built_here_contains_the_password():
     assert all(SECRET not in text for text in texts)
     inputs, _text, _key = kindle.test_inputs(draft, SECRET, KindleConfig(), need_kindle=True,
                                              override_of=lambda: None,
-                                             stored_of=lambda cfg: "")
+                                             stored_of=lambda cfg: ("", False))
     assert SECRET not in repr(kindle.take_answer())
     assert inputs.password == SECRET

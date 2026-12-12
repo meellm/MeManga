@@ -6,6 +6,7 @@ Everything every test needs lives here:
 - An isolated temp HOME so config/state never touch the user's real
   ~/.config/memanga
 - A clean QSettings instance per test
+- An in-memory keyring per test, and none in the processes tests start
 - Helpers to build mock manga + mock scrapers
 """
 
@@ -27,6 +28,13 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # Force the Geist warning off — clutters every test run.
 os.environ.setdefault("QT_LOGGING_RULES", "qt.qpa.*=false")
+# No test may reach the system keyring: a locked one opens a prompt and
+# waits for it. Child processes inherit the null backend; in this process
+# every test gets an in-memory keyring (memory_keyring below).
+os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
+
+from keyring import backend as _keyring_backend  # noqa: E402 (after the variable)
+from keyring.errors import PasswordDeleteError  # noqa: E402
 
 
 # Make `memanga` importable when pytest is invoked from the repo root.
@@ -122,6 +130,41 @@ def _reset_scraper_cache():
     if base is not None:
         base.reset_request_spacing()
         base.reset_source_refusals()
+
+
+class MemoryKeyring(_keyring_backend.KeyringBackend):
+    """A keyring that keeps secrets in ``values``, keyed by (service, name)."""
+
+    priority = 1
+
+    def __init__(self):
+        super().__init__()
+        self.values = {}
+
+    def get_password(self, service, username):
+        return self.values.get((service, username))
+
+    def set_password(self, service, username, password):
+        self.values[(service, username)] = password
+
+    def delete_password(self, service, username):
+        if self.values.pop((service, username), None) is None:
+            raise PasswordDeleteError("no such password")
+
+
+@pytest.fixture(autouse=True)
+def memory_keyring():
+    """Every test reads and writes an empty in-memory keyring, never the
+    system one; the keyring gateway forgets an unanswered call after it."""
+    import keyring
+    previous = keyring.get_keyring()
+    store = MemoryKeyring()
+    keyring.set_keyring(store)
+    yield store
+    keyring.set_keyring(previous)
+    gateway = sys.modules.get("memanga.keyring_access")
+    if gateway is not None:
+        gateway.reset()
 
 
 # ─────────────────────────────────────────────────────────────────────────

@@ -1,8 +1,9 @@
 """The Kindle & email tab's settings as data (the widget's delivery mode
 and scope of ``_build_general``, ``_build_email``, the email part of
 ``_save`` and the inputs and results of its two mail tests): the fields
-with their checks, what a test needs and what its outcome is called, and
-the notice when no keyring holds the app password. No Qt here.
+with their checks, what a test needs and what its outcome is called,
+whether a saved app password could be read, and the notice when no
+keyring holds it. No Qt here.
 
 The app password is a field like the others while it is typed; loading
 gives "" (the stored one is never read back), an empty field keeps the
@@ -13,8 +14,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from ....config import (AppPasswordError, app_password_override, get_app_password,
-                        set_app_password)
+from ....config import (AppPasswordError, app_password_override, set_app_password,
+                        stored_app_password)
 from ....email_settings import proposed_kindle_scope
 from ....emailer import EmailAuthError, EmailTimeoutError
 from . import settings_fields
@@ -39,6 +40,8 @@ NEED_KINDLE = "Fill in the Kindle address."
 NEED_SENDER = "Fill in the address to send from."
 NEED_SERVER = "Fill in the mail server."
 NEED_PASSWORD = "Enter the app password."
+UNREAD_PASSWORD = ("The saved app password could not be read. Unlock your keyring and try again, "
+                   "or type the password.")
 BAD_VARIABLE = "The password variable cannot be used. {}"
 
 SIGNED_IN = "Signed in"
@@ -201,12 +204,23 @@ def _whole_in(value: Any, low: int, high: int, default: int) -> int:
     return number if number is not None and low <= number <= high else default
 
 
+def stored_state(config: Any,
+                 stored_of: Callable[..., tuple[str, bool]] = stored_app_password) -> str:
+    """Whether a password is saved: "saved", "none", or "unread" when the
+    keyring did not answer or is locked. Never opens a keyring prompt."""
+    password, unread = stored_of(config, prompt=False)
+    if password:
+        return "saved"
+    return "unread" if unread else "none"
+
+
 def test_inputs(draft: dict, typed_password: str, config: Any, *, need_kindle: bool,
                 override_of: Callable[[], Any] = app_password_override,
-                stored_of: Callable[[Any], str] = get_app_password,
+                stored_of: Callable[..., tuple[str, bool]] = stored_app_password,
                 ) -> tuple[TestInputs | None, str, str]:
     """(inputs, "", "") for a test with the drafted values, or (None, the
-    problem, the key of the field to focus or "")."""
+    problem, the key of the field to focus or ""). ``stored_of`` gives
+    ``(password, unread)`` (:func:`memanga.config.stored_app_password`)."""
     kindle = str(draft.get("kindle_email") or "").strip()
     sender = str(draft.get("sender_email") or "").strip()
     server = str(draft.get("smtp_server") or "").strip()
@@ -223,13 +237,17 @@ def test_inputs(draft: dict, typed_password: str, config: Any, *, need_kindle: b
         override = override_of()
     except AppPasswordError as error:
         return None, BAD_VARIABLE.format(error), ""
+    unread = False
     if override:
         name, password = str(override[0]), str(override[1])
     else:
         name = ""
-        password = str(typed_password or "").strip() or str(stored_of(config) or "")
+        password = str(typed_password or "").strip()
+        if not password:
+            stored, unread = stored_of(config)
+            password = str(stored or "")
     if not password:
-        return None, NEED_PASSWORD, "app_password"
+        return None, (UNREAD_PASSWORD if unread else NEED_PASSWORD), "app_password"
     tls = draft.get("smtp_tls")
     return TestInputs(
         kindle=kindle, sender=sender, server=server, port=port, password=password,

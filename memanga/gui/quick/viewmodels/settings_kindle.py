@@ -21,7 +21,7 @@ from typing import Any, Callable
 from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
-from ....config import app_password_override, get_app_password
+from ....config import app_password_override, stored_app_password
 from ....emailer import TEST_DELIVERY_NOTE, send_test_document, smtp_login
 from ....output import register_secret
 from ..core import settings_kindle as kindle
@@ -44,6 +44,9 @@ OVERRIDE_HINT = "{} is set, so it is used instead of this field."
 STORED_HINT = ("An app password from your mail provider, not your account password. One is "
                "saved; leave this empty to keep it.")
 PASSWORD_HINT = "An app password from your mail provider, not your account password."
+UNREAD_HINT = ("An app password from your mail provider, not your account password. A saved one "
+               "could not be read because the system keyring is locked or did not answer; "
+               "unlock it, or type the password here.")
 RUNNING = {"login": "Signing in…", "send": "Sending the test PDF…"}
 RUNNING_WITH = {"login": "Signing in with the password from {}…",
                 "send": "Sending the test PDF with the password from {}…"}
@@ -72,7 +75,7 @@ class KindleSettings(QObject):
                  login: Callable[..., Any] = smtp_login,
                  send: Callable[..., Any] = send_test_document,
                  override_of: Callable[[], Any] = app_password_override,
-                 stored_of: Callable[[Any], str] = get_app_password,
+                 stored_of: Callable[..., tuple[str, bool]] = stored_app_password,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._settings = weakref.ref(settings)
@@ -86,7 +89,7 @@ class KindleSettings(QObject):
         self._testing = ""
         self._result = ("", "ink3")
         self._override = ""
-        self._stored = False
+        self._stored = "none"  # kindle.stored_state: "saved", "none" or "unread"
         self._tab_values: dict = {}
         self._values = self._compute()
         settings.changed.connect(self._refresh)
@@ -95,7 +98,7 @@ class KindleSettings(QObject):
         """Build the tab: its fields join the draft, the save toast gets
         the plain-text notice. The password hint reads the environment
         here and the stored password in the background (a keyring can be
-        slow to answer)."""
+        slow to answer), without opening a keyring prompt."""
         settings = self._settings()
         if settings is None:
             return
@@ -169,13 +172,15 @@ class KindleSettings(QObject):
             return
         stored_of = self._stored_of
 
-        def work() -> bool:
-            return bool(stored_of(config))
+        def work() -> str:
+            return kindle.stored_state(config, stored_of)
 
         self._scope.run(work, self._stored_read)
 
-    def _stored_read(self, found: Any) -> None:
-        self._stored = self._stored or bool(found)
+    def _stored_read(self, state: Any) -> None:
+        # A save that stored a typed password meanwhile stays "saved".
+        if self._stored != "saved":
+            self._stored = str(state)
         self._refresh()
 
     def _start(self, action: str) -> None:
@@ -246,7 +251,7 @@ class KindleSettings(QObject):
     def _notice(self, config: Any) -> str:
         where = kindle.take_answer()
         if where:
-            self._stored = True
+            self._stored = "saved"
             self._refresh()
         if where == "config":
             return kindle.plaintext_notice(getattr(config, "config_path", ""))
@@ -275,8 +280,12 @@ class KindleSettings(QObject):
         email = kindle.emailing(draft)
         if self._override:
             password_hint = OVERRIDE_HINT.format(self._override)
+        elif self._stored == "saved":
+            password_hint = STORED_HINT
+        elif self._stored == "unread":
+            password_hint = UNREAD_HINT
         else:
-            password_hint = STORED_HINT if self._stored else PASSWORD_HINT
+            password_hint = PASSWORD_HINT
         return {
             "kindleOn": email,
             "modeHint": "" if email else LOCAL_HINT,

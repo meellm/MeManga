@@ -93,7 +93,7 @@ def kindle(quick_services, tmp_path):
     vm = SettingsViewModel(controller, quick_services.nav, quick_services.dialogs,
                            pickers=FakePickers(),
                            mail={"login": login, "send": login, "override_of": lambda: None,
-                                 "stored_of": lambda cfg: ""})
+                                 "stored_of": lambda cfg, **_: ("", False)})
     quick_services.settings_page = vm
     quick_services.appearance.setTheme("dark")
 

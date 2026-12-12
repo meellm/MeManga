@@ -39,7 +39,8 @@ def reading(quick_services, tmp_path):
     quick_services.settings_page.close()
     vm = SettingsViewModel(controller, quick_services.nav, quick_services.dialogs,
                            pickers=FakePickers(), appearance=quick_services.appearance,
-                           mail={"override_of": lambda: None, "stored_of": lambda cfg: ""})
+                           mail={"override_of": lambda: None,
+                                 "stored_of": lambda cfg, **_: ("", False)})
     quick_services.settings_page = vm
     quick_services.appearance.setTheme("dark")
     yield SimpleNamespace(vm=vm, config=config, toasts=toasts,

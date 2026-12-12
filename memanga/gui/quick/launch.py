@@ -20,6 +20,7 @@ from PySide6.QtGui import QFontDatabase, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow
 
+from ... import keyring_access
 from ..events import EventBus
 from ..network_status import NetworkMonitor, configured_endpoints, invalid_hosts
 from ..tracker_service import TrackerService
@@ -94,6 +95,10 @@ FONT_FILES = (
     "InstrumentSerif-Regular.ttf",
 )
 FONT_FAMILIES = ("Geist", "Geist Mono", "Instrument Serif")
+
+# How long the window waits for the system keyring: some reads run on the
+# GUI thread, and a locked keyring may wait for a prompt nobody answers.
+KEYRING_WAIT_S = 2.0
 
 # Settings shared with the widget interface (theme key included).
 SETTINGS_ORGANIZATION = "MeManga"
@@ -494,6 +499,7 @@ def _run(qapp, config, state, explicit_config_dir) -> int | None:
     # Decided once, before the window is made: its flags follow it. The
     # window system decides the default (MeManga's own title bar on X11).
     chrome = make_chrome(sys.platform, session, os.environ, config, settings)
+    keyring_access.set_default_wait(KEYRING_WAIT_S)
     services = build_services(config, state, settings, backend=True,
                               explicit_config_dir=explicit_config_dir, chrome=chrome)
     # Before the window: the system draws its title bar in this scheme.

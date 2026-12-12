@@ -108,7 +108,7 @@ class Mail:
         return "MeManga test document"
 
 
-def _make(qapp, *, override=None, stored=""):
+def _make(qapp, *, override=None, stored="", unread=False):
     from memanga.gui.quick.core.nav import Nav
     from memanga.gui.quick.platform.pickers import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
@@ -121,9 +121,9 @@ def _make(qapp, *, override=None, stored=""):
     mail = Mail()
     reads = []
 
-    def stored_of(config):
-        reads.append(config)
-        return stored
+    def stored_of(config, **kwargs):
+        reads.append((config, kwargs))
+        return stored, unread
 
     vm = SettingsViewModel(controller, Nav(), None, pickers=FakePickers(),
                            mail={"login": mail.login, "send": mail.send,
@@ -175,7 +175,8 @@ def test_password_hints(qapp):
     none = _make(qapp)
     none.finish()
     assert none.k.passwordHint == vm_kindle.PASSWORD_HINT
-    assert len(none.reads) == 1  # read once, in the background
+    # Read once, in the background, never opening a keyring prompt.
+    assert none.reads == [(none.config, {"prompt": False})]
     none.vm.close()
     saved = _make(qapp, stored="kept")
     assert saved.k.passwordHint == vm_kindle.PASSWORD_HINT  # not read yet
@@ -186,6 +187,42 @@ def test_password_hints(qapp):
     env.finish()
     assert env.k.passwordHint == f"{SMTP_PASSWORD_ENV} is set, so it is used instead of this field."
     env.vm.close()
+    unread = _make(qapp, unread=True)
+    unread.finish()
+    assert unread.k.passwordHint == vm_kindle.UNREAD_HINT
+    unread.vm.close()
+    env_unread = _make(qapp, override=(SMTP_PASSWORD_ENV, "from-env"), unread=True)
+    env_unread.finish()
+    assert env_unread.k.passwordHint.startswith(f"{SMTP_PASSWORD_ENV} is set")
+    env_unread.vm.close()
+
+
+def test_an_unread_keyring_is_named_when_a_test_needs_the_password(qapp):
+    found = _make(qapp, unread=True)
+    found.finish()
+    _fill(found, app_password="")
+    found.k.checkLogin()
+    assert (found.k.testText, found.k.testTone) == (kindle.UNREAD_PASSWORD, "red")
+    assert found.focus == ["app_password"]
+    assert found.worker.jobs == []
+    # The button's read may prompt (the user asked for it); it is bounded.
+    assert found.reads[-1] == (found.config, {})
+    found.vm.set("app_password", SECRET)
+    found.k.checkLogin()
+    found.finish()
+    assert found.k.testText == "Signed in"
+    found.vm.close()
+
+
+def test_a_save_after_an_unread_keyring_shows_the_saved_hint(qapp, monkeypatch):
+    monkeypatch.setattr(kindle, "set_app_password", lambda config, password: "keyring")
+    found = _make(qapp, unread=True)
+    found.finish()
+    kindle.take_answer()
+    found.vm.set("app_password", SECRET)
+    assert found.vm.save() is True
+    assert found.k.passwordHint == vm_kindle.STORED_HINT
+    found.vm.close()
 
 
 # 14

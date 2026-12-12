@@ -85,7 +85,7 @@ def _make(qapp, *, supported=True):
     daily = SimpleNamespace(reschedule=lambda: reschedules.append(1))
     vm = SettingsViewModel(
         controller, Nav(), None, pickers=FakePickers(),
-        mail={"override_of": lambda: None, "stored_of": lambda cfg: ""},
+        mail={"override_of": lambda: None, "stored_of": lambda cfg, **_: ("", False)},
         advanced={"shell": shell, "scraper_updates": scrapers, "daily_check": daily,
                   "install": scheduler.install, "remove": scheduler.remove,
                   "status": scheduler.status, "supported": lambda: supported,

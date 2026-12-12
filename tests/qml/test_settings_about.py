@@ -93,7 +93,7 @@ def about(quick_services, tmp_path):
     quick_services.settings_page.close()
     vm = SettingsViewModel(
         controller, quick_services.nav, quick_services.dialogs, pickers=FakePickers(),
-        mail={"override_of": lambda: None, "stored_of": lambda cfg: ""},
+        mail={"override_of": lambda: None, "stored_of": lambda cfg, **_: ("", False)},
         advanced={"shell": quick_services.shell, "scraper_updates": scrapers,
                   "status": lambda: None, "install": lambda *a, **k: None,
                   "remove": lambda: None, "supported": lambda: True,

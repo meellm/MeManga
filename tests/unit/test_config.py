@@ -4,6 +4,9 @@ mutation, app-password keyring helpers, persistence round-trips."""
 from __future__ import annotations
 
 import sys
+import threading
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -795,6 +798,64 @@ class TestKeyringHelpers:
         # Contract: when nothing stored in keyring AND nothing in config,
         # return the empty string (not None — Config never stores None).
         assert get_app_password(config) == ""
+
+    def test_the_test_keyring_is_in_memory(self, config, memory_keyring):
+        from memanga.config import get_app_password, set_app_password, stored_app_password
+        assert stored_app_password(config) == ("", False)
+        assert set_app_password(config, "secret-pw") == "keyring"
+        assert memory_keyring.values == {("memanga", "app_password"): "secret-pw"}
+        assert get_app_password(config) == "secret-pw"
+
+
+class TestUnansweredKeyring:
+    """A keyring that does not answer (a locked collection whose prompt
+    nobody answers): reads and saves end within the wait."""
+
+    WAIT_S = 0.5
+
+    @pytest.fixture
+    def silent_keyring(self, monkeypatch):
+        import keyring
+        from memanga import keyring_access
+        found = SimpleNamespace(release=threading.Event(), deleted=threading.Event(),
+                                calls=[])
+        keyring_access.call(lambda: None, wait=30)  # the keyring thread is up and idle
+
+        def wait_for_release(*args):
+            found.calls.append(args)
+            found.release.wait()
+
+        monkeypatch.setattr(keyring, "get_password", wait_for_release)
+        monkeypatch.setattr(keyring, "set_password", wait_for_release)
+        monkeypatch.setattr(keyring, "delete_password", lambda *args: found.deleted.set())
+        keyring_access.set_default_wait(self.WAIT_S)
+        yield found
+        found.release.set()
+
+    def test_a_read_uses_the_config_file(self, config, silent_keyring):
+        from memanga.config import get_app_password, stored_app_password
+        config.set("email.app_password", "config-pw")
+        started = time.monotonic()
+        assert stored_app_password(config) == ("config-pw", False)
+        assert get_app_password(config) == "config-pw"
+        assert time.monotonic() - started < 5
+        assert len(silent_keyring.calls) == 1  # the second read did not ask again
+
+    def test_a_read_with_nothing_else_is_unread(self, config, silent_keyring):
+        from memanga.config import get_app_password, stored_app_password
+        assert stored_app_password(config) == ("", True)
+        assert stored_app_password(config, prompt=False) == ("", True)
+        assert get_app_password(config) == ""
+
+    def test_a_save_goes_to_the_config_file_and_a_late_write_is_taken_back(
+            self, config, silent_keyring):
+        from memanga.config import set_app_password, stored_app_password
+        assert set_app_password(config, "secret-pw") == "config"
+        config.reload()
+        assert config.get("email.app_password") == "secret-pw"
+        assert stored_app_password(config) == ("secret-pw", False)
+        silent_keyring.release.set()
+        assert silent_keyring.deleted.wait(5)
 
 
 class TestAppPasswordStorage:
