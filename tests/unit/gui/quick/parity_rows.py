@@ -518,6 +518,11 @@ ROWS: dict[str, tuple[str, ...] | str] = {
     "ST02": (
         "tests/unit/gui/quick/test_settings_vm.py::test_save_writes_runs_the_effects_of_changed_keys_only_and_toasts",
         "tests/unit/gui/quick/test_settings_vm.py::test_discard_returns_to_the_saved_values_and_toasts",
+        "tests/unit/gui/quick/test_settings_vm.py::test_an_unrelated_save_keeps_a_value_saved_elsewhere",
+        "tests/unit/gui/quick/test_settings_vm.py::test_an_edit_wins_over_a_value_saved_elsewhere_and_discard_shows_that_value",
+        "tests/unit/gui/quick/test_settings_vm.py::test_saving_some_keys_never_writes_back_an_older_value",
+        "tests/unit/gui/quick/test_settings_reader_vm.py::test_the_readers_defaults_survive_an_unrelated_settings_save",
+        "tests/unit/gui/quick/test_settings_general_vm.py::test_the_first_run_folder_survives_an_unrelated_save",
     ),
     "ST03": (
         "tests/unit/gui/quick/test_settings_fields.py::test_reset_replaces_the_sections_and_keeps_the_blocked_groups",

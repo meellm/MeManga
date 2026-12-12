@@ -150,6 +150,21 @@ def test_save_pushes_concurrency_to_the_worker_only_when_it_changed(made):
     assert made.worker.limits == [6]
 
 
+def test_the_first_run_folder_survives_an_unrelated_save(made):
+    from memanga.gui.quick.core.download_location import CONFIRMED_KEY, FOLDER_KEY
+
+    chosen = made.tmp / "Chosen"
+    chosen.mkdir()
+    # The first-run dialog's choice, saved after the draft was read.
+    made.config.set(FOLDER_KEY, str(chosen))
+    made.config.set(CONFIRMED_KEY, True)
+    made.config.save()
+    made.vm.set("data_saver", True)
+    assert made.vm.save() is True
+    assert made.config.get(FOLDER_KEY) == str(chosen)
+    assert made.vm.values["download_dir"] == str(chosen)
+
+
 # 19
 def test_an_empty_directory_refuses_the_save(made):
     focus = []

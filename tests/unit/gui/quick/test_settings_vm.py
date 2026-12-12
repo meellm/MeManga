@@ -301,6 +301,110 @@ def test_reload_keeps_the_users_changes_and_takes_the_rest(made):
     assert made.vm.dirty is False
 
 
+# A value saved by another page (the reader's "Use as default", the first
+# run's folder) after the draft was read.
+
+def _effects(made):
+    ran = []
+    made.vm.add_effect(["prefetch"], lambda values: ran.append("prefetch"))
+    made.vm.add_effect(["workers"], lambda values: ran.append("workers"))
+    return ran
+
+
+@pytest.mark.parametrize("shown", [True, False])
+def test_an_unrelated_save_keeps_a_value_saved_elsewhere(made, shown):
+    ran = _effects(made)
+    made.config.set("reader.prefetch", False)  # saved by another page
+    if shown:
+        made.vm.activate()
+        assert made.vm.values["prefetch"] is False and made.vm.dirty is False
+    made.vm.set("workers", 3)
+    assert made.vm.save() is True
+    assert made.config.get("reader.prefetch") is False
+    assert made.config.get("gui.max_concurrent_downloads") == 3
+    assert ran == ["workers"]  # its writer applied the other value already
+
+
+def test_showing_the_page_keeps_the_edits_and_takes_the_rest(made):
+    made.vm.set("download_dir", "~/Comics")
+    made.config.set("reader.prefetch", False)
+    made.vm.activate()
+    assert made.vm.dirty is True
+    assert made.vm.values["download_dir"] == "~/Comics"
+    assert made.vm.values["prefetch"] is False
+    assert made.vm.save() is True
+    assert made.config.get("delivery.download_dir") == "~/Comics"
+    assert made.config.get("reader.prefetch") is False
+
+
+def test_an_edit_wins_over_a_value_saved_elsewhere_and_discard_shows_that_value(made):
+    made.vm.set("workers", 5)
+    made.config.set("gui.max_concurrent_downloads", 6)
+    assert made.vm.save() is True
+    assert made.config.get("gui.max_concurrent_downloads") == 5
+    made.vm.set("workers", 7)
+    made.config.set("gui.max_concurrent_downloads", 6)
+    made.vm.activate()
+    assert made.vm.values["workers"] == 7 and made.vm.dirty is True
+    made.vm.discard()
+    assert made.vm.values["workers"] == 6
+
+
+def test_an_edit_equal_to_the_value_saved_elsewhere_is_no_longer_an_edit(made):
+    made.vm.set("workers", 4)
+    made.config.set("gui.max_concurrent_downloads", 4)
+    made.vm.activate()
+    assert made.vm.dirty is False
+    assert made.vm.save() is True and made.config.saves == 0
+
+
+def test_saving_some_keys_never_writes_back_an_older_value(made):
+    made.config.set("gui.max_concurrent_downloads", 6)
+    made.config.set("reader.prefetch", False)
+    assert made.vm.save_keys(["workers"]) is True
+    assert made.config.get("gui.max_concurrent_downloads") == 6
+    assert made.config.get("reader.prefetch") is False
+    assert made.vm.values["workers"] == 6 and made.vm.values["prefetch"] is False
+
+
+def test_a_value_saved_elsewhere_drops_the_error_of_the_value_it_replaces(made):
+    made.config.fail = True
+    assert made.vm.save_keys(["workers"]) is False
+    assert made.vm.errors == {"workers": "The settings could not be saved: disk full"}
+    made.config.fail = False
+    made.config.set("gui.max_concurrent_downloads", 6)
+    made.vm.activate()
+    assert made.vm.values["workers"] == 6 and made.vm.errors == {}
+
+
+def test_saved_values_that_cannot_be_read_stop_the_save(made, monkeypatch, caplog):
+    made.vm.set("workers", 3)
+
+    def broken(key, default=None):
+        raise RuntimeError("config gone")
+
+    monkeypatch.setattr(made.config, "get", broken)
+    made.vm.activate()  # the page still opens
+    assert made.vm.values["workers"] == 3 and made.vm.dirty is True
+    assert made.vm.save() is False
+    assert made.config.saves == 0 and made.config.sets == []
+    (toast,) = made.toasts
+    assert toast[0].startswith("The settings could not be saved: ") and toast[1] == "error"
+    assert made.vm.save_keys(["workers"]) is False
+    assert made.vm.errors["workers"].startswith("The settings could not be saved: ")
+    assert made.config.sets == []
+    assert "could not be read again" in caplog.text
+
+
+def test_showing_the_page_without_an_outside_change_only_shows_the_tab(made):
+    changes = []
+    made.vm.changed.connect(lambda: changes.append(made.vm.tab))
+    made.vm.activate()
+    assert changes == []
+    made.vm.activate({"settingsTab": "reader"})
+    assert changes == ["reader"]
+
+
 # 27
 def test_the_shell_follows_dirty(made):
     from memanga.gui.quick.viewmodels.shell import ShellViewModel

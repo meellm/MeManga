@@ -223,7 +223,11 @@ class SettingsViewModel(QObject):
     @Slot(result=bool)
     @guarded
     def save(self) -> bool:
-        """Write the draft; False when nothing was written."""
+        """Write the draft; False when nothing was written. The saved
+        values are read again first, so a key nobody edited here never
+        writes back an older value."""
+        if not self._merged():
+            return False
         if not self._dirty:
             return True
         controller = self._controller
@@ -304,6 +308,13 @@ class SettingsViewModel(QObject):
         fields = {key: field for key, field in self._live_fields().items() if key in wanted}
         if controller is None or not fields:
             return False
+        try:
+            self._merge_saved()
+        except Exception as error:
+            reason = SAVE_FAILED.format(summarize_error(error))
+            self._errors = {**self._errors, **{key: reason for key in fields}}
+            self._publish()
+            return False
         draft = {key: self._draft[key] for key in fields if key in self._draft}
         refused = settings_fields.check(draft, fields, self._saved)
         if refused:
@@ -368,24 +379,21 @@ class SettingsViewModel(QObject):
     def reload_from_config(self) -> None:
         """Read the saved values again; the keys the user changed keep
         their draft value."""
-        if self._controller is None:
-            return
-        fields = self._live_fields()
-        saved = settings_fields.load(self._controller.config, fields)
-        draft = {key: (self._draft[key] if key in self._draft
-                       and not self._same(key, self._draft[key]) else value)
-                 for key, value in saved.items()}
-        self._saved, self._draft = saved, draft
+        self._merge_saved()
         self._publish()
 
     # ── the page ────────────────────────────────────────────────────
 
     def activate(self, params: Any = None) -> None:
+        """The page or a tab is shown: the saved values again (a failed
+        read is logged and the page still opens), then the tab."""
+        try:
+            self._merge_saved()
+        except Exception:
+            pass  # logged; the draft stays as it was
         tab = params.get("settingsTab", "") if isinstance(params, dict) else ""
-        tab = tab if tab in self._built else (self._built[0] if self._built else "")
-        if tab != self._tab:
-            self._tab = tab
-            self._publish()
+        self._tab = tab if tab in self._built else (self._built[0] if self._built else "")
+        self._publish()
 
     def deactivate(self) -> None:
         """Nothing is dropped: the draft and its errors stay."""
@@ -431,6 +439,41 @@ class SettingsViewModel(QObject):
         built = set(self._built)
         return {key: self._bound.get(key, field) for key, field in self._fields.items()
                 if field.tab in built}
+
+    def _merge_saved(self) -> None:
+        """Read the saved values again: another page may have written a
+        key a field owns (the reader's "Use as default", the first-run
+        folder). A key edited here and changed elsewhere keeps the edit,
+        which wins on Save (Discard shows the other value); an edit equal
+        to the value saved elsewhere is no longer an edit; a value that
+        only arrives here runs no effect (its writer applied it). A key
+        whose draft value is replaced loses its error. A read that fails
+        is logged and raised, and nothing changes."""
+        if self._controller is None:
+            return
+        try:
+            saved = settings_fields.load(self._controller.config, self._live_fields())
+        except Exception:
+            logger.exception("The saved settings could not be read again")
+            raise
+        draft = {key: (self._draft[key] if key in self._draft
+                       and not self._same(key, self._draft[key]) else value)
+                 for key, value in saved.items()}
+        self._errors = {key: reason for key, reason in self._errors.items()
+                        if key not in draft or key not in self._draft
+                        or draft[key] == self._draft[key]}
+        self._saved, self._draft = saved, draft
+
+    def _merged(self) -> bool:
+        """:meth:`_merge_saved` before a save, shown; False (with the save
+        failure's toast) when the saved values cannot be read."""
+        try:
+            self._merge_saved()
+        except Exception as error:
+            self._toast(SAVE_FAILED.format(summarize_error(error)), "error")
+            return False
+        self._publish()
+        return True
 
     def _read_new(self) -> None:
         if self._controller is None:

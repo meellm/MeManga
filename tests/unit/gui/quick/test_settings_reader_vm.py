@@ -144,6 +144,26 @@ def test_the_reader_follows_always_dark(qapp, controller, appearance):
     plain.close()
 
 
+def test_the_readers_defaults_survive_an_unrelated_settings_save(made):
+    from memanga import config as cfg_mod
+    from memanga.gui.quick.reader import options as reader_options
+
+    chosen = {"mode": "double", "direction": "ltr", "fit": "width", "cover_alone": False,
+              "strip_width": "wide", "page_gap": "small"}
+    # The reader's "Use as default" after the Settings draft was read.
+    reader_options.use_as_default(made.config, chosen)
+    made.vm.activate()
+    assert {option: made.vm.values[f"reader_{option}"] for option in chosen} == chosen
+    assert made.vm.dirty is False
+    made.vm.set("max_concurrent", 3)
+    assert made.vm.save() is True
+    stored = cfg_mod.Config(made.config.config_dir)  # the file read again
+    assert stored.get(reader_options.GLOBAL_MODE_KEY) == "double"
+    for option, (_series, key, _default, _choices) in reader_options.READER_OPTIONS.items():
+        assert stored.get(key) == chosen[option], key
+    assert stored.get("gui.max_concurrent_downloads") == 3
+
+
 # 14
 def test_the_rail_order_follows_the_design(made):
     assert [tab["value"] for tab in made.vm.tabs] == ["general", "reader", "kindle", "trackers",
