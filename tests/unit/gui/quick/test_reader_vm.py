@@ -11,6 +11,7 @@ from PySide6.QtCore import QObject, Qt, Signal
 from memanga.gui.quick.reader.session import FAILED, IDLE, OPEN, OPENING
 from memanga.gui.quick.reader.window import PageWindow
 from memanga.gui.quick.viewmodels.reader import ReaderViewModel
+from memanga.gui.quick.viewmodels.reader_values import ANNOUNCE_ROUNDS
 
 from .conftest import FakeNav
 from .reader.page_fakes import FakeLoader, deliver, pages
@@ -1163,3 +1164,124 @@ def test_close_without_a_removal_saves_nothing_extra(controller, monkeypatch):
     vm, order = _closing(controller, monkeypatch, waiting=False)
     vm.close()
     assert order == ["session", "window", ("finish", True)]
+
+
+# ── S119: a size that changes while it is announced ────────────────────
+
+def _deliveries(vm, nest=None):
+    """What the view sees: ("geometry", depth, contentHeight) per size
+    delivery and ("place", y) per place; ``nest(n)`` runs inside the n-th
+    size delivery, as QML writing contentHeight can change the panel."""
+    seen = []
+    depth = [0]
+
+    def on_geometry():
+        depth[0] += 1
+        try:
+            seen.append(("geometry", depth[0], vm.property("contentHeight")))
+            if nest is not None:
+                nest(sum(1 for item in seen if item[0] == "geometry"))
+        finally:
+            depth[0] -= 1
+
+    vm.geometryChanged.connect(on_geometry)
+    vm.placeRequested.connect(lambda _x, y: seen.append(("place", y)))
+    return seen
+
+
+def test_a_size_changed_while_announced_follows_that_delivery(controller):
+    vm, _session, window, _loader = _reading(controller)
+    vm.scrolled(0, window.maximum())  # at the bottom, the panel arriving
+
+    def nest(n):
+        if n == 1:
+            vm.panelHeight(200)  # the panel grows while QML writes the size
+
+    seen = _deliveries(vm, nest)
+    vm.panelHeight(100)
+    sizes = [item for item in seen if item[0] == "geometry"]
+    assert [depth for _kind, depth, _height in sizes] == [1, 1]  # never nested
+    assert sizes[-1][2] == window.content_height  # the last size reached the view
+    # Each place after the size it belongs to: still the bottom.
+    assert [item[0] for item in seen] == ["geometry", "geometry", "place", "place"]
+    assert [item[1] for item in seen[2:]] == [window.maximum()] * 2
+    assert window.at_bottom()
+    vm.close()
+
+
+def test_a_place_without_a_waiting_size_goes_out_at_once(controller):
+    vm, _session, window, _loader = _reading(controller)
+
+    def nest(n):
+        if n == 1:
+            window.place_requested.emit(0.0, 50.0)
+
+    seen = _deliveries(vm, nest)
+    vm.panelHeight(100)
+    assert [item[0] for item in seen][:2] == ["geometry", "place"]
+    assert seen[1] == ("place", 50.0)
+    assert vm._place_waiting is None
+    vm.close()
+
+
+def test_a_size_that_keeps_changing_stops_after_the_rounds(controller, caplog):
+    vm, _session, window, _loader = _reading(controller)
+    nesting = [True]
+
+    def nest(n):
+        if nesting[0]:
+            vm.panelHeight(200 if n % 2 else 300)
+
+    seen = _deliveries(vm, nest)
+    with caplog.at_level(logging.WARNING, logger="memanga.gui.quick"):
+        vm.panelHeight(100)
+    warnings = [r for r in caplog.records if "kept changing" in r.getMessage()]
+    assert len(warnings) == 1
+    assert sum(1 for item in seen if item[0] == "geometry") == ANNOUNCE_ROUNDS
+    assert vm._place_waiting is None
+    nesting[0] = False
+    seen.clear()
+    vm.panelHeight(50)
+    assert [item[0] for item in seen if item[0] == "geometry"] == ["geometry"]
+    assert seen[0][2] == window.content_height
+    vm.close()
+
+
+@pytest.mark.qt_no_exception_capture
+def test_a_failing_size_delivery_leaves_no_announcement_behind(controller):
+    vm, _session, window, _loader = _reading(controller)
+    broken = [True]
+
+    def nest(_n):
+        if broken[0]:
+            broken[0] = False
+            vm.panelHeight(200)
+            raise RuntimeError("a broken view")
+
+    seen = _deliveries(vm, nest)
+    vm.panelHeight(100)
+    assert vm._place_waiting is None
+    assert not vm._geometry_announcing and not vm._geometry_again
+    seen.clear()
+    vm.panelHeight(50)  # the next size still goes out, once
+    assert [item for item in seen if item[0] == "geometry"] == [
+        ("geometry", 1, window.content_height)]
+    vm.close()
+
+
+def test_a_size_changed_while_announced_still_disarms(controller, monkeypatch):
+    vm, _session, _window, _loader = _reading(controller)
+    disarms = []
+    monkeypatch.setattr(vm._turning, "disarm", lambda: disarms.append("disarm"))
+    nested = []
+
+    def nest(n):
+        if n == 1:
+            before = len(disarms)
+            vm.panelHeight(200)
+            nested.append(len(disarms) - before)
+
+    _deliveries(vm, nest)
+    vm.panelHeight(100)
+    assert nested and nested[0] >= 1  # the nested relayout drops the arming
+    vm.close()

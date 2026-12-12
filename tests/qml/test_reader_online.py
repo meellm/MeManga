@@ -2,7 +2,8 @@
 line in the credit line's place under the top bar, "Download this
 chapter" after it (by Tab after the top bar's controls, and by click),
 only the name eliding at the narrowest window, the strip hidden in
-fullscreen, and the sample chapter's pages drawn."""
+fullscreen, the sample chapter's pages drawn, and the strip's place and
+size while a short last page arrives (no binding loop)."""
 
 from __future__ import annotations
 
@@ -213,4 +214,58 @@ def test_the_first_page_shows_while_the_others_arrive(qtbot, online_reader, quic
     _until_sharp(qtbot, vm, 2)
     qtbot.waitUntil(lambda: panel.property("visible") is True and vm._window.tail > 32,
                     timeout=2000)
+    assert_quiet(quick_window)
+
+
+def _tall_then_short(qtbot, online_reader, quick_window, find):
+    """The chapter opened with its two tall pages (200 x 1200) arrived and
+    the short last one (200 x 300) still to come: it stands in tall, so
+    its arrival shrinks the content."""
+    from PySide6.QtGui import QColor, QImage
+
+    seam, folder = online_reader.seam, online_reader.folder
+    for number in (1, 2):
+        image = QImage(200, 1200, QImage.Format.Format_RGB32)
+        image.fill(QColor("#F4EFE6"))
+        assert image.save(str(folder / f"{number:03d}.jpg"), "JPG")
+    seam.hold = True
+    quick_window.services.nav.openReader(TITLE, "1")
+    vm = quick_window.services.reader
+    seam.give_page(0, 3, folder / "001.jpg", 200, 1200)
+    seam.give_page(1, 3, folder / "002.jpg", 200, 1200)
+    _until_sharp(qtbot, vm, 0)
+    strip = find(quick_window.window, "readerStrip")
+    qtbot.waitUntil(lambda: strip.property("contentHeight") == vm.property("contentHeight")
+                    > 2 * strip.property("height"), timeout=2000)
+    return vm, seam, strip
+
+
+def test_a_strip_at_its_bottom_stays_there_while_its_last_page_shrinks(
+        qtbot, online_reader, quick_window, find, assert_quiet):
+    vm, seam, strip = _tall_then_short(qtbot, online_reader, quick_window, find)
+    strip.setProperty("contentY", strip.property("contentHeight") - strip.property("height"))
+    before = strip.property("contentHeight")
+    seam.release_pending()
+    _until_sharp(qtbot, vm, 2)
+    panel = find(quick_window.window, "endPanelStrip")
+    qtbot.waitUntil(lambda: panel.property("visible") is True and vm._window.tail > 32,
+                    timeout=2000)
+    height = strip.property("contentHeight")
+    assert height == vm.property("contentHeight")  # the view got the last size
+    assert height < before + vm._window.tail  # the short page took its place
+    assert panel.property("y") + panel.property("height") <= height  # the panel whole
+    # At the new bottom, the panel in view.
+    assert abs(strip.property("contentY") - (height - strip.property("height"))) <= 1
+    assert_quiet(quick_window)  # no binding loop
+
+
+def test_a_strip_in_the_middle_keeps_its_page_while_its_last_page_shrinks(
+        qtbot, online_reader, quick_window, find, assert_quiet):
+    vm, seam, strip = _tall_then_short(qtbot, online_reader, quick_window, find)
+    middle = strip.property("height")  # inside the first, tall page
+    strip.setProperty("contentY", middle)
+    seam.release_pending()
+    qtbot.waitUntil(lambda: not vm._window.pending, timeout=2000)  # the last page arrived
+    assert strip.property("contentHeight") == vm.property("contentHeight")
+    assert abs(strip.property("contentY") - middle) <= 1  # the page at the top stays
     assert_quiet(quick_window)

@@ -14,6 +14,10 @@ from ..reader.session import FAILED, OPEN, OPENING
 
 logger = logging.getLogger("memanga.gui.quick")
 
+# Announcements in a row when each delivery asks for another (a guard):
+# the values (``changed``) and the content size (``geometryChanged``).
+ANNOUNCE_ROUNDS = 8
+
 OPENING_TEXT = "Opening chapter…"
 # An online open once its pages arrive.
 LOADING_TEXT = "Loading page {current} of {total}…"

@@ -13,7 +13,8 @@ the autosave for the user's.
 
 A mixin of :class:`reader.ReaderViewModel`, which holds ``_window``,
 ``_values``, ``_session``, ``_controller``, ``_inputs``, ``_turning``,
-``_own``, ``_base``, ``_clock`` and ``_lines`` and provides ``back``,
+``_own``, ``_base``, ``_clock``, ``_lines``, ``_geometry_announcing``,
+``_geometry_again`` and ``_place_waiting`` and provides ``back``,
 ``setOption``, ``_refresh``, ``placeRequested``, ``geometryChanged``,
 ``pageEntryRequested``, the chapter ends (``reader_chapters``:
 ``_change_chapter``, ``_forward_at_end``) and fullscreen
@@ -24,6 +25,7 @@ A mixin of :class:`reader.ReaderViewModel`, which holds ``_window``,
 
 from __future__ import annotations
 
+import logging
 from contextlib import contextmanager
 
 from PySide6.QtCore import Qt
@@ -33,6 +35,9 @@ from ..reader.input import (NEVER_HELD, HeldKeys, PagedWheel, Pan, Pinch, ZoomWh
 from ..reader.options import FIT_NAMES
 from ..reader.session import OPEN
 from ..reader.turning import POINTER
+from .reader_values import ANNOUNCE_ROUNDS
+
+logger = logging.getLogger("memanga.gui.quick")
 
 _MODIFIER = Qt.KeyboardModifier
 # Ctrl (Command on macOS) or Meta (Control on macOS) makes a wheel zoom.
@@ -248,15 +253,44 @@ class ReaderInputMixin:
             self._turning.page_step(1 if direction > 0 else -1, POINTER)
 
     def _on_geometry_changed(self) -> None:
+        """Announce the content size; a size that changes while QML is
+        still writing the last one goes out after that delivery ends, as
+        ``_refresh`` does for ``changed`` (a nested ``geometryChanged`` is a
+        binding loop, and QML drops it)."""
         # A relayout drops the strip's arming.
         self._turning.disarm()
-        # A new content size may move the strip (clamped): the reader's own.
-        with self._owning():
-            self.geometryChanged.emit()
+        if self._geometry_announcing:
+            self._geometry_again = True  # QML is still writing the last size
+            return
+        try:
+            for _round in range(ANNOUNCE_ROUNDS):
+                self._geometry_again = False
+                self._geometry_announcing = True
+                try:
+                    # A new content size may move the strip (clamped): the
+                    # reader's own.
+                    with self._owning():
+                        self.geometryChanged.emit()
+                finally:
+                    self._geometry_announcing = False
+                if not self._geometry_again:
+                    break
+            else:
+                logger.warning("The reader's content size kept changing while announced")
+        finally:
+            self._geometry_again = False
+            place, self._place_waiting = self._place_waiting, None
+        if place is not None:
+            with self._owning():
+                self.placeRequested.emit(*place)
         # A new layout can lower the strip's top zoom.
         self._refresh()
 
     def _on_place_requested(self, x: float, y: float) -> None:
+        if self._geometry_announcing and self._geometry_again:
+            # A place before its size would be clamped to the old one.
+            self._place_waiting = (float(x), float(y))
+            return
         with self._owning():
             self.placeRequested.emit(float(x), float(y))
 

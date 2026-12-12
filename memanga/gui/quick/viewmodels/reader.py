@@ -64,7 +64,8 @@ from .reader_input import Inputs, ReaderInputMixin
 from .reader_online import ReaderOnlineMixin, keep_chapter
 from .reader_view_options import ReaderOptionsMixin
 from .reader_seek import ReaderSeekMixin
-from .reader_values import layout_values, library_entry, logged, values, wheel_lines
+from .reader_values import (ANNOUNCE_ROUNDS, layout_values, library_entry, logged, values,
+                            wheel_lines)
 from .reader_values import value as _value
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -73,8 +74,6 @@ QML_IMPORT_MAJOR_VERSION = 1
 logger = logging.getLogger("memanga.gui.quick")
 
 PAGE = "reader"
-# Announcements in a row when each delivery asks for another (a guard).
-_ANNOUNCE_ROUNDS = 8
 
 
 @QmlElement
@@ -135,6 +134,11 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
         # ``changed`` is being delivered; a refresh asked meanwhile waits.
         self._announcing = False
         self._announce_again = False
+        # ``geometryChanged`` is being delivered; a size asked meanwhile, and
+        # a place asked after it, wait for the end of that delivery.
+        self._geometry_announcing = False
+        self._geometry_again = False
+        self._place_waiting: tuple[float, float] | None = None
         self._values = self._current_values()
         # True while the strip moves by the reader's own request.
         self._own = False
@@ -571,7 +575,7 @@ class ReaderViewModel(ReaderInputMixin, ReaderChaptersMixin, ReaderSeekMixin,
         if self._announcing:
             self._announce_again = True
             return
-        for _round in range(_ANNOUNCE_ROUNDS):
+        for _round in range(ANNOUNCE_ROUNDS):
             self._announce_again = False
             new = self._current_values()
             if new == self._values:
