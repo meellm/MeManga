@@ -40,8 +40,10 @@ logger = logging.getLogger("memanga.gui.quick")
 
 NO_NEXT_TEXT = "The next chapter is not downloaded"
 CAUGHT_UP_TEXT = "You are caught up"
-# The controller events after which the neighbour chapters are found again.
+# The controller events after which the neighbour chapters are found again:
+# of the open series, and (whether a chapter can be read online) of any.
 CHAPTER_EVENTS = ("download_complete", "chapter_removed")
+ELIGIBILITY_EVENTS = ("network_online", "network_offline", "read_online_changed")
 
 
 class ChapterBook(Book):
@@ -99,10 +101,13 @@ class ReaderChaptersMixin:
         # One bound method each: the bus unsubscribes by identity.
         self._chapters_handler = self._on_chapters_event
         self._check_handler = self._on_check_complete
+        self._eligibility_handler = self._on_eligibility_event
         events = getattr(self._controller, "events", None)
         if events is not None:
             for event in CHAPTER_EVENTS:
                 events.subscribe(event, self._chapters_handler)
+            for event in ELIGIBILITY_EVENTS:
+                events.subscribe(event, self._eligibility_handler)
             events.subscribe("check_complete", self._check_handler)
 
     def _chapters_close(self) -> None:
@@ -110,6 +115,8 @@ class ReaderChaptersMixin:
         if events is not None:
             for event in CHAPTER_EVENTS:
                 events.unsubscribe(event, self._chapters_handler)
+            for event in ELIGIBILITY_EVENTS:
+                events.unsubscribe(event, self._eligibility_handler)
             events.unsubscribe("check_complete", self._check_handler)
 
     def _defer_to_next_turn(self, fn) -> None:
@@ -383,16 +390,37 @@ class ReaderChaptersMixin:
             _previous, _following, later = self._near_values()
             self._notice.show(NO_NEXT_TEXT if later else CAUGHT_UP_TEXT)
 
+    def _prefetch_context(self) -> tuple:
+        """(series, chapter) a prefetch may be for now: an open chapter
+        with its pages, not read online; else (None, "")."""
+        session = self._session
+        if session.state != OPEN or not session.pages or getattr(session, "online", False):
+            return (None, "")
+        return (getattr(session, "manga", None), session.chapter)
+
     def _on_check_complete(self, payload: Any) -> None:
-        """A check finished: the prefetch's own forced check may have found
-        the next chapter."""
+        """A check finished: the prefetch's own forced check acts for the
+        chapter being read; any check may have listed a next chapter that
+        can be read online."""
         try:
-            if self._prefetch is not None and self._prefetch.on_check_complete(
-                    payload, getattr(self._session, "manga", None)):
-                self._near = None
-                self._refresh()
+            if self._prefetch is not None:
+                self._prefetch.on_check_complete(payload, *self._prefetch_context())
+            self._find_neighbours_again()
         except Exception:
             self._log_failure("follow the chapter check")
+
+    def _on_eligibility_event(self, _payload: Any = None) -> None:
+        """The network came or went, or reading online was switched: a
+        neighbour read online may have come or gone."""
+        try:
+            self._find_neighbours_again()
+        except Exception:
+            self._log_failure("follow the network")
+
+    def _find_neighbours_again(self) -> None:
+        if self._session.state in (OPENING, OPEN, FAILED):
+            self._near = None
+            self._refresh()
 
     def _on_chapters_event(self, payload: Any) -> None:
         """A download finished or a chapter was removed: a neighbour of the

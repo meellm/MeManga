@@ -105,10 +105,13 @@ def test_stale_cache_forces_lookup_then_prefetches_successor(setup, state):
     assert worker.downloads == []
     assert worker.checks == [([manga], True, f"{TITLE}:5")]
     state.set_available_chapters(TITLE, _avail(1, 2, 3, 4, 5, 6))
-    assert prefetch.on_check_complete({"request_id": f"{TITLE}:5", "title": TITLE}, manga) is True
+    assert prefetch.on_check_complete({"request_id": f"{TITLE}:5", "title": TITLE}, manga,
+                                      "5") is True
     assert _numbers(worker) == ["6"]
+    (call,) = worker.downloads
+    assert call["explicit"] is False and call["delete_after_send"] is False
     # Answered: the same completion again is not this reader's any more.
-    assert prefetch.on_check_complete({"request_id": f"{TITLE}:5"}, manga) is False
+    assert prefetch.on_check_complete({"request_id": f"{TITLE}:5"}, manga, "5") is False
 
 
 def test_a_missing_cache_forces_the_lookup(setup):
@@ -121,13 +124,15 @@ def test_a_missing_cache_forces_the_lookup(setup):
 def test_a_check_of_someone_else_is_ignored(setup):
     prefetch, manga, worker = setup(available=_avail(1), downloaded=["1"])
     prefetch.run(manga, "1")
-    assert prefetch.on_check_complete({"request_id": "other:1"}, manga) is False
-    assert prefetch.on_check_complete({}, manga) is False
-    assert prefetch.on_check_complete(None, manga) is False
+    assert prefetch.on_check_complete({"request_id": "other:1"}, manga, "1") is False
+    assert prefetch.on_check_complete({}, manga, "1") is False
+    assert prefetch.on_check_complete(None, manga, "1") is False
     assert worker.downloads == []
+    prefetch.run(manga, "2")  # the reader's own still waits: no second check
+    assert len(worker.checks) == 1
     # The reader's own, with nothing new: answered, nothing requested and
     # the same chapter never checks again.
-    assert prefetch.on_check_complete({"request_id": f"{TITLE}:1"}, manga) is True
+    assert prefetch.on_check_complete({"request_id": f"{TITLE}:1"}, manga, "1") is True
     prefetch.run(manga, "1")
     assert worker.downloads == [] and len(worker.checks) == 1
 
@@ -253,7 +258,7 @@ def test_a_failing_worker_never_raises(setup):
     prefetch, manga, worker = setup(available=None, fail=True)
     prefetch.run(manga, "9")
     # A check that could not start does not wait: the next chapter may try.
-    assert prefetch.on_check_complete({"request_id": f"{TITLE}:9"}, manga) is False
+    assert prefetch.on_check_complete({"request_id": f"{TITLE}:9"}, manga, "9") is False
 
 
 def test_no_manga_or_chapter_does_nothing(setup):
@@ -262,3 +267,87 @@ def test_no_manga_or_chapter_does_nothing(setup):
     prefetch.run(manga, "")
     prefetch.run(dict(manga, title=""), "1")
     assert worker.downloads == [] and worker.checks == []
+
+
+# A check that answers after the reader moved on acts for the chapter being
+# read then.
+
+OTHER = "Other Manga"
+
+
+def _other():
+    return {"title": OTHER, "url": "https://mock.test/title/other", "source": "mock.test",
+            "status": "reading", "send_to_kindle": False, "mode": "manual"}
+
+
+def _done(prefetch, key, manga, chapter):
+    return prefetch.on_check_complete({"request_id": key}, manga, chapter)
+
+
+def test_a_late_check_asks_for_the_next_of_the_chapter_read_now(setup, state):
+    prefetch, manga, worker = setup(available=None, downloaded=["1", "2", "3", "4", "5"])
+    prefetch.run(manga, "1")
+    prefetch.run(manga, "5")  # read on before the check answered
+    assert [check[2] for check in worker.checks] == [f"{TITLE}:1"]
+    state.set_available_chapters(TITLE, _avail(1, 2, 3, 4, 5, 6))
+    assert _done(prefetch, f"{TITLE}:1", manga, "5") is True
+    assert _numbers(worker) == ["6"]
+    assert len(worker.checks) == 1
+
+
+def test_a_late_check_of_another_series_gives_the_held_chapter_its_own(setup, state):
+    prefetch, manga, worker = setup(available=None)
+    other = _other()
+    prefetch.run(manga, "1")
+    prefetch.run(other, "10")  # no list: its own check waits for the first
+    assert len(worker.checks) == 1
+    state.set_available_chapters(OTHER, _avail(*range(1, 11)))
+    assert _done(prefetch, f"{TITLE}:1", other, "10") is True
+    assert worker.downloads == []  # nothing by the first series' number
+    assert worker.checks[1:] == [([other], True, f"{OTHER}:10")]
+
+
+def test_a_late_check_of_another_series_asks_nothing_more(setup, state):
+    prefetch, manga, worker = setup(available=None)
+    other = _other()
+    state.set_available_chapters(OTHER, _avail(9, 10, 11))
+    prefetch.run(manga, "1")
+    prefetch.run(other, "10")
+    assert _numbers(worker) == ["11"]
+    assert _done(prefetch, f"{TITLE}:1", other, "10") is True
+    assert _numbers(worker) == ["11"] and len(worker.checks) == 1
+
+
+def test_a_late_check_after_the_reader_left_asks_nothing(setup, state):
+    prefetch, manga, worker = setup(available=None)
+    prefetch.run(manga, "1")
+    state.set_available_chapters(TITLE, _avail(1, 2))
+    assert _done(prefetch, f"{TITLE}:1", None, "") is True
+    assert worker.downloads == []
+    prefetch.run(manga, "2")  # nothing waits any more: its own check starts
+    assert [check[2] for check in worker.checks] == [f"{TITLE}:1", f"{TITLE}:2"]
+
+
+@pytest.mark.parametrize("change", ["setting", "auto", "offline"])
+def test_a_late_check_follows_the_rules_of_now(setup, config, state, change):
+    prefetch, manga, worker = setup(available=None)
+    prefetch.run(manga, "1")
+    state.set_available_chapters(TITLE, _avail(1, 2))
+    if change == "setting":
+        config.set("gui.reader_prefetch_next", False)
+    elif change == "auto":
+        manga = dict(manga, mode="auto")
+    else:
+        prefetch._controller.network.is_online = False
+    assert _done(prefetch, f"{TITLE}:1", manga, "1") is True
+    assert worker.downloads == []
+
+
+def test_a_late_check_of_the_series_checks_the_chapter_read_now_no_more(setup, state):
+    prefetch, manga, worker = setup(available=None)
+    prefetch.run(manga, "1")
+    prefetch.run(manga, "5")
+    state.set_available_chapters(TITLE, _avail(1, 2, 3, 4, 5))  # it ends at 5
+    assert _done(prefetch, f"{TITLE}:1", manga, "5") is True
+    prefetch.run(manga, "5")
+    assert worker.downloads == [] and len(worker.checks) == 1

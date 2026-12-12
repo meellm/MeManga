@@ -658,9 +658,6 @@ def test_the_fallback_check_refreshes_next(controller):
     checks = controller.worker.checks
     assert len(checks) == 1 and checks[0][3] == {"force": True, "request_id": "Berserk:12"}
     r.session.neighbours = {+1: "13"}
-    controller.events.publish("check_complete", {"request_id": "someone:else"})
-    controller.events.poll()
-    assert r.vm.hasNext is False  # not this reader's check: nothing found again
     controller.events.publish("check_complete", {"request_id": "Berserk:12"})
     controller.events.poll()
     assert r.vm.hasNext is True and r.vm.nextText == "Next: Chapter 13 ››"
@@ -672,7 +669,7 @@ def test_closing_unsubscribes_check_complete(controller, monkeypatch):
     r = _reader(controller, manga=MANUAL)
     seen = []
     monkeypatch.setattr(r.vm._prefetch, "on_check_complete",
-                        lambda payload, manga: seen.append(payload) or False)
+                        lambda payload, manga, chapter: seen.append(payload) or False)
     controller.events.publish("check_complete", {"request_id": "Berserk:12"})
     controller.events.poll()
     assert len(seen) == 1
@@ -680,6 +677,81 @@ def test_closing_unsubscribes_check_complete(controller, monkeypatch):
     controller.events.publish("check_complete", {"request_id": "Berserk:12"})
     controller.events.poll()
     assert len(seen) == 1
+
+
+# A check's completion acts for the chapter on screen; any check, the
+# network and the online switch find the neighbours again.
+
+def _publish(controller, event, payload=None):
+    controller.events.publish(event, {} if payload is None else payload)
+    controller.events.poll()
+
+
+def test_a_check_completion_names_the_chapter_on_screen(controller, monkeypatch):
+    r = _reader(controller, manga=MANUAL)
+    seen = []
+    monkeypatch.setattr(r.vm._prefetch, "on_check_complete",
+                        lambda payload, manga, chapter: seen.append((manga, chapter)) or True)
+    _publish(controller, "check_complete", {"request_id": "Berserk:12"})
+    r.session.online = True  # read online: nothing is prefetched for it
+    _publish(controller, "check_complete", {"request_id": "Berserk:12"})
+    r.session.online = False
+    r.session.show(OPENING)
+    _publish(controller, "check_complete", {"request_id": "Berserk:12"})
+    r.session.show(IDLE)
+    _publish(controller, "check_complete", {"request_id": "Berserk:12"})
+    assert seen == [(MANUAL, "12"), (None, ""), (None, ""), (None, "")]
+    r.vm.close()
+
+
+def test_any_check_can_list_a_next_chapter_read_online(controller):
+    r = _reader(controller)  # the last known chapter, the prefetch off
+    assert (r.vm.nextText, r.vm.noNextText) == ("", "You are caught up")
+    r.session.neighbours = {+1: "13"}  # listed by the check, readable online
+    _publish(controller, "check_complete", {"results": []})
+    assert (r.vm.nextText, r.vm.noNextText) == ("Next: Chapter 13 ››", "")
+    assert r.vm.hasNext is True
+    r.vm.close()
+
+
+@pytest.mark.parametrize("came, went", [("network_online", "network_offline"),
+                                        ("read_online_changed", "read_online_changed")])
+def test_the_network_and_the_online_switch_find_the_neighbours_again(controller, came, went):
+    r = _reader(controller)  # opened offline: the next chapter is online only
+    assert r.vm.hasNext is False
+    r.session.neighbours = {+1: "13"}
+    _publish(controller, came)
+    assert r.vm.hasNext is True and r.vm.nextText == "Next: Chapter 13 ››"
+    r.session.neighbours = {}
+    _publish(controller, went)
+    assert r.vm.hasNext is False and r.vm.noNextText == "You are caught up"
+    r.vm.close()
+
+
+def test_nothing_is_found_again_while_the_reader_is_idle(controller):
+    r = _reader(controller)
+    r.session.show(IDLE)
+    changes = []
+    r.vm.changed.connect(lambda: changes.append(1))
+    r.session.neighbours = {+1: "13"}
+    for event in ("check_complete", "network_online", "network_offline",
+                  "read_online_changed"):
+        _publish(controller, event)
+    assert changes == []
+    r.vm.close()
+
+
+def test_closing_unsubscribes_the_network_events(controller, monkeypatch):
+    r = _reader(controller)
+    found = []
+    monkeypatch.setattr(r.vm, "_find_neighbours_again", lambda: found.append(1))
+    _publish(controller, "network_offline")
+    _publish(controller, "read_online_changed")
+    assert len(found) == 2
+    r.vm.close()
+    for event in ("network_online", "network_offline", "read_online_changed"):
+        _publish(controller, event)
+    assert len(found) == 2
 
 
 # S59-21 (TestPagedBoundary::test_remove_after_read_through_the_panel; the

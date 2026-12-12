@@ -9,6 +9,12 @@ downloaded. A cached list that stops at or before the open chapter may
 be stale: one forced check per opened chapter refreshes it, and its
 completion tries again. Every failure is quiet: a prefetch never
 disturbs reading.
+
+One check waits at a time. Its completion acts for the chapter being read
+then, with the same rules: the chapter it was made for, or another chapter
+of that series (its list was just refreshed); a chapter of another series
+whose own check was held back meanwhile gets that check now, and nothing
+is asked for any other.
 """
 
 from __future__ import annotations
@@ -61,51 +67,72 @@ class Prefetch:
         # and the last chapter one was made for ("<title>:<chapter>").
         self._waiting: str | None = None
         self._attempted: str | None = None
-        self._chapter = ""  # the chapter of the waiting check
+        # (title, chapter) of the waiting check, and the last chapter whose
+        # own check was held back because one was waiting.
+        self._pending: tuple[str, str] | None = None
+        self._held: tuple[str, str] | None = None
 
     def run(self, manga: dict | None, chapter: str) -> None:
         """A chapter of ``manga`` opened: ask for the next one when the
         setting and the series allow it."""
         try:
-            controller = self._controller
-            if not controller.config.reader_prefetch_enabled:
+            title = self._eligible(manga, chapter)
+            if not title:
                 return
-            if not manga or not chapter:
-                return
-            if (manga.get("mode") or "auto") != "manual":
-                return
-            title = manga.get("title", "")
-            if not title or self._offline():
-                return
-            entry = next_entry(controller.state, title, str(chapter))
+            chapter = str(chapter)
+            self._held = None
+            entry = next_entry(self._controller.state, title, chapter)
             if entry is SKIP:
                 return
             if entry is None:
-                self._fallback(manga, title, str(chapter))
+                self._fallback(manga, title, chapter)
                 return
             self._request(manga, entry)
         except Exception:
             logger.debug("The next chapter could not be prefetched", exc_info=True)
 
-    def on_check_complete(self, payload: Any, manga: dict | None) -> bool:
-        """A check finished: True when it was this reader's forced check
-        (the prefetch is then tried again with the refreshed list)."""
+    def on_check_complete(self, payload: Any, manga: dict | None, chapter: str) -> bool:
+        """A check finished: True when it was this reader's forced check.
+        The prefetch then acts for ``manga`` and ``chapter``, the chapter
+        being read now (None and "": none), when the rules still allow it."""
         try:
             if self._waiting is None or not isinstance(payload, dict):
                 return False
             if payload.get("request_id") != self._waiting:
                 return False
-            self._waiting = None
-            if manga:
-                entry = next_entry(self._controller.state, manga.get("title", ""), self._chapter)
+            pending, held = self._pending, self._held
+            self._waiting = self._pending = self._held = None
+            title = self._eligible(manga, chapter)
+            if not title:
+                return True
+            current = (title, str(chapter))
+            if pending is not None and pending[0] == title:
+                # The series' list was just refreshed: the chapter being
+                # read now, with no second check for it.
+                self._attempted = f"{title}:{current[1]}"
+                entry = next_entry(self._controller.state, title, current[1])
                 if entry is not None and entry is not SKIP:
                     self._request(manga, entry)
+            elif held == current:
+                self.run(manga, current[1])  # its own check, held back
             return True
         except Exception:
             logger.debug("The prefetch's check could not be followed", exc_info=True)
             return False
 
     # ── internals ───────────────────────────────────────────────────
+
+    def _eligible(self, manga: dict | None, chapter: str) -> str:
+        """The series' title when a prefetch for ``chapter`` is allowed
+        (the setting on, the series in manual mode, online); else ""."""
+        if not self._controller.config.reader_prefetch_enabled:
+            return ""
+        if not manga or not chapter or (manga.get("mode") or "auto") != "manual":
+            return ""
+        title = manga.get("title", "")
+        if not title or self._offline():
+            return ""
+        return title
 
     def _offline(self) -> bool:
         network = getattr(self._controller, "network", None)
@@ -128,14 +155,17 @@ class Prefetch:
 
     def _fallback(self, manga: dict, title: str, chapter: str) -> None:
         key = f"{title}:{chapter}"
-        if self._waiting is not None or self._attempted == key or self._offline():
+        if self._attempted == key or self._offline():
+            return
+        if self._waiting is not None:
+            self._held = (title, chapter)  # checked once the waiting one is in
             return
         self._waiting = self._attempted = key
-        self._chapter = chapter
+        self._pending = (title, chapter)
         controller = self._controller
         try:
             controller.worker.check_updates([manga], controller.state, controller.config,
                                             force=True, request_id=key)
         except Exception:
-            self._waiting = None
+            self._waiting = self._pending = None
             logger.debug("The prefetch's check could not be started", exc_info=True)

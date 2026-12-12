@@ -851,6 +851,8 @@ ROWS: dict[str, tuple[str, ...] | str] = {
         "tests/unit/gui/quick/test_reader_chapters_vm.py::test_n_without_a_next_chapter_says_so",
         "tests/unit/gui/quick/test_reader_chapters_vm.py::test_a_download_for_the_series_shows_the_next_chapter",
         "tests/unit/gui/quick/test_reader_chapters_vm.py::test_no_neighbours_no_hints",
+        "tests/unit/gui/quick/test_reader_chapters_vm.py::test_any_check_can_list_a_next_chapter_read_online",
+        "tests/unit/gui/quick/test_reader_chapters_vm.py::test_the_network_and_the_online_switch_find_the_neighbours_again",
     ),
     "RD36": (
         "tests/qml/test_reader_chapters.py::test_panel_buttons_take_tab_focus_and_activate_with_return",
@@ -881,6 +883,9 @@ ROWS: dict[str, tuple[str, ...] | str] = {
         "tests/unit/gui/quick/reader/test_prefetch.py::test_manual_mode_prefetches_immediate_next",
         "tests/unit/gui/quick/test_reader_chapters_vm.py::test_opening_a_chapter_prefetches_after_the_first_layout",
         "tests/unit/gui/quick/test_reader_chapters_vm.py::test_no_prefetch_is_deferred_with_the_setting_off",
+        "tests/unit/gui/quick/reader/test_prefetch.py::test_a_late_check_asks_for_the_next_of_the_chapter_read_now",
+        "tests/unit/gui/quick/reader/test_prefetch.py::test_a_late_check_of_another_series_gives_the_held_chapter_its_own",
+        "tests/unit/gui/quick/test_reader_chapters_vm.py::test_a_check_completion_names_the_chapter_on_screen",
     ),
     "RD42": (
         "tests/unit/gui/quick/test_reader_seek_vm.py::test_drag_previews_only_then_jumps_once_on_release",
