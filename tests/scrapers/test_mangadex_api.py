@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 
 import pytest
@@ -11,7 +12,8 @@ import requests
 from memanga import __version__
 from memanga.scrapers.base import BaseScraper, request_scope
 
-from memanga.scrapers.mangadex import MangaDexScraper
+from memanga.scrapers.mangadex import (_REPORT_URL, _REPORTS, USER_AGENT, MangaDexScraper,
+                                       _Reports)
 
 # What these tests run on saved or canned site responses; read by
 # python -m memanga.source_docs for the sources docs.
@@ -320,6 +322,15 @@ def _ok(content=b"image bytes"):
     return response
 
 
+@pytest.fixture
+def reports_sent_at_once(monkeypatch):
+    """The report sender posts at once on the calling thread, through
+    whatever ``requests.post`` the test put in place."""
+    monkeypatch.setattr(_REPORTS, "submit",
+                        lambda report: _Reports._send(requests.post, report))
+
+
+@pytest.mark.usefixtures("reports_sent_at_once")
 class TestImageReports:
     def test_success_reports_cache_bytes_and_duration(self, scraper, monkeypatch, tmp_path):
         response = requests.Response()
@@ -490,6 +501,7 @@ class _CancelInPause:
         return True
 
 
+@pytest.mark.usefixtures("reports_sent_at_once")
 class TestImageCancel:
     @pytest.fixture
     def watched(self, scraper, monkeypatch):
@@ -534,6 +546,105 @@ class TestImageCancel:
             assert scraper.download_image(url, tmp_path / "page.png") is True
         assert watched["get"] == [url] and len(watched["reports"]) == 1
         assert watched["refreshed"] == []
+
+
+class TestReportSender:
+    """The page worker only queues its report; one daemon thread sends
+    them, a full backlog drops them, a failure is only logged."""
+
+    @pytest.fixture
+    def reports(self, monkeypatch):
+        fresh = _Reports()
+        monkeypatch.setattr("memanga.scrapers.mangadex._REPORTS", fresh)
+        return fresh
+
+    def test_the_image_hands_its_report_over_and_posts_nothing(self, scraper, reports,
+                                                               monkeypatch, tmp_path):
+        started = []
+        monkeypatch.setattr(reports, "_start", lambda: started.append(True))
+
+        def no_post(*a, **k):
+            pytest.fail("a report was posted on the page worker")
+
+        monkeypatch.setattr(requests, "post", no_post)
+        monkeypatch.setattr(requests.Session, "post", no_post)
+        monkeypatch.setattr(scraper.session, "get", lambda *a, **k: _ok())
+        url = f"{NODE}/data/hash/page.png"
+        path = tmp_path / "page.png"
+        assert scraper.download_image(url, path) is True
+        assert path.read_bytes() == b"image bytes"
+        report = reports._queue.get_nowait()
+        assert (report["url"], report["success"], report["bytes"]) == (
+            url, True, len(b"image bytes"))
+        assert reports._queue.empty() and started == [True]
+
+    def test_a_silent_report_service_never_holds_the_caller(self, reports, monkeypatch):
+        entered, release, drained = threading.Event(), threading.Event(), threading.Event()
+        sent = []
+
+        def send(post, report):
+            sent.append(report)
+            entered.set()
+            release.wait(5)
+            if len(sent) == 2:
+                drained.set()
+
+        monkeypatch.setattr(reports, "_send", send)
+        try:
+            reports.submit({"n": 1})
+            thread = reports._thread
+            reports.submit({"n": 2})
+            assert entered.wait(5)
+            # The first is on the wire, the second waits; both calls returned.
+            assert sent == [{"n": 1}] and list(reports._queue.queue) == [{"n": 2}]
+            assert reports._thread is thread
+            assert thread.daemon is True and thread.name == "mangadex-reports"
+        finally:
+            release.set()
+        assert drained.wait(5)
+        assert sent == [{"n": 1}, {"n": 2}]
+
+    def test_a_full_backlog_drops_the_report(self, reports, monkeypatch, caplog):
+        monkeypatch.setattr(reports, "_start", lambda: None)
+        for n in range(64):
+            reports.submit({"n": n})
+        with caplog.at_level(logging.DEBUG, logger="memanga.scrapers.mangadex"):
+            assert reports.submit({"n": 64}) is None
+        assert reports._queue.qsize() == 64 and reports._queue.queue[-1] == {"n": 63}
+        assert "MangaDex@Home report dropped" in caplog.text
+
+    def test_a_thread_that_cannot_start_never_raises(self, reports, monkeypatch):
+        def refuse():
+            raise RuntimeError("can't start new thread")
+
+        monkeypatch.setattr(reports, "_start", refuse)
+        assert reports.submit({"n": 1}) is None
+        assert list(reports._queue.queue) == [{"n": 1}]
+
+    def test_send_posts_the_report_and_only_logs_a_failure(self, caplog):
+        calls = []
+        assert _Reports._send(lambda url, **k: calls.append((url, k)), {"n": 1}) is None
+        assert calls == [(_REPORT_URL, {"json": {"n": 1},
+                                        "headers": {"User-Agent": USER_AGENT},
+                                        "timeout": 5})]
+
+        def refuse(*a, **k):
+            raise requests.ConnectionError("no answer")
+
+        with caplog.at_level(logging.DEBUG, logger="memanga.scrapers.mangadex"):
+            assert _Reports._send(refuse, {"n": 2}) is None
+        assert "MangaDex@Home report failed: no answer" in caplog.text
+
+    def test_a_failing_hand_over_keeps_the_image(self, scraper, reports, monkeypatch,
+                                                 tmp_path):
+        def fail(report):
+            raise RuntimeError("no sender")
+
+        monkeypatch.setattr(reports, "submit", fail)
+        monkeypatch.setattr(scraper.session, "get", lambda *a, **k: _ok())
+        path = tmp_path / "page.png"
+        assert scraper.download_image(f"{NODE}/data/hash/page.png", path) is True
+        assert path.read_bytes() == b"image bytes"
 
 
 def test_cover_fallback_uses_versioned_api_identity(monkeypatch):

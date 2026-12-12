@@ -4,6 +4,7 @@ https://api.mangadex.org/docs/
 """
 
 import logging
+import queue
 import threading
 import time
 from pathlib import Path
@@ -18,7 +19,56 @@ from .base import (BaseScraper, Chapter, Manga, _pause, _raise_if_cancelled, _re
 
 USER_AGENT = f"MeManga/{__version__} (+https://github.com/meellm/MeManga)"
 _REPORT_URL = "https://api.mangadex.network/report"
+# Reports waiting to be sent; more are dropped (a silent report service).
+_REPORT_BACKLOG = 64
 logger = logging.getLogger(__name__)
+
+
+class _Reports:
+    """MangaDex@Home reports sent one at a time by a daemon thread of
+    their own, so a page worker (and a close waiting for it) never waits
+    for the report service. Best effort: reports still waiting when the
+    process ends are lost."""
+
+    def __init__(self):
+        self._queue = queue.Queue(maxsize=_REPORT_BACKLOG)
+        self._lock = threading.Lock()
+        self._thread = None
+
+    def submit(self, report: dict) -> None:
+        """Queue one report; never blocks, never raises."""
+        try:
+            self._queue.put_nowait(report)
+        except queue.Full:
+            logger.debug("MangaDex@Home report dropped: %d waiting", _REPORT_BACKLOG)
+        try:
+            self._start()
+        except Exception as exc:
+            logger.debug("MangaDex@Home reports not started: %s", exc)
+
+    def _start(self) -> None:
+        with self._lock:
+            if self._thread is None:
+                thread = threading.Thread(target=self._run, name="mangadex-reports",
+                                          daemon=True)
+                thread.start()
+                self._thread = thread
+
+    def _run(self) -> None:
+        # This thread's own session keeps the connection alive.
+        session = requests.Session()
+        while True:
+            self._send(session.post, self._queue.get())
+
+    @staticmethod
+    def _send(post, report: dict) -> None:
+        try:
+            post(_REPORT_URL, json=report, headers={"User-Agent": USER_AGENT}, timeout=5)
+        except Exception as exc:
+            logger.debug("MangaDex@Home report failed: %s", exc)
+
+
+_REPORTS = _Reports()
 
 # MangaDex group IDs whose active leaders asked MeManga to stop offering their
 # chapters. Users can add more with `config --mangadex-remove-group`.
@@ -310,7 +360,7 @@ class MangaDexScraper(BaseScraper):
 
     @staticmethod
     def _report(url, success, response, content, start):
-        """Send one MangaDex@Home report; never affects the image result."""
+        """Queue one MangaDex@Home report; never affects the image result."""
         try:
             report = {
                 "url": url,
@@ -320,7 +370,6 @@ class MangaDexScraper(BaseScraper):
                 "bytes": len(content),
                 "duration": max(0, round((time.monotonic() - start) * 1000)),
             }
-            requests.post(_REPORT_URL, json=report,
-                          headers={"User-Agent": USER_AGENT}, timeout=5)
+            _REPORTS.submit(report)
         except Exception as exc:
             logger.debug("MangaDex@Home report failed: %s", exc)
