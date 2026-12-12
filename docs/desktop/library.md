@@ -94,6 +94,10 @@ A series' page lists its chapters. Each row shows where the chapter stands:
 Chips above the list filter it by Downloaded, Partial, Not downloaded and
 Unread, and the list can be sorted newest or oldest first.
 
+Right-click a chapter, or press the Menu key or Shift+F10 on it, for **Mark
+as read** or **Mark as unread**, and **Mark previous as read** when an
+earlier chapter is unread. Each comes with **Undo**. <Badge type="info" text="Not in v0.6.0" />
+
 ### Partial chapters
 
 Sometimes a source fails to deliver a few pages of a chapter. By default

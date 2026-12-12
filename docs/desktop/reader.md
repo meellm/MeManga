@@ -194,17 +194,18 @@ It has no **Retry** button.
 ## Prefetch the next chapter
 
 In [manual mode](./library#auto-and-manual-mode) the next chapter may not be
-downloaded yet when you finish the current one. With **Settings → Advanced →
-Reader → Prefetch the next chapter while reading** turned on, MeManga
-downloads the next chapter in the background while you read, so **Next**
-keeps working.
+downloaded yet when you finish the current one. With **Settings → Reader →
+Prefetch the next chapter while reading** turned on, MeManga downloads the
+next chapter in the background while you read, so **Next** keeps working.
 
-This setting is off by default.
+This setting is off by default. In v0.6.0 it is under **Settings → Advanced
+→ Reader**.
 
 ## Remove chapters after reading
 
-With **Settings → Advanced → Reader → Remove chapters after reading** turned
-on, a chapter's file is removed from your download folder after you finish it
+With **Settings → Reader → Remove a chapter from this device after reading
+it** turned on (in v0.6.0: **Settings → Advanced → Reader → Remove chapters
+after reading**), a chapter's file is removed from your download folder after you finish it
 in the reader. Your read progress is kept. The chapter's row still says
 **Read** and has a **Download** button again, and the chapter is counted under
 the **Not downloaded** filter.
@@ -219,4 +220,19 @@ The reader opens chapters in every format MeManga saves: PDF, EPUB, CBZ, ZIP
 and image folders.
 
 A chapter that takes a moment to open shows **Opening chapter…**. If you
-choose another chapter meanwhile, the one you chose last opens.
+choose another chapter meanwhile, the one you chose last opens. **N** and
+**P** also work while a chapter is opening; that chapter is then not marked
+read and does not become your place.
+
+## Read online <Badge type="info" text="Not in v0.6.0" />
+
+With **Settings → Reader → Read online without downloading** turned on,
+which is the default, a chapter you have not downloaded can be read from its
+source while you are online. Its row says **reads online**, and **Read
+online** in its menu opens it. The chapter opens at the first page that
+arrives, and the other pages fill in as they load.
+
+Nothing is saved to your download folder, and the chapter does not count as
+downloaded. It is not marked read until every page has finished loading.
+**Download this chapter**, next to the source's name in the reader,
+downloads it. A chapter you have downloaded always opens from your device.

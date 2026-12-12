@@ -4,6 +4,13 @@ This page covers the settings of the desktop app that you are most likely to
 change. Open **Settings** in the sidebar of the app. Changes apply when you
 choose **Save settings**, except the theme, which switches at once.
 
+While there are unsaved changes, the bar with **Save settings**, **Discard**
+and **Reset to defaults** stays at the bottom of the page. Closing MeManga
+first asks about them: **Keep MeManga open** goes back to Settings, **Close
+without saving** drops them. **Reset to defaults** asks before it resets,
+and keeps your library, your download folder, your accounts and your blocked
+groups. <Badge type="info" text="Not in v0.6.0" />
+
 ![The General settings with theme cards, delivery mode, download folder, output format, concurrent downloads and file naming](/media/settings-general.png)
 
 <small>The General settings in the development version. The download folder is a sample value, not the default. [File names](#file-names) explains the `{date}` chip.</small>
@@ -100,3 +107,6 @@ Two groups of settings are described where they are used:
 
 - The cover cache has a size limit that you can change.
 - **Settings → About** can copy version details for a bug report.
+- **Show details** under **Diagnostics** in **Settings → About** shows them,
+  including the **Playwright** version and, in a downloaded app, a **Build**
+  row with its commit and build date. <Badge type="info" text="Not in v0.6.0" />

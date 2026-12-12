@@ -9,7 +9,10 @@ downloading any chapters. If MeManga is not installed yet, start with
 1. Start MeManga. The first time, it asks to download the
    [browser components](./install#first-start-browser-components) it needs
    for some sources.
-2. The window opens on **Library**, which is empty at first.
+2. The window opens on **Library**, which is empty at first. Later starts
+   bring the window back at its last size and place, maximised if it was.
+   On Wayland the system places it, so only the size and the maximised
+   state come back. <Badge type="info" text="Not in v0.6.0" />
 3. The sidebar has the main areas:
 
 | Area | What it is for |
