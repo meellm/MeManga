@@ -37,6 +37,7 @@ from .core.source_defaults import (recurate_fixed_sources,
                                    seed_default_sources_if_first_launch)
 from .core.toasts import Toasts
 from .core.weak import WeakCall
+from .platform import first_frame
 from .platform.chrome import WindowChrome
 from .platform.chrome_select import ChromeWatch, backend_problem, mark_started
 from .platform.chrome_select import make as make_chrome
@@ -506,6 +507,10 @@ def _run(qapp, config, state, explicit_config_dir) -> int | None:
         del engine
         runtime.uninstall()
         return None
+    # Windows: hidden by the compositor until its first frame, so the
+    # empty window is never seen white; nothing elsewhere. The window
+    # owns it.
+    first_frame.cover(sys.platform, roots[0])
     # Before ``attach``: a backend whose install raises reports it there.
     services.chrome_watch = ChromeWatch(services.chrome, services.settings,
                                         services.toasts.warning, parent=services.chrome)

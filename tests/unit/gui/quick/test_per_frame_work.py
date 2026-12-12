@@ -4,6 +4,7 @@ being shown is a one-off that disconnects itself."""
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -73,9 +74,49 @@ def test_the_timer_scan_reads_nested_braces():
     assert blocks[1][1].strip() == "interval: root.wait"
 
 
+def _frame_hooks(text):
+    """What ``text`` does with ``frameSwapped``: each connect as (slot,
+    kept), kept when the returned connection is used rather than dropped;
+    the slots disconnected by name; and whether a kept connection is
+    removed anywhere (``QObject.disconnect(connection)``)."""
+    tree = ast.parse(text)
+    parents = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+    connects, disconnected, removes_connections = [], set(), False
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+            continue
+        owner, method = node.func.value, node.func.attr
+        if (isinstance(owner, ast.Attribute) and owner.attr == "frameSwapped"
+                and node.args):
+            slot = ast.unparse(node.args[0])
+            if method == "connect":
+                connects.append((slot, not isinstance(parents.get(node), ast.Expr)))
+            elif method == "disconnect":
+                disconnected.add(slot)
+        elif (method == "disconnect" and ast.unparse(owner) == "QObject"
+              and len(node.args) == 1):
+            removes_connections = True
+    return connects, disconnected, removes_connections
+
+
 def test_a_frame_hook_in_python_disconnects_itself():
+    # By its slot, or by the connection it kept.
     for path in sorted(QUICK.rglob("*.py")):
-        text = path.read_text(encoding="utf-8")
-        connects = re.findall(r"\.frameSwapped\.connect\((\w[\w.]*)", text)
-        for slot in connects:
-            assert f".frameSwapped.disconnect({slot})" in text, (path.name, slot)
+        connects, disconnected, removes = _frame_hooks(path.read_text(encoding="utf-8"))
+        for slot, kept in connects:
+            assert slot in disconnected or (kept and removes), (path.name, slot)
+
+
+def test_the_frame_hook_check_reads_both_ways_to_disconnect():
+    by_slot = ("w.frameSwapped.connect(self._seen, queued)\n"
+               "w.frameSwapped.disconnect(self._seen)\n")
+    by_connection = ("self._kept = [w.frameSwapped.connect(self._seen)]\n"
+                     "for c in self._kept:\n    QObject.disconnect(c)\n")
+    dropped = "w.frameSwapped.connect(self._seen)\nQObject.disconnect(other)\n"
+    never = "self._kept = w.frameSwapped.connect(self._seen)\n"
+    assert _frame_hooks(by_slot) == ([("self._seen", False)], {"self._seen"}, False)
+    assert _frame_hooks(by_connection) == ([("self._seen", True)], set(), True)
+    # A dropped connection cannot be removed by a connection; a kept one
+    # that nothing removes stays.
+    assert _frame_hooks(dropped) == ([("self._seen", False)], set(), True)
+    assert _frame_hooks(never) == ([("self._seen", True)], set(), False)
