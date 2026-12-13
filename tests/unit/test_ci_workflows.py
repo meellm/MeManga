@@ -168,9 +168,17 @@ def test_a_stuck_qml_shard_ends_with_a_native_dump(ci):
     # Only this run's pytest and its descendants, found by PID: no
     # process is picked by a command line that mentions pytest.
     assert "-f pytest" not in text
-    assert "pytest_pid=$!" in text
-    assert 'wait "$pytest_pid"' in text
     assert "pgrep -P" in text
+    # pytest runs in the foreground: a background command of the step's
+    # shell starts with SIGINT ignored, and the tests that send SIGINT
+    # would never end. A wrapper writes the PID and becomes pytest.
+    (pytest_line,) = _pytest_runs(job)
+    wrapper = "bash -c 'echo \"$$\" > \"$0\"; exec \"$@\"' \"$pid_file\" python -m pytest "
+    assert pytest_line.strip().startswith(wrapper)
+    assert pytest_line.rstrip().endswith("|| status=$?")
+    assert "$!" not in text.replace("watcher=$!", "")  # nothing else in the background
+    assert 'cat "$pid_file"' in text
+    assert text.index("watcher=$!") < text.index("python -m pytest")
     (debugger,) = [s for s in job["steps"]
                    if s.get("name") == "Install the debugger for a hang dump"]
     assert debugger["if"] == "matrix.qml == '1'"
