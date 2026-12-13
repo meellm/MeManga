@@ -1,5 +1,5 @@
-"""MyAnimeList client: user, paged list, single entry, progress update,
-and token refresh.
+"""MyAnimeList client: user, paged list, single entry, search, progress
+update, and token refresh.
 
 The session is faked at the requests boundary and returns real
 ``requests.Response`` objects shaped like the provider's documented and
@@ -23,8 +23,8 @@ from memanga.trackers import anilist, http, mal, model, tokens
 from memanga.trackers.http import (Budget, ProviderBlocked, RateLimiter,
                                    Transport)
 from memanga.trackers.mal import MalClient
-from memanga.trackers.model import (AuthRequired, Permanent, RateLimited,
-                                    RemoteEntry, Transient)
+from memanga.trackers.model import (AuthRequired, MediaInfo, Permanent,
+                                    RateLimited, RemoteEntry, Transient)
 from memanga.trackers.tokens import Tokens, TokenStore
 
 TOKEN = "mal-access-sentinel-7777"
@@ -35,6 +35,7 @@ OLD = Tokens("old-access-sentinel-1111", "old-refresh-sentinel-2222")
 NEW = Tokens("new-access-sentinel-3333", "new-refresh-sentinel-4444")
 SECRETS = (TOKEN, TOKEN2, OLD.access, OLD.refresh, NEW.access, NEW.refresh)
 LIST_PATH = "/v2/users/@me/mangalist"
+SEARCH_PATH = "/v2/manga"
 UPDATED = "2026-11-01T10:00:00+00:00"
 UPDATED_TS = int(datetime(2026, 11, 1, 10, tzinfo=timezone.utc).timestamp())
 
@@ -180,6 +181,14 @@ def query(call):
     return parse_qs(urlsplit(call["url"]).query)
 
 
+def hit(media_id, title="Title", **node):
+    return {"node": {"id": media_id, "title": title, **node}}
+
+
+def hits(*rows):
+    return reply({"data": list(rows), "paging": {}})
+
+
 def assert_secret_free(text):
     for secret in SECRETS:
         assert secret not in text
@@ -192,6 +201,7 @@ OPERATIONS = {
     "user": (lambda c: c.user(), lambda: reply(USER)),
     "list": (lambda c: c.manga_list(), lambda: page([row(5)])),
     "entry": (lambda c: c.entry(5), lambda: reply({"id": 5, "my_list_status": status()})),
+    "search": (lambda c: c.search_manga("one"), lambda: hits(hit(5))),
     "save": (lambda c: c.save_progress(5, 4), lambda: reply(status(4))),
 }
 
@@ -430,6 +440,181 @@ def test_malformed_or_foreign_entry_fails(body):
     c, _, _ = client(reply(body))
     with pytest.raises(Permanent):
         c.entry(5)
+
+
+# ── Search ──────────────────────────────────────────────────────────────
+
+def test_search_sends_one_request_with_the_text_limit_and_nsfw():
+    c, session, tokens_ = client(hits())
+    assert c.search_manga("  one\tpiece\n ", limit=5) == []
+    [call] = session.calls
+    assert call["method"] == "GET"
+    parts = urlsplit(call["url"])
+    assert parts.hostname == "api.myanimelist.net"
+    assert parts.path == SEARCH_PATH
+    assert query(call) == {
+        "q": ["one piece"], "limit": ["5"], "nsfw": ["true"],
+        "fields": ["alternative_titles,media_type,num_chapters,main_picture"]}
+    assert call["headers"]["Authorization"] == f"Bearer {TOKEN}"
+    assert tokens_.calls == ["access"]
+
+
+def test_search_fills_the_shared_shape():
+    c, _, _ = client(hits(hit(
+        13, "One Piece", media_type="manga", num_chapters=1100,
+        alternative_titles={"en": "One Piece", "ja": "ワンピース",
+                            "synonyms": ["OP", "One Piece"]},
+        main_picture={"medium": "https://cdn.example/m.jpg",
+                      "large": "https://cdn.example/l.jpg"})))
+    assert c.search_manga("one piece") == [MediaInfo(
+        titles=("One Piece", "ワンピース"), synonyms=("OP",), mal_id=None,
+        format="manga", is_adult=None, cover_url="https://cdn.example/l.jpg",
+        media_id=13, total=1100)]
+
+
+def test_search_keeps_the_order_and_shows_the_format():
+    c, _, _ = client(hits(hit(1, media_type="manga"),
+                          hit(2, media_type="light_novel", num_chapters=0),
+                          hit(3, media_type="one_shot", num_chapters=1),
+                          hit(4, media_type="manhwa"),
+                          hit(5)))
+    result = c.search_manga("title")
+    # 0 and a missing count are both unknown.
+    assert [(m.media_id, m.format, m.total) for m in result] == [
+        (1, "manga", None), (2, "light_novel", None), (3, "one_shot", 1),
+        (4, "manhwa", None), (5, None, None)]
+
+
+@pytest.mark.parametrize("text", ["", "   ", "\t\n", "\x00\x1f", "a", "ab", " ab ",
+                                  "a\x00", "a \n"])
+def test_search_of_a_short_text_makes_no_request(text):
+    c, session, tokens_ = client()
+    assert c.search_manga(text) == []
+    assert session.calls == []
+    assert tokens_.calls == []
+
+
+@pytest.mark.parametrize("text, sent", [("abc", "abc"), (" a  b ", "a b"),
+                                        ("呪術廻", "呪術廻")])
+def test_search_sends_a_text_of_three_characters(text, sent):
+    c, session, _ = client(hits())
+    c.search_manga(text)
+    [call] = session.calls
+    assert query(call)["q"] == [sent]
+
+
+@pytest.mark.parametrize("limit, sent", [(0, "1"), (-3, "1"), (1, "1"), (100, "100"),
+                                         (500, "100")])
+def test_search_limit_is_brought_into_range(limit, sent):
+    c, session, _ = client(hits())
+    c.search_manga("one", limit=limit)
+    assert query(session.calls[0])["limit"] == [sent]
+
+
+def test_search_default_limit_is_ten_and_cuts_a_longer_answer():
+    c, session, _ = client(hits(*[hit(i) for i in range(1, 13)]))
+    result = c.search_manga("title")
+    assert query(session.calls[0])["limit"] == ["10"]
+    assert len(result) == 10
+    assert result[-1].media_id == 10
+
+
+@pytest.mark.parametrize("call", [
+    lambda c: c.search_manga(None),
+    lambda c: c.search_manga(5),
+    lambda c: c.search_manga("one", limit=True),
+    lambda c: c.search_manga("one", limit="5"),
+    lambda c: c.search_manga("one", limit=2.0),
+    # Checked before the short-text rule.
+    lambda c: c.search_manga("a", limit="5"),
+])
+def test_search_refuses_bad_arguments_before_a_request(call):
+    c, session, _ = client()
+    with pytest.raises(ValueError):
+        call(c)
+    assert session.calls == []
+
+
+def test_search_cuts_a_long_text():
+    c, session, _ = client(hits())
+    c.search_manga("a" * 300)
+    assert query(session.calls[0])["q"] == ["a" * 64]
+
+
+@pytest.mark.parametrize("answer", [
+    lambda: reply({}),
+    lambda: reply({"data": None}),
+    lambda: reply({"data": {}}),
+    lambda: hits(None),
+    lambda: hits("x"),
+    lambda: hits({}),
+    lambda: hits({"node": None}),
+    lambda: hits({"node": {"title": "T"}}),
+    lambda: hits(hit(0)),
+    lambda: hits(hit(True)),
+    lambda: hits(hit("5")),
+    lambda: hits(hit(5, num_chapters=-1)),
+    lambda: hits(hit(5, num_chapters="12")),
+    lambda: hits(hit(5, num_chapters=True)),
+    lambda: hits(hit(5, title=5)),
+    lambda: hits(hit(5, alternative_titles={"synonyms": "Alt"})),
+    lambda: hits(hit(5, alternative_titles="x")),
+    lambda: hits(hit(5, media_type="Light Novel")),
+    lambda: hits(hit(5, main_picture="x")),
+    # A good row followed by a bad one: no partial result.
+    lambda: hits(hit(1), hit(0)),
+])
+def test_search_fails_closed_on_a_malformed_answer(answer):
+    c, _, _ = client(answer())
+    with pytest.raises(Permanent):
+        c.search_manga("one")
+
+
+def test_search_skips_untitled_and_repeated_series():
+    c, _, _ = client(hits(hit(1, "A"), hit(2, None), hit(1, "A again"), hit(3, "C")))
+    result = c.search_manga("title")
+    assert [(m.media_id, m.titles) for m in result] == [(1, ("A",)), (3, ("C",))]
+
+
+def test_search_keeps_a_series_with_an_unusable_cover():
+    c, _, _ = client(hits(hit(1, main_picture={"medium": "http://cdn.example/m.jpg"})))
+    [result] = c.search_manga("title")
+    assert result.media_id == 1
+    assert result.cover_url is None
+
+
+@pytest.mark.parametrize("body", [
+    {"data": [hit(1)]},
+    {"data": [hit(1)], "paging": {"next": "https://evil.example/x"}},
+], ids=["no-paging", "foreign-next"])
+def test_search_does_not_read_the_paging(body):
+    c, session, _ = client(reply(body))
+    assert [m.media_id for m in c.search_manga("title")] == [1]
+    assert len(session.calls) == 1
+
+
+def test_search_404_is_permanent():
+    c, session, _ = client(reply({"error": "not_found"}, 404))
+    with pytest.raises(Permanent):
+        c.search_manga("one")
+    assert len(session.calls) == 1
+
+
+def test_search_refused_text_names_the_code_only():
+    c, _, _ = client(reply({"message": "invalid q", "error": "bad_request"}, 400))
+    with pytest.raises(Permanent) as info:
+        c.search_manga("one")
+    assert "bad_request" in str(info.value)
+    assert "invalid q" not in str(info.value)
+
+
+def test_search_rate_limit_is_not_retried():
+    c, session, tokens_ = client(reply(b"", 429, {"Retry-After": "30"}))
+    with pytest.raises(RateLimited) as info:
+        c.search_manga("one")
+    assert info.value.retry_after == 30
+    assert len(session.calls) == 1
+    assert tokens_.calls == ["access"]
 
 
 # ── Progress update ─────────────────────────────────────────────────────
