@@ -16,7 +16,9 @@ from types import SimpleNamespace
 import pytest
 from PySide6.QtCore import Qt
 
+from memanga.gui.quick.reader.layout import Anchor
 from memanga.gui.quick.reader.online import READS_ONLINE, OnlineReading
+from memanga.gui.quick.reader.position import Saved
 from memanga.gui.quick.reader.session import FAILED, OPEN, OPENING, ReaderSession
 from memanga.gui.quick.seams.read_online import FakeReadOnline
 from memanga.gui.quick.viewmodels import reader_online, reader_values
@@ -388,6 +390,91 @@ def test_r_opens_a_broken_off_chapter_again_at_its_place(make_session, online, s
     assert online.seam.firsts == [0, 1]  # fetched from its place
     online.seam.release_pending()
     assert session.state == OPEN and session.saved.anchor.page == 1
+
+
+AT_PAGE_3 = (Anchor(2, 0.5), 2000.0, 2000.0, False)
+
+
+def _read_and_broken_off(make_session, online, state, place):
+    """Chapter 4 broke off after its first page and was marked read (no
+    place is saved); the window is at ``place``."""
+    session, _arrived, _settled = _opening(make_session, online)
+    _give(online, 0)
+    online.seam.end(TEXT)
+    assert session.mark_read() is True
+    assert state.get_reader_position(TITLE, "4") is None
+    _source(session, place)
+    return session
+
+
+def test_r_opens_a_broken_off_chapter_read_in_this_visit_again_at_its_place(
+        make_session, online, state, quick_open):
+    session = _read_and_broken_off(make_session, online, state, AT_PAGE_3)
+    assert session.retry() is True
+    assert online.seam.firsts == [0, 2]  # fetched from where the window is
+    assert state.get_reader_position(TITLE, "4") is None  # still no bookmark
+    _give(online, 2)
+    assert session.state == OPEN and session.saved == Saved(anchor=Anchor(2, 0.5))
+    # The place was kept for that open only.
+    session.position_source = None
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    assert online.seam.firsts[-1] == 0
+    _give(online, 0)
+    assert session.state == OPEN and session.saved is None
+
+
+def test_a_retry_that_cannot_open_holds_no_place(make_session, online, state, quick_open):
+    session, _arrived, _settled = _opening(make_session, online)
+    _give(online, 0)
+    _source(session, AT_PAGE_3)
+    assert session.retry() is False  # its pages are still to come
+    online.seam.end(TEXT)
+    assert session.mark_read() is True
+    online.seam.up = False
+    assert session.retry() is False  # it cannot be read online now
+    online.seam.up = True
+    session.open(ONLINE_MANGA, TITLE, "5", entering=False)
+    assert online.seam.firsts == [0, 0]  # the next chapter from its start
+    _give(online, 0)
+    assert session.chapter == "5" and session.state == OPEN and session.saved is None
+
+
+def _retry_fails(session, online):
+    online.seam.fail_text = TEXT
+    assert session.retry() is True
+    online.seam.release_pending()
+    assert session.state == FAILED
+    online.seam.fail_text = ""
+
+
+def test_r_after_a_retry_that_failed_keeps_the_place(make_session, online, state,
+                                                     quick_open):
+    session = _read_and_broken_off(make_session, online, state, AT_PAGE_3)
+    _retry_fails(session, online)
+    assert session.retry() is True
+    assert online.seam.firsts == [0, 2, 2]
+    _give(online, 2)
+    assert session.state == OPEN and session.saved == Saved(anchor=Anchor(2, 0.5))
+
+
+def test_another_chapter_after_a_failed_retry_opens_at_its_start(make_session, online, state,
+                                                                  quick_open):
+    session = _read_and_broken_off(make_session, online, state, AT_PAGE_3)
+    _retry_fails(session, online)
+    session.open(ONLINE_MANGA, TITLE, "5", entering=False)
+    assert online.seam.firsts == [0, 2, 0]
+    _give(online, 0)
+    assert session.chapter == "5" and session.state == OPEN and session.saved is None
+
+
+def test_r_at_the_start_of_a_read_chapter_opens_at_the_start(make_session, online, state,
+                                                             quick_open):
+    session = _read_and_broken_off(make_session, online, state,
+                                   (Anchor(0, 0.0), 0.0, 2000.0, False))
+    assert session.retry() is True
+    assert online.seam.firsts == [0, 0]
+    _give(online, 0)
+    assert session.state == OPEN and session.saved is None
 
 
 def test_nothing_is_read_while_pages_are_to_come(make_session, online, state, quick_open):
