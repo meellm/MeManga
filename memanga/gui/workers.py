@@ -14,7 +14,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
@@ -871,7 +871,8 @@ class BackgroundWorker:
                          naming_template=None,
                          post_processing=None, allow_partial=False,
                          partial_threshold=0.0, delete_after_send=False,
-                         explicit=False):
+                         explicit=False,
+                         app_password: Optional[Callable[[], Optional[str]]] = None):
         """Queue a chapter download.
 
         ``explicit`` marks a request the user made for this chapter
@@ -887,7 +888,10 @@ class BackgroundWorker:
         caller opts in. ``kindle_cfg`` (from
         :func:`~memanga.email_settings.kindle_delivery_settings`) sends
         the chapter to Kindle; None keeps it local. ``delete_after_send``
-        removes the local file once it has been sent.
+        removes the local file once it has been sent. ``app_password``,
+        when given, is called on the download thread when the chapter is
+        sent and replaces ``kindle_cfg.app_password``; what it raises is
+        that chapter's Kindle error.
 
         ``state`` receives the chapter's records (downloaded, partial,
         failed) before the matching event is published.
@@ -958,6 +962,7 @@ class BackgroundWorker:
                 "allow_partial": allow_partial,
                 "partial_threshold": partial_threshold,
                 "delete_after_send": delete_after_send,
+                "app_password": app_password,
                 "source_key": source_key,
                 # Admission order: a deferred chapter goes back in it.
                 # Also the attempt id on this job's events.
@@ -1114,7 +1119,8 @@ class BackgroundWorker:
 
     def send_pending(self, manga, chapter_number, state,
                      kindle_cfg: Optional[EmailSettings],
-                     delete_after_send=False):
+                     delete_after_send=False,
+                     app_password: Optional[Callable[[], Optional[str]]] = None):
         """Send a saved chapter whose Kindle delivery failed again
         (issue #360).
 
@@ -1123,7 +1129,9 @@ class BackgroundWorker:
         chapter is sent and kept when it fails again, and
         ``delete_after_send`` only removes a file that was sent. Publishes
         ``kindle_sent`` or ``kindle_error`` like a download, then
-        ``kindle_resend_done`` with ``sent``.
+        ``kindle_resend_done`` with ``sent``. ``app_password`` is as in
+        :meth:`download_chapter`: called on the worker thread when the
+        chapter is sent.
         """
         title = manga["title"]
         number = str(chapter_number)
@@ -1141,10 +1149,11 @@ class BackgroundWorker:
             })
             return None
         return self._submit_writer(self._run_send_pending, manga, number,
-                                   state, kindle_cfg, delete_after_send)
+                                   state, kindle_cfg, delete_after_send,
+                                   app_password)
 
     def _run_send_pending(self, manga, number, state, kindle_cfg,
-                          delete_after_send):
+                          delete_after_send, app_password=None):
         title = manga["title"]
         task_id = f"{title}:{number}"
         sent = False
@@ -1174,7 +1183,7 @@ class BackgroundWorker:
                     threading.Event(), delete_after_send=delete_after_send,
                 ),
                 send=emailer.send_to_kindle,
-                app_password=lambda: options.email.app_password,
+                app_password=app_password or (lambda: options.email.app_password),
             )
             sent = pipeline.redeliver(title, number, manga) is DeliveryStatus.SENT
         except Exception as e:
@@ -1278,7 +1287,9 @@ class BackgroundWorker:
             download=download,
             find_backup=downloader._find_chapter_on_backup,
             send=emailer.send_to_kindle,
-            app_password=lambda: options.email.app_password,
+            # Read on this thread, only when the chapter is sent.
+            app_password=item.get("app_password")
+            or (lambda: options.email.app_password),
             cancel_event=item["cancel"],
         )
 

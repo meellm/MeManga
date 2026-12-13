@@ -889,13 +889,23 @@ _PASSWORD_FILE_MAX_BYTES = 4096
 
 
 class AppPasswordError(Exception):
-    """$MEMANGA_SMTP_PASSWORD(_FILE) is set but cannot be used. The
+    """$MEMANGA_SMTP_PASSWORD(_FILE) is set but cannot be used, or, for
+    :class:`AppPasswordUnread`, the keyring did not give a saved one. The
     message never contains the password.
 
     Messages built from it must not put a colon right after the word
     "password" ("App password: ..."): log redaction (memanga.output)
     treats that as a secret and masks the next word.
     """
+
+
+class AppPasswordUnread(AppPasswordError):
+    """A saved app password may exist, but the keyring did not give it."""
+
+
+APP_PASSWORD_UNREAD = (
+    "The app password could not be read: the system keyring is locked or "
+    "did not answer. Unlock it and send again.")
 
 
 def app_password_override(environ=None):
@@ -958,9 +968,10 @@ def stored_app_password(cfg: Config, *, prompt: bool = True,
     finds it, and whether a saved one may exist that could not be read.
 
     ``unread`` is True only when the keyring did not answer within
-    ``wait`` seconds (see :mod:`memanga.keyring_access`) and the config
-    file holds no password. With ``prompt=False`` a keyring that would
-    first ask the user to unlock it counts as not answering. Never raises.
+    ``wait`` seconds (see :mod:`memanga.keyring_access`), or refused
+    because it is locked, and the config file holds no password. With
+    ``prompt=False`` a keyring that would first ask the user to unlock it
+    counts as not answering. Never raises.
     """
     try:
         override = app_password_override()
@@ -978,8 +989,9 @@ def stored_app_password(cfg: Config, *, prompt: bool = True,
     except keyring_access.KeyringUnanswered:
         logger.debug("The keyring did not answer; trying the config file")
         unread = True
-    except Exception:
-        pass
+    except Exception as error:
+        # A dismissed unlock prompt: one may be saved all the same.
+        unread = keyring_access.says_locked(error)
     stored = cfg.get("email.app_password", "")
     return stored, unread and not stored
 
@@ -994,6 +1006,22 @@ def get_app_password(cfg: Config) -> str:
     A keyring that does not answer in time counts as holding none.
     """
     return stored_app_password(cfg)[0]
+
+
+def delivery_app_password(cfg: Config, *, wait: Optional[float] = None) -> str:
+    """The app password to send with, read now. Raises AppPasswordUnread
+    when a saved one may exist and the keyring did not give it; "" when
+    there is none (the emailer then says it is not configured). An
+    unusable override is logged and gives "", as in get_app_password.
+
+    May wait for the keyring up to ``wait`` seconds (the default wait of
+    memanga.keyring_access): call it on the thread that sends, never on
+    the GUI thread.
+    """
+    password, unread = stored_app_password(cfg, wait=wait)
+    if unread:
+        raise AppPasswordUnread(APP_PASSWORD_UNREAD)
+    return password
 
 
 def set_app_password(cfg: Config, password: str) -> str:

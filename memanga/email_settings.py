@@ -7,10 +7,11 @@ the app password lookup and when delivery applies cannot drift between
 them.
 """
 
+import functools
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
-from .config import Config, get_app_password
+from .config import Config, delivery_app_password, get_app_password
 
 DEFAULT_SMTP_SERVER = "smtp.gmail.com"
 DEFAULT_SMTP_PORT = 587
@@ -96,16 +97,26 @@ def manga_sends_to_kindle(manga: Mapping[str, Any],
 
 
 def kindle_delivery_settings(
-    cfg: Config, manga: Optional[Mapping[str, Any]] = None,
+    cfg: Config, manga: Optional[Mapping[str, Any]] = None, *,
+    resolve_password: bool = True,
 ) -> Optional[EmailSettings]:
     """The settings to send chapters with, or None when they are not
     sent: the delivery mode is not email, no Kindle address is set, or
-    ``manga`` (when given) does not take part in it. The app password is
-    looked up now, so a queued chapter is sent with the password of the
-    moment it was queued."""
+    ``manga`` (when given) does not take part in it. With
+    ``resolve_password`` the app password is looked up now, which can wait
+    for the keyring; a caller on the GUI thread passes False and gives
+    the worker :func:`app_password_reader` of ``cfg``."""
     if not cfg.email_enabled:
         return None
     if manga is not None and not manga_sends_to_kindle(manga,
                                                        kindle_scope(cfg)):
         return None
-    return EmailSettings.from_config(cfg)
+    return EmailSettings.from_config(cfg, resolve_password=resolve_password)
+
+
+def app_password_reader(cfg: Config) -> Callable[[], str]:
+    """Reads the app password when it is called (see
+    :func:`memanga.config.delivery_app_password`), for the thread that
+    sends: a queued chapter is sent with the password stored when it is
+    sent, not when it was queued."""
+    return functools.partial(delivery_app_password, cfg)

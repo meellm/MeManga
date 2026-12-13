@@ -123,7 +123,7 @@ class Admission:
         admitted attempt joins one download batch (the app's one summary
         for this request)."""
         from ....chapter_pipeline import manga_auto_downloads
-        from ....email_settings import kindle_delivery_settings
+        from ....email_settings import app_password_reader, kindle_delivery_settings
         controller = self._controller
         worker = controller.worker
         config = controller.config
@@ -141,6 +141,8 @@ class Admission:
         saved_now = 0
         jobs = []
         auto_batches: dict[str, dict[str, object]] = {}
+        # Read on the download thread when a chapter is sent.
+        read_password = app_password_reader(config)
         for r in to_queue:
             manga = r["manga"]
             m_title = manga.get("title", "")
@@ -148,7 +150,8 @@ class Admission:
             # Read once per manga in every mode: it decides the skip and,
             # for a redownload, which admitted chapters are downloaded again.
             downloaded = set(state.get_downloaded_chapters(m_title))
-            kindle_cfg = kindle_delivery_settings(config, manga)
+            kindle_cfg = kindle_delivery_settings(config, manga,
+                                                  resolve_password=False)
             for ch in r["chapters"]:
                 # Issue #15: never re-queue a chapter that's already on
                 # disk (one saved since the listing included). A
@@ -204,6 +207,7 @@ class Admission:
                     delete_after_send=delete_after_send,
                     # Download all / from chapter: the user asked for these.
                     explicit=queue_all,
+                    app_password=read_password,
                 )
                 if task_id:
                     queued += 1

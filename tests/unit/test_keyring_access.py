@@ -126,6 +126,13 @@ def test_a_keyring_error_reaches_the_caller_unchanged(gated):
     assert keyring_access.get_password("memanga", "app_password", wait=30) is None
 
 
+def test_a_locked_keyring_error_is_told_apart():
+    # A dismissed unlock prompt: a password may be saved all the same.
+    assert keyring_access.says_locked(KeyringLocked("x")) is True
+    assert keyring_access.says_locked(RuntimeError("x")) is False
+    assert keyring_access.says_locked(keyring_access.KeyringUnanswered("x")) is False
+
+
 def test_the_keyring_thread_never_holds_the_process(gated):
     gated.gated = False
     keyring_access.get_password("memanga", "app_password", wait=30)

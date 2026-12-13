@@ -3,6 +3,8 @@ for the engine-free tests of the Qt Quick interface's core."""
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 
 
@@ -275,3 +277,39 @@ def controller(qapp, config, state, event_bus, calls):
                          trackers=FakeTrackers(calls), toasts=FakeToasts())
     yield made
     made.shutdown()
+
+
+@pytest.fixture
+def keyring_reads(monkeypatch):
+    """App-password reads through the keyring gateway: the thread that
+    asked, in order. Each answers "keyring-pw"."""
+    from memanga import keyring_access
+    reads = []
+
+    def get_password(service, key, **kwargs):
+        reads.append(threading.current_thread())
+        return "keyring-pw"
+
+    monkeypatch.setattr(keyring_access, "get_password", get_password)
+    return reads
+
+
+def email_on(config):
+    """Email delivery on, with a Kindle and a sender address."""
+    config.set("delivery.mode", "email")
+    config.set("email.kindle_email", "reader@kindle.example.invalid")
+    config.set("email.sender_email", "sender@example.invalid")
+    return config
+
+
+def read_on_a_thread(reader, reads):
+    """Call ``reader`` on a new thread, as the worker does when it sends:
+    it gives "keyring-pw", and the one keyring read is that thread's."""
+    assert callable(reader)
+    found = {}
+    thread = threading.Thread(target=lambda: found.update(value=reader()))
+    thread.start()
+    thread.join(10)
+    assert found == {"value": "keyring-pw"}
+    assert reads == [thread]
+    assert thread is not threading.main_thread()

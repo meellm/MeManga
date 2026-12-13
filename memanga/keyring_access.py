@@ -173,6 +173,16 @@ def delete_password(service: str, key: str, *, wait: float | None = None) -> Non
     call(delete, wait=wait)
 
 
+def says_locked(error: BaseException) -> bool:
+    """Whether ``error`` is the keyring refusing because it is locked
+    (the user dismissed its unlock prompt, or access was denied)."""
+    try:
+        from keyring.errors import KeyringLocked
+    except ImportError:
+        return False
+    return isinstance(error, KeyringLocked)
+
+
 def _would_prompt() -> bool:
     """Whether reading would open a Secret Service prompt: its collection
     is locked or missing. Only that backend is checked (first in a chain);

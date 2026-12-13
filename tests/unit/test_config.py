@@ -857,6 +857,87 @@ class TestUnansweredKeyring:
         silent_keyring.release.set()
         assert silent_keyring.deleted.wait(5)
 
+    def test_delivery_says_the_keyring_did_not_answer(self, config, silent_keyring):
+        from memanga.config import (APP_PASSWORD_UNREAD, AppPasswordError,
+                                    AppPasswordUnread, delivery_app_password)
+        with pytest.raises(AppPasswordUnread) as raised:
+            delivery_app_password(config)
+        assert str(raised.value) == APP_PASSWORD_UNREAD
+        assert isinstance(raised.value, AppPasswordError)
+
+    def test_delivery_uses_the_config_file(self, config, silent_keyring):
+        from memanga.config import delivery_app_password
+        config.set("email.app_password", "config-pw")
+        assert delivery_app_password(config) == "config-pw"
+
+
+class TestDeliveryAppPassword:
+    """The password a chapter is sent with, read when it is sent: a saved
+    one the keyring does not give is an error, not "not configured"."""
+
+    @pytest.fixture
+    def failing_keyring(self, monkeypatch):
+        """``keyring.get_password`` raises what ``failing_keyring.error``
+        holds."""
+        import keyring
+        found = SimpleNamespace(error=None)
+
+        def get_password(*args):
+            raise found.error
+        monkeypatch.setattr(keyring, "get_password", get_password)
+        return found
+
+    def test_a_password_in_the_keyring_is_sent(self, config, memory_keyring):
+        from memanga.config import delivery_app_password
+        memory_keyring.values[("memanga", "app_password")] = "keyring-pw"
+        assert delivery_app_password(config) == "keyring-pw"
+
+    def test_nothing_saved_anywhere_is_empty(self, config, memory_keyring):
+        from memanga.config import delivery_app_password
+        assert delivery_app_password(config) == ""
+
+    def test_the_environment_wins_without_a_keyring_read(self, config, monkeypatch):
+        from memanga import keyring_access
+        from memanga.config import delivery_app_password
+
+        def no_read(*args, **kwargs):
+            pytest.fail("the keyring was read")
+        monkeypatch.setattr(keyring_access, "get_password", no_read)
+        monkeypatch.setenv("MEMANGA_SMTP_PASSWORD", "env-pw")
+        assert delivery_app_password(config) == "env-pw"
+
+    def test_an_unusable_override_gives_none_without_raising(self, config, tmp_path,
+                                                            monkeypatch):
+        from memanga.config import delivery_app_password
+        config.set("email.app_password", "config-pw")
+        monkeypatch.setenv("MEMANGA_SMTP_PASSWORD_FILE", str(tmp_path / "missing"))
+        assert delivery_app_password(config) == ""
+
+    def test_a_locked_keyring_is_unread(self, config, failing_keyring):
+        from keyring.errors import KeyringLocked
+        from memanga.config import (APP_PASSWORD_UNREAD, AppPasswordUnread,
+                                    delivery_app_password, stored_app_password)
+        failing_keyring.error = KeyringLocked("Failed to unlock the collection!")
+        assert stored_app_password(config) == ("", True)
+        with pytest.raises(AppPasswordUnread) as raised:
+            delivery_app_password(config)
+        assert str(raised.value) == APP_PASSWORD_UNREAD
+        # A password in the config file is used all the same.
+        config.set("email.app_password", "config-pw")
+        assert stored_app_password(config) == ("config-pw", False)
+        assert delivery_app_password(config) == "config-pw"
+
+    def test_another_keyring_error_counts_as_none(self, config, failing_keyring):
+        from memanga.config import delivery_app_password, stored_app_password
+        failing_keyring.error = RuntimeError("no backend")
+        assert stored_app_password(config) == ("", False)
+        assert delivery_app_password(config) == ""
+
+    def test_the_unread_text_is_not_masked_in_logs(self):
+        from memanga.config import APP_PASSWORD_UNREAD
+        from memanga.output import redact
+        assert redact(APP_PASSWORD_UNREAD) == APP_PASSWORD_UNREAD
+
 
 class TestAppPasswordStorage:
     """Issue #247: the plaintext fallback is reported, and the password

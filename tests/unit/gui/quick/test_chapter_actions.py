@@ -6,12 +6,13 @@ from __future__ import annotations
 
 import pytest
 
+from memanga.config import delivery_app_password
 from memanga.gui.quick.viewmodels import chapters as chapters_module
 from memanga.gui.quick.viewmodels.chapters import (KINDLE_OFF, KINDLE_SETUP, NO_MATCH,
                                                    ChaptersViewModel)
 from memanga.gui.quick.viewmodels.library import OFFLINE_TOAST
 
-from .conftest import FakeNav
+from .conftest import FakeNav, email_on, read_on_a_thread
 
 TITLE = "Berserk"
 
@@ -186,7 +187,7 @@ def kindle(monkeypatch):
     monkeypatch.setattr(chapters_module, "manga_sends_to_kindle",
                         lambda manga, scope: setup["sends"])
     monkeypatch.setattr(chapters_module, "kindle_delivery_settings",
-                        lambda config, manga=None: setup["settings"])
+                        lambda config, manga=None, **options: setup["settings"])
     return setup
 
 
@@ -216,11 +217,25 @@ def test_send_marks_the_row_and_asks_the_worker(make_vm, controller, undelivered
     vm.send("40")
     ((args, kwargs),) = sent
     assert args == ({"title": TITLE}, "40", controller.state, "kindle settings")
+    reader = kwargs.pop("app_password")
+    assert reader.func is delivery_app_password
+    assert reader.args == (controller.config,)
     assert kwargs == {"delete_after_send": controller.config.delivery.delete_after_send}
     assert _row(vm, "40")["send"] == "sending"
     assert controller.toasts.shown == [("Sending Chapter 40 to Kindle", "info")]
     vm.send("40")  # already sending
     assert len(sent) == 1
+
+
+def test_send_again_reads_no_keyring(make_vm, controller, undelivered, sent,
+                                    keyring_reads):
+    email_on(controller.config)
+    vm = make_vm()
+    vm.send("40")
+    assert keyring_reads == []
+    ((args, kwargs),) = sent
+    assert args[3].app_password is None
+    read_on_a_thread(kwargs["app_password"], keyring_reads)
 
 
 @pytest.mark.parametrize("delivered", [True, False])

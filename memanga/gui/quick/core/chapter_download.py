@@ -18,14 +18,16 @@ URL_MISSING = "Chapter URL missing — re-run Check Updates"
 def delivery_options(controller: Any, manga: dict) -> dict:
     """The worker's ``download_chapter`` arguments that do not depend on
     the chapter, read from the settings and the series now."""
-    from ....email_settings import kindle_delivery_settings
+    from ....email_settings import app_password_reader, kindle_delivery_settings
 
     config = controller.config
     return {
         "output_dir": config.download_dir,
         "output_format": config.output_format,
         "state": controller.state,
-        "kindle_cfg": kindle_delivery_settings(config, manga),
+        "kindle_cfg": kindle_delivery_settings(config, manga, resolve_password=False),
+        # Read on the download thread when the chapter is sent.
+        "app_password": app_password_reader(config),
         "naming_template": config.delivery.naming_template,
         # The live section: turning the hook off also stops queued chapters.
         "post_processing": config.get("delivery.post_processing"),

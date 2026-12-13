@@ -9,8 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from memanga.config import delivery_app_password
 from memanga.gui.quick.core import chapter_download
 from memanga.gui.quick.reader.prefetch import SKIP, Prefetch, next_entry
+
+from ..conftest import email_on, read_on_a_thread
 
 TITLE = "Prefetch Manga"
 
@@ -214,7 +217,12 @@ def test_prefetch_uses_configured_delivery_settings(setup, config, state):
     expected = chapter_download.delivery_options(SimpleNamespace(config=config, state=state),
                                                  manga)
     expected.update(delete_after_send=False, explicit=False)
-    assert {key: value for key, value in call.items() if key not in ("manga", "chapter")} \
+    # The password reader is a new one each time: compared on its own.
+    assert expected.pop("app_password").func is delivery_app_password
+    assert call["app_password"].func is delivery_app_password
+    assert call["app_password"].args == (config,)
+    left_out = ("manga", "chapter", "app_password")
+    assert {key: value for key, value in call.items() if key not in left_out} \
         == expected
     assert call["output_format"] == "epub" and call["naming_template"] == "custom-template"
     assert call["post_processing"] == post
@@ -224,10 +232,9 @@ def test_prefetch_uses_configured_delivery_settings(setup, config, state):
 
 
 # S59-32
-def test_prefetch_passes_shared_email_settings(setup, config, monkeypatch):
+def test_prefetch_passes_shared_email_settings(setup, config):
     from memanga.email_settings import EmailSettings
 
-    monkeypatch.setattr("memanga.email_settings.get_app_password", lambda cfg: "pw")
     config.set("delivery.mode", "email")
     config.set("delivery.delete_after_send", True)
     config.set("email.kindle_email", "reader@example.com")
@@ -238,8 +245,19 @@ def test_prefetch_passes_shared_email_settings(setup, config, monkeypatch):
     (call,) = worker.downloads
     assert call["kindle_cfg"] == EmailSettings(
         kindle_email="reader@example.com", sender_email="sender@example.com",
-        smtp_timeout=60, max_email_mb=25, app_password="pw")
+        smtp_timeout=60, max_email_mb=25, app_password=None)
     assert call["delete_after_send"] is False
+
+
+def test_a_prefetch_reads_no_keyring(setup, config, keyring_reads):
+    email_on(config)
+    prefetch, manga, worker = setup(available=_avail(1, 2), downloaded=["1"])
+    manga["send_to_kindle"] = True
+    prefetch.run(manga, "1")
+    assert keyring_reads == []
+    (call,) = worker.downloads
+    assert call["kindle_cfg"].app_password is None
+    read_on_a_thread(call["app_password"], keyring_reads)
 
 
 # S59-33

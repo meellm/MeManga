@@ -13,6 +13,8 @@ import types
 
 import pytest
 
+from .conftest import email_on, read_on_a_thread
+
 
 def _result(manga, *numbers):
     chapters = [
@@ -84,11 +86,11 @@ def test_a_download_all_cancelled_while_listing_queues_nothing(controller, sampl
     assert _toasts(controller) == []
 
 
-def test_queued_jobs_carry_shared_email_settings(controller, sample_manga, monkeypatch):
+def test_queued_jobs_carry_shared_email_settings(controller, sample_manga):
     # Issue #296: one settings object per job when email delivery
-    # applies; None for a manga that opted out (#341).
+    # applies; None for a manga that opted out (#341). The password is
+    # read on the download thread when a chapter is sent.
     from memanga.email_settings import EmailSettings
-    monkeypatch.setattr("memanga.email_settings.get_app_password", lambda cfg: "pw")
     cfg = controller.config
     cfg.set("delivery.mode", "email")
     cfg.set("email.kindle_email", "reader@example.com")
@@ -104,9 +106,25 @@ def test_queued_jobs_carry_shared_email_settings(controller, sample_manga, monke
         sample_manga["title"]: EmailSettings(
             kindle_email="reader@example.com",
             sender_email="sender@example.com",
-            smtp_timeout=60, max_email_mb=25, app_password="pw"),
+            smtp_timeout=60, max_email_mb=25, app_password=None),
         "Opted Out": None,
     }
+
+
+def test_admission_reads_no_keyring(controller, sample_manga, keyring_reads):
+    email_on(controller.config)
+    other = {**sample_manga, "title": "Other"}
+    asked = []
+    controller.worker.download_chapter = lambda **kw: asked.append(kw)
+    _complete(controller, {"results": [_result(sample_manga, "1", "2"),
+                                       _result(other, "1")],
+                           "queue_all": True})
+    assert keyring_reads == []
+    assert len(asked) == 3
+    assert all(kw["kindle_cfg"].app_password is None for kw in asked)
+    # One reader for the request, read by the thread that sends.
+    assert all(kw["app_password"] is asked[0]["app_password"] for kw in asked)
+    read_on_a_thread(asked[0]["app_password"], keyring_reads)
 
 
 def test_queued_jobs_stay_local_without_email_delivery(controller, sample_manga):
@@ -405,7 +423,8 @@ def test_admission_reads_per_manga_not_per_chapter(controller, monkeypatch):
                         lambda title: reads.append(title) or real_downloaded(title))
     real_kindle = email_settings.kindle_delivery_settings
     monkeypatch.setattr(email_settings, "kindle_delivery_settings",
-                        lambda cfg, manga: kindle.append(1) or real_kindle(cfg, manga))
+                        lambda cfg, manga, **options: kindle.append(1)
+                        or real_kindle(cfg, manga, **options))
     results = [{"manga": {**MANUAL, "title": t},
                 "chapters": _chapters(*[str(n) for n in range(1, 51)]),
                 "all_chapters": []} for t in ("A", "B")]
