@@ -48,6 +48,7 @@ import logging
 import os
 import posixpath
 import threading
+import time
 import zipfile
 from collections import OrderedDict, deque
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -1419,12 +1420,17 @@ class PdfRenderLane:
         return self._closed
 
     @property
+    def retired(self) -> bool:
+        return self._retired
+
+    @property
     def thread(self) -> QThread:
         return self._thread
 
     def stats(self) -> Dict[str, int]:
         """Counts of jobs submitted, renders requested and delivered, and
-        jobs finished, failed, abandoned; renderers dropped (it retired)."""
+        jobs finished, failed, abandoned; renderers dropped (it retired;
+        the loader replaces it with the next chapter)."""
         with self._jobs_lock:
             return dict(self._stats)
 
@@ -1489,13 +1495,18 @@ class PdfRenderLane:
         return True
 
     def _retire(self):
-        """No more jobs; queued ones are refused (their workers render)."""
+        """No more jobs; queued ones are refused (their workers render).
+        Said once in the log."""
         with self._jobs_lock:
+            if self._retired:
+                return
             self._retired = True
             while self._jobs:
                 job = self._jobs.popleft()
                 job.refused = True
                 job.done.set()
+        logger.warning("Reader PDF render lane retired: whole PDF pages "
+                       "render on the decode threads until the next chapter")
 
     def _wake(self):
         try:
@@ -1744,9 +1755,13 @@ class PageLoader(QObject):
         # reader shares this with its chapter indexer.
         self._files = files if files is not None else FilesInUse()
         # Whole-page PDF renders, made with the first such request. When
-        # it can't start, pages render on the workers as before.
+        # it can't start, pages render on the workers as before. A retired
+        # lane is replaced with the next chapter (reset()).
         self._lane: Optional[PdfRenderLane] = None
         self._lane_failed = False
+        # Retired lanes replaced by reset(), kept until shutdown(): a decode
+        # worker of the left chapter may still hold one.
+        self._old_lanes: List[PdfRenderLane] = []
 
     @property
     def token(self) -> int:
@@ -1761,12 +1776,15 @@ class PageLoader(QObject):
     def reset(self) -> int:
         """Forget the current chapter's work and start a new token. The
         chapter's kept PDF document is let go (closed now, or when the
-        last decode using it ends), before any removal wait."""
+        last decode using it ends), before any removal wait. A retired
+        render lane is closed; the next whole-page request makes a new
+        one."""
         self._token += 1
         for future in self._pending.values():
             future.cancel()
         self._pending.clear()
         self._files.retire_pdf()
+        self._replace_retired_lane()
         return self._token
 
     def request(self, index: int, ref: PageRef, target_w: int,
@@ -1818,19 +1836,39 @@ class PageLoader(QObject):
         return self._files.wait_idle(timeout, path)
 
     def shutdown(self):
-        """No more work. A render in flight on the lane is waited for, up
+        """No more work. A render in flight on the lanes is waited for, up
         to LANE_JOIN_S, so a removal wait that follows finds it done;
-        past that the lane is waited for at interpreter exit."""
+        past that the lanes are waited for at interpreter exit."""
         self._closed = True
         self.reset()
         with self._lock:
             executor, self._executor = self._executor, None
         if executor is not None:
             executor.shutdown(wait=False, cancel_futures=True)
+        lanes, self._old_lanes = self._old_lanes, []
         lane, self._lane = self._lane, None
         if lane is not None:
+            lanes.append(lane)
+        for lane in lanes:
             lane.close()
-            lane.join(LANE_JOIN_S)
+        # One budget for all lanes: the first gets all of it, each next
+        # one what is left.
+        budget = LANE_JOIN_S
+        for lane in lanes:
+            started = time.monotonic()
+            lane.join(budget)
+            budget = max(0.0, budget - (time.monotonic() - started))
+
+    def _replace_retired_lane(self):
+        """GUI thread; never waits. The old lane's host thread ends on
+        its own; shutdown() or the exit hook waits for it."""
+        for old in self._old_lanes:
+            old.join(0)  # finished: out of the registry
+        lane = self._lane
+        if lane is not None and lane.retired:
+            self._lane = None
+            lane.close()
+            self._old_lanes.append(lane)
 
     def _ensure_lane(self):
         """The render lane, made on the GUI thread with the first request
@@ -1857,11 +1895,12 @@ class PageLoader(QObject):
 
     def _render_and_emit(self, token: int, index: int, ref: PageRef,
                          target_w: int, target_h: int):
+        lane = self._lane  # before the token check: this chapter's lane
         if self._closed or token != self._token:
             return
         _decode_failure.reason = DECODE_FAILED
         try:
-            with _pdf_files(self._files, lane=self._lane,
+            with _pdf_files(self._files, lane=lane,
                             stale=lambda: self._stale(token)):
                 image, natural = render_page(ref, target_w, target_h)
         except Exception as e:
