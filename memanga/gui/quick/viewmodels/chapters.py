@@ -23,7 +23,12 @@ from typing import Any, Callable
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
-from ....email_settings import kindle_delivery_settings, kindle_scope, manga_sends_to_kindle
+from ....email_settings import (
+    app_password_reader,
+    kindle_delivery_settings,
+    kindle_scope,
+    manga_sends_to_kindle,
+)
 from ... import tracker_texts
 from ..core import read_marks
 from ..core.chapter_download import request_chapter
@@ -213,7 +218,7 @@ class ChaptersViewModel(QObject):
         if not manga_sends_to_kindle(manga, kindle_scope(config)):
             controller.toast(KINDLE_OFF, "error")
             return
-        kindle_cfg = kindle_delivery_settings(config)
+        kindle_cfg = kindle_delivery_settings(config, resolve_password=False)
         if kindle_cfg is None:
             controller.toast(KINDLE_SETUP, "error")
             return
@@ -221,8 +226,10 @@ class ChaptersViewModel(QObject):
         self._resends.add(key)
         self._update_row(num)
         try:
+            # The password is read on the worker thread when it sends.
             controller.worker.send_pending(manga, num, controller.state, kindle_cfg,
-                                           delete_after_send=config.delivery.delete_after_send)
+                                           delete_after_send=config.delivery.delete_after_send,
+                                           app_password=app_password_reader(config))
         except Exception:
             self._resends.discard(key)
             self._update_row(num)

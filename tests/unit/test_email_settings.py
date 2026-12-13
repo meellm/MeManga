@@ -10,6 +10,7 @@ import pytest
 from memanga import config as config_mod
 from memanga.email_settings import (DEFAULT_SMTP_PORT, DEFAULT_SMTP_SERVER,
                                     DEFAULT_SMTP_TLS, EmailSettings,
+                                    app_password_reader,
                                     kindle_delivery_settings, kindle_scope,
                                     manga_sends_to_kindle,
                                     proposed_kindle_scope)
@@ -183,6 +184,36 @@ class TestKindleDeliverySettings:
         _email_on(config)
         config.set("email.kindle_scope", "selected")
         assert kindle_delivery_settings(config).kindle_scope == "selected"
+
+    @pytest.fixture
+    def keyring_reads(self, monkeypatch):
+        """Reads through the keyring gateway; each answers "keyring-pw"."""
+        from memanga import keyring_access
+        reads = []
+
+        def get_password(service, key, **kwargs):
+            reads.append((service, key))
+            return "keyring-pw"
+        monkeypatch.setattr(keyring_access, "get_password", get_password)
+        return reads
+
+    def test_delivery_settings_can_leave_the_password_out(self, config,
+                                                          keyring_reads):
+        _email_on(config)
+        settings = kindle_delivery_settings(config, resolve_password=False)
+        assert settings is not None and settings.app_password is None
+        assert keyring_reads == []
+        # By default it is still looked up now.
+        assert kindle_delivery_settings(config).app_password == "keyring-pw"
+        assert len(keyring_reads) == 1
+
+    def test_the_reader_reads_when_it_is_called(self, config, keyring_reads):
+        reader = app_password_reader(config)
+        assert keyring_reads == []
+        assert reader() == "keyring-pw"
+        assert len(keyring_reads) == 1
+        assert reader.func is config_mod.delivery_app_password
+        assert reader.args == (config,)
 
     def test_pipeline_reexports_the_manga_check(self):
         from memanga import chapter_pipeline

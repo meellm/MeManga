@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 import pytest
 
@@ -2305,7 +2306,7 @@ class TestSharedChapterPipeline:
             "primary.test", "https://primary.test/vs")
 
     def _run(self, worker, event_bus, state, monkeypatch, fake_dl,
-             fake_send=None, output_format="pdf", **kwargs):
+             fake_send=None, output_format="pdf", manga=None, **kwargs):
         """Queue one chapter and collect every event it publishes."""
         import time
         import memanga.downloader as dl
@@ -2324,7 +2325,7 @@ class TestSharedChapterPipeline:
                      "kindle_skipped"):
             event_bus.subscribe(name, lambda d, n=name: events.append((n, d)))
 
-        worker.download_chapter(self._MANGA, self._chapter(),
+        worker.download_chapter(manga or self._MANGA, self._chapter(),
                                 "/tmp/out", output_format, state, **kwargs)
 
         terminal = {"download_complete", "download_error", "download_cancelled"}
@@ -2537,7 +2538,7 @@ class TestSharedChapterPipeline:
         assert record["path"] == str(pdf)
 
     def _resend(self, worker, event_bus, state, monkeypatch, fake_send,
-                manga=None, **kwargs):
+                manga=None, kindle_cfg=None, **kwargs):
         """Send the recorded chapter again; collect events until done."""
         import time
         import memanga.emailer as emailer
@@ -2548,7 +2549,7 @@ class TestSharedChapterPipeline:
             event_bus.subscribe(name, lambda d, n=name: events.append((n, d)))
 
         worker.send_pending(manga or self._MANGA, "71", state,
-                            self._KINDLE, **kwargs)
+                            kindle_cfg or self._KINDLE, **kwargs)
 
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
@@ -2649,6 +2650,160 @@ class TestSharedChapterPipeline:
         assert pdf.exists()
         record = state.failures.get_undelivered("Vinland Saga")["71"]
         assert (record["error"], record["attempts"]) == ("Mailbox full", 2)
+
+    # ── the app password, read when the chapter is sent ─────────────
+
+    _NO_PW = dataclasses.replace(_KINDLE, app_password=None)
+
+    def test_the_password_is_read_when_the_chapter_is_sent(
+            self, worker, event_bus, state, monkeypatch, tmp_path):
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        downloaded, reads, sent = [], [], []
+
+        def fake_dl(manga, chapter, *a, **k):
+            downloaded.append(True)
+            return pdf
+
+        def reader():
+            reads.append((threading.current_thread(), bool(downloaded)))
+            return "from-reader"
+
+        events = self._run(worker, event_bus, state, monkeypatch, fake_dl,
+                           lambda **kw: sent.append(kw),
+                           kindle_cfg=self._NO_PW, app_password=reader)
+
+        assert self._names(events)[-2:] == ["kindle_sent", "download_complete"]
+        assert sent[0]["app_password"] == "from-reader"
+        ((thread, after_download),) = reads
+        assert after_download is True
+        assert thread is not threading.main_thread()
+
+    def test_an_unread_password_is_a_kindle_error(
+            self, worker, event_bus, state, monkeypatch, tmp_path):
+        from memanga.config import APP_PASSWORD_UNREAD, AppPasswordUnread
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        sent = []
+
+        def reader():
+            raise AppPasswordUnread(APP_PASSWORD_UNREAD)
+
+        events = self._run(worker, event_bus, state, monkeypatch,
+                           lambda manga, chapter, *a, **k: pdf,
+                           lambda **kw: sent.append(kw),
+                           kindle_cfg=self._NO_PW, app_password=reader,
+                           delete_after_send=True)
+
+        assert self._names(events)[-2:] == ["kindle_error", "download_complete"]
+        assert "download_error" not in self._names(events)
+        assert events[-2][1]["error"] == APP_PASSWORD_UNREAD
+        assert sent == []
+        assert pdf.exists()
+        assert state.is_chapter_downloaded("Vinland Saga", "71")
+        record = state.failures.get_undelivered("Vinland Saga")["71"]
+        assert record["error"] == APP_PASSWORD_UNREAD
+
+    @pytest.mark.parametrize("kindle_cfg, manga", [
+        (None, None),
+        (_KINDLE, {**_MANGA, "send_to_kindle": False}),
+    ])
+    def test_a_local_chapter_never_reads_the_password(
+            self, worker, event_bus, state, monkeypatch, tmp_path, kindle_cfg, manga):
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        reads, sent = [], []
+
+        events = self._run(worker, event_bus, state, monkeypatch,
+                           lambda manga, chapter, *a, **k: pdf,
+                           lambda **kw: sent.append(kw), manga=manga,
+                           kindle_cfg=kindle_cfg,
+                           app_password=lambda: reads.append(1) or "pw")
+
+        assert self._names(events)[-1] == "download_complete"
+        assert reads == [] and sent == []
+
+    def test_the_reader_wins_over_the_settings_password(
+            self, worker, event_bus, state, monkeypatch, tmp_path):
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        sent = []
+
+        self._run(worker, event_bus, state, monkeypatch,
+                  lambda manga, chapter, *a, **k: pdf,
+                  lambda **kw: sent.append(kw),
+                  kindle_cfg=self._KINDLE, app_password=lambda: "from-reader")
+
+        assert self._KINDLE.app_password == "secret"
+        assert [kw["app_password"] for kw in sent] == ["from-reader"]
+
+    def test_send_pending_reads_the_password_when_it_sends(
+            self, worker, event_bus, state, monkeypatch, tmp_path):
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        state.add_downloaded_chapter("Vinland Saga", "71")
+        state.failures.add_undelivered("Vinland Saga", "71", str(pdf), "SMTP down")
+        reads, sent = [], []
+
+        def reader():
+            reads.append(threading.current_thread())
+            return "from-reader"
+
+        events = self._resend(worker, event_bus, state, monkeypatch,
+                              lambda **kw: sent.append(kw),
+                              kindle_cfg=self._NO_PW, app_password=reader)
+
+        assert self._names(events) == ["kindle_sent", "kindle_resend_done"]
+        assert sent[0]["app_password"] == "from-reader"
+        (thread,) = reads
+        assert thread is not threading.main_thread()
+
+    def test_send_pending_with_an_unread_password(
+            self, worker, event_bus, state, monkeypatch, tmp_path):
+        from memanga.config import APP_PASSWORD_UNREAD, AppPasswordUnread
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        state.failures.add_undelivered("Vinland Saga", "71", str(pdf), "SMTP down")
+        sent = []
+
+        def reader():
+            raise AppPasswordUnread(APP_PASSWORD_UNREAD)
+
+        events = self._resend(worker, event_bus, state, monkeypatch,
+                              lambda **kw: sent.append(kw),
+                              kindle_cfg=self._NO_PW, app_password=reader,
+                              delete_after_send=True)
+
+        assert self._names(events) == ["kindle_error", "kindle_resend_done"]
+        assert events[0][1]["error"] == APP_PASSWORD_UNREAD
+        assert events[-1][1]["sent"] is False
+        assert sent == []
+        assert pdf.exists()
+        record = state.failures.get_undelivered("Vinland Saga")["71"]
+        assert (record["error"], record["attempts"]) == (APP_PASSWORD_UNREAD, 2)
+
+    def test_the_real_reader_reports_an_unanswered_keyring(
+            self, worker, event_bus, state, config, monkeypatch, tmp_path):
+        from memanga import keyring_access
+        from memanga.config import APP_PASSWORD_UNREAD
+        from memanga.email_settings import app_password_reader
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        sent = []
+
+        def unanswered(*args, **kwargs):
+            raise keyring_access.KeyringUnanswered("the keyring is locked")
+        monkeypatch.setattr(keyring_access, "get_password", unanswered)
+
+        events = self._run(worker, event_bus, state, monkeypatch,
+                           lambda manga, chapter, *a, **k: pdf,
+                           lambda **kw: sent.append(kw),
+                           kindle_cfg=self._NO_PW,
+                           app_password=app_password_reader(config))
+
+        assert self._names(events)[-2:] == ["kindle_error", "download_complete"]
+        assert events[-2][1]["error"] == APP_PASSWORD_UNREAD
+        assert sent == []
 
     def test_kindle_preparation_error_still_completes(
             self, worker, event_bus, state, monkeypatch, tmp_path):

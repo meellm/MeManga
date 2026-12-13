@@ -39,8 +39,8 @@ from .backup import (
 from .config import (CONFIG_DIR_ENV, CONFIG_KEYS, AppPasswordError, Config,
                      ConfigError, UnknownConfigKey, app_password_override,
                      config_key_spec, config_problems, default_config_dir,
-                     default_root_moved, explicit_config_dir,
-                     get_app_password, parse_config_value,
+                     default_root_moved, delivery_app_password,
+                     explicit_config_dir, get_app_password, parse_config_value,
                      plaintext_password_notice, set_app_password)
 from .cron import (CONTAINER_SCHEDULING_TEXT, ScheduleStatus, install_schedule,
                    parse_schedule_time, remove_schedule, running_in_container,
@@ -1676,7 +1676,7 @@ def _chapter_pipeline(output_format=None, max_retries=DEFAULT_PAGE_RETRIES,
         download=download_chapter,
         find_backup=_find_chapter_on_backup,
         send=send_to_kindle,
-        app_password=lambda: get_app_password(config),
+        app_password=lambda: delivery_app_password(config),
     )
 
 

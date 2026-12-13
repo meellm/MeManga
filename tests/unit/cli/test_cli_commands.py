@@ -1019,6 +1019,7 @@ class TestCheckCommand:
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **kw: sent.append(kw["pdf_path"].name))
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
 
         rc = run_cli("check", "--download", *argv)
         return rc, sent, before[0], capsys.readouterr().err
@@ -1059,6 +1060,47 @@ class TestCheckCommand:
         assert rc == 0
         assert sent == [f"71.{fmt}", f"72.{fmt}"]
         assert "can't be sent to Kindle" not in before + after
+
+    def test_check_says_when_the_keyring_did_not_answer(
+            self, run_cli, config, monkeypatch, tmp_path, capsys):
+        # A saved password the keyring did not give is not "not configured":
+        # the chapter is saved, kept for a later send, and the run says why.
+        from memanga import cli
+        from memanga.config import APP_PASSWORD_UNREAD, AppPasswordUnread
+
+        config.set("delivery.mode", "email")
+        config.set("delivery.output_format", "pdf")
+        config.set("email.kindle_email", "reader@example.com")
+        config.set("email.sender_email", "sender@example.com")
+        config.set("manga", [{"title": "Vinland Saga", "status": "reading",
+                              "source": "primary.test",
+                              "url": "https://primary.test/vs"}])
+        config.save()
+        chapter = types.SimpleNamespace(
+            number="71", title="", url="https://primary.test/c/71",
+            source="primary.test", is_backup=False)
+        path = tmp_path / "71.pdf"
+        path.write_bytes(b"data")
+        sent = []
+
+        def unread(cfg):
+            raise AppPasswordUnread(APP_PASSWORD_UNREAD)
+
+        monkeypatch.setattr(cli, "check_for_updates", lambda *a, **k: [chapter])
+        monkeypatch.setattr(cli, "download_chapter", lambda *a, **k: path)
+        monkeypatch.setattr(cli, "send_to_kindle", lambda **kw: sent.append(kw))
+        monkeypatch.setattr(cli, "delivery_app_password", unread)
+        capsys.readouterr()
+
+        rc = run_cli("check", "--download")
+
+        assert rc == cli.EXIT_PARTIAL
+        assert sent == []
+        assert cli.state.is_chapter_downloaded("Vinland Saga", "71")
+        record = cli.state.failures.get_undelivered("Vinland Saga")["71"]
+        assert record["error"] == APP_PASSWORD_UNREAD
+        captured = capsys.readouterr()
+        assert APP_PASSWORD_UNREAD in " ".join((captured.out + captured.err).split())
 
     def test_backup_success_in_email_mode_sends_before_marking_downloaded(
             self, run_cli, config, monkeypatch, tmp_path):
@@ -1107,6 +1149,7 @@ class TestCheckCommand:
         monkeypatch.setattr(cli, "download_chapter", fake_download)
         monkeypatch.setattr(cli, "send_to_kindle", fake_send_to_kindle)
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
 
         rc = run_cli("check", "--auto", "--quiet")
 
@@ -1171,6 +1214,7 @@ class TestCheckCommand:
         monkeypatch.setattr(cli, "download_chapter", fake_download)
         monkeypatch.setattr(cli, "send_to_kindle", fake_send_to_kindle)
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
 
         rc = run_cli("check", "--auto", "--quiet")
 
@@ -4655,6 +4699,7 @@ class TestFailedSubcommands:
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **kwargs: sent.append(kwargs["pdf_path"]))
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
 
         assert run_cli("failed", "retry") == 0
         assert sent == [backup_path]
@@ -4878,6 +4923,7 @@ class TestSendPending:
         ])
         config.save()
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
 
     @pytest.fixture
     def pending(self, cli_state, tmp_path):
@@ -4952,7 +4998,7 @@ class TestSendPending:
         config.set("email.smtp_timeout", 9)
         config.save()
         lookups, calls = [], []
-        monkeypatch.setattr(cli, "get_app_password",
+        monkeypatch.setattr(cli, "delivery_app_password",
                             lambda cfg: lookups.append(cfg) or "pw")
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **kw: calls.append(kw))
@@ -5212,6 +5258,7 @@ class TestSendChapters:
         ])
         config.save()
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
 
     @pytest.fixture
     def saved(self, cli_state, downloads):
@@ -6908,6 +6955,7 @@ class TestChapterCheckpoint:
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **kw: sent.append(kw["pdf_path"].name))
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
         return sent
 
     @staticmethod
@@ -7242,6 +7290,7 @@ class TestCheckModes:
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **k: rec["email"].append(k["pdf_path"]))
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "x")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "x")
         monkeypatch.setattr(cli, "_find_chapter_on_backup", lambda *a, **k: None)
         monkeypatch.setattr(cli, "restart_browsers", _restart)
         monkeypatch.setattr(cli.Confirm, "ask", _prompt)

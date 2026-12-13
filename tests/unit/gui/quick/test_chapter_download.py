@@ -10,9 +10,12 @@ from types import SimpleNamespace
 import pytest
 
 from memanga import email_settings
+from memanga.config import delivery_app_password
 from memanga.gui.quick.core.chapter_download import (NUMBER_MISSING, URL_MISSING,
                                                      delivery_options, request_chapter,
                                                      request_many, request_summary)
+
+from .conftest import email_on, read_on_a_thread
 
 MANGA = {"title": "Berserk", "send_to_kindle": True}
 ENTRY = {"number": "12", "title": "Eclipse", "url": "https://source.test/12",
@@ -29,10 +32,12 @@ def requests_made(controller):
 
 @pytest.fixture
 def kindle(monkeypatch):
-    """The Kindle settings asked for, as (config, manga)."""
+    """The Kindle settings asked for, as (config, manga); never with the
+    password looked up (the worker reads it when it sends)."""
     asked = []
 
-    def settings(config, manga=None):
+    def settings(config, manga=None, **options):
+        assert options == {"resolve_password": False}
         asked.append((config, manga))
         return "kindle settings"
 
@@ -46,6 +51,9 @@ def test_the_worker_gets_the_widget_arguments(controller, requests_made, kindle)
     assert request_chapter(controller, MANGA, ENTRY) == ""
     (request,) = requests_made
     chapter = request.pop("chapter")
+    reader = request.pop("app_password")
+    assert reader.func is delivery_app_password
+    assert reader.args == (config,)
     assert request == {
         "manga": MANGA, "output_dir": config.download_dir,
         "output_format": config.output_format, "state": controller.state,
@@ -193,7 +201,40 @@ def test_one_chapter_with_and_without_options(controller, requests_made, kindle)
     request_chapter(controller, MANGA, ENTRY, delivery_options(controller, MANGA))
     first, second = requests_made
     assert first.pop("chapter").number == second.pop("chapter").number == "12"
+    # A new reader each time: equal readers, not the same one.
+    assert first.pop("app_password").args == second.pop("app_password").args
     assert first == second
+
+
+# ── the app password ────────────────────────────────────────────────
+
+
+def test_a_download_click_reads_no_keyring(controller, requests_made, keyring_reads):
+    email_on(controller.config)
+    assert request_chapter(controller, MANGA, ENTRY) == ""
+    assert keyring_reads == []
+    (request,) = requests_made
+    assert request["kindle_cfg"].app_password is None
+    read_on_a_thread(request["app_password"], keyring_reads)
+
+
+def test_a_range_request_reads_no_keyring(controller, admitting, keyring_reads):
+    email_on(controller.config)
+    request_many(controller, MANGA, _entries(1, 2, 3), label="Berserk")
+    assert keyring_reads == []
+    assert len(admitting.made) == 3
+    for _, options in admitting.made:
+        assert options["kindle_cfg"].app_password is None
+        assert options["app_password"].func is delivery_app_password
+    read_on_a_thread(admitting.made[0][1]["app_password"], keyring_reads)
+
+
+def test_a_local_series_gets_no_settings(controller, requests_made, keyring_reads):
+    assert controller.config.delivery_mode == "local"
+    assert request_chapter(controller, MANGA, ENTRY) == ""
+    (request,) = requests_made
+    assert request["kindle_cfg"] is None
+    assert keyring_reads == []
 
 
 @pytest.mark.parametrize("result, toast", [
