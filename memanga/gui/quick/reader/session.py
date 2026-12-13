@@ -375,20 +375,24 @@ class ReaderSession(QObject):
         file may be there now); an online one whose pages did not all
         arrive, at its place; one on disk with ``failed_pages`` whose file
         changed since it was indexed, at its place (its pages may have
-        other names now). False otherwise, then the window's page retry
-        runs, and for an online one that could not open now (it keeps the
-        pages it has)."""
+        other names now); a place held for an open that failed is kept for
+        the next try. False otherwise, then the window's page retry runs,
+        and for an online one that could not open now (it keeps the pages
+        it has)."""
         if self._closed:
             return False
         if self.state == FAILED:
             if not self.retryable:
                 return False
+            if self._held is not None and self._held[0] == self.serial:
+                self._held = (self.serial + 1, self._held[1])
         elif self.state != OPEN:
             return False
         elif self.online:
             if not self.never_arrived or not (self._recorded(self.chapter)
                                               or self.reads_online(self.chapter)):
                 return False
+            self._hold_place()
         elif (not failed_pages or self.artifact_path is None
               or chapter_signature(self.artifact_path, self._artifact_folder)
               == self._signature):
