@@ -195,6 +195,20 @@ def test_the_pages_land_in_the_token_s_folder(seam, root, fetch, controller, tmp
     assert written and all(root in p.parents for p in written)
 
 
+def test_the_page_wanted_first_reaches_the_fetch(seam, root, fetch):
+    _open(seam)
+    assert fetch.calls[-1][3]["first_page"] == 0
+    answers, given = [], []
+    token = seam.open(MANGA, ENTRY, lambda t, folder: answers.append(("done", t, folder)),
+                      lambda t, text: answers.append(("failed", t, text)),
+                      page=lambda *page: given.append(page[1]), first=7)
+    assert fetch.calls[-1][3]["first_page"] == 7
+    # The pages and the answer are as for any open.
+    assert given == [0, 1, 2]
+    assert answers == [("done", token, _folder(root, token))]
+    assert _pages(_folder(root, token)) == PAGES
+
+
 def test_the_fetch_takes_the_library_s_settings_and_records_nothing(seam, fetch,
                                                                    controller):
     entry = dict(ENTRY, group_names=["Group A", "Group B"], group_ids=["ga", "gb"])

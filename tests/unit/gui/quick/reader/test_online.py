@@ -1,6 +1,7 @@
 """Reading a chapter online in the reader (RD51): a chapter with no saved
 copy opens at the first page the ``read_online`` seam gives and takes the
-others as they arrive, a saved copy always wins, stale answers and left
+others as they arrive (asked for from the saved place's page on), a saved
+copy always wins, stale answers and left
 chapters let their folder go, a failed or broken off open says why and R
 opens it again, reading is recorded as for a
 saved chapter (never as a download), neighbours include online chapters,
@@ -294,6 +295,51 @@ def test_the_saved_place_is_read_at_the_first_page(make_session, online, state, 
     assert (session.saved.anchor.page, session.saved.anchor.offset) == (2, 0.5)
 
 
+@pytest.mark.parametrize("record, first", [
+    (None, 0),
+    ({"mode": "continuous", "page_index": 21, "page_offset": 0.25, "page_count": 52}, 21),
+    ({"mode": "single", "page_index": 20, "page_count": 52}, 20),
+    ({"mode": "continuous", "scroll_ratio": 0.4}, 0),  # an older record: a ratio only
+    ({"mode": "continuous", "page_index": "21"}, 0),
+], ids=["none", "strip", "paged", "ratio-only", "not-a-number"])
+def test_the_open_asks_for_the_saved_page_first(make_session, online, state, monkeypatch,
+                                                 quick_open, record, first):
+    monkeypatch.setattr(state, "get_reader_position", lambda title, chapter: record)
+    session, _arrived, _settled = _opening(make_session, online)
+    assert online.seam.firsts == [first]
+    _give(online, 0, total=52)
+    assert session.state == OPEN and len(session.pages) == 52
+
+
+@pytest.mark.parametrize("index", [-3, 52, 99])
+def test_a_place_outside_the_chapter_opens_at_its_start(make_session, online, state,
+                                                        monkeypatch, quick_open, index):
+    record = {"mode": "continuous", "page_index": index, "page_count": 52}
+    monkeypatch.setattr(state, "get_reader_position", lambda title, chapter: record)
+    session, _arrived, _settled = _opening(make_session, online)
+    assert online.seam.firsts[-1] in (0, index)  # the engine takes it as page order
+    _give(online, 0, total=52)
+    assert session.state == OPEN
+    assert session.saved is None or session.saved.anchor.page == 0
+
+
+def test_the_saved_page_arriving_first_opens_the_chapter_there(make_session, online, state,
+                                                               quick_open):
+    state.set_reader_position(TITLE, "4", mode="continuous", page_index=21, page_offset=0.25,
+                              page_count=52)
+    session, arrived, _settled = _opening(make_session, online)
+    assert online.seam.firsts == [21]
+    _give(online, 21, total=52)
+    assert session.state == OPEN and len(session.pages) == 52
+    assert len(session.pending) == 51 and 21 not in session.pending
+    assert (session.saved.anchor.page, session.saved.anchor.offset) == (21, 0.25)
+    _give(online, 22, total=52)
+    _give(online, 20, total=52)
+    assert arrived == [22, 20]
+    assert session.pages[20].source == online.folder / "021.jpg"
+    assert session.saved.anchor.page == 21
+
+
 def test_pages_of_a_chapter_left_change_nothing(make_session, online, quick_open):
     session, arrived, settled = _opening(make_session, online)
     _give(online, 0)
@@ -339,6 +385,7 @@ def test_r_opens_a_broken_off_chapter_again_at_its_place(make_session, online, s
     assert session.state == OPENING and session.never_arrived == set()
     assert online.seam.opens == [(TITLE, "4")] * 2
     assert state.get_reader_position(TITLE, "4")["page_index"] == 1
+    assert online.seam.firsts == [0, 1]  # fetched from its place
     online.seam.release_pending()
     assert session.state == OPEN and session.saved.anchor.page == 1
 

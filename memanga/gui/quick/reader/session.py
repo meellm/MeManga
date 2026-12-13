@@ -30,9 +30,10 @@ arrives, with a place for every page: the ones still to come are
 ``pending`` (``page_arrived`` follows each), and the ones that never came
 are ``never_arrived`` once the fetch is over (``pages_settled``). It is not
 indexed: each page comes with its size. A saved copy always wins. Its
-place, its read mark (not before every page is settled) and the trackers
-work as for a saved chapter; it is never recorded as downloaded and never
-goes to the removal queue.
+pages are fetched from the saved place's page on. Its place, its read
+mark (not before every page is settled) and the trackers work as for a
+saved chapter; it is never recorded as downloaded and never goes to the
+removal queue.
 
 A chapter file that is there but gives no page says it may be damaged
 (``unreadable_text``); one that is not there says it may not have been
@@ -281,8 +282,20 @@ class ReaderSession(QObject):
                            lambda current, total: self._on_online_progress(serial, current,
                                                                            total),
                            page=lambda *page: self._on_online_page(serial, *page),
-                           ended=lambda text: self._on_online_ended(serial, text))
+                           ended=lambda text: self._on_online_ended(serial, text),
+                           first=self._first_page())
         return True
+
+    def _first_page(self) -> int:
+        """The page of the saved place, fetched first; 0 without one (an
+        older record has only a ratio) or when the state cannot say."""
+        try:
+            record = self._saved_record(self._held)
+        except Exception:
+            logger.debug("No saved place for chapter %s", self.chapter, exc_info=True)
+            return 0
+        index = record.get("page_index") if isinstance(record, dict) else None
+        return index if type(index) is int and index >= 0 else 0
 
     def _on_online_progress(self, serial: int, current: int, total: int) -> None:
         if (serial == self.serial and not self._closed and self.state == OPENING
@@ -572,17 +585,19 @@ class ReaderSession(QObject):
         self.pending = set()
         self.never_arrived = set()
 
+    def _saved_record(self, held: tuple[int, dict | None] | None) -> dict | None:
+        """The record of the chapter being opened: ``held`` when it is held
+        for this open, else the state's."""
+        if held is not None and held[0] == self.serial:
+            return held[1]
+        return self._controller.state.get_reader_position(self._series, self.chapter)
+
     def _read_saved(self) -> None:
         """The place saved for the chapter being opened, in its pages (the
-        place held for this open, if any)."""
+        place held for this open, if any, is used up)."""
         held, self._held = self._held, None
         if self.pages and self._series:
-            if held is not None and held[0] == self.serial:
-                self.saved = read_saved(held[1], len(self.pages))
-                return
-            state = self._controller.state
-            self.saved = read_saved(state.get_reader_position(self._series, self.chapter),
-                                    len(self.pages))
+            self.saved = read_saved(self._saved_record(held), len(self.pages))
 
     def _stop(self) -> None:
         self._notice_timer.stop()

@@ -77,7 +77,9 @@ class ReadOnline(Protocol):
     folder)`` or ``failed(token, text)``; ``page`` gets each page as it
     arrives, before that answer, and ``ended(token, text)`` answers instead
     of ``failed`` when the chapter broke off after a page: its folder stays,
-    to be released like a whole one. ``cancel`` drops a pending answer;
+    to be released like a whole one. ``first`` is the index of the page
+    wanted first (a saved place); the pages are fetched from it on.
+    ``cancel`` drops a pending answer;
     ``release`` deletes a folder ``open`` gave once its pages are let go
     (in the background);
     ``cache_bytes`` and ``clear_cache`` measure and empty the cache of
@@ -94,7 +96,7 @@ class ReadOnline(Protocol):
 
     def open(self, manga: dict, entry: dict, done: Done, failed: Failed, *,
              progress: Progress | None = None, page: Page | None = None,
-             ended: Ended | None = None) -> int: ...
+             ended: Ended | None = None, first: int = 0) -> int: ...
 
     def cancel(self, token: int) -> None: ...
 
@@ -305,7 +307,7 @@ class SourceReadOnline(_Setting):
 
     def open(self, manga: dict, entry: dict, done: Done, failed: Failed, *,
              progress: Progress | None = None, page: Page | None = None,
-             ended: Ended | None = None) -> int:
+             ended: Ended | None = None, first: int = 0) -> int:
         """``progress(token, current, total)``, when given, follows the
         pages as they arrive (at most once per PROGRESS_MS).
 
@@ -315,7 +317,8 @@ class SourceReadOnline(_Setting):
         page answers ``ended(token, text)`` and its folder is the caller's
         like a whole chapter's, until ``release``. Without ``ended`` it
         answers ``failed`` and the folder goes. After ``stop_all`` the token
-        never starts and never answers."""
+        never starts and never answers. ``first``: the engine's
+        ``first_page``."""
         token = next(self._tokens)
         with self._lock:
             if self._closing:
@@ -330,7 +333,7 @@ class SourceReadOnline(_Setting):
             self._given[token] = set()
         manga = dict(manga) if isinstance(manga, dict) else {}
         entry = dict(entry) if isinstance(entry, dict) else {}
-        self._defer(0, lambda: self._start(token, manga, entry, done, failed, ended))
+        self._defer(0, lambda: self._start(token, manga, entry, done, failed, ended, first))
         return token
 
     def cancel(self, token: int) -> None:
@@ -521,7 +524,7 @@ class SourceReadOnline(_Setting):
     # ── fetching ───────────────────────────────────────────────────
 
     def _start(self, token: int, manga: dict, entry: dict, done: Done,
-               failed: Failed, ended: Ended | None = None) -> None:
+               failed: Failed, ended: Ended | None = None, first: int = 0) -> None:
         with self._lock:
             if token not in self._pending:
                 return
@@ -569,7 +572,8 @@ class SourceReadOnline(_Setting):
             try:
                 result = fetch(manga, chapter, folder, state=None, progress_callback=pages,
                                cancel_event=stop, post_processing=None, allow_partial=False,
-                               config_dir=config_dir, page_dir=folder, on_page=page)
+                               config_dir=config_dir, page_dir=folder, on_page=page,
+                               first_page=first)
                 if result is None or not Path(result).is_dir():
                     raise OSError("no pages were written")
             except Exception as error:  # noqa: BLE001 (answered to broke)
@@ -703,7 +707,8 @@ class FakeReadOnline:
     ``source`` answer the questions; records ``opens``, ``cancelled`` and
     ``released``, and keeps the last open's ``progress`` callback. With
     ``hold``, ``give_page`` and ``end`` play the last open's pages and its
-    failure after them; ``release_pending`` gives the rest."""
+    failure after them; ``release_pending`` gives the rest. ``firsts``:
+    each open's ``first``."""
 
     STUB = False
     available = True
@@ -719,6 +724,7 @@ class FakeReadOnline:
         self.hold = False
         self.pending: list[Callable[[], None]] = []
         self.opens: list[tuple[str, str]] = []
+        self.firsts: list[int] = []
         self.progress: Progress | None = None
         self._last: tuple[int, Page | None, Ended | None] = (0, None, None)
         self._given: set[int] = set()  # pages the last open was given
@@ -747,10 +753,11 @@ class FakeReadOnline:
 
     def open(self, manga: dict, entry: dict, done: Done, failed: Failed, *,
              progress: Progress | None = None, page: Page | None = None,
-             ended: Ended | None = None) -> int:
+             ended: Ended | None = None, first: int = 0) -> int:
         token = next(self._tokens)
         self._last = (token, page, ended)
         self.opens.append((str(manga.get("title", "")), str(entry.get("number", ""))))
+        self.firsts.append(first)
         self.progress = progress
         if self.fail_text:
             answer = (lambda: failed(token, self.fail_text))

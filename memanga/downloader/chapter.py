@@ -62,6 +62,18 @@ def _source_unavailable(host, seconds) -> SourceUnavailableError:
     )
 
 
+def _fetch_order(total: int, first: Any = 0) -> list:
+    """The page indexes of a chapter of ``total`` pages in the order they
+    are fetched: ``first``, the page after it, the page before it (a
+    spread may pair them), the rest forward to the end, then the rest
+    backward to the start. A ``first`` that is not an index of the
+    chapter is 0: page order."""
+    if type(first) is not int or not 0 <= first < total:
+        first = 0
+    head = [i for i in (first, first + 1, first - 1) if 0 <= i < total]
+    return head + list(range(first + 2, total)) + list(range(first - 2, -1, -1))
+
+
 def download_chapter(
     manga: Dict[str, Any],
     chapter: Chapter,
@@ -80,6 +92,7 @@ def download_chapter(
     page_dir: Optional[Path] = None,
     on_page=None,
     work_root: Optional[Path] = None,
+    first_page: int = 0,
 ) -> Optional[Path]:
     """
     Download a chapter and convert to PDF or EPUB.
@@ -136,6 +149,11 @@ def download_chapter(
             missing) instead of the system temp folder; it is removed when
             the download ends, however it ends. A folder a killed process
             left there is the caller's to sweep.
+        first_page: The index of the page wanted first (a reader resuming
+            there). The pages are requested from it on (``_fetch_order``);
+            only the order of the requests changes, not the files, the
+            indexes or the output. 0, or not an index of the chapter, is
+            page order.
 
     Returns:
         Path to downloaded file (``page_dir`` when given), or None if failed
@@ -337,9 +355,11 @@ def download_chapter(
         executor = ThreadPoolExecutor(max_workers=4)
         cancelled = False
         try:
+            # The pool starts the pages in the order they are submitted.
             futures = {
                 executor.submit(_fetch_page, url, img_path): (idx, url, img_path)
-                for idx, url, img_path in download_tasks
+                for idx, url, img_path in (
+                    download_tasks[i] for i in _fetch_order(total_pages, first_page))
             }
             for future in as_completed(futures):
                 idx, url, img_path = futures[future]

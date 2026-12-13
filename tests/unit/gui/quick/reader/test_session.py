@@ -904,6 +904,55 @@ def test_a_chapter_read_in_this_visit_reopens_at_its_place(make_session, library
     assert session.saved is None
 
 
+def _online_seam(state, tmp_path, chapter):
+    """A held fake ``read_online`` seam with ``chapter`` listed."""
+    from memanga.gui.quick.seams.read_online import FakeReadOnline
+
+    state.set_available_chapters(TITLE, [{"number": chapter, "source": "mock.test",
+                                          "url": f"https://mock.test/c/{chapter}"}])
+    seam = FakeReadOnline(tmp_path / "online")
+    seam.hold = True
+    return seam
+
+
+def test_a_place_held_for_the_open_is_the_page_fetched_first(make_session, library, state,
+                                                             quick_open, tmp_path):
+    # R on a chapter whose file is gone opens it online: the place held
+    # for that open (none is saved: it was read) is asked for first, and
+    # is where it opens.
+    good = _png()
+    path = library.files["3"]
+    _write_cbz(path, [("p1.png", good), ("p2.png", b"garbage"), ("p3.png", good)])
+    seam = _online_seam(state, tmp_path, "3")
+    session = make_session(read_online=seam, online_defer=lambda fn: None)
+    session.open(MANGA, TITLE, "3", entering=False)
+    assert session.state == OPEN and session.online is False and seam.firsts == []
+    _source(session, (Anchor(2, 0.5), 2000.0, 2000.0, False))
+    assert session.mark_read() is True
+    assert state.get_reader_position(TITLE, "3") is None
+    path.unlink()
+    assert session.retry(failed_pages=True) is True
+    assert (session.state, session.online, seam.firsts) == (OPENING, True, [2])
+    seam.give_page(0, 3, tmp_path / "online" / "001.jpg")
+    assert session.state == OPEN and session.saved == Saved(anchor=Anchor(2, 0.5))
+
+
+def test_a_state_that_cannot_give_the_place_still_opens_online(make_session, library, state,
+                                                               monkeypatch, quick_open,
+                                                               tmp_path, caplog):
+    def unreadable(title, chapter):
+        raise OSError("the state could not be read")
+
+    seam = _online_seam(state, tmp_path, "7")
+    monkeypatch.setattr(state, "get_reader_position", unreadable)
+    session = make_session(read_online=seam, online_defer=lambda fn: None)
+    with caplog.at_level(logging.DEBUG, logger="memanga.gui.quick"):
+        session.open(MANGA, TITLE, "7", entering=False)
+    assert (session.state, session.online) == (OPENING, True)
+    assert seam.opens == [(TITLE, "7")] and seam.firsts == [0]
+    assert "No saved place for chapter 7" in caplog.text
+
+
 def test_a_damaged_file_is_named_and_r_reads_it_once_replaced(make_session, library,
                                                               quick_open):
     from memanga.gui.quick.reader.session import unreadable_text

@@ -74,10 +74,11 @@ class OnlineReading:
               failed: Callable[[str], None],
               progress: Callable[[int, int], None] | None = None,
               page: Callable[[int, int, Path, int, int], None] | None = None,
-              ended: Callable[[str], None] | None = None) -> None:
+              ended: Callable[[str], None] | None = None, first: int = 0) -> None:
         """Ask for the chapter's folder; ``done(folder)`` or ``failed(text)``
         follow (perhaps at once), ``progress(current, total)`` while its pages
-        arrive. Any earlier request is cancelled.
+        arrive. Any earlier request is cancelled. ``first``: the index of the
+        page fetched first.
 
         ``page(index, total, path, width, height)`` gets each page as soon
         as it can be shown; from the first one on ``folder`` is the
@@ -125,7 +126,8 @@ class OnlineReading:
 
         token = self._seam.open(dict(manga), dict(entry), answered, refused, progress=pages,
                                 page=arrived if page is not None else None,
-                                ended=broke_off if ended is not None else None)
+                                ended=broke_off if ended is not None else None,
+                                first=first)
         if self._waiting:
             self._token = token
 

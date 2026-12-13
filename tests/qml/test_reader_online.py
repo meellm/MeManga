@@ -2,8 +2,9 @@
 line in the credit line's place under the top bar, "Download this
 chapter" after it (by Tab after the top bar's controls, and by click),
 only the name eliding at the narrowest window, the strip hidden in
-fullscreen, the sample chapter's pages drawn, and the strip's place and
-size while a short last page arrives (no binding loop)."""
+fullscreen, the sample chapter's pages drawn, the strip's place and
+size while a short last page arrives (no binding loop), and a chapter
+resumed at a saved page that arrives first, in the strip and a spread."""
 
 from __future__ import annotations
 
@@ -18,7 +19,8 @@ from .series_fakes import Config
 from .test_reader_bottom_bar import TAB_ORDER, _key, _tab_until
 from .test_reader_fullscreen import _chrome, _Clock, _poll
 from .test_reader_open import _click, _focused
-from .test_reader_strip import _box, _items, _row, _until_sharp
+from .test_reader_paged import _shown
+from .test_reader_strip import _box, _item, _items, _row, _until_sharp
 from .test_reader_zoom import _active
 
 TITLE = "Online Series"
@@ -30,17 +32,16 @@ ONLINE_HEAD = "Reading online from MangaDex"
 ONLINE_TAIL = " · not added to your downloads"
 
 
-@pytest.fixture
-def online_reader(quick_services, tmp_path, monkeypatch):
+def _online(quick_services, tmp_path, monkeypatch, entry=None):
     """A reader over a series with chapter 1 listed, not on disk, and a
-    fake seam answering with three sample pages. Queued downloads are
-    recorded in ``asked``."""
+    fake seam answering with three sample pages; ``entry`` is added to the
+    series' library entry. Queued downloads are recorded in ``asked``."""
     from memanga.gui.quick.seams.read_online import FakeReadOnline
     from memanga.gui.quick.viewmodels import reader_online
     from memanga.gui.quick.viewmodels.reader import ReaderViewModel
     from memanga.state import State
 
-    config = Config({"manga": [dict(m) for m in LIBRARY]})
+    config = Config({"manga": [dict(m, **(entry or {})) for m in LIBRARY]})
     config.save_later = lambda: None
     config.download_dir = str(tmp_path / "downloads")
     config.reader_click_zones = True
@@ -61,8 +62,15 @@ def online_reader(quick_services, tmp_path, monkeypatch):
     vm = ReaderViewModel(controller, quick_services.nav, chrome=_chrome(), clock=_Clock(),
                          fs_timer=poll, read_online=seam)
     quick_services.reader = vm
-    yield SimpleNamespace(vm=vm, seam=seam, asked=asked, folder=folder)
-    vm.close()
+    return SimpleNamespace(vm=vm, seam=seam, asked=asked, folder=folder, state=state)
+
+
+@pytest.fixture
+def online_reader(quick_services, tmp_path, monkeypatch):
+    """See ``_online``."""
+    reader = _online(quick_services, tmp_path, monkeypatch)
+    yield reader
+    reader.vm.close()
 
 
 def _open(qtbot, quick_window, find):
@@ -268,4 +276,117 @@ def test_a_strip_in_the_middle_keeps_its_page_while_its_last_page_shrinks(
     qtbot.waitUntil(lambda: not vm._window.pending, timeout=2000)  # the last page arrived
     assert strip.property("contentHeight") == vm.property("contentHeight")
     assert abs(strip.property("contentY") - middle) <= 1  # the page at the top stays
+    assert_quiet(quick_window)
+
+
+# ── a chapter resumed online: its saved page arrives first ───────────
+
+RESUMED, AT, OFFSET = 52, 21, 0.25
+
+
+def _size(index):
+    """The pages above the saved one are taller than their stand-ins."""
+    return (200, 600) if index < AT else (200, 300)
+
+
+@pytest.fixture
+def make_resumed(quick_services, tmp_path, monkeypatch):
+    """make_resumed(mode): the online reader in layout ``mode``, chapter 1
+    of RESUMED pages saved at page AT (OFFSET down it), held: its pages
+    are given by ``_give``."""
+    from PySide6.QtGui import QColor, QImage
+
+    made = []
+
+    def make(mode):
+        reader = _online(quick_services, tmp_path, monkeypatch, {"reader_mode": mode})
+        made.append(reader)
+        for index in range(RESUMED):
+            image = QImage(*_size(index), QImage.Format.Format_RGB32)
+            image.fill(QColor("#F4EFE6"))
+            assert image.save(str(reader.folder / f"{index + 1:03d}.jpg"), "JPG")
+        reader.state.set_reader_position(TITLE, "1", mode=mode, page_index=AT,
+                                         page_offset=OFFSET, page_count=RESUMED)
+        reader.seam.hold = True
+        return reader
+
+    yield make
+    for reader in made:
+        reader.vm.close()
+
+
+def _give(reader, index):
+    reader.seam.give_page(index, RESUMED, reader.folder / f"{index + 1:03d}.jpg",
+                          *_size(index))
+
+
+def _resume(reader, quick_window):
+    """Open the chapter; the pages in the engine's order for the saved
+    page (AT, the one after, the one before, forward, then backward)."""
+    from memanga.downloader.chapter import _fetch_order
+
+    quick_window.services.nav.openReader(TITLE, "1")
+    vm = quick_window.services.reader
+    assert vm is reader.vm and vm.property("state") == "opening"
+    assert reader.seam.firsts == [AT]
+    order = _fetch_order(RESUMED, AT)
+    assert order[:3] == [AT, AT + 1, AT - 1]
+    _give(reader, order[0])
+    assert vm.property("state") == "open" and vm.property("pageCount") == RESUMED
+    return vm, order[1:]
+
+
+def test_a_chapter_resumed_online_shows_its_page_while_the_others_arrive(
+        qtbot, make_resumed, quick_window, find, assert_quiet):
+    reader = make_resumed("continuous")
+    vm, rest = _resume(reader, quick_window)
+    strip = find(quick_window.window, "readerStrip")
+    _until_sharp(qtbot, vm, AT)  # its image, not a stand-in
+
+    def offset():
+        """How far down page AT the top of the view is (None: no item)."""
+        item = _item(strip, AT)
+        return None if item is None else strip.property("contentY") - item.property("y")
+
+    def held(expected):
+        offset_now = offset()
+        return (strip.property("contentHeight") == vm.property("contentHeight")
+                and offset_now is not None and abs(offset_now - expected) <= 1)
+
+    def at_saved():
+        item = _item(strip, AT)
+        return item is not None and held(OFFSET * item.property("height"))
+
+    qtbot.waitUntil(at_saved, timeout=2000)
+    place, before = offset(), vm.property("contentHeight")
+    for index in rest:
+        _give(reader, index)
+        if index < AT:  # a page above: the page at the top stays
+            qtbot.waitUntil(lambda: held(place), timeout=2000)
+    reader.seam.release_pending()
+    qtbot.waitUntil(lambda: not vm._window.pending, timeout=2000)
+    # The pages above took their own height in place of the 2:3 stand-in.
+    assert vm.property("contentHeight") != before
+    qtbot.waitUntil(lambda: held(place), timeout=2000)
+    _until_sharp(qtbot, vm, AT)
+    assert_quiet(quick_window)
+
+
+def test_a_spread_resumed_online_shows_the_view_holding_its_page(
+        qtbot, make_resumed, quick_window, find, assert_quiet):
+    reader = make_resumed("double")
+    vm, rest = _resume(reader, quick_window)
+    strip = find(quick_window.window, "readerStrip")
+    view = vm.property("viewIndex")
+    assert view == (AT + 1) // 2  # (0), (1, 2) … (21, 22)
+    _shown(qtbot, strip, [AT, AT + 1])
+    _until_sharp(qtbot, vm, AT)
+    _give(reader, rest[0])  # the page after it, the other half of the view
+    _until_sharp(qtbot, vm, AT + 1)
+    for index in rest[1:]:
+        _give(reader, index)
+    reader.seam.release_pending()
+    qtbot.waitUntil(lambda: not vm._window.pending, timeout=2000)
+    assert vm.property("viewIndex") == view
+    _shown(qtbot, strip, [AT, AT + 1])
     assert_quiet(quick_window)

@@ -1241,6 +1241,125 @@ class TestPagesIntoAFolder:
         assert sorted(seen) == [0, 1]
 
 
+class _OrderScraper(_PartialScraper):
+    """Records the page indexes in the order they are fetched and writes
+    each page as a PNG whose red is ``index * 40``. A page in ``fail_once``
+    fails its first fetch. With ``gate`` a fetch after the first waits
+    until ``announced`` was called for the one before it, so the pages are
+    announced one by one in the order they were fetched."""
+
+    def __init__(self, num_pages, fail_once=(), gate=False):
+        import threading
+
+        super().__init__(num_pages, set())
+        self.fetched = []
+        self.fail_once = set(fail_once)
+        self._gate = threading.Semaphore(1) if gate else None
+
+    def download_image(self, url, path):
+        if self._gate is not None:
+            assert self._gate.acquire(timeout=5)
+        index = int(Path(url).stem[1:])
+        self.fetched.append(index)
+        if index in self.fail_once:
+            self.fail_once.discard(index)
+            return False
+        Image.new("RGB", (20, 30), (index * 40, 0, 0)).save(path, "PNG")
+        return True
+
+    def announced(self):
+        if self._gate is not None:
+            self._gate.release()
+
+
+class TestFetchOrder:
+    """``first_page``: a chapter resumed is fetched from its saved page on;
+    only the order of the requests changes. The page pool is held to one
+    worker, which starts the pages in the order they were submitted."""
+
+    _manga = TestPagesIntoAFolder._manga
+
+    @pytest.fixture
+    def run(self, monkeypatch, tmp_path):
+        from concurrent.futures import ThreadPoolExecutor
+
+        import memanga.downloader as dl
+        monkeypatch.setattr(dl.chapter.time, "sleep", lambda s: None)
+        monkeypatch.setattr(dl.chapter, "ThreadPoolExecutor",
+                            lambda max_workers: ThreadPoolExecutor(max_workers=1))
+
+        def run(scraper, **kwargs):
+            monkeypatch.setattr(dl.chapter, "get_scraper", lambda d: scraper)
+            return dl.download_chapter(self._manga, _partial_chapter(),
+                                       tmp_path / "out", **kwargs)
+        return run
+
+    @pytest.mark.parametrize("total, first, order", [
+        (5, 0, [0, 1, 2, 3, 4]),
+        (6, 3, [3, 4, 2, 5, 1, 0]),
+        (6, 5, [5, 4, 3, 2, 1, 0]),
+        (1, 0, [0]),
+        (0, 0, []),
+        (52, 21, [21, 22, 20, *range(23, 52), *range(19, -1, -1)]),
+    ])
+    def test_the_order(self, total, first, order):
+        from memanga.downloader.chapter import _fetch_order
+        assert _fetch_order(total, first) == order
+
+    @pytest.mark.parametrize("first", [-1, 6, 99, None, "3", 3.0, True])
+    def test_a_first_page_that_is_no_index_is_page_order(self, first):
+        from memanga.downloader.chapter import _fetch_order
+        assert _fetch_order(6, first) == [0, 1, 2, 3, 4, 5]
+
+    def test_every_order_is_each_page_once(self):
+        from memanga.downloader.chapter import _fetch_order
+        for total in range(9):
+            for first in range(-1, total + 2):
+                assert sorted(_fetch_order(total, first)) == list(range(total))
+
+    def test_a_resumed_chapter_is_fetched_and_announced_from_its_page(
+            self, run, tmp_path):
+        scraper = _OrderScraper(6, gate=True)
+        folder, seen = tmp_path / "pages", []
+
+        def on_page(index, total, path):
+            seen.append((index, total, path.name))
+            scraper.announced()
+
+        assert run(scraper, page_dir=folder, on_page=on_page,
+                   first_page=3) == folder
+        assert scraper.fetched == [3, 4, 2, 5, 1, 0]
+        assert seen == [(i, 6, f"page_{i:03d}.jpg") for i in (3, 4, 2, 5, 1, 0)]
+        assert sorted(p.name for p in folder.iterdir()) == [
+            f"page_{i:03d}.jpg" for i in range(6)]
+
+    def test_without_a_first_page_the_order_is_today_s(self, run, tmp_path):
+        scraper = _OrderScraper(6)
+        run(scraper, page_dir=tmp_path / "pages")
+        assert scraper.fetched == [0, 1, 2, 3, 4, 5]
+
+    def test_a_page_failing_once_is_retried_and_announced(self, run,
+                                                          tmp_path):
+        scraper, seen = _OrderScraper(6, fail_once={4}), []
+        folder = tmp_path / "pages"
+        assert run(scraper, page_dir=folder, max_retries=1, first_page=3,
+                   on_page=lambda index, total, path: seen.append(index)) == folder
+        assert scraper.fetched == [3, 4, 2, 5, 1, 0, 4]
+        assert sorted(seen[:5]) == [0, 1, 2, 3, 5] and seen[5:] == [4]
+        assert len(list(folder.iterdir())) == 6
+
+    def test_the_output_file_keeps_page_order(self, run):
+        scraper = _OrderScraper(6)
+        out = run(scraper, output_format="zip", first_page=3)
+        assert scraper.fetched == [3, 4, 2, 5, 1, 0]
+        with zipfile.ZipFile(out) as archive:
+            names = [n for n in archive.namelist() if n.startswith("page_")]
+            reds = [Image.open(io.BytesIO(archive.read(n))).getpixel((0, 0))[0]
+                    for n in names]
+        assert names == [f"page_{i:03d}.png" for i in range(6)]
+        assert reds == [i * 40 for i in range(6)]
+
+
 class _InvalidPageScraper(_PartialScraper):
     """Reports success for every page, but writes ``bodies[idx]`` instead
     of a JPEG for the chosen indexes. ``bad_attempts`` limits how many
