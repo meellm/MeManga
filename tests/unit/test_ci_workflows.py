@@ -165,6 +165,12 @@ def test_a_stuck_qml_shard_ends_with_a_native_dump(ci):
     assert 'thread apply all bt' in text and "-ABRT" in text
     assert 'sleep "$HANG_DEADLINE_S"' in text
     assert text.splitlines()[-1] == 'exit "$status"'  # pytest's own result
+    # Only this run's pytest and its descendants, found by PID: no
+    # process is picked by a command line that mentions pytest.
+    assert "-f pytest" not in text
+    assert "pytest_pid=$!" in text
+    assert 'wait "$pytest_pid"' in text
+    assert "pgrep -P" in text
     (debugger,) = [s for s in job["steps"]
                    if s.get("name") == "Install the debugger for a hang dump"]
     assert debugger["if"] == "matrix.qml == '1'"

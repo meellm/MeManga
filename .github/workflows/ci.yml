@@ -285,14 +285,19 @@ jobs:
           QT_QUICK_BACKEND: software
           HANG_DEADLINE_S: ${{ matrix.qml == '1' && '900' || '' }}
         run: |
+          status=0
+          python -m pytest -o faulthandler_timeout=300 -n auto --dist ${{ matrix.dist }} ${{ matrix.paths }} &
+          pytest_pid=$!
           watcher=""
           if [ -n "$HANG_DEADLINE_S" ]; then
             (
               sleep "$HANG_DEADLINE_S" || exit 0  # stopped: the run ended in time
               echo "::error::The tests ran past ${HANG_DEADLINE_S} s; dumping every thread."
-              pids=""
-              for pid in $(pgrep -f pytest); do
-                pids="$pids $pid $(pgrep -P "$pid" | tr '\n' ' ' || true)"
+              # This run's pytest, its workers and their children only.
+              workers=$(pgrep -P "$pytest_pid" | tr '\n' ' ' || true)
+              pids="$pytest_pid $workers"
+              for pid in $workers; do
+                pids="$pids $(pgrep -P "$pid" | tr '\n' ' ' || true)"
               done
               if command -v gdb >/dev/null; then
                 for pid in $pids; do
@@ -300,12 +305,10 @@ jobs:
                 done
               fi
               for pid in $pids; do kill -ABRT "$pid" 2>/dev/null || true; done
-              pkill -ABRT -f pytest || true
             ) &
             watcher=$!
           fi
-          status=0
-          python -m pytest -o faulthandler_timeout=300 -n auto --dist ${{ matrix.dist }} ${{ matrix.paths }} || status=$?
+          wait "$pytest_pid" || status=$?
           if [ -n "$watcher" ]; then
             pkill -P "$watcher" || true
             kill "$watcher" 2>/dev/null || true
