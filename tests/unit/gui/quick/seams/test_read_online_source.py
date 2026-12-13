@@ -55,13 +55,16 @@ PAGES = ["page_000.png", "page_001.png", "page_002.png"]
 class Fetch:
     """The engine's ``download_chapter`` with ``page_dir``: each page is
     written there, announced and counted; a cancel raises. ``error`` is
-    raised after ``saved`` pages; ``between`` runs after each page."""
+    raised after ``saved`` pages; ``between`` runs after each page. A page
+    of ``missing`` fails: it is only counted, and the chapter ends
+    incomplete."""
 
     def __init__(self, pages=3):
         self.pages = pages
         self.calls = []
         self.error = None
         self.saved = 0
+        self.missing = set()
         self.between = lambda: None
 
     def __call__(self, manga, chapter, output_dir, **options):
@@ -73,11 +76,15 @@ class Fetch:
             if self.error is not None and index >= self.saved:
                 raise self.error
             folder.mkdir(parents=True, exist_ok=True)
-            path = folder / f"page_{index:03d}.png"
-            path.write_bytes(PAGE)
-            options["on_page"](index, self.pages, path)
+            if index not in self.missing:
+                path = folder / f"page_{index:03d}.png"
+                path.write_bytes(PAGE)
+                options["on_page"](index, self.pages, path)
             options["progress_callback"](index + 1, self.pages)
             self.between()
+        if self.missing:
+            raise DownloaderError(f"Incomplete download: {len(self.missing)}/{self.pages} "
+                                  "pages failed")
         return folder
 
 
@@ -1197,3 +1204,248 @@ def test_the_fake_records_stop_all():
     fake = FakeReadOnline()
     fake.stop_all()
     assert fake.stops == 1
+
+
+# ── the network goes ────────────────────────────────────────────────
+
+
+def _offline(controller, event_bus):
+    """The network check finds the network gone; the bus is polled."""
+    controller.network.is_online = False
+    event_bus.publish(ro.OFFLINE_EVENT, {})
+    event_bus.poll()
+
+
+def _once_after_a_page(fetch, then):
+    """``then`` runs once, after the first page, on the fetch's thread. What
+    it returns is kept in the list given back: an assertion there would
+    only fail the fetch."""
+    seen = []
+
+    def between():
+        if not seen:
+            seen.append(then())
+
+    fetch.between = between
+    return seen
+
+
+def test_the_reader_s_budget_reaches_the_fetch(seam, fetch):
+    _open(seam)
+    options = fetch.calls[0][3]
+    assert options["max_retries"] == ro.RETRY_ROUNDS == 1
+    assert options["page_attempts"] == ro.PAGE_ATTEMPTS == 2
+
+
+def test_offline_during_a_fetch_answers_at_once_and_keeps_the_pages(
+        bg, root, fetch, runner, controller, event_bus, removals):
+    token, told = _open_paged(bg)
+    folder = _folder(root, token)
+
+    def cut():
+        event_bus.poll()
+        _offline(controller, event_bus)
+        return list(told), fetch.calls[0][3]["cancel_event"].is_set(), folder in bg._held
+
+    seen = _once_after_a_page(fetch, cut)
+    runner.work()
+    answered = [*_arrivals(0), ("ended", ro.NO_CONNECTION)]
+    # Answered before the fetch ended, and only once.
+    assert seen == [(answered, True, True)]
+    assert told == answered
+    assert _pages(folder) == PAGES[:1]  # the reader's
+    assert bg._working == set() and bg._pending == set() and bg._cuts == {}
+    bg.release(folder)
+    runner.work()
+    assert not folder.exists() and removals.on_gui() == []
+
+
+def test_offline_before_any_page_fails_the_open(bg, root, fetch, runner, controller,
+                                                event_bus):
+    token, told = _open_paged(bg)
+    _offline(controller, event_bus)  # its job has not started
+    assert told == [("failed", ro.OFFLINE)]
+    runner.work()
+    assert told == [("failed", ro.OFFLINE)]
+    assert not _folder(root, token).exists()
+    assert bg._working == set() and bg._held == set() and bg._cuts == {}
+
+
+def test_pages_not_given_yet_come_before_the_answer(bg, fetch, runner, controller,
+                                                   event_bus):
+    _token, told = _open_paged(bg)
+
+    def cut():
+        controller.network.is_online = False
+        bg._on_offline()  # the page's event is still on the bus
+        return list(told)
+
+    seen = _once_after_a_page(fetch, cut)
+    runner.work()
+    assert seen == [[*_arrivals(0), ("ended", ro.NO_CONNECTION)]]
+    event_bus.poll()  # the page's event comes late: nothing is given twice
+    assert told == seen[0]
+
+
+def test_a_reader_leaving_before_the_job_ends_lets_the_folder_go(
+        bg, root, fetch, runner, controller, event_bus, removals):
+    token, told = _open_paged(bg)
+    folder = _folder(root, token)
+
+    def cut_and_leave():
+        _offline(controller, event_bus)
+        bg.release(folder)  # still the job's: nothing claims it yet
+        return folder.exists(), len(runner.jobs)
+
+    seen = _once_after_a_page(fetch, cut_and_leave)
+    runner.work()
+    assert seen == [(True, 0)]
+    assert told == [*_arrivals(0), ("ended", ro.NO_CONNECTION)]
+    assert not folder.exists() and removals.on_gui() == []
+    assert bg._held == set() and bg._working == set()
+
+
+def test_offline_without_ended_is_a_failed_open(bg, root, fetch, runner, controller,
+                                               event_bus):
+    token, told = _open_paged(bg, ended=False)
+
+    def cut():
+        controller.network.is_online = False
+        bg._on_offline()
+        return list(told)
+
+    seen = _once_after_a_page(fetch, cut)
+    runner.work()
+    event_bus.poll()
+    assert seen == [[("failed", ro.OFFLINE)]]
+    assert told == [("failed", ro.OFFLINE)]
+    assert not _folder(root, token).exists() and bg._held == set()
+
+
+def test_an_offline_event_with_nothing_running_changes_nothing(seam, root, controller,
+                                                               event_bus):
+    _offline(controller, event_bus)  # nothing open
+    controller.network.is_online = True
+    token, told = _open_paged(seam)
+    folder = _folder(root, token)
+    answered = [*_arrivals(0, 1, 2), ("done", folder)]
+    assert told == answered
+    _offline(controller, event_bus)  # answered already
+    assert told == answered
+    assert folder in seam._held and _pages(folder) == PAGES
+
+
+def test_a_stale_offline_event_is_ignored(bg, root, fetch, runner, event_bus):
+    token, told = _open_paged(bg)
+
+    def stale():
+        # The network check has taken it back already: still online.
+        event_bus.publish(ro.OFFLINE_EVENT, {})
+        event_bus.poll()
+        return fetch.calls[0][3]["cancel_event"].is_set()
+
+    seen = _once_after_a_page(fetch, stale)
+    runner.work()
+    event_bus.poll()
+    assert seen == [False]
+    assert told == [*_arrivals(0, 1, 2), ("done", _folder(root, token))]
+
+
+def test_leaving_stays_silent_when_the_network_goes(bg, root, runner, controller,
+                                                    event_bus):
+    token, told = _open_paged(bg)
+    bg.cancel(token)
+    _offline(controller, event_bus)
+    runner.work()
+    assert told == [] and not _folder(root, token).exists() and bg._cuts == {}
+
+
+def test_one_offline_event_answers_every_running_fetch_once(bg, runner, controller,
+                                                            event_bus):
+    _first, told_first = _open_paged(bg)
+    _second, told_second = _open_paged(bg)
+    _offline(controller, event_bus)
+    _offline(controller, event_bus)  # still offline: nothing more
+    runner.work()
+    assert told_first == told_second == [("failed", ro.OFFLINE)]
+    assert bg._cuts == {} and bg._working == set()
+
+
+def test_the_network_going_is_logged_once(controller, root, fetch, clock, event_bus,
+                                          caplog):
+    seam, worker = _through_the_task_runner(controller, root, fetch, clock, event_bus,
+                                            inline=False)
+    with caplog.at_level(logging.WARNING, logger="memanga.gui.quick"):
+        _token, told = _open_paged(seam)
+        worker.jobs_submitted.pop(0)()  # the run's first sweep
+        event_bus.poll()
+        _offline(controller, event_bus)
+        worker.jobs_submitted.pop(0)()  # the fetch, stopped
+        event_bus.poll()
+    assert told == [("failed", ro.OFFLINE)]
+    warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert [r.getMessage() for r in warnings] == [
+        "Could not open chapter 12.5 online: the network went offline"]
+    assert not warnings[0].exc_info
+
+
+def _rechecks(controller):
+    return controller.network.calls.count("network.force_recheck")
+
+
+def test_a_failed_page_asks_for_one_network_check(seam, fetch, controller):
+    before = _rechecks(controller)
+    fetch.missing = {0, 1}
+    token, answers = _open(seam)
+    assert _rechecks(controller) == before + 1
+    assert answers[0][:2] == ("failed", token)
+
+
+def test_no_network_check_is_asked_when_every_page_comes(seam, controller):
+    before = _rechecks(controller)
+    _open(seam)
+    assert _rechecks(controller) == before
+
+
+def test_no_network_check_is_asked_when_the_checks_are_off(seam, fetch, controller):
+    controller.config.set("gui.network_check", False)
+    before = _rechecks(controller)
+    fetch.missing = {0}
+    _open(seam)
+    assert _rechecks(controller) == before
+
+
+class _FailingConfig:
+    """A config whose every read fails."""
+
+    config_dir = None
+
+    def get(self, key, default=None):
+        raise OSError("config unreadable")
+
+
+@pytest.mark.parametrize("config", [SimpleNamespace(config_dir=None), _FailingConfig()],
+                         ids=["without-get", "failing-get"])
+def test_a_config_that_cannot_say_leaves_the_network_check_on(tmp_path, fetch, config):
+    asked = []
+    network = SimpleNamespace(is_online=True, force_recheck=lambda: asked.append(True))
+    controller = SimpleNamespace(config=config, network=network)
+    seam = SourceReadOnline(controller, root=tmp_path / "online", defer=_now, run=_inline,
+                            fetch=fetch, run_id=RUN)
+    fetch.missing = {0}
+    token, answers = _open(seam)
+    assert asked == [True]
+    assert answers[0][:2] == ("failed", token)
+
+
+def test_a_network_check_that_cannot_be_asked_leaves_the_fetch_going(seam, fetch,
+                                                                     controller,
+                                                                     monkeypatch):
+    def refuse():
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(controller.network, "force_recheck", refuse)
+    fetch.missing = {0}
+    token, answers = _open(seam)
+    assert answers[0][:2] == ("failed", token)
+    assert "Incomplete download" in answers[0][2]

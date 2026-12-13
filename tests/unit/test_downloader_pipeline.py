@@ -1776,6 +1776,31 @@ class TestPageRequestBudget:
         assert exc.value.failed_pages == [2]
         assert "pages [2]" in str(exc.value)
 
+    def test_fewer_page_attempts_cost_fewer_requests_in_the_first_fetch(
+            self, tmp_path, fake_state, monkeypatch):
+        # A reader's budget: 2 in the first fetch, then 1 in its one pass.
+        from memanga.downloader import DownloaderError
+        calls = []
+        scraper = _budget_scraper(
+            lambda url, n: 503 if url == _BAD_PAGE else 200, calls)
+        with pytest.raises(DownloaderError) as exc:
+            self._run(monkeypatch, tmp_path, fake_state, scraper,
+                      max_retries=1, page_attempts=2)
+        assert calls.count(_BAD_PAGE) == 2 + 1
+        assert exc.value.failed_pages == [2]
+
+    @pytest.mark.parametrize("page_attempts", [0, -1, "2", 2.0, True, None])
+    def test_page_attempts_that_are_not_a_count_are_the_default(
+            self, tmp_path, fake_state, monkeypatch, page_attempts):
+        from memanga.downloader import DownloaderError
+        calls = []
+        scraper = _budget_scraper(
+            lambda url, n: 503 if url == _BAD_PAGE else 200, calls)
+        with pytest.raises(DownloaderError):
+            self._run(monkeypatch, tmp_path, fake_state, scraper,
+                      max_retries=0, page_attempts=page_attempts)
+        assert calls.count(_BAD_PAGE) == 3
+
     @pytest.mark.parametrize("status", [404, 403, 410])
     def test_page_refused_for_good_is_sent_once(
             self, tmp_path, fake_state, monkeypatch, status):
