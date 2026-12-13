@@ -9,6 +9,7 @@ test PDF tests of ``pages/test_pages.py::TestSettingsPage``."""
 from __future__ import annotations
 
 import logging
+import threading
 import weakref
 from types import SimpleNamespace
 
@@ -18,6 +19,7 @@ from memanga.config import SMTP_PASSWORD_ENV
 from memanga.emailer import TEST_DELIVERY_NOTE, EmailAuthError, EmailTimeoutError
 from memanga.gui.quick.core import settings_general as general
 from memanga.gui.quick.core import settings_kindle as kindle
+from memanga.gui.quick.core.errors import summarize_error
 from memanga.gui.quick.core.tasks import Tasks
 from memanga.gui.quick.viewmodels import settings_kindle as vm_kindle
 
@@ -108,7 +110,11 @@ class Mail:
         return "MeManga test document"
 
 
-def _make(qapp, *, override=None, stored="", unread=False):
+def _make(qapp, *, override=None, stored="", unread=False, fake_read=True):
+    """The page over fakes. ``fake_read=False``: the saved password is
+    read through the real keyring gateway (a test replaces the keyring).
+    Storing a typed password is a fake: ``answer.store`` is what the
+    keyring did, ``answer.record_error`` what recording it raises."""
     from memanga.gui.quick.core.nav import Nav
     from memanga.gui.quick.platform.pickers import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
@@ -119,15 +125,28 @@ def _make(qapp, *, override=None, stored="", unread=False):
         config=MailConfig(), worker=worker, tasks=Tasks(events, worker), notifier=Notifier(),
         toast=lambda text, kind="info", duration=None: toasts.append((text, kind, duration)))
     mail = Mail()
-    reads = []
+    reads, stores, records = [], [], []
+    answer = SimpleNamespace(store="kept", record_error=None)
 
     def stored_of(config, **kwargs):
         reads.append((config, kwargs))
         return stored, unread
 
-    vm = SettingsViewModel(controller, Nav(), None, pickers=FakePickers(),
-                           mail={"login": mail.login, "send": mail.send,
-                                 "override_of": lambda: override, "stored_of": stored_of})
+    def store(password):
+        stores.append((password, threading.current_thread()))
+        return answer.store
+
+    def record(config, password, kept):
+        if answer.record_error is not None:
+            raise answer.record_error
+        records.append((password, kept))
+        return "keyring" if kept else "config"
+
+    functions = {"login": mail.login, "send": mail.send, "override_of": lambda: override,
+                 "store": store, "record": record}
+    if fake_read:
+        functions["stored_of"] = stored_of
+    vm = SettingsViewModel(controller, Nav(), None, pickers=FakePickers(), mail=functions)
     focus = []
     vm.fieldFocusRequested.connect(focus.append)
 
@@ -137,7 +156,36 @@ def _make(qapp, *, override=None, stored="", unread=False):
 
     return SimpleNamespace(vm=vm, k=vm.kindle, config=controller.config, toasts=toasts,
                            notifier=controller.notifier, mail=mail, focus=focus,
-                           finish=finish, reads=reads, worker=worker)
+                           finish=finish, reads=reads, worker=worker, events=events,
+                           stores=stores, records=records, answer=answer)
+
+
+def _run_on_a_thread(found, jobs=None):
+    """Run the held jobs (or ``jobs``) on a new thread, as the pool does,
+    then deliver their results here. Returns that thread."""
+    if jobs is None:
+        jobs, found.worker.jobs = found.worker.jobs, []
+    thread = threading.Thread(target=lambda: [job() for job in jobs])
+    thread.start()
+    thread.join(10)
+    assert not thread.is_alive()
+    found.events.deliver()
+    return thread
+
+
+@pytest.fixture(autouse=True)
+def no_typed_password():
+    """The one-shot slot of a typed password is empty before and after."""
+    kindle.take_typed()
+    yield
+    kindle.take_typed()
+
+
+@pytest.fixture
+def no_variable(monkeypatch):
+    """No password variable: the real read goes to the keyring."""
+    monkeypatch.delenv("MEMANGA_SMTP_PASSWORD", raising=False)
+    monkeypatch.delenv("MEMANGA_SMTP_PASSWORD_FILE", raising=False)
 
 
 @pytest.fixture
@@ -202,9 +250,15 @@ def test_an_unread_keyring_is_named_when_a_test_needs_the_password(qapp):
     found.finish()
     _fill(found, app_password="")
     found.k.checkLogin()
-    assert (found.k.testText, found.k.testTone) == (kindle.UNREAD_PASSWORD, "red")
+    # The saved password is read in the background, not on the click.
+    assert len(found.worker.jobs) == 1
+    assert found.k.testText == "Signing in…"
+    assert found.reads == [(found.config, {"prompt": False})]  # the hint's read only
+    found.finish()
+    assert (found.k.testText, found.k.testTone, found.k.testing) == (
+        kindle.UNREAD_PASSWORD, "red", "")
     assert found.focus == ["app_password"]
-    assert found.worker.jobs == []
+    assert (found.toasts, found.notifier.errors, found.mail.calls) == ([], [], [])
     # The button's read may prompt (the user asked for it); it is bounded.
     assert found.reads[-1] == (found.config, {})
     found.vm.set("app_password", SECRET)
@@ -214,13 +268,13 @@ def test_an_unread_keyring_is_named_when_a_test_needs_the_password(qapp):
     found.vm.close()
 
 
-def test_a_save_after_an_unread_keyring_shows_the_saved_hint(qapp, monkeypatch):
-    monkeypatch.setattr(kindle, "set_app_password", lambda config, password: "keyring")
+def test_a_save_after_an_unread_keyring_shows_the_saved_hint(qapp):
     found = _make(qapp, unread=True)
     found.finish()
-    kindle.take_answer()
     found.vm.set("app_password", SECRET)
     assert found.vm.save() is True
+    assert found.k.passwordHint == vm_kindle.UNREAD_HINT  # still on its way
+    found.finish()
     assert found.k.passwordHint == vm_kindle.STORED_HINT
     found.vm.close()
 
@@ -272,8 +326,11 @@ def test_send_test_needs_the_kindle_address_and_asks_for_focus(made):
 def test_a_missing_password_asks_for_its_field(made):
     _fill(made, app_password="")
     made.k.checkLogin()
-    assert (made.k.testText, made.focus) == (kindle.NEED_PASSWORD, ["app_password"])
-    assert made.worker.jobs == []
+    assert len(made.worker.jobs) == 1
+    made.finish()
+    assert (made.k.testText, made.k.testTone, made.focus) == (
+        kindle.NEED_PASSWORD, "red", ["app_password"])
+    assert (made.toasts, made.notifier.errors, made.mail.calls) == ([], [], [])
 
 
 # 17
@@ -363,26 +420,25 @@ def test_changing_a_value_clears_the_result_but_not_a_running_text(made):
 
 
 # 22
-def test_the_plaintext_notice_follows_a_config_stored_password_once(made, monkeypatch):
-    stored = []
-
-    def store(config, password):
-        stored.append(password)
-        return "config"
-
-    monkeypatch.setattr(kindle, "set_app_password", store)
-    kindle.take_answer()
+def test_the_plaintext_notice_follows_a_config_stored_password_once(made):
+    made.answer.store = "unusable"
     made.vm.set("app_password", f" {SECRET} ")
     assert made.vm.save() is True
-    assert stored == [SECRET]
-    assert made.toasts[-1] == ("Settings saved. " + kindle.plaintext_notice(made.config.config_path),
-                               "warning", 10_000)
+    assert made.toasts[-1] == ("Settings saved", "success", None)
+    assert made.stores == []
+    made.finish()
+    assert made.stores[0][0] == SECRET
+    assert made.records == [(SECRET, False)]
+    assert made.toasts[-1] == (kindle.plaintext_notice(made.config.config_path), "warning",
+                               10_000)
     assert made.k.passwordHint == vm_kindle.STORED_HINT
     assert (made.vm.values["app_password_set"], made.vm.dirty) == (False, False)
-    assert SECRET not in made.toasts[-1][0]
+    assert all(SECRET not in toast[0] for toast in made.toasts)
     made.vm.set("sender_email", "me@mail.example")
     assert made.vm.save() is True
     assert made.toasts[-1] == ("Settings saved", "success", None)
+    assert made.worker.jobs == []
+    assert len(made.stores) == 1
 
 
 # 23
@@ -409,8 +465,7 @@ def test_the_format_note_of_the_general_tab_follows_the_drafted_mode(made):
     assert made.vm.general.formatNote == ""
 
 
-def test_save_writes_the_tab_and_the_scope_only_for_email(made, monkeypatch):
-    monkeypatch.setattr(kindle, "set_app_password", lambda config, password: "keyring")
+def test_save_writes_the_tab_and_the_scope_only_for_email(made):
     made.vm.set("kindle_scope", "all")
     made.vm.set("kindle_email", " me@kindle.com ")
     assert made.vm.save() is True
@@ -446,3 +501,164 @@ def test_a_closed_settings_page_and_its_kindle_tab_go_with_the_last_reference(qa
         assert gone_kindle() is None
     finally:
         gc.enable()
+
+
+# The keyring is never waited for on the GUI thread.
+@pytest.mark.parametrize(("action", "index", "text"), [
+    ("checkLogin", 3, "Signed in"),
+    ("sendTest", 4, "Test PDF accepted; check your Kindle"),
+])
+def test_a_test_click_reads_no_keyring(qapp, keyring_reads, no_variable, action, index, text):
+    found = _make(qapp, fake_read=False)
+    found.finish()  # the hint's read
+    _fill(found, app_password="")
+    before = len(keyring_reads)
+    getattr(found.k, action)()
+    assert len(keyring_reads) == before
+    assert len(found.worker.jobs) == 1
+    thread = _run_on_a_thread(found)
+    assert keyring_reads[before:] == [thread]
+    assert thread is not threading.main_thread()
+    assert found.mail.calls[0][1][index] == "keyring-pw"
+    assert found.k.testText == text
+    found.vm.close()
+
+
+@pytest.mark.parametrize("action", ["checkLogin", "sendTest"])
+def test_a_dismissed_prompt_names_the_keyring_and_fails_nothing(qapp, monkeypatch, caplog,
+                                                                no_variable, action):
+    import keyring
+    from keyring.errors import KeyringLocked
+
+    def locked(*args):
+        raise KeyringLocked("Failed to unlock the collection!")
+
+    monkeypatch.setattr(keyring, "get_password", locked)
+    found = _make(qapp, fake_read=False)
+    found.finish()
+    assert found.k.passwordHint == vm_kindle.UNREAD_HINT
+    _fill(found, app_password="")
+    with caplog.at_level(logging.DEBUG, logger="memanga"):
+        getattr(found.k, action)()
+        _run_on_a_thread(found)
+    assert (found.k.testText, found.k.testTone, found.k.testing) == (
+        kindle.UNREAD_PASSWORD, "red", "")
+    assert found.focus == ["app_password"]
+    assert (found.toasts, found.notifier.errors, found.mail.calls) == ([], [], [])
+    assert not [r for r in caplog.records if "email test failed" in r.getMessage().lower()]
+    assert not [r for r in caplog.records
+                if r.name.startswith("memanga.gui.quick") and r.levelno >= logging.WARNING]
+    found.vm.close()
+
+
+def test_save_returns_before_the_password_is_stored(made):
+    made.vm.set("app_password", SECRET)
+    assert made.vm.save() is True
+    assert (made.stores, made.records) == ([], [])
+    assert len(made.worker.jobs) == 1
+    assert made.toasts == [("Settings saved", "success", None)]
+    thread = _run_on_a_thread(made)
+    assert made.stores == [(SECRET, thread)]
+    assert thread is not threading.main_thread()
+    assert made.records == [(SECRET, True)]
+    assert made.k.passwordHint == vm_kindle.STORED_HINT
+    assert made.toasts == [("Settings saved", "success", None)]
+
+
+def test_a_locked_keyring_gets_its_own_notice(made):
+    made.answer.store = "locked"
+    made.vm.set("app_password", SECRET)
+    assert made.vm.save() is True
+    made.finish()
+    assert made.records == [(SECRET, False)]
+    assert made.toasts[-1] == (kindle.plaintext_notice(made.config.config_path, locked=True),
+                               "warning", 10_000)
+    assert all(SECRET not in toast[0] for toast in made.toasts)
+
+
+def test_a_failed_record_says_so(made, caplog):
+    error = OSError("disk full")
+    made.answer.record_error = error
+    with caplog.at_level(logging.DEBUG, logger="memanga"):
+        made.vm.set("app_password", SECRET)
+        assert made.vm.save() is True
+        made.finish()
+    assert made.toasts[-1] == (kindle.NOT_STORED.format(summarize_error(error)), "error",
+                               10_000)
+    assert made.k.passwordHint == vm_kindle.PASSWORD_HINT
+    assert all(SECRET not in toast[0] for toast in made.toasts)
+    assert SECRET not in caplog.text
+
+
+def test_a_test_right_after_save_uses_the_new_password(qapp):
+    found = _make(qapp, stored="old")
+    found.finish()
+    _fill(found)
+    assert found.vm.save() is True
+    assert found.vm.secret("app_password") == ""
+    assert len(found.worker.jobs) == 1
+    store_job = found.worker.jobs.pop()  # still on its way to the keyring
+    found.k.checkLogin()
+    _run_on_a_thread(found)
+    assert found.mail.calls[0][1][3] == SECRET
+    assert found.k.testText == "Signed in"
+    # Only the hint's read: the test did not read the saved password.
+    assert all(kwargs == {"prompt": False} for _config, kwargs in found.reads)
+    _run_on_a_thread(found, [store_job])
+    assert found.records == [(SECRET, True)]
+    found.vm.close()
+
+
+def test_two_saves_store_in_order_and_the_newer_wins(made):
+    made.vm.set("app_password", "first-pw")
+    assert made.vm.save() is True
+    made.vm.set("app_password", "second-pw")
+    assert made.vm.save() is True
+    assert len(made.worker.jobs) == 1
+    _run_on_a_thread(made)
+    assert len(made.worker.jobs) == 1  # the newer one starts after it
+    assert made.records == []
+    _run_on_a_thread(made)
+    assert [store[0] for store in made.stores] == ["first-pw", "second-pw"]
+    assert made.records == [("second-pw", True)]
+
+
+def test_close_stores_a_password_still_pending(qapp):
+    found = _make(qapp)
+    found.finish()
+    found.vm.set("app_password", SECRET)
+    assert found.vm.save() is True
+    assert len(found.worker.jobs) == 1
+    found.vm.close()
+    assert found.stores == [(SECRET, threading.current_thread())]
+    assert found.records == [(SECRET, True)]
+    # The job dropped by the close records nothing a second time.
+    _run_on_a_thread(found)
+    assert found.records == [(SECRET, True)]
+
+
+def test_a_stopped_worker_stores_inside_the_save(qapp):
+    found = _make(qapp)
+    found.finish()
+    found.worker.submit_task = lambda job: None
+    found.vm.set("app_password", SECRET)
+    assert found.vm.save() is True
+    assert found.stores == [(SECRET, threading.current_thread())]
+    assert found.records == [(SECRET, True)]
+    assert found.k.passwordHint == vm_kindle.STORED_HINT
+    found.vm.close()
+    assert len(found.records) == 1
+
+
+def test_a_failed_save_stores_nothing_later(made):
+    made.vm.set("app_password", SECRET)
+    made.config.fail = True
+    assert made.vm.save() is False
+    assert made.worker.jobs == []
+    made.config.fail = False
+    made.vm.discard()
+    made.vm.set("sender_email", "me@mail.example")
+    assert made.vm.save() is True
+    made.finish()
+    assert (made.stores, made.records) == ([], [])
+    assert kindle.take_typed() == ""

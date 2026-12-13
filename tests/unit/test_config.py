@@ -857,6 +857,15 @@ class TestUnansweredKeyring:
         silent_keyring.release.set()
         assert silent_keyring.deleted.wait(5)
 
+    def test_store_in_keyring_does_not_wait_forever(self, config, silent_keyring):
+        from memanga.config import store_in_keyring
+        started = time.monotonic()
+        assert store_in_keyring("secret-pw") == "locked"
+        assert time.monotonic() - started < 5
+        assert config.get("email.app_password") == ""  # no config is touched
+        silent_keyring.release.set()
+        assert silent_keyring.deleted.wait(5)  # the late write is taken back
+
     def test_delivery_says_the_keyring_did_not_answer(self, config, silent_keyring):
         from memanga.config import (APP_PASSWORD_UNREAD, AppPasswordError,
                                     AppPasswordUnread, delivery_app_password)
@@ -968,6 +977,62 @@ class TestAppPasswordStorage:
         assert set_app_password(config, "secret-pw") == "keyring"
         assert config.get("email.app_password") == ""
         assert keyring_store == {("memanga", "app_password"): "secret-pw"}
+
+    def test_store_in_keyring_says_kept(self, keyring_store):
+        from memanga.config import store_in_keyring
+        assert store_in_keyring("secret-pw") == "kept"
+        assert keyring_store == {("memanga", "app_password"): "secret-pw"}
+
+    def test_store_in_keyring_says_unusable(self, broken_keyring):
+        from memanga.config import store_in_keyring
+        assert store_in_keyring("secret-pw") == "unusable"
+
+    def test_a_discarding_keyring_is_unusable(self, monkeypatch):
+        import keyring
+        from memanga.config import store_in_keyring
+        monkeypatch.setattr(keyring, "set_password", lambda s, u, p: None)
+        monkeypatch.setattr(keyring, "get_password", lambda s, u: None)
+        assert store_in_keyring("secret-pw") == "unusable"
+
+    def test_store_in_keyring_says_locked(self, monkeypatch):
+        import keyring
+        from keyring.errors import KeyringLocked
+        from memanga.config import store_in_keyring
+
+        def locked(*args):
+            raise KeyringLocked("Failed to unlock the collection!")
+        monkeypatch.setattr(keyring, "set_password", locked)
+        assert store_in_keyring("secret-pw") == "locked"
+
+    def test_record_clears_the_plain_copy_when_kept(self, config, monkeypatch):
+        from memanga.config import record_app_password
+        config.set("email.app_password", "old-plain")
+        config.save()
+        assert record_app_password(config, "secret-pw", True) == "keyring"
+        config.reload()
+        assert config.get("email.app_password") == ""
+        # Without a plain copy the config file is not written.
+        saves = []
+        monkeypatch.setattr(config, "save", lambda *a, **k: saves.append(1))
+        assert record_app_password(config, "secret-pw", True) == "keyring"
+        assert saves == []
+
+    def test_record_writes_the_config_when_not_kept(self, config):
+        from memanga.config import record_app_password
+        assert record_app_password(config, "secret-pw", False) == "config"
+        config.reload()
+        assert config.get("email.app_password") == "secret-pw"
+
+    @pytest.mark.parametrize("kept", [True, False])
+    def test_record_raises_what_the_save_raises(self, config, monkeypatch, kept):
+        from memanga.config import record_app_password
+        config.set("email.app_password", "old-plain")
+
+        def fail(*args, **kwargs):
+            raise OSError("disk full")
+        monkeypatch.setattr(config, "save", fail)
+        with pytest.raises(OSError):
+            record_app_password(config, "secret-pw", kept)
 
     def test_keyring_failure_falls_back_to_config(self, config, broken_keyring):
         from memanga.config import get_app_password, set_app_password
