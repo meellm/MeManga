@@ -25,8 +25,9 @@ on:
   ever sent to the API;
 - ``GET /manga`` searches by title: ``q``, ``limit`` (at most 100) and
   ``fields``; without ``fields`` only the id, title and cover come back.
-  A text under 3 characters is refused (HTTP 400). ``num_chapters`` is 0
-  when it is unknown;
+  No length limit of ``q`` is documented; this client does not send a
+  text under 3 characters, the minimum community guides give for
+  searches. ``num_chapters`` is 0 when it is unknown;
 - a series that is not on the list is answered with HTTP 200 and no
   ``my_list_status``; HTTP 404 means the series id itself is unknown;
 - ``PATCH /manga/{id}/my_list_status`` takes a form and changes only the
@@ -81,7 +82,8 @@ PAGE_LIMIT = 1000
 MAX_PAGES = 50
 # Most results one search asks for (the documented maximum of limit).
 SEARCH_MAX = 100
-# Shortest search text the provider accepts; a shorter one is not sent.
+# Shortest search text sent; a shorter one is not sent. Not documented
+# by the API: chosen from community guidance on MyAnimeList searches.
 MIN_SEARCH_TEXT = 3
 # Longest search text sent; a longer one is cut.
 MAX_SEARCH_TEXT = 64

@@ -84,14 +84,23 @@ def _reset_output_setup():
     """Undo what a `cli.main()` run set up for output (issue #226).
 
     main() installs logging handlers and may swap the CLI consoles for
-    plain ones; neither may leak into the next test.
+    plain ones; neither may leak into the next test. Secrets a test
+    registers are forgotten after it too: they would mask text in every
+    later test of the same process.
     """
     cli = sys.modules.get("memanga.cli")
     saved = (cli.console, cli.err_console) if cli is not None else None
+    output = sys.modules.get("memanga.output")
+    secrets = output._secrets if output is not None else None
+    kept = set(secrets) if secrets is not None else set()
     yield
     output = sys.modules.get("memanga.output")
     if output is not None:
         output.reset_logging()
+        if secrets is None:
+            secrets = output._secrets
+        secrets.clear()
+        secrets.update(kept)
     cli = sys.modules.get("memanga.cli")
     if cli is None:
         return
