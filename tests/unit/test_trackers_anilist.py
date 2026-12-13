@@ -1,4 +1,4 @@
-"""AniList client: viewer, chunked list, single entry, progress update.
+"""AniList client: viewer, chunked list, single entry, progress update, search.
 
 The session is faked at the requests boundary and returns real
 ``requests.Response`` objects shaped like the provider's documented and
@@ -20,8 +20,8 @@ from requests.structures import CaseInsensitiveDict
 from memanga.trackers import anilist
 from memanga.trackers.anilist import AniListClient
 from memanga.trackers.http import ProviderBlocked, RateLimiter, Transport
-from memanga.trackers.model import (AuthRequired, Permanent, RateLimited,
-                                    RemoteEntry, Transient)
+from memanga.trackers.model import (AuthRequired, MediaInfo, Permanent,
+                                    RateLimited, RemoteEntry, Transient)
 
 
 def _b64(text):
@@ -97,6 +97,7 @@ OPERATIONS = {
     "list": lambda c: c.manga_list(USER),
     "entry": lambda c: c.entry(USER, 5),
     "save": lambda c: c.save_progress(USER, 5, 4),
+    "search": lambda c: c.search_manga("one"),
 }
 
 
@@ -228,7 +229,7 @@ def test_other_404_on_entry_is_permanent(payload):
         c.entry(USER, 5)
 
 
-@pytest.mark.parametrize("operation", ["viewer", "list", "save"])
+@pytest.mark.parametrize("operation", ["viewer", "list", "save", "search"])
 def test_404_on_other_operations_is_never_absence(operation):
     c, _ = client(gql(ABSENT, 404))
     with pytest.raises(Permanent):
@@ -297,6 +298,14 @@ def test_list_reads_every_chunk_and_custom_list_once_per_series():
                          {"userId": USER, "chunk": 2, "perChunk": 500}]
     query = session.bodies()[0]["query"]
     assert "type: MANGA" in query and "forceSingleCompletedList: true" in query
+
+
+def test_list_items_leave_the_search_fields_empty():
+    c, _ = client(chunk([[entry(1, chapters=40, title={"userPreferred": "One"})]],
+                        False))
+    [item] = c.manga_list(USER).items
+    assert item.entry.total == 40
+    assert item.media.media_id is None and item.media.total is None
 
 
 @pytest.mark.parametrize("second", [
@@ -434,3 +443,149 @@ def test_series_totals_refuses_bad_ids_before_a_request():
     with pytest.raises(ValueError):
         c.series_totals([5, 0])
     assert session.calls == []
+
+
+# ── Search by title ─────────────────────────────────────────────────────
+
+def found(media_id, title="Title", kind="MANGA", **more):
+    return {"id": media_id, "type": "MANGA", "format": kind,
+            "title": {"userPreferred": title}, **more}
+
+
+def test_search_sends_one_query_with_the_text_and_limit():
+    c, session = client(page())
+    assert c.search_manga("  one\tpiece\n ", limit=5) == []
+    [body] = session.bodies()
+    assert body["variables"] == {"search": "one piece", "perPage": 5}
+    query = body["query"]
+    assert "Page(page: 1, perPage: $perPage)" in query
+    assert "media(search: $search, type: MANGA, sort: SEARCH_MATCH)" in query
+    assert "mutation" not in query and "isAdult:" not in query
+    assert session.calls[0]["headers"]["Authorization"] == f"Bearer {TOKEN}"
+
+
+def test_search_fills_the_shared_shape():
+    row = {**found(30013, idMal=13, chapters=1100, isAdult=False,
+                   synonyms=["OP", "One Piece"],
+                   coverImage={"large": "https://cdn.example/c.jpg"}),
+           "title": {"userPreferred": "One Piece", "romaji": "ONE PIECE",
+                     "english": "One Piece", "native": "ワンピース"}}
+    c, _ = client(page(row))
+    assert c.search_manga("one piece") == [MediaInfo(
+        titles=("One Piece", "ONE PIECE", "ワンピース"), synonyms=("OP",), mal_id=13,
+        format="MANGA", is_adult=False, cover_url="https://cdn.example/c.jpg",
+        media_id=30013, total=1100)]
+
+
+def test_search_keeps_the_order_and_shows_the_format():
+    c, _ = client(page(found(1), found(2, kind="NOVEL"),
+                       found(3, kind="ONE_SHOT", isAdult=True)))
+    result = c.search_manga("title")
+    assert [(m.media_id, m.format) for m in result] == [
+        (1, "MANGA"), (2, "NOVEL"), (3, "ONE_SHOT")]
+    assert result[2].is_adult is True
+    assert result[0].total is None
+
+
+@pytest.mark.parametrize("text", ["", "   ", "\t\n", "\x00\x1f"])
+def test_search_of_empty_text_makes_no_request(text):
+    c, session = client()
+    assert c.search_manga(text) == []
+    assert session.calls == []
+
+
+@pytest.mark.parametrize("limit, sent", [(0, 1), (-3, 1), (1, 1), (50, 50), (500, 50)])
+def test_search_limit_is_brought_into_range(limit, sent):
+    c, session = client(page())
+    c.search_manga("one", limit=limit)
+    assert session.bodies()[0]["variables"]["perPage"] == sent
+
+
+def test_search_default_limit_is_ten_and_cuts_a_longer_answer():
+    c, session = client(page(*[found(i) for i in range(1, 13)]))
+    result = c.search_manga("title")
+    assert session.bodies()[0]["variables"]["perPage"] == 10
+    assert len(result) == 10 and result[-1].media_id == 10
+
+
+@pytest.mark.parametrize("call", [
+    lambda c: c.search_manga(None),
+    lambda c: c.search_manga(5),
+    lambda c: c.search_manga("x", limit=True),
+    lambda c: c.search_manga("x", limit="5"),
+    lambda c: c.search_manga("x", limit=2.0),
+])
+def test_search_refuses_bad_arguments_before_a_request(call):
+    c, session = client()
+    with pytest.raises(ValueError):
+        call(c)
+    assert session.calls == []
+
+
+def test_search_cuts_a_long_text():
+    c, session = client(page())
+    c.search_manga("a" * 300)
+    assert session.bodies()[0]["variables"]["search"] == "a" * 200
+
+
+@pytest.mark.parametrize("reply", [
+    gql({"data": {"Page": None}}),
+    gql({"data": {"Page": {"media": None}}}),
+    page(None),
+    page("x"),
+    page({"type": "MANGA", "title": {"userPreferred": "T"}}),
+    page(found(0)),
+    page(found(True)),
+    page({**found(5), "type": "ANIME"}),
+    page(found(5, kind="manga")),
+    page(found(5, chapters=-1)),
+    page(found(5, chapters="12")),
+    page(found(5, isAdult="no")),
+    page(found(5, synonyms="x")),
+    page({**found(5), "title": "T"}),
+    page(found(1), found(0)),
+])
+def test_search_fails_closed_on_a_malformed_answer(reply):
+    c, _ = client(reply)
+    with pytest.raises(Permanent):
+        c.search_manga("one")
+
+
+def test_search_skips_untitled_and_repeated_series():
+    c, _ = client(page(found(1, "A"),
+                       {"id": 2, "type": "MANGA", "format": "MANGA", "title": None},
+                       found(1, "A again"), found(3, "C")))
+    result = c.search_manga("a")
+    assert [(m.media_id, m.titles) for m in result] == [(1, ("A",)), (3, ("C",))]
+
+
+def test_search_keeps_a_series_with_an_unusable_cover():
+    c, _ = client(page(found(1, coverImage={"large": "http://cdn.example/c.jpg"})))
+    [result] = c.search_manga("title")
+    assert result.cover_url is None
+
+
+TOO_MANY = [{"message": "Too Many Requests.", "status": 429}]
+
+
+@pytest.mark.parametrize("reply, error", [
+    (gql({"data": None, "errors": TOO_MANY}, 429,
+         {"Content-Type": "application/json", "Retry-After": "30"}), RateLimited),
+    (gql({"data": {"Page": {"media": [found(1)]}}, "errors": TOO_MANY}), RateLimited),
+    (gql({"data": None, "errors": [{
+        "message": "The AniList API has been temporarily disabled", "status": 403}]},
+        403), ProviderBlocked),
+    (gql({"data": None}, 502), Transient),
+    (gql({"data": None}, 401), AuthRequired),
+    (gql({"data": None, "errors": [{"message": "validation", "status": 400,
+                                    "validation": {"search": ["bad"]}}]}, 400),
+     Permanent),
+])
+def test_search_rate_limit_and_blocks_are_classified(reply, error):
+    c, session = client(reply)
+    with pytest.raises(error) as info:
+        c.search_manga("one")
+    assert len(session.calls) == 1
+    if reply.status_code == 429:
+        assert info.value.retry_after == 30
+        assert not isinstance(info.value, ProviderBlocked)
