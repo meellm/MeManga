@@ -44,6 +44,15 @@ OFFLINE = "You're offline. This chapter is not on this device."
 NOT_OPENED = "This chapter could not be opened online."
 NO_CONNECTION = ("This chapter could not be opened online. Check your connection and try "
                  "again.")
+# The reader's own fetch budget: a page that fails is asked twice in the
+# first fetch and once more in one retry pass (a download to disk: three
+# times, then three passes). A reader waits on screen; what is still
+# missing after that gets its Retry.
+PAGE_ATTEMPTS = 2
+RETRY_ROUNDS = 1
+# Published by the network check when the network goes: every running
+# fetch is stopped and answered at once.
+OFFLINE_EVENT = "network_offline"
 # What a download error says when it wraps a lost connection without
 # keeping it as its cause.
 CONNECTION_WORDS = ("ConnectionPool", "Max retries exceeded", "timed out")
@@ -169,6 +178,19 @@ class _Setting:
                                                            else {})
 
 
+def _network_check_on(config: Any) -> bool:
+    """Whether the app's network check runs: ``gui.network_check``, on by
+    default and read as the app reads it. A config that cannot say (no
+    ``get``, or one that fails) leaves it on."""
+    get = getattr(config, "get", None)
+    if not callable(get):
+        return True
+    try:
+        return bool(get("gui.network_check", True))
+    except Exception:  # noqa: BLE001 (the default stands)
+        return True
+
+
 def _download_chapter(*args: Any, **kwargs: Any) -> Any:
     from ....downloader import download_chapter
 
@@ -272,6 +294,9 @@ class SourceReadOnline(_Setting):
         self._page: dict[int, Page] = {}
         self._given: dict[int, set[int]] = {}
         self._forwarded: dict[int, float] = {}
+        # Per running fetch (GUI thread only): what stops and answers it
+        # when the network goes.
+        self._cuts: dict[int, Callable[[], None]] = {}
         # Who owns a folder, read from the background too: tokens asked
         # and still wanted, tokens whose fetch job has not answered,
         # folders a reader shows, and names claimed for deletion.
@@ -292,6 +317,7 @@ class SourceReadOnline(_Setting):
         if events is not None:
             events.subscribe(PROGRESS_EVENT, self._on_progress)
             events.subscribe(PAGE_EVENT, self._on_page)
+            events.subscribe(OFFLINE_EVENT, self._on_offline)
 
     @property
     def root(self) -> Path:
@@ -350,7 +376,7 @@ class SourceReadOnline(_Setting):
 
     def _forget(self, token: int) -> None:
         """Nothing is forwarded for the token any more."""
-        for kept in (self._progress, self._forwarded, self._page, self._given):
+        for kept in (self._progress, self._forwarded, self._page, self._given, self._cuts):
             kept.pop(token, None)
 
     def stop_all(self) -> None:
@@ -366,7 +392,7 @@ class SourceReadOnline(_Setting):
             self._stops.clear()
         for stop in stops:
             stop.set()
-        for kept in (self._progress, self._forwarded, self._page, self._given):
+        for kept in (self._progress, self._forwarded, self._page, self._given, self._cuts):
             kept.clear()
 
     def cache_bytes(self) -> int:
@@ -552,9 +578,26 @@ class SourceReadOnline(_Setting):
         config_dir = getattr(getattr(self._controller, "config", None), "config_dir", None)
         # The pages on disk so far, as their events say them.
         arrived: list[dict] = []
+        # Set when the network went while it ran (before its stop).
+        lost = threading.Event()
+        # One probe is asked of a running network check when a page first
+        # fails, so a lost connection is noticed in seconds.
+        recheck = getattr(getattr(self._controller, "network", None), "force_recheck", None)
+        config = getattr(self._controller, "config", None)
+        if recheck is not None and (config is None or not _network_check_on(config)):
+            recheck = None
+        asked: list[bool] = []
 
         def job() -> Path | _Broken:
             def pages(current: int, total: int) -> None:
+                # More pages done than saved: one failed. Nothing may escape
+                # here: the engine does not guard this callback.
+                if recheck is not None and not asked and current > len(arrived):
+                    asked.append(True)
+                    try:
+                        recheck()
+                    except Exception:  # noqa: BLE001 (the fetch goes on)
+                        logger.debug("The network check could not be asked", exc_info=True)
                 if events is not None:
                     events.publish(PROGRESS_EVENT, {"token": token, "current": int(current),
                                                     "total": int(total)})
@@ -573,20 +616,65 @@ class SourceReadOnline(_Setting):
                 result = fetch(manga, chapter, folder, state=None, progress_callback=pages,
                                cancel_event=stop, post_processing=None, allow_partial=False,
                                config_dir=config_dir, page_dir=folder, on_page=page,
-                               first_page=first)
+                               first_page=first, max_retries=RETRY_ROUNDS,
+                               page_attempts=PAGE_ATTEMPTS)
                 if result is None or not Path(result).is_dir():
                     raise OSError("no pages were written")
             except Exception as error:  # noqa: BLE001 (answered to broke)
-                # Pages a reader may be showing stay, for ``ended``.
-                kept = (ended is not None and bool(arrived) and not stop.is_set()
-                        and not isinstance(error, InterruptedError))
+                # Pages a reader may be showing stay, for ``ended``; when the
+                # network went, ``cut`` (or ``over``) decides. The stop is
+                # read before ``lost``: ``cut`` sets ``lost`` first.
+                stopped = stop.is_set()
+                kept = lost.is_set() or (ended is not None and bool(arrived) and not stopped
+                                         and not isinstance(error, InterruptedError))
                 if not kept:
                     # Its own folder, here: the token owns it until it answers.
                     shutil.rmtree(folder, ignore_errors=True)
                 return _Broken(error, kept)
             return folder
 
+        def cut() -> None:
+            """The network went: the fetch is told to stop and its reader is
+            answered now. The job ends later (a request already sent runs
+            to its timeout); ``over`` then settles the folder."""
+            lost.set()  # before the stop: the job leaves the folder alone
+            stop.set()
+            kept = ended is not None and bool(arrived)
+            if kept:
+                for data in list(arrived):
+                    self._on_page(data)  # every page it has comes first
+            with self._lock:
+                wanted = token in self._pending
+                self._pending.discard(token)
+                self._stops.pop(token, None)
+                if wanted and kept:
+                    self._held.add(folder)
+            self._forget(token)
+            if not wanted:
+                return
+            logger.warning("Could not open chapter %s online: the network went offline",
+                           entry.get("number"))
+            if kept and ended is not None:
+                ended(token, NO_CONNECTION)
+            else:
+                failed(token, OFFLINE)
+
+        def over() -> bool:
+            """Whether the fetch was answered when the network went; then
+            only its folder is left to settle: it goes unless a reader
+            holds it."""
+            if not lost.is_set():
+                return False
+            with self._lock:
+                self._working.discard(token)
+                held = folder in self._held
+            if not held:
+                self._delete_later([folder.name])
+            return True
+
         def fetched(result: Any) -> None:
+            if over():
+                return
             broken = isinstance(result, _Broken)
             if not broken or result.kept:
                 # The answer may overtake page events: every page comes first.
@@ -600,6 +688,8 @@ class SourceReadOnline(_Setting):
                 self.release(folder)
 
         def broke(error: BaseException, kept: bool = False) -> None:
+            if over():
+                return
             if not self._finish(token, folder if kept else None):
                 if kept:
                     self.release(folder)
@@ -619,8 +709,18 @@ class SourceReadOnline(_Setting):
             else:
                 failed(token, text)
 
+        self._cuts[token] = cut
         if not self._submit(job, fetched, broke) and self._finish(token, None):
             failed(token, NOT_OPENED)
+
+    def _on_offline(self, _data: Any = None) -> None:
+        """The network is gone: every running fetch is stopped and answered
+        now. An event the network check has already taken back is
+        ignored."""
+        if self.online():
+            return
+        for cut in list(self._cuts.values()):
+            cut()
 
     def _on_progress(self, data: Any) -> None:
         if not isinstance(data, dict):

@@ -382,6 +382,7 @@ def test_r_opens_a_broken_off_chapter_again_at_its_place(make_session, online, s
     _source(session)
     online.seam.up = False
     assert session.retry() is False and session.state == OPEN  # it keeps what it has
+    assert len(session.pages) == 3 and session.never_arrived == {1, 2}
     online.seam.up = True
     assert session.retry() is True
     assert session.state == OPENING and session.never_arrived == set()

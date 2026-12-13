@@ -36,9 +36,10 @@ WORK_PREFIX = "dl-"
 DEFAULT_PAGE_RETRIES = 3
 
 # Request attempts per page through the shared request helper: up to
-# PAGE_FETCH_ATTEMPTS in the first fetch, then PAGE_RETRY_ATTEMPTS in
-# each retry pass, so the two retry layers no longer multiply
-# (3 + max_retries requests per failed page, not 3 * (1 + max_retries)).
+# PAGE_FETCH_ATTEMPTS in the first fetch (the default of
+# ``page_attempts``), then PAGE_RETRY_ATTEMPTS in each retry pass, so the
+# two retry layers no longer multiply (3 + max_retries requests per
+# failed page by default, not 3 * (1 + max_retries)).
 PAGE_FETCH_ATTEMPTS = 3
 PAGE_RETRY_ATTEMPTS = 1
 
@@ -93,6 +94,7 @@ def download_chapter(
     on_page=None,
     work_root: Optional[Path] = None,
     first_page: int = 0,
+    page_attempts: int = PAGE_FETCH_ATTEMPTS,
 ) -> Optional[Path]:
     """
     Download a chapter and convert to PDF or EPUB.
@@ -154,6 +156,11 @@ def download_chapter(
             only the order of the requests changes, not the files, the
             indexes or the output. 0, or not an index of the chapter, is
             page order.
+        page_attempts: Request attempts per page in the first fetch
+            (default ``PAGE_FETCH_ATTEMPTS``); the retry passes keep one
+            each. A reader passes fewer to learn sooner that pages are
+            missing. A value that is not a whole number of at least 1 is
+            the default.
 
     Returns:
         Path to downloaded file (``page_dir`` when given), or None if failed
@@ -167,6 +174,8 @@ def download_chapter(
         partial_threshold = max(0.0, min(100.0, float(partial_threshold)))
     except (TypeError, ValueError):
         partial_threshold = 0.0
+    if type(page_attempts) is not int or page_attempts < 1:
+        page_attempts = PAGE_FETCH_ATTEMPTS
 
     def _check_cancel():
         if cancel_event is not None and cancel_event.is_set():
@@ -357,7 +366,8 @@ def download_chapter(
         try:
             # The pool starts the pages in the order they are submitted.
             futures = {
-                executor.submit(_fetch_page, url, img_path): (idx, url, img_path)
+                executor.submit(_fetch_page, url, img_path, page_attempts):
+                    (idx, url, img_path)
                 for idx, url, img_path in (
                     download_tasks[i] for i in _fetch_order(total_pages, first_page))
             }
