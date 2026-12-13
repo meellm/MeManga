@@ -16,6 +16,9 @@ logger = logging.getLogger(__name__)
 # Default days to wait before falling back to backup source
 DEFAULT_FALLBACK_DELAY_DAYS = 2
 
+# What ``report["sources"]`` says of a source that answered without chapters.
+NO_CHAPTERS = "No chapters returned"
+
 
 def _max_cached_chapter(cached: List[Dict[str, Any]]) -> float:
     """Highest numeric chapter number in a cached available-chapters list.
@@ -102,8 +105,11 @@ def check_for_updates(
         report: Optional dict filled with what this call decided, so a
             caller can describe it without reading persisted state (which a
             dry run leaves untouched). Keys: ``withheld`` (the suspicious
-            batch record withheld by this call, or None) and ``forced``
-            (chapters included only because of ``force_suspicious``).
+            batch record withheld by this call, or None), ``forced``
+            (chapters included only because of ``force_suspicious``) and
+            ``sources``: one ``{"source", "ok", "error"}`` per source tried,
+            in order, also when every source failed and this raises. A
+            source that answered without any chapter is not ok.
 
     Returns:
         ``List[ChapterWithSource]`` (default) or
@@ -126,6 +132,8 @@ def check_for_updates(
         report = {}
     report["withheld"] = None
     report["forced"] = 0
+    outcomes: List[Dict[str, Any]] = []
+    report["sources"] = outcomes
     fallback_delay_days = manga.get("fallback_delay_days", DEFAULT_FALLBACK_DELAY_DAYS)
     
     if not sources:
@@ -173,6 +181,11 @@ def check_for_updates(
     # Check each source
     source_errors = []
     sources_checked = 0
+
+    def failed(source: str, error: Exception) -> None:
+        source_errors.append(f"{source}: {error}")
+        outcomes.append({"source": source, "ok": False, "error": str(error)})
+
     for i, src in enumerate(sources):
         source = src["source"]
         url = src["url"]
@@ -186,14 +199,16 @@ def check_for_updates(
         except UnsupportedSourceError as e:
             # Only the lookup means an unsupported source; a scraper's own
             # ValueError (bad JSON, a malformed URL) is a fetch failure.
-            source_errors.append(f"{source}: {e}")
+            failed(source, e)
             logger.warning("Unsupported source '%s': %s", source, e)
             continue
         except Exception as e:
             # Failed to fetch - skip but warn
-            source_errors.append(f"{source}: {e}")
+            failed(source, e)
             logger.warning("Failed to fetch from %s: %s", source, e)
             continue
+        outcomes.append({"source": source, "ok": bool(all_chapters),
+                         "error": "" if all_chapters else NO_CHAPTERS})
 
         # Capture the full chapter list from the primary source for the
         # Detail-page cache. Backup sources are intentionally skipped here —

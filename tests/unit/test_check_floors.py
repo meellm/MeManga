@@ -10,6 +10,7 @@ workflow wires both in.
 from __future__ import annotations
 
 import importlib.util
+import os
 import struct
 import subprocess
 import sys
@@ -316,68 +317,65 @@ def test_macos_min_fails_on_a_broken_load_command():
         cf.macos_min(broken)
 
 
-def _one_file(tmp_path, exe=None):
-    path = tmp_path / "MeManga"
-    path.write_bytes(exe if exe is not None else _macho(build=(11, 0)))
-    return path
+def _mac_app(tmp_path, launcher=None, **files):
+    """MeManga.app with ``files`` under Contents/Frameworks ("__" stands
+    for "/")."""
+    contents = tmp_path / "MeManga.app" / "Contents"
+    files = {"Frameworks/" + name.replace("__", "/"): data for name, data in files.items()}
+    files["MacOS/MeManga"] = _macho(build=(11, 0)) if launcher is None else launcher
+    for rel, data in files.items():
+        path = contents / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    return contents.parent
 
 
-def _packed(**files):
-    return lambda path: [(name.replace("__", "/"), data) for name, data in files.items()]
-
-
-def test_check_macho_reads_the_executable_and_every_packed_binary(tmp_path):
-    report, problems = cf.check_macho(
-        _one_file(tmp_path), (14, 0), "arm64",
-        members=_packed(Python=_macho(build=(11, 0)),
-                        PySide6__Qt__lib__QtCore=_fat(
-                            (X86_64, _macho(X86_64, build=(15, 0))),
-                            (ARM64, _macho(ARM64, build=(14, 0)))),
-                        base_library_zip=b"PK\x03\x04"))
+def test_check_macho_reads_the_launcher_and_every_library(tmp_path):
+    app = _mac_app(tmp_path, Python=_macho(build=(11, 0)),
+                   PySide6__QtCore=_fat((X86_64, _macho(X86_64, build=(15, 0))),
+                                        (ARM64, _macho(ARM64, build=(14, 0)))),
+                   base_library_zip=b"PK\x03\x04")
+    report, problems = cf.check_macho(app, (14, 0), "arm64")
     assert problems == []
     assert "macOS floor 14.0.0: 3 Mach-O files, highest need 14.0.0" in report[0]
-    assert "MeManga/PySide6/Qt/lib/QtCore" in report[0]
+    assert "MeManga.app/Contents/Frameworks/PySide6/QtCore" in report[0]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="links need extra rights on Windows")
+def test_check_macho_reads_a_linked_library_once(tmp_path):
+    app = _mac_app(tmp_path, lib__QtCore=_macho(build=(14, 0)))
+    resources = app / "Contents" / "Resources"
+    resources.mkdir()
+    (resources / "lib").symlink_to("../Frameworks/lib")
+    (resources / "QtCore").symlink_to("../Frameworks/lib/QtCore")
+    report, problems = cf.check_macho(app, (14, 0), "arm64")
+    assert problems == [] and "2 Mach-O files" in report[0]
 
 
 def test_check_macho_fails_above_the_floor(tmp_path):
-    _, problems = cf.check_macho(
-        _one_file(tmp_path), (13, 0), "x86_64",
-        members=_packed(playwright__driver__node=_macho(X86_64, build=(13, 5))))
-    assert problems == ["MeManga/playwright/driver/node needs macOS 13.5.0, "
-                        "above the floor 13.0.0"]
-    # The floor's own version passes: 13.0 equals 13.0.0.
-    assert cf.check_macho(_one_file(tmp_path), (13, 0), "x86_64",
-                          members=_packed(lib=_macho(X86_64, build=(13, 0))))[1] == []
+    app = _mac_app(tmp_path, playwright__driver__node=_macho(X86_64, build=(13, 5)))
+    assert cf.check_macho(app, (13, 0), "x86_64")[1] == [
+        "MeManga.app/Contents/Frameworks/playwright/driver/node needs macOS 13.5.0, "
+        "above the floor 13.0.0"]
+    # The floor's own version passes: 13.5 equals 13.5.0.
+    assert cf.check_macho(app, (13, 5), "x86_64")[1] == []
 
 
 def test_check_macho_fails_closed(tmp_path):
-    exe = _one_file(tmp_path)
-    # No packed files: the bootloader alone proves nothing.
-    assert "not a PyInstaller one-file executable" in cf.check_macho(
-        exe, (14, 0), "arm64", members=lambda path: None)[1][0]
-    assert "not a PyInstaller one-file executable" in cf.check_macho(
-        exe, (14, 0), "arm64", members=lambda path: [])[1][0]
+    def problem(name, **kwargs):
+        (tmp_path / name).mkdir()
+        return cf.check_macho(_mac_app(tmp_path / name, **kwargs), (14, 0), "arm64")[1][0]
 
-    def no_pyinstaller(path):
-        raise ImportError("No module named 'PyInstaller'")
-
-    assert "without PyInstaller" in cf.check_macho(
-        exe, (14, 0), "arm64", members=no_pyinstaller)[1][0]
+    # No libraries: the launcher alone proves nothing.
+    assert "no Mach-O file besides its launcher" in problem("alone")
+    assert "no Mach-O file besides its launcher" in problem("data", base_library_zip=b"PK")
     # A Mach-O file that names no minimum macOS.
-    assert "names no minimum macOS" in cf.check_macho(
-        exe, (14, 0), "arm64", members=_packed(lib=_macho()))[1][0]
-    assert "is not a Mach-O executable" in cf.check_macho(
-        _one_file(tmp_path, b"#!/bin/sh\n"), (14, 0), "arm64",
-        members=_packed(lib=_macho(build=(11, 0))))[1][0]
-    assert cf.check_macho(tmp_path / "missing", (14, 0), "arm64")[1]
-    assert cf.check_macho(exe, (14, 0), "ppc", members=_packed())[1] == [
-        "no macOS architecture 'ppc'"]
-
-
-def test_archive_members_reads_a_one_file_executable_or_says_none(tmp_path):
-    # PyInstaller is in the build environment; elsewhere the test skips.
-    pytest.importorskip("PyInstaller.archive.readers")
-    assert cf.archive_members(_one_file(tmp_path)) is None
+    assert "names no minimum macOS" in problem("unnamed", lib=_macho())
+    assert "is not a Mach-O executable" in problem(
+        "script", launcher=b"#!/bin/sh\n", lib=_macho(build=(11, 0)))
+    assert "is not an app with a launcher" in cf.check_macho(
+        tmp_path / "missing.app", (14, 0), "arm64")[1][0]
+    assert cf.check_macho(tmp_path, (14, 0), "ppc")[1] == ["no macOS architecture 'ppc'"]
 
 
 # ── CLI ─────────────────────────────────────────────────────────────────
@@ -387,11 +385,11 @@ def test_cli_checks_the_macos_app(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cf, "check_macho",
                         lambda path, macos, arch: (seen.update(path=path, macos=macos,
                                                                arch=arch), (["r"], []))[1])
-    assert cf.main(["macho", str(tmp_path / "MeManga"), "--macos", "13.0",
+    assert cf.main(["macho", str(tmp_path / "MeManga.app"), "--macos", "13.0",
                     "--arch", "x86_64"]) == 0
-    assert seen == {"path": tmp_path / "MeManga", "macos": (13, 0), "arch": "x86_64"}
+    assert seen == {"path": tmp_path / "MeManga.app", "macos": (13, 0), "arch": "x86_64"}
     with pytest.raises(SystemExit):
-        cf.main(["macho", str(tmp_path / "MeManga"), "--macos", "13.0"])  # --arch
+        cf.main(["macho", str(tmp_path / "MeManga.app"), "--macos", "13.0"])  # --arch
 
 
 def test_cli_exit_codes(tmp_path, monkeypatch, capsys):
@@ -507,9 +505,9 @@ def test_macos_app_is_checked_against_the_macos_floor_before_packaging():
                            "TARGET_ARCH": "${{ matrix.target_arch }}"}
     run = " ".join(step["run"].replace("\\\n", " ").split())
     assert run == ('python packaging/check_floors.py macho '
-                   '"release/${{ matrix.artifact_name }}" '
+                   'release/MeManga.app '
                    '--macos "$MACOS_FLOOR" --arch "$TARGET_ARCH"')
-    # On the built one-file executable, before it goes into MeManga.app.
+    # On the app as it was built, before its Info.plist is written.
     assert (_index(steps, "Verify macOS artifact architecture") < check
             < _index(steps, "Package macOS app bundle (MeManga.app)"))
     cells = [c for c in _job()["strategy"]["matrix"]["include"] if "macos_min" in c]

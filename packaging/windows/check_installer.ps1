@@ -4,12 +4,13 @@ Release gate for MeManga-windows-x64-setup.exe (issue #320).
 
 .DESCRIPTION
 Installs the setup silently for the current user, as a user would get it,
-checks the installed app and its uninstall entry, runs the installed
-MeManga.exe --verify-playwright, then uninstalls it silently and checks
-that the program folder, its uninstall entry and its shortcut are gone
-while the user's settings folder is kept. Any failure exits non-zero and
-prints where in this script it happened; whatever this run installed is
-uninstalled again on the way out.
+checks the installed app, its version resource and its uninstall entry,
+runs the installed
+MeManga.exe --verify-playwright and --verify-qml, then uninstalls it
+silently and checks that the program folder, its uninstall entry and its
+shortcut are gone while the user's settings folder is kept. Any failure
+exits non-zero and prints where in this script it happened; whatever this
+run installed is uninstalled again on the way out.
 
 Run it on a machine without MeManga installed, from the repository root
 (check-bundle needs packaging/third_party_notices.py and Python):
@@ -137,6 +138,18 @@ try {
         Fail "$exe is missing after the install"
     }
 
+    # The version resource built from memanga/__init__.py: its file version
+    # is the project version, and its product version starts with it.
+    $exeVersionInfo = (Get-Item -LiteralPath $exe).VersionInfo
+    $exeFileVersion = "$($exeVersionInfo.FileVersion)".Trim()
+    $exeProductVersion = "$($exeVersionInfo.ProductVersion)".Trim()
+    Write-Host "MeManga.exe file version: '$exeFileVersion', product version: '$exeProductVersion'"
+    if (-not $exeFileVersion) { Fail "$exe has no file version" }
+    if ($exeFileVersion -ne $Version) { Fail "the file version of $exe is '$exeFileVersion', expected '$Version'" }
+    if (-not $exeProductVersion.StartsWith($Version)) {
+        Fail "the product version of $exe is '$exeProductVersion', expected it to start with '$Version'"
+    }
+
     $entries = @(Get-UninstallEntries)
     $entryCount = Get-ItemCount $entries
     if ($entryCount -ne 1) { Fail "expected one MeManga uninstall entry, found $entryCount" }
@@ -168,6 +181,13 @@ try {
         Show-Log (Join-Path $userData 'runtime.log') 'runtime.log'
         Show-Log (Join-Path $env:USERPROFILE '.config\memanga\runtime.log') 'runtime.log (legacy folder)'
         Fail "the installed MeManga.exe --verify-playwright exited with $($p.ExitCode)"
+    }
+    # The Qt Quick interface: its QML files, fonts and Qt modules load.
+    $p = Start-Process -FilePath $exe -ArgumentList '--verify-qml' -PassThru -Wait
+    if ($p.ExitCode -ne 0) {
+        Show-Log (Join-Path $userData 'runtime.log') 'runtime.log'
+        Show-Log (Join-Path $env:USERPROFILE '.config\memanga\runtime.log') 'runtime.log (legacy folder)'
+        Fail "the installed MeManga.exe --verify-qml exited with $($p.ExitCode)"
     }
     $hadUserData = Test-Path -LiteralPath $userData
 

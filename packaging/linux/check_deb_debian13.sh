@@ -14,6 +14,8 @@
 # Then, as a normal user:
 # - memanga-desktop --verify-playwright must download Firefox and Chromium,
 #   start each and load a page in it (network access needed);
+# - memanga-desktop --verify-qml must load the Qt Quick interface without a
+#   display (it selects Qt's offscreen platform itself);
 # - the app must start and still be running after 20 seconds under Xvfb.
 set -euo pipefail
 
@@ -77,6 +79,22 @@ if ! grep -q '^\[Verify\] PASS' <<<"$output"; then
     || fail "the Playwright self-test reported no PASS"
 fi
 echo "OK: Firefox and Chromium start from the app and load a page on Debian 13"
+
+# The Qt Quick interface loads with the system's libraries, no display.
+set +e
+output="$(as_user memanga-desktop --verify-qml 2>&1)"
+status=$?
+set -e
+echo "$output"
+if [ "$status" -ne 0 ]; then
+  print_logs
+  fail "memanga-desktop --verify-qml exited with $status on Debian 13"
+fi
+if ! grep -q '^\[Verify\] PASS: QML interface loaded' <<<"$output"; then
+  print_logs
+  fail "the Qt Quick self-test reported no PASS"
+fi
+echo "OK: the Qt Quick interface loads on Debian 13"
 
 set +e
 as_user xvfb-run -a timeout 20 memanga-desktop

@@ -150,9 +150,11 @@ The workflows in `.github/workflows/` run on GitHub:
   errors, invalid comparisons and statements, undefined names.
 - **package:** builds the sdist and wheel, checks their metadata, installs
   the wheel over `requirements/cli.txt` and runs `memanga --help`.
-- **tests:** the whole default run, on Linux with Python 3.12, in four
+- **tests:** the whole default run, on Linux with Python 3.12, in five
   shards: `core` (`tests/unit` without `tests/unit/gui`, and
-  `tests/scrapers`), `gui-pages`, `gui` and `integration`.
+  `tests/scrapers`), `gui` (`tests/unit/gui` without
+  `tests/unit/gui/quick`), `quick` (`tests/unit/gui/quick`), `qml`
+  (`tests/qml`, with the QML engine) and `integration`.
 - **core tests:** `tests/unit` without `tests/unit/gui`, on Python 3.10 and
   3.13 on Linux and on Python 3.12 on Windows and on Intel macOS.
 

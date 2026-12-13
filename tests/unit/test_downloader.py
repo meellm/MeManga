@@ -609,6 +609,116 @@ class TestDownloadChapterPath:
         assert rel.parts[0] == "untitled"
 
 
+class TestDownloadChapterWorkRoot:
+    """A caller's work folder holds the download's temporary ``dl-*``
+    folder, which is gone after success, failure and cancel; without one
+    the system temp folder is used, as before."""
+
+    MANGA = {"title": "Bleach", "url": "https://mock.test/m", "source": "mock.test"}
+
+    @staticmethod
+    def _chapter():
+        return types.SimpleNamespace(
+            number="1", title="", url="https://mock.test/c/1",
+            source="mock.test", source_url="https://mock.test/c/1",
+            is_backup=False,
+        )
+
+    @staticmethod
+    def _record_pages(scraper, folders, ok=True):
+        save = scraper.download_image
+
+        def download_image(url, path):
+            folders.add(Path(path).parent)
+            return save(url, path) if ok else False
+        scraper.download_image = download_image
+
+    def test_pages_are_fetched_under_the_work_root(self, tmp_path, patch_get_scraper):
+        from memanga.downloader import download_chapter
+        from memanga.downloader.chapter import WORK_PREFIX
+
+        folders = set()
+        self._record_pages(patch_get_scraper, folders)
+        root = tmp_path / "cache" / "work" / "lib"
+        path = download_chapter(self.MANGA, self._chapter(), tmp_path / "out", "cbz", None,
+                                work_root=root)
+        assert Path(path).is_file() and Path(path).parent.parent == tmp_path / "out"
+        (folder,) = folders
+        assert folder.parent == root and folder.name.startswith(WORK_PREFIX)
+        assert not folder.exists()
+        assert list(root.iterdir()) == []
+
+    def test_the_folder_is_removed_after_a_failure(self, tmp_path, patch_get_scraper):
+        from memanga.downloader import DownloaderError, download_chapter
+
+        folders = set()
+        self._record_pages(patch_get_scraper, folders, ok=False)
+        root = tmp_path / "work"
+        with pytest.raises(DownloaderError):
+            download_chapter(self.MANGA, self._chapter(), tmp_path / "out", "cbz", None,
+                             max_retries=0, work_root=root)
+        (folder,) = folders
+        assert folder.parent == root and not folder.exists()
+        assert list(root.iterdir()) == []
+
+    def test_the_folder_is_removed_after_a_cancel(self, tmp_path, patch_get_scraper):
+        import threading
+
+        from memanga.downloader import download_chapter
+
+        root = tmp_path / "work"
+        cancel = threading.Event()
+        seen = []
+
+        def get_pages(url):
+            seen.extend(root.iterdir())  # the download's folder exists now
+            cancel.set()
+            raise RuntimeError("stopped")
+        patch_get_scraper.get_pages = get_pages
+        with pytest.raises(InterruptedError):
+            download_chapter(self.MANGA, self._chapter(), tmp_path / "out", "cbz", None,
+                             cancel_event=cancel, work_root=root)
+        assert len(seen) == 1 and seen[0].name.startswith("dl-")
+        assert list(root.iterdir()) == []
+
+    def test_without_a_work_root_the_system_temp_folder_is_used(self, tmp_path,
+                                                                 patch_get_scraper,
+                                                                 monkeypatch):
+        import tempfile
+
+        from memanga.downloader import download_chapter
+
+        system_temp = tmp_path / "system-temp"
+        system_temp.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(system_temp))
+        folders = set()
+        self._record_pages(patch_get_scraper, folders)
+        download_chapter(self.MANGA, self._chapter(), tmp_path / "out", "cbz", None)
+        (folder,) = folders
+        assert folder.parent == system_temp and not folder.exists()
+
+    def test_an_unusable_work_root_falls_back_to_the_temp_folder(self, tmp_path,
+                                                                  patch_get_scraper,
+                                                                  monkeypatch):
+        import tempfile
+
+        from memanga.downloader import download_chapter
+
+        system_temp = tmp_path / "system-temp"
+        system_temp.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(system_temp))
+        blocked = tmp_path / "a-file"
+        blocked.write_text("not a folder", encoding="utf-8")
+        folders = set()
+        self._record_pages(patch_get_scraper, folders)
+        path = download_chapter(self.MANGA, self._chapter(), tmp_path / "out", "cbz", None,
+                                work_root=blocked)
+        assert Path(path).is_file()
+        (folder,) = folders
+        assert folder.parent == system_temp
+        assert blocked.read_text(encoding="utf-8") == "not a folder"
+
+
 class TestDownloadChapterCancel:
     def test_cancel_waits_for_started_page_workers(self, tmp_path,
                                                    patch_get_scraper):

@@ -29,9 +29,11 @@ rights of the people who make the manga.
 
 ## Find out whether a source works now
 
-- **Desktop app:** the **Sources** page shows the saved result for each
-  source. **Re-check health** checks whether the sources that are turned
-  on answer.
+- **Desktop app:** under **Active**, the **Sources** page lists the
+  sources your library uses, each with its last result, response time and
+  when it was checked. **Recheck all** checks them again; **Recheck**, in
+  the **More actions** menu of a source, checks that one. In v0.6.0 the
+  button is **Re-check health**.
 - **Command line:** `memanga sources` lists the sources with the result of
   the checks your own MeManga has made. It does not contact the sites.
   `memanga sources --coverage` lists each source with that result and the

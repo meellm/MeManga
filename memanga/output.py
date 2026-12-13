@@ -327,6 +327,28 @@ def configure_logging(level: int, *, log_file=None,
     root.setLevel(min(h.level for h in handlers))
 
 
+def add_log_stream(stream) -> logging.StreamHandler:
+    """Also write log records to ``stream``, an open text file.
+
+    For a file the caller opened and keeps (the desktop app's
+    ``runtime.log``): redacted, with timestamps, at INFO or the level set by
+    :func:`configure_logging` if that is more verbose. The other handlers
+    keep their levels. The next :func:`configure_logging` or
+    :func:`reset_logging` removes the handler and leaves the file open.
+    """
+    global _saved_root_level
+    root = logging.getLogger()
+    if _saved_root_level is None:
+        _saved_root_level = root.level
+    level = min(root.level, logging.INFO)
+    handler = _own(logging.StreamHandler(stream))
+    handler.setLevel(level)
+    handler.setFormatter(_formatter(True))
+    root.addHandler(handler)
+    root.setLevel(level)
+    return handler
+
+
 def logging_configured() -> bool:
     """True once :func:`configure_logging` installed its handlers."""
     return any(getattr(h, _OWN_HANDLER, False)

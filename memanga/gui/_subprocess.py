@@ -24,6 +24,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 
@@ -57,6 +58,10 @@ def open_in_file_manager(directory) -> bool:
     ``no_window_kwargs()`` suppresses its window, which is why the
     folder buttons did nothing in the windowed release exe.
 
+    Elsewhere the opener starts without being waited for: ``xdg-open``
+    runs the file manager in the foreground until it is closed when none
+    was running, and waiting would stop the GUI's event loop that long.
+
     Returns ``True`` if the file manager was invoked, ``False`` if the
     target couldn't be created or opened.
     """
@@ -71,9 +76,17 @@ def open_in_file_manager(directory) -> bool:
         if sys.platform == "win32":
             os.startfile(str(target))  # type: ignore[attr-defined]
         elif sys.platform == "darwin":
-            subprocess.run(["open", str(target)], check=False)
+            _start(["open", str(target)])
         else:
-            subprocess.run(["xdg-open", str(target)], check=False)
+            _start(["xdg-open", str(target)])
         return True
     except Exception:
         return False
+
+
+def _start(args: list[str]) -> None:
+    """Start ``args`` and return at once; a daemon thread waits for it,
+    so it leaves no zombie process behind."""
+    process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, start_new_session=True)
+    threading.Thread(target=process.wait, name="file-manager", daemon=True).start()

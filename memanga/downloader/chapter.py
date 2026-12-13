@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Dict, Literal, Optional
 
@@ -27,6 +28,9 @@ from .sources import _configure_mangadex, _get_sources_from_manga
 logger = logging.getLogger(__name__)
 
 OutputFormat = Literal["pdf", "epub", "cbz", "zip", "jpg", "png", "webp"]
+
+# The name prefix of a download's temporary folder in a caller's work root.
+WORK_PREFIX = "dl-"
 
 # Default number of times a failed page download is retried
 DEFAULT_PAGE_RETRIES = 3
@@ -58,6 +62,18 @@ def _source_unavailable(host, seconds) -> SourceUnavailableError:
     )
 
 
+def _fetch_order(total: int, first: Any = 0) -> list:
+    """The page indexes of a chapter of ``total`` pages in the order they
+    are fetched: ``first``, the page after it, the page before it (a
+    spread may pair them), the rest forward to the end, then the rest
+    backward to the start. A ``first`` that is not an index of the
+    chapter is 0: page order."""
+    if type(first) is not int or not 0 <= first < total:
+        first = 0
+    head = [i for i in (first, first + 1, first - 1) if 0 <= i < total]
+    return head + list(range(first + 2, total)) + list(range(first - 2, -1, -1))
+
+
 def download_chapter(
     manga: Dict[str, Any],
     chapter: Chapter,
@@ -72,6 +88,11 @@ def download_chapter(
     allow_partial: bool = False,
     partial_threshold: float = 0.0,
     on_partial=None,
+    config_dir: Optional[Path] = None,
+    page_dir: Optional[Path] = None,
+    on_page=None,
+    work_root: Optional[Path] = None,
+    first_page: int = 0,
 ) -> Optional[Path]:
     """
     Download a chapter and convert to PDF or EPUB.
@@ -109,9 +130,33 @@ def download_chapter(
         on_partial: Optional callable(failed_page_nums, total_pages) invoked
             when a partial download is accepted, so callers can log/surface
             it and record which pages are missing.
+        config_dir: The config folder whose MangaDex choices apply when no
+            ``state`` is given (reading online records nothing); None for
+            the default folder.
+        page_dir: Fetch the pages into this folder, as they come from the
+            source (``page_000.jpg``, ...), and stop there: no cover, no
+            output file, no hook and no state record, and
+            ``output_format`` and ``output_dir`` are not used. The folder
+            is made when missing and is the caller's: it also stays, with
+            the pages fetched so far, after an error or a cancel.
+        on_page: Optional callable(index, total, path) for every page as
+            soon as it is saved, ``index`` from 0, on the thread that
+            called this function. Pages come in the order they finish; one
+            that fails is announced only if a retry saves it. An exception
+            it raises is logged and ignored.
+        work_root: Without ``page_dir``, the pages are fetched into a
+            temporary ``dl-*`` folder made inside this folder (made when
+            missing) instead of the system temp folder; it is removed when
+            the download ends, however it ends. A folder a killed process
+            left there is the caller's to sweep.
+        first_page: The index of the page wanted first (a reader resuming
+            there). The pages are requested from it on (``_fetch_order``);
+            only the order of the requests changes, not the files, the
+            indexes or the output. 0, or not an index of the chapter, is
+            page order.
 
     Returns:
-        Path to downloaded file, or None if failed
+        Path to downloaded file (``page_dir`` when given), or None if failed
     """
     title = manga["title"]
 
@@ -148,13 +193,28 @@ def download_chapter(
         scraper = get_scraper(source)
     except UnsupportedSourceError as e:
         raise DownloaderError(f"Unsupported source: {e}") from e
-    _configure_mangadex(scraper, state)
+    _configure_mangadex(scraper, state, config_dir=config_dir)
 
     # Bail before kicking off any expensive work if already cancelled.
     _check_cancel()
 
-    # Create temp directory for images
-    with tempfile.TemporaryDirectory() as temp_dir:
+    # The images go to the caller's folder, or to a temp directory (in the
+    # caller's work folder when given).
+    if page_dir is not None:
+        workspace = nullcontext(page_dir)
+    else:
+        workspace = None
+        if work_root is not None:
+            try:
+                Path(work_root).mkdir(parents=True, exist_ok=True)
+                workspace = tempfile.TemporaryDirectory(dir=work_root, prefix=WORK_PREFIX)
+            except OSError as e:
+                # An unusable work folder does not stop the download.
+                logger.warning("Work folder %s not usable (%s); using the temp folder",
+                               work_root, e)
+        if workspace is None:
+            workspace = tempfile.TemporaryDirectory()
+    with workspace as temp_dir:
         temp_path = Path(temp_dir)
 
         # Get page URLs. Its waits end on cancel; a cancel is never
@@ -176,6 +236,9 @@ def download_chapter(
 
         if not page_urls:
             raise DownloaderError("No pages found for chapter")
+
+        if page_dir is not None:
+            temp_path.mkdir(parents=True, exist_ok=True)
 
         # Each page worker thread downloads through its own copy of the
         # scraper, so no session is used by two threads at once (#254).
@@ -276,21 +339,34 @@ def download_chapter(
         results: Dict[int, Path] = {}
         total_pages = len(download_tasks)
         completed_count = 0
+
+        def _page_saved(idx, img_path):
+            results[idx] = img_path
+            if on_page is None:
+                return
+            try:
+                on_page(idx, total_pages, img_path)
+            except Exception:
+                logger.warning("Page callback failed for page %d of %s chapter %s",
+                               idx + 1, title, chapter.number, exc_info=True)
+
         # Manually manage the pool so we can `cancel_futures=True` and stop
         # queued page fetches when the user cancels.
         executor = ThreadPoolExecutor(max_workers=4)
         cancelled = False
         try:
+            # The pool starts the pages in the order they are submitted.
             futures = {
                 executor.submit(_fetch_page, url, img_path): (idx, url, img_path)
-                for idx, url, img_path in download_tasks
+                for idx, url, img_path in (
+                    download_tasks[i] for i in _fetch_order(total_pages, first_page))
             }
             for future in as_completed(futures):
                 idx, url, img_path = futures[future]
                 try:
                     outcome = future.result()
                     if outcome == _SAVED:
-                        results[idx] = img_path
+                        _page_saved(idx, img_path)
                     elif outcome == _GIVE_UP:
                         refused.add(idx)
                 except ImageTooLargeError as e:
@@ -311,9 +387,10 @@ def download_chapter(
             # cancel_futures only ditches futures that haven't started yet.
             # Wait for the in-flight ones (each bounded by the scraper's
             # request timeout): they write into temp_path, which is removed
-            # when this block exits, and a worker still writing then would
-            # make the cleanup fail (Windows) or recreate the folder and
-            # leave it behind (issue #246).
+            # when this block exits (or by the caller, for page_dir), and a
+            # worker still writing then would make the cleanup fail
+            # (Windows) or recreate the folder and leave it behind (issue
+            # #246).
             executor.shutdown(wait=True, cancel_futures=True)
             for own in worker_copies:
                 try:
@@ -362,7 +439,7 @@ def download_chapter(
                     except Exception:
                         continue
                     if outcome == _SAVED:
-                        results[idx] = img_path
+                        _page_saved(idx, img_path)
                     elif outcome == _GIVE_UP:
                         refused.add(idx)
             # A cancel during the last page of the last pass.
@@ -413,6 +490,9 @@ def download_chapter(
                     on_partial(failed_page_nums, total_pages)
                 except Exception:
                     pass
+
+        if page_dir is not None:
+            return temp_path
 
         # Preserve page order
         image_paths = [results[i] for i in sorted(results)]

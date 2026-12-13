@@ -26,6 +26,8 @@ from pathlib import Path
 import pytest
 
 import memanga
+from memanga.gui import runtime_log
+from memanga.gui.runtime_log import RuntimeLog
 
 
 def _entry_helpers() -> dict:
@@ -34,6 +36,106 @@ def _entry_helpers() -> dict:
     ns: dict = {}
     exec(header, ns)
     return ns
+
+
+
+class TestConfigDirFlag:
+    """The packaged app honours ``--config-dir`` (like the command line):
+    the flag leaves the arguments and selects the folder through
+    ``$MEMANGA_CONFIG_DIR``, before anything opens a file there."""
+
+    @pytest.mark.parametrize("argv", [["app", "--config-dir", "x"], ["app", "--config-dir=x"]])
+    def test_the_flag_selects_the_folder(self, monkeypatch, tmp_path, argv):
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("MEMANGA_CONFIG_DIR", "/preset")  # the flag wins
+        ns = _entry_helpers()
+        assert ns["_take_config_dir"](argv, os.environ) is None
+        assert argv == ["app"]
+        assert os.environ["MEMANGA_CONFIG_DIR"] == str(Path.cwd() / "x")
+        assert Path(os.environ["MEMANGA_CONFIG_DIR"]).is_absolute()
+        assert ns["_config_dir"]() == Path.cwd() / "x"
+
+    def test_the_last_flag_wins_and_home_is_expanded(self):
+        env = {"MEMANGA_CONFIG_DIR": "/preset"}
+        argv = ["app", "--config-dir", "first", "--config-dir=~/second"]
+        assert _entry_helpers()["_take_config_dir"](argv, env) is None
+        assert argv == ["app"]
+        assert env == {"MEMANGA_CONFIG_DIR": str(Path("~/second").expanduser().absolute())}
+
+    def test_a_folder_starting_with_a_dash_is_named_with_equals_or_a_path(self):
+        env = {}
+        argv = ["app", "--config-dir=-odd"]
+        assert _entry_helpers()["_take_config_dir"](argv, env) is None
+        assert argv == ["app"]
+        assert env == {"MEMANGA_CONFIG_DIR": str(Path("-odd").absolute())}
+        assert env["MEMANGA_CONFIG_DIR"].endswith("-odd")
+        env = {}
+        argv = ["app", "--config-dir", "./-odd", "-platform", "xcb"]
+        assert _entry_helpers()["_take_config_dir"](argv, env) is None
+        assert argv == ["app", "-platform", "xcb"]
+        assert env == {"MEMANGA_CONFIG_DIR": str(Path("./-odd").absolute())}
+
+    def test_other_arguments_keep_their_order(self):
+        env = {}
+        argv = ["app", "--verify-qml", "--config-dir", "lib", "-style", "fusion", "file.cbz"]
+        assert _entry_helpers()["_take_config_dir"](argv, env) is None
+        assert argv == ["app", "--verify-qml", "-style", "fusion", "file.cbz"]
+        assert env == {"MEMANGA_CONFIG_DIR": str(Path("lib").absolute())}
+
+    def test_without_the_flag_nothing_changes(self):
+        env = {"MEMANGA_CONFIG_DIR": "/preset"}
+        argv = ["app", "--verify-playwright"]
+        assert _entry_helpers()["_take_config_dir"](argv, env) is None
+        assert argv == ["app", "--verify-playwright"]
+        assert env == {"MEMANGA_CONFIG_DIR": "/preset"}
+
+    @pytest.mark.parametrize("argv", [
+        ["app", "--config-dir"],
+        ["app", "--config-dir="],
+        ["app", "--config-dir", "--verify-qml"],
+        ["app", "--config-dir", ""],
+        ["app", "--config-dir=good", "--config-dir"],
+        ["app", "--config-dir", "-platform", "xcb"],
+        ["app", "--config-dir", "-style", "fusion"],
+        ["app", "--config-dir", "-"],
+        ["app", "--config-dir", "good", "--config-dir", "-platform", "xcb"],
+    ])
+    def test_a_flag_without_a_directory_is_an_error(self, argv):
+        env = {"HOME": "/h"}
+        before = list(argv)
+        error = _entry_helpers()["_take_config_dir"](argv, env)
+        assert error == "--config-dir needs a directory"
+        assert env == {"HOME": "/h"} and argv == before
+
+    def test_the_start_stops_with_code_2_and_says_why(self, monkeypatch, capsys):
+        monkeypatch.setattr(sys, "argv", ["app", "--config-dir"])
+        monkeypatch.delenv("MEMANGA_CONFIG_DIR", raising=False)
+        with pytest.raises(SystemExit) as stopped:
+            _entry_helpers()["_apply_config_dir_flag"]()
+        assert stopped.value.code == 2
+        assert capsys.readouterr().err == "error: --config-dir needs a directory\n"
+        assert "MEMANGA_CONFIG_DIR" not in os.environ
+
+    def test_without_a_stderr_it_still_stops(self, monkeypatch):
+        # The windowed build, before its streams are repaired.
+        monkeypatch.setattr(sys, "argv", ["app", "--config-dir="])
+        monkeypatch.setattr(sys, "stderr", None)
+        with pytest.raises(SystemExit) as stopped:
+            _entry_helpers()["_apply_config_dir_flag"]()
+        assert stopped.value.code == 2
+
+    def test_it_is_the_first_step_of_both_starts(self):
+        src = (Path(memanga.__file__).parent / "gui" / "__main__.py").read_text()
+        start = src.split("if getattr(sys, 'frozen', False):", 1)[1]
+        frozen, source = start.split("\nelse:\n", 1)
+        steps = [line.strip() for line in frozen.splitlines()
+                 if line.strip() and not line.strip().startswith("#")]
+        assert steps[0] == "_apply_config_dir_flag()"
+        assert steps[1] == "_windowed = _ensure_valid_std_streams()"
+        steps = [line.strip() for line in source.splitlines()
+                 if line.strip() and not line.strip().startswith("#")]
+        assert steps[:2] == ["_apply_config_dir_flag()", "_configure_logging()"]
+        assert src.count("\n    _apply_config_dir_flag()\n") == 2
 
 
 class TestRestoreChildLibraryPath:
@@ -114,6 +216,28 @@ def test_playwright_verifier_uses_absolute_required_browsers_import():
 
     assert "from memanga.gui import _REQUIRED_BROWSERS" in verifier
     assert "from . import _REQUIRED_BROWSERS" not in verifier
+
+
+def _verify_qml_block(src: str) -> str:
+    start = src.index('if "--verify-qml" in sys.argv:')
+    return src[start:src.index("\n\n", start)]
+
+
+def test_verify_qml_runs_before_the_gui_import():
+    src = (Path(memanga.__file__).parent / "gui" / "__main__.py").read_text()
+    block = src.index('if "--verify-qml" in sys.argv:')
+    # After the Playwright check, at the top level, before the interface.
+    assert src.index('if "--verify-playwright" in sys.argv:') < block
+    assert block < src.index("from memanga.gui import launch_gui")
+    assert src[block - 1] == "\n"
+    assert src.count('"--verify-qml"') == 1
+
+
+def test_verify_qml_exits_with_the_check_result():
+    src = (Path(memanga.__file__).parent / "gui" / "__main__.py").read_text()
+    block = _verify_qml_block(src)
+    assert "from memanga.gui.quick.launch import verify as _verify_qml" in block
+    assert block.rstrip().endswith("sys.exit(_verify_qml())")
 
 
 class TestConfigurePlaywrightBrowsers:
@@ -278,25 +402,24 @@ def test_log_dir_follows_env_config_dir(isolated_home, monkeypatch, tmp_path):
     assert not native.exists()
 
 
-def _end_session(ns, log):
+def _end_session(session):
     """End one launch: close its runtime.log and release the config
     directory lock it took."""
-    log.close()
-    lock = ns["_runtime_log_lock"]
-    if lock is not None:
-        lock.release()
-    ns["_runtime_log_lock"] = None
+    session.file.close()
+    if session.lock is not None:
+        session.lock.release()
+    session.lock = None
 
 
 def test_runtime_log_rotates_instead_of_truncating(tmp_path):
     """Issue #226: each launch keeps the earlier sessions' runtime.log
     (newest in .1) rather than wiping the only diagnostic trail."""
-    ns = _entry_helpers()
-    for session in ("first", "second", "third", "fourth", "fifth"):
-        log = ns["_open_runtime_log"](tmp_path)
-        assert ns["_runtime_log_lock"].acquired
-        log.write(f"{session}\n")
-        _end_session(ns, log)
+    for name in ("first", "second", "third", "fourth", "fifth"):
+        session = RuntimeLog()
+        log = session.open(tmp_path)
+        assert session.lock.acquired
+        log.write(f"{name}\n")
+        _end_session(session)
 
     assert (tmp_path / "runtime.log").read_text() == "fifth\n"
     assert (tmp_path / "runtime.log.1").read_text() == "fourth\n"
@@ -312,11 +435,11 @@ def test_second_launch_does_not_touch_running_instance_log(tmp_path,
     instead of rotating or truncating the running instance's log."""
     (tmp_path / "runtime.log").write_text("running instance\n")
     lock_holder.hold(tmp_path)
-    ns = _entry_helpers()
+    session = RuntimeLog()
 
-    log = ns["_open_runtime_log"](tmp_path)
+    log = session.open(tmp_path)
     log.write("second launch\n")
-    _end_session(ns, log)
+    _end_session(session)
 
     assert (tmp_path / "runtime.log").read_text() == (
         "running instance\nsecond launch\n")
@@ -330,11 +453,11 @@ def test_runtime_log_appends_when_rotation_fails(tmp_path, monkeypatch):
 
     (tmp_path / "runtime.log").write_text("earlier\n")
     monkeypatch.setattr(output, "rotate_log_file", lambda *a, **k: False)
-    ns = _entry_helpers()
+    session = RuntimeLog()
 
-    log = ns["_open_runtime_log"](tmp_path)
+    log = session.open(tmp_path)
     log.write("this session\n")
-    _end_session(ns, log)
+    _end_session(session)
 
     assert (tmp_path / "runtime.log").read_text() == "earlier\nthis session\n"
 
@@ -356,14 +479,14 @@ def test_runtime_log_appends_when_lock_cannot_be_taken(tmp_path, monkeypatch):
     rotated = []
     monkeypatch.setattr(output, "rotate_log_file",
                         lambda *a, **k: rotated.append(a) or True)
-    ns = _entry_helpers()
+    session = RuntimeLog()
 
-    log = ns["_open_runtime_log"](tmp_path)
+    log = session.open(tmp_path)
     log.write("this launch\n")
-    _end_session(ns, log)
+    _end_session(session)
 
     assert rotated == []
-    assert ns["_runtime_log_lock"] is None
+    assert session.lock is None
     assert (tmp_path / "runtime.log").read_text() == (
         "running instance\nthis launch\n")
     assert not (tmp_path / "runtime.log.1").exists()
@@ -373,35 +496,38 @@ def test_runtime_log_stays_when_window_uses_its_folder(tmp_path, monkeypatch):
     """launch_gui() locking the folder the entry chose changes nothing."""
     import sys
 
-    ns = _entry_helpers()
-    log = ns["_open_runtime_log"](tmp_path)
+    session = RuntimeLog()
+    log = session.open(tmp_path)
     monkeypatch.setattr(sys, "stderr", log)
 
-    ns["_move_runtime_log"](tmp_path)
+    session.move(tmp_path)
 
     assert sys.stderr is log
-    assert ns["_runtime_log_lock"].acquired
-    assert ns["_runtime_log_lock"].config_dir == tmp_path
-    _end_session(ns, log)
+    assert session.lock.acquired
+    assert session.lock.config_dir == tmp_path
+    _end_session(session)
 
 
-def _fail_open_in(ns, folder):
-    """Make the entry's open() of a runtime.log in ``folder`` fail."""
+def _fail_open_in(monkeypatch, folder):
+    """Make opening a runtime.log in ``folder`` fail; returns the failing
+    folders, to be emptied when it may work again."""
     import builtins
 
     def _open(path, *args, **kwargs):
-        if Path(path).parent == folder:
+        if Path(path).parent in failing:
             raise PermissionError(13, "Permission denied", str(path))
         return builtins.open(path, *args, **kwargs)
-    ns["open"] = _open
+    failing = [folder]
+    monkeypatch.setattr(runtime_log, "open", _open, raising=False)
+    return failing
 
 
-def _runtime_log_session(ns, folder, monkeypatch):
+def _runtime_log_session(session, folder, monkeypatch):
     """Start a session whose stdout and stderr write to runtime.log in
     ``folder``; returns the log and the os.dup2 targets used later."""
     import sys
 
-    log = ns["_open_runtime_log"](folder)
+    log = session.open(folder)
     monkeypatch.setattr(sys, "stdout", log)
     monkeypatch.setattr(sys, "stderr", log)
     dup2 = []
@@ -417,22 +543,22 @@ def test_failed_runtime_log_move_keeps_old_log_locked(tmp_path, monkeypatch,
     import sys
 
     old, new = tmp_path / "old", tmp_path / "new"
-    ns = _entry_helpers()
-    log, dup2 = _runtime_log_session(ns, old, monkeypatch)
-    old_lock = ns["_runtime_log_lock"]
-    _fail_open_in(ns, new)
+    session = RuntimeLog()
+    log, dup2 = _runtime_log_session(session, old, monkeypatch)
+    old_lock = session.lock
+    _fail_open_in(monkeypatch, new)
 
-    ns["_move_runtime_log"](new)
+    session.move(new)
 
     assert sys.stdout is log and sys.stderr is log
     assert dup2 == []
-    assert ns["_runtime_log_file"] is log
-    assert ns["_runtime_log_lock"] is old_lock and old_lock.acquired
+    assert session.file is log
+    assert session.lock is old_lock and old_lock.acquired
     assert not lock_holder.can_lock(old)
     assert lock_holder.can_lock(new)
     log.write("still here\n")
 
-    _end_session(ns, log)
+    _end_session(session)
     assert lock_holder.can_lock(old)
     assert (old / "runtime.log").read_text().endswith("still here\n")
     assert not (old / "runtime.log.1").exists()
@@ -446,13 +572,13 @@ def test_runtime_log_move_after_failed_one_hands_over_lock(tmp_path,
     import sys
 
     old, new = tmp_path / "old", tmp_path / "new"
-    ns = _entry_helpers()
-    log, dup2 = _runtime_log_session(ns, old, monkeypatch)
-    _fail_open_in(ns, new)
-    ns["_move_runtime_log"](new)
-    del ns["open"]
+    session = RuntimeLog()
+    log, dup2 = _runtime_log_session(session, old, monkeypatch)
+    failing = _fail_open_in(monkeypatch, new)
+    session.move(new)
+    failing.clear()
 
-    ns["_move_runtime_log"](new)
+    session.move(new)
 
     new_log = sys.stderr
     try:
@@ -460,11 +586,11 @@ def test_runtime_log_move_after_failed_one_hands_over_lock(tmp_path,
         assert dup2 == [1, 2]
         assert lock_holder.can_lock(old)
         assert not lock_holder.can_lock(new)
-        assert ns["_runtime_log_lock"].config_dir == new
+        assert session.lock.config_dir == new
         new_log.write("window\n")
     finally:
         log.close()
-    _end_session(ns, new_log)
+    _end_session(session)
     assert lock_holder.can_lock(new)
     assert (new / "runtime.log").read_text().endswith("window\n")
 
@@ -518,9 +644,9 @@ def test_std_stream_repair_keeps_config_dir_lock(tmp_path, lock_holder):
             time.sleep(0.05)
 
         assert not lock_holder.can_lock(tmp_path)
-        ns = _entry_helpers()
-        log = ns["_open_runtime_log"](tmp_path)
-        assert ns["_runtime_log_lock"] is None
+        session = RuntimeLog()
+        log = session.open(tmp_path)
+        assert session.lock is None
         log.write("second launch\n")
         log.close()
     finally:

@@ -27,7 +27,7 @@ LIBRARY_PATHS = [
     "chapter_pipeline.py",
     "search.py",
     "gui/workers.py",
-    "gui/app.py",
+    "gui/quick/core",
     "gui/events.py",
     "gui/download_events.py",
 ]

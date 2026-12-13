@@ -293,6 +293,12 @@ KEYS: Dict[str, KeyDoc] = {
         desktop="Settings → General",
         kind="whole number from 1 to 8",
         missing="While it is missing, 2 are downloaded at the same time."),
+    "gui.native_title_bar": KeyDoc(
+        "Use the system's title bar and window frame (true) or MeManga's "
+        "own title bar with its window buttons (false). It takes effect the "
+        "next time the desktop app starts.",
+        desktop="Settings → General",
+        missing="While it is missing, MeManga picks for your system."),
     "gui.view_mode": KeyDoc(
         "Layout of the library in the desktop app.",
         desktop="the Grid view and List view buttons of the Library page",
@@ -359,6 +365,11 @@ KEYS: Dict[str, KeyDoc] = {
         "In the single-page and two-page layouts of the built-in reader, "
         "clicking the left or right third of the reading area, margins beside "
         "the page included, turns the page."),
+    "reader.read_online": KeyDoc(
+        "Let the desktop app open a chapter that is not downloaded by reading "
+        "it from its source while the network is up.",
+        kind="`true` or `false`",
+        missing="Missing until it is changed; chapters can be read online."),
 
     # ── MangaDex ───────────────────────────────────────────────────────
     "mangadex.data_saver": KeyDoc(
@@ -417,6 +428,12 @@ KEYS: Dict[str, KeyDoc] = {
     "sources.first_run_seeded": KeyDoc(
         "Records that the desktop app has set up `sources.disabled` for the "
         "first time.",
+        managed=True,
+        kind="`true` or `false`",
+        missing="Missing until the desktop app first starts."),
+    "sources.adult_default_off": KeyDoc(
+        "Records that the desktop app has turned the adult sources off once; "
+        "after that they stay as you set them.",
         managed=True,
         kind="`true` or `false`",
         missing="Missing until the desktop app first starts."),

@@ -3,7 +3,7 @@
 Covers:
   - NetworkMonitor publishes online/offline events on transitions
   - BackgroundWorker short-circuits when offline
-  - OfflineBanner shows/hides on events
+  - the probe hosts and the on/off switch from the settings
 """
 
 from __future__ import annotations
@@ -305,65 +305,6 @@ class TestSetEnabled:
             m.stop()
 
 
-class TestAppNetworkCheckSetting:
-    def _make_app(self, config):
-        from memanga.gui.app import MeMangaApp
-        return MeMangaApp(config=config)
-
-    def test_disabled_check_never_starts_monitor(self, qapp, theme, config,
-                                                 monkeypatch):
-        from memanga.gui import network_status as ns
-        calls = []
-        monkeypatch.setattr(ns, "_tcp_probe",
-                            lambda *a, **k: calls.append(a) or True)
-        config.set("gui.network_check", False)
-        w = self._make_app(config)
-        try:
-            assert w.network._thread is None
-            assert w.network.is_online is True
-            time.sleep(0.2)
-            assert calls == []
-        finally:
-            w.worker.shutdown()
-            w.close()
-
-    def test_default_starts_monitor_with_configured_hosts(
-            self, qapp, theme, config, monkeypatch):
-        from memanga.gui import network_status as ns
-        monkeypatch.setattr(ns, "_tcp_probe", lambda *a, **k: True)
-        config.set("gui.network_check_hosts", ["192.0.2.1:80"])
-        w = self._make_app(config)
-        try:
-            assert w.network._thread is not None
-            assert w.network._endpoints == (("192.0.2.1", 80),)
-        finally:
-            w.worker.shutdown()
-            w.close()
-
-    def test_all_invalid_hosts_probe_nothing_and_say_so(
-            self, qapp, theme, config, monkeypatch):
-        from PySide6.QtWidgets import QLabel
-        from memanga.gui import network_status as ns
-        calls = []
-        monkeypatch.setattr(ns, "_tcp_probe",
-                            lambda *a, **k: calls.append(a) or True)
-        config.set("gui.network_check_hosts", ["https://router.test"])
-        w = self._make_app(config)
-        try:
-            assert w.network._endpoints == ()
-            assert w.network._thread is None
-            time.sleep(0.2)
-            assert calls == []
-            page = w._pages["settings"]
-            texts = " ".join(l.text() for l in page.findChildren(QLabel))
-            assert "no valid host" in texts
-            assert "https://router.test" in texts
-            assert "1.1.1.1:53" not in texts
-        finally:
-            w.worker.shutdown()
-            w.close()
-
-
 # ─────────────────────────────────────────────────────────────────────
 # BackgroundWorker offline gates
 # ─────────────────────────────────────────────────────────────────────
@@ -464,64 +405,3 @@ class TestWorkerOfflineGates:
         w = BackgroundWorker(event_bus)
         assert w.network is None
         assert w._is_offline() is False
-
-
-# ─────────────────────────────────────────────────────────────────────
-# OfflineBanner
-# ─────────────────────────────────────────────────────────────────────
-
-
-class TestOfflineBanner:
-    def test_starts_hidden(self, qapp, theme):
-        from memanga.gui.components.offline_banner import OfflineBanner
-        b = OfflineBanner(None)
-        assert b.isHidden()
-
-    def test_shows_on_offline_event(self, qapp, theme, event_bus):
-        from memanga.gui.components.offline_banner import OfflineBanner
-        b = OfflineBanner(None, events=event_bus)
-        event_bus.publish("network_offline", {})
-        event_bus.poll()
-        assert not b.isHidden()
-
-    def test_hides_on_online_event(self, qapp, theme, event_bus):
-        from memanga.gui.components.offline_banner import OfflineBanner
-        b = OfflineBanner(None, events=event_bus)
-        b.set_online(False)
-        assert not b.isHidden()
-        event_bus.publish("network_online", {})
-        event_bus.poll()
-        assert b.isHidden()
-
-    def test_retry_button_invokes_callback(self, qapp, theme):
-        from memanga.gui.components.offline_banner import OfflineBanner
-        called = []
-        b = OfflineBanner(None, on_retry=lambda: called.append(1))
-        b._retry_btn.click()
-        assert called == [1]
-
-    def test_suppressed_hides_and_release_shows_the_current_state(
-            self, qapp, theme, event_bus):
-        # The reader's fullscreen suppresses the banner; releasing it
-        # shows the online state as it is then, also when it changed
-        # while suppressed.
-        from memanga.gui.components.offline_banner import OfflineBanner
-        b = OfflineBanner(None, events=event_bus)
-        b.set_online(False)
-        assert not b.isHidden()
-        b.set_suppressed(True)
-        assert b.isHidden()
-        b.set_suppressed(False)
-        assert not b.isHidden()  # still offline
-        b.set_suppressed(True)
-        event_bus.publish("network_online", {})
-        event_bus.poll()
-        assert b.isHidden()
-        b.set_suppressed(False)
-        assert b.isHidden()  # online by now
-        b.set_suppressed(True)
-        event_bus.publish("network_offline", {})
-        event_bus.poll()
-        assert b.isHidden()  # offline, but suppressed
-        b.set_suppressed(False)
-        assert not b.isHidden()

@@ -1,0 +1,27 @@
+{
+  "about": [
+    "Third-party files kept inside the MeManga source tree and bundled",
+    "with the desktop apps. Each entry lists the files it covers",
+    "(patterns relative to the repository root) and the licence text",
+    "that ships next to them."
+  ],
+  "assets": [
+    {
+      "name": "Geist",
+      "license": "OFL-1.1",
+      "homepage": "https://github.com/vercel/geist-font",
+      "files": [
+        "memanga/gui/assets/fonts/Geist-*.ttf",
+        "memanga/gui/assets/fonts/GeistMono-*.ttf"
+      ],
+      "license_files": ["memanga/gui/assets/fonts/OFL-Geist.txt"]
+    },
+    {
+      "name": "Instrument Serif",
+      "license": "OFL-1.1",
+      "homepage": "https://github.com/Instrument/instrument-serif",
+      "files": ["memanga/gui/assets/fonts/InstrumentSerif-*.ttf"],
+      "license_files": ["memanga/gui/assets/fonts/OFL-InstrumentSerif.txt"]
+    }
+  ]
+}

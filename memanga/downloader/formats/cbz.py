@@ -163,6 +163,43 @@ _PAGE_SIGNATURES = (
     (".tif", lambda h: h.startswith((b"II*\x00", b"MM\x00*"))),
     (".bmp", lambda h: h.startswith(b"BM")),
 )
+# The format name image readers use for each signature above.
+_SIGNATURE_FORMATS = {
+    ".jpg": "jpeg", ".png": "png", ".gif": "gif", ".webp": "webp",
+    ".avif": "avif", ".heic": "heic", ".tif": "tiff", ".bmp": "bmp",
+}
+# Netpbm: "P1".."P6" and whitespace (the archive writer names them .ppm).
+_NETPBM_FORMATS = {b"1": "pbm", b"4": "pbm", b"2": "pgm", b"5": "pgm",
+                   b"3": "ppm", b"6": "ppm"}
+# Leading bytes sniff_format looks at: the general HEIF brands' list of
+# compatible brands is read this far.
+SNIFF_BYTES = 32
+
+
+def sniff_format(head: bytes) -> Optional[str]:
+    """The format ("jpeg", "png", ...) of the encoded image whose first
+    bytes are *head* (SNIFF_BYTES are enough), from its signature alone;
+    None when no signature above matches.
+
+    Beyond the page signatures: Netpbm, and the general HEIF brands
+    "mif1" and "msf1", read as AVIF when a compatible brand says so and
+    as HEIC otherwise. Text formats (SVG, XPM, XBM) and formats without
+    a signature (TGA, WBMP) are never named.
+    """
+    head = bytes(head[:SNIFF_BYTES])
+    for ext, matches in _PAGE_SIGNATURES:
+        if matches(head):
+            return _SIGNATURE_FORMATS[ext]
+    if head[4:8] == b"ftyp" and head[8:12] in (b"mif1", b"msf1"):
+        end = min(len(head), int.from_bytes(head[:4], "big"))
+        brands = {head[i:i + 4] for i in range(16, end - 3, 4)}
+        return "avif" if brands & {b"avif", b"avis"} else "heic"
+    if len(head) >= 3 and head[:1] == b"P" and head[1:2] in _NETPBM_FORMATS \
+            and head[2:3] in (b" ", b"\t", b"\r", b"\n"):
+        return _NETPBM_FORMATS[head[1:2]]
+    return None
+
+
 # Extension for a Pillow format name where Pillow registers several and
 # one is the usual choice. The first entries keep the names the
 # signatures above give; PPM (which Pillow also opens for .pbm/.pgm/.pnm)

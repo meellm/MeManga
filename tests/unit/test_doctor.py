@@ -734,7 +734,7 @@ class TestAbout:
     """Settings → About summary (#343): an allowlist with no paths,
     names or error text, safe to paste into a bug report."""
 
-    BASICS_KEYS = {"version", "install_mode", "frozen", "python", "os",
+    BASICS_KEYS = {"version", "build", "install_mode", "frozen", "python", "os",
                    "machine", "qt", "playwright"}
 
     def _info(self, **overrides):
@@ -770,6 +770,61 @@ class TestAbout:
         basics = doctor.about_basics()
         assert basics["frozen"] is True
         assert basics["install_mode"] == "frozen"
+
+    def _frozen(self, monkeypatch, tmp_path, content=None):
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+        monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+        if content is not None:
+            (tmp_path / doctor.BUILD_INFO_FILE).write_text(content, encoding="utf-8")
+
+    def test_a_source_run_has_no_build(self, monkeypatch, tmp_path):
+        monkeypatch.delattr(sys, "frozen", raising=False)
+        monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+        (tmp_path / doctor.BUILD_INFO_FILE).write_text(
+            '{"commit": "c9c75aa1b2c3", "built": "2026-12-11"}', encoding="utf-8")
+        assert doctor.build_info() == {}
+        assert doctor.about_basics()["build"] is None
+        assert "Build" not in dict(doctor.about_rows(doctor.about_basics()))
+
+    def test_a_packaged_build_names_its_commit_and_date(self, monkeypatch, tmp_path):
+        self._frozen(monkeypatch, tmp_path,
+                     '{"commit": "c9c75aa1b2c3", "built": "2026-12-11"}')
+        assert doctor.build_info() == {"commit": "c9c75aa1b2c3", "built": "2026-12-11"}
+        assert doctor.about_basics()["build"] == "c9c75aa1b2c3 · 2026-12-11"
+
+    def test_a_build_without_a_commit_shows_its_date(self, monkeypatch, tmp_path):
+        self._frozen(monkeypatch, tmp_path, '{"built": "2026-12-11"}')
+        assert doctor.about_basics()["build"] == "2026-12-11"
+
+    @pytest.mark.parametrize("content", [
+        None,  # no file
+        "{not json",
+        "[1, 2]",
+        '{"commit": "/home/alice/repo", "built": "yesterday"}',
+        '{"commit": 42, "built": null}',
+    ])
+    def test_a_missing_or_broken_build_file_gives_nothing(self, monkeypatch, tmp_path,
+                                                          content):
+        self._frozen(monkeypatch, tmp_path, content)
+        assert doctor.build_info() == {}
+        assert doctor.about_basics()["build"] is None
+
+    def test_a_frozen_run_without_its_folder_gives_nothing(self, monkeypatch):
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+        monkeypatch.delattr(sys, "_MEIPASS", raising=False)
+        assert doctor.build_info() == {}
+
+    def test_the_build_row_follows_the_version(self):
+        info = self._info(build="c9c75aa1b2c3 · 2026-12-11")
+        rows = doctor.about_rows(info)
+        assert [label for label, _value in rows[:3]] == ["MeManga", "Build", "Install"]
+        assert rows[1] == ("Build", "c9c75aa1b2c3 · 2026-12-11")
+        assert doctor.format_about(info).splitlines()[:3] == [
+            "MeManga: 1.2.3",
+            "Build: c9c75aa1b2c3 · 2026-12-11",
+            "Install: packaged app",
+        ]
+        assert "Build" not in dict(doctor.about_rows(self._info(build=None)))
 
     def test_checks_drop_paths_and_error_text(self, monkeypatch):
         monkeypatch.setattr(doctor, "_keyring_backend", lambda: dict(
@@ -851,6 +906,66 @@ class TestAbout:
         assert rows["Playwright"] == "not installed"
         assert rows["Install"] == "source checkout"
         assert rows["Frozen"] == "no"
+
+    FAKE = "memanga_about_fake_package"
+
+    def _no_metadata(self, monkeypatch):
+        from importlib import metadata
+
+        def missing(name):
+            raise metadata.PackageNotFoundError(name)
+        monkeypatch.setattr(metadata, "version", missing)
+
+    def _fake_package(self, monkeypatch, repo_version=None, dunder=None):
+        """A package without metadata; each version is set when given."""
+        package = types.ModuleType(self.FAKE)
+        if dunder is not None:
+            package.__version__ = dunder
+        monkeypatch.setitem(sys.modules, self.FAKE, package)
+        if repo_version is not None:
+            module = types.ModuleType(f"{self.FAKE}._repo_version")
+            module.version = repo_version
+            monkeypatch.setitem(sys.modules, f"{self.FAKE}._repo_version", module)
+
+    def test_the_metadata_version_comes_first(self, monkeypatch):
+        import importlib
+        from importlib import metadata
+        monkeypatch.setattr(metadata, "version", lambda name: "9.9.9")
+
+        def no_import(name, *args):
+            raise AssertionError(f"imported {name}")
+        monkeypatch.setattr(importlib, "import_module", no_import)
+        assert doctor._package_version("playwright") == "9.9.9"
+
+    def test_a_package_without_metadata_names_its_own_version(self, monkeypatch):
+        # A packaged build carries Playwright without its dist-info.
+        self._no_metadata(monkeypatch)
+        self._fake_package(monkeypatch, repo_version="1.2.3", dunder="0.0.1")
+        assert doctor._package_version(self.FAKE) == "1.2.3"
+
+    def test_the_dunder_version_is_the_last_resort(self, monkeypatch):
+        self._no_metadata(monkeypatch)
+        self._fake_package(monkeypatch, dunder="4.5.6")
+        assert doctor._package_version(self.FAKE) == "4.5.6"
+
+    @pytest.mark.parametrize("repo_version, dunder", [
+        (None, None),
+        (123, None),
+        ("", ""),
+        (None, ("1", "0")),
+    ])
+    def test_no_usable_version_is_none(self, monkeypatch, repo_version, dunder):
+        self._no_metadata(monkeypatch)
+        self._fake_package(monkeypatch, repo_version=repo_version, dunder=dunder)
+        assert doctor._package_version(self.FAKE) is None
+
+    def test_an_absent_package_is_not_installed(self, monkeypatch):
+        self._no_metadata(monkeypatch)
+        monkeypatch.delitem(sys.modules, self.FAKE, raising=False)
+        assert doctor._package_version(self.FAKE) is None
+        rows = dict(doctor.about_rows(self._info(
+            playwright=doctor._package_version(self.FAKE))))
+        assert rows["Playwright"] == "not installed"
 
     def test_format_redacts_as_a_safety_net(self):
         home = str(Path.home())

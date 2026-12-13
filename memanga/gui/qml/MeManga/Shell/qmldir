@@ -1,0 +1,15 @@
+module MeManga.Shell
+AppWindow 1.0 AppWindow.qml
+TitleBar 1.0 TitleBar.qml
+ToastHost 1.0 ToastHost.qml
+DialogHost 1.0 DialogHost.qml
+FocusKeeper 1.0 FocusKeeper.qml
+RequestLoader 1.0 RequestLoader.qml
+HeldLoader 1.0 HeldLoader.qml
+FirstRunLoaders 1.0 FirstRunLoaders.qml
+TabBar 1.0 TabBar.qml
+PageHost 1.0 PageHost.qml
+PageSlot 1.0 PageSlot.qml
+StatusIndicator 1.0 StatusIndicator.qml
+OfflineBanner 1.0 OfflineBanner.qml
+ResizeBorders 1.0 ResizeBorders.qml

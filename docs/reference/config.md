@@ -31,7 +31,7 @@ says where the file is; `memanga config path` prints it.
 
 ## Change a setting
 
-- **In the desktop app:** open **Settings** in the sidebar. Some settings
+- **In the desktop app:** open the **Settings** tab. Some settings
   are changed on the page they belong to, such as the sort order of the
   library.
 - **On the command line:** `memanga config set KEY VALUE` changes one

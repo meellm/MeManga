@@ -128,7 +128,10 @@ nothing and reports progress to a `ChapterReporter`.
 1. The scraper returns the page URLs.
 2. Pages are fetched into a temporary folder by four threads. A page counts
    only if the saved bytes are an image. Failed pages are tried again
-   `max_retries` times.
+   `max_retries` times. The folder is in the system temp folder, or a
+   `dl-*` folder in the caller's `work_root`: the desktop app's queue uses
+   `work/<library>` in the user's cache folder and removes what a killed
+   run left there when it starts.
 3. If pages are still missing, the chapter fails, unless partial chapters
    are allowed and the share of missing pages is within the threshold.
 4. The pages are written in the output format (`memanga/downloader/formats/`)
@@ -293,7 +296,7 @@ and JSON output.
 | A source | `memanga/scrapers/`: a site with its own module is registered in `memanga/scrapers/__init__.py`; a site built on a template family (`memanga/scrapers/templates/`) is listed in `memanga/scrapers/registry.py`; see [Write a scraper](./scrapers) |
 | Facts about a source | `memanga/scrapers/catalog.py`; then regenerate the lists with `python -m memanga.source_docs` |
 | Search | `memanga/search.py` |
-| The desktop app | `memanga/gui/app.py` (window, events), `memanga/gui/workers.py` (background work), `memanga/gui/pages/` and `memanga/gui/components/` |
+| The desktop app | `memanga/gui/__init__.py` (start), `memanga/gui/quick/` (the window: `launch.py`, `core/controller.py`, the view models), `memanga/gui/qml/` (the pages), `memanga/gui/events.py` (events), `memanga/gui/workers.py` (background work) |
 | Scheduled checks | `memanga/cron.py`, `memanga/watch.py` |
 | Setup, browser components and `memanga doctor` | `memanga/first_run.py`, `memanga/doctor.py` |
 | Export and import | `memanga/backup.py` |

@@ -1,0 +1,270 @@
+"""The keyring gateway: a keyring that does not answer (a locked Secret
+Service collection whose prompt nobody answers) costs a caller at most the
+wait, once; a read that must not prompt never reaches a locked collection."""
+
+from __future__ import annotations
+
+import sys
+import threading
+import time
+import types
+
+import keyring
+import pytest
+from keyring.backend import KeyringBackend
+from keyring.errors import KeyringLocked
+
+from memanga import keyring_access
+
+WAIT_S = 0.5  # a bound, not a sleep: only an unanswered call waits it out
+
+
+class GatedKeyring(KeyringBackend):
+    """Each call is recorded in ``calls``; while ``gated``, get and set wait
+    for ``release`` (``entered`` tells the test one is waiting)."""
+
+    priority = 1
+
+    def __init__(self):
+        super().__init__()
+        self.values = {}
+        self.calls = []
+        self.gated = True
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.deleted = threading.Event()
+        self.error = None
+
+    def _gate(self, name):
+        self.calls.append(name)
+        if self.error is not None:
+            raise self.error
+        if self.gated:
+            self.entered.set()
+            self.release.wait()
+
+    def get_password(self, service, username):
+        self._gate("get")
+        return self.values.get((service, username))
+
+    def set_password(self, service, username, password):
+        self._gate("set")
+        self.values[(service, username)] = password
+
+    def delete_password(self, service, username):
+        self.calls.append("delete")
+        self.values.pop((service, username), None)
+        self.deleted.set()
+
+
+@pytest.fixture
+def gated():
+    keyring_access.call(lambda: None, wait=30)  # the keyring thread is up and idle
+    backend = GatedKeyring()
+    keyring.set_keyring(backend)  # the conftest fixture puts its own back
+    yield backend
+    backend.release.set()
+
+
+def test_an_unanswered_call_ends_with_the_wait(gated):
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        keyring_access.get_password("memanga", "app_password", wait=WAIT_S)
+    assert gated.entered.is_set()
+    assert gated.calls == ["get"]
+
+
+def test_while_a_call_is_unanswered_the_next_fails_at_once(gated):
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        keyring_access.get_password("memanga", "app_password", wait=WAIT_S)
+    assert gated.entered.is_set()
+    started = time.monotonic()
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        keyring_access.get_password("memanga", "app_password", wait=30)
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        keyring_access.set_password("memanga", "app_password", "pw", wait=30)
+    assert time.monotonic() - started < 5  # neither queued behind the first
+    assert gated.calls == ["get"]
+    assert keyring_access.settled(0) is False
+
+
+def test_calls_work_again_once_the_keyring_answers(gated):
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        keyring_access.get_password("memanga", "app_password", wait=WAIT_S)
+    gated.release.set()
+    assert keyring_access.settled(30)
+    gated.gated = False
+    gated.values[("memanga", "app_password")] = "kept"
+    assert keyring_access.get_password("memanga", "app_password", wait=30) == "kept"
+
+
+def test_a_write_that_lands_late_is_taken_back(gated):
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        keyring_access.set_password("memanga", "app_password", "late-pw", wait=WAIT_S)
+    gated.release.set()
+    assert gated.deleted.wait(30)
+    assert keyring_access.settled(30)
+    assert gated.values == {}
+    assert gated.calls == ["set", "get", "delete"]
+
+
+def test_a_write_in_time_is_read_back_and_kept(gated):
+    gated.gated = False
+    assert keyring_access.set_password("memanga", "app_password", "pw", wait=30) == "pw"
+    assert gated.values == {("memanga", "app_password"): "pw"}
+    keyring_access.delete_password("memanga", "app_password", wait=30)
+    assert gated.values == {}
+
+
+def test_a_keyring_error_reaches_the_caller_unchanged(gated):
+    gated.gated = False
+    gated.error = KeyringLocked("Failed to unlock the collection!")
+    with pytest.raises(KeyringLocked) as raised:
+        keyring_access.get_password("memanga", "app_password", wait=30)
+    assert raised.value is gated.error
+    # An error is an answer: the next call goes through.
+    gated.error = None
+    assert keyring_access.get_password("memanga", "app_password", wait=30) is None
+
+
+def test_the_keyring_thread_never_holds_the_process(gated):
+    gated.gated = False
+    keyring_access.get_password("memanga", "app_password", wait=30)
+    threads = [t for t in threading.enumerate() if t.name == keyring_access.THREAD_NAME]
+    assert threads and all(t.daemon for t in threads)
+
+
+def test_the_default_wait_is_set_and_reset(gated):
+    keyring_access.set_default_wait(WAIT_S)
+    with pytest.raises(keyring_access.KeyringUnanswered, match="0.5 s"):
+        keyring_access.get_password("memanga", "app_password")
+    keyring_access.reset()
+    assert keyring_access.settled(0)
+    assert keyring_access._state["wait"] == keyring_access.WAIT_S == 120.0
+
+
+def test_a_read_that_must_not_prompt_stops_before_a_locked_keyring(gated, monkeypatch):
+    gated.gated = False
+    monkeypatch.setattr(keyring_access, "_would_prompt", lambda: True)
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        keyring_access.get_password("memanga", "app_password", wait=30, prompt=False)
+    assert gated.calls == []
+    # Not stuck: it never waited.
+    assert keyring_access.settled(0)
+    monkeypatch.setattr(keyring_access, "_would_prompt", lambda: False)
+    gated.values[("memanga", "app_password")] = "kept"
+    assert keyring_access.get_password("memanga", "app_password", wait=30,
+                                       prompt=False) == "kept"
+
+
+def test_a_read_that_may_prompt_does_not_check(gated, monkeypatch):
+    gated.gated = False
+
+    def checked():
+        raise AssertionError("checked")
+
+    monkeypatch.setattr(keyring_access, "_would_prompt", checked)
+    assert keyring_access.get_password("memanga", "app_password", wait=30) is None
+    assert gated.calls == ["get"]
+
+
+# ── the Secret Service check, with stand-ins for secretstorage ─────────
+
+
+class ItemNotFoundException(Exception):
+    pass
+
+
+def _secret_service(monkeypatch, *, locked=False, missing=False, no_bus=False, broken=False,
+                    preferred=None, chained=None):
+    """Make the active backend look like keyring's Secret Service backend
+    (or a chain starting with it) over a stand-in secretstorage."""
+    seen = SimpleRecord()
+
+    class Connection:
+        def close(self):
+            seen.closed += 1
+
+    def dbus_init():
+        if no_bus:
+            raise OSError("no session bus")
+        return Connection()
+
+    class Collection:
+        def __init__(self, connection, path="/org/freedesktop/secrets/aliases/default"):
+            seen.paths.append(path)
+            if missing:
+                raise ItemNotFoundException("Item does not exist!")
+            if broken:
+                raise RuntimeError("the service went away")
+
+        def is_locked(self):
+            return locked
+
+    exceptions = types.ModuleType("secretstorage.exceptions")
+    exceptions.ItemNotFoundException = ItemNotFoundException
+    module = types.ModuleType("secretstorage")
+    module.dbus_init, module.Collection, module.exceptions = dbus_init, Collection, exceptions
+    monkeypatch.setitem(sys.modules, "secretstorage", module)
+    monkeypatch.setitem(sys.modules, "secretstorage.exceptions", exceptions)
+
+    service = type("Keyring", (), {"__module__": "keyring.backends.SecretService",
+                                   "__qualname__": "Keyring"})()
+    if preferred:
+        service.preferred_collection = preferred
+    active = service
+    if chained is not None:
+        from keyring.backends import chainer
+
+        class Chain:
+            backends = [service, *chained] if chained != "empty" else []
+
+        monkeypatch.setattr(chainer, "ChainerBackend", Chain)
+        active = Chain()
+    monkeypatch.setattr(keyring, "get_keyring", lambda: active)
+    return seen
+
+
+class SimpleRecord:
+    def __init__(self):
+        self.closed = 0
+        self.paths = []
+
+
+def test_an_unlocked_collection_needs_no_prompt(monkeypatch):
+    seen = _secret_service(monkeypatch)
+    assert keyring_access._would_prompt() is False
+    assert (seen.paths, seen.closed) == (["/org/freedesktop/secrets/aliases/default"], 1)
+
+
+@pytest.mark.parametrize("state", ["locked", "missing"])
+def test_a_locked_or_missing_collection_would_prompt(monkeypatch, state):
+    seen = _secret_service(monkeypatch, **{state: True})
+    assert keyring_access._would_prompt() is True
+    assert seen.closed == 1
+
+
+@pytest.mark.parametrize("state", ["no_bus", "broken"])
+def test_a_check_that_fails_lets_the_bounded_read_go_on(monkeypatch, state):
+    _secret_service(monkeypatch, **{state: True})
+    assert keyring_access._would_prompt() is False
+
+
+def test_the_preferred_collection_is_the_one_checked(monkeypatch):
+    seen = _secret_service(monkeypatch, locked=True, preferred="/org/freedesktop/secrets/c/x")
+    assert keyring_access._would_prompt() is True
+    assert seen.paths == ["/org/freedesktop/secrets/c/x"]
+
+
+def test_a_chain_is_judged_by_its_first_backend(monkeypatch):
+    _secret_service(monkeypatch, locked=True, chained=[object()])
+    assert keyring_access._would_prompt() is True
+    _secret_service(monkeypatch, locked=True, chained="empty")
+    assert keyring_access._would_prompt() is False
+
+
+def test_other_backends_are_not_checked(monkeypatch):
+    # The in-memory keyring of the tests, then one without secretstorage.
+    assert keyring_access._would_prompt() is False
+    _secret_service(monkeypatch, locked=True)
+    monkeypatch.setitem(sys.modules, "secretstorage", None)
+    assert keyring_access._would_prompt() is False

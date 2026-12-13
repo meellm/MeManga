@@ -1,0 +1,225 @@
+"""New-chapter badges and the "I'm on chapter N" threshold."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+TITLE = "M"
+
+
+@pytest.fixture
+def new(controller):
+    return controller.new_chapters
+
+
+def _library(controller, mode="auto", **extra):
+    controller.config.set("manga", [{"title": TITLE, "mode": mode,
+                                     "source": "mock.test", "url": "u", **extra}])
+
+
+def _chapters(*numbers):
+    return [SimpleNamespace(number=n) for n in numbers]
+
+
+# ── ported from tests/unit/gui/pages/test_pages.py::TestDownloadsQueueing ──
+
+def test_manual_badge_unchanged_after_download_error(controller, sample_manga):
+    manga = {**sample_manga, "mode": "manual"}
+    title = manga["title"]
+    controller.config.set("manga", [manga])
+    controller.state.set_new_chapters(title, 2)
+
+    controller.batches.on_download_error({
+        "title": title,
+        "chapter": "1",
+        "task_id": f"{title}:1",
+        "error": "boom",
+    })
+
+    assert controller.state.get_new_chapters(title) == 2
+
+
+def test_manual_badge_unchanged_after_download_cancelled(controller, sample_manga):
+    manga = {**sample_manga, "mode": "manual"}
+    title = manga["title"]
+    controller.config.set("manga", [manga])
+    controller.state.set_new_chapters(title, 2)
+
+    controller.batches.on_download_cancelled({
+        "title": title,
+        "task_id": f"{title}:1",
+    })
+
+    assert controller.state.get_new_chapters(title) == 2
+
+
+def test_auto_batch_cancelled_uses_task_id_title_fallback(controller, sample_manga):
+    manga = {**sample_manga, "mode": "auto"}
+    title = manga["title"]
+    task_id = f"{title}:1"
+    controller.config.set("manga", [manga])
+    controller.state.set_new_chapters(title, 1)
+    controller.new_chapters.register_new_chapter_batch(title, [task_id])
+
+    controller.batches.on_download_cancelled({"task_id": task_id})
+
+    assert controller.state.get_new_chapters(title) == 1
+    assert title not in controller.new_chapters._new_chapter_batches
+
+
+# ── register and settle ─────────────────────────────────────────────
+
+def test_auto_batch_clears_the_badge_when_all_members_saved(controller, new):
+    _library(controller)
+    controller.state.set_new_chapters(TITLE, 2)
+    new.register_new_chapter_batch(TITLE, ["M:1", "M:2"])
+    new.settle_new_chapter_download(TITLE, "M:1", failed=False)
+    assert controller.state.get_new_chapters(TITLE) == 1
+    assert TITLE in new._new_chapter_batches
+    new.settle_new_chapter_download(TITLE, "M:2", failed=False)
+    assert controller.state.get_new_chapters(TITLE) == 0
+    assert TITLE not in new._new_chapter_batches
+
+
+def test_a_failed_member_leaves_the_count_of_failures(controller, new):
+    _library(controller)
+    controller.state.set_new_chapters(TITLE, 3)
+    new.register_new_chapter_batch(TITLE, ["M:1", "M:2", "M:3"])
+    new.settle_new_chapter_download(TITLE, "M:1", failed=False)
+    new.settle_new_chapter_download(TITLE, "M:2", failed=True)
+    new.settle_new_chapter_download(TITLE, "M:3", failed=True)
+    assert controller.state.get_new_chapters(TITLE) == 2
+    assert TITLE not in new._new_chapter_batches
+
+
+def test_a_member_of_no_batch_task_changes_nothing(controller, new):
+    _library(controller)
+    controller.state.set_new_chapters(TITLE, 2)
+    new.register_new_chapter_batch(TITLE, ["M:1"])
+    new.settle_new_chapter_download(TITLE, "M:9", failed=False)
+    new.settle_new_chapter_download(TITLE, None, failed=False)
+    assert controller.state.get_new_chapters(TITLE) == 2
+    assert new._new_chapter_batches[TITLE]["pending"] == {"M:1"}
+
+
+def test_already_resolved_chapters_lower_the_badge_first(controller, new):
+    _library(controller)
+    controller.state.set_new_chapters(TITLE, 3)
+    new.register_new_chapter_batch(TITLE, ["M:3"], already_resolved=2)
+    assert controller.state.get_new_chapters(TITLE) == 1
+    new.register_new_chapter_batch(TITLE, [], already_resolved=5)
+    assert controller.state.get_new_chapters(TITLE) == 0
+
+
+def test_a_manual_title_registers_no_batch(controller, new):
+    _library(controller, mode="manual")
+    controller.state.set_new_chapters(TITLE, 2)
+    new.register_new_chapter_batch(TITLE, ["M:1"], already_resolved=1)
+    assert new._new_chapter_batches == {}
+    assert controller.state.get_new_chapters(TITLE) == 2
+
+
+def test_manual_mode_decrements_by_one_and_never_below_zero(controller, new):
+    _library(controller, mode="manual")
+    controller.state.set_new_chapters(TITLE, 1)
+    new.settle_new_chapter_download(TITLE, "M:1", failed=False)
+    assert controller.state.get_new_chapters(TITLE) == 0
+    new.settle_new_chapter_download(TITLE, "M:2", failed=False)
+    assert controller.state.get_new_chapters(TITLE) == 0
+
+
+def test_auto_mode_without_a_batch_clears_on_success_only(controller, new):
+    _library(controller)
+    controller.state.set_new_chapters(TITLE, 3)
+    new.settle_new_chapter_download(TITLE, "M:1", failed=True)
+    assert controller.state.get_new_chapters(TITLE) == 3
+    new.settle_new_chapter_download(TITLE, "M:1", failed=False)
+    assert controller.state.get_new_chapters(TITLE) == 0
+
+
+def test_an_empty_title_changes_nothing(controller, new):
+    _library(controller)
+    controller.state.set_new_chapters(TITLE, 2)
+    new.settle_new_chapter_download("", "M:1", failed=False)
+    new.register_new_chapter_batch("", ["M:1"])
+    assert controller.state.get_new_chapters(TITLE) == 2
+    assert new._new_chapter_batches == {}
+
+
+def test_unknown_title_defaults_to_auto(controller, new):
+    _library(controller, mode="manual")
+    assert new.manga_mode(TITLE) == "manual"
+    assert new.manga_mode("not in the library") == "auto"
+    controller.config.set("manga", [{"title": TITLE}])
+    assert new.manga_mode(TITLE) == "auto"
+
+
+def test_the_config_and_state_are_read_at_each_call(controller, new, isolated_home):
+    from memanga.config import Config
+    from memanga.state import State
+
+    config, state = controller.config, controller.state
+    try:
+        controller.config = Config(config_dir=isolated_home / "other")
+        controller.state = State(config_dir=isolated_home / "other")
+        controller.config.set("manga", [{"title": TITLE, "mode": "manual"}])
+        controller.state.set_new_chapters(TITLE, 2)
+        assert new.manga_mode(TITLE) == "manual"
+        new.settle_new_chapter_download(TITLE, "M:1", failed=False)
+        assert controller.state.get_new_chapters(TITLE) == 1
+    finally:
+        controller.config, controller.state = config, state
+
+
+# ── the "I'm on chapter N" threshold ────────────────────────────────
+
+def test_threshold_marks_earlier_chapters_read_elsewhere(controller, new):
+    _library(controller, external_threshold="3")
+    manga = controller.config.get("manga")[0]
+    assert new.resolve_external_threshold(manga, "3", _chapters("1", "2", "2.5", "3", "4"))
+    assert controller.state.get_external_chapters(TITLE) == ["1", "2", "2.5"]
+    assert controller.state.get_last_chapter(TITLE) == "2.5"
+    assert "external_threshold" not in controller.config.get("manga")[0]
+
+
+def test_threshold_last_chapter_is_a_whole_number_when_it_is_one(controller, new):
+    _library(controller, external_threshold="47")
+    manga = controller.config.get("manga")[0]
+    new.resolve_external_threshold(manga, 47, _chapters("45", "46", "extra", "47"))
+    assert controller.state.get_last_chapter(TITLE) == "46"
+    assert controller.state.get_external_chapters(TITLE) == ["45", "46"]
+
+
+def test_unreadable_threshold_is_dropped(controller, new):
+    _library(controller, external_threshold="soon", external_threshold_attempts=1)
+    manga = controller.config.get("manga")[0]
+    assert new.resolve_external_threshold(manga, "soon", _chapters("1")) is True
+    entry = controller.config.get("manga")[0]
+    assert "external_threshold" not in entry
+    assert "external_threshold_attempts" not in entry
+    assert controller.state.get_external_chapters(TITLE) == []
+
+
+def test_pop_external_threshold_reports_a_change(controller, new):
+    _library(controller, external_threshold="3")
+    assert new.pop_external_threshold(TITLE) is True
+    assert new.pop_external_threshold(TITLE) is False
+
+
+def test_no_chapters_drops_the_threshold_on_the_second_attempt(controller, new):
+    _library(controller, external_threshold="3")
+    assert new.increment_threshold_attempts(TITLE) is True
+    entry = controller.config.get("manga")[0]
+    assert entry["external_threshold"] == "3"
+    assert entry["external_threshold_attempts"] == 1
+    assert new.increment_threshold_attempts(TITLE) is True
+    entry = controller.config.get("manga")[0]
+    assert "external_threshold" not in entry
+    assert "external_threshold_attempts" not in entry
+    assert new.increment_threshold_attempts(TITLE) is False
+
+
+def test_threshold_attempts_need_a_title(controller, new):
+    assert new.increment_threshold_attempts("") is False

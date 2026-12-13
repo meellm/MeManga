@@ -20,6 +20,11 @@ The keys for going back are the system's own **Back** keys, as Qt defines
 them for each platform. The **Ctrl+F** and **Back** shortcuts work only
 while their page is showing.
 
+On macOS the menu bar has **MeManga** (**About MeManga**, **Settings…** ⌘,
+and **Quit**), **File** (**Close Window** ⌘W) and **Window** (**Minimize**
+⌘M and **Zoom**). Quit and Close Window ask the same questions as closing
+the window. <Badge type="info" text="Not in v0.6.0" />
+
 ## Moving around
 
 | Keys | What they do |
@@ -38,7 +43,9 @@ not leave one.
 
 - When you open a page from a control on another page, such as a card,
   focus moves to the first control of the new page.
-- Choosing a page in the sidebar keeps focus in the sidebar.
+- The page tabs at the top of the window are one Tab stop: Left and Right
+  move between them, and Enter or Space opens one. Choosing a tab keeps
+  focus on it.
 - After a card's quick action, focus returns to that card.
 
 For a step-by-step pass with the keyboard and a screen reader, see the

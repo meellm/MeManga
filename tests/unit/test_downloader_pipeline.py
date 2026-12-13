@@ -315,6 +315,66 @@ class TestSourceFailureCategories:
         assert state.get_pending_backup("X", "10") is not None
 
 
+class TestSourceOutcomes:
+    """``report["sources"]``: how each source tried answered, in order."""
+
+    MANGA = {"title": "X", "sources": [
+        {"source": "primary.test", "url": "https://primary.test/x"},
+        {"source": "backup.test", "url": "https://backup.test/x"},
+    ]}
+
+    def _check(self, state, monkeypatch, answers):
+        from memanga.downloader import check_for_updates
+        from memanga.scrapers import UnsupportedSourceError
+        from memanga.scrapers.base import Chapter
+        import memanga.downloader as dl
+
+        class _Scraper:
+            def __init__(self, answer):
+                self.answer = answer
+
+            def get_chapters(self, url):
+                if isinstance(self.answer, Exception):
+                    raise self.answer
+                return [Chapter(str(n), "", f"u/{n}") for n in self.answer]
+
+        def _get(source):
+            if answers[source] is None:
+                raise UnsupportedSourceError(source)
+            return _Scraper(answers[source])
+
+        monkeypatch.setattr(dl.updates, "get_scraper", _get)
+        report = {"sources": ["of an earlier check"]}
+        try:
+            check_for_updates(self.MANGA, state, report=report)
+        except dl.DownloaderError:
+            report["raised"] = True
+        return report
+
+    @pytest.mark.parametrize("primary, backup, expected", [
+        (RuntimeError("HTTP 503"), [1], [(False, "HTTP 503"), (True, "")]),
+        ([1], RuntimeError("HTTP 522"), [(True, ""), (False, "HTTP 522")]),
+        ([], [1], [(False, "No chapters returned"), (True, "")]),
+    ], ids=["primary-down", "backup-down", "primary-empty"])
+    def test_each_source_answers_for_itself(self, state, monkeypatch, primary, backup,
+                                            expected):
+        report = self._check(state, monkeypatch,
+                             {"primary.test": primary, "backup.test": backup})
+        assert report["sources"] == [
+            {"source": source, "ok": ok, "error": error}
+            for source, (ok, error) in zip(("primary.test", "backup.test"), expected)]
+        assert "raised" not in report
+
+    def test_the_outcomes_are_there_when_every_source_failed(self, state, monkeypatch):
+        report = self._check(state, monkeypatch, {
+            "primary.test": None, "backup.test": RuntimeError("HTTP 522")})
+        assert report["raised"] is True
+        first, second = report["sources"]
+        assert first["source"] == "primary.test" and first["ok"] is False
+        assert first["error"].startswith("No scraper available for: primary.test.")
+        assert second == {"source": "backup.test", "ok": False, "error": "HTTP 522"}
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # Format conversion functions — each one is a pure file-output helper
 # ─────────────────────────────────────────────────────────────────────────
@@ -853,7 +913,7 @@ class TestDownloadChapterErrors:
         from memanga.downloader import download_chapter
         import memanga.downloader as dl
 
-        def _bad_setup(scraper, state):
+        def _bad_setup(scraper, state, config_dir=None):
             raise ValueError("bad mangadex setting")
 
         monkeypatch.setattr(dl.chapter, "get_scraper", lambda d: object())
@@ -867,6 +927,32 @@ class TestDownloadChapterErrors:
         with pytest.raises(ValueError, match="bad mangadex setting") as exc:
             download_chapter(manga, chapter, tmp_path, "pdf", fake_state)
         assert "Unsupported source" not in str(exc.value)
+
+    def test_config_dir_reaches_the_mangadex_setup(self, tmp_path, monkeypatch):
+        """A read without a state (reading online) takes the MangaDex
+        choices of the config folder it is given."""
+        from memanga.downloader import download_chapter
+        import memanga.downloader as dl
+
+        seen = []
+
+        def _setup(scraper, state, config_dir=None):
+            seen.append((state, config_dir))
+            raise ValueError("stop after the setup")
+
+        monkeypatch.setattr(dl.chapter, "get_scraper", lambda d: object())
+        monkeypatch.setattr(dl.chapter, "_configure_mangadex", _setup)
+        manga = {"title": "X", "url": "https://known.test/x",
+                 "source": "known.test"}
+        chapter = types.SimpleNamespace(
+            number="1", title="", url="https://known.test/c/1",
+            source="known.test", source_url="https://known.test/c/1",
+            is_backup=False)
+        library = tmp_path / "library"
+        with pytest.raises(ValueError, match="stop after the setup"):
+            download_chapter(manga, chapter, tmp_path, "jpg", None,
+                             config_dir=library)
+        assert seen == [(None, library)]
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -1049,6 +1135,229 @@ class TestPartialChapterTolerance:
 # Invalid page bytes (issue #229) — a scraper that reports success but
 # saved an HTML block page or an empty body is a failed page.
 # ─────────────────────────────────────────────────────────────────────────
+
+
+class TestPagesIntoAFolder:
+    """``page_dir`` and ``on_page``: reading a chapter while it arrives."""
+
+    _manga = {"title": "X", "url": "https://cdn.test/x", "source": "cdn.test"}
+
+    @pytest.fixture(autouse=True)
+    def _no_waits(self, monkeypatch):
+        import memanga.downloader as dl
+        monkeypatch.setattr(dl.chapter.time, "sleep", lambda s: None)
+
+    def _run(self, monkeypatch, tmp_path, scraper, state=None, **kwargs):
+        import memanga.downloader as dl
+        from memanga.downloader import download_chapter
+        monkeypatch.setattr(dl.chapter, "get_scraper", lambda d: scraper)
+        return download_chapter(self._manga, _partial_chapter(),
+                                tmp_path / "out", state=state, **kwargs)
+
+    def test_the_pages_land_in_the_folder_and_nothing_else_happens(
+            self, tmp_path, fake_state, monkeypatch):
+        import memanga.downloader as dl
+        hooks = []
+        monkeypatch.setattr(dl.chapter, "_run_post_processing",
+                            lambda *a, **k: hooks.append(a))
+        folder = tmp_path / "cache" / "pages"
+        seen = []
+        got = self._run(monkeypatch, tmp_path, _PartialScraper(3, set()),
+                        fake_state, output_format="epub", page_dir=folder,
+                        on_page=lambda *page: seen.append(page))
+        assert got == folder
+        names = ["page_000.jpg", "page_001.jpg", "page_002.jpg"]
+        assert sorted(p.name for p in folder.iterdir()) == names
+        assert sorted(seen) == [(i, 3, folder / name)
+                                for i, name in enumerate(names)]
+        assert not (tmp_path / "out").exists() and hooks == []
+
+    def test_a_page_is_announced_before_it_is_counted(self, tmp_path,
+                                                      monkeypatch):
+        calls = []
+        self._run(monkeypatch, tmp_path, _PartialScraper(2, set()),
+                  page_dir=tmp_path / "pages",
+                  on_page=lambda index, total, path: calls.append(
+                      ("page", path.exists())),
+                  progress_callback=lambda done, total: calls.append(done))
+        assert calls == [("page", True), 1, ("page", True), 2]
+
+    def test_a_page_saved_by_a_retry_is_announced_then(self, tmp_path,
+                                                       monkeypatch):
+        scraper = _PartialScraper(3, {1})
+        original, seen = scraper.download_image, []
+
+        def second_time_lucky(url, path):
+            saved = original(url, path)
+            if url.endswith("/p1.jpg"):
+                scraper._fail.clear()
+            return saved
+
+        monkeypatch.setattr(scraper, "download_image", second_time_lucky)
+        self._run(monkeypatch, tmp_path, scraper, max_retries=1,
+                  page_dir=tmp_path / "pages",
+                  on_page=lambda index, total, path: seen.append(index))
+        assert sorted(seen[:2]) == [0, 2] and seen[2:] == [1]
+
+    def test_a_failed_page_is_never_announced_and_the_folder_stays(
+            self, tmp_path, monkeypatch):
+        from memanga.downloader import DownloaderError
+        folder, seen = tmp_path / "pages", []
+        with pytest.raises(DownloaderError) as exc:
+            self._run(monkeypatch, tmp_path, _PartialScraper(3, {1}),
+                      max_retries=1, page_dir=folder,
+                      on_page=lambda index, total, path: seen.append(index))
+        assert exc.value.failed_pages == [2]
+        assert sorted(seen) == [0, 2]
+        assert sorted(p.name for p in folder.iterdir()) == [
+            "page_000.jpg", "page_002.jpg"]
+
+    def test_a_failing_callback_does_not_fail_the_chapter(
+            self, tmp_path, monkeypatch, caplog):
+        def broken(index, total, path):
+            raise RuntimeError("the reader is gone")
+
+        folder = tmp_path / "pages"
+        assert self._run(monkeypatch, tmp_path, _PartialScraper(2, set()),
+                         page_dir=folder, on_page=broken) == folder
+        assert caplog.text.count("Page callback failed") == 2
+
+    def test_a_cancel_leaves_the_pages_to_the_caller(self, tmp_path,
+                                                     monkeypatch):
+        import threading
+        cancel, folder = threading.Event(), tmp_path / "pages"
+        with pytest.raises(InterruptedError):
+            self._run(monkeypatch, tmp_path, _PartialScraper(2, set()),
+                      page_dir=folder, cancel_event=cancel,
+                      on_page=lambda *page: cancel.set())
+        assert list(folder.iterdir())
+
+    def test_on_page_without_a_folder_keeps_the_output(self, tmp_path,
+                                                       monkeypatch):
+        seen = []
+        out = self._run(monkeypatch, tmp_path, _PartialScraper(2, set()),
+                        on_page=lambda index, total, path: seen.append(index))
+        assert out.suffix == ".pdf" and out.is_file()
+        assert sorted(seen) == [0, 1]
+
+
+class _OrderScraper(_PartialScraper):
+    """Records the page indexes in the order they are fetched and writes
+    each page as a PNG whose red is ``index * 40``. A page in ``fail_once``
+    fails its first fetch. With ``gate`` a fetch after the first waits
+    until ``announced`` was called for the one before it, so the pages are
+    announced one by one in the order they were fetched."""
+
+    def __init__(self, num_pages, fail_once=(), gate=False):
+        import threading
+
+        super().__init__(num_pages, set())
+        self.fetched = []
+        self.fail_once = set(fail_once)
+        self._gate = threading.Semaphore(1) if gate else None
+
+    def download_image(self, url, path):
+        if self._gate is not None:
+            assert self._gate.acquire(timeout=5)
+        index = int(Path(url).stem[1:])
+        self.fetched.append(index)
+        if index in self.fail_once:
+            self.fail_once.discard(index)
+            return False
+        Image.new("RGB", (20, 30), (index * 40, 0, 0)).save(path, "PNG")
+        return True
+
+    def announced(self):
+        if self._gate is not None:
+            self._gate.release()
+
+
+class TestFetchOrder:
+    """``first_page``: a chapter resumed is fetched from its saved page on;
+    only the order of the requests changes. The page pool is held to one
+    worker, which starts the pages in the order they were submitted."""
+
+    _manga = TestPagesIntoAFolder._manga
+
+    @pytest.fixture
+    def run(self, monkeypatch, tmp_path):
+        from concurrent.futures import ThreadPoolExecutor
+
+        import memanga.downloader as dl
+        monkeypatch.setattr(dl.chapter.time, "sleep", lambda s: None)
+        monkeypatch.setattr(dl.chapter, "ThreadPoolExecutor",
+                            lambda max_workers: ThreadPoolExecutor(max_workers=1))
+
+        def run(scraper, **kwargs):
+            monkeypatch.setattr(dl.chapter, "get_scraper", lambda d: scraper)
+            return dl.download_chapter(self._manga, _partial_chapter(),
+                                       tmp_path / "out", **kwargs)
+        return run
+
+    @pytest.mark.parametrize("total, first, order", [
+        (5, 0, [0, 1, 2, 3, 4]),
+        (6, 3, [3, 4, 2, 5, 1, 0]),
+        (6, 5, [5, 4, 3, 2, 1, 0]),
+        (1, 0, [0]),
+        (0, 0, []),
+        (52, 21, [21, 22, 20, *range(23, 52), *range(19, -1, -1)]),
+    ])
+    def test_the_order(self, total, first, order):
+        from memanga.downloader.chapter import _fetch_order
+        assert _fetch_order(total, first) == order
+
+    @pytest.mark.parametrize("first", [-1, 6, 99, None, "3", 3.0, True])
+    def test_a_first_page_that_is_no_index_is_page_order(self, first):
+        from memanga.downloader.chapter import _fetch_order
+        assert _fetch_order(6, first) == [0, 1, 2, 3, 4, 5]
+
+    def test_every_order_is_each_page_once(self):
+        from memanga.downloader.chapter import _fetch_order
+        for total in range(9):
+            for first in range(-1, total + 2):
+                assert sorted(_fetch_order(total, first)) == list(range(total))
+
+    def test_a_resumed_chapter_is_fetched_and_announced_from_its_page(
+            self, run, tmp_path):
+        scraper = _OrderScraper(6, gate=True)
+        folder, seen = tmp_path / "pages", []
+
+        def on_page(index, total, path):
+            seen.append((index, total, path.name))
+            scraper.announced()
+
+        assert run(scraper, page_dir=folder, on_page=on_page,
+                   first_page=3) == folder
+        assert scraper.fetched == [3, 4, 2, 5, 1, 0]
+        assert seen == [(i, 6, f"page_{i:03d}.jpg") for i in (3, 4, 2, 5, 1, 0)]
+        assert sorted(p.name for p in folder.iterdir()) == [
+            f"page_{i:03d}.jpg" for i in range(6)]
+
+    def test_without_a_first_page_the_order_is_today_s(self, run, tmp_path):
+        scraper = _OrderScraper(6)
+        run(scraper, page_dir=tmp_path / "pages")
+        assert scraper.fetched == [0, 1, 2, 3, 4, 5]
+
+    def test_a_page_failing_once_is_retried_and_announced(self, run,
+                                                          tmp_path):
+        scraper, seen = _OrderScraper(6, fail_once={4}), []
+        folder = tmp_path / "pages"
+        assert run(scraper, page_dir=folder, max_retries=1, first_page=3,
+                   on_page=lambda index, total, path: seen.append(index)) == folder
+        assert scraper.fetched == [3, 4, 2, 5, 1, 0, 4]
+        assert sorted(seen[:5]) == [0, 1, 2, 3, 5] and seen[5:] == [4]
+        assert len(list(folder.iterdir())) == 6
+
+    def test_the_output_file_keeps_page_order(self, run):
+        scraper = _OrderScraper(6)
+        out = run(scraper, output_format="zip", first_page=3)
+        assert scraper.fetched == [3, 4, 2, 5, 1, 0]
+        with zipfile.ZipFile(out) as archive:
+            names = [n for n in archive.namelist() if n.startswith("page_")]
+            reds = [Image.open(io.BytesIO(archive.read(n))).getpixel((0, 0))[0]
+                    for n in names]
+        assert names == [f"page_{i:03d}.png" for i in range(6)]
+        assert reds == [i * 40 for i in range(6)]
 
 
 class _InvalidPageScraper(_PartialScraper):

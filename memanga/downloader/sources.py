@@ -14,13 +14,15 @@ MAX_SOURCE_URL = 2048
 _HOST_LABEL = re.compile(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?")
 
 
-def _configure_mangadex(scraper, state=None):
-    """Apply the user's MangaDex choices to this scraper instance."""
+def _configure_mangadex(scraper, state=None, config_dir=None):
+    """Apply the user's MangaDex choices to this scraper instance, read
+    from the config folder of ``state`` when given, else ``config_dir``,
+    else the default folder."""
     from ..config import Config
     from ..scrapers.mangadex import MangaDexScraper, removed_group_ids
 
     if isinstance(scraper, MangaDexScraper):
-        config = Config(config_dir=state.config_dir if state else None)
+        config = Config(config_dir=state.config_dir if state else config_dir)
         scraper.data_saver = bool(config.get("mangadex.data_saver", False))
         scraper.removed_group_ids = removed_group_ids(config)
 

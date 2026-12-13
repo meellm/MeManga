@@ -39,15 +39,18 @@ from test_trackers_sync import (
     reply,
     series,
 )
+from test_trackers_importer import Library, fetched, item
 
-from .components.test_tracker_import_model import big_library
-from memanga.gui.components.tracker_import_model import SHOWS, STATUSES
 from .test_tracker_service import _guards  # noqa: F401  (autouse fixture)
 from .test_tracker_sync_requests import home, two_ahead  # noqa: F401  (fixture)
 
 SOURCE = "https://mangadex.org/title/abc/example"
 BODY = "sentinel-provider-body"
 UPDATED_LATER = 1_800_000_000  # after the fake MyAnimeList date
+ROWS = 2000
+# The import table's filters: what it shows and which list status.
+SHOWS = ("all", "selected", "not_selected", "needs_choice", "disagree", "in_library", "skipped")
+STATUSES = ("any", "reading", "plan", "on-hold", "completed", "dropped")
 
 
 # ── The fake's lists, with titles, cross ids, formats and dates ─────────
@@ -1071,6 +1074,47 @@ def test_every_dialog_text_keeps_the_text_rules():
     assert tx.search_progress(3, 9, 12, 1) == "3 of 9 sources · 12 results · 1 failed"
     assert tx.capped(range(203)) == list(range(200)) + ["and 3 more"]
     assert set(tx.SHOW_WORDS) == set(SHOWS) and set(tx.STATUS_WORDS) == set(STATUSES)
+
+
+def big_library(root, n=ROWS):
+    """A library and lists giving ``n`` rows of every kind: in the
+    library, skipped, dropped, novels, needing a choice, suggested links,
+    merged rows whose lists disagree, pairs of new rows sharing a title,
+    and new reading rows (some at progress 0)."""
+    manga, items = [], []
+    for i in range(n):
+        media_id = 100_000 + i
+        kind = i % 50
+        if kind == 0:
+            manga.append({"title": f"Linked {i}", "sources": [],
+                          "trackers": {"anilist": {"id": media_id}}})
+            items.append(item(ANILIST, media_id, titles=(f"Linked {i}",)))
+        elif kind == 1:
+            items.append(item(ANILIST, media_id, "HIATUS", titles=(f"Odd {i}",)))
+        elif kind == 2:
+            items.append(item(ANILIST, media_id, "DROPPED", 10, titles=(f"Gone {i}",)))
+        elif kind == 3:
+            items.append(item(ANILIST, media_id, "CURRENT", 4, fmt="NOVEL",
+                              titles=(f"Novel {i}",)))
+        elif kind == 4:
+            manga += [{"title": f"Pair {i}", "sources": []},
+                      {"title": f"pair-{i}", "sources": []}]
+            items.append(item(ANILIST, media_id, titles=(f"Pair {i}",)))
+        elif kind == 5:
+            manga.append({"title": f"Match {i}", "sources": []})
+            items.append(item(ANILIST, media_id, "CURRENT", 7, titles=(f"Match {i}!",)))
+        elif kind == 6:
+            items.append(item(ANILIST, media_id, "CURRENT", 9, titles=(f"Both {i}",),
+                              mal_id=media_id, updated_at=200))
+            items.append(item(MAL, media_id, "dropped", 9, titles=(f"Both {i}",),
+                              updated_at=100))
+        elif i % 200 in (7, 8):
+            items.append(item(ANILIST, media_id, "CURRENT", 3, titles=(f"Twin {i // 200}",)))
+        else:
+            items.append(item(ANILIST, media_id, "CURRENT", i % 30,
+                              titles=(f"Series {i:04d}",)))
+    lib = Library(root, manga)
+    return lib, fetched(*items)
 
 
 def test_import_of_2000_rows_is_measured(home, tmp_path, monkeypatch, capsys):
