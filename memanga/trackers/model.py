@@ -152,8 +152,11 @@ class MediaInfo:
 
     ``titles`` are distinct and the provider's main title comes first; it
     may be empty. ``mal_id`` is a MyAnimeList id another provider holds for
-    the series, as a cross-reference. ``format`` is the provider's raw
-    text. ``cover_url`` is an https address or None.
+    the series, as a cross-reference. ``media_id`` is the series' id on
+    the provider and ``total`` its chapter count when the provider knows
+    it; both are set for a search result and None for a list item, whose
+    entry holds them. ``format`` is the provider's raw text.
+    ``cover_url`` is an https address or None.
     """
 
     titles: Tuple[str, ...] = ()
@@ -162,6 +165,8 @@ class MediaInfo:
     format: Optional[str] = None
     is_adult: Optional[bool] = None
     cover_url: Optional[str] = None
+    media_id: Optional[int] = None
+    total: Optional[int] = None
 
 
 @dataclass(frozen=True)
