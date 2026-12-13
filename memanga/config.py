@@ -1024,6 +1024,51 @@ def delivery_app_password(cfg: Config, *, wait: Optional[float] = None) -> str:
     return password
 
 
+KEYRING_KEPT, KEYRING_LOCKED, KEYRING_UNUSABLE = "kept", "locked", "unusable"
+
+
+def store_in_keyring(password: str, *, wait: Optional[float] = None) -> str:
+    """Put the app password in the system keyring and say how that went:
+    "kept"; "locked" when the keyring did not answer within ``wait``
+    seconds or refused because it is locked; "unusable" for a keyring
+    that is missing, fails or discards what it is given. Never raises and
+    touches no config.
+
+    May wait for the keyring (the default wait of memanga.keyring_access):
+    not for the GUI thread. A write that lands after the wait is taken
+    back there.
+    """
+    try:
+        # A backend that discards secrets does not raise; it is read back.
+        kept = keyring_access.set_password(_KEYRING_SERVICE, _KEYRING_KEY,
+                                           password, wait=wait)
+        if kept != password:
+            raise RuntimeError("keyring did not keep the password")
+        return KEYRING_KEPT
+    except Exception as e:
+        # The type only: a backend's message is not worth the risk.
+        logger.debug("Keyring unavailable (%s); using the config file",
+                     type(e).__name__)
+        locked = (isinstance(e, keyring_access.KeyringUnanswered)
+                  or keyring_access.says_locked(e))
+        return KEYRING_LOCKED if locked else KEYRING_UNUSABLE
+
+
+def record_app_password(cfg: Config, password: str, kept: bool) -> str:
+    """After :func:`store_in_keyring`: with ``kept`` a plain-text copy in
+    the config file is cleared, without it the password is written
+    there. Saves config when it changed; what the save raises is raised
+    on. Returns where the password is: "keyring" or "config"."""
+    if kept:
+        if cfg.get("email.app_password"):
+            cfg.set("email.app_password", "")
+            cfg.save()
+        return "keyring"
+    cfg.set("email.app_password", password)
+    cfg.save()
+    return "config"
+
+
 def set_app_password(cfg: Config, password: str) -> str:
     """Store the app password in the keyring, falling back to the config
     file. Saves config. Returns where it went: "keyring" or "config".
@@ -1033,24 +1078,8 @@ def set_app_password(cfg: Config, password: str) -> str:
     :func:`plaintext_password_notice`). A keyring that does not answer in
     time counts as unusable.
     """
-    try:
-        # A backend that discards secrets does not raise; it is read back.
-        kept = keyring_access.set_password(_KEYRING_SERVICE, _KEYRING_KEY, password)
-        if kept != password:
-            raise RuntimeError("keyring did not keep the password")
-        # Clear plaintext from config if keyring succeeded
-        if cfg.get("email.app_password"):
-            cfg.set("email.app_password", "")
-            cfg.save()
-        return "keyring"
-    except Exception as e:
-        # The type only: a backend's message is not worth the risk.
-        logger.debug("Keyring unavailable (%s); using the config file",
-                     type(e).__name__)
-    # Fallback: store in config
-    cfg.set("email.app_password", password)
-    cfg.save()
-    return "config"
+    return record_app_password(
+        cfg, password, store_in_keyring(password) == KEYRING_KEPT)
 
 
 def plaintext_password_notice(cfg: Config) -> str:

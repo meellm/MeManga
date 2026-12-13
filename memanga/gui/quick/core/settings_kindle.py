@@ -7,15 +7,15 @@ keyring holds it. No Qt here.
 
 The app password is a field like the others while it is typed; loading
 gives "" (the stored one is never read back), an empty field keeps the
-stored one and text replaces it through ``set_app_password``."""
+stored one; typed text is handed to the tab, which stores it in the
+background after the save."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from ....config import (AppPasswordError, app_password_override, set_app_password,
-                        stored_app_password)
+from ....config import AppPasswordError, app_password_override, stored_app_password
 from ....email_settings import proposed_kindle_scope
 from ....emailer import EmailAuthError, EmailTimeoutError
 from . import settings_fields
@@ -53,10 +53,14 @@ FAILURE_CHARS = 40
 
 PLAINTEXT = ("No system keyring is available, so the app password is stored in plain text in "
              "{}. Keep this file private: only your user account should be able to read it.")
+PLAINTEXT_LOCKED = ("The system keyring is locked or did not answer, so the app password is "
+                    "stored in plain text in {}. Keep this file private. To move it to the "
+                    "keyring, unlock it, then type the password here and save again.")
+NOT_STORED = "The app password could not be saved ({}). Type it again and save."
 
-# Where the last save put a typed password ("keyring", "config"); the
-# tab's notice takes it once.
-_answer = {"where": ""}
+# The password typed in the last save (stripped; "" when none); the tab
+# takes it once, right after that save.
+_typed = {"text": ""}
 
 
 def _mode(config: Any) -> str:
@@ -123,19 +127,16 @@ def _in_range(low: int, high: int, reason: str) -> Callable[[Any, dict], str]:
 
 
 def write_password(config: Any, value: Any) -> None:
-    """Store a typed password (stripped); an empty field keeps the stored
-    one. Where it went is kept for the save's notice."""
-    text = str(value if value is not None else "").strip()
-    if not text:
-        return
-    _answer["where"] = str(set_app_password(config, text) or "")
+    """Keep a typed password (stripped) for the tab, which stores it
+    after the save; an empty field keeps the stored one. Nothing is
+    stored or read here."""
+    _typed["text"] = str(value if value is not None else "").strip()
 
 
-def take_answer() -> str:
-    """Where the last save stored a typed password ("" when none was
-    typed), once."""
-    where, _answer["where"] = _answer["where"], ""
-    return where
+def take_typed() -> str:
+    """The password typed in the last save ("" when none), once."""
+    text, _typed["text"] = _typed["text"], ""
+    return text
 
 
 FIELDS = (
@@ -187,6 +188,8 @@ class TestInputs:
     tls: str
     timeout: int
     override: str  # the variable the password came from, or ""
+    # Use the saved password (read in the background); ``password`` is "".
+    stored: bool = False
 
 
 def override_name(override_of: Callable[[], Any] = app_password_override) -> str:
@@ -214,13 +217,30 @@ def stored_state(config: Any,
     return "unread" if unread else "none"
 
 
-def test_inputs(draft: dict, typed_password: str, config: Any, *, need_kindle: bool,
+class PasswordProblem(Exception):
+    """A test has no app password to use; str() is the text for the tab."""
+
+
+def read_stored(config: Any,
+                stored_of: Callable[..., tuple[str, bool]] = stored_app_password) -> str:
+    """The saved app password for a test. May open the keyring's prompt
+    and wait for it (bounded): never on the GUI thread. Raises
+    PasswordProblem with UNREAD_PASSWORD when a saved one could not be
+    read, with NEED_PASSWORD when there is none. ``stored_of`` gives
+    ``(password, unread)`` (:func:`memanga.config.stored_app_password`)."""
+    stored, unread = stored_of(config)
+    if stored:
+        return str(stored)
+    raise PasswordProblem(UNREAD_PASSWORD if unread else NEED_PASSWORD)
+
+
+def test_inputs(draft: dict, typed_password: str, *, need_kindle: bool,
                 override_of: Callable[[], Any] = app_password_override,
-                stored_of: Callable[..., tuple[str, bool]] = stored_app_password,
                 ) -> tuple[TestInputs | None, str, str]:
     """(inputs, "", "") for a test with the drafted values, or (None, the
-    problem, the key of the field to focus or ""). ``stored_of`` gives
-    ``(password, unread)`` (:func:`memanga.config.stored_app_password`)."""
+    problem, the key of the field to focus or ""). Without an override and
+    with nothing typed, ``stored`` is set and the caller reads the saved
+    password in the background (:func:`read_stored`). Reads no keyring."""
     kindle = str(draft.get("kindle_email") or "").strip()
     sender = str(draft.get("sender_email") or "").strip()
     server = str(draft.get("smtp_server") or "").strip()
@@ -237,24 +257,17 @@ def test_inputs(draft: dict, typed_password: str, config: Any, *, need_kindle: b
         override = override_of()
     except AppPasswordError as error:
         return None, BAD_VARIABLE.format(error), ""
-    unread = False
     if override:
         name, password = str(override[0]), str(override[1])
     else:
-        name = ""
-        password = str(typed_password or "").strip()
-        if not password:
-            stored, unread = stored_of(config)
-            password = str(stored or "")
-    if not password:
-        return None, (UNREAD_PASSWORD if unread else NEED_PASSWORD), "app_password"
+        name, password = "", str(typed_password or "").strip()
     tls = draft.get("smtp_tls")
     return TestInputs(
         kindle=kindle, sender=sender, server=server, port=port, password=password,
         tls=tls if tls in TLS_MODES else "auto",
         timeout=_whole_in(draft.get("smtp_timeout"), TIMEOUT_LOW, TIMEOUT_HIGH,
                           DEFAULT_TIMEOUT),
-        override=name), "", ""
+        override=name, stored=not password), "", ""
 
 
 test_inputs.__test__ = False  # not a test function
@@ -271,6 +284,7 @@ def result_text(error: BaseException | None, action: str) -> tuple[str, str]:
     return FAILED.format(summarize_error(error, FAILURE_CHARS)), "error"
 
 
-def plaintext_notice(config_path: Any) -> str:
-    """The save's notice when the password went to the config file."""
-    return PLAINTEXT.format(config_path)
+def plaintext_notice(config_path: Any, locked: bool = False) -> str:
+    """The notice when a saved password went to the config file; with
+    ``locked`` the keyring was locked or did not answer."""
+    return (PLAINTEXT_LOCKED if locked else PLAINTEXT).format(config_path)

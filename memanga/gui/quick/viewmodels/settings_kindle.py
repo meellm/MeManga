@@ -3,13 +3,16 @@ the choices, the hints, and the two mail tests (Check login, Send test
 PDF) run in the background with the values as typed. The values
 themselves live in the settings draft; this view-model follows it.
 
-The app password never leaves the draft: tests read it through
-``settings.secret``; it is registered as a secret before a test, and no
-log line, toast or notification carries it.
+The app password is never published: tests read the typed one through
+``settings.secret`` and the saved one in the background. A typed one is
+stored in the background after a save, one at a time; until that has
+ended the tab holds it and tests use it. No log line, toast or
+notification carries it.
 
 Lifetime: the settings view-model is the parent and is held weakly; the
 draft's change signal is connected to a bound method, the notice is kept
-by the draft as a weak call, and close() drops a running test's answer.
+by the draft as a weak call, and close() drops a running test's answer
+and stores a password still on its way.
 """
 
 from __future__ import annotations
@@ -21,10 +24,12 @@ from typing import Any, Callable
 from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
-from ....config import app_password_override, stored_app_password
+from ....config import (KEYRING_KEPT, KEYRING_LOCKED, app_password_override,
+                        record_app_password, store_in_keyring, stored_app_password)
 from ....emailer import TEST_DELIVERY_NOTE, send_test_document, smtp_login
 from ....output import register_secret
 from ..core import settings_kindle as kindle
+from ..core.errors import summarize_error
 from ..core.guard import guarded
 
 QML_IMPORT_NAME = "MeManga.Backend"
@@ -56,6 +61,7 @@ DETAILS = " (details in Notifications)"
 ACCEPTED = "Test PDF accepted by the mail server"
 TEST_FAILED = "Email test failed"
 TONES = {"success": "accent", "error": "red"}
+NOTICE_MS = 10_000  # the settings page's long toast
 
 
 def _value(name: str) -> Callable[[Any], Any]:
@@ -76,6 +82,8 @@ class KindleSettings(QObject):
                  send: Callable[..., Any] = send_test_document,
                  override_of: Callable[[], Any] = app_password_override,
                  stored_of: Callable[..., tuple[str, bool]] = stored_app_password,
+                 store: Callable[[str], str] = store_in_keyring,
+                 record: Callable[[Any, str, bool], str] = record_app_password,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._settings = weakref.ref(settings)
@@ -84,6 +92,10 @@ class KindleSettings(QObject):
         self._send = send
         self._override_of = override_of
         self._stored_of = stored_of
+        self._store = store
+        self._record = record
+        self._storing: str | None = None  # a typed password on its way to the keyring
+        self._store_next: str | None = None  # a newer one, saved meanwhile
         tasks = getattr(controller, "tasks", None)
         self._scope = tasks.scope() if tasks is not None else None
         self._testing = ""
@@ -95,8 +107,8 @@ class KindleSettings(QObject):
         settings.changed.connect(self._refresh)
 
     def attach(self) -> None:
-        """Build the tab: its fields join the draft, the save toast gets
-        the plain-text notice. The password hint reads the environment
+        """Build the tab: its fields join the draft, the save hands a typed
+        password over. The password hint reads the environment
         here and the stored password in the background (a keyring can be
         slow to answer), without opening a keyring prompt."""
         settings = self._settings()
@@ -110,9 +122,26 @@ class KindleSettings(QObject):
         self._refresh()
 
     def close(self) -> None:
-        """Drop a running test's answer."""
+        """Drop a running test's answer. A typed password still on its way to
+        the keyring is stored now: the window is gone, so this may wait for
+        the keyring (bounded)."""
         if self._scope is not None:
             self._scope.reset()
+        password = self._store_next if self._store_next is not None else self._storing
+        self._storing = self._store_next = None
+        kindle.take_typed()
+        if password is None:
+            return
+        try:
+            where = self._record(self._config(), password,
+                                 self._store(password) == KEYRING_KEPT)
+        except Exception as error:
+            # The type only: a message could carry what was written.
+            logger.error("The app password could not be saved while closing (%s)",
+                         type(error).__name__)
+            return
+        if where == "config":
+            logger.warning("The app password is stored in plain text in the config file")
 
     # ── what QML reads ──────────────────────────────────────────────
 
@@ -187,35 +216,52 @@ class KindleSettings(QObject):
         settings = self._settings()
         if self._testing or settings is None or self._scope is None:
             return
+        typed = settings.secret("app_password")
+        if not typed.strip():
+            # Saved a moment ago and still on its way to the keyring.
+            typed = self._store_next or self._storing or ""
         inputs, problem, key = kindle.test_inputs(
-            settings.draft(), settings.secret("app_password"), self._config(),
-            need_kindle=action == "send", override_of=self._override_of,
-            stored_of=self._stored_of)
+            settings.draft(), typed, need_kindle=action == "send",
+            override_of=self._override_of)
         if inputs is None:
             self._result = (problem, "red")
             self._refresh()
             if key:
                 settings.fieldFocusRequested.emit(key)
             return
-        register_secret(inputs.password)
+        if not inputs.stored:
+            register_secret(inputs.password)
         login, send = self._login, self._send
+        config, stored_of = self._config(), self._stored_of
+
+        def password() -> str:
+            # On the worker: the saved one may wait for the keyring.
+            if not inputs.stored:
+                return inputs.password
+            found = kindle.read_stored(config, stored_of)
+            register_secret(found)
+            return found
+
         if action == "login":
             def work() -> Any:
-                return login(inputs.sender, inputs.server, inputs.port, inputs.password,
+                secret = password()
+                return login(inputs.sender, inputs.server, inputs.port, secret,
                              timeout=inputs.timeout, smtp_tls=inputs.tls)
         else:
             def work() -> Any:
+                secret = password()
                 return send(inputs.kindle, inputs.sender, inputs.server, inputs.port,
-                            inputs.password, timeout=inputs.timeout, smtp_tls=inputs.tls)
+                            secret, timeout=inputs.timeout, smtp_tls=inputs.tls)
         self._testing = action
         running = (RUNNING_WITH[action].format(inputs.override) if inputs.override
                    else RUNNING[action])
         self._result = (running, "ink3")
         self._refresh()
+        expected = (kindle.PasswordProblem,)
         if action == "login":
-            self._scope.run(work, self._login_done, self._login_failed)
+            self._scope.run(work, self._login_done, self._login_failed, expected=expected)
         else:
-            self._scope.run(work, self._send_done, self._send_failed)
+            self._scope.run(work, self._send_done, self._send_failed, expected=expected)
 
     def _login_done(self, _value: Any) -> None:
         self._finish("login", None)
@@ -231,6 +277,15 @@ class KindleSettings(QObject):
 
     def _finish(self, action: str, error: BaseException | None) -> None:
         self._testing = ""
+        if isinstance(error, kindle.PasswordProblem):
+            # No saved password to test with: said under the buttons only.
+            self._result = (str(error), "red")
+            self._tab_values = self._drafted()
+            self._refresh()
+            settings = self._settings()
+            if settings is not None:
+                settings.fieldFocusRequested.emit("app_password")
+            return
         text, kind = kindle.result_text(error, action)
         self._result = (text, TONES[kind])
         self._tab_values = self._drafted()
@@ -249,13 +304,61 @@ class KindleSettings(QObject):
             notifier.error(TEST_FAILED, error)
 
     def _notice(self, config: Any) -> str:
-        where = kindle.take_answer()
-        if where:
-            self._stored = "saved"
-            self._refresh()
-        if where == "config":
-            return kindle.plaintext_notice(getattr(config, "config_path", ""))
+        """After a save: a typed password starts its way to the keyring.
+        Nothing for the save's own toast."""
+        typed = kindle.take_typed()
+        if typed:
+            self._store_typed(typed)
         return ""
+
+    def _store_typed(self, password: str) -> None:
+        if self._storing is not None:
+            # One at a time, in the order saved: the newer one replaces it.
+            self._store_next = password
+            return
+        self._storing = password
+        store = self._store
+
+        def work() -> str:
+            return store(password)
+
+        started = (self._scope.run(work, self._store_done, self._store_failed)
+                   if self._scope is not None else 0)
+        if not started:
+            # No background worker, or it has stopped: at once, as before.
+            self._store_done(store(password))
+
+    def _store_failed(self, _error: BaseException) -> None:
+        self._store_done("")
+
+    def _store_done(self, answer: Any) -> None:
+        password, self._storing = self._storing, None
+        if self._store_next is not None:
+            newer, self._store_next = self._store_next, None
+            self._store_typed(newer)
+            return
+        if password is not None:
+            self._record_stored(password, str(answer or ""))
+
+    def _record_stored(self, password: str, answer: str) -> None:
+        """On the GUI thread: the config follows where the password went."""
+        config, controller = self._config(), self._controller
+        try:
+            where = self._record(config, password, answer == KEYRING_KEPT)
+        except Exception as error:
+            # The type only: the text goes to the toast.
+            logger.error("The app password could not be saved (%s)", type(error).__name__)
+            controller.toast(kindle.NOT_STORED.format(summarize_error(error)), "error",
+                             duration=NOTICE_MS)
+            return
+        self._stored = "saved"
+        self._refresh()
+        if where == "config":
+            logger.warning("The app password is stored in plain text in the config file")
+            controller.toast(
+                kindle.plaintext_notice(getattr(config, "config_path", ""),
+                                        locked=answer == KEYRING_LOCKED),
+                "warning", duration=NOTICE_MS)
 
     def _drafted(self) -> dict:
         settings = self._settings()
