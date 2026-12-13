@@ -1,5 +1,5 @@
 """MyAnimeList client: the signed-in user, their manga list, one list
-entry, progress updates, and refreshing the sign-in.
+entry, a search by title, progress updates, and refreshing the sign-in.
 
 Requests go to API v2 with the user's access token as a ``Bearer``
 header. The token comes from a
@@ -23,6 +23,10 @@ on:
   API host, at most one page ahead, and only its offset is used: every
   page is requested with MeManga's own parameters, so the token is only
   ever sent to the API;
+- ``GET /manga`` searches by title: ``q``, ``limit`` (at most 100) and
+  ``fields``; without ``fields`` only the id, title and cover come back.
+  A text under 3 characters is refused (HTTP 400). ``num_chapters`` is 0
+  when it is unknown;
 - a series that is not on the list is answered with HTTP 200 and no
   ``my_list_status``; HTTP 404 means the series id itself is unknown;
 - ``PATCH /manga/{id}/my_list_status`` takes a form and changes only the
@@ -75,6 +79,12 @@ PAGE_LIMIT = 1000
 # A list that still has more after this many pages is refused rather
 # than returned in part.
 MAX_PAGES = 50
+# Most results one search asks for (the documented maximum of limit).
+SEARCH_MAX = 100
+# Shortest search text the provider accepts; a shorter one is not sent.
+MIN_SEARCH_TEXT = 3
+# Longest search text sent; a longer one is cut.
+MAX_SEARCH_TEXT = 64
 
 # The only status MeManga writes, with a progress update: reading. It never
 # sends completed: MyAnimeList then also changes the volumes read.
@@ -82,6 +92,7 @@ WRITE_STATUSES = ("reading",)
 
 _LIST_FIELDS = "list_status,alternative_titles,media_type,num_chapters,main_picture"
 _ENTRY_FIELDS = "my_list_status,num_chapters"
+_SEARCH_FIELDS = "alternative_titles,media_type,num_chapters,main_picture"
 
 # Path of the list a ``paging.next`` link may point to: the same list,
 # named as ``@me`` or by the user's name.
@@ -140,6 +151,11 @@ def _text(value: Any, what: str) -> Optional[str]:
     return text or None
 
 
+def _search_text(value: str) -> str:
+    text = "".join(c if c.isprintable() else " " for c in value)
+    return " ".join(text.split())[:MAX_SEARCH_TEXT].strip()
+
+
 def _object(value: Any, what: str) -> Dict[str, Any]:
     if not isinstance(value, dict):
         raise _bad(what)
@@ -182,7 +198,12 @@ def _https_url(value: Any) -> Optional[str]:
     return url
 
 
-def _media_info(node: Mapping[str, Any]) -> MediaInfo:
+def _media_info(
+    node: Mapping[str, Any],
+    *,
+    media_id: Optional[int] = None,
+    total: Optional[int] = None,
+) -> MediaInfo:
     """``title`` first, then the English and Japanese titles, distinct;
     the synonyms; the raw media type; the large cover, else the
     medium one."""
@@ -209,6 +230,8 @@ def _media_info(node: Mapping[str, Any]) -> MediaInfo:
         format=None if kind is None else _word(kind, "series"),
         is_adult=None,
         cover_url=_https_url(picture.get("large")) or _https_url(picture.get("medium")),
+        media_id=media_id,
+        total=total,
     )
 
 
@@ -686,6 +709,55 @@ class MalClient:
             return None
         total = _optional_count(data.get("num_chapters"), "chapter count")
         return _list_status(status, media_id, total)
+
+    def search_manga(
+        self, text: str, *, limit: int = 10, budget: Optional[Budget] = None
+    ) -> List[MediaInfo]:
+        """Series whose title matches ``text``, in the provider's order, at
+        most ``limit`` (1 to SEARCH_MAX; other numbers are brought into
+        that range). One request; none, and an empty result, for a text
+        shorter than MIN_SEARCH_TEXT characters once cleaned. Novels,
+        one-shots and the other kinds are included and told apart by
+        ``format``; adult series are included and not marked. Each result
+        has its ``media_id`` and, when MyAnimeList knows it, its chapter
+        count in ``total``. A series without any title is left out. Any
+        other unexpected value fails the call."""
+        if not isinstance(text, str):
+            raise ValueError("search text must be text")
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise ValueError("limit must be a whole number")
+        wanted = max(1, min(limit, SEARCH_MAX))
+        search = _search_text(text)
+        if len(search) < MIN_SEARCH_TEXT:
+            return []
+        query = urlencode(
+            [
+                ("q", search),
+                ("limit", wanted),
+                ("nsfw", "true"),
+                ("fields", _SEARCH_FIELDS),
+            ],
+            safe=",",
+        )
+        data = self._request(
+            "GET",
+            f"{API_URL}/manga?{query}",
+            not_found="MyAnimeList did not find the search",
+            budget=budget,
+        )
+        rows = data.get("data")
+        if not isinstance(rows, list):
+            raise _bad("series list")
+        found: Dict[int, MediaInfo] = {}
+        for raw in rows:
+            node = _object(_object(raw, "series").get("node"), "series")
+            media_id = _id(node.get("id"), "series")
+            # 0 is the provider's "unknown".
+            total = _optional_count(node.get("num_chapters"), "chapter count") or None
+            info = _media_info(node, media_id=media_id, total=total)
+            if info.titles and media_id not in found:
+                found[media_id] = info
+        return list(found.values())[:wanted]
 
     def save_progress(
         self,
