@@ -133,11 +133,33 @@ def test_malformed_updates_are_ignored(box, data):
     assert box.taken == []
 
 
-def test_without_a_service_nothing_is_taken():
+def test_without_a_service_it_says_so_once(caplog):
     router, receiver = TrackerRequests(None), Receiver()
     router.follow(1, receiver.on_result)
-    router.on_request({"request": 1})
+    with caplog.at_level(logging.DEBUG, logger="memanga.gui.quick"):
+        router.on_request({"request": 1})
+        router.on_request({"request": 2})
+        router.on_request({"request": "3"})  # malformed: not counted
     assert receiver.got == []
+    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert [r.getMessage() for r in errors] == [
+        "Tracker results cannot be delivered: no service (request 1)"]
+    assert router.follows(1) is True  # still followed, for a service given later
+
+
+def test_a_service_given_later_is_used(box):
+    router, receiver = TrackerRequests(None), Receiver()
+    router.follow(4, receiver.on_result)
+    box.post(4, "checking")
+    router.use(box)
+    box.post(4, "connected")
+    router.on_request({"request": 4})
+    assert receiver.got == ["checking", "connected"]
+    assert box.taken == [4]
+    router.use(None)
+    box.post(4, "late")
+    router.on_request({"request": 4})
+    assert receiver.got == ["checking", "connected"] and box.taken == [4]
 
 
 def test_close_forgets_every_receiver(box):
@@ -157,3 +179,30 @@ def test_the_controller_routes_the_request_event(controller, event_bus):
     event_bus.publish(TS.EVENT_REQUEST, {"request": 1})
     event_bus.poll()
     assert receiver.got == ["started"]
+
+
+def test_a_service_set_on_the_controller_later_gets_its_results_delivered(
+        qapp, config, state, event_bus):
+    # As the launcher does: the controller first, its tracker service next.
+    from memanga.gui import tracker_service as TS
+    from memanga.gui.quick.core.controller import AppController
+
+    from .conftest import FakeNetwork, FakeToasts, FakeTrackers, FakeWorker
+
+    made = AppController(config=config, state=state, events=event_bus,
+                         worker=FakeWorker(), network=FakeNetwork(), trackers=None,
+                         toasts=FakeToasts())
+    try:
+        router, receiver = made.tracker_requests, Receiver()
+        assert made.trackers is None
+        service = FakeTrackers()
+        made.trackers = service
+        assert made.trackers is service and made.tracker_requests is router
+        router.follow(3, receiver.on_result)
+        service.mail[3] = [Result(3, "link", "saving"), Result(3, "link", "linked")]
+        event_bus.publish(TS.EVENT_REQUEST, {"request": 3})
+        event_bus.poll()
+        assert receiver.got == ["saving", "linked"]
+        assert service.mail == {}
+    finally:
+        made.shutdown()

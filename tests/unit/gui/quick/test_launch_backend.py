@@ -39,6 +39,15 @@ def test_build_backend_wiring(qapp, config, state, no_threads):
         controller.shutdown()
 
 
+def test_the_request_router_uses_the_service(qapp, config, state, no_threads):
+    controller = launch.build_backend(config, state, Toasts())
+    try:
+        assert controller.trackers is not None
+        assert controller.tracker_requests._service is controller.trackers
+    finally:
+        controller.shutdown()
+
+
 def test_tracker_service_follows_the_controller(qapp, config, state, no_threads,
                                                 isolated_home):
     from memanga.config import Config

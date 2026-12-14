@@ -99,9 +99,12 @@ class AppController(QObject):
         self.events = events
         self.worker = worker
         self.network = network
+        # Hands each tracker request's results to whoever follows it. The
+        # ``trackers`` setter binds it to the service, also to one set
+        # after the controller is made (the launcher does that). The bus
+        # holds this router's bound method: it is never replaced.
+        self.tracker_requests = TrackerRequests(None)
         self.trackers = trackers
-        # Hands each tracker request's results to whoever follows it.
-        self.tracker_requests = TrackerRequests(trackers)
         self.toasts = toasts
         # The cover cache and service (`attach_covers`); None in tests.
         self.cover_cache = None
@@ -168,6 +171,16 @@ class AppController(QObject):
         self._flush_timer = QTimer(self)
         self._flush_timer.setInterval(FLUSH_MS)
         self._flush_timer.timeout.connect(self.flush_tick)
+
+    @property
+    def trackers(self) -> Any:
+        """The tracker service of the run, or None."""
+        return self._trackers
+
+    @trackers.setter
+    def trackers(self, service: Any) -> None:
+        self._trackers = service
+        self.tracker_requests.use(service)
 
     def _single_shot(self, slot: Callable[[], None]) -> QTimer:
         timer = QTimer(self)
