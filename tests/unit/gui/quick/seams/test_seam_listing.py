@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from memanga.gui.quick.seams import Seams
 
-SAMPLES = ["tracker_matches"]
+SAMPLES = []
 
 
 def test_the_samples_are_exactly_these():

@@ -91,6 +91,8 @@ class FakeTrackers:
         self.series = {}
         self.unknown = set()
         self.completes = set()
+        # Raw provider rows a title search answers with.
+        self.found = {ANILIST: [], MAL: []}
 
     def add(self, provider, media_id, status, progress=0, total=None, rereading=False):
         self.entries[(provider, media_id)] = {"status": status, "progress": progress,
@@ -106,6 +108,7 @@ class FakeTrackers:
             query = kwargs["json"]["query"]
             kind = ("save" if "SaveMediaListEntry" in query else
                     "viewer" if "Viewer" in query else
+                    "search" if "search:" in query else
                     "totals" if "Page(" in query else
                     "list" if "MediaListCollection" in query else "entry")
         else:
@@ -116,6 +119,8 @@ class FakeTrackers:
                 kind = "user"
             elif parts.path.endswith("/mangalist"):
                 kind = "list"
+            elif parts.path == "/v2/manga":
+                kind = "search"
             else:
                 kind = "save" if method == "PATCH" else "entry"
         self.calls.append(Call(provider, kind, method, url, kwargs))
@@ -171,6 +176,9 @@ class FakeTrackers:
                           "chapters": self.series.get(media_id, known)})
         return reply({"data": {"Page": {"media": media}}})
 
+    def _anilist_search(self, parts, kwargs):
+        return reply({"data": {"Page": {"media": self.found[ANILIST]}}})
+
     def _anilist_save(self, parts, kwargs):
         v = kwargs["json"]["variables"]
         key = (ANILIST, v["mediaId"])
@@ -207,6 +215,9 @@ class FakeTrackers:
         total = self.entries[(MAL, media_id)]["total"] or 0
         return reply({"id": media_id, "num_chapters": total,
                       "my_list_status": self._ls(media_id)})
+
+    def _mal_search(self, parts, kwargs):
+        return reply({"data": self.found[MAL], "paging": {}})
 
     def _mal_save(self, parts, kwargs):
         media_id = int(parts.path.split("/")[3])

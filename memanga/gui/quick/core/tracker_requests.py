@@ -9,6 +9,11 @@ controller subscribes :meth:`TrackerRequests.on_request` to that event;
 a view-model that started a request follows its number with a bound
 method. A request nobody follows has its results taken and dropped.
 
+The service may be given after the router is made (``use``): the
+launcher builds the controller first and its tracker service next. An
+update that arrives while there is no service cannot be delivered; that
+is logged once, by request number only.
+
 Receivers are held weakly: the router never keeps a view-model alive. No
 Qt here.
 """
@@ -29,6 +34,12 @@ class TrackerRequests:
     def __init__(self, service: Any) -> None:
         self._service = service
         self._receivers: dict[int, weakref.WeakMethod] = {}
+        self._said_unbound = False
+
+    def use(self, service: Any) -> None:
+        """Take results from ``service`` from now on (None: from none).
+        Receivers are kept."""
+        self._service = service
 
     def follow(self, rid: int, receiver: Callable[[Any], Any]) -> None:
         """Hand the results of request ``rid`` to ``receiver`` (a bound
@@ -54,8 +65,14 @@ class TrackerRequests:
         logged by request number and kind only, and the next result is
         still handed over."""
         rid = data.get("request") if isinstance(data, dict) else None
+        if isinstance(rid, bool) or not isinstance(rid, int):
+            return
         service = self._service
-        if service is None or isinstance(rid, bool) or not isinstance(rid, int):
+        if service is None:
+            if not self._said_unbound:
+                self._said_unbound = True
+                logger.error("Tracker results cannot be delivered: no service "
+                             "(request %d)", rid)
             return
         for result in service.take(rid):
             ref = self._receivers.get(rid)

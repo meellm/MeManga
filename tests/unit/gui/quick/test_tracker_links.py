@@ -2,10 +2,10 @@
 TR06, MO04, TR09): the card's rows for every pair state, the dialog's
 link steps, link and unlink through the service with every refusal, the
 replace question, closing while a job waits, Sync now, the series card
-with "Last synced", the tracker pages, and a sample entry that is linked
-in memory only (nothing written, nothing sent). The config and the state
-are real; the tracker service, the dialog stack and the search are
-fakes. Titles, names and ids are invented."""
+with "Last synced", the tracker pages, and the found entries: a pick
+goes to the link job with the entry's id, and an empty search says why.
+The config and the state are real; the tracker service, the dialog stack
+and the search are fakes. Titles, names and ids are invented."""
 
 from __future__ import annotations
 
@@ -20,9 +20,11 @@ import pytest
 from memanga.gui import tracker_texts as TT
 from memanga.gui.quick.core import settings_trackers as st
 from memanga.gui.quick.core.tracker_requests import TrackerRequests
-from memanga.gui.quick.seams.tracker_matches import FakeTrackerMatches, Match, sample_matches
+from memanga.gui.quick.seams.tracker_matches import (FakeTrackerMatches, Match,
+                                                      ServiceTrackerMatches)
 from memanga.gui.quick.viewmodels import tracker_links as links_mod
 from memanga.gui.quick.viewmodels.trackers import TrackersViewModel
+from memanga.gui.tracker_service import Result
 from memanga.trackers.model import RemoteEntry, snapshot_record
 
 from .test_settings_kindle_vm import Events, Notifier, Worker
@@ -35,6 +37,10 @@ ACCOUNTS = {"anilist": 515151, "mal": 525252}
 # Connection ids are 32 hex digits, as the account store makes them.
 CONNECTIONS = {"anilist": "a" * 32, "mal": "b" * 32}
 SECRET = "https://anilist.co/manga/30001/typed-sentinel"
+# What the search finds for the series, by default.
+FOUND = [Match(TITLE, "Manga · 42 chapters", ref="30001"),
+         Match(f"{TITLE} (Light Novel)", "Light novel", ref="30002")]
+REASON = "AniList needs a new sign-in. Reconnect it in Settings → Trackers."
 
 
 class LinkService(Service):
@@ -47,6 +53,9 @@ class LinkService(Service):
 
     def unlink(self, title, provider):
         return self._new("unlink", title, provider)
+
+    def search(self, provider, text):
+        return self._new("search", provider, text)
 
 
 def iso(seconds_ago):
@@ -91,7 +100,7 @@ def world(qapp, config, state):
             toast=lambda text, kind="info", duration=None: toasts.append((text, kind)),
             on_reload=lambda method, order=0: reloads.append((method, order)))
         if matches is None:
-            matches = FakeTrackerMatches(sample_matches(title, None))
+            matches = FakeTrackerMatches(FOUND)
         vm = TrackersViewModel(controller, dialogs, None, clock=lambda: NOW,
                                open_url=opened.append, clipboard=Clipboard(), matches=matches)
         flow = vm.links_flow()
@@ -248,6 +257,7 @@ def test_open_chooses_the_step_by_the_pair(world):
     assert made.matches.finds == [("anilist", TITLE, None)]
     assert made.vm.title == "Link to AniList" and made.vm.provider == "anilist"
     assert [m["title"] for m in made.flow.matches] == [TITLE, f"{TITLE} (Light Novel)"]
+    assert made.flow.matches[0]["meta"] == "Manga · 42 chapters"
     made.flow.open("mal")  # one tracker dialog at a time
     assert made.dialogs.opened == ["tracker"]
     made.dialogs.close_top()
@@ -311,47 +321,128 @@ def test_a_plain_connect_still_closes_with_done(world):
     assert made.dialogs.stack == []
 
 
-# ── a sample entry ──────────────────────────────────────────────────
+# ── the found entries ───────────────────────────────────────────────
 
 def _files(*folders):
     return {path: path.read_bytes() for folder in folders
             for path in sorted(folder.rglob("*")) if path.is_file()}
 
 
-def test_a_sample_pick_writes_nothing(world, qapp, config, state):
+def test_a_pick_sends_the_ref_to_the_link_job(world, config, state):
     made = world(links={})
-    state.library.raise_read_elsewhere_upto(TITLE, 7)
+    before = _files(config.config_dir, state.config_dir)
+    made.flow.open("anilist")
+    assert made.flow.matches[1]["meta"] == "Light novel"
+    made.flow.pick(1)
+    assert made.service.last("link")[1:5] == (TITLE, "anilist", "30002", None)
+    assert made.vm.step == "link_working" and made.toasts == []
+    assert _files(config.config_dir, state.config_dir) == before
+    rid = link_rid(made)
+    made.config.set("manga", [entry({"anilist": 30002})])
+    made.service.post(rid, "linked", kind="link", changed=True)
+    made.deliver(rid)
+    assert made.toasts[-1] == ("Linked to AniList. Nothing was sent.", "success")
+    assert made.vm.step == "link_manage"
+    assert made.flow.card["synced"] == "id 30002"
+    assert rows(made)["anilist"]["button"] == "Manage"
+
+
+def test_unlink_after_a_pick_goes_through_the_service(world):
+    made = world(links={}, matches=FakeTrackerMatches([Match(TITLE, "Manga", ref="40001")]))
+    made.flow.open("mal")
+    made.flow.pick(0)
+    assert made.service.last("link")[1:5] == (TITLE, "mal", "40001", None)
+    rid = link_rid(made)
+    made.config.set("manga", [entry({"mal": 40001})])
+    made.service.post(rid, "linked", kind="link", changed=True)
+    made.deliver(rid)
+    assert made.vm.step == "link_manage"
+    made.flow.openSite()
+    assert made.opened == ["https://myanimelist.net/manga/40001"]
+    made.flow.askUnlink()
+    made.flow.unlink()
+    assert made.service.last("unlink")[1:3] == (TITLE, "mal")
+    assert made.vm.step == "link_working"
+
+
+def test_a_match_without_a_ref_cannot_be_picked(world, config, state):
+    made = world(links={}, matches=FakeTrackerMatches([Match(TITLE, "Manga")]))
     before = _files(config.config_dir, state.config_dir)
     made.flow.open("anilist")
     made.flow.pick(0)
-    assert made.vm.step == "link_manage"
-    assert made.toasts[-1] == ("Linked to AniList.", "success")
-    assert made.service.calls == []
+    assert made.service.calls == [] and made.toasts == []
+    assert made.vm.step == "link_pick"
     assert _files(config.config_dir, state.config_dir) == before
-    assert rows(made)["anilist"]["sub"] == "Linked · chapter 7 synced"
-    assert rows(made)["anilist"]["button"] == "Manage"
-    card = made.flow.card
-    assert card["line"] == "Chapter 7 · Reading" and card["synced"] == ""
-    assert card["state"] == ""
+    assert rows(made)["anilist"]["button"] == "Link"
+
+
+def test_a_failed_search_shows_its_reason(world):
+    fake = FakeTrackerMatches([])
+    fake.reason = REASON
+    made = world(links={}, matches=fake)
+    made.flow.open("anilist")
+    assert made.flow.note == REASON
+    assert made.flow.matches == [] and made.flow.searching is False
+    assert made.flow.text == "Pick the AniList entry that matches this series."
+    made.flow.enterInstead()
+    assert made.vm.step == "link_enter"
+
+
+def test_a_reason_is_not_shown_beside_matches_and_is_cleared_by_a_new_search(world):
+    fake = FakeTrackerMatches(FOUND)
+    fake.reason = REASON
+    made = world(links={}, matches=fake)
+    made.flow.open("anilist")
+    assert made.flow.note == "" and len(made.flow.matches) == 2
     made.dialogs.close_top()
-    assert _files(config.config_dir, state.config_dir) == before
-    again = world.make(qapp, config, state)
-    assert rows(again)["anilist"]["sub"] == "Not linked"
+    fake.matches = []
+    made.flow.open("anilist")
+    assert made.flow.note == REASON
+    made.dialogs.close_top()
+    fake.reason = ""
+    fake.hold = True
+    made.flow.open("anilist")
+    assert made.flow.note == "Looking on AniList…"
+    fake.release()
+    assert made.flow.note == "No matching entry was found on AniList."
 
 
-def test_a_sample_unlink_and_its_page(world):
-    made = world(links={}, title="Read & Along: Two")
-    made.flow.open("mal")
-    made.flow.pick(1)
-    made.flow.openSite()
-    assert made.opened == ["https://myanimelist.net/manga.php?q=Read%20%26%20Along%3A%20Two"]
-    made.flow.askUnlink()
-    assert made.flow.text.endswith("are removed.")
-    made.flow.unlink()
-    assert made.toasts[-1] == ("Unlinked from MyAnimeList. Nothing was sent.", "success")
-    assert made.service.calls == [] and made.vm.step == "link_pick"
-    assert links_mod.search_page("anilist", "A B") == \
-        "https://anilist.co/search/manga?search=A%20B"
+def test_a_late_answer_after_enter_instead_is_ignored(world):
+    made = world(links={})
+    made.matches.hold = True
+    made.flow.open("anilist")
+    made.flow.enterInstead()
+    assert made.matches.cancelled == [1]
+    made.matches.cancelled.clear()  # a seam that answers anyway
+    made.matches.release()
+    assert made.vm.step == "link_enter"
+    assert made.flow.matches == [] and made.flow._found == []
+
+
+def test_the_default_search_is_the_service_one(world):
+    made = world(links={})
+    vm = TrackersViewModel(made.controller, Dialogs(), None, clock=lambda: NOW,
+                           open_url=made.opened.append, clipboard=Clipboard())
+    try:
+        flow = vm.links_flow()
+        seam = flow._matches_seam
+        assert isinstance(seam, ServiceTrackerMatches) and seam._controller is made.controller
+        flow.watch(TITLE)
+        flow.open("anilist")
+        assert made.service.last("search")[1:3] == ("anilist", TITLE)
+        assert flow.searching is True
+        rid = made.service.last("search")[-1]
+        row = {"id": 30001, "titles": [TITLE], "format": "MANGA", "total": 42,
+               "cover_url": None}
+        made.service.mail.setdefault(rid, []).append(Result(
+            rid, "search", "found", None, "anilist", {"provider": "anilist", "matches": [row]}))
+        made.deliver(rid)
+        assert [(m["title"], m["meta"]) for m in flow.matches] == [
+            (TITLE, "Manga · 42 chapters")]
+        flow.pick(0)
+        assert made.service.last("link")[1:5] == (TITLE, "anilist", "30001", None)
+    finally:
+        vm.close()
 
 
 def test_a_match_with_a_ref_is_a_real_link(world):
@@ -520,7 +611,7 @@ def test_close_after_the_job_started_waits_for_the_result(world):
 
 
 def test_closing_forgets_the_search_and_the_text(world):
-    made = world(links={}, matches=FakeTrackerMatches(sample_matches(TITLE, None)))
+    made = world(links={}, matches=FakeTrackerMatches(FOUND))
     made.matches.hold = True
     made.flow.open("anilist")
     assert made.flow.searching is True and made.flow.note == "Looking on AniList…"

@@ -6,9 +6,9 @@ and ids are invented."""
 
 from __future__ import annotations
 
-from .test_detail_trackers_card import MAL_ID, TITLE, links  # noqa: F401
+from .test_detail_trackers_card import LIBRARY, MAL_ID, TITLE, links  # noqa: F401
 from .test_edit_series_dialog import wait_dialog
-from .test_library_shelf import _activate, _click, _key, _type
+from .test_library_shelf import _activate, _click, _key, _laid_out, _scene, _type
 from .test_settings_general import _focused
 from .test_tracker_dialog import _step
 
@@ -45,17 +45,28 @@ def test_the_card_without_a_connection(qtbot, links, quick_window, find,  # noqa
         {"trackerCancel", "linkUnlinkGo"}
 
 
-def test_a_sample_link_has_no_synced_line(qtbot, links, quick_window, find,  # noqa: F811
-                                          named_items):
+def _link_calls(links):  # noqa: F811
+    return [call for call in links.service.calls if call[0] == "link"]
+
+
+def test_a_click_on_an_entry_links_it(qtbot, links, quick_window, find,  # noqa: F811
+                                      named_items):
     dialog = _open(qtbot, quick_window, find, links, "anilist")
     body = _step(qtbot, dialog, find, "link_pick")
     (first,) = named_items(body, "linkMatch_0")
     _click(quick_window, first)
+    _step(qtbot, dialog, find, "link_working")
+    [call] = _link_calls(links)
+    assert call[1:5] == (TITLE, "anilist", "30001", None)
+    links.config.set("manga", [{**LIBRARY[0], "trackers": {"mal": {"id": MAL_ID},
+                                                           "anilist": {"id": 30001}}}])
+    links.service.post(call[-1], "linked", kind="link", changed=True)
+    links.deliver()
     body = _step(qtbot, dialog, find, "link_manage")
-    assert _visible(body, find, "linkSync", "linkConnect") == {"linkSync"}
-    assert find(body, "linkSynced").property("visible") is False
-    assert find(body, "linkLine").property("text") == "Reading"
-    assert links.service.calls == []
+    synced = find(body, "linkSynced")
+    qtbot.waitUntil(lambda: synced.property("visible") is True, timeout=2000)
+    assert synced.property("text") == "id 30001"
+    assert links.toasts[-1] == ("Linked to AniList. Nothing was sent.", "success")
 
 
 # 21
@@ -75,8 +86,43 @@ def test_picking_with_the_keyboard(qtbot, links, quick_window, find,  # noqa: F8
     _key(quick_window, Qt.Key.Key_Tab)
     qtbot.waitUntil(lambda: _focused(quick_window) == "linkMatch_1", timeout=2000)
     _key(quick_window, Qt.Key.Key_Return)
-    _step(qtbot, dialog, find, "link_manage")
-    assert links.toasts[-1] == ("Linked to AniList.", "success")
+    _step(qtbot, dialog, find, "link_working")
+    assert [call[3] for call in _link_calls(links)] == ["30002"]
+
+
+def test_an_empty_search_shows_its_reason(qtbot, links, quick_window, find,  # noqa: F811
+                                          assert_quiet):
+    reason = "AniList needs a new sign-in. Reconnect it in Settings → Trackers."
+    links.matches.matches = []
+    links.matches.reason = reason
+    dialog = _open(qtbot, quick_window, find, links, "anilist")
+    body = _step(qtbot, dialog, find, "link_pick")
+    note = find(body, "linkNote")
+    qtbot.waitUntil(lambda: note.property("visible") is True, timeout=2000)
+    assert note.property("text") == reason
+    assert find(body, "linkSearching").property("visible") is False
+    _activate(qtbot, quick_window)
+    qtbot.waitUntil(lambda: _focused(quick_window) == "linkEnterInstead", timeout=2000)
+    assert_quiet(quick_window)
+
+
+def test_five_entries_fit_the_window(qtbot, links, quick_window, find,  # noqa: F811
+                                     named_items):
+    from memanga.gui.quick.seams.tracker_matches import Match
+
+    links.matches.matches = [Match(f"{TITLE} {n}", "Manga · 12 chapters", ref=str(30001 + n))
+                             for n in range(5)]
+    dialog = _open(qtbot, quick_window, find, links, "anilist")
+    body = _step(qtbot, dialog, find, "link_pick")
+    _laid_out(quick_window)
+    entries = [named_items(body, f"linkMatch_{n}")[0] for n in range(5)]
+    instead = find(body, "linkEnterInstead")
+    cancel = find(dialog, "trackerCancel")
+    assert instead.property("visible") is True and cancel.property("visible") is True
+    height = quick_window.window.height()
+    assert _scene(entries[0]).y() >= 0
+    assert _scene(instead).y() + instead.property("height") <= height
+    assert _scene(cancel).y() + cancel.property("height") <= height
 
 
 def test_enter_instead_from_the_pick(qtbot, links, quick_window, find):  # noqa: F811

@@ -39,6 +39,15 @@ def test_build_backend_wiring(qapp, config, state, no_threads):
         controller.shutdown()
 
 
+def test_the_request_router_uses_the_service(qapp, config, state, no_threads):
+    controller = launch.build_backend(config, state, Toasts())
+    try:
+        assert controller.trackers is not None
+        assert controller.tracker_requests._service is controller.trackers
+    finally:
+        controller.shutdown()
+
+
 def test_tracker_service_follows_the_controller(qapp, config, state, no_threads,
                                                 isolated_home):
     from memanga.config import Config
@@ -645,3 +654,31 @@ def test_the_run_starts_the_work_folder_before_the_controller():
     source = inspect.getsource(launch._run)
     assert source.index("start_work_folder(services)") \
         < source.index("services.controller.start()")
+
+
+# The link dialog's entries come from the tracker service's search.
+def test_the_tracker_search_is_the_service_one(qapp, config, state, qsettings, no_threads):
+    from memanga.gui.quick import runtime
+    from memanga.gui.quick.seams.tracker_matches import ServiceTrackerMatches
+
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        seam = services.seams.tracker_matches
+        assert isinstance(seam, ServiceTrackerMatches)
+        assert seam._controller is services.controller
+        assert services.tracker_accounts.links_flow()._matches_seam is seam
+        assert runtime.stub_seams(services) == []
+    finally:
+        services.tracker_accounts.close()
+        services.shell.close()
+        services.library.close()
+        services.search.close()
+        services.downloads.close()
+        services.scraper_updates.close()
+        services.sources.close()
+        services.add_manga.close()
+        services.edit_series.close()
+        services.remove_series.close()
+        services.detail.close()
+        services.reader.close()
+        services.controller.shutdown()

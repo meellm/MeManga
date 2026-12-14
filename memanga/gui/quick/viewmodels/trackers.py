@@ -30,7 +30,7 @@ from ... import tracker_texts as TT
 from ..core import settings_trackers
 from ..core.guard import guarded
 from ..core.weak import WeakCall
-from ..seams.tracker_matches import SampleTrackerMatches
+from ..seams.tracker_matches import ServiceTrackerMatches
 from .tracker_connect import TrackerConnectFlow, redirect_uri
 from .tracker_links import TrackerLinksFlow
 from .tracker_links import PREFIX as LINK_PREFIX
@@ -109,7 +109,7 @@ class TrackersViewModel(QObject):
                                            clipboard=self._clipboard_of, parent=self)
         self._sync = TrackerSyncFlow(self, controller, clock=clock, parent=self)
         self._links = TrackerLinksFlow(
-            self, controller, matches if matches is not None else SampleTrackerMatches(),
+            self, controller, matches if matches is not None else ServiceTrackerMatches(controller),
             clock=clock, open_url=self._open_url, parent=self)
         self._handlers: list[tuple[str, Callable]] = []
         if controller is not None:

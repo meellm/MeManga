@@ -54,6 +54,7 @@ from .seams import Seams
 from .seams.add_by_name import SearchAddByName
 from .seams.read_online import SourceReadOnline
 from .seams.scraper_updates import ReleaseScraperUpdates
+from .seams.tracker_matches import ServiceTrackerMatches
 from .platform.pickers import NativePickers
 from .viewmodels.add_manga import AddMangaViewModel
 from .viewmodels.browser_install import BrowserInstallViewModel
@@ -224,7 +225,8 @@ def build_services(config, state, settings=None, *, backend: bool = False,
     services.seams = Seams(add_by_name=SearchAddByName(services.controller),
                            read_online=SourceReadOnline(services.controller),
                            scraper_updates=ReleaseScraperUpdates(
-                               services.controller, services.settings, opener=_open_url))
+                               services.controller, services.settings, opener=_open_url),
+                           tracker_matches=ServiceTrackerMatches(services.controller))
     services.shell = ShellViewModel(services.controller)
     services.library = LibraryViewModel(services.controller, services.nav,
                                         read_online=services.seams.read_online)

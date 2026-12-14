@@ -36,6 +36,9 @@ class LinkService(Service):
     def unlink(self, title, provider):
         return self._new("unlink", title, provider)
 
+    def search(self, provider, text):
+        return self._new("search", provider, text)
+
 
 @pytest.fixture
 def links(quick_services, tmp_path):
@@ -43,7 +46,7 @@ def links(quick_services, tmp_path):
     connected) and the tracker view-model over the same config and state,
     installed before the window is built; the dark theme."""
     from memanga.gui.quick.core.tracker_requests import TrackerRequests
-    from memanga.gui.quick.seams.tracker_matches import FakeTrackerMatches, sample_matches
+    from memanga.gui.quick.seams.tracker_matches import FakeTrackerMatches, Match
     from memanga.gui.quick.viewmodels.trackers import TrackersViewModel
     from memanga.state import State
 
@@ -53,7 +56,8 @@ def links(quick_services, tmp_path):
                                    connection_id="a" * 32, auth_state="ok")
     series = install(quick_services, state, LIBRARY)
     service, toasts, opened = LinkService(), [], []
-    matches = FakeTrackerMatches(sample_matches(TITLE, None))
+    matches = FakeTrackerMatches([Match(TITLE, "Manga · 12 chapters", ref="30001"),
+                                  Match(f"{TITLE} (Light Novel)", "Light novel", ref="30002")])
     controller = SimpleNamespace(
         config=series.controller.config, state=state, events=series.controller.events,
         trackers=service, tracker_requests=TrackerRequests(service),
