@@ -14,7 +14,7 @@ from .add_by_name import SearchAddByName
 from .languages import Languages
 from .read_online import SourceReadOnline
 from .scraper_updates import ReleaseScraperUpdates
-from .tracker_matches import SampleTrackerMatches
+from .tracker_matches import ServiceTrackerMatches
 
 
 @dataclass
@@ -25,7 +25,7 @@ class Seams:
     add_by_name: object = field(default_factory=SearchAddByName)
     read_online: object = field(default_factory=SourceReadOnline)
     scraper_updates: object = field(default_factory=ReleaseScraperUpdates)
-    tracker_matches: object = field(default_factory=SampleTrackerMatches)
+    tracker_matches: object = field(default_factory=ServiceTrackerMatches)
 
     def stubs(self) -> list[str]:
         """The names of the seams still shipped as samples, in field order."""

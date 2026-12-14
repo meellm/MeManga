@@ -963,6 +963,25 @@ def link_failure_text(code: Optional[str], provider: Any, data: Dict[str, Any]) 
     return f"Something went wrong ({data.get('error') or 'error'}). Nothing was changed."
 
 
+def search_failure_text(code: Optional[str], provider: Any, data: Dict[str, Any]) -> str:
+    """Why a search for a series' entry gave nothing: fixed sentences and a
+    class name only."""
+    name = label(provider)
+    if code == "not_connected":
+        return f"{name} is not connected."
+    if code == "sign_in":
+        return f"{name} needs a new sign-in. Reconnect it in Settings → Trackers."
+    if code == "settings":
+        return f"{name} cannot be used with the saved client ID."
+    if code == "try_later":
+        return f"{name} asked MeManga to wait. Try again later."
+    if code == "unreachable":
+        return f"{name} could not be reached."
+    if code == "busy":
+        return SYNC_BUSY
+    return f"{name} could not be searched ({data.get('error') or 'error'})."
+
+
 def mode_hint(facts: Any) -> str:
     """What the series' mode does next. "Auto" sentences say what the next
     check downloads, and that a first batch that looks too large is held."""

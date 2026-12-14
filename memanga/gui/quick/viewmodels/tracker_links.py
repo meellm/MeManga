@@ -8,9 +8,9 @@ time (``tracker_detail.pair_views``); they hold no account name, account
 id or token fact. Link and unlink are the tracker service's offline jobs,
 whose results come through the controller's request router.
 
-The list of matching entries comes from the ``tracker_matches`` seam. A
-picked entry without a ``ref`` (the shipped sample) is linked in memory
-only, for this session: nothing is written and nothing is sent for it.
+The list of matching entries comes from the ``tracker_matches`` seam; a
+picked entry's ``ref`` goes to the service's link job. When the list is
+empty the seam's ``reason`` says why.
 
 Secrets: the id or address a user types is handed to the service and
 kept only until a replace question is answered; it is never shown again,
@@ -26,7 +26,6 @@ import time
 import weakref
 from datetime import datetime
 from typing import Any, Callable
-from urllib.parse import quote
 
 from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
@@ -34,7 +33,6 @@ from PySide6.QtQml import QmlElement, QmlUncreatable
 from ... import tracker_service as TS
 from ... import tracker_texts as TT
 from ...tracker_detail import WAITING, pair_view, pair_views
-from ..core import strings
 from ..core.guard import guarded
 from ..core.weak import WeakCall
 from . import detail_facts
@@ -54,15 +52,11 @@ EVENTS = (TS.EVENT_ACCOUNTS_CHANGED, TS.EVENT_FINISHED, "library_updated", "chap
 PICK_TEXT = "Pick the {} entry that matches this series."
 SEARCHING = "Looking on {}…"
 NO_MATCH = "No matching entry was found on {}."
-SAMPLE_TOAST = "Linked to {}."
-SAMPLE_LINE = "{}: linked for this session only. Nothing is sent."
 NOT_CONNECTED = "{} is not connected."
 NOT_READ = "Not read from {} yet."
 DAMAGED = "The stored details cannot be read."
 LAST_SYNCED = "Last synced {}"
 LINK, MANAGE_LABEL = "Link", "Manage"
-SEARCH_PAGES = {"anilist": "https://anilist.co/search/manga?search={}",
-                "mal": "https://myanimelist.net/manga.php?q={}"}
 # The row's line under the tracker's name, by sync state of a linked pair.
 SUBS = {"queued": "Linked · queued to send", "needs_attention": "Linked · needs attention",
         "failed": "Linked · needs attention", "damaged": "Linked · not read yet"}
@@ -74,15 +68,8 @@ def _value(name: str) -> Callable[[Any], Any]:
     return get
 
 
-def search_page(provider: str, title: str) -> str:
-    """The tracker's search page for ``title``, the title encoded."""
-    return SEARCH_PAGES[provider].format(quote(str(title), safe=""))
-
-
-def row_sub(view: Any, sample: bool = False) -> str:
+def row_sub(view: Any) -> str:
     """The row's one-line state (the table of the series page)."""
-    if sample and not view.linked:
-        return f"Linked · chapter {view.here} synced" if view.here else "Linked"
     if not view.linked:
         return "Not linked" if view.connected else "Account not connected"
     if not view.connected:
@@ -120,8 +107,6 @@ class TrackerLinksFlow(QObject):
         self._open_url = open_url
         self._closed = False
         self._watched = ""
-        # (title, provider) linked to a sample entry, this session only.
-        self._sample_links: set[tuple[str, str]] = set()
         self._handlers: list[tuple[str, Callable]] = []
         self._reset()
         if controller is not None:
@@ -217,7 +202,7 @@ class TrackerLinksFlow(QObject):
         self._reset()
         self._title, self._provider = self._watched, provider
         view = pair_view(entry, self._controller.state, provider)
-        if not view.linked and not self._sample(view) and not view.connected:
+        if not view.linked and not view.connected:
             # D4: connect first, then pick.
             if not owner.begin_connect(provider, "link"):
                 self._reset()
@@ -236,11 +221,6 @@ class TrackerLinksFlow(QObject):
         match = self._found[index]
         if match.ref:
             self._request(LINK_JOB, match.ref, None)
-            return
-        # A sample entry: linked in memory only; nothing written or sent.
-        self._sample_links.add((self._title, self._provider))
-        self._toast(SAMPLE_TOAST.format(TT.label(self._provider)), "success")
-        self._go(MANAGE)
 
     @Slot()
     @guarded
@@ -293,13 +273,6 @@ class TrackerLinksFlow(QObject):
     def unlink(self) -> None:
         if self._step != UNLINK or self._rid is not None:
             return
-        key = (self._title, self._provider)
-        view = self._view()
-        if key in self._sample_links and (view is None or not view.linked):
-            self._sample_links.discard(key)
-            self._toast(TT.unlink_toast(self._provider, True), "success")
-            self._after_unlink()
-            return
         self._request(UNLINK_JOB, None, None)
 
     @Slot()
@@ -310,8 +283,6 @@ class TrackerLinksFlow(QObject):
             return
         if view.url:
             self._open_url(view.url)
-        elif self._sample(view):
-            self._open_url(search_page(self._provider, self._title))
 
     @Slot()
     @guarded
@@ -379,7 +350,6 @@ class TrackerLinksFlow(QObject):
         if step == "linked":
             self._typed = ""
             self._replace_id = None
-            self._sample_links.discard((self._title, self._provider))
             self._toast(TT.link_toast(self._provider, data), "success")
             self._go(MANAGE)
         elif step == "unlinked":
@@ -406,6 +376,8 @@ class TrackerLinksFlow(QObject):
             return
         self._find_token = None
         self._found = list(found or [])
+        self._find_reason = "" if self._found else \
+            str(getattr(self._matches_seam, "reason", "") or "")
         self._publish()
 
     def _on_facts_changed(self, _data: Any = None) -> None:
@@ -433,6 +405,7 @@ class TrackerLinksFlow(QObject):
         self._question = ""
         self._find_token: int | None = None
         self._found: list = []
+        self._find_reason = ""  # why the last search found nothing, "" when none matched
 
     def _service(self) -> Any:
         return getattr(self._controller, "trackers", None)
@@ -451,15 +424,11 @@ class TrackerLinksFlow(QObject):
             return None
         return pair_view(entry, self._controller.state, self._provider)
 
-    def _sample(self, view: Any) -> bool:
-        """A sample link counts while no real one exists."""
-        return not view.linked and (self._title, view.provider) in self._sample_links
-
     def _go_by_pair(self) -> None:
         view = self._view()
         if view is None:
             return
-        if view.linked or self._sample(view):
+        if view.linked:
             self._go(MANAGE)
         else:
             self._start_find()
@@ -478,6 +447,7 @@ class TrackerLinksFlow(QObject):
     def _start_find(self) -> None:
         self._cancel_find()
         self._found = []
+        self._find_reason = ""
         state = self._controller.state
         count = getattr(state, "get_available_chapter_count", None)
         try:
@@ -542,15 +512,11 @@ class TrackerLinksFlow(QObject):
         rows = []
         for view in pair_views(entry, self._controller.state):
             name = TT.label(view.provider)
-            sample = not view.linked and (self._watched, view.provider) in self._sample_links
-            linked = view.linked or sample
-            if sample:
-                description = SAMPLE_LINE.format(name)
-            else:
-                state = TT.pair_state(view) if view.linked else ""
-                description = f"{TT.pair_line(view)} {state}".strip()
+            linked = view.linked
+            state = TT.pair_state(view) if linked else ""
+            description = f"{TT.pair_line(view)} {state}".strip()
             rows.append({"provider": view.provider, "name": name,
-                         "sub": row_sub(view, sample),
+                         "sub": row_sub(view),
                          "button": MANAGE_LABEL if linked else LINK,
                          "buttonName": f"Manage {name}" if linked else TT.link_name(view.provider),
                          "linked": linked, "description": description})
@@ -561,30 +527,25 @@ class TrackerLinksFlow(QObject):
         if view is None or self._step != MANAGE:
             return {}
         name = TT.label(self._provider)
-        if self._sample(view):
-            status = strings.status_label(entry.get("status"))
-            line = f"Chapter {view.here} · {status}" if view.here else status
-            synced, state = "", ""
+        if view.record == "damaged":
+            line = DAMAGED
+        elif view.record == "snapshot":
+            line = f"Chapter {view.progress}"
+            if view.total:
+                line += f" of {view.total}"
+            line = f"{line} · {TT._tracker_status(view)}"
         else:
-            if view.record == "damaged":
-                line = DAMAGED
-            elif view.record == "snapshot":
-                line = f"Chapter {view.progress}"
-                if view.total:
-                    line += f" of {view.total}"
-                line = f"{line} · {TT._tracker_status(view)}"
-            else:
-                line = NOT_READ.format(name)
-            parts = []
-            when = detail_facts.parse_time(view.fetched_at) if view.fetched_at else None
-            if when is not None:
-                ago = detail_facts.relative(when, datetime.fromtimestamp(self._clock()))
-                if ago:
-                    parts.append(LAST_SYNCED.format(ago))
-            if view.media_id is not None:
-                parts.append(f"id {view.media_id}")
-            synced = " · ".join(parts)
-            state = TT.pair_state(view) if view.connected else NOT_CONNECTED.format(name)
+            line = NOT_READ.format(name)
+        parts = []
+        when = detail_facts.parse_time(view.fetched_at) if view.fetched_at else None
+        if when is not None:
+            ago = detail_facts.relative(when, datetime.fromtimestamp(self._clock()))
+            if ago:
+                parts.append(LAST_SYNCED.format(ago))
+        if view.media_id is not None:
+            parts.append(f"id {view.media_id}")
+        synced = " · ".join(parts)
+        state = TT.pair_state(view) if view.connected else NOT_CONNECTED.format(name)
         return {"title": self._title, "coverUrl": str(entry.get("cover_url") or ""),
                 "line": line, "synced": synced, "state": state,
                 "connected": view.connected, "openLabel": f"Open on {name}",
@@ -614,7 +575,7 @@ class TrackerLinksFlow(QObject):
         note = ""
         if self._step == PICK:
             note = SEARCHING.format(name) if searching else \
-                (NO_MATCH.format(name) if not self._found else "")
+                ("" if self._found else (self._find_reason or NO_MATCH.format(name)))
         cover = str((entry or {}).get("cover_url") or "")
         return {
             "rows": self._rows(),

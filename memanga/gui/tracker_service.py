@@ -38,6 +38,12 @@ Jobs:
   A replace is a second request with the id it replaces, checked on this
   thread. They go to the front of the queue like the account jobs, but
   automatic jobs are not held for them.
+- ``search``: the entries of one tracker whose title matches a text, for
+  picking the one to link. One request with the account's client inside a
+  short budget; stores nothing but connection upkeep. Not one of the "one
+  tracker action at a time" requests: it never makes another request
+  ``busy``. It waits behind a running job and goes before waiting
+  automatic ones.
 - Account jobs for Settings → Trackers: ``status`` (the keyring facts),
   ``verify`` (the identity request and, for the same or a first account,
   the save), ``commit`` (the save after an account switch was confirmed)
@@ -122,6 +128,7 @@ IMPORT_FETCH = "import_fetch"
 IMPORT_APPLY = "import_apply"
 LINK = "link"
 UNLINK = "unlink"
+SEARCH = "search"
 _ACCOUNT_JOBS = (VERIFY, COMMIT, DISCONNECT)
 # Jobs that go to the front of the queue and end a running drain.
 _FRONT_JOBS = _ACCOUNT_JOBS + (
@@ -146,6 +153,7 @@ KIND_DISCONNECT = "disconnect"
 KIND_SYNC = "sync"
 KIND_IMPORT = "import"
 KIND_LINK = "link"  # Link and Unlink on the Detail page
+KIND_SEARCH = "search"  # entries matching a title, for the link dialog
 # Requests during which no automatic job starts.
 _HOLDING_KINDS = (KIND_SYNC, KIND_IMPORT)
 STEP_STATUS = "status"
@@ -164,6 +172,7 @@ STEP_PLAN = "plan"  # import: the session is ready (import_session)
 STEP_REFUSED = "refused"  # import: the engine refused Import; still open
 STEP_LINKED = "linked"  # link: {id, changed, replaced}
 STEP_UNLINKED = "unlinked"  # unlink: {removed}
+STEP_FOUND = "found"  # search: {provider, matches: [{id, titles, format, total, cover_url}]}
 CANCELLED = "cancelled"
 TIMED_OUT = "timed_out"
 NOT_ACCEPTED = "not_accepted"
@@ -198,6 +207,10 @@ CHANGED = "changed"  # the link is not the one a replace was about
 GONE = "gone"  # the series is not in the library
 LOAD_ERROR = "load_error"
 FILES = "files"
+# A search: seconds for its requests, the longest pacing pause, results asked.
+SEARCH_SECONDS = 10.0
+SEARCH_MAX_WAIT = 3.0
+SEARCH_LIMIT = 5
 _PLAN_KEYS = ("providers", "truncated", "read_at", "counts", "totals")
 
 _PAIR_KEYS = ("title", "provider", "outcome", "progress", "at_total", "completed_there")
@@ -240,8 +253,8 @@ def _secret(text: Any) -> None:
 
 @dataclass(frozen=True, eq=False, repr=False)
 class Result:
-    """One step of a request. ``kind`` is ``status``, ``connect`` or
-    ``disconnect``; ``code`` is set for a failure; ``data`` holds what the
+    """One step of a request. ``kind`` is ``status``, ``connect``,
+    ``disconnect``, ``sync``, ``import``, ``link`` or ``search``; ``code`` is set for a failure; ``data`` holds what the
     step reports (for a connect, the account name). The repr shows the
     request, kind and step only."""
 
@@ -285,6 +298,7 @@ class _Request:
         self.sync_stop = threading.Event()  # Stop, or the dialog closed
         self.apply_args: Any = None  # (pull, push, held rows) once asked
         self.providers: Tuple[str, ...] = ()  # an import's trackers to read
+        self.query = ""  # a search's text (a library title)
 
     def forget(self) -> None:
         self.text = self.pasted = None
@@ -683,6 +697,27 @@ class TrackerService:
         (``unlinked`` result), offline. ``busy`` as for :meth:`link`."""
         return self._link_request(UNLINK, title, provider, None, None)
 
+    def search(self, provider: str, text: Any) -> int:
+        """The entries on ``provider`` whose title matches ``text``:
+        ``found`` with at most SEARCH_LIMIT ``matches``, or ``failed`` with
+        a code. Not a tracker action: other requests are never ``busy``
+        because of it, and it is accepted while one is open. Refused at
+        once with ``busy`` while the service is paused. Reads no state:
+        the job's first step is the account check (``not_connected``,
+        before any keyring read or request), so a job holding the
+        library locks never holds up the caller."""
+        if provider not in _LABELS:
+            raise ValueError("unknown tracker")
+        with self._lock:
+            req = self._new_locked(KIND_SEARCH, provider)
+            req.query = text if isinstance(text, str) else ""
+            paused = self._paused
+        if paused:
+            self._end(req, STEP_FAILED, BUSY, {"provider": provider})
+        else:
+            self._enqueue(SEARCH, None, KIND_SEARCH, rid=req.rid, ahead=True)
+        return req.rid
+
     def _link_request(
         self,
         job: str,
@@ -861,6 +896,7 @@ class TrackerService:
         *,
         rid: Optional[int] = None,
         front: bool = False,
+        ahead: bool = False,
     ) -> bool:
         with self._lock:
             if self._closed:
@@ -875,6 +911,12 @@ class TrackerService:
                 # stops between series.
                 self._jobs.appendleft(job)
                 self._interrupt.set()
+            elif ahead:
+                # A search: before the waiting automatic jobs, and a
+                # running drain is left to end.
+                at = next((n for n, waiting in enumerate(self._jobs)
+                           if waiting[0] in _AUTOMATIC_JOBS), len(self._jobs))
+                self._jobs.insert(at, job)
             else:
                 self._jobs.append(job)
             if self._thread is None:
@@ -947,7 +989,7 @@ class TrackerService:
         self, kind: str, title: Optional[str], reason: str, rid: Optional[int] = None
     ) -> None:
         if kind in (STATUS, VERIFY, COMMIT, DISCONNECT, SYNC_PREVIEW, SYNC_APPLY,
-                    IMPORT_FETCH, IMPORT_APPLY, LINK, UNLINK):
+                    IMPORT_FETCH, IMPORT_APPLY, LINK, UNLINK, SEARCH):
             with self._lock:
                 req = self._requests.get(rid) if rid is not None else None
                 if req is None or req.cancelled or self._closed:
@@ -963,6 +1005,7 @@ class TrackerService:
                 IMPORT_APPLY: self._import_apply_job,
                 LINK: self._link_job,
                 UNLINK: self._unlink_job,
+                SEARCH: self._search_job,
             }[kind](req)
             return
         config, state = self._get_config(), self._get_state()
@@ -1529,6 +1572,36 @@ class TrackerService:
         if removed:
             self._events.publish("library_updated", {"action": "tracker_link", "title": title})
 
+    def _search_job(self, req: _Request) -> None:
+        """One search with the account's client. Without an account it
+        ends ``not_connected`` before any keyring read or request. Stores
+        nothing but connection upkeep; a cancelled search posts nothing."""
+        config, state = self._get_config(), self._get_state()
+        provider = req.provider
+        assert provider is not None
+        try:
+            from ..trackers import importer
+            from ..trackers.http import Budget
+
+            opened = importer.open_client(
+                config, state, provider, self._token_store,
+                transport=self._transport(provider),
+            )
+            budget = Budget(SEARCH_SECONDS, max_wait=SEARCH_MAX_WAIT,
+                            clock=self._monotonic)
+            found = opened.client.search_manga(
+                req.query, limit=SEARCH_LIMIT, budget=budget
+            )
+            rows = [row for row in map(search_row, found) if row is not None]
+        except Exception as e:
+            if self._gone(req):
+                return
+            code, data = _import_read_failure(e, provider)
+            logger.info("Tracker search did not finish (%s)", data["error"])
+            self._end(req, STEP_FAILED, code, data)
+            return
+        self._end(req, STEP_FOUND, None, {"provider": provider, "matches": rows})
+
     # ── Sign-in thread (MyAnimeList) ───────────────────────────────────
 
     def _mal_signin(self, req: _Request, listen: bool) -> None:
@@ -1706,6 +1779,14 @@ def import_done_payload(result: Any, state: Any) -> Dict[str, Any]:
         "config_saved": result.config_saved,
         "state_saved": result.state_saved,
     }
+
+
+def search_row(info: Any) -> Optional[Dict[str, Any]]:
+    """One search result as plain values; None without an id or a title."""
+    if info.media_id is None or not info.titles:
+        return None
+    return {"id": info.media_id, "titles": list(info.titles), "format": info.format,
+            "total": info.total, "cover_url": info.cover_url}
 
 
 def pair_payload(pair: Any) -> Dict[str, Any]:
