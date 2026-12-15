@@ -300,7 +300,9 @@ memanga setup
 `memanga setup` prepares the first run, as described
 [above](#command-line-from-source). For the desktop app, install the `gui`
 extra, for example `pipx install "memanga[gui]"`, and start it with
-`memanga --gui`.
+`memanga --gui`. The extra needs PySide6 6.8.0.2 or newer. When an older
+PySide6 is installed, the app exits with a message that says how to install
+a newer one.
 
 ## Third-party licenses
 

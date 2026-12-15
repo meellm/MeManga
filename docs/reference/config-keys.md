@@ -23,7 +23,7 @@ Where downloaded chapters are saved, in which format, and what happens after a c
 
 - **Type:** one of `local`, `email`
 - **Default:** `local`
-- **Change it:** in the desktop app, Settings → General; `memanga config` (asks questions); `memanga config set delivery.mode VALUE`.
+- **Change it:** in the desktop app, Settings → Kindle & email; `memanga config` (asks questions); `memanga config set delivery.mode VALUE`.
 
 ### delivery.download_dir
 
@@ -39,7 +39,7 @@ With email delivery, delete a chapter's file once it has been sent. A file that 
 
 - **Type:** `true` or `false`
 - **Default:** `false`
-- **Change it:** in the desktop app, Settings → Kindle / Email; `memanga config` (asks questions); `memanga config set delivery.delete_after_send VALUE`.
+- **Change it:** in the desktop app, Settings → Kindle & email; `memanga config` (asks questions); `memanga config set delivery.delete_after_send VALUE`.
 
 ### delivery.output_format
 
@@ -91,7 +91,7 @@ Your Kindle's Send to Kindle email address.
 
 - **Type:** text
 - **Default:** empty
-- **Change it:** in the desktop app, Settings → Kindle / Email; `memanga config` (asks questions); `memanga config set email.kindle_email VALUE`.
+- **Change it:** in the desktop app, Settings → Kindle & email; `memanga config` (asks questions); `memanga config set email.kindle_email VALUE`.
 
 ### email.sender_email
 
@@ -99,7 +99,7 @@ The address the emails are sent from. It has to be on the list of approved sende
 
 - **Type:** text
 - **Default:** empty
-- **Change it:** in the desktop app, Settings → Kindle / Email; `memanga config` (asks questions); `memanga config set email.sender_email VALUE`.
+- **Change it:** in the desktop app, Settings → Kindle & email; `memanga config` (asks questions); `memanga config set email.sender_email VALUE`.
 
 ### email.smtp_server
 
@@ -107,7 +107,7 @@ The mail server that sends the emails.
 
 - **Type:** text, not empty
 - **Default:** `smtp.gmail.com`
-- **Change it:** in the desktop app, Settings → Kindle / Email; `memanga config set email.smtp_server VALUE`.
+- **Change it:** in the desktop app, Settings → Kindle & email; `memanga config set email.smtp_server VALUE`.
 
 ### email.smtp_port
 
@@ -115,7 +115,7 @@ The port of the mail server.
 
 - **Type:** whole number from 1 to 65535
 - **Default:** `587`
-- **Change it:** in the desktop app, Settings → Kindle / Email; `memanga config set email.smtp_port VALUE`.
+- **Change it:** in the desktop app, Settings → Kindle & email; `memanga config set email.smtp_port VALUE`.
 
 ### email.smtp_tls
 
@@ -123,7 +123,7 @@ How the connection to the mail server is encrypted. `auto` uses implicit TLS on 
 
 - **Type:** one of `auto`, `starttls`, `implicit`
 - **Default:** `auto`
-- **Change it:** `memanga config set email.smtp_tls VALUE`.
+- **Change it:** in the desktop app, Settings → Kindle & email; `memanga config set email.smtp_tls VALUE`.
 
 ### email.smtp_timeout
 
@@ -131,7 +131,7 @@ Seconds to wait for the mail server at each step of sending.
 
 - **Type:** whole number from 1 to 600
 - **Default:** `60`
-- **Change it:** `memanga config set email.smtp_timeout VALUE`.
+- **Change it:** in the desktop app, Settings → Kindle & email; `memanga config set email.smtp_timeout VALUE`.
 
 ### email.max_email_mb
 
@@ -139,7 +139,7 @@ The largest email your mail provider accepts, in MB. A PDF that does not fit is 
 
 - **Type:** whole number from 10 to 50
 - **Default:** `25`
-- **Change it:** `memanga config set email.max_email_mb VALUE`.
+- **Change it:** in the desktop app, Settings → Kindle & email; `memanga config set email.max_email_mb VALUE`.
 
 ### email.app_password
 
@@ -148,7 +148,7 @@ The password for the mail server, usually an app password. Leave it empty here: 
 - **Type:** text
 - **Default:** empty
 - **Secret:** `memanga config show` and `memanga config get` never print it.
-- **Change it:** in the desktop app, Settings → Kindle / Email; `memanga config` (asks questions); `memanga config set email.app_password` (asks for it, or reads it from standard input with `-`).
+- **Change it:** in the desktop app, Settings → Kindle & email; `memanga config` (asks questions); `memanga config set email.app_password` (asks for it, or reads it from standard input with `-`).
 
 ### email.kindle_scope
 
@@ -156,7 +156,7 @@ Which manga are sent: `all` sends every manga, `selected` only the manga whose K
 
 - **Type:** one of `all`, `selected`
 - **Default:** not in a new config file. While it is missing, every manga without a choice of its own is sent. Turning email delivery on in the desktop app or with `memanga config` asks which to use; `memanga config set delivery.mode email` stores `selected`.
-- **Change it:** in the desktop app, Settings → General; `memanga config` (asks questions); `memanga config set email.kindle_scope VALUE`.
+- **Change it:** in the desktop app, Settings → Kindle & email; `memanga config` (asks questions); `memanga config set email.kindle_scope VALUE`.
 
 ## Scheduled checks
 
@@ -192,7 +192,7 @@ Order of the library in the desktop app.
 
 ### gui.auto_check
 
-When the desktop app starts or comes back online, check for new chapters if the last check is older than `gui.auto_check_interval`.
+Let the desktop app check for new chapters by itself while it runs: soon after it starts and after it comes back online, when the last check is older than `gui.auto_check_interval`, and again each time that interval has passed.
 
 - **Type:** `true` or `false`
 - **Default:** `true`
@@ -200,7 +200,7 @@ When the desktop app starts or comes back online, check for new chapters if the 
 
 ### gui.auto_check_interval
 
-Seconds since the last check after which the desktop app checks again by itself.
+Seconds between the desktop app's own checks: it checks again once the last check is older than this.
 
 - **Type:** whole number, at least 60
 - **Default:** `3600`
@@ -212,7 +212,7 @@ While you read a manga in manual mode, download its next available chapter in th
 
 - **Type:** `true` or `false`
 - **Default:** `false`
-- **Change it:** in the desktop app, Settings → Advanced; `memanga config set gui.reader_prefetch_next VALUE`.
+- **Change it:** in the desktop app, Settings → Reader; `memanga config set gui.reader_prefetch_next VALUE`.
 
 ### gui.network_check
 
@@ -256,7 +256,7 @@ Disk space for saved cover images, in MB. Beyond it, the covers used longest ago
 
 ### gui.max_concurrent_downloads
 
-How many chapters the desktop app downloads at the same time.
+How many chapters the desktop app downloads at the same time. `memanga config set` does not accept this key.
 
 - **Type:** whole number from 1 to 8
 - **Default:** not in a new config file. While it is missing, 2 are downloaded at the same time.
@@ -274,7 +274,7 @@ Use the system's title bar and window frame (true) or MeManga's own title bar wi
 
 ### gui.view_mode
 
-Layout of the library in the desktop app.
+Layout of the library in the desktop app. `memanga config set` does not accept this key.
 
 - **Type:** one of `grid`, `list`
 - **Default:** not in a new config file. Missing until you switch the layout; `grid` is used.
@@ -282,11 +282,11 @@ Layout of the library in the desktop app.
 
 ### gui.reader_view_mode
 
-Reader layout for a manga without a layout of its own. A layout chosen in the reader is stored with the manga; this key is written by "Use as default for all series" in the reader's View options, and when that manga is no longer in the library.
+Reader layout for a manga without a layout of its own. A layout chosen in the reader is stored with the manga; this key is written by Layout in Settings → Reader, by "Use as default for all series" in the reader's View options, and when that manga is no longer in the library. `memanga config set` does not accept this key.
 
 - **Type:** one of `continuous`, `single`, `double`
 - **Default:** not in a new config file. While it is missing, `continuous` is used, or `double` when `gui.reader_dual_page` is `true`.
-- **Change it:** by editing `config.yaml`.
+- **Change it:** in the desktop app, Settings → Reader.
 
 ### gui.reader_dual_page
 
@@ -322,7 +322,7 @@ Delete a chapter's downloaded file after you have read it in the built-in reader
 
 - **Type:** `true` or `false`
 - **Default:** `false`
-- **Change it:** in the desktop app, Settings → Advanced; `memanga config set reader.remove_after_read VALUE`.
+- **Change it:** in the desktop app, Settings → Reader; `memanga config set reader.remove_after_read VALUE`.
 
 ### reader.direction
 
@@ -330,7 +330,7 @@ Reading direction of the single-page and two-page layouts: `rtl` (right to left,
 
 - **Type:** one of `rtl`, `ltr`
 - **Default:** `rtl`
-- **Change it:** in the desktop app, View options in the reader; `memanga config set reader.direction VALUE`.
+- **Change it:** in the desktop app, Settings → Reader, or the View options in the reader; `memanga config set reader.direction VALUE`.
 
 ### reader.fit
 
@@ -338,7 +338,7 @@ How a page fits the window in the single-page and two-page layouts: the whole pa
 
 - **Type:** one of `page`, `width`, `height`, `original`
 - **Default:** `page`
-- **Change it:** in the desktop app, View options in the reader; `memanga config set reader.fit VALUE`.
+- **Change it:** in the desktop app, Settings → Reader, or the View options in the reader; `memanga config set reader.fit VALUE`.
 
 ### reader.cover_alone
 
@@ -346,7 +346,7 @@ Show the first page alone in the two-page layout, so spreads pair as printed. A 
 
 - **Type:** `true` or `false`
 - **Default:** `true`
-- **Change it:** in the desktop app, View options in the reader; `memanga config set reader.cover_alone VALUE`.
+- **Change it:** in the desktop app, Settings → Reader, or the View options in the reader; `memanga config set reader.cover_alone VALUE`.
 
 ### reader.strip_width
 
@@ -354,7 +354,7 @@ Width of the continuous strip: `narrow`, `medium`, `wide` or `window` (as wide a
 
 - **Type:** one of `narrow`, `medium`, `wide`, `window`
 - **Default:** `medium`
-- **Change it:** in the desktop app, View options in the reader; `memanga config set reader.strip_width VALUE`.
+- **Change it:** in the desktop app, Settings → Reader, or the View options in the reader; `memanga config set reader.strip_width VALUE`.
 
 ### reader.page_gap
 
@@ -362,7 +362,7 @@ Space between pages in the continuous strip: `none` or `small`. A manga's own ch
 
 - **Type:** one of `none`, `small`
 - **Default:** `none`
-- **Change it:** in the desktop app, View options in the reader; `memanga config set reader.page_gap VALUE`.
+- **Change it:** in the desktop app, Settings → Reader, or the View options in the reader; `memanga config set reader.page_gap VALUE`.
 
 ### reader.click_zones
 
@@ -370,17 +370,17 @@ In the single-page and two-page layouts of the built-in reader, clicking the lef
 
 - **Type:** `true` or `false`
 - **Default:** `true`
-- **Change it:** `memanga config set reader.click_zones VALUE`.
+- **Change it:** in the desktop app, Settings → Reader; `memanga config set reader.click_zones VALUE`.
 
 ### reader.read_online
 
 <Badge type="info" text="Not in v0.6.0" />
 
-Let the desktop app open a chapter that is not downloaded by reading it from its source while the network is up.
+Let the desktop app open a chapter that is not downloaded by reading it from its source while the network is up. `memanga config set` does not accept this key.
 
 - **Type:** `true` or `false`
 - **Default:** not in a new config file. Missing until it is changed; chapters can be read online.
-- **Change it:** by editing `config.yaml`.
+- **Change it:** in the desktop app, Settings → Reader.
 
 ## MangaDex
 
@@ -432,23 +432,23 @@ Send your progress to the connected trackers by itself when you finish a chapter
 
 - **Type:** `true` or `false`
 - **Default:** `true`
-- **Change it:** `memanga config set trackers.auto_sync VALUE`.
+- **Change it:** in the desktop app, Settings → Trackers; `memanga config set trackers.auto_sync VALUE`.
 
 ### trackers.anilist.client_id
 
-The client ID of your own AniList API client. Only the ID: MeManga never needs the client secret. Empty uses the client ID built into MeManga, when it has one.
+The client ID of your own AniList API client. Only the ID: MeManga never needs the client secret. MeManga has no built-in client ID: while this is empty, AniList cannot be connected.
 
 - **Type:** digits, or empty
 - **Default:** empty
-- **Change it:** `memanga config set trackers.anilist.client_id VALUE`.
+- **Change it:** in the desktop app, Settings → Trackers; `memanga config set trackers.anilist.client_id VALUE`.
 
 ### trackers.mal.client_id
 
-The client ID of your own MyAnimeList API client. Empty uses the client ID built into MeManga, when it has one.
+The client ID of your own MyAnimeList API client. MeManga has no built-in client ID: while this is empty, MyAnimeList cannot be connected.
 
 - **Type:** letters, digits, `.`, `_`, `~` and `-`, or empty
 - **Default:** empty
-- **Change it:** `memanga config set trackers.mal.client_id VALUE`.
+- **Change it:** in the desktop app, Settings → Trackers; `memanga config set trackers.mal.client_id VALUE`.
 
 ### trackers.mal.redirect_uri
 
@@ -464,7 +464,7 @@ Which sources are turned off. The desktop app writes these keys.
 
 ### sources.disabled
 
-Sources that are turned off, by domain. Search and the cover look-up skip them.
+Sources that are turned off, by domain. Search and the cover look-up skip them. `memanga config set` does not accept this key.
 
 - **Type:** list of domains
 - **Default:** not in a new config file. Missing until the desktop app first starts. It then saves a list that turns off every source outside its default selection. While the key is missing or has no value, search asks the default selection and the sources in your library. An empty list, `[]`, turns no source off.

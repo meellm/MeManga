@@ -72,9 +72,10 @@ Leave the field empty to start from the beginning.
 
 ## Trackers on a series' page
 
-The **Trackers** block shows what MeManga last read from AniList and
-MyAnimeList for the series, and has **Link…**, **Unlink…** and **Open page**.
-Linking works offline and sends nothing. A series imported without a source
+The **Trackers** card shows what MeManga last read from AniList and
+MyAnimeList for the series. **Link** searches the tracker for the series,
+and **Manage** on a linked tracker opens the series there, syncs it or
+unlinks it. A series imported without a source
 shows **No source** and **Choose source…**. To send or raise progress, use
 **Sync now…** in **Settings → Trackers**. See
 [Sync with AniList or MyAnimeList](../guide/trackers#link-a-series).

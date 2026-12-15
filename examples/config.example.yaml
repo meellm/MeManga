@@ -122,12 +122,14 @@ gui:
   # Order of the library in the desktop app.
   sort_by: "title"
 
-  # When the desktop app starts or comes back online, check for new
-  # chapters if the last check is older than gui.auto_check_interval.
+  # Let the desktop app check for new chapters by itself while it runs:
+  # soon after it starts and after it comes back online, when the last
+  # check is older than gui.auto_check_interval, and again each time that
+  # interval has passed.
   auto_check: true
 
-  # Seconds since the last check after which the desktop app checks again
-  # by itself.
+  # Seconds between the desktop app's own checks: it checks again once the
+  # last check is older than this.
   auto_check_interval: 3600
 
   # While you read a manga in manual mode, download its next available
@@ -223,13 +225,14 @@ trackers:
 
   anilist:
     # The client ID of your own AniList API client. Only the ID: MeManga
-    # never needs the client secret. Empty uses the client ID built into
-    # MeManga, when it has one.
+    # never needs the client secret. MeManga has no built-in client ID:
+    # while this is empty, AniList cannot be connected.
     client_id: ""
 
   mal:
-    # The client ID of your own MyAnimeList API client. Empty uses the
-    # client ID built into MeManga, when it has one.
+    # The client ID of your own MyAnimeList API client. MeManga has no
+    # built-in client ID: while this is empty, MyAnimeList cannot be
+    # connected.
     client_id: ""
 
     # The redirect address registered for that MyAnimeList client, when

@@ -68,7 +68,8 @@ downloaded chapter.
 
 ## Settings
 
-- [ ] Tabs are announced as "General", "Kindle / Email", "Advanced", "About".
+- [ ] Tabs are announced as "General", "Reader", "Kindle & email",
+      "Trackers", "Advanced", "About".
 - [ ] Theme cards are announced as "Dark theme" / "Light theme"; the active one
       says "Selected".
 - [ ] Download directory, file naming template, concurrent downloads slider,
