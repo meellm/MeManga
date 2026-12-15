@@ -21,7 +21,7 @@ folder can be inside one of the other folders.
 | What | Where | What is in it |
 |---|---|---|
 | Config folder | See [where MeManga keeps its files](./install#where-memanga-keeps-its-files). | Settings and library (`config.yaml`), downloads and reading history (`state.json`), log files, the cover cache (`covers`) |
-| Download folder | Shown in **Settings → General → Download Directory**. It starts as `Downloads/MeManga` in your user folder, and it is that folder too when `config.yaml` has no `delivery.download_dir` setting. Only when the setting is there without a value (`download_dir:` or `null`) is it `downloads` inside the config folder. | The chapters you downloaded |
+| Download folder | Shown in **Settings → General → Download directory**. It starts as `Downloads/MeManga` in your user folder, and it is that folder too when `config.yaml` has no `delivery.download_dir` setting. Only when the setting is there without a value (`download_dir:` or `null`) is it `downloads` inside the config folder. | The chapters you downloaded |
 | Browser components | Windows: `%LOCALAPPDATA%\ms-playwright`. macOS: `~/Library/Caches/ms-playwright`. Linux: `ms-playwright` in `$XDG_CACHE_HOME`, or `~/.cache/ms-playwright` | Firefox and Chromium for MeManga, and possibly for other programs that use Playwright |
 | The program | Where you saved or unpacked it, or where the installer or package put it | The desktop app, or the folder you installed the command line in |
 
@@ -270,14 +270,14 @@ describes.
 ## Move to another computer
 
 1. Note where the download folder is: **Settings → General → Download
-   Directory**, or `memanga config get delivery.download_dir`.
+   directory**, or `memanga config get delivery.download_dir`.
 2. Close MeManga on both computers, including any `memanga watch`.
 3. Copy the config folder and the download folder to the new computer. If
    the download folder is inside the config folder, it comes along with it.
 4. Put the config folder where MeManga looks for it on the new computer:
    see [where MeManga keeps its files](./install#where-memanga-keeps-its-files).
 5. Start MeManga. If the download folder is in a different place now, set it
-   in **Settings → General → Download Directory** or with `memanga config
+   in **Settings → General → Download directory** or with `memanga config
    set delivery.download_dir PATH`.
 6. Enter the email app password again: it stays in the old computer's
    keyring. If MeManga had to save it in `config.yaml`, it came along with
@@ -319,10 +319,10 @@ These steps remove MeManga. They keep your downloaded chapters only if the
 download folder is outside the folders you remove, so check that first.
 
 1. **Remove the scheduled check first**, while MeManga is still installed:
-   `memanga cron remove`, or **Settings → Advanced → Scheduled Checks →
-   Remove**. Stop any `memanga watch`.
+   `memanga cron remove`, or **Remove** under **System schedule** in
+   **Settings → Advanced → Checking**. Stop any `memanga watch`.
 2. **Find the download folder**: **Settings → General → Download
-   Directory**, or `memanga config get delivery.download_dir`.
+   directory**, or `memanga config get delivery.download_dir`.
 3. Close MeManga. **If the download folder is inside the config folder or
    inside the program's folder**, move it somewhere else, or copy it to a
    safe place, before you go on. This is the case, for example, for a

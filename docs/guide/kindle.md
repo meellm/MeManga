@@ -55,17 +55,17 @@ Kindle".
 
 ### In the desktop app
 
-1. Open **Settings → General** and set **Delivery Mode** to
-   **Email (send to Kindle)**. Set **Output Format** to PDF or EPUB.
-2. Open **Settings → Kindle / Email** and fill in:
+1. Open **Settings → General** and set **Download format** to PDF or EPUB.
+2. Open **Settings → Kindle & email**, set **Deliver chapters** to
+   **Send to Kindle**, and fill in:
 
 | Field | Value |
 |---|---|
-| Kindle Email | Your Send to Kindle address |
-| Sender Email | The approved sender address |
-| SMTP Server | Your email provider's SMTP server. The default is `smtp.gmail.com`. |
-| SMTP Port | The default is `587`. |
-| App Password | The password for the sender account (for Gmail, the app password) |
+| Kindle address | Your Send to Kindle address |
+| Send from | The approved sender address |
+| App password | The password for the sender account (for Gmail, the app password) |
+| Server, under **Mail server** | Your email provider's SMTP server. The default is `smtp.gmail.com`. |
+| Port, under **Mail server** | The default is `587`. |
 
 3. Choose **Save settings**.
 
@@ -92,7 +92,7 @@ settings with the password masked.
 There are two tests. Both use the network.
 
 **Sign-in only.** Signs in to the mail server and sends nothing. In the
-desktop app choose **Check Login**. On the command line:
+desktop app choose **Check login**. On the command line:
 
 ```sh
 memanga config email --test
@@ -100,7 +100,7 @@ memanga config email --test
 
 **Test document.** Emails a one-page PDF named `MeManga-test.pdf`, with the
 subject "MeManga test document", to your Kindle address. In the desktop app
-choose **Send Test PDF**. On the command line:
+choose **Send test PDF**. On the command line:
 
 ```sh
 memanga config email --send-test
@@ -120,8 +120,8 @@ There is nothing to do by hand.
 
 Each series has a **Send to Kindle after download** switch on its page.
 
-**Settings → General → Send to Kindle** also decides what happens to series
-you have not set either way:
+**Send to Kindle for** in **Settings → Kindle & email** also decides what
+happens to series you have not set either way:
 
 | Choice | Effect |
 |---|---|
@@ -173,9 +173,8 @@ total, according to its help page linked above.
 
 To stop sending chapters and only save them to your download folder:
 
-- **In the desktop app:** open **Settings → General**, set
-  **Delivery Mode** to **Local (save to disk)** and choose
-  **Save settings**.
+- **In the desktop app:** open **Settings → Kindle & email**, set
+  **Deliver chapters** to **Save to disk** and choose **Save settings**.
 - **On the command line:** run `memanga config`, answer `1` (local) to the
   delivery mode question and confirm the download folder. You can also run:
 
@@ -225,9 +224,10 @@ written to disk by MeManga.
 ## Other email providers
 
 The default settings are for Gmail. For another provider, enter its SMTP
-server and port.
+server and port under **Mail server** in **Settings → Kindle & email**.
 
-`email.smtp_tls` chooses how the connection is secured:
+`email.smtp_tls`, **Encryption** in the app, chooses how the connection is
+secured:
 
 | Value | Meaning |
 |---|---|

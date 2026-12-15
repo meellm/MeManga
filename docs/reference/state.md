@@ -93,7 +93,8 @@ still run. Fix the file, or go back to `config.yaml.bak` as described above.
 
 ### Export
 
-- **Desktop app:** Settings → Advanced → Import / Export → **Export**.
+- **Desktop app:** Settings → Advanced → Data → Library backup →
+  **Export**.
 - **Command line:** `memanga export FILE`. Without a file name it writes
   `memanga_export.json` in the current folder. `memanga export -` writes
   to standard output instead.
@@ -136,7 +137,7 @@ A shortened example with one series:
 
 ### Import and merge
 
-- **Desktop app:** **Import (Merge)**.
+- **Desktop app:** **Import (merge)**.
 - **Command line:** `memanga import FILE`, or `memanga import -` to read
   standard input.
 
@@ -165,7 +166,7 @@ on both sides:
 
 ### Import and replace
 
-- **Desktop app:** **Import (Replace)**. It replaces right away, without
+- **Desktop app:** **Import (replace)**. It replaces right away, without
   asking again: export your current library first.
 - **Command line:** `memanga import --replace FILE`. It asks before it
   replaces anything; `--yes` answers for you.

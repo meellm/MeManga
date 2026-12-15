@@ -26,7 +26,7 @@ else and is easy to remove.
 
 2. Turn it on, with the full path to Python and to the script.
 
-   In the desktop app, open **Settings → Advanced → Post-Processing**, tick
+   In the desktop app, open **Settings → Advanced → Downloads**, tick
    **Run a command after each chapter download**, enter the command and
    choose **Save settings**.
 
