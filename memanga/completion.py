@@ -184,7 +184,7 @@ def _bash(root: _Node) -> str:
         )
 
     return f"""# bash completion for {PROG}
-# Load it with:  source <({PROG} completion bash)
+# Load it with:  eval "$({PROG} completion bash)"
 _{PROG}() {{
     local cur prev cmd action i opts words prefix word_cur word_prev
     COMPREPLY=()

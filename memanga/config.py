@@ -1150,6 +1150,12 @@ CONFIG_KEYS = {
     # default, read once at start by the Qt Quick interface
     # (gui/quick/platform/chrome_select.py).
     "gui.native_title_bar": {"kind": "bool"},
+    # Not in the defaults: missing means "grid" / the older two-page
+    # setting. Choices match VIEW_MODES in gui/quick/viewmodels/library.py
+    # and in gui/quick/reader/options.py.
+    "gui.view_mode": {"kind": "choice", "choices": ("grid", "list")},
+    "gui.reader_view_mode": {"kind": "choice",
+                             "choices": ("continuous", "single", "double")},
     "reader.remove_after_read": {"kind": "bool"},
     # Choices match the reader's options (gui/quick/reader/layout.py).
     "reader.direction": {"kind": "choice", "choices": ("rtl", "ltr")},
@@ -1160,6 +1166,8 @@ CONFIG_KEYS = {
                            "choices": ("narrow", "medium", "wide", "window")},
     "reader.page_gap": {"kind": "choice", "choices": ("none", "small")},
     "reader.click_zones": {"kind": "bool"},
+    # Not in the defaults: missing means on (gui/quick/seams/read_online.py).
+    "reader.read_online": {"kind": "bool"},
     "mangadex.data_saver": {"kind": "bool"},
     "mangadex.removed_group_ids": {
         "kind": "list", "read_only": "memanga config --mangadex-remove-group"},

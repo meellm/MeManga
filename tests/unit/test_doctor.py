@@ -1046,6 +1046,15 @@ class TestTrackers:
         assert result.status == doctor.WARNING
         assert "expires in 5 days" in result.message
 
+    def test_sign_in_expiring_in_one_day_says_day(self, config, state):
+        import time
+        keyring = self._Keyring()
+        self._connect(state, keyring, expires_at=int(time.time()) + 1 * 86400 + 60)
+        result = self._check(config, state, keyring)
+        assert result.status == doctor.WARNING
+        assert "expires in 1 day;" in result.message
+        assert "1 days" not in result.message
+
     def test_an_unreadable_token_store_warns_without_detail(self, config, state):
         keyring = self._Keyring()
         self._connect(state, keyring)

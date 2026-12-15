@@ -206,6 +206,13 @@ class TestCompletionCommand:
         assert run_cli("completion", "bash") == 0
         assert "--gui" not in capsys.readouterr().out
 
+    def test_help_loads_the_script_with_eval(self, run_cli, capsys):
+        # `source <(...)` reads nothing on the bash that macOS ships.
+        assert run_cli("completion", "--help") == 0
+        out = capsys.readouterr().out
+        assert 'eval "$(memanga completion bash)"' in out
+        assert "source <(" not in out
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # `list` / `ls` — show the library
@@ -545,14 +552,18 @@ class TestSetStatusCommand:
         assert self._status(config) == "plan"
 
     def test_set_warns_with_edit_replacement(self, run_cli, config, capsys):
-        # Issue #348: `set` still works for one release, with the exact
-        # `edit` command on stderr and stdout unchanged.
+        # Issue #348: `set` still works, with the exact `edit` command on
+        # stderr and stdout unchanged. The warning names no release.
         self._seed(config)
         capsys.readouterr()
         assert run_cli("set", "#1", "on-hold") == 0
         captured = capsys.readouterr()
         assert "deprecated" in captured.err
         assert "memanga edit '#1' --status on-hold" in captured.err
+        assert ("warning: 'memanga set' is deprecated; use: memanga edit "
+                "'#1' --status on-hold") in captured.err.splitlines()
+        assert "removed" not in captured.err
+        assert "next release" not in captured.err
         assert "deprecated" not in captured.out
         assert "on-hold" in captured.out
         assert self._status(config) == "on-hold"
@@ -576,7 +587,8 @@ class TestSetStatusCommand:
     def test_set_help_still_works(self, run_cli, capsys):
         assert run_cli("set", "--help") == 0
         out = " ".join(capsys.readouterr().out.split())
-        assert "Deprecated: use 'memanga edit TARGET --status STATUS'" in out
+        assert "Deprecated: use 'memanga edit TARGET --status STATUS' instead." in out
+        assert "removed" not in out
 
     def test_update_help_names_edit(self, run_cli, capsys):
         assert run_cli("update", "--help") == 0
@@ -1567,6 +1579,25 @@ class TestConfigActions:
         assert run_cli("config", "get", "email.smtp_port") == 0
         assert capsys.readouterr().out == "465\n"
 
+    @pytest.mark.parametrize("key,value,stored,printed", [
+        ("reader.read_online", "false", False, "false\n"),
+        ("gui.reader_view_mode", "double", "double", "double\n"),
+        ("gui.view_mode", "list", "list", "list\n"),
+    ])
+    def test_set_desktop_layout_and_online_keys(self, run_cli, capsys, key,
+                                                value, stored, printed):
+        # Unset, `get` prints an empty line; `set` stores the typed value
+        # where the desktop app reads it.
+        from memanga.config import Config
+        assert run_cli("config", "get", key) == 0
+        assert capsys.readouterr().out == "\n"
+        assert run_cli("config", "set", key, value) == 0
+        value_now = Config().get(key)
+        assert value_now == stored and type(value_now) is type(stored)
+        capsys.readouterr()
+        assert run_cli("config", "get", key) == 0
+        assert capsys.readouterr().out == printed
+
     def test_set_smtp_tls(self, run_cli, config, capsys):
         # Issue #366.
         assert run_cli("config", "get", "email.smtp_tls") == 0
@@ -1634,6 +1665,9 @@ class TestConfigActions:
         ("email.kindle_scope", "some"),
         ("partial_chapters.threshold_percent", "150"),
         ("delivery.mode", "fax"),
+        ("reader.read_online", "maybe"),
+        ("gui.reader_view_mode", "webtoon"),
+        ("gui.view_mode", "table"),
     ])
     def test_set_invalid_value_does_not_write(self, run_cli, config_path,
                                               capsys, key, value):
@@ -1774,6 +1808,13 @@ class TestConfigActions:
         out = capsys.readouterr().out
         assert "Your library has 2 manga" in out
         assert "keeps that" in out
+
+    def test_wizard_asks_for_the_sender_email(self, run_cli, monkeypatch,
+                                              config, tty):
+        # Any SMTP account can send, not only Gmail.
+        prompts = self._run_wizard_email(run_cli, monkeypatch)
+        assert "Sender email" in prompts
+        assert "Sender Gmail" not in prompts
 
     def test_wizard_can_choose_every_manga(self, run_cli, monkeypatch,
                                            config, tty):

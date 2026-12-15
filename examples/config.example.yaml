@@ -162,6 +162,19 @@ gui:
   # Not in a new file. While it is missing, MeManga picks for your system.
   # native_title_bar: false
 
+  # Layout of the library in the desktop app.
+  # Not in a new file. Missing until you switch the layout; grid is used.
+  # view_mode: "grid"
+
+  # Reader layout for a manga without a layout of its own. A layout chosen
+  # in the reader is stored with the manga; this key is written by Layout
+  # in Settings → Reader, by "Use as default for all series" in the
+  # reader's View options, and when that manga is no longer in the
+  # library.
+  # Not in a new file. While it is missing, continuous is used, or double
+  # when gui.reader_dual_page is true.
+  # reader_view_mode: "continuous"
+
 # Reader
 reader:
   # Delete a chapter's downloaded file after you have read it in the
@@ -195,6 +208,12 @@ reader:
   # clicking the left or right third of the reading area, margins beside
   # the page included, turns the page.
   click_zones: true
+
+  # Let the desktop app open a chapter that is not downloaded by reading
+  # it from its source while the network is up.
+  # Not in a new file. Missing until it is changed; chapters can be read
+  # online.
+  # read_online: false
 
 # MangaDex
 mangadex:

@@ -164,6 +164,30 @@ def test_secret_is_marked(reference):
         assert ("**Secret:**" in entry) == bool(spec.get("secret")), key
 
 
+def test_no_key_is_changed_only_in_the_desktop_app():
+    for key, doc in config_docs.KEYS.items():
+        if doc.managed:
+            continue
+        text = config_docs._change_text(key)
+        assert "`memanga" in text or "config.yaml" in text, key
+
+
+def test_keys_no_command_changes_name_the_file():
+    for key in ("gui.max_concurrent_downloads", "sources.disabled"):
+        assert config_docs._change_text(key).endswith(
+            "; by editing `config.yaml`."), key
+    # A hand edit of cron.* does not install the schedule.
+    assert "config.yaml" not in config_docs._change_text("cron.enabled")
+
+
+@pytest.mark.parametrize("key", [
+    "gui.view_mode", "gui.reader_view_mode", "reader.read_online"])
+def test_desktop_layout_and_online_keys_are_settable(reference, key):
+    entry = _entry(reference, key)
+    assert f"`memanga config set {key} VALUE`" in entry
+    assert "does not accept" not in entry
+
+
 def test_anchors_follow_the_site():
     # How the site turns a heading into an anchor.
     assert config_docs.anchor("delivery.post_processing.enabled") == (

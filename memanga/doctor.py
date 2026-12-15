@@ -481,7 +481,8 @@ def check_trackers(config, state, token_store=None) -> CheckResult:
         elif row.days_left is not None and row.days_left < 0:
             why = "the sign-in has expired"
         else:
-            why = f"the sign-in expires in {row.days_left} days"
+            days = row.days_left
+            why = "the sign-in expires in " + ("1 day" if days == 1 else f"{days} days")
         problems.append(f"{row.label}: {why}; run 'memanga tracker connect {row.provider}'")
     connected = [row.label for row in rows if row.connected]
     if not connected:

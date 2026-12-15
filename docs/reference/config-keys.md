@@ -260,7 +260,7 @@ How many chapters the desktop app downloads at the same time. `memanga config se
 
 - **Type:** whole number from 1 to 8
 - **Default:** not in a new config file. While it is missing, 2 are downloaded at the same time.
-- **Change it:** in the desktop app, Settings → General.
+- **Change it:** in the desktop app, Settings → General; by editing `config.yaml`.
 
 ### gui.native_title_bar
 
@@ -274,19 +274,19 @@ Use the system's title bar and window frame (true) or MeManga's own title bar wi
 
 ### gui.view_mode
 
-Layout of the library in the desktop app. `memanga config set` does not accept this key.
+Layout of the library in the desktop app.
 
 - **Type:** one of `grid`, `list`
 - **Default:** not in a new config file. Missing until you switch the layout; `grid` is used.
-- **Change it:** in the desktop app, the Grid view and List view buttons of the Library page.
+- **Change it:** in the desktop app, the Grid view and List view buttons of the Library page; `memanga config set gui.view_mode VALUE`.
 
 ### gui.reader_view_mode
 
-Reader layout for a manga without a layout of its own. A layout chosen in the reader is stored with the manga; this key is written by Layout in Settings → Reader, by "Use as default for all series" in the reader's View options, and when that manga is no longer in the library. `memanga config set` does not accept this key.
+Reader layout for a manga without a layout of its own. A layout chosen in the reader is stored with the manga; this key is written by Layout in Settings → Reader, by "Use as default for all series" in the reader's View options, and when that manga is no longer in the library.
 
 - **Type:** one of `continuous`, `single`, `double`
 - **Default:** not in a new config file. While it is missing, `continuous` is used, or `double` when `gui.reader_dual_page` is `true`.
-- **Change it:** in the desktop app, Settings → Reader.
+- **Change it:** in the desktop app, Settings → Reader; `memanga config set gui.reader_view_mode VALUE`.
 
 ### gui.reader_dual_page
 
@@ -376,11 +376,11 @@ In the single-page and two-page layouts of the built-in reader, clicking the lef
 
 <Badge type="info" text="Not in v0.6.0" />
 
-Let the desktop app open a chapter that is not downloaded by reading it from its source while the network is up. `memanga config set` does not accept this key.
+Let the desktop app open a chapter that is not downloaded by reading it from its source while the network is up.
 
 - **Type:** `true` or `false`
 - **Default:** not in a new config file. Missing until it is changed; chapters can be read online.
-- **Change it:** in the desktop app, Settings → Reader.
+- **Change it:** in the desktop app, Settings → Reader; `memanga config set reader.read_online VALUE`.
 
 ## MangaDex
 
@@ -468,7 +468,7 @@ Sources that are turned off, by domain. Search and the cover look-up skip them. 
 
 - **Type:** list of domains
 - **Default:** not in a new config file. Missing until the desktop app first starts. It then saves a list that turns off every source outside its default selection. While the key is missing or has no value, search asks the default selection and the sources in your library. An empty list, `[]`, turns no source off.
-- **Change it:** in the desktop app, the Sources page.
+- **Change it:** in the desktop app, the Sources page; by editing `config.yaml`.
 
 ### sources.first_run_seeded
 
