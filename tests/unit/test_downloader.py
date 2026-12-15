@@ -312,6 +312,21 @@ class TestChapterBaseName:
                                   source) == \
             _sanitize_filename(f"{source} 0002.000")
 
+    def test_a_shortened_title_is_the_same_from_the_cache(self):
+        from memanga.downloader.naming import (_MAX_NAME_LENGTH, _chapter_base_name,
+                                               _title_that_fits)
+        template = "{title} - Chapter {chapter}"
+        chapters = ["0002.000", "0003.000", "0002_Part 01 A Long Part Names"]
+        assert len(chapters[2]) == 30
+        _title_that_fits.cache_clear()
+        first = [_chapter_base_name(template, _LONG_TITLE, c) for c in chapters]
+        second = [_chapter_base_name(template, _LONG_TITLE, c) for c in chapters]
+        assert second == first
+        for chapter, name in zip(chapters, first):
+            assert len(name) <= _MAX_NAME_LENGTH
+            assert name.endswith(f" - Chapter {chapter}"), name
+        assert _title_that_fits.cache_info().misses == 2
+
 
 class TestChapterFilenameLabels:
     def test_current_form_first_then_legacy_forms(self):

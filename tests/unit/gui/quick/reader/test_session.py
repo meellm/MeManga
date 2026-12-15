@@ -714,8 +714,9 @@ class FakeNotifier:
 
 @pytest.fixture
 def removing(library, config, state, quick_open, qapp, monkeypatch, tmp_path):
-    """removing(setting=True) -> (session, timer, trash, events): a session
-    whose finished chapters go to a fake trash on the test's ticks."""
+    """removing(setting=True, **session_options) -> (session, timer, trash,
+    events): a session whose finished chapters go to a fake trash on the
+    test's ticks."""
     from memanga.gui import trash as trash_module
 
     trash = FakeTrash(tmp_path / "trash")
@@ -723,12 +724,12 @@ def removing(library, config, state, quick_open, qapp, monkeypatch, tmp_path):
     monkeypatch.setattr(trash_module, "trash_name", trash.trash_name)
     made = []
 
-    def make(setting=True):
+    def make(setting=True, **kwargs):
         config.set("reader.remove_after_read", setting)
         events, timer = FakeEvents(), FakeTimer()
         controller = SimpleNamespace(config=config, state=state, trackers=None, events=events,
                                      notifier=FakeNotifier())
-        session = ReaderSession(controller, removal_timer=timer)
+        session = ReaderSession(controller, removal_timer=timer, **kwargs)
         made.append(session)
         return session, timer, trash, events
 
@@ -1014,3 +1015,131 @@ def test_the_signature_follows_a_replaced_file_or_page(tmp_path):
     (folder / "01.png").write_bytes(_png())  # replaced in place: same name, same count
     assert chapter_signature(folder, True) != before
     assert chapter_signature(tmp_path / "gone.cbz", False) is None
+
+
+# ── A missing chapter never opens, or removes, another chapter's file ──
+
+NEIGHBOUR_NAMES = [f"{TITLE} - Chapter 0010.000.cbz", f"{TITLE} - Chapter 10.cbz"]
+
+
+def _neighbour(library, state, name):
+    """Chapter 10 saved as ``name`` beside the fixture's files and
+    recorded as downloaded."""
+    path = library.folder / name
+    _write_cbz(path, [("a.png", _png()), ("b.png", _png())])
+    state.add_downloaded_chapter(TITLE, "10")
+    return path
+
+
+@pytest.mark.parametrize("name", NEIGHBOUR_NAMES)
+def test_a_missing_chapter_reads_online_beside_a_neighbour(make_session, library, state,
+                                                           quick_open, tmp_path, name):
+    library.files["1"].unlink()
+    ten = _neighbour(library, state, name)
+    seam = _online_seam(state, tmp_path, "1")
+    session = make_session(read_online=seam, online_defer=lambda fn: None)
+    session.open(MANGA, TITLE, "1", entering=False)
+    assert (session.state, session.online) == (OPENING, True)
+    assert seam.opens == [(TITLE, "1")]
+    assert session.artifact_path != ten
+
+
+@pytest.mark.parametrize("name", NEIGHBOUR_NAMES)
+def test_a_recorded_missing_chapter_says_so_beside_a_neighbour(make_session, library, state,
+                                                               config, quick_open, name):
+    from memanga.gui.quick.reader.session import missing_text
+
+    library.files["1"].unlink()
+    ten = _neighbour(library, state, name)
+    state.add_downloaded_chapter(TITLE, "1")
+    session = make_session()
+    session.open(MANGA, TITLE, "1", entering=False)
+    assert session.state == FAILED
+    assert session.failure == missing_text("1", Path(config.download_dir) / TITLE)
+    assert session.artifact_path is None
+    assert ten.exists()
+
+
+@pytest.mark.parametrize("name", NEIGHBOUR_NAMES)
+@pytest.mark.parametrize("recorded", [True, False])
+def test_reading_a_missing_chapter_removes_no_neighbour(removing, library, state, tmp_path,
+                                                        recorded, name):
+    from memanga.gui.quick.seams.read_online import FakeReadOnline
+
+    from .page_files import write_pages
+
+    library.files["1"].unlink()
+    ten = _neighbour(library, state, name)
+    if recorded:
+        state.add_downloaded_chapter(TITLE, "1")
+        session, timer, trash, _events = removing()
+    else:
+        folder = tmp_path / "online"
+        write_pages(folder, 2)
+        state.set_available_chapters(TITLE, [{"number": "1", "source": "mock.test",
+                                              "url": "https://mock.test/c/1"}])
+        session, timer, trash, _events = removing(read_online=FakeReadOnline(folder),
+                                                  online_defer=lambda fn: None)
+    session.open(MANGA, TITLE, "1", entering=False)
+    if recorded:
+        assert session.state == FAILED and session.artifact_path is None
+        session.mark_read()
+    else:
+        assert (session.state, session.online, len(session.pages)) == (OPEN, True, 2)
+        assert session.artifact_path != ten
+        assert session.mark_read() is True
+    assert session.removals.pending is None
+    session.leave()
+    _tick(timer)
+    assert session.removals.pending is None and session.removals.queue == []
+    assert ten.exists() and trash.moved == []
+    assert state.is_chapter_downloaded(TITLE, "10")
+
+
+@pytest.mark.parametrize("name", NEIGHBOUR_NAMES)
+def test_finishing_a_chapter_removes_its_own_file_only(removing, library, state, name):
+    ten = _neighbour(library, state, name)
+    state.add_downloaded_chapter(TITLE, "1")
+    session, timer, trash, _events = removing()
+    session.open(MANGA, TITLE, "1", entering=False)
+    assert session.state == OPEN and session.artifact_path == library.files["1"]
+    assert session.mark_read() is True
+    session.leave()
+    _tick(timer)
+    assert trash.moved == [library.files["1"].name]
+    assert not library.files["1"].exists() and ten.exists()
+    assert not state.is_chapter_downloaded(TITLE, "1")
+    assert state.is_chapter_downloaded(TITLE, "10")
+
+
+def test_a_renamed_file_of_a_downloaded_chapter_opens(make_session, library, state,
+                                                      quick_open):
+    state.add_downloaded_chapter(TITLE, "2")
+    renamed = library.folder / f"{TITLE} old copy - Chapter 2 scan.cbz"
+    library.files["2"].rename(renamed)
+    session = make_session()
+    session.open(MANGA, TITLE, "2", entering=False)
+    assert session.state == OPEN and len(session.pages) == 3
+    assert session.artifact_path == renamed
+
+
+def test_a_renamed_lettered_chapter_is_not_read_as_its_number(removing, library, state,
+                                                              config):
+    from memanga.gui.quick.reader.session import missing_text
+
+    lettered = library.folder / f"{TITLE} scan - Chapter 5a.cbz"
+    _write_cbz(lettered, [("a.png", _png()), ("b.png", _png())])
+    state.add_downloaded_chapter(TITLE, "5")
+    state.add_downloaded_chapter(TITLE, "5a")
+    session, timer, trash, _events = removing()
+    session.open(MANGA, TITLE, "5", entering=False)
+    assert session.state == FAILED
+    assert session.failure == missing_text("5", Path(config.download_dir) / TITLE)
+    assert session.artifact_path is None
+    session.mark_read()
+    assert session.removals.pending is None
+    session.leave()
+    _tick(timer)
+    assert session.removals.pending is None and session.removals.queue == []
+    assert lettered.exists() and trash.moved == []
+    assert state.is_chapter_downloaded(TITLE, "5a")

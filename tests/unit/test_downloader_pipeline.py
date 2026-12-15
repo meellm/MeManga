@@ -2285,6 +2285,98 @@ class TestFindChapterDownloads:
         assert self._find(tmp_path, "12", templates=["{chapter} [{source}]"],
                           sources=["mangadex.org"]) == [bare]
 
+    @pytest.mark.parametrize("names,chapter,kwargs", [
+        (["Berserk - Chapter 0012.000.cbz", "Berserk - Chapter 0012.000.pdf"], "12", {}),
+        (["Berserk - Chapter 12.pdf"], "12", {}),
+        (["Chapter 0012.000/"], "12", {}),
+        (["renamed.pdf", "Berserk - Chapter 0012.000.pdf"], "12",
+         {"recorded": ["renamed.pdf"]}),
+        (["Berserk - Chapter 2.0.pdf"], "2", {}),
+        (["Berserk - Chapter 2.0.pdf"], "2", {"others": ["2", "2.0"]}),
+    ])
+    def test_folder_function_gives_the_same_result(self, tmp_path, names, chapter, kwargs):
+        from memanga.downloader.folders import chapter_downloads_in
+        folder = tmp_path / "Berserk"
+        for name in names:
+            if name.endswith("/"):
+                (folder / name).mkdir(parents=True)
+            else:
+                self._save(tmp_path, name)
+        if "recorded" in kwargs:
+            kwargs = dict(kwargs, recorded=[str(folder / n) for n in kwargs["recorded"]])
+        expected = self._find(tmp_path, chapter, **kwargs)
+        assert chapter_downloads_in(folder, "Berserk", chapter, **kwargs) == expected
+        assert bool(expected) is ("others" not in kwargs)
+
+    def test_other_chapters_are_skipped_without_an_own_name(self, tmp_path):
+        from memanga.downloader import folders
+        folders._chapter_file_names.cache_clear()
+        self._save(tmp_path, "Berserk - Chapter 0001.000.pdf")
+        others = [str(n) for n in range(1, 500)]
+        assert self._find(tmp_path, "999", others=others) == []
+        assert folders._chapter_file_names.cache_info().misses == 1
+        own = self._save(tmp_path, "Berserk - Chapter 0999.000.pdf")
+        assert self._find(tmp_path, "999", others=others) == [own]
+        assert folders._chapter_file_names.cache_info().misses == 1 + len(others)
+
+    def test_source_is_ignored_for_a_template_without_it(self, tmp_path):
+        from memanga.downloader.folders import _chapter_file_names
+        from memanga.downloader.naming import DEFAULT_NAMING_TEMPLATE
+        _chapter_file_names.cache_clear()
+        plain = _chapter_file_names("Berserk", "12", (DEFAULT_NAMING_TEMPLATE,), ("",))
+        assert _chapter_file_names("Berserk", "12", (DEFAULT_NAMING_TEMPLATE,),
+                                   ("mangadex.org", "comick.io", "")) == plain
+        current = self._save(tmp_path, "Berserk - Chapter 0012.000.pdf")
+        sources = ["mangadex.org", "comick.io", "weebcentral.com"]
+        assert self._find(tmp_path, "12", sources=sources) == self._find(tmp_path, "12")
+        assert self._find(tmp_path, "12", sources=sources) == [current]
+        with_source = _chapter_file_names("Berserk", "12", ("{chapter} [{source}]",),
+                                          ("mangadex.org", ""))
+        assert {"0012.000 [mangadex.org].pdf", "0012.000 [].pdf"} <= set(with_source)
+
+    def test_a_placeholder_in_the_title_follows_the_writer(self, tmp_path):
+        from memanga.downloader.folders import find_chapter_downloads
+        from memanga.downloader.naming import (DEFAULT_NAMING_TEMPLATE, _chapter_base_name,
+                                               _format_chapter_number)
+        title = "T {source}"
+        name = _chapter_base_name(DEFAULT_NAMING_TEMPLATE, title,
+                                  _format_chapter_number("12"), "mangadex.org") + ".cbz"
+        assert name == "T mangadex.org - Chapter 0012.000.cbz"
+        saved = self._save(tmp_path, name, folder=title)
+        assert find_chapter_downloads(tmp_path, title, "12",
+                                      sources=["mangadex.org"]) == [saved]
+        assert find_chapter_downloads(tmp_path, title, "12") == []
+
+    @pytest.mark.parametrize("sources", [(), ("mangadex.org",)])
+    def test_a_long_title_is_shortened_once(self, tmp_path, monkeypatch, sources):
+        import time
+
+        from memanga.downloader import folders, naming
+        from memanga.downloader.folders import find_chapter_downloads
+        title = ("Long Title " * 9)[:90]
+        assert len(title) == 90 and naming._sanitize_filename(title) == title
+        others = [str(n) for n in range(1, 1001)]
+        own = self._save(tmp_path, naming._chapter_base_name(
+            naming.DEFAULT_NAMING_TEMPLATE, title, "1000.000") + ".pdf", folder=title)
+        folders._chapter_file_names.cache_clear()
+        naming._title_that_fits.cache_clear()
+        real = naming._strip_invalid_chars
+        calls = []
+
+        def counting(name):
+            calls.append(1)
+            return real(name)
+
+        monkeypatch.setattr(naming, "_strip_invalid_chars", counting)
+        started = time.perf_counter()
+        found = find_chapter_downloads(tmp_path, title, "1000", others=others,
+                                       sources=sources)
+        elapsed = time.perf_counter() - started
+        print(f"cold lookup, 1000 chapters, {len(sources)} source(s): "
+              f"{elapsed * 1000:.0f} ms")
+        assert found == [own]
+        assert len(calls) <= 15 * len(others) * (len(sources) + 1)
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # Archive page names follow the page's encoded format, not the URL or temp

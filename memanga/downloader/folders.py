@@ -1,9 +1,10 @@
 """Managed download folders: rename, locate and delete a manga's files."""
 
+import functools
 import os
 import shutil
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Optional, Tuple
 
 from .naming import (DEFAULT_NAMING_TEMPLATE, _chapter_base_name,
                      _chapter_filename_labels, _sanitize_filename)
@@ -97,10 +98,13 @@ def find_manga_downloads(download_dir, title: str) -> Optional[Path]:
     return target
 
 
-def _chapter_file_names(title: str, chapter: str, templates: List[str],
-                        sources: List[str]) -> List[str]:
+@functools.lru_cache(maxsize=4096)
+def _chapter_file_names(title: str, chapter: str, templates: Tuple[str, ...],
+                        sources: Tuple[str, ...]) -> Tuple[str, ...]:
     """Names download_chapter writes, or older versions wrote, for
-    ``chapter`` with each of ``templates`` and ``sources``."""
+    ``chapter`` with each of ``templates`` and ``sources``.
+
+    Pure, so the result is cached: pass tuples."""
     labels = _chapter_filename_labels(str(chapter))
     bases = []
     for label in labels:
@@ -116,7 +120,12 @@ def _chapter_file_names(title: str, chapter: str, templates: List[str],
     for base in dict.fromkeys(bases):
         names.extend(f"{base}{suffix}" for suffix in _CHAPTER_FILE_SUFFIXES)
     names.extend(f"Chapter {label}" for label in labels)
-    return names
+    return tuple(names)
+
+
+def _plain_name(name: str) -> bool:
+    """True for a single path component that names an entry."""
+    return bool(name) and name not in (".", "..") and "/" not in name and "\\" not in name
 
 
 def find_chapter_downloads(download_dir, title: str, chapter: str, *,
@@ -143,10 +152,31 @@ def find_chapter_downloads(download_dir, title: str, chapter: str, *,
     history records it for this chapter, and a name recorded for another
     chapter is always left out. Nothing is matched loosely, and symlinks
     are never returned.
+
+    The lookup inside the folder is ``chapter_downloads_in``.
     """
     folder = find_manga_downloads(download_dir, title)
     if folder is None:
         return []
+    return chapter_downloads_in(folder, title, chapter, templates=templates,
+                                sources=sources, recorded=recorded,
+                                others=others, claimed=claimed)
+
+
+def chapter_downloads_in(folder: Path, title: str, chapter: str, *,
+                         templates: Iterable[str] = (),
+                         sources: Iterable[str] = (),
+                         recorded: Iterable[str] = (),
+                         others: Iterable[str] = (),
+                         claimed: Iterable[str] = ()) -> List[Path]:
+    """Saved copies of one chapter in ``folder``, best match first.
+
+    The caller vouches for ``folder``: a real directory it is allowed to
+    read. Only entries directly inside it are returned, and symlinks are
+    never returned. ``templates``, ``sources``, ``recorded``, ``others``
+    and ``claimed`` follow the rules of ``find_chapter_downloads``.
+    """
+    folder = Path(folder)
     resolved_folder = folder.resolve()
 
     def in_folder(paths):
@@ -161,20 +191,23 @@ def find_chapter_downloads(download_dir, title: str, chapter: str, *,
         return names
 
     chapter = str(chapter)
-    templates = list(dict.fromkeys([*templates, DEFAULT_NAMING_TEMPLATE]))
-    sources = list(dict.fromkeys([*sources, ""]))
+    templates = tuple(dict.fromkeys([*templates, DEFAULT_NAMING_TEMPLATE]))
+    sources = tuple(dict.fromkeys([*sources, ""]))
     claimed_names = set(in_folder(claimed))
+    own = _chapter_file_names(title, chapter, templates, sources)
     shared = set(claimed_names)
-    for other in dict.fromkeys(str(o) for o in others):
-        if other != chapter:
-            shared.update(_chapter_file_names(title, other, templates, sources))
+    # The other chapters' names only ever leave out own names: none of
+    # those on disk, nothing to leave out.
+    if any(_plain_name(name) and os.path.lexists(folder / name) for name in own):
+        for other in dict.fromkeys(str(o) for o in others):
+            if other != chapter:
+                shared.update(_chapter_file_names(title, other, templates, sources))
     names = [name for name in in_folder(recorded) if name not in claimed_names]
-    names += [name for name in _chapter_file_names(title, chapter, templates, sources)
-              if name not in shared]
+    names += [name for name in own if name not in shared]
 
     found = []
     for name in dict.fromkeys(names):
-        if not name or name in (".", "..") or "/" in name or "\\" in name:
+        if not _plain_name(name):
             continue
         candidate = folder / name
         if candidate.is_symlink() or candidate in found:
