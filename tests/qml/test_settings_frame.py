@@ -226,6 +226,10 @@ def test_typing_in_a_field_makes_the_footer_dirty_and_discard_puts_the_text_back
     assert text.property("text") == "Unsaved changes"
     discard = find(probe, "settingsDiscard")
     assert discard.property("visible") is True
+    # The row places Discard on its next polish; until then its place is
+    # still the one it had while hidden.
+    reset = find(probe, "settingsReset")
+    qtbot.waitUntil(lambda: discard.property("x") >= reset.property("width"), timeout=2000)
     _click_in(probe, discard)
     qtbot.waitUntil(lambda: field.property("text") == "~/Manga", timeout=2000)
     assert text.property("text") == "All changes saved"

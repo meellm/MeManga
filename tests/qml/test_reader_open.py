@@ -249,6 +249,11 @@ def test_the_credit_strip(qtbot, reader, quick_window, find, assert_quiet):
     assert text.property("width") == pytest.approx(credit.property("width"))
     assert text.property("rightPadding") == 22
     assert _scene(body).y() == pytest.approx(82, abs=1)
+    # The strip starts on a later turn of the event loop; leaving before
+    # that would run its start on a strip that is going away.
+    loader = find(page, "readerStripLoader")
+    qtbot.waitUntil(lambda: loader.property("item") is not None
+                    and loader.property("item").property("ready") is True, timeout=2000)
     reader.nav.back()
     # The page left is deleted on a later turn of the event loop; until
     # then it would be found in place of the new one.
