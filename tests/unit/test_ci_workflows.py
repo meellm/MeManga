@@ -195,6 +195,12 @@ def test_qml_tests_also_run_on_the_pinned_newest_pyside6(ci):
     (line,) = _pytest_runs(job)
     selected = [a for a in shlex.split(line) if a.startswith("tests/")]
     assert selected == ["tests/qml"]
+    # pytest-qt's report header reads PySide6.__version__, which 6.12 no
+    # longer has: the run skips the header there, and only there.
+    assert "--no-header" in shlex.split(line)
+    for name in ("tests", "qml-compat"):
+        for other in _pytest_runs(ci["jobs"][name]):
+            assert "--no-header" not in other, (name, other)
 
 
 def test_a_test_that_stops_prints_its_stacks(ci):

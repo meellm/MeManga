@@ -590,5 +590,7 @@ jobs:
           python -m pip check
           python -c "from importlib.metadata import version; from PySide6 import QtCore; print('PySide6', version('PySide6'), 'Qt', QtCore.qVersion())"
       # A test that runs for more than 300 s prints its Python stacks.
+      # --no-header: pytest-qt's report header reads PySide6.__version__,
+      # which PySide6 6.12 no longer has.
       - name: Run tests
-        run: python -m pytest -o faulthandler_timeout=300 -n auto --dist worksteal tests/qml
+        run: python -m pytest --no-header -o faulthandler_timeout=300 -n auto --dist worksteal tests/qml
