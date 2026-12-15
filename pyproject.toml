@@ -69,7 +69,7 @@ dependencies = [
 #
 # The desktop app. The default install is the CLI only, for servers,
 # containers and scheduled checks.
-gui = ["PySide6>=6.5.0"]
+gui = ["PySide6>=6.8.0.2"]
 # The GUI tests and the desktop build need the app's Qt runtime.
 dev = [
     "memanga[gui]",

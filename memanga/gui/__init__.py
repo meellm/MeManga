@@ -354,8 +354,10 @@ def _ensure_runtime_log(config_dir) -> None:
 
 # Issue #219: the Qt runtime comes with the ``gui`` extra, not with the
 # default install the CLI and servers use. Import name -> the gui extra's
-# requirement in pyproject.toml.
-GUI_REQUIREMENTS = {"PySide6": "PySide6>=6.5.0"}
+# requirement in pyproject.toml. The floor is there because the interface
+# uses Popup.popupType, new in Qt 6.8, and 6.8.0.2 is the release the
+# locks and the desktop downloads use.
+GUI_REQUIREMENTS = {"PySide6": "PySide6>=6.8.0.2"}
 
 
 # The Repository URL of pyproject.toml, for a build without the package
@@ -446,14 +448,59 @@ def _missing_gui_dependency():
     return None
 
 
+def _release(version):
+    """The leading numbers of a version as a tuple, without trailing
+    zeros ("6.8.0" and "6.8" are the same release); None when there are
+    none."""
+    import re
+    match = re.match(r"\d+(?:\.\d+)*", version) if isinstance(version, str) else None
+    if match is None:
+        return None
+    numbers = [int(part) for part in match.group().split(".")]
+    while numbers and numbers[-1] == 0:
+        numbers.pop()
+    return tuple(numbers)
+
+
+def _outdated_gui_dependency():
+    """``(name, installed version, required version)`` of the first GUI
+    package that is installed but older than its floor, else None.
+
+    Reads the package metadata, without importing Qt. An upgrade of
+    MeManga alone does not upgrade the gui extra's packages, so an older
+    Qt can stay installed; its window would not load. A version that
+    cannot be read is left to Qt.
+    """
+    from importlib import metadata
+    for name, requirement in GUI_REQUIREMENTS.items():
+        required = requirement.partition(">=")[2]
+        try:
+            installed = metadata.version(name)
+        except Exception:
+            continue
+        found, floor = _release(installed), _release(required)
+        if found is not None and floor is not None and found < floor:
+            return name, installed, required
+    return None
+
+
 def _require_gui_dependencies():
-    """Exit with install guidance when the ``gui`` extra is missing."""
+    """Exit with install guidance when the ``gui`` extra is missing or
+    older than its floor."""
     missing = _missing_gui_dependency()
-    if missing is None:
+    if missing is not None:
+        sys.stderr.write(
+            f"error: the MeManga desktop app needs {missing}, which is not "
+            "installed.\n" + _gui_install_hint()
+        )
+        sys.exit(1)
+    outdated = _outdated_gui_dependency()
+    if outdated is None:
         return
+    name, installed, required = outdated
     sys.stderr.write(
-        f"error: the MeManga desktop app needs {missing}, which is not "
-        "installed.\n" + _gui_install_hint()
+        f"error: the MeManga desktop app needs {name} {required} or "
+        f"later; {installed} is installed.\n" + _gui_install_hint()
     )
     sys.exit(1)
 

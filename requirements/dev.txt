@@ -2,7 +2,7 @@
 # pinned with hashes. Made from pyproject.toml; to change it,
 # edit pyproject.toml and run:
 #    python scripts/lock_dependencies.py
-# input-digest: sha256:fdd04f5c6fe6b344b6b6a6978ce584d3ed6755860262ec94b80d2bac59543bb4
+# input-digest: sha256:0a6ebdb5f2f19d875e5b343fd276f209005046a85671abdeea094c5139d145ae
 # Do not edit by hand.
 ast-serialize==0.13.1 \
     --hash=sha256:02686b281ec9b8e9614f6f0db27e12e4cac515f336c5d05b678bc9eb73ff2af5 \
