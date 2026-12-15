@@ -1170,6 +1170,17 @@ class BackgroundWorker:
                        for item in (*self._download_queue,
                                     *self._started.values()))
 
+    def pending_download_ids(self, title: str) -> List[str]:
+        """Task ids of the queued and running chapters of the series
+        ``title`` that are not cancelled. The item's own series title
+        decides, never the text of the task id."""
+        with self._lock:
+            return [item["task_id"]
+                    for item in (*self._download_queue, *self._started.values())
+                    if (item.get("manga") or {}).get("title") == title
+                    and not item["cancel"].is_set()
+                    and self._cancel_flags.get(item["task_id"]) is item["cancel"]]
+
     def send_pending(self, manga, chapter_number, state,
                      kindle_cfg: Optional[EmailSettings],
                      delete_after_send=False,

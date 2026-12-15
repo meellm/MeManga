@@ -996,6 +996,39 @@ class TestNamingTemplate:
         assert Path(path).name == "Chapter 0007.000"
         assert Path(path).is_dir()
 
+    @pytest.mark.parametrize("label", ["Extra: A?", "1/2", "x/../../y", "..",
+                                       "", "a\x00b"])
+    def test_image_folder_name_is_one_safe_name(self, tmp_path,
+                                                patch_get_scraper, state,
+                                                label):
+        # A label with characters a file name cannot hold gives one safe
+        # folder directly in the series folder, never a nested or outside
+        # one.
+        from memanga.downloader import _sanitize_filename, download_chapter
+        manga = {"title": "MyManga", "url": "https://mock.test/m",
+                 "source": "mock.test"}
+        root = tmp_path / "dl"
+        path = Path(download_chapter(manga, self._chapter(label), root, "jpg",
+                                     state))
+        series = root / "MyManga"
+        assert path.parent == series
+        assert path.name == _sanitize_filename("Chapter " + label)
+        assert path.is_dir()
+        assert len([p for p in path.iterdir() if p.suffix == ".jpg"]) == 3
+        assert [p.name for p in tmp_path.iterdir()] == ["dl"]
+        assert [p.name for p in root.iterdir()] == ["MyManga"]
+        assert [p.name for p in series.iterdir()] == [path.name]
+
+    def test_image_folder_name_keeps_other_scripts(self, tmp_path,
+                                                   patch_get_scraper, state):
+        from memanga.downloader import download_chapter
+        manga = {"title": "MyManga", "url": "https://mock.test/m",
+                 "source": "mock.test"}
+        path = download_chapter(manga, self._chapter("第1話"), tmp_path, "jpg",
+                                state)
+        assert Path(path).name == "Chapter 第1話"
+        assert Path(path).is_dir()
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # download_chapter — issue #89: optional post-processing hook

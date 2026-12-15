@@ -14,6 +14,7 @@ exists. Covers:
 from __future__ import annotations
 
 import io
+import sys
 import types
 import zipfile
 import xml.etree.ElementTree as ET
@@ -2376,6 +2377,33 @@ class TestFindChapterDownloads:
               f"{elapsed * 1000:.0f} ms")
         assert found == [own]
         assert len(calls) <= 15 * len(others) * (len(sources) + 1)
+
+    def test_safe_image_folder_name_is_found(self, tmp_path):
+        folder = tmp_path / "Berserk" / "Chapter Extra A"
+        folder.mkdir(parents=True)
+        assert self._find(tmp_path, "Extra: A?") == [folder]
+
+    @pytest.mark.skipif(sys.platform == "win32",
+                        reason="the old name is not a valid Windows name")
+    def test_old_raw_image_folder_name_is_found(self, tmp_path):
+        old = tmp_path / "Berserk" / "Chapter Extra: A?"
+        old.mkdir(parents=True)
+        assert self._find(tmp_path, "Extra: A?") == [old]
+        safe = tmp_path / "Berserk" / "Chapter Extra A"
+        safe.mkdir()
+        assert self._find(tmp_path, "Extra: A?") == [safe, old]
+
+    @pytest.mark.parametrize("label", ["1/2", "x/../../y", "..", "a\x00b", ""])
+    def test_unsafe_label_never_leaves_the_folder(self, tmp_path, label):
+        series = tmp_path / "Berserk"
+        (series / "Chapter x").mkdir(parents=True)
+        (series / "Chapter 1").mkdir()
+        self._save(tmp_path, "2", folder="Berserk/Chapter 1")
+        self._save(tmp_path, "y", folder="Sibling")
+        self._save(tmp_path, "y", folder=".")
+        found = self._find(tmp_path, label)
+        assert all(path.parent == series for path in found)
+        assert found == []
 
 
 # ─────────────────────────────────────────────────────────────────────────

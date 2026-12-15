@@ -222,6 +222,79 @@ def _configure_logging() -> None:
     _ensure_runtime_log(_config_dir())
 
 
+CRASH_TEXT_FAILED = "{name}: the error text could not be made safe to write."
+
+
+def _crash_text(exc_type, exc, tb, thread_name: str = "") -> str:
+    """The traceback of an uncaught error, masked like the logs.
+
+    Secrets, passwords in URLs and the home folder are masked
+    (``memanga.output.redact_diagnostic``). When that fails, only the
+    error's type is returned, never the raw text."""
+    try:
+        import traceback
+
+        from memanga.output import redact_diagnostic
+
+        text = "".join(traceback.format_exception(exc_type, exc, tb))
+        if thread_name:
+            text = f"Thread: {thread_name}\n{text}"
+        return redact_diagnostic(text, limit=None)
+    except Exception:
+        return CRASH_TEXT_FAILED.format(name=getattr(exc_type, "__name__", "Error"))
+
+
+def _record_crash(log_path, exc_type, exc, tb, thread_name: str = "") -> None:
+    """Append an uncaught error to ``log_path`` and print it to stderr,
+    masked. Never raises: the file and stderr are tried on their own."""
+    from datetime import datetime
+
+    text = _crash_text(exc_type, exc, tb, thread_name)
+    try:
+        with open(log_path, "a", encoding="utf-8", errors="backslashreplace") as f:
+            f.write(f"\n{'=' * 70}\n{datetime.now().isoformat()}\n{text}\n")
+    except Exception:
+        pass
+    # Still also print to stderr: caught by the dev build's console,
+    # ignored in the release build.
+    try:
+        if sys.stderr is not None:
+            sys.stderr.write(text + "\n")
+    except Exception:
+        pass
+
+
+def _install_crash_logger():
+    """Route uncaught exceptions to a log file.
+
+    The release exe is built with `console=False` so a Python traceback
+    that escapes `launch_gui()` would otherwise vanish into the void —
+    the user sees the window blink shut and has no idea why. Hooking
+    sys.excepthook lets us drop a one-file crash log under the same
+    config dir we already use for state, which they can attach to a
+    bug report. Errors that end a background thread go to the same file
+    with the thread's name; a thread that exits with ``SystemExit`` is
+    not an error.
+    """
+    import threading
+
+    config_dir = _config_dir()
+    config_dir.mkdir(parents=True, exist_ok=True)
+    log_path = config_dir / "crash.log"
+
+    def _hook(exc_type, exc, tb):
+        _record_crash(log_path, exc_type, exc, tb)
+
+    def _thread_hook(args):
+        if args.exc_type is SystemExit:
+            return
+        _record_crash(log_path, args.exc_type, args.exc_value, args.exc_traceback,
+                      getattr(args.thread, "name", ""))
+
+    sys.excepthook = _hook
+    threading.excepthook = _thread_hook
+
+
 def _install_windowed_subprocess_defaults() -> None:
     """Spawn child processes without a console in the windowed build.
 
@@ -373,37 +446,6 @@ if "--verify-qml" in sys.argv:
     sys.exit(_verify_qml())
 
 from memanga.gui import launch_gui
-
-
-def _install_crash_logger():
-    """Route uncaught exceptions to a log file.
-
-    The release exe is built with `console=False` so a Python traceback
-    that escapes `launch_gui()` would otherwise vanish into the void —
-    the user sees the window blink shut and has no idea why. Hooking
-    sys.excepthook lets us drop a one-file crash log under the same
-    config dir we already use for state, which they can attach to a
-    bug report.
-    """
-    import traceback
-    from datetime import datetime
-
-    config_dir = _config_dir()
-    config_dir.mkdir(parents=True, exist_ok=True)
-    log_path = config_dir / "crash.log"
-
-    def _hook(exc_type, exc, tb):
-        try:
-            with open(log_path, "a", encoding="utf-8") as f:
-                f.write(f"\n{'=' * 70}\n{datetime.now().isoformat()}\n")
-                traceback.print_exception(exc_type, exc, tb, file=f)
-        except Exception:
-            pass
-        # Still also print to stderr — caught by the dev build's
-        # console, ignored in the release build.
-        traceback.print_exception(exc_type, exc, tb)
-
-    sys.excepthook = _hook
 
 
 if __name__ == "__main__":
