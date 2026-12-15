@@ -274,7 +274,9 @@ class TestDownloadScheduling:
         assert worker._active_downloads == 8
         assert len(worker._download_queue) == 7
         self._drained(worker, gated_downloads)
-        event_bus.poll()
+        # A poll takes at most POLL_CAP events; fifteen jobs publish more.
+        while event_bus.poll() == event_bus.POLL_CAP:
+            pass
         assert sorted(completed) == sorted(f"M:{i}" for i in range(1, 16))
         assert gated_downloads.max_running == 8
         assert max(gated_downloads.max_by_source.values()) == 2
@@ -680,6 +682,23 @@ class TestSourceHolds:
         assert [d["task_id"] for d in seen["download_cancelled"]] == ["M:1"]
         assert seen["source_hold"] == []
         assert worker.active_tasks == {} and worker._download_queue == []
+
+    def test_a_deferred_chapter_still_counts_for_its_series(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "download_settled")
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        gated_downloads.defer["M:1"] = self._refusal()
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(
+            lambda: self._queued(worker) == ["M:1"]
+            and worker._active_downloads == 0)
+        assert worker.has_unfinished_downloads("M")
+        event_bus.poll()
+        assert seen["download_settled"] == []
+        worker.cancel_download("M:1")
+        assert not worker.has_unfinished_downloads("M")
 
     def test_shutdown_stops_the_wakeup(self, worker, gated_downloads, state,
                                        clock, timers):
@@ -3277,6 +3296,85 @@ class TestCancelledBeforeStart:
             ("M:1", attempt)]
         assert worker._active_downloads == 0
         assert worker._running_by_source == {} and worker.active_tasks == {}
+
+
+class TestUnfinishedDownloads:
+    """A series has unfinished downloads while a chapter of it is queued
+    or its job has not returned, cancelled or not."""
+
+    _queue = staticmethod(TestDownloadScheduling._queue)
+
+    def test_a_cancelled_running_chapter_counts_until_its_job_returns(
+            self, worker, gated_downloads, state):
+        assert not worker.has_unfinished_downloads("M")
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        assert worker.has_unfinished_downloads("M")
+        assert not worker.has_unfinished_downloads("Other")
+        worker.cancel_download("M:1")
+        assert not worker.is_pending("M:1")
+        assert worker.has_unfinished_downloads("M")
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        assert not worker.has_unfinished_downloads("M")
+        assert worker._started == {}
+
+    def test_a_cancelled_queued_chapter_stops_counting_at_once(
+            self, worker, gated_downloads, state):
+        worker.pause_all()
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert worker.has_unfinished_downloads("M")
+        worker.cancel_download("M:1")
+        assert not worker.has_unfinished_downloads("M")
+
+    def test_a_new_request_does_not_hide_the_cancelled_job(
+            self, worker, gated_downloads, state):
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        worker.cancel_download("M:1")
+        worker.pause_all()
+        # The replacement stays queued.
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        worker.cancel_download("M:1")
+        assert worker.active_tasks == {}
+        assert worker._download_queue == []
+        assert worker.has_unfinished_downloads("M")
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        assert not worker.has_unfinished_downloads("M")
+
+    def test_the_job_is_settled_after_its_slot_is_back(
+            self, worker, event_bus, gated_downloads, state):
+        seen = []
+        event_bus.subscribe("download_settled", lambda d: seen.append((
+            d["task_id"], d["title"], d["attempt"],
+            worker.has_unfinished_downloads("M"))))
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        attempt = worker.last_admitted_attempt("M:1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(
+            lambda: event_bus.poll() >= 0 and seen)
+        assert seen == [("M:1", "M", attempt, False)]
+
+    def test_a_rename_waits_for_a_cancelled_job(
+            self, worker, gated_downloads, state, config):
+        import types
+        from memanga.gui.quick.core import edit_series
+        controller = types.SimpleNamespace(worker=worker, config=config,
+                                           state=state)
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        worker.cancel_download("M:1")
+        assert edit_series.title_problem(controller, "M", "Renamed") == (
+            edit_series.WAIT_FOR_DOWNLOADS)
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        assert edit_series.title_problem(controller, "M", "Renamed") == ""
 
 
 class TestWriterJobs:

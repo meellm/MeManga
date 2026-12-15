@@ -64,7 +64,8 @@ class FakeWorker:
     flags, empty unless a test fills it. ``held`` is what ``held_sources()``
     returns; pause, resume and cancel calls are recorded in ``actions``
     (``cancel_all`` returns ``cancelled``); ``is_pending`` reads
-    ``active_tasks``. ``set_max_concurrent_downloads`` records its value in
+    ``active_tasks``. ``has_unfinished_downloads`` answers from the titles
+    in ``unfinished``. ``set_max_concurrent_downloads`` records its value in
     ``concurrency``."""
 
     def __init__(self, calls=None):
@@ -86,6 +87,7 @@ class FakeWorker:
         self.counts_fail = False
         self.downloads = []
         self.active_tasks = {}
+        self.unfinished = set()
         self.held = {}
         self.actions = []
         self.cancelled = ([], [])
@@ -135,6 +137,9 @@ class FakeWorker:
     def is_pending(self, task_id):
         flag = self.active_tasks.get(task_id)
         return flag is not None and not flag.is_set()
+
+    def has_unfinished_downloads(self, title):
+        return title in self.unfinished
 
     def is_paused(self):
         return bool(self.counts.get("paused"))

@@ -5,7 +5,6 @@ toast) and the "Find a source" step."""
 from __future__ import annotations
 
 import logging
-import threading
 from types import SimpleNamespace
 
 import pytest
@@ -365,16 +364,20 @@ def test_pending_downloads_block_a_rename_until_they_end(vm, controller, event_b
     vm.open("One Piece")
     vm.setTitle("Renamed")
     assert _p(vm, "canSave") is True
-    flag = threading.Event()
-    controller.worker.active_tasks["One Piece:3"] = flag
+    controller.worker.unfinished.add("One Piece")
     event_bus.publish("download_queued", {"title": "One Piece"})
     event_bus.poll()
     assert _p(vm, "titleProblem") == (
         "Wait for this series' downloads to finish before renaming it.")
     assert _p(vm, "canSave") is False
     assert vm.save() is False
-    flag.set()
-    event_bus.publish("download_complete", {"title": "One Piece"})
+    # Cancelled: the job's own last event comes before it has stopped.
+    event_bus.publish("download_cancelled", {"task_id": "One Piece:3"})
+    event_bus.poll()
+    assert _p(vm, "canSave") is False
+    controller.worker.unfinished.discard("One Piece")
+    event_bus.publish("download_settled", {"task_id": "One Piece:3",
+                                           "title": "One Piece"})
     event_bus.poll()
     assert _p(vm, "titleProblem") == ""
     assert _p(vm, "canSave") is True

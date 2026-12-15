@@ -4,8 +4,9 @@ series' state and download folder.
 
 The entry shapes, the rename guards and the order of the save are the
 widget edit form's (``pages/detail.py``, ``_save_edit``); a rename is also
-refused while chapters of the series are queued or downloading, which
-would split its files between two folders. No Qt.
+refused while chapters of the series are queued or still running (a
+cancelled one counts until it has stopped), which would split its files
+between two folders. No Qt.
 """
 
 from __future__ import annotations
@@ -60,12 +61,10 @@ def _library(controller: Any) -> list:
 
 
 def _work_pending(worker: Any, title: str) -> bool:
-    tasks = getattr(worker, "active_tasks", None)
-    if callable(tasks):
-        tasks = tasks()
-    prefix = f"{title}:"
-    return any(str(key).startswith(prefix) and worker.is_pending(key)
-               for key in dict(tasks or {}))
+    """Whether the worker still has a chapter of ``title`` queued or
+    running, a cancelled one that has not stopped included."""
+    busy = getattr(worker, "has_unfinished_downloads", None)
+    return bool(busy is not None and busy(title))
 
 
 def title_problem(controller: Any, old_title: str, new_title: str) -> str:
@@ -156,6 +155,10 @@ def save(controller: Any, old_title: str, draft: dict) -> tuple[dict | None, str
                   if isinstance(m, dict) and m.get("title") == old_title), None)
     if index is None:
         return None, GONE
+    if str(draft.get("title") or "").strip() != old_title:
+        worker = getattr(controller, "worker", None)
+        if worker is not None and _work_pending(worker, old_title):
+            return None, WAIT_FOR_DOWNLOADS
     entry = old[index]
     if (str(draft.get("primary") or "").strip() and not manga_has_source(entry)
             and is_auto(entry) and progress_facts(entry, state).baseline):
