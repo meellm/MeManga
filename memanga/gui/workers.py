@@ -14,7 +14,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 import requests
 
@@ -78,6 +79,15 @@ _COVER_CLIENT_HOSTS = ("mangadex.org",)
 # Parallel cover downloads. Covers are small and come from many hosts;
 # a few at a time fills a library quickly without a burst on any site.
 COVER_WORKERS = 4
+
+# Limits of one cover download: its size, its total time (checked between
+# chunks of the body), and the redirects followed. The socket timeout
+# applies to each wait for data, not to the whole download.
+COVER_MAX_BYTES = 10 << 20
+COVER_DEADLINE_S = 30.0
+COVER_MAX_REDIRECTS = 5
+_COVER_TIMEOUT_S = 15
+_COVER_CHUNK = 16384
 
 # Chapters downloading at once: the Settings slider's range, and the
 # size of the download pool, so every started chapter has a thread.
@@ -307,9 +317,42 @@ def cover_request_headers(url: str) -> Dict[str, str]:
     return headers
 
 
-def _cover_user_agent(url: str) -> str:
-    from urllib.parse import urlsplit
+def read_cover(url: str,
+               clock: Callable[[], float] = time.monotonic) -> Tuple[bytes, str]:
+    """The body and Content-Type of a cover address; raises on refusal:
+    an address that is not http or https, an error status, a body over
+    COVER_MAX_BYTES, or a download that passes COVER_DEADLINE_S."""
+    scheme = urlsplit(str(url)).scheme.lower()
+    if scheme not in ("http", "https"):
+        raise ValueError(f"cover address scheme {scheme!r} is not fetched")
+    start = clock()
 
+    def in_time() -> None:
+        if clock() - start > COVER_DEADLINE_S:
+            raise TimeoutError("the cover download took too long")
+
+    with requests.Session() as session:
+        session.max_redirects = COVER_MAX_REDIRECTS
+        resp = session.get(url, timeout=_COVER_TIMEOUT_S,
+                           headers=cover_request_headers(url), stream=True)
+        try:
+            in_time()
+            resp.raise_for_status()
+            declared = str(resp.headers.get("Content-Length") or "").strip()
+            if declared.isdigit() and int(declared) > COVER_MAX_BYTES:
+                raise ValueError("the cover is too large")
+            body = bytearray()
+            for chunk in resp.iter_content(chunk_size=_COVER_CHUNK):
+                body += chunk
+                if len(body) > COVER_MAX_BYTES:
+                    raise ValueError("the cover is too large")
+                in_time()
+            return bytes(body), resp.headers.get("Content-Type", "")
+        finally:
+            resp.close()
+
+
+def _cover_user_agent(url: str) -> str:
     try:
         host = (urlsplit(str(url)).hostname or "").lower()
     except ValueError:
@@ -631,14 +674,11 @@ class BackgroundWorker:
 
         def _task():
             try:
-                resp = requests.get(url, timeout=15,
-                                    headers=cover_request_headers(url))
-                resp.raise_for_status()
-                if not looks_like_image(
-                        resp.content, resp.headers.get("Content-Type", "")):
+                body, ctype = read_cover(url)
+                if not looks_like_image(body, ctype):
                     raise ValueError("response body is not an image")
                 if cache:
-                    cache.save_to_disk(url, resp.content)
+                    cache.save_to_disk(url, body)
             except Exception:
                 if cache:
                     cache.mark_failed(url)

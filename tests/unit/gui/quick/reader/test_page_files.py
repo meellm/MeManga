@@ -7,6 +7,7 @@ loader's thread handoff and stale-result handling.
 """
 
 import io
+import struct
 import threading
 import zipfile
 
@@ -1101,3 +1102,171 @@ class TestPageLoader:
         finally:
             gate("c.cbz").set()
             indexer.shutdown()
+
+
+# ── Bounded archive member reads ────────────────────────────────────────
+
+
+def _forged_member_zip(path, declared=100, crc=None, real_size=32 << 20,
+                       name="page000.jpg", others=()):
+    """An archive whose last member, *real_size* zero bytes deflated, has
+    its directory entry claim *declared* bytes (and *crc* when given)."""
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for other, data in others:
+            zf.writestr(other, data)
+        zf.writestr(name, bytes(real_size))
+    data = bytearray(path.read_bytes())
+    entry = data.rfind(b"PK\x01\x02")
+    struct.pack_into("<L", data, entry + 24, declared)
+    if crc is not None:
+        struct.pack_into("<L", data, entry + 16, crc)
+    path.write_bytes(bytes(data))
+    return path
+
+
+def _epub_with(tmp_path, container: bytes, opf: bytes, members):
+    epub = tmp_path / "c.epub"
+    with zipfile.ZipFile(epub, "w") as zf:
+        zf.writestr("mimetype", b"application/epub+zip")
+        zf.writestr("META-INF/container.xml", container)
+        zf.writestr("OEBPS/content.opf", opf)
+        for name, data in members:
+            zf.writestr(name, data)
+    return epub
+
+
+_CONTAINER = """<?xml version="1.0" encoding="{enc}"?>{doctype}
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf"
+    media-type="application/oebps-package+xml"/></rootfiles>
+</container>"""
+
+_PACKAGE = """<?xml version="1.0" encoding="{enc}"?>{doctype}
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata><meta name="cover" content="art"/></metadata>
+  <manifest>
+    <item id="art" href="img/front.jpg" media-type="image/jpeg"/>
+  </manifest>
+</package>"""
+
+_ENTITY_DOCTYPE = '\n<!DOCTYPE x [<!ENTITY e "expanded">]>'
+_OEB_DOCTYPE = ('\n<!DOCTYPE package PUBLIC "+//ISBN 0-9673008-1-9//DTD OEB '
+                '1.2 Package//EN" "http://openebook.org/dtds/oeb-1.2/'
+                'oebpkg12.dtd">')
+
+
+class TestBoundedMemberReads:
+    """Archive members are read up to their declared size only, with
+    the page budget as a cap, and only for stored or deflated members;
+    EPUB metadata with entity declarations is not parsed."""
+
+    def test_member_inflating_past_its_size_fails_in_little_memory(
+            self, qapp, tmp_path):
+        import tracemalloc
+        from memanga.gui.quick.reader import page_files
+        from memanga.gui.quick.reader.page_files import (DECODE_FAILED,
+                                                    KIND_ZIP, PageRef,
+                                                    decode_failure_reason,
+                                                    decode_page,
+                                                    index_chapter_file)
+        cbz = _forged_member_zip(tmp_path / "c.cbz",
+                                 others=[("page001.jpg", _jpg((40, 60)))])
+        with zipfile.ZipFile(cbz) as zf:
+            tracemalloc.start()
+            try:
+                with pytest.raises(zipfile.BadZipFile):
+                    page_files._read_member(zf, "page000.jpg")
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+        assert peak < 4 << 20
+        ref = PageRef(cbz, KIND_ZIP, member="page000.jpg", width=40,
+                      height=60)
+        assert decode_page(ref).isNull()
+        assert decode_failure_reason() == DECODE_FAILED
+        # The damaged member is left out; the chapter's other page stays.
+        assert [p.member for p in index_chapter_file(cbz)] == ["page001.jpg"]
+
+    def test_member_with_matching_crc_gives_its_declared_size(
+            self, qapp, tmp_path):
+        import zlib
+        from memanga.gui.quick.reader import page_files
+        from memanga.gui.quick.reader.page_files import (KIND_ZIP, PageRef,
+                                                    decode_page)
+        cbz = _forged_member_zip(tmp_path / "c.cbz",
+                                 crc=zlib.crc32(bytes(100)))
+        with zipfile.ZipFile(cbz) as zf:
+            assert page_files._read_member(zf, "page000.jpg") == bytes(100)
+        ref = PageRef(cbz, KIND_ZIP, member="page000.jpg", width=40,
+                      height=60)
+        assert decode_page(ref).isNull()
+
+    def test_member_over_the_cap_is_too_large(self, qapp, tmp_path,
+                                              monkeypatch):
+        from memanga.gui.quick.reader import page_files
+        from memanga.gui.quick.reader.page_files import (DECODE_TOO_LARGE,
+                                                    KIND_ZIP, PageRef,
+                                                    decode_failure_reason,
+                                                    decode_page)
+        cbz = tmp_path / "c.cbz"
+        with zipfile.ZipFile(cbz, "w") as zf:
+            zf.writestr("page000.jpg", _jpg((40, 60)) + bytes(5 << 10))
+        monkeypatch.setattr(page_files, "_MEMBER_MAX", 1024)
+        ref = PageRef(cbz, KIND_ZIP, member="page000.jpg", width=40,
+                      height=60)
+        assert decode_page(ref).isNull()
+        assert decode_failure_reason() == DECODE_TOO_LARGE
+
+    def test_member_with_another_compression_is_a_failed_page(
+            self, qapp, tmp_path):
+        from memanga.gui.quick.reader.page_files import (DECODE_FAILED,
+                                                    decode_failure_reason,
+                                                    decode_page,
+                                                    index_chapter_file)
+        from memanga.gui.quick.reader.unreadable import keep_unreadable
+        cbz = tmp_path / "c.cbz"
+        with zipfile.ZipFile(cbz, "w") as zf:
+            zf.writestr("page000.jpg", _jpg((40, 60)),
+                        compress_type=zipfile.ZIP_DEFLATED)
+            zf.writestr("page001.jpg", _jpg((40, 60)),
+                        compress_type=zipfile.ZIP_BZIP2)
+        pages = index_chapter_file(cbz)
+        assert [p.member for p in pages] == ["page000.jpg"]
+        kept = keep_unreadable(pages, cbz, False)
+        assert [p.member for p in kept] == ["page000.jpg", "page001.jpg"]
+        assert decode_page(kept[1]).isNull()
+        assert decode_failure_reason() == DECODE_FAILED
+
+    @pytest.mark.parametrize("enc", ["utf-8", "utf-16"])
+    @pytest.mark.parametrize("where", ["container", "package"])
+    def test_entity_declarations_are_refused(self, qapp, tmp_path, where,
+                                             enc):
+        from memanga.gui.quick.reader import page_files
+        from memanga.gui.quick.reader.page_files import index_chapter_file
+        container = _CONTAINER.format(
+            enc=enc, doctype=_ENTITY_DOCTYPE if where == "container" else "")
+        opf = _PACKAGE.format(
+            enc=enc, doctype=_ENTITY_DOCTYPE if where == "package" else "")
+        epub = _epub_with(tmp_path, container.encode(enc), opf.encode(enc), [
+            ("OEBPS/img/a.jpg", _jpg(color="red")),
+            ("OEBPS/img/b.jpg", _jpg(color="blue"))])
+        name = ("META-INF/container.xml" if where == "container"
+                else "OEBPS/content.opf")
+        with zipfile.ZipFile(epub) as zf:
+            with pytest.raises(ValueError):
+                page_files._read_epub_xml(zf, name)
+        assert [p.member for p in index_chapter_file(epub)] == [
+            "OEBPS/img/a.jpg", "OEBPS/img/b.jpg"]
+
+    def test_plain_document_type_line_is_read(self, qapp, tmp_path):
+        from memanga.gui.quick.reader.page_files import index_chapter_file
+        epub = _epub_with(
+            tmp_path,
+            _CONTAINER.format(enc="utf-8", doctype="").encode(),
+            _PACKAGE.format(enc="utf-8", doctype=_OEB_DOCTYPE).encode(), [
+                ("OEBPS/img/front.jpg", _jpg(color="red")),
+                ("OEBPS/img/a.jpg", _jpg(color="red")),
+                ("OEBPS/img/b.jpg", _jpg(color="blue"))])
+        # The declared cover equals the first page, so it is shown once.
+        assert [p.member for p in index_chapter_file(epub)] == [
+            "OEBPS/img/a.jpg", "OEBPS/img/b.jpg"]

@@ -1687,26 +1687,15 @@ class TestCoverFetch:
                                     "text/html; charset=UTF-8")
         assert not looks_like_image(b"")
 
-    def _run_fetch(self, worker, event_bus, monkeypatch, body, ctype):
-        """Drive fetch_cover against a faked requests.get; return the
+    def _run_fetch(self, worker, event_bus, monkeypatch, body, ctype,
+                   headers=None):
+        """Drive fetch_cover against a faked requests.Session; return the
         (recording cache, captured request headers, error events)."""
         import time
-        import requests
 
-        captured = {}
-
-        class _Resp:
-            content = body
-            headers = {"Content-Type": ctype}
-
-            def raise_for_status(self):
-                pass
-
-        def _fake_get(url, timeout=None, headers=None):
-            captured.update(headers or {})
-            return _Resp()
-
-        monkeypatch.setattr(requests, "get", _fake_get)
+        response = _FakeCoverResponse(
+            [body], {"Content-Type": ctype, **(headers or {})})
+        sessions = _fake_cover_sessions(monkeypatch, response)
 
         errors = []
         event_bus.subscribe(
@@ -1720,6 +1709,7 @@ class TestCoverFetch:
             event_bus.poll()
             time.sleep(0.02)
         event_bus.poll()
+        captured = dict(sessions[0].kwargs.get("headers") or {}) if sessions else {}
         return cache, captured, errors
 
     def test_image_response_saved_with_referer(self, worker, event_bus,
@@ -1743,6 +1733,147 @@ class TestCoverFetch:
         assert cache.saved == {}
         assert cache.failed == [self._CDN_URL]
         assert errors and errors[0]["url"] == self._CDN_URL
+
+
+    def test_refused_cover_marks_failed(self, worker, event_bus,
+                                        monkeypatch):
+        from memanga.gui.workers import COVER_MAX_BYTES
+        cache, _captured, errors = self._run_fetch(
+            worker, event_bus, monkeypatch, self._WEBP_BYTES, "image/webp",
+            headers={"Content-Length": str(COVER_MAX_BYTES + 1)})
+        assert cache.saved == {}
+        assert cache.failed == [self._CDN_URL]
+        assert errors and errors[0]["url"] == self._CDN_URL
+
+
+class _FakeCoverResponse:
+    """A streamed response: yields *chunks*, records what was read."""
+
+    def __init__(self, chunks, headers=None, on_chunk=None):
+        self._chunks = chunks
+        self.headers = dict(headers or {})
+        self._on_chunk = on_chunk
+        self.iterated = False
+        self.yielded = 0
+        self.chunk_size = None
+        self.closed = False
+
+    def raise_for_status(self):
+        pass
+
+    def iter_content(self, chunk_size=None):
+        self.iterated = True
+        self.chunk_size = chunk_size
+        for chunk in self._chunks:
+            self.yielded += 1
+            if self._on_chunk:
+                self._on_chunk()
+            yield chunk
+
+    def close(self):
+        self.closed = True
+
+
+def _fake_cover_sessions(monkeypatch, response):
+    """Replace requests.Session with a fake whose get() answers *response*;
+    returns the list of sessions made."""
+    import requests
+
+    made = []
+
+    class _Session:
+        def __init__(self):
+            self.max_redirects = 30
+            self.url = None
+            self.kwargs = {}
+            self.closed = False
+            made.append(self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.closed = True
+            return False
+
+        def get(self, url, **kwargs):
+            self.url = url
+            self.kwargs = kwargs
+            return response
+
+    monkeypatch.setattr(requests, "Session", _Session)
+    return made
+
+
+class TestReadCover:
+    """Cover downloads are bounded: http and https only, a size cap checked on
+    the declared length and on the running total, a total time checked
+    between chunks, and a few redirects at most."""
+
+    _URL = "https://cdn.readdetectiveconan.com/file/mangapill/i/580.webp"
+
+    @pytest.mark.parametrize("url", ["ftp://covers.test/c.jpg",
+                                     "file:///covers/c.jpg"])
+    def test_other_schemes_are_not_fetched(self, monkeypatch, url):
+        from memanga.gui.workers import read_cover
+        sessions = _fake_cover_sessions(monkeypatch, _FakeCoverResponse([]))
+        with pytest.raises(ValueError):
+            read_cover(url)
+        assert sessions == []
+
+    def test_declared_length_over_the_cap_is_refused_unread(self,
+                                                            monkeypatch):
+        from memanga.gui.workers import COVER_MAX_BYTES, read_cover
+        response = _FakeCoverResponse(
+            [b"x"], {"Content-Length": f" {COVER_MAX_BYTES + 1} "})
+        _fake_cover_sessions(monkeypatch, response)
+        with pytest.raises(ValueError):
+            read_cover(self._URL)
+        assert not response.iterated
+        assert response.closed
+
+    def test_body_over_the_cap_stops_at_the_crossing_chunk(self,
+                                                           monkeypatch):
+        from memanga.gui import workers
+        monkeypatch.setattr(workers, "COVER_MAX_BYTES", 64 << 10)
+        response = _FakeCoverResponse(
+            (bytes(16 << 10) for _ in range(1000)),
+            {"Content-Length": "unknown"})
+        _fake_cover_sessions(monkeypatch, response)
+        with pytest.raises(ValueError):
+            workers.read_cover(self._URL)
+        assert response.yielded == 5  # 80 KiB: the first total over 64 KiB
+        assert response.closed
+
+    def test_download_past_the_deadline_stops(self, monkeypatch):
+        from memanga.gui.workers import read_cover
+        now = [0.0]
+
+        def advance():
+            now[0] += 11.0
+
+        response = _FakeCoverResponse([b"a"] * 10, {}, on_chunk=advance)
+        _fake_cover_sessions(monkeypatch, response)
+        with pytest.raises(TimeoutError):
+            read_cover(self._URL, clock=lambda: now[0])
+        assert response.yielded == 3  # 33 s after the start
+        assert response.closed
+
+    def test_image_is_returned_with_its_type(self, monkeypatch):
+        from memanga.gui.workers import read_cover
+        response = _FakeCoverResponse([b"RIFF", b"WEBP"],
+                                      {"Content-Type": "image/webp",
+                                       "Content-Length": "8"})
+        sessions = _fake_cover_sessions(monkeypatch, response)
+        assert read_cover(self._URL) == (b"RIFFWEBP", "image/webp")
+        (session,) = sessions
+        assert session.url == self._URL
+        assert session.max_redirects == 5
+        assert session.kwargs["stream"] is True
+        assert session.kwargs["timeout"] == 15
+        assert session.kwargs["headers"]["Referer"] == "https://mangapill.com/"
+        assert response.chunk_size == 16384
+        assert response.closed and session.closed
 
 
 class TestCheckUpdates:

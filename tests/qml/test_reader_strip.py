@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from .conftest import wait_for_reader_strip
 from .series_fakes import Config
 
 TITLE = "Akira"
@@ -127,6 +128,7 @@ def _open(qtbot, quick_window, find):
     qtbot.waitUntil(lambda: _visual(page, "readerStrip") is not None, timeout=2000)
     strip = _visual(page, "readerStrip")
     qtbot.waitUntil(lambda: vm.window.count > 0, timeout=2000)
+    wait_for_reader_strip(qtbot, page)
     return page, strip
 
 

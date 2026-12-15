@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from .conftest import wait_for_reader_strip
 from .series_fakes import Config
 from .test_reader_paged import _active
 from .test_reader_strip import (LIBRARY, TAB_ORDER, TITLE, _box, _cbz, _focused, _items,
@@ -382,6 +383,7 @@ def test_previous_opens_a_chapter_without_a_saved_place_on_its_first_page(
     qtbot.waitUntil(lambda: vm.property("state") == "open", timeout=10_000)
     qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
     page = find(quick_window.window, "page_reader")
+    wait_for_reader_strip(qtbot, page)
     _key(window, Qt.Key.Key_Left)
     qtbot.waitUntil(lambda: vm.property("boundary") == "start", timeout=2000)
     if by == "keys":

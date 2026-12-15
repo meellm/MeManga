@@ -188,6 +188,24 @@ def _find(window, name):
     return found
 
 
+def wait_for_reader_strip(qtbot, page):
+    """Wait until the strip of the reader ``page`` has started, when the
+    page shows one. The strip starts on a later turn of the event loop
+    (``Qt.callLater`` in ReaderStrip.qml): leaving the reader, or opening
+    another chapter, before that runs its start on a strip that is going
+    away, and the engine reports it. A page without a strip (no pages, or
+    a chapter that could not be opened) has nothing to wait for."""
+    loader = _find(page, "readerStripLoader")
+
+    def started():
+        if not loader.property("active"):
+            return True
+        item = loader.property("item")
+        return item is not None and item.property("ready") is True
+
+    qtbot.waitUntil(started, timeout=2000)
+
+
 def _load_snippet(engine, source: str, keep: list):
     from PySide6.QtCore import QUrl
     from PySide6.QtGui import QWindow

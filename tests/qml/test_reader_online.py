@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from .conftest import wait_for_reader_strip
 from .reader_fakes import write_pages
 from .series_fakes import Config
 from .test_reader_bottom_bar import TAB_ORDER, _key, _tab_until
@@ -80,6 +81,7 @@ def _open(qtbot, quick_window, find):
     page = find(quick_window.window, "page_reader")
     bar = find(page, "readerTopBar")
     qtbot.waitUntil(lambda: bar.property("width") > 0, timeout=2000)
+    wait_for_reader_strip(qtbot, page)
     return page
 
 
