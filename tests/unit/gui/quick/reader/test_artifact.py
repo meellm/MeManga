@@ -289,6 +289,10 @@ def test_the_bounded_lookup_needs_a_downloaded_chapter(root):
     ("ch.5.zip", False),
     ("Scan - CHAPTER 5 (fixed).cbz", False),
     ("vol1-ch5-images", True),
+    ("Chapter 5 v2.cbz", False),
+    ("Chapter 5 partial.cbz", False),
+    ("Chapter 5 scan.cbz", False),
+    ("Chapter 5 tome.cbz", False),
 ])
 def test_the_bounded_lookup_finds_the_number(root, name, is_folder):
     path = _place(root, name, is_folder)
@@ -309,6 +313,22 @@ def test_the_bounded_lookup_finds_the_number(root, name, is_folder):
     ("5", True),
     ("._Chapter 5.cbz", False),
     ("Chapter 5.txt", False),
+    ("Chapter 5a.cbz", False),
+    ("Scan Chapter 5a.cbz", False),
+    ("ch5v2.cbz", False),
+    ("Chapter 5 (Part 2).cbz", False),
+    ("Chapter 5 [Part 2].cbz", False),
+    ("Chapter 5 Part II.cbz", False),
+    ("Chapter 5 pt2.cbz", False),
+    ("Chapter 5\u20138.cbz", False),
+    ("Chapter 5 \u2014 8.cbz", False),
+    ("Chapter 5 to 8.cbz", False),
+    ("Chapter 5 & 6.cbz", False),
+    ("Chapter 5+6.cbz", False),
+    ("Chapter 5, 6.cbz", False),
+    ("Chapter 5 and 6.cbz", False),
+    ("Chapter_5_to_8.cbz", False),
+    ("ch5a-images", True),
 ])
 def test_the_bounded_lookup_compares_the_number(root, name, is_folder):
     _place(root, name, is_folder)
@@ -333,9 +353,8 @@ def test_the_bounded_lookup_leaves_other_chapters_names(root):
     fifty = _touch(root / TITLE / f"{_current(TITLE, '0050.000')}.cbz")
     assert resolve(root, TITLE, "5", others=["5", "50"], downloaded=True) is None
     fifty.unlink()
-    # "5a" is not a number: its name marks 5, and it is chapter 5a's.
     other = _touch(root / TITLE / f"{TITLE} - Chapter 5a.cbz")
-    assert resolve(root, TITLE, "5", others=["5"], downloaded=True) == (other, False)
+    assert resolve(root, TITLE, "5", others=["5"], downloaded=True) is None
     assert resolve(root, TITLE, "5", others=["5", "5a"], downloaded=True) is None
     other.unlink()
     claimed = _touch(root / TITLE / "old ch 5.cbz")
@@ -349,6 +368,40 @@ def test_the_same_number_twice_gives_nothing(root):
     assert resolve(root, TITLE, "5", others=["5"], downloaded=True) == (path, False)
     assert resolve(root, TITLE, "5", others=["5", "5.0"], downloaded=True) is None
     assert resolve(root, TITLE, "5", others=["5", "05"], downloaded=True) is None
+
+
+def test_a_renamed_file_of_a_lettered_chapter_is_not_taken(root):
+    _touch(root / TITLE / "Scan Chapter 5a.cbz")
+    assert resolve(root, TITLE, "5", others=["5", "5a"], downloaded=True) is None
+
+
+@pytest.mark.parametrize("other", ["5a", "5 Part 2", "5 (Extra)", "Vol.2 Ch.5"])
+def test_the_same_number_in_another_label_gives_nothing(root, other):
+    _touch(root / TITLE / "Scan Chapter 5.cbz")
+    assert resolve(root, TITLE, "5", others=["5", other], downloaded=True) is None
+
+
+@pytest.mark.parametrize("other", ["50", "15", "5.5", "Extra"])
+def test_another_number_in_another_label_keeps_the_lookup(root, other):
+    path = _touch(root / TITLE / "Scan Chapter 5.cbz")
+    assert resolve(root, TITLE, "5", others=["5", other], downloaded=True) == (path, False)
+
+
+@pytest.mark.parametrize("how", ["hard link", "letter case"])
+def test_a_claimed_file_is_known_under_another_name(root, how):
+    first = _touch(root / TITLE / "old ch 5.cbz")
+    second = root / TITLE / "OLD ch 5.cbz"
+    if how == "hard link":
+        try:
+            os.link(first, second)
+        except (OSError, NotImplementedError):
+            pytest.skip("hard links under another name are not available here")
+    else:
+        if not (root / TITLE / "OLD CH 5.CBZ").exists():
+            pytest.skip("file names are case-sensitive here")
+        first.rename(second)
+    assert resolve(root, TITLE, "5", others=["5", "6"], claimed=[str(first)],
+                   downloaded=True) is None
 
 
 def test_a_non_numeric_label_has_no_bounded_lookup(root):

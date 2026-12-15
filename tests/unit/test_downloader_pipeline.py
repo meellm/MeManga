@@ -2334,6 +2334,34 @@ class TestFindChapterDownloads:
                                           ("mangadex.org", ""))
         assert {"0012.000 [mangadex.org].pdf", "0012.000 [].pdf"} <= set(with_source)
 
+    def test_a_long_title_is_shortened_once(self, tmp_path, monkeypatch):
+        import time
+
+        from memanga.downloader import folders, naming
+        from memanga.downloader.folders import find_chapter_downloads
+        title = ("Long Title " * 9)[:90]
+        assert len(title) == 90 and naming._sanitize_filename(title) == title
+        others = [str(n) for n in range(1, 1001)]
+        own = self._save(tmp_path, naming._chapter_base_name(
+            naming.DEFAULT_NAMING_TEMPLATE, title, "1000.000") + ".pdf", folder=title)
+        folders._chapter_file_names.cache_clear()
+        naming._title_that_fits.cache_clear()
+        real = naming._strip_invalid_chars
+        calls = []
+
+        def counting(name):
+            calls.append(1)
+            return real(name)
+
+        monkeypatch.setattr(naming, "_strip_invalid_chars", counting)
+        started = time.perf_counter()
+        found = find_chapter_downloads(tmp_path, title, "1000", others=others)
+        elapsed = time.perf_counter() - started
+        print(f"cold lookup, 1000 chapters: {elapsed * 1000:.0f} ms")
+        assert found == [own]
+        assert len(calls) <= 15 * len(others)
+        assert elapsed < 3.0
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # Archive page names follow the page's encoded format, not the URL or temp

@@ -1121,3 +1121,25 @@ def test_a_renamed_file_of_a_downloaded_chapter_opens(make_session, library, sta
     session.open(MANGA, TITLE, "2", entering=False)
     assert session.state == OPEN and len(session.pages) == 3
     assert session.artifact_path == renamed
+
+
+def test_a_renamed_lettered_chapter_is_not_read_as_its_number(removing, library, state,
+                                                              config):
+    from memanga.gui.quick.reader.session import missing_text
+
+    lettered = library.folder / f"{TITLE} scan - Chapter 5a.cbz"
+    _write_cbz(lettered, [("a.png", _png()), ("b.png", _png())])
+    state.add_downloaded_chapter(TITLE, "5")
+    state.add_downloaded_chapter(TITLE, "5a")
+    session, timer, trash, _events = removing()
+    session.open(MANGA, TITLE, "5", entering=False)
+    assert session.state == FAILED
+    assert session.failure == missing_text("5", Path(config.download_dir) / TITLE)
+    assert session.artifact_path is None
+    session.mark_read()
+    assert session.removals.pending is None
+    session.leave()
+    _tick(timer)
+    assert session.removals.pending is None and session.removals.queue == []
+    assert lettered.exists() and trash.moved == []
+    assert state.is_chapter_downloaded(TITLE, "5a")

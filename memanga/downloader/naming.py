@@ -1,5 +1,6 @@
 """File and chapter naming helpers shared by the download engine."""
 
+import functools
 import re
 import unicodedata
 
@@ -97,18 +98,34 @@ def _chapter_base_name(template: str, title: str, chapter: str,
                         .replace("{chapter}", name_chapter)
                         .replace("{source}", source))
 
-    reserved = "x" * max(_CHAPTER_TEXT_RESERVE,
-                         len(_strip_invalid_chars(chapter)))
+    reserve = max(_CHAPTER_TEXT_RESERVE, len(_strip_invalid_chars(chapter)))
+    short_title = title
+    if "{title}" in template:
+        short_title = _title_that_fits(template, title, source, reserve)
+    return _sanitize_filename(render(short_title, chapter))
+
+
+# Cached: a manga's chapters share the template, title, source and, nearly
+# always, the reserve, so the title is shortened once for all of them.
+@functools.lru_cache(maxsize=1024)
+def _title_that_fits(template: str, title: str, source: str, reserve: int) -> str:
+    """``title`` shortened until a name built from ``template`` with
+    ``reserve`` characters of chapter text fits the length limit."""
+    def render(name_title: str, name_chapter: str) -> str:
+        return (template.replace("{title}", name_title)
+                        .replace("{chapter}", name_chapter)
+                        .replace("{source}", source))
+
+    reserved = "x" * reserve
 
     def fits(name_title: str) -> bool:
         cleaned = _strip_invalid_chars(render(name_title, reserved)).strip()
         return len(cleaned) <= _MAX_NAME_LENGTH
 
     short_title = title
-    if "{title}" in template:
-        while short_title and not fits(short_title):
-            short_title = short_title[:-1].rstrip()
-    return _sanitize_filename(render(short_title, chapter))
+    while short_title and not fits(short_title):
+        short_title = short_title[:-1].rstrip()
+    return short_title
 
 
 # Chapter numbers in output names start with a fixed-width key so that plain

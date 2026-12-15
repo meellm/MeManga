@@ -12,6 +12,7 @@ returned, and nothing is read: these functions only look.
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -22,10 +23,18 @@ ARCHIVE_SUFFIXES = (".pdf", ".epub", ".cbz", ".zip")
 # number ("Chapter 50", "Chapter 5.5.1").
 _MARKED = re.compile(r"(?<![A-Za-z])(?:chapter|ch)[\s._-]*(\d+)(?:\.(\d+))?(?!\d)",
                      re.ASCII | re.IGNORECASE)
-# What after a marked number says it is not that whole chapter: a further
-# ".digit", a part ("5 Part 2", "5pt2") or a range ("5-8", "5 ~ 8").
-_NOT_THIS = re.compile(r"\.\d|[\s._-]*(?:part|pt)[\s._-]*\d|\s*[-~]\s*\d",
-                       re.ASCII | re.IGNORECASE)
+# What after a marked number says it is not that whole chapter (a letter or
+# other alphanumeric character right after it, as in "5a" or "5v2", is
+# checked apart): a further ".digit"; a part ("5 Part 2", "5 (Part II)",
+# "5pt2", not "5 partial"); a range or a list ("5-8", "5 ~ 8", an en or em
+# dash, "5 to 8", "5 & 6", "5+6", "5, 6", "5 and 6").
+_NOT_THIS = re.compile(
+    r"\.\d"
+    r"|[\s._\-(\[]*(?:part|pt)(?![A-Za-z])"
+    r"|[\s._]*(?:[-~\u2013\u2014&+,]|to|and)[\s._]*\d",
+    re.ASCII | re.IGNORECASE)
+# Any number in a chapter label: "5", "05", "5.5", the 2 and 5 of "Vol.2 Ch.5".
+_ANY_NUMBER = re.compile(r"(\d+)(?:\.(\d+))?", re.ASCII)
 
 
 def is_inside(candidate: Path, download_dir: Path) -> bool:
@@ -89,8 +98,8 @@ def known_for(config, state, manga: dict, chapter: str) -> dict:
 
 def _acceptable(path: Path, download_dir: Path) -> bool:
     """A chapter the reader can open: not a symbolic link, inside the
-    download directory (this also leaves out a Windows junction), and a
-    folder or a regular file with an archive suffix."""
+    download directory (this also leaves out a Windows junction that leads
+    outside it), and a folder or a regular file with an archive suffix."""
     if path.is_symlink() or not is_inside(path, download_dir):
         return False
     if path.is_dir():
@@ -110,11 +119,20 @@ def _number(label: str) -> tuple[int, str] | None:
     return int(whole), (fraction or "").rstrip("0")
 
 
+def _numbers(label: str) -> set[tuple[int, str]]:
+    """The values of every number in a chapter label, valued as by
+    ``_number``."""
+    return {(int(whole), (fraction or "").rstrip("0"))
+            for whole, fraction in _ANY_NUMBER.findall(label)}
+
+
 def _marked(text: str) -> tuple[int, str] | None:
     """The one chapter number ``text`` names after a marker; None when it
     names none, more than one, or a part or range of one."""
     values = set()
     for match in _MARKED.finditer(text):
+        if text[match.end():match.end() + 1].isalnum():
+            return None
         if _NOT_THIS.match(text, match.end()):
             return None
         whole, fraction = match.groups()
@@ -168,12 +186,13 @@ def _renamed(download_dir: Path, folders: list[Path], title: str, chapter: str, 
     target = _number(chapter)
     if target is None:
         return None
-    # Another downloaded chapter with the same number: a name cannot say
-    # which one it is.
-    if any(other != chapter and _number(other) == target for other in others):
+    # Another downloaded chapter whose label holds the same number ("5.0",
+    # "5a", "5 Part 2", "Vol.2 Ch.5" beside "5"): a name cannot say which
+    # one it is.
+    if any(other != chapter and target in _numbers(other) for other in others):
         return None
 
-    found: list[tuple[Path, Path, bool]] = []
+    found: list[tuple[Path, bool]] = []
     for series in folders:
         try:
             entries = list(series.iterdir())
@@ -189,44 +208,41 @@ def _renamed(download_dir: Path, folders: list[Path], title: str, chapter: str, 
             except OSError:
                 continue
             if _marked(entry.name if is_folder else entry.stem) == target:
-                found.append((series, entry, is_folder))
+                found.append((entry, is_folder))
     if not found:
         return None
 
-    # Names another downloaded chapter is saved under, or the history
-    # records for one, belong to that chapter.
+    # Names another downloaded chapter is saved under, and files the
+    # history records for one, belong to that chapter.
     templates = tuple(dict.fromkeys([*templates, DEFAULT_NAMING_TEMPLATE]))
     sources = tuple(dict.fromkeys([*sources, ""]))
     taken: set[str] = set()
     for other in dict.fromkeys(others):
         if other != chapter:
             taken.update(_chapter_file_names(title, other, templates, sources))
-    in_history: dict[Path, set[str]] = {}
     candidates = []
-    for series, entry, is_folder in found:
-        if series not in in_history:
-            in_history[series] = _claimed_names(series, claimed)
-        if entry.name in taken or entry.name in in_history[series]:
+    for entry, is_folder in found:
+        if entry.name in taken or _is_claimed(entry, claimed):
             continue
         candidates.append((entry, is_folder))
     return candidates[0] if len(candidates) == 1 else None
 
 
-def _claimed_names(series: Path, claimed) -> set[str]:
-    """Names of the ``claimed`` history paths directly inside ``series``."""
+def _is_claimed(entry: Path, claimed) -> bool:
+    """True when a ``claimed`` history path names this very file, under
+    whatever spelling (letter case, another route to the folder, a hard
+    link). A claimed path that is no longer there claims nothing."""
     try:
-        resolved = series.resolve()
+        own = os.stat(entry)
     except OSError:
-        return set()
-    names = set()
+        return False
     for path in claimed:
-        path = Path(path)
         try:
-            if path.parent.resolve() == resolved:
-                names.add(path.name)
+            if os.path.samestat(own, os.stat(path)):
+                return True
         except OSError:
             continue
-    return names
+    return False
 
 
 def looked_in(download_dir: Path | None, title: str) -> Path:
