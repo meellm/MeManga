@@ -123,7 +123,8 @@ def test_setup_heavy_shards_hand_out_single_tests(ci):
 
 def test_qml_engine_tests_run_only_where_they_are_enabled(ci):
     # The QML engine tests skip themselves unless MEMANGA_QML_TESTS=1: one
-    # Linux shard and the Windows and macOS qml-compat cells enable them.
+    # Linux shard and the Windows and macOS qml-compat cells enable them
+    # (qml-newest-qt too, see below).
     cells = ci["jobs"]["tests"]["strategy"]["matrix"]["include"]
     enabled = [c for c in cells if c.get("qml") == "1"]
     assert len(enabled) == 1
@@ -140,10 +141,62 @@ def test_qml_engine_tests_run_only_where_they_are_enabled(ci):
     assert selected == ["tests/qml"]
 
 
+# The newest PySide6 that a fresh `pip install memanga[gui]` gets. Bumped
+# by hand at each release, together with NEWEST_PYSIDE6 in ci.yml.
+NEWEST_PYSIDE6 = "6.12.1"
+
+
+def _version(text):
+    return tuple(int(part) for part in text.split("."))
+
+
+def test_qml_tests_also_run_on_the_pinned_newest_pyside6(ci):
+    # The lock tests an older PySide6 than new installs get: one Linux job
+    # runs the QML engine tests on a pinned newest release. It is a normal
+    # gate (no continue-on-error) and nothing in it floats, so only a
+    # commit can turn it red.
+    job = ci["jobs"]["qml-newest-qt"]
+    assert job["runs-on"] == "ubuntu-24.04"
+    assert "strategy" not in job
+    assert "continue-on-error" not in job
+    assert not [s for s in job["steps"] if "continue-on-error" in s]
+    assert job["env"] == {"NEWEST_PYSIDE6": NEWEST_PYSIDE6,
+                          "MEMANGA_QML_TESTS": "1",
+                          "QT_QPA_PLATFORM": "offscreen",
+                          "QT_QUICK_BACKEND": "software"}
+    (setup,) = [s for s in job["steps"]
+                if str(s.get("uses", "")).startswith("actions/setup-python@")]
+    assert setup["with"]["python-version"] == "3.12"
+    lock = (ROOT / "requirements" / "dev.txt").read_text(encoding="utf-8")
+    locked = re.search(r"^pyside6==([\d.]+) ", lock, re.M).group(1)
+    assert _version(NEWEST_PYSIDE6) > _version(locked)
+    # The lock installs with its hashes, then a second pip command without
+    # hashes or constraints upgrades PySide6: since 6.12 it pulls
+    # distributions the lock does not list.
+    runs = _runs(job)
+    (lock_install,) = [i for i, r in enumerate(runs)
+                       if "--require-hashes -r requirements/dev.txt" in r]
+    (upgrade,) = [i for i, r in enumerate(runs) if "PySide6==" in r]
+    (tests,) = [i for i, r in enumerate(runs) if "-m pytest" in r]
+    assert lock_install < upgrade < tests
+    lines = runs[upgrade].splitlines()
+    assert lines[0] == 'python -m pip install --upgrade "PySide6==$NEWEST_PYSIDE6"'
+    assert "python -m pip check" in lines
+    assert "qVersion()" in runs[upgrade]  # the log shows the Qt that ran
+    for line in "\n".join(runs).splitlines():
+        if "pip install" in line and "pyside6" in line.lower():
+            assert "PySide6==" in line, line
+            assert "--require-hashes" not in line and " -c " not in line, line
+    assert "PIP_REQUIRE_HASHES" not in str(ci)
+    (line,) = _pytest_runs(job)
+    selected = [a for a in shlex.split(line) if a.startswith("tests/")]
+    assert selected == ["tests/qml"]
+
+
 def test_a_test_that_stops_prints_its_stacks(ci):
     # A worker stuck in one test prints its Python stacks after 300 s;
     # nothing is stopped by it.
-    for name in ("tests", "qml-compat"):
+    for name in ("tests", "qml-compat", "qml-newest-qt"):
         lines = _pytest_runs(ci["jobs"][name])
         assert lines, name
         for line in lines:
@@ -185,7 +238,7 @@ def test_a_stuck_qml_shard_ends_with_a_native_dump(ci):
     assert debugger["continue-on-error"] is True
     names = [s.get("name") for s in job["steps"]]
     assert names.index("Install the debugger for a hang dump") < names.index("Run tests")
-    for other in ("compat", "compat-macos", "qml-compat"):
+    for other in ("compat", "compat-macos", "qml-compat", "qml-newest-qt"):
         assert "HANG_DEADLINE_S" not in str(ci["jobs"][other]), other
 
 
@@ -283,7 +336,7 @@ def test_rerun_only_when_no_failed_job_got_a_runner(rerun):
 
 
 def test_test_jobs_install_the_hashed_dev_lock(ci):
-    for name in ("tests", "compat", "compat-macos"):
+    for name in ("tests", "compat", "compat-macos", "qml-newest-qt"):
         runs = "\n".join(_runs(ci["jobs"][name]))
         assert "python -m pip install --require-hashes -r requirements/dev.txt" in runs
         assert "python -m pip install --no-deps -e ." in runs
@@ -317,6 +370,7 @@ def test_linux_jobs_install_qt_libraries_from_a_per_image_cache(ci):
     steps = _qt_steps(ci["jobs"]["tests"])
     assert [s["name"] for s in steps] == list(_QT_STEPS)
     assert _qt_steps(ci["jobs"]["compat"]) == steps
+    assert _qt_steps(ci["jobs"]["qml-newest-qt"]) == steps
     key, restore, install, save = steps
     assert all(s["if"].startswith("runner.os == 'Linux'") for s in steps)
     for name in ("ImageOS", "ImageVersion", "RUNNER_ARCH", "QT_SYSTEM_PACKAGES"):
