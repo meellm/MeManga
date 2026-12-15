@@ -182,7 +182,11 @@ def test_qml_tests_also_run_on_the_pinned_newest_pyside6(ci):
     lines = runs[upgrade].splitlines()
     assert lines[0] == 'python -m pip install --upgrade "PySide6==$NEWEST_PYSIDE6"'
     assert "python -m pip check" in lines
-    assert "qVersion()" in runs[upgrade]  # the log shows the Qt that ran
+    # The log shows what ran, read from the package metadata and from Qt
+    # itself: PySide6 6.12 has no PySide6.__version__.
+    assert "version('PySide6')" in runs[upgrade]
+    assert "QtCore.qVersion()" in runs[upgrade]
+    assert "PySide6.__version__" not in runs[upgrade]
     for line in "\n".join(runs).splitlines():
         if "pip install" in line and "pyside6" in line.lower():
             assert "PySide6==" in line, line

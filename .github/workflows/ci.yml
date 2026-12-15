@@ -588,7 +588,7 @@ jobs:
         run: |
           python -m pip install --upgrade "PySide6==$NEWEST_PYSIDE6"
           python -m pip check
-          python -c "import PySide6, PySide6.QtCore as core; print('PySide6', PySide6.__version__, 'Qt', core.qVersion())"
+          python -c "from importlib.metadata import version; from PySide6 import QtCore; print('PySide6', version('PySide6'), 'Qt', QtCore.qVersion())"
       # A test that runs for more than 300 s prints its Python stacks.
       - name: Run tests
         run: python -m pytest -o faulthandler_timeout=300 -n auto --dist worksteal tests/qml
