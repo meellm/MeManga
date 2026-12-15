@@ -65,8 +65,9 @@ class FakeWorker:
     returns; pause, resume and cancel calls are recorded in ``actions``
     (``cancel_all`` returns ``cancelled``); ``is_pending`` reads
     ``active_tasks``. ``has_unfinished_downloads`` answers from the titles
-    in ``unfinished``. ``set_max_concurrent_downloads`` records its value in
-    ``concurrency``."""
+    in ``unfinished``. ``pending_download_ids`` returns a copy of the task
+    ids ``series_tasks`` lists for the title. ``set_max_concurrent_downloads``
+    records its value in ``concurrency``."""
 
     def __init__(self, calls=None):
         self.calls = calls if calls is not None else []
@@ -88,6 +89,7 @@ class FakeWorker:
         self.downloads = []
         self.active_tasks = {}
         self.unfinished = set()
+        self.series_tasks = {}
         self.held = {}
         self.actions = []
         self.cancelled = ([], [])
@@ -140,6 +142,9 @@ class FakeWorker:
 
     def has_unfinished_downloads(self, title):
         return title in self.unfinished
+
+    def pending_download_ids(self, title):
+        return list(self.series_tasks.get(title, []))
 
     def is_paused(self):
         return bool(self.counts.get("paused"))

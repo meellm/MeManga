@@ -657,3 +657,188 @@ def test_std_stream_repair_keeps_config_dir_lock(tmp_path, lock_holder):
     assert not (tmp_path / "runtime.log.1").exists()
     text = (tmp_path / "runtime.log").read_text()
     assert "first session\n" in text and text.endswith("second launch\n")
+
+
+class TestCrashLog:
+    """Uncaught errors reach crash.log and stderr masked like the logs:
+    registered secrets, passwords in URLs and the home folder never
+    appear, and writing the entry never raises."""
+
+    SECRET = "crash-secret-7Q2x"
+    SEPARATOR = "\n" + "=" * 70 + "\n"
+
+    @pytest.fixture
+    def secrets(self, monkeypatch):
+        import memanga.output
+        monkeypatch.setattr(memanga.output, "_secrets", set())
+        memanga.output.register_secret(self.SECRET)
+
+    @staticmethod
+    def _caught(error_factory):
+        try:
+            error_factory()
+        except BaseException:
+            return sys.exc_info()
+        raise AssertionError("nothing was raised")
+
+    def _record(self, log, info, thread_name=""):
+        _entry_helpers()["_record_crash"](log, *info, thread_name)
+
+    def _entries(self, log):
+        text = log.read_text(encoding="utf-8")
+        first, *entries = text.split(self.SEPARATOR)
+        assert first == ""
+        return entries
+
+    def test_a_registered_secret_is_masked_in_the_whole_chain(
+            self, tmp_path, capsys, secrets):
+        secret = self.SECRET
+
+        def chained():
+            try:
+                try:
+                    raise KeyError(f"cause {secret}")
+                except KeyError as cause:
+                    raise ValueError(f"middle {secret}") from cause
+            except ValueError:
+                raise RuntimeError(f"outer {secret}")
+
+        log = tmp_path / "crash.log"
+        self._record(log, self._caught(chained))
+        text = log.read_text(encoding="utf-8")
+        err = capsys.readouterr().err
+        for shown in (text, err):
+            assert secret not in shown
+            assert shown.count("***") >= 3
+            assert "KeyError" in shown and "ValueError" in shown
+            assert "RuntimeError" in shown
+
+    @pytest.mark.skipif(sys.version_info < (3, 11), reason="add_note is Python 3.11+")
+    def test_a_secret_in_a_note_is_masked(self, tmp_path, capsys, secrets):
+        secret = self.SECRET
+
+        def noted():
+            error = RuntimeError("plain")
+            error.add_note(f"note {secret}")
+            raise error
+
+        log = tmp_path / "crash.log"
+        self._record(log, self._caught(noted))
+        text = log.read_text(encoding="utf-8")
+        err = capsys.readouterr().err
+        for shown in (text, err):
+            assert secret not in shown
+            assert "note ***" in shown
+
+    def test_url_password_token_and_home_are_masked(self, tmp_path, capsys, secrets):
+        home_file = str(Path.home() / "secret.txt")
+        message = (f"boom https://user:hunter2@example.test/x?token=abc123 "
+                   f"{home_file}")
+
+        def fail():
+            raise RuntimeError(message)
+
+        log = tmp_path / "crash.log"
+        self._record(log, self._caught(fail))
+        text = log.read_text(encoding="utf-8")
+        err = capsys.readouterr().err
+        for shown in (text, err):
+            assert "://***@" in shown and "token=***" in shown
+            assert "~" + os.sep + "secret.txt" in shown
+            assert "hunter2" not in shown and "abc123" not in shown
+            assert home_file not in shown
+
+    def test_a_failing_mask_writes_only_the_error_type(
+            self, tmp_path, capsys, monkeypatch, secrets):
+        import memanga.output
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("mask failed")
+
+        monkeypatch.setattr(memanga.output, "redact_diagnostic", broken)
+        secret = self.SECRET
+
+        def fail():
+            raise ValueError(f"boom {secret}")
+
+        log = tmp_path / "crash.log"
+        self._record(log, self._caught(fail))
+        [entry] = self._entries(log)
+        stamp, line = entry.rstrip("\n").split("\n")
+        from datetime import datetime
+        datetime.fromisoformat(stamp)
+        assert line == "ValueError: the error text could not be made safe to write."
+        err = capsys.readouterr().err
+        assert secret not in err and secret not in entry
+        assert err == line + "\n"
+
+    def test_each_crash_is_one_entry(self, tmp_path, capsys):
+        from datetime import datetime
+
+        def fail():
+            raise RuntimeError("first")
+
+        def fail_again():
+            raise KeyError("second")
+
+        log = tmp_path / "crash.log"
+        self._record(log, self._caught(fail))
+        self._record(log, self._caught(fail_again))
+        entries = self._entries(log)
+        assert len(entries) == 2
+        for entry, last in zip(entries, ("RuntimeError: first", "KeyError: 'second'")):
+            stamp, body = entry.split("\n", 1)
+            datetime.fromisoformat(stamp)
+            assert body.startswith("Traceback (most recent call last):")
+            assert body.rstrip("\n").endswith(last)
+
+    def test_an_unwritable_log_and_no_stderr_do_not_raise(self, tmp_path, monkeypatch):
+        log = tmp_path / "crash.log"
+        log.mkdir()
+        monkeypatch.setattr(sys, "stderr", None)
+
+        def fail():
+            raise RuntimeError("no place to write")
+
+        self._record(log, self._caught(fail))
+        assert log.is_dir()
+
+    def test_a_lone_surrogate_is_written(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(sys, "stderr", None)
+
+        def fail():
+            raise RuntimeError("bad \udcff byte")
+
+        log = tmp_path / "crash.log"
+        self._record(log, self._caught(fail))
+        assert "bad \\udcff byte" in log.read_text(encoding="utf-8")
+
+    def test_thread_errors_are_logged_with_the_thread_name(
+            self, tmp_path, monkeypatch, capsys, secrets):
+        import threading
+
+        monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+        monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+        monkeypatch.setenv("MEMANGA_CONFIG_DIR", str(tmp_path))
+        _entry_helpers()["_install_crash_logger"]()
+        secret = self.SECRET
+
+        def leave():
+            raise SystemExit(3)
+
+        def fail():
+            raise RuntimeError(f"thread {secret}")
+
+        for name, target in (("quiet", leave), ("probe", fail)):
+            thread = threading.Thread(target=target, name=name)
+            thread.start()
+            thread.join()
+
+        log = tmp_path / "crash.log"
+        [entry] = self._entries(log)
+        stamp, thread_line, body = entry.split("\n", 2)
+        assert thread_line == "Thread: probe"
+        assert body.startswith("Traceback (most recent call last):")
+        assert "RuntimeError: thread ***" in body
+        assert secret not in entry
+        assert secret not in capsys.readouterr().err

@@ -64,16 +64,12 @@ def files_folder(controller: Any, title: str) -> Path | None:
 def cancel_downloads(controller: Any, title: str) -> int:
     """Cancel the queued and running chapters of ``title``; how many."""
     worker = getattr(controller, "worker", None)
-    if worker is None:
+    ids = getattr(worker, "pending_download_ids", None)
+    if ids is None:
         return 0
-    tasks = getattr(worker, "active_tasks", None)
-    if callable(tasks):
-        tasks = tasks()
-    prefix = f"{title}:"
-    pending = [key for key in dict(tasks or {})
-               if str(key).startswith(prefix) and worker.is_pending(key)]
-    for key in pending:
-        worker.cancel_download(key)
+    pending = list(ids(title))
+    for task_id in pending:
+        worker.cancel_download(task_id)
     return len(pending)
 
 

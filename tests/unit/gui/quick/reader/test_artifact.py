@@ -113,6 +113,13 @@ def test_the_chapter_image_folder_is_a_folder(root):
     assert resolve(root, TITLE, "2 Part 1") == (folder, True)
 
 
+def test_a_label_folder_with_unsafe_characters_uses_the_safe_name(root):
+    folder = root / TITLE / "Chapter Extra A"
+    folder.mkdir(parents=True)
+    _touch(folder / "p000.jpg")
+    assert resolve(root, TITLE, "Extra: A?") == (folder, True)
+
+
 def test_an_invalid_chapter_label_folder_is_ignored(root):
     # The widget reader's test_invalid_chapter_label_folder_is_ignored.
     (root / TITLE / "Chapter ..").mkdir(parents=True)

@@ -3451,6 +3451,24 @@ class TestUnfinishedDownloads:
         assert not worker.has_unfinished_downloads("M")
         assert worker._started == {}
 
+    def test_pending_ids_follow_the_series_title_not_the_id_text(
+            self, worker, gated_downloads, state):
+        worker.set_max_concurrent_downloads(2)
+        self._queue(worker, gated_downloads, state, "a.test/1", title="Re")
+        self._queue(worker, gated_downloads, state, "b.test/1", title="Re:Zero")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"Re:1", "Re:Zero:1"})
+        self._queue(worker, gated_downloads, state, "a.test/2", title="Re")
+        self._queue(worker, gated_downloads, state, "b.test/2", title="Re:Zero")
+        assert sorted(worker.pending_download_ids("Re")) == ["Re:1", "Re:2"]
+        assert sorted(worker.pending_download_ids("Re:Zero")) == [
+            "Re:Zero:1", "Re:Zero:2"]
+        assert worker.pending_download_ids("Unknown") == []
+        worker.cancel_download("Re:1")
+        assert worker.pending_download_ids("Re") == ["Re:2"]
+        assert "Re:1" in gated_downloads.running
+        assert worker.has_unfinished_downloads("Re")
+
     def test_a_cancelled_queued_chapter_stops_counting_at_once(
             self, worker, gated_downloads, state):
         worker.pause_all()

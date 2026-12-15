@@ -589,7 +589,7 @@ def download_chapter(
             except Exception as e:
                 raise DownloaderError(f"Failed to create ZIP: {e}")
         elif output_format in ("jpg", "png", "webp"):
-            chapter_folder = manga_dir / f"Chapter {chapter_str}"
+            chapter_folder = manga_dir / _sanitize_filename(f"Chapter {chapter_str}")
             try:
                 _images_to_folder(image_paths, chapter_folder, output_format)
                 if credit:

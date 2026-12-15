@@ -104,7 +104,9 @@ def _chapter_file_names(title: str, chapter: str, templates: Tuple[str, ...],
     """Names download_chapter writes, or older versions wrote, for
     ``chapter`` with each of ``templates`` and ``sources``.
 
-    Pure, so the result is cached: pass tuples."""
+    Pure, so the result is cached: pass tuples. An image folder's raw
+    ``Chapter <label>`` name is kept after its safe form for folders saved
+    by older versions."""
     labels = _chapter_filename_labels(str(chapter))
     bases = []
     for label in labels:
@@ -119,7 +121,12 @@ def _chapter_file_names(title: str, chapter: str, templates: Tuple[str, ...],
     names = []
     for base in dict.fromkeys(bases):
         names.extend(f"{base}{suffix}" for suffix in _CHAPTER_FILE_SUFFIXES)
-    names.extend(f"Chapter {label}" for label in labels)
+    for label in labels:
+        folder = f"Chapter {label}"
+        safe = _sanitize_filename(folder)
+        names.append(safe)
+        if folder != safe and "\0" not in folder:
+            names.append(folder)
     return tuple(names)
 
 

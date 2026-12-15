@@ -5,7 +5,6 @@ history and files are kept unless asked, files only ever go to the trash
 from __future__ import annotations
 
 import os
-import threading
 
 import pytest
 
@@ -225,13 +224,34 @@ def test_a_failed_save_changes_nothing(controller, tracked, trash, published, ev
 # 10
 def test_pending_downloads_of_the_series_are_cancelled(controller, tracked, trash):
     worker = controller.worker
-    for key in (f"{TITLE}:1", f"{TITLE}:2", "Other:1", f"{TITLE} II:1"):
-        worker.active_tasks[key] = threading.Event()
-    worker.active_tasks[f"{TITLE}:2"].set()  # already cancelled
+    worker.series_tasks = {TITLE: [f"{TITLE}:1", f"{TITLE}:3"], "Other": ["Other:1"],
+                           f"{TITLE} II": [f"{TITLE} II:1"]}
     removal, _problem = rs.remove(controller, TITLE, purge=False, delete_files=False,
                                   trash=trash)
-    assert worker.actions == [("cancel_download", f"{TITLE}:1")]
+    assert worker.actions == [("cancel_download", f"{TITLE}:1"),
+                              ("cancel_download", f"{TITLE}:3")]
+    assert removal.cancelled == 2
+
+
+def test_only_the_removed_series_downloads_are_cancelled(controller, tracked, trash):
+    # Task ids are "<title>:<chapter>": the id text of "Re:Zero" chapter 1
+    # starts with "Re:", yet it is not a chapter of "Re".
+    controller.config.set("manga", [*controller.config.get("manga"),
+                                    {"title": "Re"}, {"title": "Re:Zero"}])
+    worker = controller.worker
+    worker.series_tasks = {"Re": ["Re:1"], "Re:Zero": ["Re:Zero:1"]}
+    removal, _problem = rs.remove(controller, "Re", purge=False, delete_files=False,
+                                  trash=trash)
+    assert worker.actions == [("cancel_download", "Re:1")]
     assert removal.cancelled == 1
+    assert "Re:Zero" in _titles(controller)
+
+
+def test_a_worker_without_the_lookup_cancels_nothing():
+    from types import SimpleNamespace
+    assert rs.cancel_downloads(SimpleNamespace(worker=object()), TITLE) == 0
+    assert rs.cancel_downloads(SimpleNamespace(worker=None), TITLE) == 0
+    assert rs.cancel_downloads(SimpleNamespace(), TITLE) == 0
 
 
 # 11
@@ -392,7 +412,7 @@ def test_the_restored_series_keeps_its_progress(controller, tracked, trash):
 
 def test_cancelled_downloads_are_named_not_restarted(controller, tracked, trash):
     worker = controller.worker
-    worker.active_tasks[f"{TITLE}:2"] = threading.Event()
+    worker.series_tasks[TITLE] = [f"{TITLE}:2"]
     removal = _deferred(controller, trash, purge=False, files=False)
     assert removal.cancelled == 1
     assert rs.restore(controller, removal) == (
