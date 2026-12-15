@@ -1806,7 +1806,7 @@ def _fake_cover_sessions(monkeypatch, response):
 
 
 class TestReadCover:
-    """Cover downloads are bounded: http(s) only, a size cap checked on
+    """Cover downloads are bounded: http and https only, a size cap checked on
     the declared length and on the running total, a total time checked
     between chunks, and a few redirects at most."""
 

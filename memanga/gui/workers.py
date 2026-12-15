@@ -320,7 +320,7 @@ def cover_request_headers(url: str) -> Dict[str, str]:
 def read_cover(url: str,
                clock: Callable[[], float] = time.monotonic) -> Tuple[bytes, str]:
     """The body and Content-Type of a cover address; raises on refusal:
-    an address that is not http(s), an error status, a body over
+    an address that is not http or https, an error status, a body over
     COVER_MAX_BYTES, or a download that passes COVER_DEADLINE_S."""
     scheme = urlsplit(str(url)).scheme.lower()
     if scheme not in ("http", "https"):

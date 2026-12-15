@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from .conftest import wait_for_reader_strip
 from .series_fakes import Config
 
 GROUP_A = "0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"
@@ -67,6 +68,7 @@ def _page(qtbot, quick_window, find, title="Berserk", chapter="1", state="open")
     page = find(quick_window.window, "page_reader")
     bar = find(page, "readerTopBar")
     qtbot.waitUntil(lambda: bar.property("width") > 0, timeout=2000)
+    wait_for_reader_strip(qtbot, page)
     return page
 
 
@@ -249,11 +251,6 @@ def test_the_credit_strip(qtbot, reader, quick_window, find, assert_quiet):
     assert text.property("width") == pytest.approx(credit.property("width"))
     assert text.property("rightPadding") == 22
     assert _scene(body).y() == pytest.approx(82, abs=1)
-    # The strip starts on a later turn of the event loop; leaving before
-    # that would run its start on a strip that is going away.
-    loader = find(page, "readerStripLoader")
-    qtbot.waitUntil(lambda: loader.property("item") is not None
-                    and loader.property("item").property("ready") is True, timeout=2000)
     reader.nav.back()
     # The page left is deleted on a later turn of the event loop; until
     # then it would be found in place of the new one.
