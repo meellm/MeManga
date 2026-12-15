@@ -74,10 +74,10 @@ Leave the field empty to start from the beginning.
 
 The **Trackers** card shows what MeManga last read from AniList and
 MyAnimeList for the series. **Link** searches the tracker for the series,
-and **Manage** on a linked tracker opens the series there, syncs it or
-unlinks it. A series imported without a source
-shows **No source** and **Choose source…**. To send or raise progress, use
-**Sync now…** in **Settings → Trackers**. See
+and **Manage** on a linked tracker opens the series there or unlinks it.
+Its **Sync now** reads every connected tracker for the whole library, as
+**Sync now…** in **Settings → Trackers** does. A series imported without a
+source shows **No source** and **Choose source…**. See
 [Sync with AniList or MyAnimeList](../guide/trackers#link-a-series).
 
 ## The chapter list
@@ -104,7 +104,7 @@ earlier chapter is unread. Each comes with **Undo**. <Badge type="info" text="No
 Sometimes a source fails to deliver a few pages of a chapter. By default
 MeManga discards such a chapter. To keep it instead:
 
-1. Open **Settings → Advanced → Partial Chapters**.
+1. Open **Settings → Advanced → Downloads**.
 2. Turn on **Allow partial chapters**.
 3. Set **Max pages allowed to fail**, as a percentage of the chapter's pages.
 

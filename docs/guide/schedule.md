@@ -109,12 +109,15 @@ delete them with `crontab -e`; otherwise both may run.
 
 ### In the desktop app
 
-When you run the desktop app from source, **Settings → Advanced →
-Scheduled Checks** does the same: enter the time and choose **Install**,
-**Remove** or **Status**.
+In **Settings → Advanced → Checking**, turn on **Enable daily auto-check**,
+set **Time** and choose **Save settings**. When you run the desktop app from
+source, this sets up the same scheduled check. Under **System schedule**,
+**Status** shows whether the system's scheduler holds a MeManga check, and
+**Remove** removes one that MeManga set up.
 
-In the desktop app you download, setting up is turned off because it has no
-command line. **Remove** and **Status** still work, for a check set up
+The desktop app you download has no command line, so it sets up no
+scheduled check: its daily check runs while the app is open, or when you
+next open it. **Status** and **Remove** still work, for a check set up
 earlier.
 
 ### Time and missed checks

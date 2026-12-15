@@ -62,13 +62,13 @@ an export. **Settings → Trackers** shows where it is kept and, for AniList,
 when it expires. Reconnect before that date. MyAnimeList renews the sign-in
 by itself.
 
-To use another account, sign in with it when you connect. If a different
-account is connected, MeManga asks first: **Switch account** rebuilds the
-saved sync details for that tracker and drops its waiting updates. In the
-app, **Connect** is offered while the tracker is not connected and
-**Reconnect** when it needs a new sign-in; to change a working connection,
-choose **Disconnect** first. On the command line, `memanga tracker connect`
-asks too, and `--yes` answers for you.
+To use another account in the app, choose **Disconnect**, then **Connect**
+and sign in with the other account. When a tracker needs a new sign-in,
+**Reconnect** is offered instead; signing in there with a different account
+asks first, and **Switch account** rebuilds the saved sync details for that
+tracker and drops its waiting updates. On the command line,
+`memanga tracker connect` asks the same while another account is connected,
+and `--yes` answers for you.
 
 The `memanga tracker` commands, except `memanga tracker status`, cannot run
 while the desktop app is open. Close the app first.
@@ -146,16 +146,23 @@ each tracker. Opening the page asks no tracker.
   manga page, such as `https://anilist.co/manga/ID` or
   `https://myanimelist.net/manga/ID`. This needs no connection.
 - **Manage** on a linked tracker has **Open on AniList** or **Open on
-  MyAnimeList**, **Sync now** and **Unlink**. Unlink removes the link; the
-  entry stays on your tracker list.
+  MyAnimeList**, **Sync now** and **Unlink**. **Sync now** reads every
+  connected tracker for the whole library, as described under
+  [Sync now](#sync-now). **Unlink** removes the link; the entry stays on
+  your tracker list. While the tracker is connected, the dialog then
+  searches it for the series' title again, as **Link** does.
 
 The search sends the series' title to the tracker, as described under
 [Network connections](../reference/network#trackers). On MyAnimeList it
 needs at least 3 characters; for a shorter title nothing is found, so enter
 the id or address. Adult entries are listed too, without a mark.
 
-Linking by id or address and unlinking send nothing. They do not change the
-status, mode or source. An id you enter is not checked when you link, so a
+Linking by id or address sends nothing. Unlink removes only the link kept
+by MeManga. In the app, while the tracker is connected, the title search
+follows it, with your sign-in. `memanga tracker unlink` and unlinking while
+the tracker is not connected make no tracker request. Linking and unlinking
+do not change the status, mode or source. An id you enter is not checked
+when you link, so a
 wrong one shows at the next sync. Replacing a link drops what was stored
 for the old one, including an update that was waiting.
 

@@ -51,9 +51,10 @@ downloaded from MangaDex.
 **Sources** page, or **Recheck** in the **More actions** menu of a source
 there.
 
-**What:** one `HEAD` request to the home page of each source your library
-uses, or of the one source. The response code and the time it took are
-kept as that source's health.
+**What:** a `HEAD` request to the home page of each source your library
+uses, or of the one source, following any redirects. MeManga keeps whether
+it worked (any answer below HTTP 500 counts), when, how long it took and,
+when it failed, the error text.
 
 **Control:** nothing is sent unless you choose one of these.
 
@@ -176,7 +177,8 @@ Only when you have connected AniList or MyAnimeList. See
   `api.myanimelist.net`. It renews a MyAnimeList sign-in at
   `myanimelist.net` by itself.
 - **Link on a series' page:** while the tracker is connected, MeManga
-  searches it for the series' title. The title, shortened to 200
+  searches it for the series' title, also right after you unlink a series
+  there. The title, shortened to 200
   characters for AniList and 64 for MyAnimeList, is sent with your sign-in
   to `graphql.anilist.co` or `api.myanimelist.net`. Adult entries are not
   left out; MyAnimeList is asked for them with `nsfw=true`. A title shorter
@@ -202,9 +204,10 @@ Only when you have connected AniList or MyAnimeList. See
 - **Open on AniList** or **Open on MyAnimeList**, under **Manage** on a
   series' page, opens the tracker's page in your browser.
 
-**Link by id or address instead**, Unlink, `memanga tracker link`,
+**Link by id or address instead**, `memanga tracker link`,
 `memanga tracker unlink`, `memanga tracker status` and `memanga doctor` make
-no tracker request.
+no tracker request. Unlink in the app makes none while the tracker is not
+connected.
 
 **Control:** **Send finished chapters to connected trackers** in
 **Settings → Trackers** (`trackers.auto_sync`), on by default. While it is
