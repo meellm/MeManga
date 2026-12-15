@@ -2334,7 +2334,21 @@ class TestFindChapterDownloads:
                                           ("mangadex.org", ""))
         assert {"0012.000 [mangadex.org].pdf", "0012.000 [].pdf"} <= set(with_source)
 
-    def test_a_long_title_is_shortened_once(self, tmp_path, monkeypatch):
+    def test_a_placeholder_in_the_title_follows_the_writer(self, tmp_path):
+        from memanga.downloader.folders import find_chapter_downloads
+        from memanga.downloader.naming import (DEFAULT_NAMING_TEMPLATE, _chapter_base_name,
+                                               _format_chapter_number)
+        title = "T {source}"
+        name = _chapter_base_name(DEFAULT_NAMING_TEMPLATE, title,
+                                  _format_chapter_number("12"), "mangadex.org") + ".cbz"
+        assert name == "T mangadex.org - Chapter 0012.000.cbz"
+        saved = self._save(tmp_path, name, folder=title)
+        assert find_chapter_downloads(tmp_path, title, "12",
+                                      sources=["mangadex.org"]) == [saved]
+        assert find_chapter_downloads(tmp_path, title, "12") == []
+
+    @pytest.mark.parametrize("sources", [(), ("mangadex.org",)])
+    def test_a_long_title_is_shortened_once(self, tmp_path, monkeypatch, sources):
         import time
 
         from memanga.downloader import folders, naming
@@ -2355,11 +2369,13 @@ class TestFindChapterDownloads:
 
         monkeypatch.setattr(naming, "_strip_invalid_chars", counting)
         started = time.perf_counter()
-        found = find_chapter_downloads(tmp_path, title, "1000", others=others)
+        found = find_chapter_downloads(tmp_path, title, "1000", others=others,
+                                       sources=sources)
         elapsed = time.perf_counter() - started
-        print(f"cold lookup, 1000 chapters: {elapsed * 1000:.0f} ms")
+        print(f"cold lookup, 1000 chapters, {len(sources)} source(s): "
+              f"{elapsed * 1000:.0f} ms")
         assert found == [own]
-        assert len(calls) <= 15 * len(others)
+        assert len(calls) <= 15 * len(others) * (len(sources) + 1)
         assert elapsed < 3.0
 
 

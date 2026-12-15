@@ -329,6 +329,15 @@ def test_the_bounded_lookup_finds_the_number(root, name, is_folder):
     ("Chapter 5 and 6.cbz", False),
     ("Chapter_5_to_8.cbz", False),
     ("ch5a-images", True),
+    (f"{TITLE} - Chapter 0005.000 (5.0001).cbz", False),
+    ("Chapter 5 (5.0001).cbz", False),
+    ("Chapter 5 (2 of 2).cbz", False),
+    ("Chapter 5 \u2013 Part 2.cbz", False),
+    ("Chapter 5 \u2014 Part II.cbz", False),
+    ("Chapter 5 [1080p].cbz", False),
+    ("Chapter 5 (2026).cbz", False),
+    ("Chapter 5 to8.cbz", False),
+    ("Chapter 5 and6.cbz", False),
 ])
 def test_the_bounded_lookup_compares_the_number(root, name, is_folder):
     _place(root, name, is_folder)
@@ -402,6 +411,74 @@ def test_a_claimed_file_is_known_under_another_name(root, how):
         first.rename(second)
     assert resolve(root, TITLE, "5", others=["5", "6"], claimed=[str(first)],
                    downloaded=True) is None
+
+
+@pytest.mark.parametrize("how", ["hard link", "letter case"])
+def test_a_claimed_file_is_not_opened_by_its_own_name(root, how):
+    folder = root / TITLE
+    own = _touch(folder / f"{TITLE} - Chapter 0005.000.cbz")
+    if how == "hard link":
+        claim = folder / "six.cbz"
+        try:
+            os.link(own, claim)
+        except (OSError, NotImplementedError):
+            pytest.skip("hard links are not available here")
+    else:
+        claim = folder / own.name.upper()
+        if not claim.exists():
+            pytest.skip("file names are case-sensitive here")
+    assert resolve(root, TITLE, "5", others=["5", "6"], downloaded=True) == (own, False)
+    assert resolve(root, TITLE, "5", others=["5", "6"], claimed=[str(claim)],
+                   downloaded=True) is None
+
+
+def test_a_claimed_file_is_not_opened_by_its_recorded_path(root):
+    mine = _touch(root / TITLE / "mine.cbz")
+    six = root / TITLE / "six.cbz"
+    try:
+        os.link(mine, six)
+    except (OSError, NotImplementedError):
+        pytest.skip("hard links are not available here")
+    assert resolve(root, TITLE, "5", recorded=[str(mine)],
+                   others=["5", "6"]) == (mine, False)
+    assert resolve(root, TITLE, "5", recorded=[str(mine)], others=["5", "6"],
+                   claimed=[str(six)]) is None
+
+
+def test_a_label_in_another_letter_case_is_not_taken(root):
+    upper = _touch(root / TITLE / f"{TITLE} - Chapter 5A.cbz")
+    lower = root / TITLE / f"{TITLE} - Chapter 5a.cbz"
+    try:
+        os.link(upper, lower)
+    except FileExistsError:
+        pass  # names ignore letter case here: the two already are one file
+    except (OSError, NotImplementedError):
+        pytest.skip("hard links are not available here")
+    assert resolve(root, TITLE, "5a", others=["5a", "5A"]) is None
+    assert resolve(root, TITLE, "5a", others=["5a", "5A"],
+                   recorded=[str(lower)]) == (lower, False)
+    assert resolve(root, TITLE, "5a", others=["5a"]) == (lower, False)
+
+
+def test_two_files_in_two_letter_cases_are_two_chapters(root):
+    lower = _touch(root / TITLE / f"{TITLE} - Chapter 5a.cbz")
+    upper = _touch(root / TITLE / f"{TITLE} - Chapter 5A.cbz")
+    if os.path.samefile(lower, upper):
+        pytest.skip("file names ignore letter case here")
+    assert resolve(root, TITLE, "5a", others=["5a", "5A"]) == (lower, False)
+    assert resolve(root, TITLE, "5A", others=["5a", "5A"]) == (upper, False)
+
+
+def test_a_series_folder_under_two_names_is_one_folder(root):
+    title = "Dr. Who?"
+    sanitised = root / _sanitize_filename(title)
+    path = _touch(sanitised / "Scan Chapter 5.cbz")
+    try:
+        os.symlink(sanitised, root / title, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are not available here")
+    assert series_dirs(root, title) == [sanitised]
+    assert resolve(root, title, "5", others=["5"], downloaded=True) == (path, False)
 
 
 def test_a_non_numeric_label_has_no_bounded_lookup(root):

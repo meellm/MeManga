@@ -109,9 +109,7 @@ def _chapter_file_names(title: str, chapter: str, templates: Tuple[str, ...],
     bases = []
     for label in labels:
         for template in templates:
-            # A template without "{source}" gives the same name for every
-            # source.
-            for source in (sources if "{source}" in template else ("",)):
+            for source in sources:
                 bases.append(_chapter_base_name(template, title, label, source))
                 # Older versions cut the whole name at the length cap.
                 bases.append(_sanitize_filename(

@@ -25,14 +25,16 @@ _MARKED = re.compile(r"(?<![A-Za-z])(?:chapter|ch)[\s._-]*(\d+)(?:\.(\d+))?(?!\d
                      re.ASCII | re.IGNORECASE)
 # What after a marked number says it is not that whole chapter (a letter or
 # other alphanumeric character right after it, as in "5a" or "5v2", is
-# checked apart): a further ".digit"; a part ("5 Part 2", "5 (Part II)",
-# "5pt2", not "5 partial"); a range or a list ("5-8", "5 ~ 8", an en or em
-# dash, "5 to 8", "5 & 6", "5+6", "5, 6", "5 and 6").
+# checked apart): a part word after any run of punctuation or spaces
+# ("5 Part 2", "5 (Part II)", "5 - Part 2", not "5 partial"), or a further
+# number anywhere later in the name, one that does not follow a letter or
+# digit ("5.5.1", "5-8", "5 to 8", "5, 6", "5 (2 of 2)", "5 (2026)"; not
+# the 2 of "5 v2"), or a number right after "to" or "and" ("5 to8", "5 and6").
 _NOT_THIS = re.compile(
-    r"\.\d"
-    r"|[\s._\-(\[]*(?:part|pt)(?![A-Za-z])"
-    r"|[\s._]*(?:[-~\u2013\u2014&+,]|to|and)[\s._]*\d",
-    re.ASCII | re.IGNORECASE)
+    r"[\W_]*(?:part|pt)(?![A-Za-z])"
+    r"|[\W_]*(?:to|and)\d"
+    r"|.*?(?<![A-Za-z\d])\d",
+    re.ASCII | re.IGNORECASE | re.DOTALL)
 # Any number in a chapter label: "5", "05", "5.5", the 2 and 5 of "Vol.2 Ch.5".
 _ANY_NUMBER = re.compile(r"(\d+)(?:\.(\d+))?", re.ASCII)
 
@@ -53,14 +55,24 @@ def is_inside(candidate: Path, download_dir: Path) -> bool:
 
 def series_dirs(download_dir: Path, title: str) -> list[Path]:
     """The series' folders: the sanitised title folder, then the raw title
-    folder, each when it is a directory inside the download directory."""
+    folder, each when it is a directory inside the download directory. A
+    folder that is the same directory as one already listed is listed once."""
     from ....downloader import _sanitize_filename
 
     found: list[Path] = []
     for folder in (download_dir / _sanitize_filename(title), download_dir / title):
-        if folder.is_dir() and folder not in found and is_inside(folder, download_dir):
+        if (folder.is_dir() and not any(_same_dir(folder, seen) for seen in found)
+                and is_inside(folder, download_dir)):
             found.append(folder)
     return found
+
+
+def _same_dir(folder: Path, other: Path) -> bool:
+    """True when both paths are the same directory; an error counts as not."""
+    try:
+        return os.path.samefile(folder, other)
+    except OSError:
+        return False
 
 
 def known_for(config, state, manga: dict, chapter: str) -> dict:
@@ -128,7 +140,8 @@ def _numbers(label: str) -> set[tuple[int, str]]:
 
 def _marked(text: str) -> tuple[int, str] | None:
     """The one chapter number ``text`` names after a marker; None when it
-    names none, more than one, or a part or range of one."""
+    names none, more than one, or a part or range of one, or names another
+    number after it."""
     values = set()
     for match in _MARKED.finditer(text):
         if text[match.end():match.end() + 1].isalnum():
@@ -152,13 +165,23 @@ def resolve(download_dir: Path, title: str, chapter: str, *,
     gives them). Then, only for a ``downloaded`` chapter with a numeric
     label, the one entry of the series' folders whose name marks this
     chapter's number and no other, when there is exactly one.
+
+    A file the history records for another chapter (``claimed``) is never
+    returned, under whatever spelling. When another downloaded label
+    differs from this one only in letter case ("5a", "5A"), a file that a
+    name of that label also reaches is not returned unless the history
+    records it for this chapter.
     """
     from ....downloader.folders import chapter_downloads_in
+    from ....downloader.naming import DEFAULT_NAMING_TEMPLATE
 
     chapter = str(chapter)
-    lookup = dict(templates=tuple(templates), sources=tuple(sources),
-                  recorded=tuple(recorded), others=tuple(str(o) for o in others),
-                  claimed=tuple(claimed))
+    others = tuple(str(o) for o in others)
+    lookup = dict(templates=tuple(dict.fromkeys([*templates, DEFAULT_NAMING_TEMPLATE])),
+                  sources=tuple(dict.fromkeys([*sources, ""])),
+                  recorded=tuple(recorded), others=others, claimed=tuple(claimed))
+    twins = tuple(other for other in dict.fromkeys(others)
+                  if other != chapter and other.casefold() == chapter.casefold())
     folders = series_dirs(download_dir, title)
     for series in folders:
         try:
@@ -167,7 +190,10 @@ def resolve(download_dir: Path, title: str, chapter: str, *,
             continue
         for path in paths:
             try:
-                if _acceptable(path, download_dir):
+                if (_acceptable(path, download_dir)
+                        and not _is_claimed(path, lookup["claimed"])
+                        and not _is_twins(path, title, twins, lookup["templates"],
+                                          lookup["sources"], lookup["recorded"])):
                     return path, path.is_dir()
             except OSError:
                 continue
@@ -179,9 +205,9 @@ def resolve(download_dir: Path, title: str, chapter: str, *,
 def _renamed(download_dir: Path, folders: list[Path], title: str, chapter: str, *,
              templates, sources, recorded, others, claimed) -> tuple[Path, bool] | None:
     """The bounded lookup of ``resolve``: a downloaded chapter's file or
-    image folder renamed by hand."""
+    image folder renamed by hand. ``templates`` and ``sources`` already
+    hold the default template and the empty source."""
     from ....downloader.folders import _chapter_file_names
-    from ....downloader.naming import DEFAULT_NAMING_TEMPLATE
 
     target = _number(chapter)
     if target is None:
@@ -214,8 +240,6 @@ def _renamed(download_dir: Path, folders: list[Path], title: str, chapter: str, 
 
     # Names another downloaded chapter is saved under, and files the
     # history records for one, belong to that chapter.
-    templates = tuple(dict.fromkeys([*templates, DEFAULT_NAMING_TEMPLATE]))
-    sources = tuple(dict.fromkeys([*sources, ""]))
     taken: set[str] = set()
     for other in dict.fromkeys(others):
         if other != chapter:
@@ -226,6 +250,21 @@ def _renamed(download_dir: Path, folders: list[Path], title: str, chapter: str, 
             continue
         candidates.append((entry, is_folder))
     return candidates[0] if len(candidates) == 1 else None
+
+
+def _is_twins(path: Path, title: str, twins, templates, sources, recorded) -> bool:
+    """True when ``path`` is also the file a name of a ``twins`` label
+    reaches (labels that differ only in letter case, on a file system that
+    ignores it) and the history does not record it for this chapter."""
+    from ....downloader.folders import _chapter_file_names, _plain_name
+
+    if not twins or _is_claimed(path, recorded):
+        return False
+    names: set[str] = set()
+    for twin in twins:
+        names.update(_chapter_file_names(title, twin, templates, sources))
+    names.discard(path.name)
+    return _is_claimed(path, [path.parent / name for name in names if _plain_name(name)])
 
 
 def _is_claimed(entry: Path, claimed) -> bool:
