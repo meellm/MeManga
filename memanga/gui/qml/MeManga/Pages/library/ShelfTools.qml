@@ -77,8 +77,8 @@ Item {
 
         objectName: "sortMenu"
         pal: root.pal
-        onClosed: pill.forceActiveFocus(root.openedByKey ? Qt.TabFocusReason
-                                                         : Qt.OtherFocusReason)
+        onClosed: KeyFocus.give(pill, root.openedByKey ? Qt.TabFocusReason
+                                                       : Qt.OtherFocusReason)
     }
 
     // One radio row per choice, the current one checked.

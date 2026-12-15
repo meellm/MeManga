@@ -34,7 +34,7 @@ Item {
     function focusRow(index, reason) {
         const row = repeater.itemAt(index)
         if (row)
-            row.forceActiveFocus(reason === undefined ? Qt.TabFocusReason : reason)
+            KeyFocus.give(row, reason === undefined ? Qt.TabFocusReason : reason)
     }
     // Focuses the row of `key`; false when it is not shown.
     function focusKey(key, reason) {

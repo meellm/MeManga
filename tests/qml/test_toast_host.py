@@ -68,6 +68,9 @@ def test_action_link_runs_the_callback_and_hides(qtbot, quick_window, find, asse
     link = find(toast, "toastAction")
     assert link.property("visible") is True
     assert link.property("text") == "Undo"
+    # The row places the link on its next polish; a link that was hidden
+    # takes no click before that.
+    link.parentItem().ensurePolished()
     centre = link.mapToScene(QPointF(link.property("width") / 2, link.property("height") / 2))
     QTest.mouseClick(quick_window.window, Qt.MouseButton.LeftButton,
                      Qt.KeyboardModifier.NoModifier, centre.toPoint())

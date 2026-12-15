@@ -38,7 +38,7 @@ Item {
     signal menuRequested(string domain, bool excluded, Item anchor, bool fromKeyboard)
 
     function focusMore(reason) {
-        more.forceActiveFocus(reason)
+        KeyFocus.give(more, reason)
     }
 
     objectName: "sourceRow"
