@@ -223,6 +223,7 @@ def test_the_menu_by_keyboard(qtbot, make_view, quick_window, find, assert_quiet
     _closed(qtbot, menu)
     assert vm.property("direction") == "ltr"
     assert _focused(quick_window) == "readerView"
+    qtbot.waitUntil(lambda: view.property("visualFocus") is True, timeout=2000)
     # An arrow then reads: Right is forward from left to right.
     _press(window, _key("Key_Right"))
     assert vm.property("viewIndex") == 1

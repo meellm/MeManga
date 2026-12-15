@@ -398,6 +398,7 @@ def test_sort_menu(qtbot, page, series, quick_window, find, named_items, assert_
     _key(quick_window, Qt.Key.Key_Down)
     _key(quick_window, Qt.Key.Key_Return)
     _wait_closed(qtbot, menu, quick_window.window)
+    qtbot.waitUntil(lambda: pill.property("visualFocus") is True, timeout=2000)
     chapters_vm = series.vm._chapters
     assert chapters_vm.property("sort") == "oldest"
     assert pill.property("text") == "Oldest first"

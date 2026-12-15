@@ -37,3 +37,4 @@ WindowButton 1.0 WindowButton.qml
 WindowButtons 1.0 WindowButtons.qml
 DragArea 1.0 DragArea.qml
 BarRegions 1.0 BarRegions.qml
+singleton KeyFocus 1.0 KeyFocus.qml

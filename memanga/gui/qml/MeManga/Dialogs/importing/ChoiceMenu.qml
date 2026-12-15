@@ -72,8 +72,8 @@ Item {
 
         objectName: root.objectName + "Menu"
         pal: root.pal
-        onClosed: pill.forceActiveFocus(root.openedByKey ? Qt.TabFocusReason
-                                                         : Qt.OtherFocusReason)
+        onClosed: KeyFocus.give(pill, root.openedByKey ? Qt.TabFocusReason
+                                                       : Qt.OtherFocusReason)
     }
 
     Instantiator {

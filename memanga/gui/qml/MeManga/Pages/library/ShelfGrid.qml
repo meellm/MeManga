@@ -49,7 +49,7 @@ Item {
     function focusCard(index, reason) {
         const card = repeater.itemAt(index)
         if (card)
-            card.forceActiveFocus(reason === undefined ? Qt.TabFocusReason : reason)
+            KeyFocus.give(card, reason === undefined ? Qt.TabFocusReason : reason)
     }
     // Focuses the card of `key`; false when it is not shown.
     function focusKey(key, reason) {

@@ -34,7 +34,7 @@ Menu {
 
     onClosed: {
         if (byKey && button)
-            button.forceActiveFocus(Qt.TabFocusReason)
+            KeyFocus.give(button, Qt.TabFocusReason)
         else if (keyTarget)
             keyTarget.forceActiveFocus(Qt.OtherFocusReason)
     }

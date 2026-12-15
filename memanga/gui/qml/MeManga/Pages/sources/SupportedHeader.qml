@@ -99,6 +99,6 @@ Item {
         choices: root.vm ? root.vm.languageChoices : []
         current: root.vm ? root.vm.language : "all"
         onChosen: value => root.vm.setLanguage(value)
-        onClosed: pill.forceActiveFocus(menu.byKey ? Qt.TabFocusReason : Qt.OtherFocusReason)
+        onClosed: KeyFocus.give(pill, menu.byKey ? Qt.TabFocusReason : Qt.OtherFocusReason)
     }
 }

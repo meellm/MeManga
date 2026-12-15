@@ -62,7 +62,7 @@ Item {
     function focusChip(index, reason) {
         const chip = chipRepeater.itemAt(index)
         if (chip)
-            chip.forceActiveFocus(reason)
+            KeyFocus.give(chip, reason)
     }
 
     implicitHeight: oneRow ? firstRowHeight : trailTop + trailHeight
