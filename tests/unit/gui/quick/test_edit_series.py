@@ -126,10 +126,14 @@ def test_title_problem_order(controller):
 
     flag = threading.Event()
     controller.worker.active_tasks["One Piece:12"] = flag
+    controller.worker.unfinished.add("One Piece")
     assert problem(controller, "One Piece", "Renamed") == (
         "Wait for this series' downloads to finish before renaming it.")
     assert problem(controller, "One Piece", "One Piece") == ""
-    flag.set()  # cancelled: no longer pending
+    flag.set()  # cancelled, and its job has not stopped yet
+    assert problem(controller, "One Piece", "Renamed") == (
+        "Wait for this series' downloads to finish before renaming it.")
+    controller.worker.unfinished.discard("One Piece")  # the job is over
     assert problem(controller, "One Piece", "Renamed") == ""
 
     assert problem(controller, "One Piece", "BERSERK") == "'BERSERK' is already in your library"
@@ -157,6 +161,22 @@ def test_save_renames_state_and_files(controller, renames):
     assert controller.state.has_manga_history("One Piece Remastered")
     assert not controller.state.has_manga_history("One Piece")
     assert calls == [(str(controller.config.download_dir), "One Piece", "One Piece Remastered")]
+
+
+def test_save_refuses_a_rename_while_downloads_are_unfinished(controller, renames):
+    calls, _fail = renames
+    _library(controller, {"title": "One Piece", "url": PILL, "source": "mangapill.com"})
+    controller.state.add_downloaded_chapter("One Piece", "1")
+    controller.worker.unfinished.add("One Piece")
+    assert edit_series.save(controller, "One Piece", _draft(title="Renamed")) == (
+        None, edit_series.WAIT_FOR_DOWNLOADS)
+    assert [m["title"] for m in controller.config.get("manga", [])] == ["One Piece"]
+    assert controller.state.has_manga_history("One Piece")
+    assert calls == []
+    # With the title unchanged the same draft saves.
+    _saved, problem = edit_series.save(
+        controller, "One Piece", _draft(delay=2, backup_on=True, backup=DEX))
+    assert problem == ""
 
 
 def test_a_failed_folder_move_keeps_the_rename(controller, renames):

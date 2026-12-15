@@ -400,6 +400,9 @@ class BackgroundWorker:
         # total and per source key; changed only under `_lock`.
         self._active_downloads: int = 0
         self._running_by_source: Dict[str, int] = {}
+        # The started chapters themselves, by id(item), from the slot's
+        # reservation until its release; changed only under `_lock`.
+        self._started: Dict[int, dict] = {}
         # Sources held because they asked us to wait, by source key:
         # {"deadline": monotonic seconds (inf = stopped), "gen": int,
         #  "host": str, "seconds": float asked, "timer": Timer or None}.
@@ -1117,6 +1120,16 @@ class BackgroundWorker:
             flag = self._cancel_flags.get(task_id)
             return flag is not None and not flag.is_set()
 
+    def has_unfinished_downloads(self, title: str) -> bool:
+        """Whether a chapter of the series ``title`` is queued, or was
+        started and its job has not returned yet. A cancelled running
+        chapter counts until its job returns; a cancelled queued one has
+        left the queue and does not."""
+        with self._lock:
+            return any((item.get("manga") or {}).get("title") == title
+                       for item in (*self._download_queue,
+                                    *self._started.values()))
+
     def send_pending(self, manga, chapter_number, state,
                      kindle_cfg: Optional[EmailSettings],
                      delete_after_send=False,
@@ -1373,6 +1386,7 @@ class BackgroundWorker:
                 continue
             del self._download_queue[index]
             item["_reserved"] = True
+            self._started[id(item)] = item
             # Which hold epoch of its source this job started in.
             item["_hold_gen"] = self._hold_gen.get(key, 0)
             self._active_downloads += 1
@@ -1401,11 +1415,14 @@ class BackgroundWorker:
         in the queue, ahead of its source's other queued chapters, with
         its cancel flag, and its source is held. If it was cancelled
         meanwhile (or the worker is shutting down) it ends as cancelled.
+        Publishes ``download_settled`` when the job is over (not when the
+        chapter went back to the queue).
         """
         with self._lock:
             if not item.get("_reserved"):
                 return
             item["_reserved"] = False
+            self._started.pop(id(item), None)
             self._active_downloads = max(0, self._active_downloads - 1)
             key = item.get("source_key") or "unknown"
             running = self._running_by_source.get(key, 0) - 1
@@ -1449,6 +1466,11 @@ class BackgroundWorker:
             # The last chapter of a held source has left (saved, failed or
             # cancelled): nothing is waiting on its hold any more.
             self._drop_idle_holds_locked()
+            # Last event of the job: when it is handled, the slot is back.
+            self._events.publish("download_settled", _with_attempt({
+                "task_id": task_id,
+                "title": (item.get("manga") or {}).get("title", ""),
+            }, item))
 
     # ── Source holds ─────────────────────────────────────────────────
 

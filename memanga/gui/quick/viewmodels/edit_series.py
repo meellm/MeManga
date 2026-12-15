@@ -33,7 +33,7 @@ FIELDS = ("primary", "backup")
 SAVED = "Changes saved"
 # Events after which the open draft is judged again (title guard 2).
 WATCHED = ("library_updated", "download_queued", "download_complete",
-           "download_cancelled", "download_error")
+           "download_cancelled", "download_error", "download_settled")
 
 UNSUPPORTED = "No scraper for this site."
 INVALID = "Enter the full address of the series page, starting with https://."
