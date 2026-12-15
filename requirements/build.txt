@@ -2,7 +2,7 @@
 # pinned with hashes. Made from pyproject.toml; to change it,
 # edit pyproject.toml and run:
 #    python scripts/lock_dependencies.py
-# input-digest: sha256:a74b52bdd8920bdd8d1df36f638439525692a1d61c04969115be8ccf4e2a9185
+# input-digest: sha256:95e4b9752455723aecbda3ecef128b3d36ae79ed489ee81d9a6e8b1dd863cb66
 # Do not edit by hand.
 altgraph==0.17.5 \
     --hash=sha256:c87b395dd12fabde9c99573a9749d67da8d29ef9de0125c7f536699b4a9bc9e7 \
