@@ -219,7 +219,9 @@ class ReaderSession(QObject):
             return
         download_dir = controller.config.download_dir
         resolved = (None if download_dir is None else
-                    artifact.resolve(Path(download_dir), manga.get("title", ""), self.chapter))
+                    artifact.resolve(Path(download_dir), manga.get("title", ""), self.chapter,
+                                     **artifact.known_for(controller.config, controller.state,
+                                                          manga, self.chapter)))
         if resolved is None:
             # A chapter recorded as downloaded whose file is gone says so;
             # reading online is for chapters never downloaded.

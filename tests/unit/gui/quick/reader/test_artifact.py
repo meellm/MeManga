@@ -10,9 +10,10 @@ from pathlib import Path
 import pytest
 
 from memanga.downloader import _sanitize_filename
-from memanga.downloader.naming import DEFAULT_NAMING_TEMPLATE, _chapter_base_name
-from memanga.gui.quick.reader.artifact import (ARCHIVE_SUFFIXES, is_inside, looked_in,
-                                               resolve, series_dirs)
+from memanga.downloader.naming import (DEFAULT_NAMING_TEMPLATE, _chapter_base_name,
+                                      _chapter_filename_labels)
+from memanga.gui.quick.reader.artifact import (ARCHIVE_SUFFIXES, is_inside, known_for,
+                                               looked_in, resolve, series_dirs)
 
 TITLE = "Test Manga"
 
@@ -125,13 +126,13 @@ def test_an_invalid_chapter_label_folder_is_ignored(root):
 # 5
 def test_the_fallback_finds_a_chapter_shaped_file(root):
     path = _touch(root / TITLE / "Scan - CHAPTER 5 (fixed).cbz")
-    assert resolve(root, TITLE, "5") == (path, False)
+    assert resolve(root, TITLE, "5", downloaded=True) == (path, False)
 
 
 def test_the_fallback_finds_a_folder_naming_the_label(root):
     folder = root / TITLE / "vol1-ch5-images"
     folder.mkdir(parents=True)
-    assert resolve(root, TITLE, "5") == (folder, True)
+    assert resolve(root, TITLE, "5", downloaded=True) == (folder, True)
 
 
 # 6
@@ -169,3 +170,219 @@ def test_nothing_found(root, tmp_path):
 
 def test_looked_in_names_the_sanitised_folder(root):
     assert looked_in(root, "Dr. Who?") == root / "Dr. Who"
+
+
+# ── A chapter's own file only: never a neighbour's ─────────────────
+
+def _forms(label: str) -> list[tuple[str, bool]]:
+    """Names the downloader writes or wrote for ``label``: the current
+    name with each suffix, the older plain form and the image folder."""
+    key = _chapter_filename_labels(label)[0]
+    names = [(f"{_current(TITLE, key)}{suffix}", False) for suffix in ARCHIVE_SUFFIXES]
+    names.append((f"{TITLE} - Chapter {label}.cbz", False))
+    names.append((f"Chapter {key}", True))
+    return names
+
+
+def _place(root: Path, name: str, is_folder: bool) -> Path:
+    path = root / TITLE / name
+    if is_folder:
+        path.mkdir(parents=True)
+        _touch(path / "p000.jpg")
+    else:
+        _touch(path)
+    return path
+
+
+def _clear(root: Path) -> None:
+    import shutil
+
+    shutil.rmtree(root / TITLE, ignore_errors=True)
+
+
+@pytest.mark.parametrize("downloaded", [False, True])
+@pytest.mark.parametrize("neighbour", ["10", "11", "21", "100", "1.5", "1 Part 2"])
+def test_a_missing_chapter_never_opens_a_neighbour(root, neighbour, downloaded):
+    others = ["1", neighbour] if downloaded else [neighbour]
+    for name, is_folder in _forms(neighbour):
+        _place(root, name, is_folder)
+        assert resolve(root, TITLE, "1", others=others, downloaded=downloaded) is None, name
+        _clear(root)
+
+
+@pytest.mark.parametrize("downloaded", [False, True])
+def test_the_reverse_neighbour(root, downloaded):
+    others = ["1", "10"] if downloaded else ["1"]
+    for name, is_folder in [*_forms("1"), ("Chapter 1", True)]:
+        _place(root, name, is_folder)
+        assert resolve(root, TITLE, "10", others=others, downloaded=downloaded) is None, name
+        _clear(root)
+
+
+@pytest.mark.parametrize("downloaded", [False, True])
+def test_a_shared_older_name_needs_the_history(root, downloaded):
+    shared = _touch(root / TITLE / f"{TITLE} - Chapter 2.0.cbz")
+    others = ["2", "2.0"]
+    assert resolve(root, TITLE, "2", others=others, downloaded=downloaded) is None
+    assert resolve(root, TITLE, "2.0", others=others, downloaded=downloaded) is None
+    assert resolve(root, TITLE, "2", others=others, recorded=[str(shared)],
+                   downloaded=downloaded) == (shared, False)
+    assert resolve(root, TITLE, "2.0", others=others, claimed=[str(shared)],
+                   downloaded=downloaded) is None
+    assert resolve(root, TITLE, "2", others=others, recorded=[str(shared)],
+                   claimed=[str(shared)], downloaded=downloaded) is None
+
+
+def test_a_configured_template_name_is_found(root):
+    path = _touch(root / TITLE / "0012.000 [mangadex.org].cbz")
+    assert resolve(root, TITLE, "12") is None
+    assert resolve(root, TITLE, "12", templates=["{chapter} [{source}]"],
+                   sources=["mangadex.org"]) == (path, False)
+
+
+def test_a_history_path_is_found_first(root):
+    renamed = _touch(root / TITLE / "renamed.cbz")
+    current = _touch(root / TITLE / f"{TITLE} - Chapter 0005.000.cbz")
+    elsewhere = _touch(root / "Other" / "elsewhere.cbz")
+    notes = _touch(root / TITLE / "notes.txt")
+    assert resolve(root, TITLE, "5", recorded=[str(notes), str(renamed)]) == (renamed, False)
+    assert resolve(root, TITLE, "5", recorded=[str(elsewhere), str(notes)]) == (current, False)
+    current.unlink()
+    assert resolve(root, TITLE, "5", recorded=[str(elsewhere), str(notes)]) is None
+
+
+def test_a_linked_chapter_file_is_ignored(root, tmp_path):
+    outside = _touch(tmp_path / "outside" / "secret.cbz")
+    link = root / TITLE / f"{TITLE} - Chapter 0001.000.cbz"
+    link.parent.mkdir(parents=True)
+    try:
+        os.symlink(outside, link)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are not available here")
+    assert resolve(root, TITLE, "1") is None
+    assert resolve(root, TITLE, "1", recorded=[str(link)]) is None
+    assert resolve(root, TITLE, "1", others=["1"], downloaded=True) is None
+
+
+def test_a_linked_chapter_folder_is_ignored(root, tmp_path):
+    outside = tmp_path / "outside" / "pages"
+    _touch(outside / "p000.jpg")
+    link = root / TITLE / "Chapter 0001.000"
+    link.parent.mkdir(parents=True)
+    try:
+        os.symlink(outside, link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are not available here")
+    assert resolve(root, TITLE, "1") is None
+    assert resolve(root, TITLE, "1", others=["1"], downloaded=True) is None
+
+
+def test_the_bounded_lookup_needs_a_downloaded_chapter(root):
+    path = _touch(root / TITLE / "Scan - CHAPTER 5 (fixed).cbz")
+    assert resolve(root, TITLE, "5", downloaded=False) is None
+    assert resolve(root, TITLE, "5", others=["5"], downloaded=True) == (path, False)
+
+
+@pytest.mark.parametrize("name, is_folder", [
+    ("X - Chapter 005.cbz", False),
+    ("ch5.cbz", False),
+    ("ch.5.zip", False),
+    ("Scan - CHAPTER 5 (fixed).cbz", False),
+    ("vol1-ch5-images", True),
+])
+def test_the_bounded_lookup_finds_the_number(root, name, is_folder):
+    path = _place(root, name, is_folder)
+    assert resolve(root, TITLE, "5", others=["5"], downloaded=True) == (path, is_folder)
+
+
+@pytest.mark.parametrize("name, is_folder", [
+    ("Chapter 50.cbz", False),
+    ("Chapter 15.cbz", False),
+    ("Chapter 5.5.cbz", False),
+    ("Chapter 5.5.1.cbz", False),
+    ("Chapter 5 Part 2.cbz", False),
+    ("Chapter 5-8.cbz", False),
+    ("March 5.cbz", False),
+    ("Chapter 3 (was ch 5).cbz", False),
+    ("Chapter 0050.000.cbz", False),
+    ("5.cbz", False),
+    ("5", True),
+    ("._Chapter 5.cbz", False),
+    ("Chapter 5.txt", False),
+])
+def test_the_bounded_lookup_compares_the_number(root, name, is_folder):
+    _place(root, name, is_folder)
+    assert resolve(root, TITLE, "5", others=["5"], downloaded=True) is None
+
+
+def test_the_bounded_lookup_tells_a_fraction_apart(root):
+    half = _touch(root / TITLE / "Chapter 5.5.cbz")
+    _touch(root / TITLE / "Chapter 5.cbz")
+    assert resolve(root, TITLE, "5.5", others=["5.5"], downloaded=True) == (half, False)
+    half.unlink()
+    assert resolve(root, TITLE, "5.5", others=["5.5"], downloaded=True) is None
+
+
+def test_two_candidates_give_nothing(root):
+    _touch(root / TITLE / "Chapter 5.cbz")
+    _touch(root / TITLE / "Chapter 5 v2.cbz")
+    assert resolve(root, TITLE, "5", others=["5"], downloaded=True) is None
+
+
+def test_the_bounded_lookup_leaves_other_chapters_names(root):
+    fifty = _touch(root / TITLE / f"{_current(TITLE, '0050.000')}.cbz")
+    assert resolve(root, TITLE, "5", others=["5", "50"], downloaded=True) is None
+    fifty.unlink()
+    # "5a" is not a number: its name marks 5, and it is chapter 5a's.
+    other = _touch(root / TITLE / f"{TITLE} - Chapter 5a.cbz")
+    assert resolve(root, TITLE, "5", others=["5"], downloaded=True) == (other, False)
+    assert resolve(root, TITLE, "5", others=["5", "5a"], downloaded=True) is None
+    other.unlink()
+    claimed = _touch(root / TITLE / "old ch 5.cbz")
+    assert resolve(root, TITLE, "5", others=["5"], downloaded=True) == (claimed, False)
+    assert resolve(root, TITLE, "5", others=["5", "6"], claimed=[str(claimed)],
+                   downloaded=True) is None
+
+
+def test_the_same_number_twice_gives_nothing(root):
+    path = _touch(root / TITLE / "Scan Chapter 5.cbz")
+    assert resolve(root, TITLE, "5", others=["5"], downloaded=True) == (path, False)
+    assert resolve(root, TITLE, "5", others=["5", "5.0"], downloaded=True) is None
+    assert resolve(root, TITLE, "5", others=["5", "05"], downloaded=True) is None
+
+
+def test_a_non_numeric_label_has_no_bounded_lookup(root):
+    _touch(root / TITLE / "Scan chapter Extra.cbz")
+    assert resolve(root, TITLE, "Extra", others=["Extra"], downloaded=True) is None
+
+
+def test_known_for(root, config, state):
+    manga = {"title": TITLE, "sources": [
+        {"source": "mangadex.org", "url": "https://mangadex.org/title/a"},
+        {"source": "comick.io", "url": "https://comick.io/comic/a"},
+        {"source": "skipped.test", "url": ""},
+    ]}
+    known = known_for(config, state, manga, "5")
+    assert known["templates"] == [config.delivery.naming_template]
+    assert known["sources"] == ["mangadex.org", "comick.io"]
+    assert (known["recorded"], known["claimed"], known["others"]) == ([], [], [])
+    assert known["downloaded"] is False
+
+    config.set("delivery.naming_template", "{chapter} [{source}]")
+    old, six, new = (str(root / TITLE / name) for name in ("old.cbz", "six.cbz", "new.cbz"))
+    state.add_download_history(TITLE, "5", "cbz", old)
+    state.add_download_history(TITLE, "6", "cbz", six)
+    state.add_download_history("Other Series", "5", "cbz", str(root / "Other" / "x.cbz"))
+    state.add_download_history(TITLE.upper(), "5", "cbz", new)
+    state.add_download_history(TITLE, "5", "cbz", "")
+    state.add_downloaded_chapter(TITLE, "5")
+    state.add_downloaded_chapter(TITLE, "6")
+    single = {"title": TITLE, "source": "mock.test", "url": "https://mock.test/m/1"}
+    known = known_for(config, state, single, "5")
+    assert known["templates"] == ["{chapter} [{source}]"]
+    assert list(dict.fromkeys(known["sources"])) == ["mock.test"]
+    assert known["recorded"] == [new, old]
+    assert known["claimed"] == [six]
+    assert sorted(known["others"]) == ["5", "6"]
+    assert known["downloaded"] is True
+    assert known_for(config, state, single, "7")["downloaded"] is False
