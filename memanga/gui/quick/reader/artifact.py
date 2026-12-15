@@ -163,8 +163,9 @@ def resolve(download_dir: Path, title: str, chapter: str, *,
     (see ``chapter_downloads_in``); ``templates``, ``sources``,
     ``recorded``, ``others`` and ``claimed`` are as there (``known_for``
     gives them). Then, only for a ``downloaded`` chapter with a numeric
-    label, the one entry of the series' folders whose name marks this
-    chapter's number and no other, when there is exactly one.
+    label of a series whose title marks no chapter number, the one entry
+    of the series' folders whose name marks this chapter's number and no
+    other, when there is exactly one.
 
     A file the history records for another chapter (``claimed``) is never
     returned, under whatever spelling. When another downloaded label
@@ -207,10 +208,15 @@ def _renamed(download_dir: Path, folders: list[Path], title: str, chapter: str, 
     """The bounded lookup of ``resolve``: a downloaded chapter's file or
     image folder renamed by hand. ``templates`` and ``sources`` already
     hold the default template and the empty source."""
+    from ....downloader import _sanitize_filename
     from ....downloader.folders import _chapter_file_names
 
     target = _number(chapter)
     if target is None:
+        return None
+    # A title that itself marks a chapter number ("Ch 5 Squad") puts that
+    # number in every file name of the series, whatever chapter it holds.
+    if any(_MARKED.search(name) for name in (_sanitize_filename(title), title)):
         return None
     # Another downloaded chapter whose label holds the same number ("5.0",
     # "5a", "5 Part 2", "Vol.2 Ch.5" beside "5"): a name cannot say which

@@ -481,6 +481,22 @@ def test_a_series_folder_under_two_names_is_one_folder(root):
     assert resolve(root, title, "5", others=["5"], downloaded=True) == (path, False)
 
 
+@pytest.mark.parametrize("title", ["Ch 5 Squad", "C?h 5 Squad"])
+def test_a_title_marking_a_number_has_no_bounded_lookup(root, title):
+    # The sanitised title of "C?h 5 Squad" is "Ch 5 Squad": both names count.
+    folder = root / _sanitize_filename(title)
+    _touch(folder / "Ch 5 Squad - Omake.cbz")
+    others = ["5", "Omake"]
+    assert resolve(root, title, "5", others=others, downloaded=True) is None
+    own = _touch(folder / f"{_current(title, '0005.000')}.cbz")
+    assert resolve(root, title, "5", others=others, downloaded=True) == (own, False)
+
+
+def test_a_title_without_a_marker_keeps_the_bounded_lookup(root):
+    path = _touch(root / TITLE / "Chapter 5 scan.cbz")
+    assert resolve(root, TITLE, "5", others=["5", "Omake"], downloaded=True) == (path, False)
+
+
 def test_a_non_numeric_label_has_no_bounded_lookup(root):
     _touch(root / TITLE / "Scan chapter Extra.cbz")
     assert resolve(root, TITLE, "Extra", others=["Extra"], downloaded=True) is None

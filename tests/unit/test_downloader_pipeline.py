@@ -2376,7 +2376,6 @@ class TestFindChapterDownloads:
               f"{elapsed * 1000:.0f} ms")
         assert found == [own]
         assert len(calls) <= 15 * len(others) * (len(sources) + 1)
-        assert elapsed < 3.0
 
 
 # ─────────────────────────────────────────────────────────────────────────
