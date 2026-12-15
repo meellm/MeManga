@@ -50,6 +50,7 @@ import posixpath
 import threading
 import time
 import zipfile
+import zlib
 from collections import OrderedDict, deque
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
@@ -59,6 +60,7 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple
 from urllib.parse import unquote
 from xml.etree import ElementTree
+from xml.parsers import expat
 
 import shiboken6
 from PySide6.QtCore import (QBuffer, QByteArray, QCoreApplication, QIODevice,
@@ -88,6 +90,56 @@ IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".gif",
 # JPEGs with large EXIF/ICC segments. Rarer cases fall back to the whole
 # entry.
 _HEADER_BYTES = 64 * 1024
+
+# Largest archive member read into memory: the decoded size of the largest
+# accepted page (the same budget as Qt's allocation limit above).
+_MEMBER_MAX = MAX_PAGE_PIXELS * 4
+# Compression methods whose output is bounded by the size asked for. Other
+# methods (bzip2, LZMA, zstd) may inflate without a bound on some Python
+# releases, so their members are not read.
+_MEMBER_METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+# What a member that can't be read raises: a refusal below, or a damaged
+# member (bad CRC, which is also what a member that inflates past its
+# declared size gives).
+_MEMBER_ERRORS = (ValueError, zipfile.BadZipFile, zlib.error, EOFError)
+
+
+class MemberRefused(ValueError):
+    """An archive member that is not read (compression method)."""
+
+
+class MemberTooLarge(MemberRefused):
+    """An archive member whose declared size is over the cap."""
+
+
+def _read_member(zf: zipfile.ZipFile, member, cap: Optional[int] = None,
+                 head: Optional[int] = None) -> bytes:
+    """Bytes of one archive member, the only place that reads them.
+
+    *member* is a name or a ZipInfo. With *head*, at most that many
+    leading bytes. Otherwise the whole member, refused when its declared
+    size is over *cap* (the page budget by default). Never more than the
+    declared size plus one byte is asked for, so a member that inflates
+    past what it declares can't fill memory: it fails its CRC check
+    instead (BadZipFile)."""
+    info = member if isinstance(member, zipfile.ZipInfo) else zf.getinfo(member)
+    if info.compress_type not in _MEMBER_METHODS:
+        raise MemberRefused(
+            f"{info.filename}: compression method {info.compress_type} "
+            "is not read")
+    if head is not None:
+        with zf.open(info) as fh:
+            return fh.read(head)
+    cap = _MEMBER_MAX if cap is None else cap
+    if info.file_size > cap:
+        raise MemberTooLarge(
+            f"{info.filename} is too large ({info.file_size} bytes)")
+    with zf.open(info) as fh:
+        data = fh.read(info.file_size + 1)
+    if len(data) > info.file_size:
+        raise MemberRefused(f"{info.filename} is larger than it declares")
+    return data
+
 
 # Render resolution of whole PDF pages, the one the reader has always used
 # for them, and a cap on the longest side so an oversized page (a poster,
@@ -268,11 +320,17 @@ def _index_zip(filepath: Path, names: Iterable[str],
             if Path(name).suffix.lower() not in accepted:
                 continue
             _check(cancelled)
-            with zf.open(name) as fh:
-                head = fh.read(_HEADER_BYTES)
-            size = _probe_bytes(head)
-            if size == (0, 0) and len(head) >= _HEADER_BYTES:
-                size = _probe_bytes(zf.read(name))
+            try:
+                head = _read_member(zf, name, head=_HEADER_BYTES)
+                size = _probe_bytes(head)
+                if size == (0, 0) and len(head) >= _HEADER_BYTES:
+                    size = _probe_bytes(_read_member(zf, name))
+            except _MEMBER_ERRORS as e:
+                # Left out like a non-image; the reader shows a left-out
+                # member as a page that failed (unreadable.py).
+                logger.debug("Archive member %s of %s left out: %s",
+                             name, filepath, e)
+                continue
             if size is None:
                 continue
             pages.append(PageRef(filepath, KIND_ZIP, member=name,
@@ -289,11 +347,22 @@ def _local_name(tag) -> str:
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""
 
 
+def _refuse_entity_declarations(data: bytes) -> None:
+    """First pass over EPUB metadata: any entity declaration is refused.
+    A plain document type line passes (older package files carry one)."""
+    def refuse(*_args):
+        raise ValueError("entity declarations are not read")
+    guard = expat.ParserCreate()
+    guard.EntityDeclHandler = refuse          # internal, external, parameter
+    guard.UnparsedEntityDeclHandler = refuse  # NDATA
+    guard.ExternalEntityRefHandler = refuse
+    guard.Parse(data, True)                   # bytes, so UTF-16 is detected
+
+
 def _read_epub_xml(zf: zipfile.ZipFile, name: str):
-    info = zf.getinfo(name)
-    if info.file_size > _EPUB_XML_MAX:
-        raise ValueError(f"{name} is too large")
-    return ElementTree.fromstring(zf.read(info))
+    data = _read_member(zf, name, cap=_EPUB_XML_MAX)
+    _refuse_entity_declarations(data)
+    return ElementTree.fromstring(data)
 
 
 def _epub_package_path(zf: zipfile.ZipFile) -> Optional[str]:
@@ -355,7 +424,7 @@ def _same_member(zf: zipfile.ZipFile, a: str, b: str) -> bool:
     if ia.file_size != ib.file_size or ia.CRC != ib.CRC:
         return False
     try:
-        return zf.read(ia) == zf.read(ib)
+        return _read_member(zf, ia) == _read_member(zf, ib)
     except Exception:
         return False
 
@@ -1029,7 +1098,7 @@ def _decode_held_pdf(ref: PageRef) -> Optional[QImage]:
 def _decode(ref: PageRef) -> QImage:
     if ref.kind == KIND_ZIP:
         with zipfile.ZipFile(ref.source, "r") as zf:
-            data = zf.read(ref.member)
+            data = _read_member(zf, ref.member)
         buf = QBuffer()
         buf.setData(QByteArray(data))
         buf.open(QIODevice.OpenModeFlag.ReadOnly)
@@ -1083,7 +1152,7 @@ def decode_page(ref: PageRef) -> QImage:
                      "wanted", ref.source, where)
         return QImage()
     except Exception as e:
-        if isinstance(e, ImageTooLargeError):
+        if isinstance(e, (ImageTooLargeError, MemberTooLarge)):
             _decode_failure.reason = DECODE_TOO_LARGE
         logger.warning("Couldn't decode reader page %s (%s): %s",
                        ref.source, where, e)
