@@ -326,8 +326,9 @@ def _index_zip(filepath: Path, names: Iterable[str],
                 if size == (0, 0) and len(head) >= _HEADER_BYTES:
                     size = _probe_bytes(_read_member(zf, name))
             except _MEMBER_ERRORS as e:
-                # Left out like a non-image; the reader shows a left-out
-                # member as a page that failed (unreadable.py).
+                # Left out like a non-image. In a .cbz or .zip the reader
+                # puts a left-out member back as a page that failed
+                # (unreadable.py); in an EPUB it is simply not a page.
                 logger.debug("Archive member %s of %s left out: %s",
                              name, filepath, e)
                 continue
@@ -1121,8 +1122,9 @@ def _decode(ref: PageRef) -> QImage:
 
 
 # Why the last decode on this thread failed: "too_large" when the image
-# declared more than the pixel limit, else "failed". Per thread, since
-# decodes run on the loader's workers.
+# declared more than the pixel limit or its archive member declared more
+# bytes than the member limit, else "failed". Per thread, since decodes
+# run on the loader's workers.
 _decode_failure = threading.local()
 
 DECODE_OK = "ok"
