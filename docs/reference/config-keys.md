@@ -264,8 +264,6 @@ How many chapters the desktop app downloads at the same time. `memanga config se
 
 ### gui.native_title_bar
 
-<Badge type="info" text="Not in v0.6.0" />
-
 Use the system's title bar and window frame (true) or MeManga's own title bar with its window buttons (false). It takes effect the next time the desktop app starts.
 
 - **Type:** `true` or `false`
@@ -374,8 +372,6 @@ In the single-page and two-page layouts of the built-in reader, clicking the lef
 
 ### reader.read_online
 
-<Badge type="info" text="Not in v0.6.0" />
-
 Let the desktop app open a chapter that is not downloaded by reading it from its source while the network is up.
 
 - **Type:** `true` or `false`
@@ -479,8 +475,6 @@ Records that the desktop app has set up `sources.disabled` for the first time.
 - **Change it:** MeManga sets it; leave it as it is.
 
 ### sources.adult_default_off
-
-<Badge type="info" text="Not in v0.6.0" />
 
 Records that the desktop app has turned the adult sources off once; after that they stay as you set them.
 

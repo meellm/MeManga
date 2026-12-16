@@ -6,9 +6,117 @@ All notable changes are recorded here. Format loosely follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-16
+
+### Added
+- The desktop app has a new interface. The main pages are tabs in the
+  title bar (**Library**, **Search**, **Downloads**, **Sources** and
+  **Settings**), and the bell next to **Add manga** opens
+  **Notifications**. MeManga draws its own title bar and window buttons on
+  Windows, macOS and Linux; **Settings → General** (`gui.native_title_bar`)
+  switches to the system's title bar from the next start. On macOS the
+  menu bar has the usual **MeManga**, **File** and **Window** menus.
+- Read online: a chapter that is not downloaded opens from its source
+  while you are online. Nothing is saved to the download folder, and
+  **Download this chapter** in the reader downloads it. **Settings →
+  Reader → Read online without downloading** (`reader.read_online`) turns
+  it off; it is on by default.
+- **Add manga** opens on **Find it for me**: type a series' name, and
+  MeManga looks it up on the sources, picks the most complete one as
+  primary and a second one as backup. **Paste a link** takes an address as
+  before.
+- A chapter's menu on a series' page has **Mark as read**, **Mark as
+  unread** and **Mark previous as read**, each with **Undo**, and **Mark
+  all read** is above the list.
+- **Check for updates** under **Scraper updates**, on the **Sources** page
+  and in **Settings → Advanced**, asks GitHub for the latest MeManga
+  release. It runs only when you choose it.
+- Settings has a **Reader** tab. Closing MeManga with unsaved settings
+  asks first, and **Reset to defaults** asks before it resets and keeps
+  your library, download folder, accounts and blocked groups. **Settings →
+  About** shows the Playwright version and, in a downloaded app, the
+  build's commit and date.
+- The first start asks where downloads should go.
+- **Link** on a series' **Trackers** card searches AniList or MyAnimeList
+  for the series' title and lists the entries found; **Enter the id or
+  page address instead** links without a search. **Import…** in
+  **Settings → Trackers** shows a tracker list before adding it.
+- The window opens at its last size and place. On Wayland the system
+  places it, so only the size and the maximised state come back.
+- New shortcuts in the main window: **Ctrl+1** to **Ctrl+5** open the
+  pages, **Ctrl+N** opens **Add manga**, **F5** or **Ctrl+R** checks for
+  new chapters, **Ctrl+S** saves the settings, and the mouse's Back button
+  goes back.
+- `memanga config set` and `config get` accept `gui.view_mode`,
+  `gui.reader_view_mode` and `reader.read_online`.
+- The desktop app writes `runtime.log` on every start on macOS and Linux
+  too, not only on Windows.
+
 ### Changed
+- The desktop app needs PySide6 6.8.0.2 or newer (the `gui` extra). With
+  an older PySide6 the app exits with the version it found and the command
+  that installs a newer one. After an upgrade from pip, run
+  `pip install --upgrade "memanga[gui]"`; with pipx,
+  `pipx install --force "memanga[gui]"`. The desktop downloads include
+  their own Qt and need nothing.
+- The main areas moved from the sidebar to the tabs in the title bar, and
+  the reader's settings from **Settings → Advanced → Reader** to
+  **Settings → Reader**. The **Downloads** page shows running downloads,
+  the ones waiting under **Up next** and the **History** on one page
+  instead of three tabs. **Re-check health** on the Sources page is now
+  **Recheck all**.
+- The first time the **Sources** page is opened in the desktop app with
+  this version, it turns the sources labelled adult off once. Turn them
+  on again on that page; after that they stay as you set them.
+- `memanga set` is not removed. It stays deprecated and keeps working, and
+  its warning and help no longer announce a removal; use
+  `memanga edit TITLE --status STATUS`.
+- Command-line wording: the completion help shows
+  `eval "$(memanga completion bash)"`, the setup asks for the **Sender
+  email**, and counts read correctly in the singular.
 - CI runs the macOS core tests on Intel, pull requests included, and
   re-runs a failed release or CI run whose failed jobs never got a runner.
+
+### Removed
+- The earlier desktop interface. The new one replaces all of it.
+- Unused internal names left from the earlier desktop interface (text
+  constants in `memanga/gui/tracker_texts.py` and
+  `memanga/gui/tracker_import_texts.py`, `GuiWorker.calculate_storage`,
+  `memanga.gui._check_playwright_browsers`) and the test doubles that
+  shipped inside the package. None was part of the documented interface
+  (`memanga.api`).
+
+### Fixed
+- The reader opens only the file that belongs to the chapter. A chapter
+  whose file is missing no longer opens, marks as read or removes the file
+  of a neighbouring chapter, and linked files and files outside the
+  download folder are not opened.
+- A series cannot be renamed while one of its chapters is queued or still
+  downloading, including a cancelled download that has not stopped yet.
+- Removing a series cancels only its own downloads. Removing "Re" used to
+  cancel the chapters of "Re:Zero" too.
+- A chapter saved as a folder of images gets a safe folder name, so a
+  chapter label with `/`, `..` or other characters a file name cannot hold
+  stays one folder inside the series' folder. Folders saved under the old
+  names are still found.
+- A damaged page inside a chapter archive leaves out that page instead of
+  the whole chapter.
+- Keyboard focus and its ring return to the control that opened a menu
+  when the menu closes, with Qt 6.9 and newer.
+- A locked system keyring can no longer hang the desktop app, and the app
+  password is read and saved in the background.
+- `memanga doctor` finds the Playwright version in a downloaded app, and
+  the downloaded app honours `--config-dir`.
+
+### Security
+- The reader reads at most a fixed number of bytes from each file inside a
+  chapter archive, whatever size the archive declares, accepts only stored
+  and deflated members, and refuses EPUB metadata that declares entities.
+- A cover is downloaded only over `http` or `https`, up to 10 MiB and
+  through at most 5 redirects, and a cover download still running after
+  30 seconds is stopped.
+- `crash.log` masks personal details the way the other logs do, and an
+  error that ends a background thread is written there.
 
 ## [0.6.0] - 2026-12-07
 
@@ -1370,7 +1478,8 @@ The oldest tagged and published release is v0.2.0, so this changelog
 starts there. Earlier work, including the untagged version 0.1.0, is in
 the git history.
 
-[Unreleased]: https://github.com/meellm/MeManga/compare/v0.6.0...main
+[Unreleased]: https://github.com/meellm/MeManga/compare/v1.0.0...main
+[1.0.0]: https://github.com/meellm/MeManga/compare/v0.6.0...v1.0.0
 [0.6.0]: https://github.com/meellm/MeManga/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/meellm/MeManga/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/meellm/MeManga/compare/v0.4.3...v0.4.4
