@@ -296,7 +296,7 @@ def test_downloaded_count(controller, tracked):
     assert rs.downloaded_count(controller, "Nothing Here") == 0
 
 
-# ── S23: deletions held back for Undo ──────────────────────────────
+# ── Deletions held back for Undo ──────────────────────────────
 
 def _deferred(controller, trash, title=TITLE, purge=True, files=True):
     removal, problem = rs.remove(controller, title, purge=purge, delete_files=files,

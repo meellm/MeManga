@@ -1,4 +1,4 @@
-"""The series page's Trackers card (S36: DT11, TR06) at 1100 x 750 in the
+"""The series page's Trackers card at 1100 x 750 in the
 dark theme: its place between the sources card and Edit/Remove, its two
 rows and their buttons, its geometry, and the focus going back to the
 pressed button when the tracker dialog closes. The state is real; the
@@ -161,7 +161,7 @@ def test_a_press_opens_the_dialog_for_that_tracker(qtbot, links, quick_window, f
 
 
 # 18
-def test_the_card_follows_the_prototype(qtbot, links, quick_window, find, named_items):
+def test_the_card_keeps_its_measures(qtbot, links, quick_window, find, named_items):
     page, card = show_page(qtbot, links, quick_window, find)
     column = find(page, "detailCover")
     assert card.property("width") == pytest.approx(column.property("width"), abs=1)

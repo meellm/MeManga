@@ -53,7 +53,6 @@ def test_the_ratio_written_is_y_over_the_range():
     assert record_for(Anchor(3, 0.5), 500.0, 0.0, 10)["scroll_ratio"] is None
 
 
-# S53
 def test_a_paged_place_saves_the_first_page_of_its_view():
     views = [(0, 0), (1, 2), (3, 4), (5, 5)]
     assert record_for_view("double", views, 4, 6) == {"mode": "double", "page_index": 3,

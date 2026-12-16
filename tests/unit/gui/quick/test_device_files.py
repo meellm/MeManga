@@ -1,4 +1,4 @@
-"""What a series has on this device (S102): the chapter files and image
+"""What a series has on this device: the chapter files and image
 folders in its folders, their formats in label order, their size, and
 the recorded chapters not found."""
 

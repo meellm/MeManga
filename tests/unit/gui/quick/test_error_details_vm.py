@@ -1,4 +1,4 @@
-"""The error details view-model (``App.errorDetails``, S26: NT03): masked
+"""The error details view-model (``App.errorDetails``): masked
 text and summary, the notice of a partial error, Copy / Copied, and one
 dialog however often it is shown. Ports the dialog tests of
 ``components/test_error_details.py`` (the summary helpers are covered in

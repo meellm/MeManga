@@ -1,6 +1,6 @@
-"""The "Remove series" dialog (S22) at 1100 x 750 over the real view-model
+"""The "Remove series" dialog at 1100 x 750 over the real view-model
 with fake controllers and a fake trash: the series page button and the
-library card menu, the prototype's boxes, Cancel first, the two boxes,
+library card menu, the design's boxes, Cancel first, the two boxes,
 the removal and the focus afterwards."""
 
 from __future__ import annotations
@@ -148,7 +148,7 @@ def test_the_menu_item_opens_it_and_focus_returns_to_the_card(
 
 
 # 23
-def test_the_panel_follows_the_prototype(qtbot, removing, page, quick_window, find,
+def test_the_panel_keeps_its_measures(qtbot, removing, page, quick_window, find,
                                          assert_quiet):
     dialog = _open(qtbot, quick_window, find, removing)
     panel = find(dialog, "dialogPanel")

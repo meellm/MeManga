@@ -1,4 +1,4 @@
-"""The "Find a source" dialog (S21) on top of "Edit series", at 1100 x 750:
+"""The "Find a source" dialog on top of "Edit series", at 1100 x 750:
 it opens over the edit dialog, a result fills the field it was opened
 for, Esc closes one dialog at a time with focus going back, and the
 results take the arrow keys and Enter."""

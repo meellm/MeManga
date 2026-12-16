@@ -135,7 +135,6 @@ def test_the_constants_are_the_widget_readers():
     assert removal.WAIT_S == 2.0 and removal.RETRY_MS == 250
 
 
-# S59-1
 def test_nothing_is_removed_while_the_chapter_is_open(tmp_path):
     r = _make(tmp_path)
     path = _chapter(tmp_path)
@@ -144,7 +143,6 @@ def test_nothing_is_removed_while_the_chapter_is_open(tmp_path):
     assert r.timer.active is False and r.trash.moved == [] and path.exists()
 
 
-# S59-2 (test_next_chapter_removes_the_finished_one)
 def test_leaving_removes_at_the_first_idle_tick(tmp_path):
     r = _make(tmp_path)
     path = _chapter(tmp_path)
@@ -164,7 +162,6 @@ def test_leaving_removes_at_the_first_idle_tick(tmp_path):
     assert r.timer.active is False and r.removals.queue == []
 
 
-# S59-3 (test_removal_runs_exactly_once)
 def test_removal_runs_exactly_once(tmp_path):
     r = _make(tmp_path)
     path = _chapter(tmp_path)
@@ -178,10 +175,6 @@ def test_removal_runs_exactly_once(tmp_path):
     assert len(r.events.calls) == 1
 
 
-# S59-4 (test_removal_waits_for_a_running_decode,
-# test_removal_past_the_deadline_is_kept_and_retried,
-# test_next_waits_for_a_lane_render_then_removes_once,
-# test_a_finished_pdf_is_removed_after_its_document_closes)
 def test_removal_waits_for_a_running_decode(tmp_path):
     r = _make(tmp_path, answers=[False, False, True])
     path = _chapter(tmp_path)
@@ -195,7 +188,6 @@ def test_removal_waits_for_a_running_decode(tmp_path):
     assert r.files.calls == [(0, path)] * 3
 
 
-# S59-5
 def test_a_chapter_opened_again_keeps_its_file(tmp_path):
     r = _make(tmp_path)
     path = _chapter(tmp_path)
@@ -218,7 +210,6 @@ def test_a_chapter_opened_again_keeps_its_file(tmp_path):
     assert r.trash.moved == [path]
 
 
-# S59-6
 def test_a_refusing_trash_keeps_the_file_and_the_record(tmp_path):
     r = _make(tmp_path, refuse=True)
     path = _chapter(tmp_path)
@@ -232,7 +223,6 @@ def test_a_refusing_trash_keeps_the_file_and_the_record(tmp_path):
     assert path.exists() and r.removals.queue == []
 
 
-# S59-7
 def test_a_file_already_gone_is_dropped_from_the_state(tmp_path):
     r = _make(tmp_path)
     path = _chapter(tmp_path)
@@ -245,7 +235,6 @@ def test_a_file_already_gone_is_dropped_from_the_state(tmp_path):
     assert r.events.calls == [("chapter_removed", {"title": TITLE, "chapter": "3"})]
 
 
-# S59-8
 def test_the_setting_turned_off_removes_nothing(tmp_path):
     r = _make(tmp_path)
     path = _chapter(tmp_path)
@@ -267,7 +256,6 @@ def test_only_a_real_true_removes(tmp_path, value):
     assert r.trash.moved == [] and path.exists()
 
 
-# S59-9
 def test_a_folder_chapter_is_moved_whole(tmp_path):
     r = _make(tmp_path)
     path = _chapter(tmp_path, folder=True)
@@ -278,8 +266,6 @@ def test_a_folder_chapter_is_moved_whole(tmp_path):
     assert (tmp_path / "trash" / path.name / "001.png").exists()
 
 
-# S59-10 (test_close_waits_for_a_lane_render_then_removes,
-# test_a_close_that_saves_the_state_removes_the_chapter_once)
 def test_close_waits_then_removes(tmp_path):
     clock = [100.0]
     r = _make(tmp_path, clock=clock, takes=0.5)
@@ -297,7 +283,6 @@ def test_close_waits_then_removes(tmp_path):
     assert r.timer.active is False
 
 
-# S59-11
 def test_close_with_a_file_in_use_keeps_it_and_says_so(tmp_path):
     r = _make(tmp_path, answers=[False])
     path = _chapter(tmp_path)
@@ -309,7 +294,6 @@ def test_close_with_a_file_in_use_keeps_it_and_says_so(tmp_path):
     assert path.exists() and r.removals.queue == [] and r.controller.state.removed == []
 
 
-# S59-12
 def test_close_without_a_saved_state_removes_nothing(tmp_path, caplog):
     r = _make(tmp_path)
     first, second = _chapter(tmp_path, "3"), _chapter(tmp_path, "4")
@@ -324,7 +308,6 @@ def test_close_without_a_saved_state_removes_nothing(tmp_path, caplog):
     assert first.exists() and second.exists()
 
 
-# S59-13
 def test_nothing_runs_after_close(tmp_path):
     r = _make(tmp_path)
     path = _chapter(tmp_path)
@@ -337,7 +320,6 @@ def test_nothing_runs_after_close(tmp_path):
     assert r.trash.moved == [] and r.timer.active is False
 
 
-# S59-14
 def test_a_failing_removal_never_raises(tmp_path, caplog):
     r = _make(tmp_path, state=State(fail=True))
     path = _chapter(tmp_path)

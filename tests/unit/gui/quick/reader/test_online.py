@@ -1,4 +1,4 @@
-"""Reading a chapter online in the reader (RD51): a chapter with no saved
+"""Reading a chapter online in the reader: a chapter with no saved
 copy opens at the first page the ``read_online`` seam gives and takes the
 others as they arrive (asked for from the saved place's page on), a saved
 copy always wins, stale answers and left

@@ -254,7 +254,7 @@ def test_build_services_gives_a_reader_view_model(qapp, config, state, qsettings
         services.controller.shutdown()
 
 
-# S17: the Search page's view-model, made with the others and closed with
+# The Search page's view-model, made with the others and closed with
 # them.
 def test_build_services_gives_a_search_view_model(qapp, config, state, qsettings, no_threads):
     from memanga.gui.quick.viewmodels.search import SearchViewModel
@@ -275,7 +275,7 @@ def test_build_services_gives_a_search_view_model(qapp, config, state, qsettings
     assert services.search._subscriptions == []
 
 
-# S19: the Downloads page's view-model, made at start (its rows follow the
+# The Downloads page's view-model, made at start (its rows follow the
 # worker before the page is opened) and closed with the others.
 def test_build_services_gives_a_downloads_view_model(qapp, config, state, qsettings,
                                                      no_threads):
@@ -299,7 +299,7 @@ def test_build_services_gives_a_downloads_view_model(qapp, config, state, qsetti
     assert services.downloads._subscriptions == []
 
 
-# S20: the "Add manga" view-model, made at start; "Add" on a search result
+# The "Add manga" view-model, made at start; "Add" on a search result
 # opens its dialog filled in.
 def test_the_search_signal_opens_the_dialog(qapp, config, state, qsettings, no_threads):
     from memanga.gui.quick.viewmodels.add_manga import AddMangaViewModel
@@ -373,7 +373,7 @@ def test_reading_online_is_shared(qapp, config, state, qsettings, no_threads):
         services.controller.shutdown()
 
 
-# S21: the "Edit series" view-model, made at start with its finder.
+# The "Edit series" view-model, made at start with its finder.
 def test_the_edit_dialog_is_made_at_start(qapp, config, state, qsettings, no_threads):
     from memanga.gui.quick.viewmodels.edit_series import EditSeriesViewModel
 
@@ -404,7 +404,7 @@ def test_the_edit_dialog_is_made_at_start(qapp, config, state, qsettings, no_thr
         services.controller.shutdown()
 
 
-# S22: the "Remove series" view-model, made at start with the real trash.
+# The "Remove series" view-model, made at start with the real trash.
 def test_the_remove_dialog_is_made_at_start(qapp, config, state, qsettings, no_threads):
     from memanga.gui import trash
     from memanga.gui.quick.viewmodels.remove import RemoveSeriesViewModel
@@ -495,7 +495,7 @@ def test_the_sources_page_is_made_at_start(qapp, config, state, qsettings, no_th
         services.controller.shutdown()
 
 
-# S26: the Notifications page and the error details, made at start.
+# The Notifications page and the error details, made at start.
 def test_the_notifications_page_is_made_at_start(qapp, config, state, qsettings, no_threads):
     from memanga.gui.quick.viewmodels.error_details import ErrorDetailsViewModel
     from memanga.gui.quick.viewmodels.notifications import NotificationsViewModel
@@ -536,7 +536,7 @@ def test_the_notifications_page_is_made_at_start(qapp, config, state, qsettings,
         services.controller.shutdown()
 
 
-# S27: the settings draft, made at start; the shell follows it.
+# The settings draft, made at start; the shell follows it.
 def test_the_settings_draft_is_made_at_start(qapp, config, state, qsettings, no_threads):
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 

@@ -1,5 +1,5 @@
 """The first run's view-model over a small controller for the dialog
-tests (S43): the real config of the test's home, an inline worker, a
+tests: the real config of the test's home, an inline worker, a
 probe that finds the browser components missing, an installer whose
 result the test sets, and a fake folder picker."""
 

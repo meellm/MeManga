@@ -120,7 +120,7 @@ def test_an_unknown_domain_to_include_changes_nothing_but_saves(excluded):
     assert config.values["sources.disabled"] == ["m.com"]
 
 
-# ── all supported sources (S25) ─────────────────────────────────────
+# ── all supported sources ─────────────────────────────────────
 
 class Languages:
     def __init__(self, table):

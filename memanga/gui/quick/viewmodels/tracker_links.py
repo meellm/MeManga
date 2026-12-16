@@ -203,7 +203,7 @@ class TrackerLinksFlow(QObject):
         self._title, self._provider = self._watched, provider
         view = pair_view(entry, self._controller.state, provider)
         if not view.linked and not view.connected:
-            # D4: connect first, then pick.
+            # Connect first, then pick.
             if not owner.begin_connect(provider, "link"):
                 self._reset()
                 return
@@ -287,7 +287,7 @@ class TrackerLinksFlow(QObject):
     @Slot()
     @guarded
     def syncNow(self) -> None:
-        """D10: the open dialog goes on to the reviewed sync."""
+        """The open dialog goes on to the reviewed sync."""
         owner = self._owner()
         if self._step == MANAGE and owner is not None:
             owner.start_sync()
@@ -295,7 +295,7 @@ class TrackerLinksFlow(QObject):
     @Slot()
     @guarded
     def connectFirst(self) -> None:
-        """D5: a linked series whose tracker is not connected."""
+        """A linked series whose tracker is not connected."""
         owner = self._owner()
         if self._step == MANAGE and owner is not None:
             owner.begin_connect(self._provider, "manage")
@@ -435,7 +435,7 @@ class TrackerLinksFlow(QObject):
             self._go(PICK)
 
     def _after_unlink(self) -> None:
-        """D7: picking again when connected, else the dialog closes."""
+        """Picking again when connected, else the dialog closes."""
         view = self._view()
         owner = self._owner()
         if view is not None and view.connected:

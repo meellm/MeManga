@@ -72,7 +72,6 @@ def test_motion_is_kept(settings):
     assert Appearance(settings).motion is True
 
 
-# S30 1
 def test_reader_background_defaults_to_theme_and_ignores_unknown_stored_values(settings):
     appearance = Appearance(settings)
     assert (appearance.readerBackground, appearance.readerDark) == ("theme", False)
@@ -82,7 +81,6 @@ def test_reader_background_defaults_to_theme_and_ignores_unknown_stored_values(s
     assert Appearance(settings).readerBackground == "theme"
 
 
-# S30 2
 def test_set_reader_background_stores_and_emits_once(settings, tmp_path):
     appearance = Appearance(settings)
     seen = []

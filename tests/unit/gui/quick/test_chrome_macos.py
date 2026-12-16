@@ -1,4 +1,4 @@
-"""MeManga's own title bar on macOS (S47), without macOS: a fake
+"""MeManga's own title bar on macOS, without macOS: a fake
 Objective-C runtime with a scripted NSWindow. Install's three settings
 in order and the toolbar; a window without the toolbar calls; a null
 window; a failure after the settings restores them; the insets; the
@@ -107,7 +107,6 @@ def _made(runtime):
     return chrome, window, later, failed
 
 
-# S47 5
 def test_install_sets_the_three_values_in_order_and_attaches_the_toolbar():
     runtime = FakeRuntime()
     chrome, *_rest, failed = _made(runtime)
@@ -126,7 +125,6 @@ def test_install_sets_the_three_values_in_order_and_attaches_the_toolbar():
     assert chrome.mode == "custom" and chrome.frameless is False
 
 
-# S47 6
 def test_without_the_toolbar_calls_the_three_values_still_apply():
     runtime = FakeRuntime(responding={"alloc", "stringWithUTF8String:"})
     chrome, *_rest, failed = _made(runtime)
@@ -144,7 +142,6 @@ def test_before_macos_11_the_toolbar_has_no_style():
     assert [selector for selector, _args in runtime.window_calls()][-1] == "setToolbar:"
 
 
-# S47 7
 def test_a_null_window_changes_nothing_and_is_recorded():
     runtime = FakeRuntime(ns_window=None)
     settings, told = AppSettings(), []
@@ -171,7 +168,6 @@ def test_a_missing_runtime_is_an_install_failure():
     assert failed == ["install"] and chrome.mode == "native"
 
 
-# S47 8
 @pytest.mark.parametrize("selector", ["setTitleVisibility:", "setTitlebarAppearsTransparent:"])
 def test_a_failure_after_the_mask_restores_the_saved_values(selector):
     runtime = FakeRuntime(fail={selector})
@@ -184,7 +180,6 @@ def test_a_failure_after_the_mask_restores_the_saved_values(selector):
     assert "setToolbar:" not in [name for name, _args in runtime.window_calls()]
 
 
-# S47 9
 def test_insets_windowed_and_in_fullscreen():
     chrome, window, _later, _failed = _made(FakeRuntime())
     assert (chrome.leftInset, chrome.rightInset) == (74, 2)
@@ -198,7 +193,6 @@ def test_insets_windowed_and_in_fullscreen():
     assert chrome.leftInset == 74
 
 
-# S47 10
 def test_a_lost_setting_is_applied_again_after_a_state_change():
     runtime = FakeRuntime()
     _chrome, window, later, failed = _made(runtime)
@@ -237,7 +231,6 @@ def test_three_failed_reapplies_stop_and_report():
     assert runtime.calls == []
 
 
-# S47 11
 def test_macos_stays_native_until_the_setting_is_turned_off():
     assert cs.decide("darwin", "cocoa", {}, None, False, False) == (cs.NATIVE, "default")
     assert cs.decide("darwin", "cocoa", {cs.ENV: "custom"}, None, False, False) == (

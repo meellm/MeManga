@@ -1,9 +1,9 @@
-"""The Trackers tab of the Settings page (S34: TR02, TR03, ST29, D13,
-D14) at 1100 x 750 in the application window, in the dark theme, over the
+"""The Trackers tab of the Settings page
+at 1100 x 750 in the application window, in the dark theme, over the
 real settings draft and accounts view-model with a fake tracker service
 and account store: the sections, the account rows and their buttons,
 Advanced behind its header with the client IDs and the redirect address,
-and the prototype's geometry. Names and ids are invented."""
+and the design's geometry. Names and ids are invented."""
 
 from __future__ import annotations
 
@@ -271,7 +271,7 @@ def test_an_unusable_saved_id_opens_advanced_with_its_note(qtbot, trackers, quic
 
 
 # 23
-def test_the_tab_follows_the_prototype(qtbot, trackers, quick_window, find):
+def test_the_tab_keeps_its_measures(qtbot, trackers, quick_window, find):
     trackers.accounts.blocks["anilist"] = connected()
     trackers.vm.refresh()
     page = open_tab(qtbot, quick_window, find)

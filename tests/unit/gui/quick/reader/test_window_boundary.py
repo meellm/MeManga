@@ -28,7 +28,6 @@ def window_of(qapp):
         each.window.shutdown()
 
 
-# S57-10
 def test_a_panel_replaces_the_view(window_of):
     s = window_of(TALL)
     window = s.window
@@ -53,7 +52,6 @@ def test_the_strip_has_no_panels(window_of):
     assert window.set_boundary("end") is False and window.boundary is None
 
 
-# S57-10 (test_panel_survives_zoom_fit_and_resize_not_a_layout_switch)
 def test_panel_survives_zoom_fit_and_resize_not_a_layout_switch(window_of):
     s = window_of(SINGLE)
     window = s.window
@@ -80,7 +78,6 @@ def test_a_new_chapter_starts_without_a_panel(window_of):
     assert s.window.boundary is None and s.window.rows() != []
 
 
-# S57-11
 def test_the_tail_is_content_not_chapter(window_of):
     s = window_of()
     window = s.window
@@ -107,7 +104,7 @@ def test_the_tail_is_content_not_chapter(window_of):
     assert window.strip_end() == LAST_BOTTOM
 
 
-# M4-3: a view at the bottom stays at the bottom when the end panel
+# A view at the bottom stays at the bottom when the end panel
 # grows or shrinks; any other view keeps its page.
 def test_a_view_at_the_bottom_stays_there_when_the_tail_changes(window_of):
     s = window_of()
@@ -152,7 +149,6 @@ def test_nothing_is_read_while_restoring_or_without_a_layout(qapp):
     window.shutdown()
 
 
-# S57-12
 def test_reveal_makes_the_smallest_move(window_of):
     s = window_of()
     window = s.window

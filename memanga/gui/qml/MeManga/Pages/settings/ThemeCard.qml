@@ -1,4 +1,4 @@
-// One theme card (prototype .theme-card): surface, radius 20, padding 10,
+// One theme card: surface, radius 20, padding 10,
 // the card shadow, or a 2 px accent ring in its place while it is the
 // current theme. A 96 px preview in the theme's own fixed colours (two
 // blocks and a pill at the bottom), then the name and "Selected". Click,

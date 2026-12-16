@@ -7,7 +7,7 @@ Three window settings do it, in this order: the full-size content bit of
 the style mask, a transparent title bar, a hidden title. An empty
 unified toolbar makes the title bar tall enough to centre the lights in
 the bar (macOS 11 or later); without it they stay near the top, which is
-logged, not a failure. Moving and zooming are S45's drag area; resizing,
+logged, not a failure. Moving and zooming are the drag area's; resizing,
 fullscreen and tiling are the system's.
 
 Used when ``gui.native_title_bar`` is false (or with
@@ -90,7 +90,7 @@ class MacChrome(WindowChrome):
     # ── set-up ────────────────────────────────────────────────────────
 
     def install(self, window: QWindow) -> None:
-        """Steps 1 to 5 of the design note; any failure goes on to
+        """Sets the window up step by step; any failure goes on to
         ``attach`` (which reports ``install``) after what was changed is
         restored."""
         try:

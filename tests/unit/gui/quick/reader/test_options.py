@@ -102,7 +102,7 @@ def test_a_series_not_in_the_config_writes_the_global_layout_later(config, write
     assert writes == ["later"]
 
 
-# ── S54: the View menu's storing ────────────────────────────────────
+# ── The View menu's storing ────────────────────────────────────
 
 # 1
 def test_a_choice_writes_only_that_series_key(config, writes):

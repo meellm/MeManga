@@ -1,5 +1,5 @@
-"""The Notifications page view-model (``App.notifications``, S26: NT01,
-NT02, NT03) over a fake state, the real event bus and notifier, a fake
+"""The Notifications page view-model (``App.notifications``)
+over a fake state, the real event bus and notifier, a fake
 dialog stack and fake timers: the visit's tint and the bell, the coalesced
 refresh, filters, texts, "Mark all read", "Clear all" and the details.
 Ports ``pages/test_pages.py::TestNotificationsPage``.

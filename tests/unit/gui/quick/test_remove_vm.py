@@ -156,7 +156,7 @@ def test_remove_from_the_library_keeps_the_page(vm, controller, tracked, nav):
     assert (nav.page, nav.mangaKey) == ("detail", "Other")
 
 
-# 19 (S23: the toast offers Undo; the files go when the offer ends)
+# The toast offers Undo; the files go when the offer ends.
 def test_remove_toasts_and_closes(vm, controller, tracked, dialogs, trash):
     vm.open(TITLE)
     vm.setDeleteFiles(True)

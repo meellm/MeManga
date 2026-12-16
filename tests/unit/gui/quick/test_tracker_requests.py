@@ -1,4 +1,4 @@
-"""The tracker request router (S34): each request's results go to the
+"""The tracker request router: each request's results go to the
 bound method that follows it, in order; results nobody follows are taken
 and dropped; receivers are held weakly and a failing one is logged by
 request number and kind only."""

@@ -1,4 +1,4 @@
-"""The window buttons of MeManga's own title bar (S45) at 1100 x 750: in
+"""The window buttons of MeManga's own title bar at 1100 x 750: in
 custom mode three 44 x 54 buttons flush with the right edge, 22 px after
 "Add manga"; each calls its window action; maximise shows restore while
 the window is maximised; Tab never reaches them. The window chrome is a
@@ -115,7 +115,6 @@ def _box(item):
 BUTTONS = ("windowMinimize", "windowMaximize", "windowClose")
 
 
-# S45 9
 def test_custom_mode_puts_three_buttons_at_the_right_edge(custom, quick_window, find,
                                                           assert_quiet):
     from PySide6.QtCore import Qt
@@ -139,7 +138,6 @@ def test_custom_mode_puts_three_buttons_at_the_right_edge(custom, quick_window, 
     assert_quiet(quick_window)
 
 
-# S45 10
 def test_each_button_calls_its_action_and_maximise_shows_restore(qtbot, custom, quick_window,
                                                                  find, named_items,
                                                                  assert_quiet):
@@ -163,7 +161,6 @@ def test_each_button_calls_its_action_and_maximise_shows_restore(qtbot, custom, 
     assert_quiet(quick_window)
 
 
-# S45 14
 def test_tab_never_reaches_the_window_buttons(qtbot, custom, quick_window, find, assert_quiet):
     from PySide6.QtCore import Qt
 

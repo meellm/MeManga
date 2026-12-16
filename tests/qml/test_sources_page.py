@@ -1,5 +1,5 @@
-"""The Sources page (S24) at 1100 x 750, light, over the real view-model
-with a fake controller: the layout against the prototype, the rows'
+"""The Sources page at 1100 x 750, light, over the real view-model
+with a fake controller: the layout against the design, the rows'
 health through a probe, the row menu with exclude and recheck, "Recheck
 all" while it runs, the empty card and the Tab order."""
 
@@ -118,7 +118,7 @@ def _focused(quick_window):
 
 
 # 25
-def test_layout_follows_the_prototype(page, quick_window, find, named_items, assert_quiet):
+def test_layout_keeps_its_measures(page, quick_window, find, named_items, assert_quiet):
     heading = find(page, "sourcesHeading")
     assert heading.property("text") == "Sources"
     assert heading.property("font").pixelSize() == 60

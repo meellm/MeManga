@@ -1,4 +1,4 @@
-"""The "Import a list" dialog (S38: TR07, D1-D8, D11) at 1100 x 750 in
+"""The "Import a list" dialog at 1100 x 750 in
 the dark theme, over the import view-model with a fake tracker service
 and the engine's session over invented lists: the width, the account
 switch, each step's body and footer, the rows and their keys, the filter

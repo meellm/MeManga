@@ -1,4 +1,4 @@
-// The download format (prototype .format-switch): a pill switch of PDF,
+// The download format: a pill switch of PDF,
 // EPUB, CBZ, ZIP and Images, as wide as its segments and wrapping them
 // when narrower. While "Images" is chosen, the image type 8 px under it;
 // while Kindle delivery meets a format Kindle refuses, the reason (amber).

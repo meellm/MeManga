@@ -1,4 +1,4 @@
-"""A search source's language (S18): the scraper's language first, the
+"""A search source's language: the scraper's language first, the
 domain rule only where a scraper names none, and the filter."""
 
 from __future__ import annotations

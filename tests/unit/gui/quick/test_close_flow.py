@@ -1,4 +1,4 @@
-"""Closing the window (S44: SH21, SH22, SH23, SH24, RD58): the close flow
+"""Closing the window: the close flow
 over a fake controller, the real dialog stack and fake timers, and the
 controller's close helpers. Ported from
 `tests/unit/gui/test_app_close_downloads.py` and the close cases of the
@@ -245,7 +245,7 @@ def test_keep_downloading_leaves_everything_as_it_was(made):
     assert not made.closer.isActive() and not made.tick.isActive()
 
 
-# S99: the question follows the queue while it is open.
+# The question follows the queue while it is open.
 def test_the_downloads_question_shows_the_counts_there_are_now(made):
     made.controller.counts.update(running=1, waiting=2)
     made.flow.request()
@@ -300,7 +300,7 @@ def test_a_failed_read_leaves_the_question_to_the_user(made, caplog):
     assert _state(made) == IDLE
 
 
-# S99: changes on the Settings page that are not saved.
+# Changes on the Settings page that are not saved.
 def test_a_settings_draft_is_asked_about_first_and_keeping_opens_it(made):
     made.dirty = True
     made.controller.counts["running"] = 1
@@ -327,7 +327,7 @@ def test_closing_without_the_draft_goes_on_to_the_downloads(made):
     assert made.flow.state_left_unsaved is False
 
 
-# S99: what a report of a close can be read from.
+# What a report of a close can be read from.
 def test_each_step_is_logged(made, caplog):
     controller = made.controller
     made.dirty = True
@@ -479,7 +479,6 @@ def test_a_wait_closed_from_elsewhere_still_ends(made):
     assert _state(made) == ALLOWED and made.dialogs.depth == 0
 
 
-# 9 (D5)
 def test_the_question_stacks_on_an_open_dialog_which_closes_before_the_wait(made):
     closed = []
     made.dialogs.open("edit", on_close=lambda: closed.append("edit"))

@@ -1,4 +1,4 @@
-"""The colour scheme the system is asked for (S98): it follows the theme.
+"""The colour scheme the system is asked for: it follows the theme.
 A fake application records the calls; no engine and no window."""
 
 from __future__ import annotations

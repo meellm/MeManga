@@ -1,4 +1,4 @@
-"""The About tab's view-model (``App.settings.about``, S33: ST27, ST28)
+"""The About tab's view-model (``App.settings.about``)
 with a fake owner of the shared probe, a fake clipboard, fake timers and
 a recording opener: the version and the license, the diagnostics rows
 before and after the checks, Copy diagnostics with its "Collecting…" and

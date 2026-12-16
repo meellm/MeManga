@@ -1,4 +1,4 @@
-"""The Kindle & email tab's settings as data (S29: ST10, ST11, ST12, ST13):
+"""The Kindle & email tab's settings as data:
 loading, the scope written only for email delivery, the refused ranges,
 the app password kept or replaced, what a mail test needs and what its
 outcome is called. Ports the value tests of the widget's email tab in

@@ -96,8 +96,8 @@ def test_three_option_cards_at_1100(page, quick_window, find, assert_quiet):
 
 def test_card_headings_wrap_instead_of_cutting(page, quick_window, find, assert_quiet):
     # 240 px cards: "New chapters" beside the Auto / Manual control takes
-    # two lines, as in the prototype. The card's height follows its parts
-    # (the app's hint is longer than the prototype's placeholder and wraps).
+    # two lines, as in the design. The card's height follows its parts
+    # (the app's hint is longer than the design's placeholder and wraps).
     heading = find(page, "modeHeading")
     assert heading.property("lineCount") == 2
     assert heading.property("truncated") is False
@@ -258,7 +258,7 @@ def test_tab_order(qtbot, page, quick_window, find, assert_quiet):
         item = quick_window.window.activeFocusItem()
         name = item.objectName()
         order.append(item.property("text") if name == "segment" else name)
-    # S21, S22: "Change", "Edit" and "Remove" follow the read button ("Add
+    # "Change", "Edit" and "Remove" follow the read button ("Add
     # one" is hidden while the series has a backup).
     assert order == ["readButton", "sourcesChange", "detailEdit", "detailRemove",
                      "statusPill_reading", "statusPill_plan", "statusPill_on-hold",

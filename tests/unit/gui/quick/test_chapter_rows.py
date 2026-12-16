@@ -369,7 +369,6 @@ def _labels(items) -> list[str]:
             for text in (["-"] if item["separatorBefore"] else []) + [item["label"]]]
 
 
-# S96
 @pytest.mark.parametrize("over, num, labels", [
     ({"downloaded": {"1"}}, "1", ["Read", "-", "Mark as read"]),
     ({"downloaded": {"1"}, "read": {"1"}}, "1", ["Read", "-", "Mark as unread"]),

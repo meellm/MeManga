@@ -32,7 +32,7 @@ Item {
         objectName: "pageScroller"
         anchors.fill: parent
         pal: root.pal
-        // The prototype's 1280 px border box less its 36 px padding each
+        // The design's 1280 px border box less its 36 px padding each
         // side: min(1280, W) - 2 * pad equals this at every width.
         maxWidth: 1208
         spacing: 0
@@ -63,7 +63,7 @@ Item {
         Item {
             id: columns
 
-            // The prototype's flex shares: 1 part of the free space to the
+            // The design's flex shares: 1 part of the free space to the
             // left column, 999 to the right one.
             readonly property real leftWidth: Math.round(Math.min(300, Math.max(250, 250 + (width - 726) / 1000)))
 

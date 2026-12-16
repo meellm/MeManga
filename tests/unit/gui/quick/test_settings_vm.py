@@ -1,4 +1,4 @@
-"""The settings draft (``App.settings``, S27: ST01, ST02, ST03) over test
+"""The settings draft (``App.settings``) over test
 fields on test tabs, the real ``Nav`` and a fake config: one draft for all
 tabs, saving with effects and notes, refused fields, discard, reset after
 a question, reload, the tabs and the shell's dot. Ports the save, reset and

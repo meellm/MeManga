@@ -1,5 +1,5 @@
-"""A series' trackers on its page (``App.trackers.links``, S36: DT11,
-TR06, MO04, TR09): the card's rows for every pair state, the dialog's
+"""A series' trackers on its page (``App.trackers.links``):
+the card's rows for every pair state, the dialog's
 link steps, link and unlink through the service with every refusal, the
 replace question, closing while a job waits, Sync now, the series card
 with "Last synced", the tracker pages, and the found entries: a pick

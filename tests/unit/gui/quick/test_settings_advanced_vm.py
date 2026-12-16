@@ -1,5 +1,5 @@
-"""The Advanced tab's view-model (``App.settings.advanced``, S31: ST18,
-ST19, ST20, ST21, ST22, ST28) over the real settings draft with the
+"""The Advanced tab's view-model (``App.settings.advanced``)
+over the real settings draft with the
 application's fields, a fake config, background tasks run on demand and
 injected scheduler functions (no test touches a real crontab or task
 scheduler): the schedule installed, moved and removed by the save, the

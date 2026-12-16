@@ -1,4 +1,4 @@
-"""Why the sources of one search failed (S18): the bounds, the cut mark,
+"""Why the sources of one search failed: the bounds, the cut mark,
 redaction, the text, the notice and the reasons (the widget Search
 page's ``_keep_failure`` and failure details)."""
 

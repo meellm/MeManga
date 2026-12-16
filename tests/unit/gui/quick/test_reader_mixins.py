@@ -1,6 +1,6 @@
 """The reader view-model is one object built from mixins: a private
 attribute two mixins set is one value. Shared state is set up in
-``reader.py``; any other name set by two mixins is a clash (the M4 fit
+``reader.py``; any other name set by two mixins is a clash (the fit
 keys' hold once reused the slider's ``_held``)."""
 
 from __future__ import annotations

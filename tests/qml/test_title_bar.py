@@ -224,7 +224,7 @@ def test_add_button_emits_add_requested(quick_window, find, make_item, assert_qu
     _click(quick_window, find(quick_window.window, "addButton"))
     assert counter.property("adds") == 1
     assert (nav.page, nav.serial) == ("library", serial)
-    # The window opens the "Add manga" dialog for it (S20).
+    # The window opens the "Add manga" dialog for it.
     dialogs = quick_window.services.dialogs
     assert (dialogs.depth, dialogs.kind) == (1, "add")
     assert_quiet(quick_window)

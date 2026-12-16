@@ -1,5 +1,5 @@
 """The connect and disconnect steps of the tracker dialog
-(``App.trackers.connectFlow``, S34: D3-D12, TR09): where a connect
+(``App.trackers.connectFlow``): where a connect
 starts (setup, blocked, intro), saving one client ID alone, the AniList
 token and the MyAnimeList sign-in with their results and failures,
 disconnecting with or without the links, and the pasted text kept

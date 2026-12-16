@@ -1,4 +1,4 @@
-"""The Downloads page (S19) at 1100 x 750, light, over the real view-model
+"""The Downloads page at 1100 x 750, light, over the real view-model
 with a fake worker: the empty page, the boxes of a running row, progress,
 cancel and dismiss, Pause all, Cancel all's question, "Up next" and the
 hold lines with Resume, "Clear failed", the Tab order and the tab bar's
@@ -154,7 +154,7 @@ def test_empty_page(page, quick_window, find, assert_quiet):
 
 
 # 39
-def test_layout_follows_the_prototype(qtbot, page, downloading, quick_window, find,
+def test_layout_keeps_its_measures(qtbot, page, downloading, quick_window, find,
                                       named_items, assert_quiet):
     _running(downloading, current=12)
     qtbot.waitUntil(lambda: len(named_items(page, "downloadRow")) == 1, timeout=2000)

@@ -9,7 +9,7 @@ and it imports neither the CLI nor Qt.
    reads; the one thing it may write is the connection's own upkeep (a
    due MyAnimeList refresh, or a connection marked ``reauth_required``).
 2. :func:`build_plan` turns the lists into a :class:`Plan`: one row per
-   series, matched against the library (D9), nothing written. Every row
+   series, matched against the library, nothing written. Every row
    starts with no source and no auto-download.
 3. The front end changes rows only through the :class:`Plan` methods,
    which apply the same rules a plan file is checked with
@@ -292,7 +292,7 @@ def _folder_key(title: str) -> str:
 
 
 def _normalized(title: str) -> str:
-    """D9's title key: NFKC, casefolded, punctuation and spaces removed."""
+    """The title key: NFKC, casefolded, punctuation and spaces removed."""
     text = unicodedata.normalize("NFKC", title).casefold()
     return "".join(c for c in text if unicodedata.category(c)[0] not in ("P", "Z", "C"))
 
@@ -1290,7 +1290,7 @@ def build_plan(
             else:
                 loose[(provider, entry.media_id)] = item
 
-    # Cross-provider ids (D9 step 2), from AniList's idMal. Ambiguous ones
+    # Cross-provider ids, from AniList's idMal. Ambiguous ones
     # (two AniList entries naming one MAL id) are never used.
     mal_refs: Counter = Counter()
     for item in items.get(ANILIST, ()):

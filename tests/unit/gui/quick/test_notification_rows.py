@@ -1,4 +1,4 @@
-"""The Notifications page's rows (S26, NT01 and NT03): titles and marks by
+"""The Notifications page's rows: titles and marks by
 kind, real days, the details link and the names a screen reader reads.
 Ports the row parts of ``pages/test_pages.py::TestNotificationsPage``."""
 

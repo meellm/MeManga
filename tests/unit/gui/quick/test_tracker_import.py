@@ -1,5 +1,5 @@
-"""Import from the trackers (``App.trackerImport``, S37: TR07, TR09,
-D1-D12, D14): which lists are read, connecting first, the reading lines,
+"""Import from the trackers (``App.trackerImport``):
+which lists are read, connecting first, the reading lines,
 the plan, an empty plan and each failed read, changing the list after
 edits, ticks and bulk ticks with their sentences, a refusal about
 another row, the primary button, the confirm step, an import that does

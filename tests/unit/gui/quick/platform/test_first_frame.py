@@ -1,4 +1,4 @@
-"""Windows: the window stays hidden until its first frame (S112). A
+"""Windows: the window stays hidden until its first frame. A
 window that is never shown (its id and visibility faked), a fake timer
 and a recording cloak; no engine, no waits. Queued calls are delivered
 with ``sendPostedEvents``. The system's cloak is never called."""

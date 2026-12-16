@@ -1,4 +1,4 @@
-"""Make primary (S23, DT07): the first two usable sources change places as
+"""Make primary: the first two usable sources change places as
 stored, the pending-backup records are cleared and nothing else changes;
 no check or download is started."""
 

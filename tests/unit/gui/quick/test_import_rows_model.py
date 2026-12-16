@@ -1,4 +1,4 @@
-"""The rows of an import from the trackers (S37: TR07, D5, D7, D8): role
+"""The rows of an import from the trackers: role
 values of a new, a linked, a skipped, a suggested and a merged row, the
 source cell while a row is looked up, a refresh that draws shown rows
 only, an edit that never adds, removes or moves a row, and a filter or
@@ -163,7 +163,6 @@ def test_the_source_cell_while_a_row_is_looked_up(world):
         "mangadex.org", "ink2")
 
 
-# D5
 def test_an_edit_redraws_its_row_and_never_moves_one(world):
     _lib, session, model, changes = world
     model.set_filter("", "selected", "any")

@@ -1,4 +1,4 @@
-"""The tracker dialog's link steps (S36: TR06, TR09, MO04) at 1100 x 750
+"""The tracker dialog's link steps at 1100 x 750
 in the dark theme: the series card and its pills, picking an entry,
 entering an id or address, and the close button while a link job runs.
 The state is real; the tracker service and the search are fakes. Titles

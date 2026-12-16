@@ -481,7 +481,7 @@ def test_reader_never_scales_images_on_the_interface_thread():
     assert len(runs) == 1 and handed == runs
 
 
-# ── S52: the saved place, failed slots, Retry ───────────────────────
+# ── The saved place, failed slots, Retry ───────────────────────
 
 CHAPTER_HEIGHT = 40 * 1080 + 40
 MAXIMUM = CHAPTER_HEIGHT - HEIGHT
@@ -639,7 +639,7 @@ def test_retry_visible_retries_only_failed_pages_on_screen(strip):
     assert 1 in s.window.failed and 0 not in s.window.failed
 
 
-# ── S53: single pages and two-page spreads ──────────────────────────
+# ── Single pages and two-page spreads ──────────────────────────
 
 SINGLE = {"mode": "single"}
 DOUBLE = {"mode": "double"}
@@ -822,7 +822,7 @@ def test_a_paged_open_shows_the_saved_view(strip):
     assert s.window.current_page == 20
 
 
-# ── S54: reading options ────────────────────────────────────────────
+# ── Reading options ────────────────────────────────────────────
 
 def _counting(monkeypatch, module):
     calls = []
@@ -978,7 +978,7 @@ def test_a_loader_given_is_left_to_its_owner(strip):
     assert all(owner is not s.loader for owner in retired._RETIRED)
 
 
-# ── S94: pages still to come (a chapter read online) ────────────────
+# ── Pages still to come (a chapter read online) ────────────────
 
 
 def _arriving(strip, count=10, arrived=(0,), saved=None, options=None, **kw):
@@ -1091,7 +1091,7 @@ def test_spreads_follow_the_arriving_pages(strip):
     assert s.window.current_page == 1
 
 
-# ── S109: a strip at its bottom stays there as pages arrive ─────────
+# ── A strip at its bottom stays there as pages arrive ─────────
 
 
 def _shaped(strip, sizes):

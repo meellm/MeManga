@@ -1,4 +1,4 @@
-"""A chapter read online in the engine at 1100 x 750 (RD51): the online
+"""A chapter read online in the engine at 1100 x 750: the online
 line in the credit line's place under the top bar, "Download this
 chapter" after it (by Tab after the top bar's controls, and by click),
 only the name eliding at the narrowest window, the strip hidden in

@@ -123,7 +123,7 @@ def _one(named_items, item, name):
 
 
 # 21
-def test_layout_follows_the_prototype(qtbot, history, quick_window, find, named_items,
+def test_layout_keeps_its_measures(qtbot, history, quick_window, find, named_items,
                                       assert_quiet):
     _two_days(history.state)
     page = _open(qtbot, quick_window, find)

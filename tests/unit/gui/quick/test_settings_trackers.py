@@ -1,4 +1,4 @@
-"""The Trackers tab's settings (S34: TR02, ST29): automatic sending and
+"""The Trackers tab's settings: automatic sending and
 the two client IDs as fields (a saved ID that fails its check is hidden
 and kept by an empty field; a typed one that fails it stops the save),
 the reset that turns automatic sending on again, the drain after turning

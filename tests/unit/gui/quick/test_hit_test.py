@@ -1,5 +1,5 @@
 """The title bar's hit test maths for MeManga's own caption over the
-system frame (S46): signed coordinates from a message, the resize
+system frame: signed coordinates from a message, the resize
 borders at 100 % and 150 %, the maximise button, the bar's controls,
 the caption, and the client area when maximised. Numbers only."""
 
@@ -22,7 +22,6 @@ def _code(x, y, *, window=WINDOW, ratio=1.0, maximized=False, fullscreen=False):
                    maximized=maximized, fullscreen=fullscreen)
 
 
-# S46 1
 @pytest.mark.parametrize("value, expected", [(0, 0), (1, 1), (0x7FFF, 32767), (0x8000, -32768),
                                              (0xFFFF, -1), (0x1FFFE, -2), (-5, -5)])
 def test_signed_word(value, expected):
@@ -37,7 +36,6 @@ def test_point_from_lparam_on_a_screen_left_of_and_above_the_primary():
     assert ht.point_from_lparam(-((1 << 16) - 10)) == (10, -1)
 
 
-# S46 2
 @pytest.mark.parametrize("ratio", [1.0, 1.5])
 def test_each_edge_and_corner(ratio):
     width, height = round(1100 * ratio), round(750 * ratio)
@@ -65,7 +63,6 @@ def test_each_edge_and_corner(ratio):
     assert _code(left, mid_y, window=window, ratio=ratio, maximized=True) == ht.HTCLIENT
 
 
-# S46 3
 def test_the_top_border_wins_over_the_caption_then_the_bar_is_caption():
     assert _code(700, 100) == ht.HTTOP
     assert _code(700, 107) == ht.HTTOP
@@ -75,7 +72,6 @@ def test_the_top_border_wins_over_the_caption_then_the_bar_is_caption():
     assert _code(1230, 103) == ht.HTTOP
 
 
-# S46 4
 def test_the_bar_s_regions():
     assert _code(1230, 130) == ht.HTMAXBUTTON
     assert _code(1180, 130) == ht.HTCLIENT  # minimise
@@ -92,7 +88,6 @@ def test_the_bar_s_regions():
         == ht.HTMAXBUTTON
 
 
-# S46 5
 def test_client_rect_is_inset_only_when_maximised():
     proposed = (-8, -8, 1928, 1048)
     assert ht.client_rect(proposed, maximized=False, frame=(8, 8)) == proposed

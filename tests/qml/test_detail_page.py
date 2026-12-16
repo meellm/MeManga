@@ -134,7 +134,7 @@ def test_title_size_follows_the_window(qtbot, page, quick_window, find, assert_q
     title = find(page, "detailTitle")
     assert title.property("text") == "Berserk"
     font = title.property("font")
-    # 61.6 px with a letter spacing: the nearest whole size (S08).
+    # 61.6 px with a letter spacing: the nearest whole size.
     # QFont keeps the spacing in 1/64 steps.
     assert (font.pixelSize(), font.letterSpacing()) == (62, pytest.approx(-1.2, abs=1 / 64))
     assert title.property("lineHeight") == 62
@@ -304,8 +304,8 @@ def _scene_y(item):
     return item.mapToScene(QPointF(0, 0)).y()
 
 
-def test_the_top_follows_the_prototype(page, quick_window, find, named_items, assert_quiet):
-    """The prototype at 1100 x 750: line-height 1 for the title and the
+def test_the_top_keeps_its_measures(page, quick_window, find, named_items, assert_quiet):
+    """The design at 1100 x 750: line-height 1 for the title and the
     progress number (a box of the CSS height, the text centred in it)."""
     cover = find(page, "detailCover")
     box = find(page, "detailTitleBox")

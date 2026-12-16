@@ -117,7 +117,6 @@ def test_facts_edges():
     assert _facts(device="")[1] == {"value": "4 on this device", "label": ""}
 
 
-# S102
 def test_latest_is_the_highest_listed_chapter():
     listing = [{"number": str(n)} for n in range(1, 125)]
     listing.insert(3, {"number": "Extra"})

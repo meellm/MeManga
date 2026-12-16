@@ -1,5 +1,5 @@
-"""Sync now in the tracker dialog (``App.trackers.sync``, S35: TR04, ST29,
-D1-D10): who may start it, the review (sections, held updates with their
+"""Sync now in the tracker dialog (``App.trackers.sync``):
+who may start it, the review (sections, held updates with their
 own ticks, notes, the summary), Apply, Stop, the results, out-of-date and
 failed reads, Read again, and a sync closed during its apply told by one
 notification and one toast. Ports ``components/test_tracker_sync_dialog.py``

@@ -1,4 +1,4 @@
-"""MeManga's own title bar on Windows (S46), without Windows: a fake
+"""MeManga's own title bar on Windows, without Windows: a fake
 ``user32`` and real ``MSG`` structures in memory handed to the filter as
 the binding hands them (an event type and an address). The module
 imports everywhere; an install that fails leaves the system title bar;
@@ -120,7 +120,6 @@ def _bar(chrome):
                          [300.0, 12.0, 100.0, 30.0]], [1012.0, 0.0, 44.0, 54.0])
 
 
-# S46 6
 def test_the_module_imports_and_its_structures_have_the_windows_layout():
     pointer = ctypes.sizeof(ctypes.c_void_p)
     assert ctypes.sizeof(cw.RECT) == 16
@@ -142,7 +141,6 @@ def test_install_installs_the_filter_and_asks_for_the_frame_again(made):
     assert chrome.mode == "custom" and chrome.systemCaption is True
 
 
-# S46 7
 def test_an_install_that_raises_leaves_the_system_title_bar(qapp):
     user32 = FakeUser32(broken={"frame_changed"})
     chrome = cw.WindowsChrome(user32=user32, later=Later())
@@ -173,7 +171,6 @@ def test_without_user32_the_install_fails_and_the_title_bar_stays(qapp):
         chrome.release()
 
 
-# S46 8
 def test_only_this_window_s_messages_are_answered(made):
     chrome, *_ = made
     _bar(chrome)
@@ -224,7 +221,6 @@ def test_maximised_the_client_area_is_inset_by_the_frame(made):
     assert chrome.showWindowButtons is False and chrome.rightInset == 0
 
 
-# S46 9
 def test_the_maximise_button_hovers_presses_and_toggles_once(made):
     chrome, window, user32, later, _failed = made
     seen = []
@@ -261,7 +257,6 @@ def test_the_maximise_button_hovers_presses_and_toggles_once(made):
     assert (True, False) in seen and (True, True) in seen
 
 
-# S46 10
 def test_three_errors_give_the_title_bar_back_and_report_filter(made):
     chrome, _window, user32, later, failed = made
     user32.broken.add("window_rect")
@@ -288,7 +283,7 @@ def test_release_stops_answering(made):
     chrome.release()
 
 
-# S97: made at 1100 x 750 the window becomes 1116 x 789 here; asked for
+# Made at 1100 x 750 the window becomes 1116 x 789 here; asked for
 # as it is, it would grow by the frame at every start.
 @pytest.mark.parametrize("dpi", [96, 192])
 def test_the_rect_to_ask_for_is_without_the_system_frame(made, dpi):
@@ -311,7 +306,6 @@ def test_bar_values_from_qml_are_checked():
     assert chrome._max_button is None and chrome._bar_height == 54.0
 
 
-# S46 11
 def test_windows_stays_native_until_the_setting_is_turned_off():
     assert cs.decide("win32", "windows", {}, None, False, False) == (cs.NATIVE, "default")
     assert cs.decide("win32", "windows", {cs.ENV: "custom"}, None, False, False) == (

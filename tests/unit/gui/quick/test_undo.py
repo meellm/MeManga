@@ -1,4 +1,4 @@
-"""The undo offer (S23, ``seams/undo.py``): one offer at a time, carried
+"""The undo offer (``seams/undo.py``): one offer at a time, carried
 by its toast; the action restores and never commits, the toast leaving or
 a newer offer or ``flush`` commits once, and failures are handled."""
 

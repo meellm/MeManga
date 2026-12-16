@@ -1,5 +1,4 @@
-"""The first run (S43: FR04, FR05, FR06; the widget's
-``tests/unit/gui/test_first_run.py``): the notices one after another, a
+"""The first run: the notices one after another, a
 dialog of the user's first, the download folder, the browser question
 with skip, install, failure, retry, cancel and quit, a late probe, saves
 that fail, and the lifetime."""

@@ -420,7 +420,7 @@ def test_timer_slots_log_failures(make_vm, monkeypatch, caplog):
         "Library refresh failed", "Library filter refresh failed"]
 
 
-# ── S11: sort, view, the card menu's actions ────────────────────────
+# ── Sort, view, the card menu's actions ────────────────────────
 
 def test_sort_choices_in_order(make_vm):
     vm = make_vm()

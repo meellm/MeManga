@@ -1,5 +1,5 @@
-"""The Reader tab's view-model (``App.settings.reader``, S30: ST14, ST15,
-ST16, ST17) over the real settings draft with the application's fields,
+"""The Reader tab's view-model (``App.settings.reader``)
+over the real settings draft with the application's fields,
 the real config and controller, and an appearance on a scratch settings
 file: the background drafted and stored with the theme, discarded and
 reset, the online switch telling the pages, the remove hint, the rail

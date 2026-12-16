@@ -1,4 +1,4 @@
-"""Text folded for the contains-filters (S102): case, accents and the
+"""Text folded for the contains-filters: case, accents and the
 Turkish dotted and dotless i do not matter."""
 
 from __future__ import annotations

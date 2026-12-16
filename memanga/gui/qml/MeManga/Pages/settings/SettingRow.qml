@@ -1,4 +1,4 @@
-// The base of every settings row (prototype .row): 14 px above and below,
+// The base of every settings row: 14 px above and below,
 // a 1 px sunk2 line under it; the label (14 px Medium) with its hint and
 // the reason a save was refused at the left, taking the rest (at least
 // 220 wide); the controls at the right, 16 px apart, vertically centred.

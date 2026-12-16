@@ -1,4 +1,4 @@
-"""The first-run download folder question's checks (S43: FR05), as the
+"""The first-run download folder question's checks, as the
 widget's ``download_location_dialog``: asked once for a new library; a
 folder is usable when ``memanga doctor`` says so, and checking it never
 changes the setting or creates the folder."""

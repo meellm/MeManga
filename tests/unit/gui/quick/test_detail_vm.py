@@ -387,7 +387,7 @@ def test_the_chapter_list_gets_the_seam(controller, nav):
         vm.close()
 
 
-# ── S102: the newest chapter and what is really on this device ─────────
+# ── The newest chapter and what is really on this device ─────────
 
 def _held_worker(controller):
     """Background looks wait in ``jobs_submitted`` until the test runs them."""

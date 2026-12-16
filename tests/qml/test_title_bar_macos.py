@@ -1,4 +1,4 @@
-"""The bars under macOS's own traffic lights (S47) at 1100 x 750: the
+"""The bars under macOS's own traffic lights at 1100 x 750: the
 brand starts at x 94 and "Add manga" ends 22 px from the right edge;
 the reader's first control starts at x 82 and its last ends 22 px from
 the right; no window buttons, borders or edge line are drawn; a drag on
@@ -58,7 +58,6 @@ def make_view(quick_services, tmp_path, monkeypatch):
     readers.close()
 
 
-# S47 12
 def test_the_app_bar_clears_the_lights(mac, quick_window, find, assert_quiet):
     from PySide6.QtCore import Qt
 
@@ -75,7 +74,6 @@ def test_the_app_bar_clears_the_lights(mac, quick_window, find, assert_quiet):
     assert_quiet(quick_window)
 
 
-# S47 13
 def test_the_reader_bar_clears_the_lights(qtbot, mac, make_view, quick_window, find,
                                           named_items, assert_quiet):
     make_view("continuous")
@@ -92,7 +90,6 @@ def test_the_reader_bar_clears_the_lights(qtbot, mac, make_view, quick_window, f
     assert_quiet(quick_window)
 
 
-# S47 14
 def test_a_drag_beside_the_lights_moves_and_a_double_click_zooms(qtbot, mac, quick_window,
                                                                  find, assert_quiet):
     from PySide6.QtCore import QPoint, Qt
@@ -113,7 +110,6 @@ def test_a_drag_beside_the_lights_moves_and_a_double_click_zooms(qtbot, mac, qui
     assert_quiet(quick_window)
 
 
-# S47 15
 def test_with_the_insets_at_zero_the_bars_are_as_with_the_system_frame(qtbot, mac, make_view,
                                                                        quick_window, find,
                                                                        assert_quiet):

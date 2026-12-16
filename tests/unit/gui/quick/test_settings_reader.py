@@ -1,4 +1,4 @@
-"""The Reader tab's settings as data (S30: ST14, ST15, ST16, ST17) over the
+"""The Reader tab's settings as data over the
 real config: the defaults shown as what applies today, saved to the keys
 the reader's "Use as default" writes, a series' own values kept, the
 choices, the background stored with the appearance and the behaviour

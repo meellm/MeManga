@@ -92,7 +92,6 @@ def _tab_until(quick_window, name, limit=len(TAB_ORDER) + 2):
     return visited
 
 
-# S58 7.2-1
 def test_the_bar_boxes(qtbot, make_view, quick_window, find, assert_quiet):
     make_view("continuous")
     page, _strip = _open(qtbot, quick_window, find)
@@ -122,7 +121,6 @@ def test_the_bar_boxes(qtbot, make_view, quick_window, find, assert_quiet):
     assert_quiet(quick_window)
 
 
-# S58 7.2-2 (TestGrooveClicks::test_every_click_between_steps_jumps_once)
 def test_every_click_between_steps_jumps_once(qtbot, make_view, quick_window, find,
                                               monkeypatch, assert_quiet):
     reader = make_view("continuous")
@@ -143,7 +141,6 @@ def test_every_click_between_steps_jumps_once(qtbot, make_view, quick_window, fi
     assert_quiet(quick_window)
 
 
-# S58 7.2-2 (test_same_spot_twice_jumps_twice_and_a_turn_never_jumps)
 def test_same_spot_twice_jumps_twice_and_a_turn_never_jumps(qtbot, make_view, quick_window,
                                                              find, monkeypatch, assert_quiet):
     from PySide6.QtCore import Qt
@@ -167,7 +164,6 @@ def test_same_spot_twice_jumps_twice_and_a_turn_never_jumps(qtbot, make_view, qu
     assert_quiet(quick_window)
 
 
-# S58 7.2-3 (test_held_click_previews_then_a_drag_ends_in_one_jump)
 def test_held_click_previews_then_a_drag_ends_in_one_jump(qtbot, make_view, quick_window,
                                                           find, monkeypatch, assert_quiet):
     from PySide6.QtCore import Qt
@@ -194,7 +190,6 @@ def test_held_click_previews_then_a_drag_ends_in_one_jump(qtbot, make_view, quic
     assert_quiet(quick_window)
 
 
-# S58 7.2-5 (test_the_accent_stays_on_the_read_side)
 def test_the_accent_stays_on_the_read_side(qtbot, make_view, quick_window, find, named_items,
                                            assert_quiet):
     reader = make_view("single")  # right to left
@@ -218,7 +213,6 @@ def test_the_accent_stays_on_the_read_side(qtbot, make_view, quick_window, find,
     assert_quiet(quick_window)
 
 
-# S58 7.2-6 (test_keys_on_the_slider_read_and_the_wheel_is_ignored)
 def test_keys_on_the_slider_read_and_the_wheel_is_ignored(qtbot, make_view, quick_window,
                                                           find, assert_quiet):
     from PySide6.QtCore import Qt
@@ -242,7 +236,6 @@ def test_keys_on_the_slider_read_and_the_wheel_is_ignored(qtbot, make_view, quic
     assert_quiet(quick_window)
 
 
-# S58 7.2-7 (TestGoToPage::test_g_opens_the_field_and_enter_jumps)
 def test_g_opens_the_field_and_enter_jumps(qtbot, make_view, quick_window, find,
                                            assert_quiet):
     from PySide6.QtCore import Qt
@@ -274,7 +267,6 @@ def test_g_opens_the_field_and_enter_jumps(qtbot, make_view, quick_window, find,
     assert_quiet(quick_window)
 
 
-# S58 7.2-7 (TestGoToPage::test_empty_input_and_esc_change_nothing)
 def test_empty_input_and_esc_change_nothing(qtbot, make_view, quick_window, find,
                                             assert_quiet):
     from PySide6.QtCore import Qt
@@ -306,7 +298,6 @@ def test_empty_input_and_esc_change_nothing(qtbot, make_view, quick_window, find
     assert_quiet(quick_window)
 
 
-# S58 7.2-7 (TestGoToPage::test_the_open_field_owns_every_key)
 def test_the_open_field_owns_every_key(qtbot, make_view, quick_window, find, assert_quiet):
     from PySide6.QtCore import Qt
 
@@ -334,7 +325,6 @@ def test_the_open_field_owns_every_key(qtbot, make_view, quick_window, find, ass
     assert_quiet(quick_window)
 
 
-# S58 7.2-7 (test_keyboard_activation_returns_focus_to_the_field), 7.2-4
 def test_keyboard_activation_returns_focus_to_the_field(qtbot, make_view, quick_window, find,
                                                         assert_quiet):
     from PySide6.QtCore import Qt
@@ -356,7 +346,6 @@ def test_keyboard_activation_returns_focus_to_the_field(qtbot, make_view, quick_
     assert_quiet(quick_window)
 
 
-# S58 7.2-4 (test_a_click_leaves_focus_where_it_was, the page field)
 def test_a_click_on_the_field_gives_the_focus_back(qtbot, make_view, quick_window, find,
                                                    assert_quiet):
     from PySide6.QtCore import Qt
@@ -381,7 +370,6 @@ def test_a_click_on_the_field_gives_the_focus_back(qtbot, make_view, quick_windo
     assert_quiet(quick_window)
 
 
-# S58 7.2-9 (TestTabOrderWithoutPages)
 def test_a_chapter_without_pages_skips_the_slider_and_field(qtbot, make_view, quick_window,
                                                             find, assert_quiet):
     make_view("continuous")
@@ -404,7 +392,6 @@ def _boxes(page, find):
     return {name: _box(find(page, name)) for name in CONTROLS}
 
 
-# S58 7.2-10 (TestCompactToolbar::test_narrow_window_keeps_every_control_whole)
 def test_narrow_window_keeps_every_control_whole(qtbot, make_view, quick_window, find,
                                                  assert_quiet):
     reader = make_view("single")
@@ -432,7 +419,6 @@ def test_narrow_window_keeps_every_control_whole(qtbot, make_view, quick_window,
     assert_quiet(quick_window)
 
 
-# S58 7.2-10 (TestDisplayBounds::test_nothing_in_either_bar_moves)
 def test_nothing_in_either_bar_moves(qtbot, make_view, quick_window, find, assert_quiet):
     from PySide6.QtCore import Qt
 

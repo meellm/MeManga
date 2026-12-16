@@ -352,7 +352,7 @@ def test_changed_once_per_transition(make_session, library, held, qtbot):
     assert seen[-1:] == [FAILED] and len(seen) == 5
 
 
-# ── S52: the place in the chapter ───────────────────────────────────
+# ── The place in the chapter ───────────────────────────────────
 
 class FakeTimer(QObject):
     """A single-shot timer the test fires itself (``timeout.emit()``)."""
@@ -535,7 +535,7 @@ def test_a_save_at_the_start_clears_the_record(make_session, library, state, qui
     assert state.get_reader_position(TITLE, "2") is None
 
 
-# ── S53: the series' layout and a paged place ───────────────────────
+# ── The series' layout and a paged place ───────────────────────
 
 def test_open_resolves_the_series_options(make_session, library, config, quick_open):
     session = make_session()
@@ -585,7 +585,7 @@ def test_an_indexer_given_is_left_to_its_owner(make_session, library):
     assert all(owner is not indexer for owner in retired._RETIRED)
 
 
-# ── S57: marking read, the trackers, the neighbour chapters ─────────
+# ── Marking read, the trackers, the neighbour chapters ─────────
 
 class FakeTrackers:
     def __init__(self, queued=True):
@@ -611,7 +611,6 @@ def _with_services(library, trackers=None, events=None):
                            trackers=trackers, events=events)
 
 
-# S57-3
 def test_mark_read_once(library, state, quick_open, qapp):
     events, timer = FakeEvents(), FakeTimer()
     session = ReaderSession(_with_services(library, events=events), autosave_timer=timer)
@@ -635,8 +634,8 @@ def test_mark_read_once(library, state, quick_open, qapp):
     session.shutdown()
 
 
-# S57-4 (test_reader_trackers.py: the chapter is sent once, only when
-# newly read; opening, moving and changing chapter send nothing)
+# The chapter is sent once, only when
+# newly read; opening, moving and changing chapter send nothing.
 def test_trackers_get_a_newly_read_chapter_only(library, state, quick_open, qapp):
     trackers = FakeTrackers()
     manga = dict(MANGA, trackers={"mal": 12, "anilist": 34})
@@ -668,7 +667,6 @@ def test_no_series_marks_nothing(library, state, quick_open, qapp):
     session.shutdown()
 
 
-# S57-5
 def test_neighbours_and_later_chapters(make_session, library, state, quick_open):
     for chapter in ("1", "2", "3"):
         state.add_downloaded_chapter(TITLE, chapter)
@@ -684,7 +682,7 @@ def test_neighbours_and_later_chapters(make_session, library, state, quick_open)
     assert session.mark_read() is True and state.is_chapter_read(TITLE, "3")
 
 
-# ── S59: remove after reading ──────────────────────────────────────
+# ── Remove after reading ──────────────────────────────────────
 
 class FakeTrash:
     """Stands in for ``memanga.gui.trash``: moves into ``folder``."""
@@ -742,7 +740,6 @@ def _tick(timer):
     timer.timeout.emit()
 
 
-# S59-15
 @pytest.mark.parametrize("setting, noted", [(True, True), (False, False), ("yes", False)])
 def test_marking_read_notes_the_removal_only_with_the_setting_on(removing, setting, noted):
     session, _timer, _trash, _events = removing(setting)
@@ -761,7 +758,6 @@ def test_a_chapter_without_a_file_notes_nothing(removing):
     assert session.removals.pending is None
 
 
-# S59-16
 def test_the_next_chapter_queues_the_finished_one(removing, library, state):
     session, timer, trash, events = removing()
     state.add_downloaded_chapter(TITLE, "2")
@@ -789,7 +785,6 @@ def test_leaving_the_reader_queues_it(removing):
     assert trash.moved == [path.name]
 
 
-# S59-17 (test_the_finished_chapter_is_removed_while_its_body_waits)
 def test_reopening_the_finished_chapter_keeps_it(removing):
     session, timer, trash, _events = removing()
     session.open(MANGA, TITLE, "2", entering=False)
@@ -806,7 +801,6 @@ def test_reopening_the_finished_chapter_keeps_it(removing):
     assert trash.moved == [path.name]
 
 
-# S59-18
 def test_the_removed_chapter_has_no_artifact_path(removing):
     session, timer, _trash, _events = removing()
     session.open(MANGA, TITLE, "2", entering=False)
@@ -824,7 +818,7 @@ def test_the_session_exposes_its_series(removing):
     assert session.manga is MANGA
 
 
-# ── S101: a damaged chapter file says so, and R reads it again ─────────
+# ── A damaged chapter file says so, and R reads it again ─────────
 
 def _png():
     import io

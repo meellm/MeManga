@@ -1,7 +1,7 @@
-"""Mark all read (S23, DT26): every listed unread chapter is marked, one
+"""Mark all read: every listed unread chapter is marked, one
 event per action, Undo unmarks exactly those, and the trackers hear about
 them only when the undo offer ended. Nothing else changes. The chapter
-menu (S96) marks one chapter or all up to it, or one unread again."""
+menu marks one chapter or all up to it, or one unread again."""
 
 from __future__ import annotations
 
@@ -144,7 +144,6 @@ def test_one_event_per_action(make_vm, controller, trackers, event_bus, events):
     assert len(events) == 2 and events[1] == {"title": TITLE, "chapter": "", "chapters": []}
 
 
-# S96
 def test_the_menu_marks_one_chapter(make_vm, controller, trackers):
     vm = make_vm(5)
     vm.act("3", "markRead")

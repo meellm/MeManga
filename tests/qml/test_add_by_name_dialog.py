@@ -153,7 +153,7 @@ def test_the_keys_walk_the_matches_and_pick(qtbot, adding, quick_window, find, n
     assert_quiet(quick_window)
 
 
-def test_the_pick_card_follows_the_prototype(qtbot, adding, quick_window, find, named_items,
+def test_the_pick_card_keeps_its_measures(qtbot, adding, quick_window, find, named_items,
                                              assert_quiet):
     _activate(qtbot, quick_window)
     dialog = _open(qtbot, quick_window, find, adding)

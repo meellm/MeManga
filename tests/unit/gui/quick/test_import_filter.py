@@ -1,5 +1,5 @@
-"""The rules of which import rows show and in what order (S37: TR07, D5,
-D6): each "Show" and "Status" choice, the text over the title and the
+"""The rules of which import rows show and in what order:
+each "Show" and "Status" choice, the text over the title and the
 list titles, what the filter hides, each sort choice and the plan order
 among equal rows. Ports the filter and sort cases of
 ``components/test_tracker_import_model.py`` without Qt. Rows are made

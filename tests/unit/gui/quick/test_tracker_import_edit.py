@@ -1,5 +1,5 @@
-"""One import row in its editor and the source matching (S37: D6, D9,
-D11): each editor slot goes through the session and draws the row and
+"""One import row in its editor and the source matching:
+each editor slot goes through the session and draws the row and
 the editor again, auto-download switched off beside an edit says so,
 the link and follow choices as the widget dialog builds them, the
 matching of new series through the ``add_by_name`` seam, and the

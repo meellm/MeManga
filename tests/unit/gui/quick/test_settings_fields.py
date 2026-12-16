@@ -1,4 +1,4 @@
-"""The settings as data (S27: ST02, ST03): typing on load, the refused and
+"""The settings as data: typing on load, the refused and
 corrected values, one save for every field with memory restored when it
 fails, and the reset of the widget page."""
 

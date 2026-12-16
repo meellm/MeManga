@@ -1,4 +1,4 @@
-// The theme cards (prototype .theme-grid): Light then Dark, at least 170
+// The theme cards: Light then Dark, at least 170
 // wide each, sharing the width 14 px apart; one above the other when the
 // width is under 354. One tab stop (the current card); the arrows select
 // the other card and focus it.

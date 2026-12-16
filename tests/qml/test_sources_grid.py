@@ -1,6 +1,6 @@
-"""The grid of every supported source on the Sources page (S25) at
+"""The grid of every supported source on the Sources page at
 1100 x 750, light, over the real view-model with a fake controller and a
-catalogue of 125 scrapers: the layout against the prototype, only the
+catalogue of 125 scrapers: the layout against the design, only the
 visible tiles built, the filter and Ctrl+F, the switches, the language
 menu, the keys in the grid, the adult link and a narrow window."""
 
@@ -145,7 +145,7 @@ def _wait_active_focus(qtbot, item):
 
 
 # 21
-def test_the_grid_follows_the_prototype(qtbot, page, quick_window, find, named_items,
+def test_the_grid_keeps_its_measures(qtbot, page, quick_window, find, named_items,
                                         assert_quiet):
     grid = find(page, "sourcesGrid")
     assert grid.property("columns") == 4

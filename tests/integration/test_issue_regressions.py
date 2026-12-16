@@ -9,8 +9,7 @@ If any of these go red, a previously-fixed bug has come back.
 | #55 | Detail page blank when Email to Kindle delivery selected |
 
 The interface's regressions (#13, #14, #15, #16, #20, #21, #32, #40,
-#43, #45, #49, #104, #111) are covered by the Qt Quick tests that
-tests/unit/gui/quick/COVERAGE.md names.
+#43, #45, #49, #104, #111) are covered by the Qt Quick tests.
 """
 
 from __future__ import annotations

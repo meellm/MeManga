@@ -39,7 +39,6 @@ def test_the_widget_values():
     assert fullscreen.NOTICE == "Fullscreen. Esc to leave."
 
 
-# S60-1
 def test_bars_start_hidden_and_pinned_bars_start_shown():
     bars, _clock = _bars()
     assert bars.shown is False and bars.cursor_hidden is False
@@ -47,7 +46,6 @@ def test_bars_start_hidden_and_pinned_bars_start_shown():
     assert bars.shown is True
 
 
-# S60-2
 def test_edges_show_and_a_pause_hides():
     for y, shown in ((47, True), (HEIGHT - 48, True), (48, False), (HEIGHT - 49, False)):
         bars, _clock = _bars()
@@ -66,7 +64,6 @@ def test_edges_show_and_a_pause_hides():
     assert bars.shown is False
 
 
-# S60-3
 def test_a_pointer_over_a_shown_bar_keeps_it():
     bars, clock = _bars()
     _at(bars, 10)
@@ -79,7 +76,6 @@ def test_a_pointer_over_a_shown_bar_keeps_it():
     assert bars.shown is False
 
 
-# S60-4
 def test_pinned_bars_never_hide():
     bars, clock = _bars()
     _at(bars, MIDDLE)
@@ -102,7 +98,6 @@ def test_unpinning_starts_the_wait():
     assert bars.shown is False
 
 
-# S60-5
 def test_a_pointer_outside_the_window_wants_nothing():
     bars, clock = _bars()
     _at(bars, 10, inside=False)
@@ -112,7 +107,6 @@ def test_a_pointer_outside_the_window_wants_nothing():
     assert bars.cursor_hidden is False  # no cursor to hide outside
 
 
-# S60-6
 def test_hides_after_a_rest_and_returns_on_a_move():
     bars, clock = _bars()
     _at(bars, MIDDLE)
@@ -132,7 +126,6 @@ def test_hides_after_a_rest_and_returns_on_a_move():
     assert bars.cursor_hidden is False  # the rest started again
 
 
-# S60-7
 def test_never_over_a_bar_pinned_or_held():
     bars, clock = _bars()
     _at(bars, 10)
@@ -150,7 +143,6 @@ def test_never_over_a_bar_pinned_or_held():
         assert bars.cursor_hidden is True
 
 
-# S60-8
 def test_a_press_counts_as_activity():
     bars, clock = _bars()
     _at(bars, MIDDLE)
@@ -164,7 +156,6 @@ def test_a_press_counts_as_activity():
     assert bars.cursor_hidden is False
 
 
-# S60-9
 def test_leave_shows_the_cursor_and_drops_the_bars():
     bars, clock = _bars()
     _at(bars, 10)

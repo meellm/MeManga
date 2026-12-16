@@ -159,7 +159,6 @@ def _hidden(reader):
     assert reader.vm.property("barsShown") is False
 
 
-# S60-30
 def test_the_button_sits_at_the_end_of_the_bar(qtbot, make_view, quick_window, find,
                                                assert_quiet):
     reader = make_view("continuous")
@@ -180,7 +179,6 @@ def test_the_button_sits_at_the_end_of_the_bar(qtbot, make_view, quick_window, f
     assert_quiet(quick_window)
 
 
-# S60-31
 def test_the_button_enters_and_shows_its_state(qtbot, make_view, quick_window, find, make_item,
                                                assert_quiet):
     probe = make_item(PROBE)
@@ -205,7 +203,6 @@ def test_the_button_enters_and_shows_its_state(qtbot, make_view, quick_window, f
     assert_quiet(quick_window)
 
 
-# S60-32 (test_bars_float_at_the_edges, test_showing_and_hiding_the_bars_moves_nothing)
 def test_bars_float_at_the_edges(qtbot, make_view, quick_window, find, assert_quiet):
     reader = make_view("continuous")
     window = _active(qtbot, quick_window)
@@ -228,7 +225,6 @@ def test_bars_float_at_the_edges(qtbot, make_view, quick_window, find, assert_qu
     assert_quiet(quick_window)
 
 
-# S60-33 (test_paged_keeps_the_view)
 def test_paged_keeps_the_view(qtbot, make_view, quick_window, find, assert_quiet):
     reader = make_view("single")
     window = _active(qtbot, quick_window)
@@ -248,8 +244,6 @@ def test_paged_keeps_the_view(qtbot, make_view, quick_window, find, assert_quiet
     assert_quiet(quick_window)
 
 
-# S60-34 (test_tab_shows_the_bars_and_keeps_the_windowed_order,
-# test_tab_on_into_a_bar_shows_and_pins_both, test_focus_in_a_bar_keeps_them)
 def test_tab_shows_the_bars_and_keeps_the_windowed_order(qtbot, make_view, quick_window, find,
                                                          assert_quiet):
     from PySide6.QtCore import Qt
@@ -274,7 +268,6 @@ def test_tab_shows_the_bars_and_keeps_the_windowed_order(qtbot, make_view, quick
     assert_quiet(quick_window)
 
 
-# S60-35
 def test_a_hidden_bar_is_shielded(qtbot, make_view, quick_window, find, assert_quiet):
     reader = make_view("continuous")
     window = _active(qtbot, quick_window)
@@ -291,7 +284,6 @@ def test_a_hidden_bar_is_shielded(qtbot, make_view, quick_window, find, assert_q
     assert_quiet(quick_window)
 
 
-# S60-36
 def test_g_shows_the_bars_and_enter_returns_to_the_page(qtbot, make_view, quick_window, find,
                                                         assert_quiet):
     from PySide6.QtCore import Qt
@@ -317,7 +309,6 @@ def test_g_shows_the_bars_and_enter_returns_to_the_page(qtbot, make_view, quick_
     assert_quiet(quick_window)
 
 
-# S60-37
 def test_the_menu_takes_esc_first(qtbot, make_view, quick_window, find, assert_quiet):
     from PySide6.QtCore import Qt
 
@@ -344,8 +335,6 @@ def test_the_menu_takes_esc_first(qtbot, make_view, quick_window, find, assert_q
     assert_quiet(quick_window)
 
 
-# S60-38 (test_shift_tab_to_a_retry_above_is_never_covered,
-# test_paged_panels_are_never_covered, test_pins_win_over_the_yield)
 def test_a_bar_over_the_focused_control_is_withheld(qtbot, make_view, declared_png, quick_window,
                                                     find, named_items, assert_quiet):
     from PySide6.QtCore import Qt
@@ -380,8 +369,6 @@ def test_a_bar_over_the_focused_control_is_withheld(qtbot, make_view, declared_p
     assert_quiet(quick_window)
 
 
-# S60-39 (test_the_notice_clears_a_shown_bottom_bar,
-# test_the_bottom_bar_moves_a_shown_notice)
 def test_the_notice_clears_a_shown_bottom_bar(qtbot, make_view, quick_window, find,
                                               assert_quiet):
     reader = make_view("continuous")
@@ -409,7 +396,6 @@ def test_the_notice_clears_a_shown_bottom_bar(qtbot, make_view, quick_window, fi
     assert_quiet(quick_window)
 
 
-# S60-40
 def test_the_cursor_hides_on_the_page(qtbot, make_view, quick_window, find, assert_quiet):
     from PySide6.QtCore import QPointF, Qt
     from PySide6.QtTest import QTest
@@ -443,7 +429,6 @@ def test_the_cursor_hides_on_the_page(qtbot, make_view, quick_window, find, asse
     assert_quiet(quick_window)
 
 
-# S60-41
 def test_the_real_window_goes_fullscreen_and_back(qtbot, make_view, quick_window, find,
                                                   assert_quiet):
     from PySide6.QtCore import Qt

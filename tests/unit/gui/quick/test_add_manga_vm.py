@@ -156,7 +156,6 @@ def test_the_title_follows_the_address_until_typed(vm):
     assert _p(vm, "shownTitle") == "Berserk"
 
 
-# S102
 def test_a_link_without_a_name_asks_for_the_title(vm):
     vm.openLink()
     vm.setUrl("https://mangadex.org/title/0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b")

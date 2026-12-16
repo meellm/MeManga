@@ -232,7 +232,7 @@ def test_dialog_is_narrower_than_a_small_window(qtbot, quick_window, make_item, 
     assert_quiet(quick_window)
 
 
-# S43 (16): a notice has one button, focused; Esc closes it too.
+# A notice has one button, focused; Esc closes it too.
 @pytest.mark.parametrize("close", ["button", "escape"])
 def test_a_notice_has_one_focused_button(qtbot, quick_window, find, assert_quiet, close):
     from PySide6.QtCore import Qt

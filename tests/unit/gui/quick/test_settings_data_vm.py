@@ -1,5 +1,5 @@
-"""The Data section's view-model (``App.settings.data``, S32: ST23, ST24,
-ST25, ST26) over a real controller, config, state and bus, the real
+"""The Data section's view-model (``App.settings.data``)
+over a real controller, config, state and bus, the real
 dialog stack, fake pickers, a fake cover cache and fake trackers: the
 backup export and the two imports (checked first, a replace asked about,
 the write held back while the trackers work), the cache size, its limit

@@ -97,7 +97,7 @@ def _reader(controller, *, chrome=True, applies=True, options=None, neighbours=N
 
 def _press(r, key, modifiers=NONE, held=False, after=0.0):
     """A press ``after`` seconds; the same key again within a moment is
-    held (S118), so a second press comes ``after=AGAIN``."""
+    held, so a second press comes ``after=AGAIN``."""
     r.now[0] += after
     return r.vm.key(key, modifiers, held)
 
@@ -118,7 +118,6 @@ def _all_off(r):
         False, False, False)
 
 
-# S60-10
 def test_f_enters_and_leaves_a_normal_window(controller):
     r = _reader(controller)
     assert _press(r, F) is True
@@ -134,7 +133,6 @@ def test_f_enters_and_leaves_a_normal_window(controller):
     r.vm.close()
 
 
-# S60-11 (test_the_button_is_checked_by_the_state)
 def test_f11_and_the_button_do_the_same(controller):
     r = _reader(controller)
     assert _press(r, F11) is True
@@ -149,7 +147,6 @@ def test_f11_and_the_button_do_the_same(controller):
     r.vm.close()
 
 
-# S60-12
 def test_held_keys_and_ctrl_f_do_nothing(controller):
     r = _reader(controller)
     assert _press(r, F, held=True) is False
@@ -160,7 +157,7 @@ def test_held_keys_and_ctrl_f_do_nothing(controller):
     r.vm.close()
 
 
-# S118: a repeat without its flag (X11) is told by the time
+# A repeat without its flag (X11) is told by the time
 def test_f_again_within_a_moment_is_held(controller):
     r = _reader(controller)
     assert _press(r, F) is True
@@ -178,8 +175,7 @@ def test_esc_again_within_a_moment_leaves_only_fullscreen(controller):
     r.vm.close()
 
 
-# S60-13 (test_field_then_fullscreen_then_the_reader; the field closes
-# itself in QML)
+# The field closes itself in QML.
 def test_esc_leaves_fullscreen_before_the_reader(controller):
     r = _reader(controller)
     _press(r, F)
@@ -191,7 +187,6 @@ def test_esc_leaves_fullscreen_before_the_reader(controller):
     r.vm.close()
 
 
-# S60-14
 def test_every_way_out_restores_the_window(controller):
     ways = {
         "F": lambda r: _press(r, F),
@@ -212,7 +207,6 @@ def test_every_way_out_restores_the_window(controller):
         r.vm.close()
 
 
-# S60-15
 def test_left_from_outside_keeps_that_state(controller):
     r = _reader(controller)
     _press(r, F)
@@ -223,7 +217,6 @@ def test_left_from_outside_keeps_that_state(controller):
     r.vm.close()
 
 
-# S60-16
 def test_a_late_fullscreen_state_is_waited_for(controller):
     r = _reader(controller, applies=False)
     _press(r, F)
@@ -237,7 +230,6 @@ def test_a_late_fullscreen_state_is_waited_for(controller):
     r.vm.close()
 
 
-# S60-17
 def test_minimizing_keeps_fullscreen(controller):
     r = _reader(controller)
     _press(r, F)
@@ -249,7 +241,6 @@ def test_minimizing_keeps_fullscreen(controller):
     r.vm.close()
 
 
-# S60-18 (test_hidden_in_fullscreen_and_back_as_the_network_is, the credit)
 def test_the_credit_is_hidden_in_fullscreen_and_back(controller):
     r = _reader(controller)
     r.session.show(OPEN, credit="Scans by a group")
@@ -261,7 +252,6 @@ def test_the_credit_is_hidden_in_fullscreen_and_back(controller):
     r.vm.close()
 
 
-# S60-19
 def test_a_chapter_that_cannot_open_keeps_the_bars(controller):
     r = _reader(controller)
     r.session.show(FAILED, failure="The chapter file is damaged.")
@@ -315,7 +305,6 @@ def test_a_change_asked_while_announcing_follows_it(controller):
     r.vm.close()
 
 
-# S60-20
 def test_the_page_field_and_a_held_slider_keep_them(controller):
     r = _reader(controller)
     _press(r, F)
@@ -343,7 +332,6 @@ def test_the_open_menu_keeps_them(controller):
     r.vm.close()
 
 
-# S60-21
 def test_another_notice_stays_and_follows_the_leave(controller):
     r = _reader(controller)
     _press(r, F)
@@ -369,7 +357,6 @@ def test_a_quick_leave_takes_the_entry_notice(controller):
     r.vm.close()
 
 
-# S60-22
 def test_entering_and_leaving_never_read(controller):
     r = _reader(controller)
     _press(r, F)
@@ -390,7 +377,6 @@ def test_leaving_the_reader_from_fullscreen_keeps_it_unread(controller):
     r.vm.close()
 
 
-# S60-23
 def test_n_a_crossing_and_the_panel_keep_it(controller):
     r = _reader(controller, neighbours={+1: "13", -1: "11"})
     _press(r, F)
@@ -415,7 +401,6 @@ def test_a_chapter_still_opening_keeps_it(controller):
     r.vm.close()
 
 
-# S60-24
 def test_f_never_changes_the_fit(controller):
     r = _reader(controller, options={"mode": "single", "direction": "ltr"})
     fit, entry = r.vm.property("fit"), dict(controller.config.get("manga")[0])
@@ -426,7 +411,6 @@ def test_f_never_changes_the_fit(controller):
     r.vm.close()
 
 
-# S60-25
 def test_the_pointer_is_ignored_while_windowed(controller):
     r = _reader(controller)
     r.vm.fullscreenPointer(500, 10, True, HEIGHT)
@@ -474,7 +458,6 @@ def test_the_pointer_near_an_edge_shows_the_bars(controller):
     r.vm.close()
 
 
-# S60-26
 def test_close_leaves_the_window_alone(controller):
     r = _reader(controller)
     _press(r, F)
@@ -485,7 +468,6 @@ def test_close_leaves_the_window_alone(controller):
     assert r.chrome.calls == [True]
 
 
-# S60-27
 def test_without_a_chrome_fullscreen_still_works(controller):
     r = _reader(controller, chrome=False)
     _press(r, F)

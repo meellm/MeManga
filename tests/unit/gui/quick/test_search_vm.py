@@ -1,6 +1,6 @@
-"""The Search page's view-model (S17): the query, streaming results, the
+"""The Search page's view-model: the query, streaming results, the
 stale-result guard, progress and summary, offline, chapter counts, the
-library flag, Add and the Sources pill; (S18) the failure details, the
+library flag, Add and the Sources pill; the failure details, the
 language filter and the recent searches."""
 
 from __future__ import annotations
@@ -393,7 +393,7 @@ def test_changed_only_when_a_value_differs(controller, search):
     assert seen == [True]
 
 
-# ── S18 ─────────────────────────────────────────────────────────────
+# ── The language filter and the failure details ─────────────────────
 
 
 def _seams(table):

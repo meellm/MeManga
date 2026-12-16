@@ -1,4 +1,4 @@
-"""The tracker matches seam (S36, TR06): the tracker service's search
+"""The tracker matches seam: the tracker service's search
 answers through the request router; its rows become entries whose ``ref``
 is the series id, a failed search answers nothing with its reason,
 cancel drops the answer and the request, and the seam is no sample. The
