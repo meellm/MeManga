@@ -118,7 +118,9 @@ the Build & Release workflow (`.github/workflows/release.yml`).
    that links the license texts in `packaging/licenses` at the tag and the
    [third-party licenses](../guide/install#third-party-licenses), unless the
    announcement already links those texts at the tag.
-4. Push the tag `v` plus that version, for example `v1.2.3`.
+4. Raise `NEWEST_PYSIDE6` in `.github/workflows/ci.yml` to the newest
+   supported PySide6 version.
+5. Push the tag `v` plus that version, for example `v1.2.3`.
 
 The workflow then runs. Each publishing step needs the steps before it to
 pass:
@@ -178,7 +180,9 @@ downloads:
 - `RELEASE_TAG` and `RELEASE_KEYS` in `memanga/config_docs.py`, then run
   `python -m memanga.config_docs`;
 - the image in `compose.yaml` and the tags in the
-  [Docker guide](../guide/docker).
+  [Docker guide](../guide/docker);
+- release-specific notes in the guides, removing development-only labels
+  for features that shipped.
 
 **The Docker image** has its own Docker Image workflow. The same tag
 starts it, but it does not wait for the release workflow or its checks. It

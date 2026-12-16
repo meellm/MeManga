@@ -126,6 +126,16 @@ def test_classifiers_are_unique(pyproject):
     assert len(classifiers) == len(set(classifiers))
 
 
+def test_development_status_fits_the_version(pyproject):
+    # One status, and a final 1.x or later is not called a beta.
+    statuses = [c for c in pyproject["project"]["classifiers"]
+                if c.startswith("Development Status :: ")]
+    assert len(statuses) == 1
+    version = Version(memanga.__version__)
+    if version.major >= 1 and not version.is_prerelease:
+        assert statuses == ["Development Status :: 5 - Production/Stable"]
+
+
 def test_project_urls_point_at_the_repository_and_the_docs_site(pyproject):
     urls = pyproject["project"]["urls"]
     for label in ("Homepage", "Repository", "Issues", "Changelog"):

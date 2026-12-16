@@ -123,7 +123,7 @@ as read** or **Mark as unread**, and **Mark previous as read** when an
 earlier chapter is unread. Each comes with **Undo**. The same menu has
 **Read** or **Read online**, **Download**, **Retry download** and **Send to
 Kindle again** where they apply. **Mark all read** above the list marks
-every listed chapter read. <Badge type="info" text="Not in v0.6.0" />
+every listed chapter read.
 
 ### Partial chapters
 
