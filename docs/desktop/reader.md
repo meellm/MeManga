@@ -117,10 +117,11 @@ keys keep turning and scrolling. **Enter** activates the focused button.
 
 ## Moving between chapters
 
-**Prev** and **Next** in the toolbar, and the **N** and **P** keys, move
-between the chapters you have downloaded and those you can
-[read online](#read-online). In continuous scroll, the end of the chapter
-also has a **Next: Chapter N** button when there is a next chapter.
+The next or previous chapter is the nearest one you have downloaded or can
+[read online](#read-online). **Prev** and **Next** in the toolbar show only
+when there is one, and they and the **N** and **P** keys open it from any
+page. In continuous scroll, the end of the chapter also has a **Next:
+Chapter N** button when there is a next chapter.
 
 In a single page or a two-page spread, going forward on the last page shows
 **End of Chapter N**, with **Next: Chapter N** for the next chapter, or
@@ -128,11 +129,13 @@ In a single page or a two-page spread, going forward on the last page shows
 series has no later chapter, and **Back to series**. When there is a
 previous chapter, going back on the first page shows **Start of Chapter
 N**, with **Previous: Chapter N**. On either panel, a second, separate key
-press in the same direction opens that next or previous chapter.
+press in the same direction opens that next or previous chapter; the end
+panel's hint adds **reads online** when the next chapter opens online.
 
 In continuous scroll, **Space**, **Page Down** or **Down** at the bottom of a
-finished chapter shows **Press again for Chapter N** when the next chapter
-is downloaded. Press one of them again within a few seconds to open it.
+finished chapter shows **Press again for Chapter N** when there is a next
+chapter, downloaded or read online. Press one of them again within a few
+seconds to open it.
 
 Holding down a key that turns or scrolls, the mouse wheel, clicks in the
 reading area and the mouse's Back and Forward buttons never open another

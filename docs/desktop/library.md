@@ -12,9 +12,12 @@ There are two ways to add a series to your library.
   every enabled source and lists the results. Choosing a result opens the
   add dialog with its details filled in.
 - **Add manga.** In **Library**, choose **Add manga**. The dialog opens on
-  **Find it for me**: type the series' name, and MeManga looks the title up
-  on every source, then picks the most complete one as primary and a second
-  one as backup. **Choose the sources myself** switches to **Paste a link**
+  **Find it for me**: type the series' name, and MeManga looks it up on the
+  same enabled sources as **Search**. Choose one of the series it finds;
+  MeManga then opens a few of the sites that list it and picks the one with
+  the most chapters as primary. When a second site lists chapters too, it
+  becomes the backup; otherwise there is none. **Choose the sources
+  myself** switches to **Paste a link**
   with that pick filled in. To give the address yourself, choose **Paste a
   link** and paste the address of the series page on a supported source.
 
@@ -37,7 +40,8 @@ With **Paste a link**, the add dialog asks for:
 
 A check of the whole library looks for new chapters only for series with
 the status **Reading**. It runs from the check status in the title bar,
-with F5 or Ctrl+R, or with **Check now** on the **New chapters** card.
+with F5 or Ctrl+R, or with **Check now** on the **New chapters** card,
+which shows it when the card says **You are caught up**.
 Series that are on hold, completed or dropped are skipped. **Check now** on
 a series' own page, and **Check for updates** in its card menu in the
 Library, always check that series, whatever its status.
@@ -57,10 +61,12 @@ leaves them for you to pick.
 
 To download more than one chapter:
 
-- **Download all** in a series' card menu in the Library, or on the **New
-  chapters** card, downloads every chapter the source lists that is not
-  saved yet or already waiting in **Downloads**, chapter 0 and chapters
-  without a number included.
+- **Download all** in a series' card menu in the Library downloads every
+  chapter the source lists that is not saved yet or already waiting in
+  **Downloads**, chapter 0 and chapters without a number included.
+- **Download all N** on the **New chapters** card downloads only the new
+  chapters, the ones after the last downloaded chapter, of every series
+  that has some. It does not fetch older missing chapters or chapter 0.
 - **Download from chapter…** on a series' page downloads the listed
   chapters from **From chapter** to **To chapter**, both included. **All
   unread**, **Latest 10** and **Everything** fill in both fields. Chapters

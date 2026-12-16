@@ -38,8 +38,9 @@ downloaded chapter. To check the app without animations, set
 - [ ] Each cover card (grid) and row (list) is announced by the manga title,
       followed by status, chapter progress and new-chapter count, with the
       description "Opens the series".
-- [ ] The card at the top of the Library is announced as "Open" and the
-      series' title.
+- [ ] On the card at the top of the Library, the cover is announced as
+      "Open" and the series' title; "Resume reading" (or "Start reading")
+      and "Chapters" are separate buttons.
 
 ## Detail
 
@@ -112,8 +113,8 @@ under [Keyboard](https://meellm.github.io/MeManga/desktop/reader#keyboard) on th
 - [ ] Reader: every key in the reader's key table works in all three layouts, also
       after clicking a toolbar button or the page; `Ctrl/Cmd+0` resets zoom.
 - [ ] Search, Sources, Downloads, Notifications: every control can be
-      reached and used; `Ctrl/Cmd+F` puts the cursor in the filter or search
-      field.
+      reached and used. `Ctrl/Cmd+F` puts the cursor in the filter or search
+      field only in Library, Sources and Search.
 - [ ] Settings (`Ctrl/Cmd+,`): every tab, field and the Save button can be
       reached; the theme cards switch theme with `Enter` or `Space`.
 - [ ] Dialogs (Add manga, Download from, Remove, error details): focus

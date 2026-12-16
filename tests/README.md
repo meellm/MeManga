@@ -25,7 +25,7 @@ MEMANGA_QML_TESTS=1 python -m pytest tests/qml      # the QML engine tests
 |---|---|
 | `unit/` | Tests of one module or area each: config, state and its stores, the downloader and chapter pipeline, email, search, scheduling, the docs generators, packaging and the workflow files |
 | `unit/cli/` | The command-line commands and their output |
-| `unit/gui/` | The desktop app's Python side outside the Qt Quick interface: caches, events, the network status, the runtime log, the browser install, tracker requests and the start-up entry |
+| `unit/gui/` | The desktop app's Python side outside the Qt Quick interface: the background workers, the tracker service and its requests, moving files to the system trash, caches, events, the network status, the runtime log, the browser install and the start-up entry |
 | `unit/gui/quick/` | The Qt Quick interface's Python side without a QML engine: view models, models, the controller and its helpers; `platform/` for the window and system integration, `reader/` for the reader's layout, input and page loading, and `seams/` for the name search, languages and the read-online cache |
 | `qml/` | Tests that load the QML files in a Qt Quick engine, with their fakes in the `*_fakes.py` files and a probe window in `settings/`. They are skipped unless `MEMANGA_QML_TESTS=1` is set |
 | `unit/scrapers/` | The scraper base class, the browser worker, the source catalog and registry, and a few scrapers in depth |
