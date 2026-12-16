@@ -313,7 +313,7 @@ def _online(controller, nav, seam, count=3):
 
 
 def test_a_chapter_that_reads_online_opens(controller, nav):
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakeReadOnline
 
     seam = FakeReadOnline()
     vm = _online(controller, nav, seam)
@@ -330,7 +330,7 @@ def test_a_chapter_that_reads_online_opens(controller, nav):
 
 def test_without_online_reading_a_chapter_is_downloaded_not_opened(controller, nav,
                                                                   monkeypatch):
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakeReadOnline
 
     seam = FakeReadOnline(on=False)
     vm = _online(controller, nav, seam)
@@ -349,7 +349,7 @@ def test_without_online_reading_a_chapter_is_downloaded_not_opened(controller, n
 @pytest.mark.parametrize("event", ["network_offline", "network_online",
                                    "read_online_changed"])
 def test_the_rows_follow_the_network_and_the_setting(controller, nav, event):
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakeReadOnline
 
     seam = FakeReadOnline()
     vm = _online(controller, nav, seam)

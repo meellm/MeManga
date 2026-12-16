@@ -76,7 +76,7 @@ class Worker:
 def general(quick_services, tmp_path):
     """The draft over the application's fields with a fake controller and
     fake pickers, installed before the window is built; the dark theme."""
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     folder = tmp_path / "Manga"

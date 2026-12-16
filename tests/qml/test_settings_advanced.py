@@ -26,8 +26,8 @@ def tuning(quick_services, tmp_path):
     the window is built; the dark theme."""
     from memanga.cron import ScheduleResult, ScheduleStatus
     from memanga.gui.quick.core.tasks import Tasks
-    from memanga.gui.quick.platform.pickers import FakePickers
-    from memanga.gui.quick.seams.scraper_updates import FakeScraperUpdates
+    from quick_fakes import FakePickers
+    from quick_fakes import FakeScraperUpdates
     from memanga.gui.quick.viewmodels.scraper_updates import ScraperUpdatesViewModel
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 

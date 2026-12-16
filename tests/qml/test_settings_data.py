@@ -53,8 +53,8 @@ def data(quick_services, tmp_path):
     """The draft with the Data section's pieces faked, installed before
     the window is built."""
     from memanga.gui.quick.core.tasks import Tasks
-    from memanga.gui.quick.platform.pickers import FakePickers
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakePickers
+    from quick_fakes import FakeReadOnline
     from memanga.gui.quick.viewmodels.browser_install import BrowserInstallViewModel
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
     from memanga.state import State

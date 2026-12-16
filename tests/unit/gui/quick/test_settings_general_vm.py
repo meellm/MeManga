@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from memanga.gui.quick.core import settings_general as general
-from memanga.gui.quick.platform.pickers import FakePickers
+from quick_fakes import FakePickers
 
 from .test_settings_general import GeneralConfig
 

@@ -90,7 +90,7 @@ def languages(request, searching, quick_services):
     default selection holds switches every source on. Ask for it before
     ``page``."""
     from memanga.gui.quick.seams import Seams
-    from memanga.gui.quick.seams.languages import FakeLanguages
+    from quick_fakes import FakeLanguages
     from memanga.search import compute_search_sources
 
     count = getattr(request, "param", 2)

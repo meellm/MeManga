@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 
 from memanga.gui.quick.seams import Seams
-from memanga.gui.quick.seams.languages import FakeLanguages
+from quick_fakes import FakeLanguages
 from memanga.gui.quick.viewmodels.search import (EMPTY_HINT, HINT, NO_LANGUAGE_SOURCES,
                                                  NO_SOURCES, OFFLINE)
 from memanga.gui.quick.viewmodels.search_languages import LANGUAGES_KEY

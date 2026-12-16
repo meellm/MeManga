@@ -2013,28 +2013,6 @@ class BackgroundWorker:
             pass
 
     # ------------------------------------------------------------------
-    # Storage
-    # ------------------------------------------------------------------
-
-    def calculate_storage(self, download_dir):
-        """Calculate total storage used by downloads."""
-        def _task():
-            from pathlib import Path
-            total = 0
-            try:
-                dl_path = Path(download_dir)
-                if dl_path.exists():
-                    for f in dl_path.rglob("*"):
-                        if f.is_file():
-                            total += f.stat().st_size
-            except Exception:
-                pass
-            total_mb = total / (1024 * 1024)
-            self._events.publish("storage_calculated", {"total_mb": total_mb})
-
-        self._safe_submit(_task)
-
-    # ------------------------------------------------------------------
     # Source health pings
     # ------------------------------------------------------------------
 
@@ -2093,8 +2071,8 @@ class BackgroundWorker:
 
     @property
     def active_tasks(self) -> Dict[str, threading.Event]:
-        """Read-only view of in-flight cancel-flag map. Used by the sidebar
-        for the Downloads badge count and by `pause_all` to enumerate jobs.
+        """Read-only view of in-flight cancel-flag map. Used for the
+        Downloads badge count and by `pause_all` to enumerate jobs.
         """
         return dict(self._cancel_flags)
 

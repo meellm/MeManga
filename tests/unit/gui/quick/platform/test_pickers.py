@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from memanga.gui.quick.platform.pickers import FakePickers, NativePickers, start_folder
+from memanga.gui.quick.platform.pickers import NativePickers, start_folder
+from quick_fakes import FakePickers
 
 
 class FakeDialog:

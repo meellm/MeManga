@@ -16,7 +16,7 @@ import pytest
 from memanga.gui import tracker_import as ti
 from memanga.gui import tracker_import_texts as IT
 from memanga.gui.quick.models.import_rows import FINDING, NO_SOURCE_FOUND
-from memanga.gui.quick.seams.add_by_name import FakeAddByName
+from quick_fakes import FakeAddByName
 from memanga.gui.quick.viewmodels.tracker_import_edit import (ADD_NEW, SourceMatcher,
                                                               facts_lines, follow_choices,
                                                               link_choices)

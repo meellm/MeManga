@@ -70,7 +70,7 @@ def kindle(quick_services, tmp_path):
     installed before the window is built; the dark theme."""
     from memanga.emailer import EmailAuthError
     from memanga.gui.quick.core.tasks import Tasks
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     folder = tmp_path / "Manga"

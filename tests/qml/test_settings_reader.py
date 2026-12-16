@@ -26,7 +26,7 @@ def reading(quick_services, tmp_path):
     """The draft over the application's fields, installed before the
     window is built, with the window's appearance; the dark theme."""
     from memanga.gui.quick.core import settings_reader
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     folder = tmp_path / "Manga"

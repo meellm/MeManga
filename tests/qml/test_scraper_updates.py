@@ -27,7 +27,7 @@ CATALOG = [SimpleNamespace(domain="comick.io", aliases=(), default_enabled=False
 def updating(quick_services, sourcing):  # noqa: F811  (the fixture above)
     """The scraper updates view-model over the fake seam and the Sources
     page's fake controller, installed before the page is built."""
-    from memanga.gui.quick.seams.scraper_updates import FakeScraperUpdates
+    from quick_fakes import FakeScraperUpdates
     from memanga.gui.quick.viewmodels.scraper_updates import ScraperUpdatesViewModel
 
     sourcing.controller.config.values["sources.disabled"] = ["comick.io", "lectormanga.es"]

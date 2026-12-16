@@ -31,7 +31,7 @@ def appearance(tmp_path):
 @pytest.fixture
 def made(qapp, controller, appearance, event_bus):
     from memanga.gui.quick.core.nav import Nav
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     events = []

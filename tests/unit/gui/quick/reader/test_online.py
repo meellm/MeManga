@@ -20,7 +20,7 @@ from memanga.gui.quick.reader.layout import Anchor
 from memanga.gui.quick.reader.online import READS_ONLINE, OnlineReading
 from memanga.gui.quick.reader.position import Saved
 from memanga.gui.quick.reader.session import FAILED, OPEN, OPENING, ReaderSession
-from memanga.gui.quick.seams.read_online import FakeReadOnline
+from quick_fakes import FakeReadOnline
 from memanga.gui.quick.viewmodels import reader_online, reader_values
 from memanga.gui.quick.viewmodels.reader_values import ONLINE_RETRY, values
 

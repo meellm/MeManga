@@ -13,7 +13,7 @@ from memanga.gui.quick import runtime
 from memanga.gui.quick.core.dialogs import Dialogs
 from memanga.gui.quick.core.nav import Nav
 from memanga.gui.quick.seams import Seams
-from memanga.gui.quick.seams.add_by_name import FakeAddByName
+from quick_fakes import FakeAddByName
 from memanga.gui.quick.viewmodels import add_by_name as name_vm
 from memanga.gui.quick.viewmodels.add_manga import AddMangaViewModel
 
@@ -70,9 +70,9 @@ def _rows(vm):
 
 
 def test_the_seams_name_their_samples():
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
-    from memanga.gui.quick.seams.scraper_updates import FakeScraperUpdates
-    from memanga.gui.quick.seams.tracker_matches import FakeTrackerMatches
+    from quick_fakes import FakeReadOnline
+    from quick_fakes import FakeScraperUpdates
+    from quick_fakes import FakeTrackerMatches
 
     # The seams still shipped as samples; each real backend takes its name off.
     samples = []

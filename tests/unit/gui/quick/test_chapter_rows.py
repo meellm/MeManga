@@ -102,7 +102,7 @@ def test_context_current_and_position(state, config):
 
 
 def test_context_knows_what_reads_online(state, config):
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakeReadOnline
 
     state.set_available_chapters(TITLE, [
         {"number": "1", "url": "https://source.test/1"}, {"number": "2"},

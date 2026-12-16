@@ -34,7 +34,7 @@ def first_run(quick_services, config):
     ``quick_window``."""
     from memanga.gui.events import EventBus
     from memanga.gui.quick.core.tasks import Tasks
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.browser_install import BrowserInstallViewModel
     from memanga.gui.quick.viewmodels.first_run import FirstRunViewModel
 

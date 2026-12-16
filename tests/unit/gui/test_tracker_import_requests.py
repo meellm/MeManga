@@ -489,7 +489,6 @@ def test_a_refused_import_changes_nothing_and_keeps_the_request(full, change, co
     assert (refused.step, refused.code, refused.data) == (ts.STEP_REFUSED, code,
                                                           {"key": None})
     assert full.files() == before
-    assert code in tx.NEEDS_NEW_READ
     assert tx.import_refusal_needs_read(refused.code) is True
     assert full.svc.import_session(rid) is session and session.frozen is False
     assert full.svc.cancel(rid) is True
@@ -955,17 +954,20 @@ def test_every_engine_code_has_exactly_one_kind_of_sentence():
     edit = set(tx._EDIT_REFUSALS)
     link = set(tx._LINK_REFUSALS)
     import_only = set(tx._REFUSED_IMPORT)
-    groups = (edit, link, set(tx.NOT_OFFERED), import_only)
+    # Codes no front end offers: each gets the one plain sentence.
+    not_offered = {"follow", "fixed", "link_candidate", "title_type", "title_not_used",
+                   "source_type", "source_not_used", "field", "status_unknown"}
+    groups = (edit, link, not_offered, import_only)
     for code in importer.ISSUE_CODES:
         assert sum(code in group for group in groups) == 1, code
     assert set().union(*groups) == set(importer.ISSUE_CODES)
 
     # An Import refused for a reason no edit cures, or with no known code.
-    for code in (*sorted(tx.NOT_OFFERED), "internal", None, "a-code-from-later"):
+    for code in (*sorted(not_offered), "internal", None, "a-code-from-later"):
         assert tx.refused_import_text(code) == (
             "The import was refused. Nothing was changed. Read the lists again.")
         assert tx.import_refusal_needs_read(code) is True
-    for code in (*sorted(tx.NOT_OFFERED), ti.NO_ROW, None, "a-code-from-later"):
+    for code in (*sorted(not_offered), ti.NO_ROW, None, "a-code-from-later"):
         assert tx.edit_refusal_text(code) == "That change cannot be made to this row."
     # One code of each group.
     assert tx.import_refusal_needs_read("title_taken") is False
@@ -1032,12 +1034,12 @@ def test_every_dialog_text_keeps_the_text_rules():
     assert "held back" in risk and "Notifications" in risk and "command line" in risk
     some = {"selected": 2, "auto_download": 1, "needs_choice": 3, "rows": 9}
     every = [
-        tx.IMPORT_LABEL, tx.IMPORT_NAME, tx.IMPORT_TITLE, tx.START_TEXT, tx.READING_HINT,
-        tx.FILTER_PENDING, tx.BULK_UNDONE_TEXT, tx.MOVED_TEXT, tx.LINK_NOTE,
+        tx.START_TEXT, tx.READING_HINT,
+        tx.BULK_UNDONE_TEXT, tx.MOVED_TEXT, tx.LINK_NOTE,
         tx.DISCARD_TEXT, risk, tx.CONFIRM_NOTHING_SENT, tx.IMPORTING_TEXT,
         tx.NOT_STARTED_TEXT, tx.EMPTY_TEXT, tx.NO_SOURCE_NOTE, tx.RESULT_NOTHING_SENT,
-        tx.CHOOSER_TITLE, tx.NO_SOURCES_TEXT, tx.OFFLINE_TEXT, tx.NO_RESULTS_TEXT,
-        tx.STOPPED_TEXT, tx.BLOCKED_OTHER,
+        tx.NO_SOURCES_TEXT, tx.OFFLINE_TEXT,
+        tx.STOPPED_TEXT,
         *(tx.reading_text(p, s) for p in PROVIDERS for s in ("account", "list")),
         tx.showing_text(3, 9), tx.hidden_text(some),
         *(tx.bulk_text(4, r, on) for r in (0, 1, 3) for on in (True, False)),
@@ -1057,7 +1059,6 @@ def test_every_dialog_text_keeps_the_text_rules():
         tx.added_line("Read Along", "reading", 40), tx.added_line("Gone", "plan", None),
         tx.auto_result_line("Read Along", "40"), tx.ahead_text(2), tx.more_line(5),
         tx.search_progress(3, 9, 12, 1, 4),
-        tx.result_line({"title": "Read Along", "source": "mangadex.org", "url": SOURCE}),
         *(words for words, _c, _d in tx.SORT_CHOICES),
         *tx.SHOW_WORDS.values(), *tx.STATUS_WORDS.values(),
     ]

@@ -3730,13 +3730,11 @@ class TestWriterJobs:
         assert worker.owned_jobs() == (0, 0)
         assert event_bus.poll() == 0 and seen == []
 
-    def test_search_and_storage_are_not_counted(
-            self, worker, tmp_path, monkeypatch):
+    def test_search_is_not_counted(self, worker, monkeypatch):
         submitted = []
         monkeypatch.setattr(worker._pool, "submit",
                             lambda fn, *a, **k: submitted.append(fn)
                             or object())
-        worker.calculate_storage(str(tmp_path))
         worker.search_manga("x", ["mock.test"])
         assert worker.owned_jobs() == (0, 0)
         worker.submit_task(lambda: None)   # counted, never run here

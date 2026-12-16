@@ -901,7 +901,7 @@ def test_a_chapter_read_in_this_visit_reopens_at_its_place(make_session, library
 
 def _online_seam(state, tmp_path, chapter):
     """A held fake ``read_online`` seam with ``chapter`` listed."""
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakeReadOnline
 
     state.set_available_chapters(TITLE, [{"number": chapter, "source": "mock.test",
                                           "url": f"https://mock.test/c/{chapter}"}])
@@ -1058,7 +1058,7 @@ def test_a_recorded_missing_chapter_says_so_beside_a_neighbour(make_session, lib
 @pytest.mark.parametrize("recorded", [True, False])
 def test_reading_a_missing_chapter_removes_no_neighbour(removing, library, state, tmp_path,
                                                         recorded, name):
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakeReadOnline
 
     from .page_files import write_pages
 

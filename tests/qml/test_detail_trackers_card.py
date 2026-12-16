@@ -46,7 +46,8 @@ def links(quick_services, tmp_path):
     connected) and the tracker view-model over the same config and state,
     installed before the window is built; the dark theme."""
     from memanga.gui.quick.core.tracker_requests import TrackerRequests
-    from memanga.gui.quick.seams.tracker_matches import FakeTrackerMatches, Match
+    from memanga.gui.quick.seams.tracker_matches import Match
+    from quick_fakes import FakeTrackerMatches
     from memanga.gui.quick.viewmodels.trackers import TrackersViewModel
     from memanga.state import State
 

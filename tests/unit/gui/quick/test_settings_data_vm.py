@@ -23,8 +23,8 @@ from memanga.gui.quick.core.backup_io import NOT_JSON
 from memanga.gui.quick.core.dialogs import Dialogs
 from memanga.gui.quick.core.errors import summarize_error
 from memanga.gui.quick.core.tasks import Tasks
-from memanga.gui.quick.platform.pickers import FakePickers
-from memanga.gui.quick.seams.read_online import FakeReadOnline
+from quick_fakes import FakePickers
+from quick_fakes import FakeReadOnline
 from memanga.gui.quick.viewmodels import settings_data as data
 from memanga.gui.quick.viewmodels.browser_install import BrowserInstallViewModel
 from memanga.gui.tracker_service import EVENT_IDLE

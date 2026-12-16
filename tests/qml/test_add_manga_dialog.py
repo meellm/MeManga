@@ -51,7 +51,7 @@ def adding(quick_services, monkeypatch):
     import memanga.gui.cover_fallback as cf
     from memanga.gui.events import EventBus
     from memanga.gui.quick.core.tasks import Tasks
-    from memanga.gui.quick.seams.add_by_name import FakeAddByName
+    from quick_fakes import FakeAddByName
     from memanga.gui.quick.viewmodels.add_manga import AddMangaViewModel
 
     monkeypatch.setattr(cf, "find_cover", lambda *args: None)

@@ -111,15 +111,3 @@ class Languages:
             if not code or code in wanted:
                 kept.append(domain)
         return kept
-
-
-class FakeLanguages(Languages):
-    """A fixed ``{domain: code}`` table and nothing else (tests): no
-    catalogue and no domain rule."""
-
-    def __init__(self, table: dict[str, str]) -> None:
-        super().__init__(catalog=lambda: ())
-        self._codes = {host(domain): primary(code) for domain, code in table.items()}
-
-    def language_of(self, domain: str) -> str:
-        return self._table().get(host(domain), "")

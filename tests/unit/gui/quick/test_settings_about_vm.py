@@ -216,7 +216,7 @@ def test_open_downloads_and_open_config_folder(made):
 
 def _settings(qapp, browser):
     from memanga.gui.quick.core.nav import Nav
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     events, worker = Events(), Worker()

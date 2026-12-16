@@ -19,7 +19,7 @@ from memanga.gui import tracker_import as ti
 from memanga.gui import tracker_import_texts as IT
 from memanga.gui import tracker_service as TS
 from memanga.gui.quick.core.tracker_requests import TrackerRequests
-from memanga.gui.quick.seams.add_by_name import FakeAddByName
+from quick_fakes import FakeAddByName
 from memanga.gui.quick.viewmodels.source_finder import SourceFinderViewModel
 from memanga.gui.quick.viewmodels.tracker_import import TrackerImportViewModel
 from memanga.gui.tracker_service import Result

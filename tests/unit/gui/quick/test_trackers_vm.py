@@ -153,7 +153,7 @@ class Clipboard:
 
 
 def make(qapp, *, config=None, settings=False, blocks=None):
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     events, worker, service = Events(), Worker(), Service()

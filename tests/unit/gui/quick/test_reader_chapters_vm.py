@@ -15,7 +15,7 @@ from memanga.gui.quick.reader.layout import Anchor
 from memanga.gui.quick.reader.position import Saved
 from memanga.gui.quick.reader.session import FAILED, IDLE, OPEN, OPENING, ReaderSession
 from memanga.gui.quick.reader.window import PageWindow
-from memanga.gui.quick.seams.read_online import FakeReadOnline
+from quick_fakes import FakeReadOnline
 from memanga.gui.quick.viewmodels import reader_input
 from memanga.gui.quick.viewmodels.reader import ReaderViewModel
 

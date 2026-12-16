@@ -116,7 +116,7 @@ def _make(qapp, *, override=None, stored="", unread=False, fake_read=True):
     Storing a typed password is a fake: ``answer.store`` is what the
     keyring did, ``answer.record_error`` what recording it raises."""
     from memanga.gui.quick.core.nav import Nav
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     events, worker = Events(), Worker()

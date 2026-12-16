@@ -1,8 +1,8 @@
 """The Playwright browser install the desktop app runs.
 
 Covers the parts that don't need a real Playwright install: the
-streaming subprocess runner's success, failure and cancel paths, the
-version-aware browser-presence check and the install strategies.
+streaming subprocess runner's success, failure and cancel paths and the
+install strategies.
 """
 
 from __future__ import annotations
@@ -118,102 +118,6 @@ class TestStreamingInstaller:
         )
         assert ok is False
         assert "no install strategy available" in err
-
-
-# ─────────────────────────────────────────────────────────────────────
-# Version-aware browser presence check
-# ─────────────────────────────────────────────────────────────────────
-
-
-class TestCheckPlaywrightBrowsers:
-    """Regression for the "MangaFire works but WeebCentral crashes"
-    bug: an older check looked for *any* `firefox-*` dir under
-    `ms-playwright`. Upgrading to a release exe whose bundled
-    Playwright pinned a different Firefox revision satisfied that
-    check (the old build was still on disk) and then crashed at
-    runtime with "Executable doesn't exist at .../firefox-<NEW>". The
-    fix consults Playwright's own `executable_path` so the exact
-    expected binary is what gets verified.
-    """
-
-    def test_returns_false_when_expected_binary_missing(self, monkeypatch, tmp_path):
-        from memanga import gui as gui_pkg
-
-        missing = tmp_path / "firefox-9999" / "nope.exe"
-        # Build a fake `sync_playwright()` context that hands back a
-        # Playwright object whose firefox.executable_path points at a
-        # path that doesn't exist.
-        class _FakeFirefox:
-            executable_path = str(missing)
-
-        class _FakePW:
-            firefox = _FakeFirefox()
-            chromium = _FakeFirefox()
-            def __enter__(self): return self
-            def __exit__(self, *a): return False
-
-        import playwright.sync_api as pwapi
-        monkeypatch.setattr(pwapi, "sync_playwright", lambda: _FakePW())
-        assert gui_pkg._check_playwright_browsers() is False
-
-    def test_returns_true_when_expected_binary_exists(self, monkeypatch, tmp_path):
-        from memanga import gui as gui_pkg
-
-        fake_bin = tmp_path / "firefox-1234" / "firefox.exe"
-        fake_bin.parent.mkdir(parents=True)
-        fake_bin.write_bytes(b"\x00")
-
-        class _FakeFirefox:
-            executable_path = str(fake_bin)
-
-        class _FakePW:
-            firefox = _FakeFirefox()
-            chromium = _FakeFirefox()
-            def __enter__(self): return self
-            def __exit__(self, *a): return False
-
-        import playwright.sync_api as pwapi
-        monkeypatch.setattr(pwapi, "sync_playwright", lambda: _FakePW())
-        assert gui_pkg._check_playwright_browsers() is True
-
-    def test_returns_false_when_chromium_missing(self, monkeypatch, tmp_path):
-        """MangaPark needs Chromium, so a Firefox-only install (every
-        install before Chromium was required) must re-trigger setup."""
-        from memanga import gui as gui_pkg
-
-        firefox_bin = tmp_path / "firefox-1234" / "firefox.exe"
-        firefox_bin.parent.mkdir(parents=True)
-        firefox_bin.write_bytes(b"\x00")
-
-        class _FakeBrowser:
-            def __init__(self, path): self.executable_path = str(path)
-
-        class _FakePW:
-            firefox = _FakeBrowser(firefox_bin)
-            chromium = _FakeBrowser(tmp_path / "chromium-9999" / "chrome")
-            def __enter__(self): return self
-            def __exit__(self, *a): return False
-
-        import playwright.sync_api as pwapi
-        monkeypatch.setattr(pwapi, "sync_playwright", lambda: _FakePW())
-        assert gui_pkg._check_playwright_browsers() is False
-
-    def test_returns_false_when_playwright_import_fails(self, monkeypatch):
-        """If `playwright` can't be imported at all (corrupt install,
-        broken venv), we must treat that as "not installed" and trigger
-        the install dialog rather than crash on startup."""
-        from memanga import gui as gui_pkg
-
-        import builtins
-        real_import = builtins.__import__
-
-        def boom(name, *a, **k):
-            if name == "playwright.sync_api":
-                raise ImportError("simulated")
-            return real_import(name, *a, **k)
-
-        monkeypatch.setattr(builtins, "__import__", boom)
-        assert gui_pkg._check_playwright_browsers() is False
 
 
 class TestResolveInstallStrategies:

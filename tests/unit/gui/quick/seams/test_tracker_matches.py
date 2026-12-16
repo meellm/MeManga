@@ -16,12 +16,12 @@ from memanga.gui import tracker_texts as TT
 from memanga.gui.quick.core.tracker_requests import TrackerRequests
 from memanga.gui.quick.seams import Seams
 from memanga.gui.quick.seams.tracker_matches import (
-    FakeTrackerMatches,
     Match,
     ServiceTrackerMatches,
     meta_line,
     to_match,
 )
+from quick_fakes import FakeTrackerMatches
 from memanga.gui.tracker_service import Result
 from memanga.trackers import importer
 

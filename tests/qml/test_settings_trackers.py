@@ -117,7 +117,7 @@ def trackers(quick_services, tmp_path):
     service, installed before the window is built; the dark theme."""
     from memanga.gui.quick.core.tasks import Tasks
     from memanga.gui.quick.core.tracker_requests import TrackerRequests
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
     from memanga.gui.quick.viewmodels.trackers import TrackersViewModel
 

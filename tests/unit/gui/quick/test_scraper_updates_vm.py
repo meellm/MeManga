@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from memanga.gui.quick.seams.scraper_updates import FakeScraperUpdates
+from quick_fakes import FakeScraperUpdates
 
 NOW = datetime(2026, 12, 9, 12, 0)
 ADDED = [{"domain": "comick.io", "language": "English"},

@@ -65,8 +65,8 @@ def about(quick_services, tmp_path):
     """The draft with the About tab's pieces faked, installed before the
     window is built."""
     from memanga.gui.quick.core.tasks import Tasks
-    from memanga.gui.quick.platform.pickers import FakePickers
-    from memanga.gui.quick.seams.scraper_updates import FakeScraperUpdates
+    from quick_fakes import FakePickers
+    from quick_fakes import FakeScraperUpdates
     from memanga.gui.quick.viewmodels.browser_install import BrowserInstallViewModel
     from memanga.gui.quick.viewmodels.scraper_updates import ScraperUpdatesViewModel
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel

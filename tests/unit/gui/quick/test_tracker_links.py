@@ -20,8 +20,8 @@ import pytest
 from memanga.gui import tracker_texts as TT
 from memanga.gui.quick.core import settings_trackers as st
 from memanga.gui.quick.core.tracker_requests import TrackerRequests
-from memanga.gui.quick.seams.tracker_matches import (FakeTrackerMatches, Match,
-                                                      ServiceTrackerMatches)
+from memanga.gui.quick.seams.tracker_matches import Match, ServiceTrackerMatches
+from quick_fakes import FakeTrackerMatches
 from memanga.gui.quick.viewmodels import tracker_links as links_mod
 from memanga.gui.quick.viewmodels.trackers import TrackersViewModel
 from memanga.gui.tracker_service import Result

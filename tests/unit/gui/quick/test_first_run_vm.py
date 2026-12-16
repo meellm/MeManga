@@ -17,7 +17,7 @@ from memanga.gui.quick.core import browser_install as install
 from memanga.gui.quick.core import first_run as steps
 from memanga.gui.quick.core.dialogs import Dialogs
 from memanga.gui.quick.core.download_location import CONFIRMED_KEY
-from memanga.gui.quick.platform.pickers import FakePickers
+from quick_fakes import FakePickers
 from memanga.gui.quick.viewmodels.browser_install import BrowserInstallViewModel
 from memanga.gui.quick.viewmodels.first_run import ASK_KIND, FOLDER_KIND, FirstRunViewModel
 

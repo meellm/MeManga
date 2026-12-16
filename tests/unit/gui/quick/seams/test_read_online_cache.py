@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from memanga.gui.quick.seams.read_online import FakeReadOnline, SourceReadOnline
+from memanga.gui.quick.seams.read_online import SourceReadOnline
+from quick_fakes import FakeReadOnline
 
 from .test_read_online_source import Fetch
 
