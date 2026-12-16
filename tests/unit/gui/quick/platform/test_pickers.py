@@ -1,4 +1,4 @@
-"""The pickers behind one interface (S28): the fake hands out answers and
+"""The pickers behind one interface: the fake hands out answers and
 records the calls; the native one allows one picker at a time, starts in
 an existing folder and returns "" when cancelled. No test opens a native
 dialog: the dialog class is replaced."""
@@ -7,7 +7,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from memanga.gui.quick.platform.pickers import FakePickers, NativePickers, start_folder
+from memanga.gui.quick.platform.pickers import NativePickers, start_folder
+from quick_fakes import FakePickers
 
 
 class FakeDialog:

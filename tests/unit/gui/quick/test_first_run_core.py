@@ -1,4 +1,4 @@
-"""What the first run asks, in order (S43: FR04, FR05, FR06): the two
+"""What the first run asks, in order: the two
 notices, the download folder of a new library, the browser components."""
 
 from __future__ import annotations

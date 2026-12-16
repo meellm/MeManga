@@ -360,7 +360,7 @@ def test_stand_in_colours(qtbot, strip_reader, quick_window, find, make_item, mo
     assert_quiet(quick_window)
 
 
-# ── S52: the place in the chapter, failed pages ─────────────────────
+# ── The place in the chapter, failed pages ─────────────────────
 
 def _focused(quick_window):
     item = quick_window.window.activeFocusItem()
@@ -480,7 +480,6 @@ def test_a_failed_page_says_so_and_retries(qtbot, make_reader, declared_png, qui
     assert_quiet(quick_window)
 
 
-# S56 7.2-6 (TestRetryKeys::test_arrows_read)
 def test_reading_keys_on_a_retry_button_read(qtbot, make_reader, declared_png, quick_window,
                                              find, assert_quiet):
     from PySide6.QtCore import Qt
@@ -505,7 +504,7 @@ def test_reading_keys_on_a_retry_button_read(qtbot, make_reader, declared_png, q
     assert_quiet(quick_window)
 
 
-# M4-2: a page that can't be read at all (no image header) keeps its
+# A page that can't be read at all (no image header) keeps its
 # place in the chapter and fails there, with Retry.
 def test_an_unreadable_page_keeps_its_place_and_fails(qtbot, make_reader, quick_window, find,
                                                       named_items, assert_quiet):

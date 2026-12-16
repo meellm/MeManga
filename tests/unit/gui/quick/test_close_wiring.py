@@ -1,4 +1,4 @@
-"""The close flow in the run (S44): the services build it over the
+"""The close flow in the run: the services build it over the
 window's close and the reader's save point, the teardown hands
 "Close without saving" to the reader, and a failed last save is told in
 a message box (faked here) with the text the user's answer chose."""

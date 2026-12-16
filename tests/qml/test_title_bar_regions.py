@@ -1,8 +1,8 @@
-"""The bars as the system's caption (S46, Windows): each shown bar tells
+"""The bars as the system's caption (Windows): each shown bar tells
 the chrome its bottom edge, the box of each of its controls (the
 wordmark and the reader's title are left to the caption) and the
 maximise button's box, again after the window is resized; the drag
-area and the frame parts of S45 take nothing; the maximise button shows
+area and the frame parts of the custom chrome take nothing; the maximise button shows
 the hover and press the chrome reports. A stand-in chrome records each
 ``setBar``."""
 
@@ -58,7 +58,6 @@ def _reported(chrome, boxes, max_box):
             and _near(got_max, max_box))
 
 
-# S46 12
 def test_the_title_bar_reports_its_controls_and_again_after_a_resize(qtbot, system,
                                                                      quick_window, find,
                                                                      assert_quiet):
@@ -112,7 +111,6 @@ def test_the_reader_bar_reports_its_controls(qtbot, system, make_view, quick_win
     assert_quiet(quick_window)
 
 
-# S46 13
 def test_under_the_system_caption_the_drag_area_takes_nothing(qtbot, system, quick_window,
                                                               find, assert_quiet):
     from PySide6.QtCore import Qt

@@ -496,7 +496,7 @@ def test_health_line_is_unchanged_for_the_series_page():
     assert detail_facts.health_line({"status": "error"}, NOW) == ("Failing", "red")
 
 
-# ── the grid of every supported source (S25) ────────────────────────
+# ── the grid of every supported source ────────────────────────
 
 GRID = [
     _info("mangadex.org", ("mangadex.com",)),

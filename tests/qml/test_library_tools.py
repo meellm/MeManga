@@ -502,7 +502,7 @@ def test_right_click_opens_the_card_menu_at_the_pointer(qtbot, page, quick_windo
     assert nav.page == "library"
     assert menu.menu.property("parent") == card
     assert menu.menu.property("x") == pytest.approx(40, abs=0.51)
-    # S22: a separator and "Remove from library…" end the menu.
+    # A separator and "Remove from library…" end the menu.
     assert menu.shown() == [
         "menuContinue", "menuCheck", "menuDownloadAll", "", "",
         "menuStatus", "menuStatus", "menuStatus", "menuStatus", "menuStatus",

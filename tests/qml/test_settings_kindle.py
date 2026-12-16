@@ -1,7 +1,7 @@
-"""The Kindle & email tab of the Settings page (S29: ST10, ST11, ST12,
-ST13) at 1100 x 750 in the application window, over the real draft with
+"""The Kindle & email tab of the Settings page
+at 1100 x 750 in the application window, over the real draft with
 the application's fields, a fake config, background tasks run on demand
-and fake mail functions: the prototype's boxes, the rows that follow the
+and fake mail functions: the design's boxes, the rows that follow the
 mode, the password field, a test's result in its row, a refused port and
 the Tab order."""
 
@@ -70,7 +70,7 @@ def kindle(quick_services, tmp_path):
     installed before the window is built; the dark theme."""
     from memanga.emailer import EmailAuthError
     from memanga.gui.quick.core.tasks import Tasks
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     folder = tmp_path / "Manga"
@@ -118,7 +118,7 @@ def _email(qtbot, kindle, page, find):
 
 
 # 25
-def test_the_tab_follows_the_prototype(qtbot, kindle, quick_window, find, named_items,
+def test_the_tab_keeps_its_measures(qtbot, kindle, quick_window, find, named_items,
                                        assert_quiet):
     page = _open(qtbot, quick_window, find)
     _email(qtbot, kindle, page, find)

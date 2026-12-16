@@ -366,7 +366,7 @@ def test_the_view_model_goes_with_its_last_reference(controller):
     assert ref() is None
 
 
-# S43: how the run ended, for the first-run question.
+# How the run ended, for the first-run question.
 def test_outcome_failure_and_dialog_closed(controller, make):
     error = "[pip] exit 1: no space left on device\nTraceback"
     stream = Stream(result=(False, error))
@@ -400,7 +400,7 @@ def test_outcome_after_a_cancel(controller, make):
     assert (vm.outcome(), vm.failure()) == ("cancelled", "")
 
 
-# S43 D10: found later, the skipped question is forgotten.
+# Found later, the skipped question is forgotten.
 @pytest.mark.parametrize("probe, skipped", [
     (Probe(OK_PROBE), False),
     (Probe(MISSING_PROBE), True),

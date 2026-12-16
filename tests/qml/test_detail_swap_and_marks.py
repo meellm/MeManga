@@ -1,4 +1,4 @@
-"""S23 at 1100 x 750: "Make primary" on the sources card, "Mark all read"
+"""The series page at 1100 x 750: "Make primary" on the sources card, "Mark all read"
 in the chapters header with its Undo, "Swap with primary" in the edit
 dialog, and a removal undone from the library page. The undo offer runs
 over a toast recorder (its action is the toast's "Undo")."""
@@ -95,7 +95,7 @@ def test_make_primary_swaps_the_card(qtbot, series, page, quick_window, find, as
     qtbot.waitUntil(lambda: find(page, "primaryDomain").property("text") == "mangapill.com",
                     timeout=2000)
     assert find(page, "backupDomain").property("text") == "mangadex.org"
-    # The swap is offered with Undo (S102), through the undo toasts.
+    # The swap is offered with Undo, through the undo toasts.
     toast = series.undo_toasts.shown[-1]
     assert (toast.text, toast.kind, toast.label) == (
         "mangapill.com is now the primary source", "success", "Undo")
@@ -138,7 +138,7 @@ def test_mark_all_read_is_disabled_when_all_are_read(qtbot, series, page, quick_
     assert_quiet(quick_window)
 
 
-def test_the_header_pills_follow_the_prototype(qtbot, series, page, quick_window, find,
+def test_the_header_pills_keep_their_measures(qtbot, series, page, quick_window, find,
                                                assert_quiet):
     mark = find(page, "markAllRead")
     sort = find(page, "chapterSort")
@@ -165,7 +165,7 @@ def test_swap_with_primary_exchanges_the_two_fields(qtbot, editing, quick_window
     row, delay = find(dialog, "editDelayRow"), find(dialog, "editDelay")
 
     def placed():
-        # As in the prototype's wrapping row: at the row's end beside the
+        # As in the design's wrapping row: at the row's end beside the
         # days, or first on the next line when the row is too narrow (the
         # 520 px dialog's row is, with these fonts).
         rx, _ry, rw, _rh = _box(row)
@@ -192,7 +192,7 @@ def test_remove_then_undo_shows_the_series_again(qtbot, tools, quick_window, fin
     controller = tools.controller
     undo_toasts = _with_undo(controller)
     trash = SimpleNamespace(trash_name=lambda: "Trash", move_to_trash=lambda path: None)
-    # The dialog itself is S22's: here only its view-model removes.
+    # The dialog has its own tests: here only its view-model removes.
     dialogs = SimpleNamespace(open=lambda kind, on_close=None: 1, accept=lambda serial: None)
     remover = RemoveSeriesViewModel(controller, quick_window.services.nav, dialogs,
                                     trash=trash)

@@ -1,4 +1,4 @@
-"""The Notifications page (S26: NT01, NT02, NT03) at 1100 x 750, light,
+"""The Notifications page at 1100 x 750, light,
 over the real view-model with a fake state: the history look, the buttons
 that apply, the filter, the visit's tint, long messages, "Details" with
 the mouse and the keyboard, the Tab order, and the bell and Back."""

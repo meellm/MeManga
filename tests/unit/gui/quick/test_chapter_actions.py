@@ -291,7 +291,6 @@ def test_activate_runs_the_rows_main_action(make_vm, controller, nav, requests_m
     assert len(nav.calls) == 2
 
 
-# S96
 def test_the_menu_runs_the_rows_actions(make_vm, controller, nav, requests_made, undelivered,
                                         kindle, sent):
     vm = make_vm()

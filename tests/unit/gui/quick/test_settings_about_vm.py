@@ -1,4 +1,4 @@
-"""The About tab's view-model (``App.settings.about``, S33: ST27, ST28)
+"""The About tab's view-model (``App.settings.about``)
 with a fake owner of the shared probe, a fake clipboard, fake timers and
 a recording opener: the version and the license, the diagnostics rows
 before and after the checks, Copy diagnostics with its "Collecting…" and
@@ -216,7 +216,7 @@ def test_open_downloads_and_open_config_folder(made):
 
 def _settings(qapp, browser):
     from memanga.gui.quick.core.nav import Nav
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     events, worker = Events(), Worker()

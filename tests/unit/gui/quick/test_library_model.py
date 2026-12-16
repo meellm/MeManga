@@ -166,7 +166,6 @@ def test_query_is_case_insensitive_and_trimmed(state):
     assert len(filter_and_sort(manga, state, "all", "   ", "title")) == 3
 
 
-# S102
 def test_query_ignores_accents_and_the_dotted_i(state):
     manga = [{"title": "İstanbul Diaries"}, {"title": "ISTANBUL NIGHTS"}, {"title": "ISI"},
              {"title": "Café Latte"}, {"title": "Berserk"}]

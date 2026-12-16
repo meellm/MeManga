@@ -23,44 +23,6 @@ _REQUIRED_BROWSERS = ("firefox", "chromium")
 DESKTOP_FILE_ID = "io.github.meellm.MeManga"
 
 
-def _check_playwright_browsers():
-    """True only when every required browser build matching the *bundled*
-    Playwright package's expected revision is installed on disk.
-
-    A "is there ANY firefox-* directory under ms-playwright?" check is
-    too lenient — an older Firefox build from a previous Playwright
-    install (e.g. ``firefox-1466``) satisfies it, then every
-    Playwright-based scraper crashes at runtime when the newer bundled
-    Playwright tries to launch a different build (``firefox-1522``).
-    AJAX-only paths like MangaFire's chapter list keep working, which
-    produces a confusing "some sources work, others don't" pattern.
-
-    Ask Playwright itself where it expects each browser to live and
-    check those exact paths. Slightly slower at startup (~200 ms for the
-    Playwright import) but correctness over speed.
-    """
-    try:
-        from playwright.sync_api import sync_playwright
-    except Exception:
-        return False
-    try:
-        from pathlib import Path
-        with sync_playwright() as pw:
-            for name in _REQUIRED_BROWSERS:
-                try:
-                    expected = getattr(pw, name).executable_path
-                except Exception:
-                    # `executable_path` is a property on BrowserType that
-                    # raises if the binary is missing on older Playwright
-                    # versions — treat that as "not installed".
-                    return False
-                if not expected or not Path(expected).exists():
-                    return False
-            return True
-    except Exception:
-        return False
-
-
 def _resolve_install_strategies():
     """Yield ``(label, argv)`` for each Playwright install strategy.
 

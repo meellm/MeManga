@@ -1,4 +1,4 @@
-"""Sync now in the tracker dialog (S35: TR04, ST29) at 1100 x 750 in the
+"""Sync now in the tracker dialog at 1100 x 750 in the
 dark theme over the accounts view-model with a fake tracker service: the
 entry row, the dialog's width, the review's ticks and held rows, a long
 list that scrolls inside six rows, Enter that never applies, and the

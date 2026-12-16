@@ -1,5 +1,5 @@
-"""The Kindle & email tab's view-model (``App.settings.kindle``, S29: ST10,
-ST11, ST12, ST13) over the real settings draft with the application's
+"""The Kindle & email tab's view-model (``App.settings.kindle``)
+over the real settings draft with the application's
 fields, a fake config, background tasks run on demand and fake mail
 functions: the rows that follow the mode, the password hints, the
 password kept out of the published values, the two mail tests with their
@@ -116,7 +116,7 @@ def _make(qapp, *, override=None, stored="", unread=False, fake_read=True):
     Storing a typed password is a fake: ``answer.store`` is what the
     keyring did, ``answer.record_error`` what recording it raises."""
     from memanga.gui.quick.core.nav import Nav
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     events, worker = Events(), Worker()

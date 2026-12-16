@@ -1,8 +1,8 @@
-"""Closing the window (S44: SH21, SH24) at 1100 x 750: the window asks
+"""Closing the window at 1100 x 750: the window asks
 ``App.closeFlow`` and stays open while it refuses, and the closing wait
 has no button, shows what is finishing and stays on Esc. There the flow
 is a stand-in whose ``request`` answers what the test says. The system's
-quit (S99) goes through the real flow over a fake controller."""
+quit goes through the real flow over a fake controller."""
 
 from __future__ import annotations
 
@@ -120,7 +120,7 @@ def test_the_tab_walk_stays_in_the_wait(qtbot, flow, quick_window, find, dialog_
     assert_quiet(quick_window)
 
 
-# S99: Cmd+Q, the Dock's Quit and a logout reach the application as a quit
+# Cmd+Q, the Dock's Quit and a logout reach the application as a quit
 # event; Qt then asks every window to close.
 
 @pytest.fixture

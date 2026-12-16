@@ -34,7 +34,7 @@ def online():
 def series(quick_services, tmp_path, count, online):
     """Berserk: the newest chapter on disk and unread, the one before it
     being read (current), the third read, the rest not downloaded."""
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakeReadOnline
     from memanga.state import State
 
     state = State(config_dir=tmp_path / "state")

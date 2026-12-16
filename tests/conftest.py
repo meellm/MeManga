@@ -42,6 +42,12 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+# Make the shared test doubles importable as `from quick_fakes import ...`
+# from both test trees.
+_TESTS_DIR = Path(__file__).resolve().parent
+if str(_TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_TESTS_DIR))
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # Isolation: every test gets a clean HOME

@@ -1,8 +1,8 @@
-"""The Advanced tab of the Settings page (S31: ST18, ST19, ST20, ST21,
-ST22, ST28) at 1100 x 750 in the application window, over the real draft
+"""The Advanced tab of the Settings page
+at 1100 x 750 in the application window, over the real draft
 with the application's fields, a fake config, background tasks run on
 demand, injected scheduler functions and the scraper row's fake seam:
-the prototype's boxes, the child rows, the scraper buttons by state, the
+the design's boxes, the child rows, the scraper buttons by state, the
 schedule row, a refused time and the Tab order."""
 
 from __future__ import annotations
@@ -26,8 +26,8 @@ def tuning(quick_services, tmp_path):
     the window is built; the dark theme."""
     from memanga.cron import ScheduleResult, ScheduleStatus
     from memanga.gui.quick.core.tasks import Tasks
-    from memanga.gui.quick.platform.pickers import FakePickers
-    from memanga.gui.quick.seams.scraper_updates import FakeScraperUpdates
+    from quick_fakes import FakePickers
+    from quick_fakes import FakeScraperUpdates
     from memanga.gui.quick.viewmodels.scraper_updates import ScraperUpdatesViewModel
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
@@ -71,7 +71,7 @@ def _open(qtbot, quick_window, find):
 
 
 # 28
-def test_the_tab_follows_the_prototype(qtbot, tuning, quick_window, find, assert_quiet):
+def test_the_tab_keeps_its_measures(qtbot, tuning, quick_window, find, assert_quiet):
     page = _open(qtbot, quick_window, find)
     tuning.vm.set("cron_enabled", True)
     tuning.vm.set("partial_enabled", True)

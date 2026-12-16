@@ -1,6 +1,6 @@
-"""The settings frame (S27: ST01, ST02, ST30, ST31) at 1100 x 750, light,
+"""The settings frame at 1100 x 750, light,
 in a probe window with two test tabs (``settings/FrameProbe.qml``) over the
-real draft with test fields: the prototype's boxes, every row kind, a
+real draft with test fields: the design's boxes, every row kind, a
 dependent row, typing, discard, a refused save, the rail's keys, wrapping
 when narrow, accessible names; then, in the application window, the dot on
 the "Settings" tab and Ctrl+S."""
@@ -123,7 +123,7 @@ def _click_in(window, item):
 
 
 # 29
-def test_the_frame_follows_the_prototype(qtbot, probe, find, rail_tab, assert_quiet,
+def test_the_frame_keeps_its_measures(qtbot, probe, find, rail_tab, assert_quiet,
                                          quick_window):
     heading = find(probe, "settingsHeading")
     assert heading.property("text") == "Settings"
@@ -166,7 +166,7 @@ def test_the_frame_follows_the_prototype(qtbot, probe, find, rail_tab, assert_qu
 
 
 # 30
-def test_each_row_kind_follows_the_prototype(qtbot, probe, find, drafting, assert_quiet,
+def test_each_row_kind_keeps_its_measures(qtbot, probe, find, drafting, assert_quiet,
                                              quick_window):
     toggle = _in(find(probe, "probeAutoRow"), "settingToggle")
     assert (toggle.property("width"), toggle.property("height")) == (36, 22)

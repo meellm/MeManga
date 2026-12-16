@@ -1,4 +1,4 @@
-"""Where the window opens (S97): the stored place over the screens there
+"""Where the window opens: the stored place over the screens there
 are now, and what the keeper stores. Fake settings, a fake timer and a
 fake window with plain signals; no engine and no window."""
 

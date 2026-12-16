@@ -20,7 +20,6 @@ G = Qt.Key.Key_G.value
 PAGE = 1080  # an 800 x 1200 page in the strip's column
 
 
-# S58-6 (TestSeekSlider::test_range_follows_the_views)
 def test_range_follows_the_views(controller):
     r = _reader(controller)
     vm, window = r.vm, r.window
@@ -34,7 +33,6 @@ def test_range_follows_the_views(controller):
     vm.close()
 
 
-# S58-7 (test_drag_previews_only_then_jumps_once_on_release)
 def test_drag_previews_only_then_jumps_once_on_release(controller):
     r = _reader(controller)
     vm, session, window = r.vm, r.session, r.window
@@ -54,7 +52,7 @@ def test_drag_previews_only_then_jumps_once_on_release(controller):
     vm.close()
 
 
-# M4 fix: a fit key's announcement hold and the slider's held step are
+# A fit key's announcement hold and the slider's held step are
 # separate (they once shared one attribute).
 def test_a_fit_key_while_the_slider_is_held(controller, caplog):
     r = _reader(controller)
@@ -84,7 +82,6 @@ def test_a_release_without_a_press_does_nothing(controller):
     r.vm.close()
 
 
-# S58-8
 def test_a_release_from_an_earlier_chapter_does_nothing(controller):
     r = _reader(controller)
     vm, session = r.vm, r.session
@@ -98,7 +95,6 @@ def test_a_release_from_an_earlier_chapter_does_nothing(controller):
     vm.close()
 
 
-# S58-9 (test_right_to_left_mirrors_the_slider)
 def test_right_to_left_mirrors_the_slider(controller):
     for options, mirrored in ((None, False), (LTR, False),
                               ({"mode": "single", "direction": "rtl"}, True),
@@ -108,7 +104,6 @@ def test_right_to_left_mirrors_the_slider(controller):
         r.vm.close()
 
 
-# S58-10 (TestJumpsNeverRead::test_paged_jump_to_the_last_view_leaves_it_unread)
 def test_paged_jump_to_the_last_view_leaves_it_unread(controller):
     r = _reader(controller, LTR)
     vm, session = r.vm, r.session
@@ -120,7 +115,6 @@ def test_paged_jump_to_the_last_view_leaves_it_unread(controller):
     vm.close()
 
 
-# S58-10 (TestJumpsNeverRead::test_continuous_jump_to_the_end_leaves_it_unread)
 def test_continuous_jump_to_the_end_leaves_it_unread(controller):
     r = _reader(controller)
     vm, session = r.vm, r.session
@@ -133,7 +127,6 @@ def test_continuous_jump_to_the_end_leaves_it_unread(controller):
     vm.close()
 
 
-# S58-11 (TestGoToPage)
 def test_go_to_page_clamps(controller):
     r = _reader(controller)
     r.vm.goToPage(999)
@@ -143,7 +136,6 @@ def test_go_to_page_clamps(controller):
     r.vm.close()
 
 
-# S58-11 (TestGoToPage::test_two_page_opens_the_view_holding_the_page)
 def test_two_page_opens_the_view_holding_the_page(controller):
     r = _reader(controller, {"mode": "double", "direction": "ltr"})
     vm, window = r.vm, r.window
@@ -156,7 +148,7 @@ def test_two_page_opens_the_view_holding_the_page(controller):
     vm.close()
 
 
-# S58-11: G asks for the entry only with pages
+# G asks for the entry only with pages
 def test_g_asks_for_the_page_entry_only_with_pages(controller):
     r = _reader(controller)
     asked = []
@@ -170,7 +162,6 @@ def test_g_asks_for_the_page_entry_only_with_pages(controller):
     r.vm.close()
 
 
-# S58-12 (TestDisplayBounds::test_paged_views_and_panels)
 def test_paged_views_and_panels(controller):
     r = _reader(controller, LTR, neighbours=NEIGHBOURS)  # the start panel needs one
     vm = r.vm
@@ -185,7 +176,6 @@ def test_paged_views_and_panels(controller):
     vm.close()
 
 
-# S58-12 (TestDisplayBounds::test_one_unit_and_an_unopenable_chapter)
 def test_one_unit_and_an_unopenable_chapter(controller):
     r = _reader(controller, count=1)
     vm = r.vm
@@ -197,7 +187,6 @@ def test_one_unit_and_an_unopenable_chapter(controller):
     vm.close()
 
 
-# S58-13
 def test_the_page_name_follows_the_place(controller):
     r = _reader(controller)
     vm = r.vm
@@ -215,7 +204,6 @@ def test_the_page_name_follows_the_place(controller):
     vm.close()
 
 
-# S58-14 (test_no_next_chapter_then_a_download_reveals_it, the bar's part)
 def test_prev_and_next_follow_the_downloads(controller):
     r = _reader(controller)
     assert (r.vm.hasPrevious, r.vm.hasNext) == (False, False)
@@ -229,7 +217,6 @@ def test_prev_and_next_follow_the_downloads(controller):
     r.vm.close()
 
 
-# S58-15
 def test_a_jump_to_the_current_place_starts_no_autosave(controller):
     r = _reader(controller, LTR)
     saves = r.session.autosaves
@@ -242,7 +229,6 @@ def test_a_jump_to_the_current_place_starts_no_autosave(controller):
     r.vm.close()
 
 
-# S58-16
 def test_the_bar_slots_never_raise(controller, monkeypatch, caplog):
     r = _reader(controller)
     broken = [True]

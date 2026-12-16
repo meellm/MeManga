@@ -1,4 +1,4 @@
-"""The in-app daily check (S31: ST18) with fake timers and a movable
+"""The in-app daily check with fake timers and a movable
 clock: active only where the system scheduler cannot run MeManga and the
 switch is on with a readable time; the next due time; one check per due
 time, also after a sleep; rescheduling and stopping."""

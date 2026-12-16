@@ -222,7 +222,6 @@ def _labels(menu):
     return [row.property("text") if row.objectName() else "-" for row in menu._shown_rows()]
 
 
-# S96
 def test_right_click_opens_the_chapter_menu(qtbot, page, series, quick_window, find,
                                             assert_quiet):
     from PySide6.QtCore import QPointF, Qt

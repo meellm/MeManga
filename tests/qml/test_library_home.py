@@ -433,7 +433,7 @@ def test_first_launch_cards(qtbot, page, quick_window, make_item, named_items, a
     window = quick_window.window
 
     def close_add_dialog(mode):
-        # Each opens the "Add manga" dialog (S20) in its mode; close it
+        # Each opens the "Add manga" dialog in its mode; close it
         # before the next click.
         assert dialogs.kind == "add"
         assert quick_window.services.add_manga.property("mode") == mode

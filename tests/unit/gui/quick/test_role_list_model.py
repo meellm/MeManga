@@ -148,7 +148,6 @@ def test_row_of_for_qml(model):
     assert model.rowOf("zz") == -1
 
 
-# S14 test 1
 def test_set_row_emits_its_changed_roles_only(model):
     seen = Recorder(model)
     assert model.set_row("c", ("c", "Gamma", 30)) is True

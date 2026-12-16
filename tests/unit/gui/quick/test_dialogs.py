@@ -144,7 +144,7 @@ def test_serials_only_grow(dialogs):
     assert second == first + 1
 
 
-# S21: a dialog stays shown under a second one while its request is held.
+# A dialog stays shown under a second one while its request is held.
 def test_holds_a_request_on_top_or_under_another(dialogs):
     edit = dialogs.open("edit")
     finder = dialogs.open("finder")
@@ -158,7 +158,7 @@ def test_holds_a_request_on_top_or_under_another(dialogs):
     assert dialogs.holds(0) is False
 
 
-# S99: an open question can change its message or be taken away.
+# An open question can change its message or be taken away.
 def test_update_changes_the_message_of_an_open_question(dialogs):
     calls, yes, no = _recorder()
     serial = dialogs.confirm("A", "two left", "OK", on_confirm=yes, on_cancel=no)
@@ -193,7 +193,7 @@ def test_dismiss_takes_a_request_away_without_an_answer(dialogs):
     assert calls == [] and changes == []
 
 
-# S43: a notice is the confirm dialog with one button.
+# A notice is the confirm dialog with one button.
 def test_a_notice_has_one_button_and_closes_either_way(dialogs):
     closed = []
     serial = dialogs.notice("MeManga", "The state was restored.",

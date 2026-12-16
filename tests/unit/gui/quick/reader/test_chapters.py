@@ -34,7 +34,6 @@ def test_insert_by_number_and_the_unnumbered_last():
     assert middle == ["1", "Side story", "2", "3"]
 
 
-# S57-1
 def test_the_downloaded_list_is_the_order_while_it_holds_the_chapter():
     order = Order()
     downloaded = ["1", "2", "3"]
@@ -45,7 +44,6 @@ def test_the_downloaded_list_is_the_order_while_it_holds_the_chapter():
     assert order.neighbour(-1, downloaded, "1") is None
 
 
-# S57-2
 def test_a_removed_chapter_keeps_its_place_as_the_anchor():
     order = Order()
     order.sync(["1", "2", "3"], "2")
@@ -75,7 +73,7 @@ def test_labels_are_strings():
     assert order.neighbour(+1, [1, 2], "1") == "2"
 
 
-# M4-1: the state stores the list sorted with labels counted as 0, so
+# The state stores the list sorted with labels counted as 0, so
 # "Extra" comes first there; the reader still reads it last.
 def test_a_label_without_a_number_is_read_after_the_numbered_chapters(tmp_path):
     from memanga.state import State

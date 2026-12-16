@@ -1,4 +1,4 @@
-"""The tracker matches seam (S36, TR06): the tracker service's search
+"""The tracker matches seam: the tracker service's search
 answers through the request router; its rows become entries whose ``ref``
 is the series id, a failed search answers nothing with its reason,
 cancel drops the answer and the request, and the seam is no sample. The
@@ -16,12 +16,12 @@ from memanga.gui import tracker_texts as TT
 from memanga.gui.quick.core.tracker_requests import TrackerRequests
 from memanga.gui.quick.seams import Seams
 from memanga.gui.quick.seams.tracker_matches import (
-    FakeTrackerMatches,
     Match,
     ServiceTrackerMatches,
     meta_line,
     to_match,
 )
+from quick_fakes import FakeTrackerMatches
 from memanga.gui.tracker_service import Result
 from memanga.trackers import importer
 

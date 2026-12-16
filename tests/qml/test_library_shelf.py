@@ -205,7 +205,6 @@ def test_chips_filter_the_grid(qtbot, page, quick_window, named_items, assert_qu
     assert_quiet(quick_window)
 
 
-# 3 and 4
 @pytest.mark.parametrize(("window_width", "content", "columns", "cell"),
                          [(1100, 1034, 6, 155), (900, 846, 5, 153)])
 def test_grid_maths(qtbot, page, quick_window, find, named_items, assert_quiet,

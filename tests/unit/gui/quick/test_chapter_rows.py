@@ -102,7 +102,7 @@ def test_context_current_and_position(state, config):
 
 
 def test_context_knows_what_reads_online(state, config):
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakeReadOnline
 
     state.set_available_chapters(TITLE, [
         {"number": "1", "url": "https://source.test/1"}, {"number": "2"},
@@ -369,7 +369,6 @@ def _labels(items) -> list[str]:
             for text in (["-"] if item["separatorBefore"] else []) + [item["label"]]]
 
 
-# S96
 @pytest.mark.parametrize("over, num, labels", [
     ({"downloaded": {"1"}}, "1", ["Read", "-", "Mark as read"]),
     ({"downloaded": {"1"}, "read": {"1"}}, "1", ["Read", "-", "Mark as unread"]),

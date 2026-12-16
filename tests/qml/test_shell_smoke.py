@@ -16,7 +16,7 @@ def test_window_size_and_minimum(quick_window):
     assert (window.minimumWidth(), window.minimumHeight()) == (900, 600)
 
 
-# S97: the window opens at the stored size, inside any test screen. The
+# The window opens at the stored size, inside any test screen. The
 # place itself is not asserted: a test platform may ignore it.
 @pytest.mark.parametrize("maximized", [False, True])
 def test_the_window_opens_with_its_stored_size_and_state(qtbot, quick_services, request,

@@ -1,4 +1,4 @@
-"""The macOS menu bar (S111): its menus, items, roles and keys, what each
+"""The macOS menu bar: its menus, items, roles and keys, what each
 item does, when About, Settings, Minimize and Zoom do nothing, and that
 only macOS gets one. The session's application, offscreen: the bar is
 never shown and every bar made here is deleted before its test ends.

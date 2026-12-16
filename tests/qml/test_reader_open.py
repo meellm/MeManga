@@ -291,7 +291,6 @@ def test_colours(qtbot, reader, quick_window, find, make_item, theme, assert_qui
     assert_quiet(quick_window)
 
 
-# S30 18
 def test_always_dark_gives_the_reader_the_dark_palette_in_the_light_theme(
         qtbot, reader, quick_window, find, make_item, assert_quiet):
     appearance = quick_window.services.appearance

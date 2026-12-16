@@ -1,7 +1,7 @@
 """The continuous strip's geometry (no Qt): the column, each page's box
 and the content size. Page sizes follow the widget reader's rules
 (``layout``); the column widths, side padding, gaps and bottom
-padding are the prototype's."""
+padding are the design's."""
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
-"""The "Edit series" dialog (S21) at 1100 x 750 over the real view-model
+"""The "Edit series" dialog at 1100 x 750 over the real view-model
 with the series page's fake controller: the three ways in from the
-series page, the prototype's boxes, when "Save changes" works, the note
+series page, the design's boxes, when "Save changes" works, the note
 under the address, the backup card, no stray window and Tab order."""
 
 from __future__ import annotations
@@ -138,11 +138,11 @@ def test_change_add_one_and_edit_open_the_dialog(qtbot, editing, page, quick_win
 
 
 # 29
-def test_the_panel_follows_the_prototype(qtbot, editing, page, quick_window, find,
+def test_the_panel_keeps_its_measures(qtbot, editing, page, quick_window, find,
                                          assert_quiet):
     edit = find(page, "detailEdit")
     side = find(page, "detailSide")
-    # S22: "Edit" shares the row with "Remove".
+    # "Edit" shares the row with "Remove".
     assert edit.property("width") == pytest.approx((side.property("width") - 8) / 2, abs=1)
     assert edit.property("height") == pytest.approx(35, abs=3)
     assert edit.property("text") == "Edit"

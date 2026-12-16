@@ -175,7 +175,7 @@ def test_start_reading_opens_the_lowest_downloaded_chapter(state):
 
 
 def test_continue_reads_online_when_it_can(state):
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakeReadOnline
 
     manga = _sourced("Akira")
     state.set_available_chapters("Akira", [

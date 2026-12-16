@@ -1,8 +1,8 @@
-"""The Data section of the Advanced tab (S32: ST23, ST24, ST25, ST26) at
+"""The Data section of the Advanced tab at
 1100 x 750 in the application window, over the real draft with the
 application's fields, a fake config, background tasks run on demand, the
 real installer view-model with a stand-in installer, fake trackers and a
-fake cover cache: the prototype's boxes, a running backup's status in
+fake cover cache: the design's boxes, a running backup's status in
 place of the buttons with Cancel, the installer dialog and the Tab
 order."""
 
@@ -53,8 +53,8 @@ def data(quick_services, tmp_path):
     """The draft with the Data section's pieces faked, installed before
     the window is built."""
     from memanga.gui.quick.core.tasks import Tasks
-    from memanga.gui.quick.platform.pickers import FakePickers
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakePickers
+    from quick_fakes import FakeReadOnline
     from memanga.gui.quick.viewmodels.browser_install import BrowserInstallViewModel
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
     from memanga.state import State
@@ -114,7 +114,7 @@ def _backup(path):
 
 
 # 34
-def test_the_section_follows_the_prototype(qtbot, data, quick_window, find, assert_quiet):
+def test_the_section_keeps_its_measures(qtbot, data, quick_window, find, assert_quiet):
     page = _open(qtbot, quick_window, find)
     data.finish()
     content = find(page, "settingsContent")

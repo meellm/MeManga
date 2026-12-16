@@ -15,7 +15,7 @@ from memanga.gui.quick.reader.layout import Anchor
 from memanga.gui.quick.reader.position import Saved
 from memanga.gui.quick.reader.session import FAILED, IDLE, OPEN, OPENING, ReaderSession
 from memanga.gui.quick.reader.window import PageWindow
-from memanga.gui.quick.seams.read_online import FakeReadOnline
+from quick_fakes import FakeReadOnline
 from memanga.gui.quick.viewmodels import reader_input
 from memanga.gui.quick.viewmodels.reader import ReaderViewModel
 
@@ -73,7 +73,6 @@ def _opened(r):
 
 # ── the read rule ───────────────────────────────────────────────────
 
-# S57-13
 def test_the_user_scrolling_to_the_end_marks_once(controller):
     r = _reader(controller)
     vm, session, window = r.vm, r.session, r.window
@@ -100,7 +99,6 @@ def test_the_readers_own_move_to_the_end_never_marks(controller):
     vm.close()
 
 
-# S57-13 (TestZoomInput::test_wheel_zoom_out_at_the_end_never_reads)
 def test_a_zoom_that_shows_the_end_never_marks(controller):
     r = _reader(controller, count=3)
     vm, session, window = r.vm, r.session, r.window
@@ -128,7 +126,6 @@ def test_a_forward_key_and_wheel_mark_with_the_end_on_screen(controller):
     vm.close()
 
 
-# S57-14
 def test_a_chapter_that_fits_is_marked_after_its_first_layout(controller):
     r = _reader(controller, count=1, size=(800, 400), run=False)
     assert r.session.marks == 0 and len(r.due) == 1
@@ -160,7 +157,6 @@ def test_the_check_waits_for_the_layout_and_the_chapter(controller):
     vm.close()
 
 
-# S57-15
 def test_paged_arrival_on_the_last_view_marks(controller):
     r = _reader(controller, LTR)
     vm, session, window = r.vm, r.session, r.window
@@ -191,7 +187,6 @@ def test_a_restored_last_view_marks_on_the_first_forward(controller):
 
 # ── the panels' values ──────────────────────────────────────────────
 
-# S57-16
 def test_strip_panel_values(controller):
     r = _reader(controller, neighbours=NEIGHBOURS)
     vm, session = r.vm, r.session
@@ -257,7 +252,6 @@ def _armed(controller):
     return r
 
 
-# S57-17 (TestArmingNotice)
 def test_arming_shows_the_notice_and_a_calm_press_crosses(controller):
     r = _armed(controller)
     r.now[0] += 0.2
@@ -291,7 +285,7 @@ def test_arming_is_dropped(controller, how):
     vm.close()
 
 
-# M4-3: the end panel grows when End marks the chapter read (its "Marked
+# The end panel grows when End marks the chapter read (its "Marked
 # as read" line, reported by the page after the mark). A view at the
 # bottom stays there, so the next forward key arms and says so.
 def test_the_read_mark_growing_the_panel_keeps_the_bottom(controller):
@@ -320,7 +314,6 @@ def test_disarming_leaves_another_notice(controller):
 
 # ── changing the chapter ────────────────────────────────────────────
 
-# S57-18
 def test_n_and_p_open_the_neighbours(controller):
     r = _reader(controller, neighbours=NEIGHBOURS)
     assert r.vm.key(N, NONE, False) is True
@@ -349,7 +342,7 @@ def test_n_works_on_a_failed_chapter(controller):
     r.vm.close()
 
 
-# ── changing the chapter while it opens (S113) ──────────────────────
+# ── changing the chapter while it opens ──────────────────────
 
 ONLINE_MANGA = dict(MANGA, url="https://mangadex.org/title/test-manga", source="mangadex.org")
 PAGE_DOWN = _K.Key_PageDown.value
@@ -465,7 +458,7 @@ def test_a_held_n_or_p_changes_no_chapter(controller):
     r.vm.close()
 
 
-# ── a key repeated within a moment is held (S118) ───────────────────
+# ── a key repeated within a moment is held ───────────────────
 
 def test_a_held_n_while_a_chapter_opens_online_moves_one_chapter(controller, tmp_path,
                                                                  quick_open):
@@ -563,7 +556,6 @@ def test_another_chapter_keeps_the_zoom(controller):
     r.vm.close()
 
 
-# S57-19
 def test_the_panel_slots_never_raise(controller, monkeypatch, caplog):
     r = _reader(controller, neighbours=NEIGHBOURS)
 
@@ -600,7 +592,7 @@ def test_panel_height_sets_the_tail_and_reveal_moves(controller):
     vm.close()
 
 
-# ── S59: the next-chapter prefetch, the removal through the panel ──
+# ── The next-chapter prefetch, the removal through the panel ──
 
 MANUAL = {"title": "Berserk", "status": "reading", "mode": "manual"}
 
@@ -616,7 +608,6 @@ def _downloads(controller):
     return asked
 
 
-# S59-35
 def test_opening_a_chapter_prefetches_after_the_first_layout(controller):
     controller.config.set("gui.reader_prefetch_next", True)
     controller.state.set_available_chapters("Berserk", _avail(11, 12, 13))
@@ -640,7 +631,6 @@ def test_no_prefetch_is_deferred_with_the_setting_off(controller):
     r.vm.close()
 
 
-# S59-36 (test_prefetch_completion_reveals_footer, ..._labelled_footer)
 def test_prefetch_completion_reveals_next(controller):
     r = _reader(controller, manga=MANUAL)
     assert (r.vm.hasNext, r.vm.nextText) == (False, "")
@@ -651,7 +641,6 @@ def test_prefetch_completion_reveals_next(controller):
     r.vm.close()
 
 
-# S59-37
 def test_the_fallback_check_refreshes_next(controller):
     controller.config.set("gui.reader_prefetch_next", True)
     r = _reader(controller, manga=MANUAL)  # no cached list: one forced check
@@ -664,7 +653,6 @@ def test_the_fallback_check_refreshes_next(controller):
     r.vm.close()
 
 
-# S59-38
 def test_closing_unsubscribes_check_complete(controller, monkeypatch):
     r = _reader(controller, manga=MANUAL)
     seen = []
@@ -754,8 +742,7 @@ def test_closing_unsubscribes_the_network_events(controller, monkeypatch):
     assert len(found) == 2
 
 
-# S59-21 (TestPagedBoundary::test_remove_after_read_through_the_panel; the
-# removal itself: reader/test_session.py::test_the_next_chapter_queues_the_finished_one)
+# The removal itself: reader/test_session.py::test_the_next_chapter_queues_the_finished_one
 def test_remove_after_read_through_the_panel(controller):
     r = _reader(controller, LTR, neighbours=NEIGHBOURS)
     vm, session = r.vm, r.session

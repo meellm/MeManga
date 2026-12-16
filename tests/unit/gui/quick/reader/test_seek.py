@@ -12,7 +12,6 @@ SINGLE = [(page, page) for page in range(21)]
 DOUBLE = [(0, 0)] + [(page, page + 1) for page in range(1, 21, 2)]
 
 
-# S58-1
 def test_paged_progress_names_the_view():
     assert paged_progress(SINGLE, 2, 21) == Progress("3 / 21", "Page 3 of 21", 14, 21, 2)
     spread = Progress("4–5 / 21", "Pages 4–5 of 21", 23, 11, 2)
@@ -23,7 +22,6 @@ def test_paged_progress_names_the_view():
     assert paged_progress(SINGLE, 0, 0) == empty()
 
 
-# S58-2 (TestDisplayBounds::test_continuous_read_rule_puts_the_slider_at_its_end)
 def test_strip_progress_and_the_read_rule():
     assert strip_progress(4, 40, False) == Progress("5 / 40", "Page 5 of 40", 12, 40, 4)
     read = strip_progress(37, 40, True)
@@ -32,7 +30,6 @@ def test_strip_progress_and_the_read_rule():
     assert strip_progress(0, 0, False) == empty()
 
 
-# S58-3
 def test_empty_unit_text_and_page_index():
     assert empty() == Progress(EMPTY_TEXT, "", 0, 0, 0)
     assert EMPTY_TEXT == "— / —"

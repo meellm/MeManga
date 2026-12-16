@@ -1,6 +1,6 @@
-"""The Reader tab of the Settings page (S30: ST14, ST15, ST16, ST17) at
+"""The Reader tab of the Settings page at
 1100 x 750 in the application window, over the real draft with the
-application's fields and a fake config: the prototype's boxes, a choice
+application's fields and a fake config: the design's boxes, a choice
 making the footer dirty and kept by the save, and the Tab order."""
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ def reading(quick_services, tmp_path):
     """The draft over the application's fields, installed before the
     window is built, with the window's appearance; the dark theme."""
     from memanga.gui.quick.core import settings_reader
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     folder = tmp_path / "Manga"
@@ -55,7 +55,7 @@ def _open(qtbot, quick_window, find):
 
 
 # 15
-def test_the_tab_follows_the_prototype(qtbot, reading, quick_window, find, named_items,
+def test_the_tab_keeps_its_measures(qtbot, reading, quick_window, find, named_items,
                                        assert_quiet):
     page = _open(qtbot, quick_window, find)
     content = find(page, "settingsContent")

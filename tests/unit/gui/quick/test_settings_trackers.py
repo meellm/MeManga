@@ -1,4 +1,4 @@
-"""The Trackers tab's settings (S34: TR02, ST29): automatic sending and
+"""The Trackers tab's settings: automatic sending and
 the two client IDs as fields (a saved ID that fails its check is hidden
 and kept by an empty field; a typed one that fails it stops the save),
 the reset that turns automatic sending on again, the drain after turning
@@ -121,7 +121,7 @@ MAIL = {"login": lambda *a, **k: None, "send": lambda *a, **k: "",
 
 
 def make_settings(config=None, service=None):
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     events, worker = Events(), Worker()

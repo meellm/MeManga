@@ -20,7 +20,8 @@ from PIL import Image
 
 from memanga.downloader.errors import DownloaderError, SourceUnavailableError
 from memanga.gui.quick.seams import read_online as ro
-from memanga.gui.quick.seams.read_online import FakeReadOnline, SourceReadOnline
+from memanga.gui.quick.seams.read_online import SourceReadOnline
+from quick_fakes import FakeReadOnline
 
 # The seam's run id in these tests: an open's folder is "<RUN>-<token>".
 RUN = "0123456789abcdef"

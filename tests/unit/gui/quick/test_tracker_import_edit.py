@@ -1,5 +1,5 @@
-"""One import row in its editor and the source matching (S37: D6, D9,
-D11): each editor slot goes through the session and draws the row and
+"""One import row in its editor and the source matching:
+each editor slot goes through the session and draws the row and
 the editor again, auto-download switched off beside an edit says so,
 the link and follow choices as the widget dialog builds them, the
 matching of new series through the ``add_by_name`` seam, and the
@@ -16,7 +16,7 @@ import pytest
 from memanga.gui import tracker_import as ti
 from memanga.gui import tracker_import_texts as IT
 from memanga.gui.quick.models.import_rows import FINDING, NO_SOURCE_FOUND
-from memanga.gui.quick.seams.add_by_name import FakeAddByName
+from quick_fakes import FakeAddByName
 from memanga.gui.quick.viewmodels.tracker_import_edit import (ADD_NEW, SourceMatcher,
                                                               facts_lines, follow_choices,
                                                               link_choices)

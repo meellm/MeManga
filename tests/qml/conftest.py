@@ -67,7 +67,7 @@ def quick_services(qapp, tmp_path):
     from memanga.gui.quick.viewmodels.library import LibraryViewModel
     from memanga.gui.quick.viewmodels.notifications import NotificationsViewModel
     from memanga.gui.quick.viewmodels.reader import ReaderViewModel
-    from memanga.gui.quick.seams.scraper_updates import FakeScraperUpdates
+    from quick_fakes import FakeScraperUpdates
     from memanga.gui.quick.viewmodels.remove import RemoveSeriesViewModel
     from memanga.gui.quick.viewmodels.scraper_updates import ScraperUpdatesViewModel
     from memanga.gui.quick.viewmodels.search import SearchViewModel

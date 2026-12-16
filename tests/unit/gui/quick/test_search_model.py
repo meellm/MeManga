@@ -1,4 +1,4 @@
-"""The Search page's result rows (S17): their order, single inserts, the
+"""The Search page's result rows: their order, single inserts, the
 chapter count and the accessible names."""
 
 from __future__ import annotations
@@ -55,7 +55,6 @@ def test_meta_text():
     assert meta_text(290) == "290 chapters"
 
 
-# S18 25 (the row's part)
 def test_the_meta_names_the_language():
     assert meta_text(None, "English") == "English"
     assert meta_text(290, "English") == "290 chapters · English"

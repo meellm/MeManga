@@ -51,7 +51,6 @@ def test_derive_title():
     assert add_series.derive_title("") == "Untitled"
 
 
-# S102
 @pytest.mark.parametrize("url", [
     "https://mangadex.org/title/0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b",
     "https://mangadex.org/title/0E1F2A3B-4C5D-4E6F-8A9B-0C1D2E3F4A5B/",

@@ -2,7 +2,7 @@
 pages of one view go, its reading corner, and the centre a relayout
 keeps. The widget reader's ``_build_views``, ``_view_sizes``, the paged
 branch of ``_render_images``, ``_place_reading_corner`` and
-``_capture_centre`` / ``_restore_centre``, with the prototype's padding.
+``_capture_centre`` / ``_restore_centre``, with the design's padding.
 
 A view is one page, or two in a spread. Its pages sit side by side,
 touching, at one height, centred in a content area at least as large as
@@ -17,7 +17,7 @@ from typing import Sequence
 from .layout import build_views, paged_viewport
 from .layout import view_sizes as fitted_sizes
 
-# Space around a paged view, per side (the prototype's).
+# Space around a paged view, per side (the design's).
 PAGED_PADDING = 18
 
 

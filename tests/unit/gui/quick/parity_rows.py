@@ -241,7 +241,7 @@ ROWS: dict[str, tuple[str, ...] | str] = {
         "tests/qml/test_navigation.py::test_back_link_on_detail_returns_to_the_library",
     ),
     "DT02": (
-        "tests/qml/test_detail_page.py::test_the_top_follows_the_prototype",
+        "tests/qml/test_detail_page.py::test_the_top_keeps_its_measures",
     ),
     "DT03": (
         "tests/qml/test_detail_page.py::test_read_button",
@@ -396,7 +396,7 @@ ROWS: dict[str, tuple[str, ...] | str] = {
     "SR05": (
         "tests/unit/gui/quick/test_search_vm.py::test_each_result_asks_for_its_chapter_count",
         "tests/unit/gui/quick/test_search_vm.py::test_a_chapter_count_fills_the_meta_of_its_row",
-        "tests/qml/test_search_page.py::test_rows_follow_the_prototype",
+        "tests/qml/test_search_page.py::test_rows_keep_their_measures",
     ),
     "SR06": (
         "tests/qml/test_search_page.py::test_offline_disables_the_button",
@@ -456,15 +456,15 @@ ROWS: dict[str, tuple[str, ...] | str] = {
     ),
     "DL10": (
         "tests/unit/gui/quick/test_downloads_vm.py::test_status_line",
-        "tests/qml/test_downloads_page.py::test_layout_follows_the_prototype",
+        "tests/qml/test_downloads_page.py::test_layout_keeps_its_measures",
     ),
     "DL11": (
         "tests/unit/gui/quick/test_admission.py::test_admission_says_what_really_happened",
         "tests/unit/gui/quick/test_admission.py::test_correlated_check_complete_does_not_toast_manual_results",
     ),
     "DL12": (
-        "tests/qml/test_downloads_page.py::test_layout_follows_the_prototype",
-        "tests/qml/test_downloads_history.py::test_layout_follows_the_prototype",
+        "tests/qml/test_downloads_page.py::test_layout_keeps_its_measures",
+        "tests/qml/test_downloads_history.py::test_layout_keeps_its_measures",
     ),
     "SO01": (
         "tests/unit/gui/quick/test_sources_vm.py::test_active_rows_are_the_library_sources_by_domain",
@@ -490,7 +490,7 @@ ROWS: dict[str, tuple[str, ...] | str] = {
     ),
     "SO06": (
         "tests/qml/test_scraper_updates.py::test_check_then_update_then_what_changed",
-        "tests/qml/test_scraper_updates.py::test_the_summary_dialog_follows_the_prototype",
+        "tests/qml/test_scraper_updates.py::test_the_summary_dialog_keeps_its_measures",
     ),
     "SO07": "dropped: the adult-content sentence is left out; the adult sources link stays",
     "NT01": (
@@ -633,7 +633,7 @@ ROWS: dict[str, tuple[str, ...] | str] = {
     ),
     "ST30": (
         "tests/qml/test_settings_frame.py::test_a_child_row_is_indented_and_follows_its_parent",
-        "tests/qml/test_settings_frame.py::test_the_frame_follows_the_prototype",
+        "tests/qml/test_settings_frame.py::test_the_frame_keeps_its_measures",
     ),
     "ST31": (
         "tests/qml/test_settings_frame.py::test_fields_carry_their_labels_as_accessible_names",

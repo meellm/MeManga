@@ -109,7 +109,6 @@ def _tab_through_bar(quick_window, extra):
     return visited
 
 
-# S57 7.2-1, 8
 def test_the_end_panel_replaces_the_last_view(qtbot, make_chapters, quick_window, find,
                                               named_items, assert_quiet):
     reader = make_chapters()
@@ -161,7 +160,6 @@ def test_the_end_panel_replaces_the_last_view(qtbot, make_chapters, quick_window
     assert_quiet(quick_window)
 
 
-# S57 7.2-2 (TestBoundaryKeyboard::test_panel_buttons_take_tab_focus_and_activate_with_return)
 def test_panel_buttons_take_tab_focus_and_activate_with_return(qtbot, make_chapters,
                                                                quick_window, find,
                                                                named_items, assert_quiet):
@@ -187,7 +185,6 @@ def test_panel_buttons_take_tab_focus_and_activate_with_return(qtbot, make_chapt
     assert_quiet(quick_window)
 
 
-# S57 7.2-2 (TestBoundaryKeyboard::test_a_click_on_the_next_button_leaves_focus_on_the_page)
 def test_a_click_on_the_next_button_leaves_focus_on_the_page(qtbot, make_chapters,
                                                              quick_window, find, named_items,
                                                              assert_quiet):
@@ -202,7 +199,6 @@ def test_a_click_on_the_next_button_leaves_focus_on_the_page(qtbot, make_chapter
     assert_quiet(quick_window)
 
 
-# S57 7.2-3 (test_arrows_from_a_layout_button_reach_the_panel_and_cross)
 def test_arrows_from_a_layout_button_reach_the_panel_and_cross(qtbot, make_chapters,
                                                                quick_window, find,
                                                                assert_quiet):
@@ -228,7 +224,6 @@ def test_arrows_from_a_layout_button_reach_the_panel_and_cross(qtbot, make_chapt
     assert_quiet(quick_window)
 
 
-# S57 7.2-6
 def test_the_panel_keeps_its_presses_and_the_back_zone_leaves_it(qtbot, make_chapters,
                                                                 quick_window, find,
                                                                 named_items, assert_quiet):
@@ -246,7 +241,6 @@ def test_the_panel_keeps_its_presses_and_the_back_zone_leaves_it(qtbot, make_cha
     assert_quiet(quick_window)
 
 
-# S57 7.2-7 (TestFocusParking::test_leaving_a_paged_panel_parks_on_the_page)
 def test_leaving_a_paged_panel_parks_on_the_page(qtbot, make_chapters, quick_window, find,
                                                  named_items, assert_quiet):
     from PySide6.QtCore import Qt
@@ -263,7 +257,6 @@ def test_leaving_a_paged_panel_parks_on_the_page(qtbot, make_chapters, quick_win
     assert_quiet(quick_window)
 
 
-# S57 7.2-4
 def test_the_strip_panel_sits_under_the_last_page(qtbot, make_chapters, quick_window, find,
                                                  named_items, assert_quiet):
     reader = make_chapters("continuous")
@@ -284,7 +277,6 @@ def test_the_strip_panel_sits_under_the_last_page(qtbot, make_chapters, quick_wi
     assert_quiet(quick_window)
 
 
-# S57 7.2-5 (TestFocusIsNotReading::test_tab_between_the_end_panel_buttons)
 def test_tab_onto_the_strip_panel_shows_it_without_reading(qtbot, make_chapters, quick_window,
                                                           find, named_items, assert_quiet):
     from PySide6.QtCore import Qt
@@ -314,7 +306,7 @@ def test_tab_onto_the_strip_panel_shows_it_without_reading(qtbot, make_chapters,
     assert_quiet(quick_window)
 
 
-# S58 7.2-8: Prev and Next in the top bar
+# Prev and Next in the top bar
 def test_prev_and_next_sit_before_the_layouts(qtbot, make_chapters, quick_window, find,
                                               named_items, assert_quiet):
     reader = make_chapters()
@@ -346,7 +338,6 @@ def test_prev_and_next_sit_before_the_layouts(qtbot, make_chapters, quick_window
     assert_quiet(quick_window)
 
 
-# S58 7.2-7 (TestGoToPage::test_a_chapter_change_closes_the_field)
 def test_a_chapter_change_closes_the_page_entry(qtbot, make_chapters, quick_window, find,
                                                 assert_quiet):
     from PySide6.QtCore import Qt

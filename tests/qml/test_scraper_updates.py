@@ -1,6 +1,6 @@
-"""The scraper updates card and the "Scrapers updated" dialog (S24) at
+"""The scraper updates card and the "Scrapers updated" dialog at
 1100 x 750, light, over the real view-models with the fake seam: the card
-against the prototype, checking, "Update now" opening the release's page,
+against the design, checking, "Update now" opening the release's page,
 the summary of an update and its ways to close, a switch in the dialog and
 the keyboard."""
 
@@ -27,7 +27,7 @@ CATALOG = [SimpleNamespace(domain="comick.io", aliases=(), default_enabled=False
 def updating(quick_services, sourcing):  # noqa: F811  (the fixture above)
     """The scraper updates view-model over the fake seam and the Sources
     page's fake controller, installed before the page is built."""
-    from memanga.gui.quick.seams.scraper_updates import FakeScraperUpdates
+    from quick_fakes import FakeScraperUpdates
     from memanga.gui.quick.viewmodels.scraper_updates import ScraperUpdatesViewModel
 
     sourcing.controller.config.values["sources.disabled"] = ["comick.io", "lectormanga.es"]
@@ -91,7 +91,7 @@ def _open_summary(qtbot, quick_window, find, updating):
 
 
 # 47
-def test_the_card_follows_the_prototype(qtbot, page, quick_window, find, assert_quiet):
+def test_the_card_keeps_its_measures(qtbot, page, quick_window, find, assert_quiet):
     _placed(qtbot, page, find)
     counts = find(page, "sourcesCounts")
     card = find(page, "scraperCard")
@@ -155,7 +155,7 @@ def test_check_then_update_then_what_changed(qtbot, page, updating, quick_window
 
 
 # 49
-def test_the_summary_dialog_follows_the_prototype(qtbot, page, updating, quick_window, find,
+def test_the_summary_dialog_keeps_its_measures(qtbot, page, updating, quick_window, find,
                                                   named_items, assert_quiet):
     dialog = _open_summary(qtbot, quick_window, find, updating)
     panel = find(dialog, "dialogPanel")

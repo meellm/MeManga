@@ -1,5 +1,5 @@
-"""The "Add manga" dialog (S20) at 1100 x 750 over the real view-model
-with a fake controller: the entry points, the prototype's boxes, the
+"""The "Add manga" dialog at 1100 x 750 over the real view-model
+with a fake controller: the entry points, the design's boxes, the
 address callout, when "Add to library" works, the backup card, the
 chapter field, the two modes, closing, the prefill from a search row,
 Tab order and a small window. Finding by name: test_add_by_name_dialog."""
@@ -51,7 +51,7 @@ def adding(quick_services, monkeypatch):
     import memanga.gui.cover_fallback as cf
     from memanga.gui.events import EventBus
     from memanga.gui.quick.core.tasks import Tasks
-    from memanga.gui.quick.seams.add_by_name import FakeAddByName
+    from quick_fakes import FakeAddByName
     from memanga.gui.quick.viewmodels.add_manga import AddMangaViewModel
 
     monkeypatch.setattr(cf, "find_cover", lambda *args: None)
@@ -160,7 +160,7 @@ def test_the_title_bar_button_and_ctrl_n_open_it(qtbot, adding, quick_window, fi
 
 
 # 26
-def test_the_panel_follows_the_prototype(qtbot, adding, quick_window, find, named_items,
+def test_the_panel_keeps_its_measures(qtbot, adding, quick_window, find, named_items,
                                          assert_quiet):
     dialog = _open(qtbot, quick_window, find, adding, ("One Piece", SUPPORTED, ""))
     panel = find(dialog, "dialogPanel")

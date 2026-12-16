@@ -1316,7 +1316,7 @@ class TestPdfRenderLane:
 
     def test_the_file_is_closed_before_its_worker_leaves(
             self, qapp, qtbot, tmp_path, monkeypatch):
-        # 3 (N1): Qt PDF keeps the file open until the document is
+        # 3: Qt PDF keeps the file open until the document is
         # destroyed; the lane destroys it before the worker is woken.
         from memanga.gui.quick.reader import page_files as rp
         pdf = _vector_pdf(tmp_path / "v.pdf")
@@ -1636,7 +1636,7 @@ class TestPdfRenderLane:
 
     def test_every_qt_pdf_document_dies_under_the_lane_lock(
             self, qapp, qtbot, tmp_path, monkeypatch):
-        # 14 (N2): opened and destroyed in equal numbers, each destroyed
+        # 14: opened and destroyed in equal numbers, each destroyed
         # while _QT_PDF_LANE is held: index (sized, Qt PDF failing,
         # cancelled while sizing), inline (ok, failing) and lane (ok,
         # failing).
@@ -1699,7 +1699,7 @@ class TestPdfRenderLane:
 
     def test_a_reused_request_fails_its_job_and_retires_the_lane(
             self, qapp, qtbot, tmp_path, monkeypatch, python_renders):
-        # 15 (N3): a renderer that answers with the id of a request still
+        # 15: a renderer that answers with the id of a request still
         # pending (Qt does so for one that was never rendered) would leave
         # the job unanswered forever: it fails at once, the renderer goes
         # and the lane retires (a renderer is made only on the GUI

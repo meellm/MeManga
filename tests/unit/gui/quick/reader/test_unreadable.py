@@ -1,4 +1,4 @@
-"""A page the indexer can't read keeps its place in the chapter (M4-2)."""
+"""A page the indexer can't read keeps its place in the chapter."""
 
 from __future__ import annotations
 

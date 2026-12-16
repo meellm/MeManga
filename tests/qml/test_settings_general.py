@@ -1,7 +1,7 @@
-"""The General tab of the Settings page (S28: ST04, ST05, ST06, ST07, ST08,
-ST09, MO07, MO08) at 1100 x 750 in the application window, over the real
+"""The General tab of the Settings page
+at 1100 x 750 in the application window, over the real
 draft with the application's fields, a fake config and fake pickers: the
-prototype's boxes, the theme cards outside the draft, the image types,
+design's boxes, the theme cards outside the draft, the image types,
 inserting a variable, the live preview, the slider, Browse, the Tab order
 and the title bar's "Settings" tab opening the real page. Ports the
 General-tab tests of ``pages/test_pages.py::TestSettingsPage`` and
@@ -76,7 +76,7 @@ class Worker:
 def general(quick_services, tmp_path):
     """The draft over the application's fields with a fake controller and
     fake pickers, installed before the window is built; the dark theme."""
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     folder = tmp_path / "Manga"
@@ -187,7 +187,7 @@ def _footer_stops(page):
 
 
 # 23
-def test_the_tab_follows_the_prototype(qtbot, general, quick_window, find, named_items,
+def test_the_tab_keeps_its_measures(qtbot, general, quick_window, find, named_items,
                                        assert_quiet):
     page = _open(qtbot, quick_window, find)
     content = find(page, "settingsContent")
@@ -472,7 +472,6 @@ def test_tab_order_of_the_general_tab(qtbot, general, quick_window, find, rail_t
     assert_quiet(quick_window)
 
 
-# S100
 def test_the_save_bar_is_pinned_while_dirty_and_the_footer_is_out_of_view(
         qtbot, general, quick_window, find, assert_quiet):
     page = _open(qtbot, quick_window, find)
@@ -512,7 +511,6 @@ def test_the_save_bar_is_pinned_while_dirty_and_the_footer_is_out_of_view(
     assert_quiet(quick_window)
 
 
-# S100
 def test_the_keys_follow_the_save_bar_and_never_hide_behind_it(
         qtbot, general, quick_window, find, named_items, assert_quiet):
     from PySide6.QtCore import Qt

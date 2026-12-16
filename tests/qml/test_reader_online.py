@@ -1,4 +1,4 @@
-"""A chapter read online in the engine at 1100 x 750 (RD51): the online
+"""A chapter read online in the engine at 1100 x 750: the online
 line in the credit line's place under the top bar, "Download this
 chapter" after it (by Tab after the top bar's controls, and by click),
 only the name eliding at the narrowest window, the strip hidden in
@@ -37,7 +37,7 @@ def _online(quick_services, tmp_path, monkeypatch, entry=None):
     """A reader over a series with chapter 1 listed, not on disk, and a
     fake seam answering with three sample pages; ``entry`` is added to the
     series' library entry. Queued downloads are recorded in ``asked``."""
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakeReadOnline
     from memanga.gui.quick.viewmodels import reader_online
     from memanga.gui.quick.viewmodels.reader import ReaderViewModel
     from memanga.state import State

@@ -437,7 +437,7 @@ def test_without_a_backend_nothing_opens(qapp):
     made.close()
 
 
-# ── S23: "Swap with primary" (MO02) and decision 8 ─────────────────
+# ── "Swap with primary" ─────────────────────────────────────────────
 
 TWO = {"title": "One Piece", "status": "reading", "mode": "manual",
        "sources": [{"url": PILL, "source": "mangapill.com"},

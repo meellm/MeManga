@@ -84,7 +84,6 @@ def test_slots_do_nothing_without_a_window():
     assert chrome.maximized is False
 
 
-# S60-28 (test_a_maximized_window_is_maximized_again)
 def test_fullscreen_remembers_maximized():
     chrome, window = _attached(_STATE.WindowMaximized)
     chrome.setFullscreen(True)
@@ -102,7 +101,6 @@ def test_fullscreen_remembers_maximized():
     assert chrome.fullscreen is False
 
 
-# S60-29
 def test_leaving_a_window_that_is_not_fullscreen_changes_nothing():
     chrome, window = _attached(_STATE.WindowMaximized)
     chrome.setFullscreen(False)

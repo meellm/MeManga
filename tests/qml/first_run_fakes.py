@@ -1,5 +1,5 @@
 """The first run's view-model over a small controller for the dialog
-tests (S43): the real config of the test's home, an inline worker, a
+tests: the real config of the test's home, an inline worker, a
 probe that finds the browser components missing, an installer whose
 result the test sets, and a fake folder picker."""
 
@@ -34,7 +34,7 @@ def first_run(quick_services, config):
     ``quick_window``."""
     from memanga.gui.events import EventBus
     from memanga.gui.quick.core.tasks import Tasks
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.browser_install import BrowserInstallViewModel
     from memanga.gui.quick.viewmodels.first_run import FirstRunViewModel
 

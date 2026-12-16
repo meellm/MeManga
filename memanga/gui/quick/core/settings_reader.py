@@ -20,7 +20,7 @@ TAB = "reader"
 READ_ONLINE = "reader.read_online"
 READ_ONLINE_EVENT = "read_online_changed"
 
-# (value, label) per setting, the prototype's words.
+# (value, label) per setting, the design's words.
 MODE_LABELS = (("continuous", "Continuous scroll"), ("single", "Single page"),
                ("double", "Two-page spread"))
 DIRECTION_LABELS = (("rtl", "Right to left"), ("ltr", "Left to right"))

@@ -108,7 +108,7 @@ def _windowed(controller, nav=None, clock=None):
 
 def _ticking():
     """A clock the test moves (``now``): the same key pressed again
-    within a moment is held (S118)."""
+    within a moment is held."""
     now = [100.0]
     return now, lambda: now[0]
 
@@ -123,7 +123,7 @@ def test_activation_opens_the_session_and_writes_the_progress(controller):
     vm, session = _make(controller, nav)
     _activate(nav, "Berserk", "12")
     assert session.calls == [("open", "Berserk", "Berserk", "12", True)]
-    # Written once the chapter opened (S102), not when it is asked for.
+    # Written once the chapter opened, not when it is asked for.
     assert not controller.state.get_reading_progress("Berserk")
     session.show(OPEN, pages=pages(3))
     assert controller.state.get_reading_progress("Berserk")["last_chapter"] == "12"
@@ -146,7 +146,6 @@ def test_a_series_not_in_the_library_opens_nothing_and_writes_nothing(controller
     vm.close()
 
 
-# S102
 def test_a_chapter_that_failed_to_open_leaves_the_progress(controller):
     nav = FakeNav()
     vm, session = _make(controller, nav)
@@ -343,7 +342,7 @@ def test_page_image(controller):
     vm.close()
 
 
-# ── S52 ─────────────────────────────────────────────────────────────
+# ── The place in the chapter, failed pages ──────────────────────────
 
 R = Qt.Key.Key_R.value
 
@@ -437,7 +436,6 @@ def test_retry_never_raises(controller, monkeypatch, caplog):
     vm.close()
 
 
-# S101
 def test_retry_asks_the_session_first_then_the_window(controller):
     vm, session, window, loader = _reading(controller)
     asked, answers = [], [False, True]
@@ -456,7 +454,6 @@ def test_retry_asks_the_session_first_then_the_window(controller):
     vm.close()
 
 
-# S101
 def test_r_asks_the_session_first_then_the_pages_on_screen(controller):
     now, clock = _ticking()
     vm, session, window, loader = _reading(controller, clock=clock)
@@ -473,7 +470,7 @@ def test_r_asks_the_session_first_then_the_pages_on_screen(controller):
     vm.close()
 
 
-# ── S53: the layouts ────────────────────────────────────────────────
+# ── The layouts ────────────────────────────────────────────────
 
 _K = Qt.Key
 LEFT, RIGHT, SPACE = _K.Key_Left.value, _K.Key_Right.value, _K.Key_Space.value
@@ -539,7 +536,7 @@ def test_set_layout_never_raises(controller, monkeypatch, caplog):
     vm.close()
 
 
-# ── S54: reading options, use as default, reset, the notice ─────────
+# ── Reading options, use as default, reset, the notice ─────────
 
 # 11
 def test_set_option_stores_applies_and_announces_once(controller):
@@ -665,7 +662,7 @@ def test_leaving_and_another_chapter_hide_the_notice(controller):
     vm.close()
 
 
-# ── S55: zoom, the wheel, pinch and drag ────────────────────────────
+# ── Zoom, the wheel, pinch and drag ────────────────────────────
 
 PLUS, EQUAL, MINUS, ZERO = (_K.Key_Plus.value, _K.Key_Equal.value, _K.Key_Minus.value,
                             _K.Key_0.value)
@@ -856,14 +853,13 @@ def test_the_input_slots_never_raise(controller, monkeypatch, caplog):
     vm.close()
 
 
-# ── S56: the key map, wheel turns, click zones, mouse buttons ───────
+# ── The key map, wheel turns, click zones, mouse buttons ───────
 
 DOWN, UP = _K.Key_Down.value, _K.Key_Up.value
 LETTER = {name: getattr(_K, f"Key_{name}").value for name in "BWHONPGF"}
 F11 = _K.Key_F11.value
 
 
-# S56-11
 def test_reading_keys_turn_right_to_left(controller):
     vm, session, _window, _saves = _paged(controller, {"mode": "single"})
     assert (vm.layout, vm.direction, vm.viewIndex) == ("single", "rtl", 0)
@@ -906,7 +902,6 @@ def test_reading_keys_turn_left_to_right_and_page_up_lands_at_the_bottom(control
     vm.close()
 
 
-# S56-12
 def test_reading_keys_scroll_the_strip_as_the_users_move(controller):
     vm, session, window, _loader = _reading(controller)
     places = []
@@ -930,7 +925,6 @@ def test_reading_keys_scroll_the_strip_as_the_users_move(controller):
     vm.close()
 
 
-# S56-13 (TestPagedFit::test_fit_keys_change_and_remember_the_fit)
 def test_fit_keys_change_and_remember_the_fit(controller, caplog):
     now, clock = _ticking()
     vm, session, window, _saves = _paged(controller, {"mode": "single"}, clock=clock)
@@ -944,7 +938,7 @@ def test_fit_keys_change_and_remember_the_fit(controller, caplog):
         assert window.fit == fit and session.options["fit"] == fit
         assert controller.config.get("manga")[0]["reader_fit"] == fit
     assert seen == ["width", "height", "original", "page"]
-    # M4-3: each key says the fit in the View menu's words; the fit
+    # Each key says the fit in the View menu's words; the fit
     # already set changes nothing and says nothing new.
     vm.key(LETTER["W"], NONE, False)
     assert vm.noticeText == "Fit: Width"
@@ -965,10 +959,8 @@ def test_fit_keys_change_and_remember_the_fit(controller, caplog):
     vm.close()
 
 
-# S56-14: every letter of the map has a handler now (N and P since S57,
-# G since S58, F and F11 since S60). The fullscreen keys are used and
-# never turn, change the layout or the fit (S60:
-# test_reader_fullscreen_vm.py).
+# Every letter of the map has a handler. The fullscreen keys are used and
+# never turn, change the layout or the fit (test_reader_fullscreen_vm.py).
 def test_the_fullscreen_keys_are_used_and_never_turn(controller):
     now, clock = _ticking()
     vm, _session, _window, _saves = _paged(controller, {"mode": "single"}, clock=clock)
@@ -984,7 +976,6 @@ def test_the_fullscreen_keys_are_used_and_never_turn(controller):
     vm.close()
 
 
-# S56-15 (TestClicks::test_zones_follow_the_visual_direction)
 def test_zones_follow_the_visual_direction(controller):
     vm, session, _window, _saves = _paged(controller, {"mode": "single"})
     vm.clicked(90, 900, NONE)  # the left third reads forward right to left
@@ -1017,7 +1008,6 @@ def test_click_zones_off_and_continuous_never_turn(controller):
     vm.close()
 
 
-# S56-16 (test_mouse_back_and_forward_turn_but_never_cross, the turning part)
 def test_mouse_back_and_forward_turn(controller):
     vm, session, _window, _saves = _paged(controller, {"mode": "single"})
     vm.mouseTurn(1)
@@ -1036,7 +1026,6 @@ def test_mouse_back_and_forward_turn(controller):
     vm.close()
 
 
-# S56-17
 def test_the_paged_wheel_turns_at_the_edge(controller):
     options = {"mode": "single", "fit": "width", "direction": "ltr"}
     vm, session, window, places = _zooming(controller, options=options)
@@ -1063,7 +1052,6 @@ def test_a_notch_over_a_fitting_page_turns(controller):
     vm.close()
 
 
-# S56-18
 def test_click_zones_value(controller):
     vm, session = _make(controller)
     assert vm.clickZones is False
@@ -1081,7 +1069,7 @@ def test_click_zones_value(controller):
     vm.close()
 
 
-# M4-8: a paged chapter announces clickZones true with its first open
+# A paged chapter announces clickZones true with its first open
 # values (a false one in use came from the strip, which has none).
 def test_click_zones_hold_from_the_first_open(controller):
     nav = FakeNav()
@@ -1099,7 +1087,6 @@ def test_click_zones_hold_from_the_first_open(controller):
     vm.close()
 
 
-# S56-19
 def test_keys_clicks_and_buttons_never_raise(controller, monkeypatch, caplog):
     vm, _session, window, _saves = _paged(controller, {"mode": "single"})
 
@@ -1117,7 +1104,7 @@ def test_keys_clicks_and_buttons_never_raise(controller, monkeypatch, caplog):
     vm.close()
 
 
-# ── S59: the removals after reading at close ───────────────────────
+# ── The removals after reading at close ───────────────────────
 
 class FakeRemovals:
     def __init__(self, order, waiting=True):
@@ -1141,15 +1128,13 @@ def _closing(controller, monkeypatch, flushed=True, waiting=True):
     return vm, order
 
 
-# S59-19 (test_close_removes_before_the_final_state_flush)
 def test_close_removes_before_the_final_state_flush(controller, monkeypatch):
     vm, order = _closing(controller, monkeypatch)
     vm.close()
     assert order == ["session", "window", "flush", ("finish", True)]
 
 
-# S59-20 (test_closing_without_saving_the_settings_still_removes_the_chapter is
-# the controller's; here: a state that cannot be saved keeps the chapter)
+# A state that cannot be saved keeps the chapter.
 def test_close_with_a_failed_save_keeps_the_chapter(controller, monkeypatch):
     vm, order = _closing(controller, monkeypatch, flushed=False)
     vm.close()
@@ -1166,7 +1151,7 @@ def test_close_without_a_removal_saves_nothing_extra(controller, monkeypatch):
     assert order == ["session", "window", ("finish", True)]
 
 
-# ── S119: a size that changes while it is announced ────────────────────
+# ── A size that changes while it is announced ────────────────────
 
 def _deliveries(vm, nest=None):
     """What the view sees: ("geometry", depth, contentHeight) per size

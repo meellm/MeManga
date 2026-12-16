@@ -153,7 +153,7 @@ def install(quick_services, root, items=REMOTE, blocks=("anilist",)):
     services were made with (before the window is built); the dark
     theme."""
     from memanga.gui.quick.core.tracker_requests import TrackerRequests
-    from memanga.gui.quick.seams.add_by_name import FakeAddByName
+    from quick_fakes import FakeAddByName
     from memanga.gui.quick.viewmodels.tracker_import import TrackerImportViewModel
 
     config, state, session = make_session(root, items)

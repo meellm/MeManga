@@ -1,9 +1,7 @@
 """Issue #337 — the MangaDex cover lookup contacts MangaDex, so it must
 respect the user's choice: never while mangadex.org is turned off in
 Sources, and never with ``gui.mangadex_cover_fallback`` off. Covers the
-policy and the cover lookup; tests/unit/gui/quick/COVERAGE.md names the
-tests of each entry point (startup backfill, broken-cover repair, Add
-Manga and the Detail refresh after a rename).
+policy and the cover lookup.
 """
 
 from __future__ import annotations

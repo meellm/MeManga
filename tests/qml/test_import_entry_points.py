@@ -1,4 +1,4 @@
-"""Where "Import a list" opens from (S38: ST29, FR08, D9, D10) at 1100 x
+"""Where "Import a list" opens from at 1100 x
 750 in the dark theme: the Import row of Settings → Trackers, with or
 without a connected account, and the third card of the empty shelf,
 which no longer opens the Trackers tab."""

@@ -326,7 +326,7 @@ def _online_vm(controller, nav, seam, manual=True):
 
 
 def test_the_facts_and_hint_follow_reading_online(controller, nav):
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakeReadOnline
 
     seam = FakeReadOnline()
     vm = _online_vm(controller, nav, seam)
@@ -354,7 +354,7 @@ def test_the_facts_and_hint_follow_reading_online(controller, nav):
 
 
 def test_the_read_button_opens_the_next_chapter_online(controller, nav):
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakeReadOnline
 
     seam = FakeReadOnline()
     vm = _online_vm(controller, nav, seam, manual=False)
@@ -375,7 +375,7 @@ def test_the_read_button_opens_the_next_chapter_online(controller, nav):
 
 
 def test_the_chapter_list_gets_the_seam(controller, nav):
-    from memanga.gui.quick.seams.read_online import FakeReadOnline
+    from quick_fakes import FakeReadOnline
 
     seam = FakeReadOnline()
     vm = _online_vm(controller, nav, seam)
@@ -387,7 +387,7 @@ def test_the_chapter_list_gets_the_seam(controller, nav):
         vm.close()
 
 
-# ── S102: the newest chapter and what is really on this device ─────────
+# ── The newest chapter and what is really on this device ─────────
 
 def _held_worker(controller):
     """Background looks wait in ``jobs_submitted`` until the test runs them."""

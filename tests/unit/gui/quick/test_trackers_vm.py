@@ -1,5 +1,5 @@
-"""The tracker accounts view-model (``App.trackers``, S34: TR02, TR03,
-ST29, D10-D14): the rows and their buttons, the status request asked
+"""The tracker accounts view-model (``App.trackers``):
+the rows and their buttons, the status request asked
 while the tab is shown (only the latest answer applied), sending lines,
 one dialog at a time, the busy toast, a save that went on after its
 dialog closed, the Advanced section opening by itself, and the lifetime.
@@ -153,7 +153,7 @@ class Clipboard:
 
 
 def make(qapp, *, config=None, settings=False, blocks=None):
-    from memanga.gui.quick.platform.pickers import FakePickers
+    from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
 
     events, worker, service = Events(), Worker(), Service()

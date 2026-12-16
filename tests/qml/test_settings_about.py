@@ -1,8 +1,8 @@
-"""The About tab of the Settings page (S33: ST27, ST28) at 1100 x 750 in
+"""The About tab of the Settings page at 1100 x 750 in
 the application window, over the real draft with the application's
 fields, a fake config, background tasks run on demand, the real
 installer view-model with a stand-in probe, an injected clipboard and a
-fake copy timer: the prototype's boxes and no footer, the details list,
+fake copy timer: the design's boxes and no footer, the details list,
 the copy label that never moves the row, the selectable read-only paths,
 the scraper row of the Advanced tab and the Tab order."""
 
@@ -65,8 +65,8 @@ def about(quick_services, tmp_path):
     """The draft with the About tab's pieces faked, installed before the
     window is built."""
     from memanga.gui.quick.core.tasks import Tasks
-    from memanga.gui.quick.platform.pickers import FakePickers
-    from memanga.gui.quick.seams.scraper_updates import FakeScraperUpdates
+    from quick_fakes import FakePickers
+    from quick_fakes import FakeScraperUpdates
     from memanga.gui.quick.viewmodels.browser_install import BrowserInstallViewModel
     from memanga.gui.quick.viewmodels.scraper_updates import ScraperUpdatesViewModel
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
@@ -122,7 +122,7 @@ def _open(qtbot, quick_window, find, about):
 
 
 # 12
-def test_the_tab_follows_the_prototype(qtbot, about, quick_window, find, assert_quiet):
+def test_the_tab_keeps_its_measures(qtbot, about, quick_window, find, assert_quiet):
     page = _open(qtbot, quick_window, find, about)
     content = find(page, "settingsContent")
     cx, cy, cw, _ch = _box(content)

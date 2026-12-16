@@ -1,5 +1,5 @@
-"""A series' trackers on its page (``App.trackers.links``, S36: DT11,
-TR06, MO04, TR09): the card's rows for every pair state, the dialog's
+"""A series' trackers on its page (``App.trackers.links``):
+the card's rows for every pair state, the dialog's
 link steps, link and unlink through the service with every refusal, the
 replace question, closing while a job waits, Sync now, the series card
 with "Last synced", the tracker pages, and the found entries: a pick
@@ -20,8 +20,8 @@ import pytest
 from memanga.gui import tracker_texts as TT
 from memanga.gui.quick.core import settings_trackers as st
 from memanga.gui.quick.core.tracker_requests import TrackerRequests
-from memanga.gui.quick.seams.tracker_matches import (FakeTrackerMatches, Match,
-                                                      ServiceTrackerMatches)
+from memanga.gui.quick.seams.tracker_matches import Match, ServiceTrackerMatches
+from quick_fakes import FakeTrackerMatches
 from memanga.gui.quick.viewmodels import tracker_links as links_mod
 from memanga.gui.quick.viewmodels.trackers import TrackersViewModel
 from memanga.gui.tracker_service import Result

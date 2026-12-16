@@ -1,4 +1,4 @@
-"""The title bars with MeManga's own window chrome (S45) at 1100 x 750:
+"""The title bars with MeManga's own window chrome at 1100 x 750:
 the native mode draws nothing new; in custom mode a drag on the bar's
 empty part moves the window (not a small one, not one on a tab), a
 double click maximises, each resize border asks for its edges and none
@@ -59,7 +59,6 @@ def _drag(window, start, dx):
     QTest.mouseRelease(window, left, none, QPoint(start.x() + dx, start.y()))
 
 
-# S45 8
 def test_native_mode_draws_no_window_parts(quick_window, find, assert_quiet):
     from PySide6.QtCore import Qt
 
@@ -75,7 +74,6 @@ def test_native_mode_draws_no_window_parts(quick_window, find, assert_quiet):
     assert_quiet(quick_window)
 
 
-# S45 11
 def test_a_drag_on_the_empty_bar_moves_the_window(qtbot, custom, quick_window, find,
                                                   assert_quiet):
     from PySide6.QtCore import QPoint
@@ -98,7 +96,6 @@ def test_a_drag_on_the_empty_bar_moves_the_window(qtbot, custom, quick_window, f
     assert_quiet(quick_window)
 
 
-# S45 12
 def test_a_double_click_on_the_empty_bar_maximises(qtbot, custom, quick_window, find,
                                                    assert_quiet):
     from PySide6.QtCore import Qt
@@ -113,7 +110,6 @@ def test_a_double_click_on_the_empty_bar_maximises(qtbot, custom, quick_window, 
     assert_quiet(quick_window)
 
 
-# S45 13
 def test_each_resize_border_asks_for_its_edges(qtbot, custom, quick_window, find,
                                                assert_quiet):
     from PySide6.QtCore import Qt
@@ -149,7 +145,6 @@ def test_each_resize_border_asks_for_its_edges(qtbot, custom, quick_window, find
     assert_quiet(quick_window)
 
 
-# S45 15
 def test_the_reader_bar_ends_with_the_buttons(qtbot, custom, make_view, quick_window, find,
                                               named_items, assert_quiet):
     make_view("continuous")

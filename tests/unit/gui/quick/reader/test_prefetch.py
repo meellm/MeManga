@@ -68,7 +68,6 @@ def _numbers(worker):
     return [call["chapter"].number for call in worker.downloads]
 
 
-# S59-22
 def test_disabled_by_default_no_prefetch(setup, config):
     prefetch, manga, worker = setup(available=_avail(1, 2, 3), downloaded=["1"], enabled=False)
     assert config.reader_prefetch_enabled is False
@@ -76,7 +75,6 @@ def test_disabled_by_default_no_prefetch(setup, config):
     assert worker.downloads == [] and worker.checks == []
 
 
-# S59-23
 @pytest.mark.parametrize("mode", ["auto", None])
 def test_auto_mode_never_prefetches(setup, mode):
     prefetch, manga, worker = setup(mode=mode, available=_avail(1, 2, 3), downloaded=["1"])
@@ -84,7 +82,6 @@ def test_auto_mode_never_prefetches(setup, mode):
     assert worker.downloads == [] and worker.checks == []
 
 
-# S59-24
 def test_manual_mode_prefetches_immediate_next(setup):
     prefetch, manga, worker = setup(available=_avail(1, 2, 3, 4, 5), downloaded=["1", "2"])
     prefetch.run(manga, "2")
@@ -92,16 +89,12 @@ def test_manual_mode_prefetches_immediate_next(setup):
     assert worker.checks == []
 
 
-# S59-25 (test_next_already_downloaded_is_skipped)
 def test_the_next_chapter_already_downloaded_does_nothing(setup):
     prefetch, manga, worker = setup(available=_avail(1, 2, 3), downloaded=["1", "2"])
     prefetch.run(manga, "1")
     assert worker.downloads == [] and worker.checks == []
 
 
-# S59-26 (test_stale_cache_forces_lookup_then_prefetches_successor,
-# test_missing_cache_forces_one_correlated_lookup,
-# test_matching_fallback_queues_newly_cached_successor)
 def test_stale_cache_forces_lookup_then_prefetches_successor(setup, state):
     prefetch, manga, worker = setup(available=_avail(1, 2, 3, 4, 5), downloaded=["5"])
     prefetch.run(manga, "5")
@@ -123,7 +116,6 @@ def test_a_missing_cache_forces_the_lookup(setup):
     assert worker.checks == [([manga], True, f"{TITLE}:1")]
 
 
-# S59-27 (test_stale_cache_fallback_not_retried_after_empty_completion)
 def test_a_check_of_someone_else_is_ignored(setup):
     prefetch, manga, worker = setup(available=_avail(1), downloaded=["1"])
     prefetch.run(manga, "1")
@@ -140,7 +132,6 @@ def test_a_check_of_someone_else_is_ignored(setup):
     assert worker.downloads == [] and len(worker.checks) == 1
 
 
-# S59-28 (test_prefetch_twice_queues_once, test_failed_fallback_is_not_retried_for_same_chapter)
 def test_prefetch_twice_queues_once(setup):
     prefetch, manga, worker = setup(available=None)
     prefetch.run(manga, "1")
@@ -155,7 +146,6 @@ def test_one_check_waits_at_a_time(setup):
     assert len(worker.checks) == 1
 
 
-# S59-29 (test_offline_no_ops_prefetch, test_offline_no_ops_fallback_lookup)
 @pytest.mark.parametrize("available", [_avail(1, 2), None])
 def test_offline_no_ops_prefetch(setup, available):
     prefetch, manga, worker = setup(available=available, downloaded=["1"], online=False)
@@ -169,7 +159,6 @@ def test_no_network_object_means_online(setup):
     assert _numbers(worker) == ["2"]
 
 
-# S59-30
 def test_prefetch_resolves_labelled_successor(setup):
     prefetch, manga, worker = setup(available=_avail("1", "2 Part 1", "Chapter 3"),
                                     downloaded=["1"])
@@ -203,7 +192,6 @@ def test_next_entry():
     assert next_entry(state, TITLE, "1") is SKIP
 
 
-# S59-31
 def test_prefetch_uses_configured_delivery_settings(setup, config, state):
     config.set("delivery.output_format", "epub")
     config.set("delivery.naming_template", "custom-template")
@@ -231,7 +219,6 @@ def test_prefetch_uses_configured_delivery_settings(setup, config, state):
     assert call["delete_after_send"] is False and call["explicit"] is False
 
 
-# S59-32
 def test_prefetch_passes_shared_email_settings(setup, config):
     from memanga.email_settings import EmailSettings
 
@@ -260,7 +247,6 @@ def test_a_prefetch_reads_no_keyring(setup, config, keyring_reads):
     read_on_a_thread(call["app_password"], keyring_reads)
 
 
-# S59-33
 def test_an_entry_without_a_url_is_not_requested(setup):
     entries = _avail(1, 2)
     entries[1].update(url="", source_url="")
@@ -269,7 +255,6 @@ def test_an_entry_without_a_url_is_not_requested(setup):
     assert worker.downloads == []
 
 
-# S59-34
 def test_a_failing_worker_never_raises(setup):
     prefetch, manga, worker = setup(available=_avail(1, 2), downloaded=["1"], fail=True)
     prefetch.run(manga, "1")

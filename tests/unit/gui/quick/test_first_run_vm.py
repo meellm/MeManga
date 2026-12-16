@@ -1,5 +1,4 @@
-"""The first run (S43: FR04, FR05, FR06; the widget's
-``tests/unit/gui/test_first_run.py``): the notices one after another, a
+"""The first run: the notices one after another, a
 dialog of the user's first, the download folder, the browser question
 with skip, install, failure, retry, cancel and quit, a late probe, saves
 that fail, and the lifetime."""
@@ -18,7 +17,7 @@ from memanga.gui.quick.core import browser_install as install
 from memanga.gui.quick.core import first_run as steps
 from memanga.gui.quick.core.dialogs import Dialogs
 from memanga.gui.quick.core.download_location import CONFIRMED_KEY
-from memanga.gui.quick.platform.pickers import FakePickers
+from quick_fakes import FakePickers
 from memanga.gui.quick.viewmodels.browser_install import BrowserInstallViewModel
 from memanga.gui.quick.viewmodels.first_run import ASK_KIND, FOLDER_KIND, FirstRunViewModel
 

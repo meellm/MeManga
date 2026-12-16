@@ -224,7 +224,7 @@ def test_waiting_toast_shortens_the_current_one(toasts, clock):
     assert toasts.text == "Second"
 
 
-# ── on_close (S23: the undo offer ends with its toast) ─────────────
+# ── on_close (the undo offer ends with its toast) ─────────────
 
 def _closes():
     seen = []
@@ -305,7 +305,7 @@ def test_a_failing_on_close_is_logged(toasts, caplog):
                for r in caplog.records)
 
 
-# S27: the settings' long save and reset toasts.
+# The settings' long save and reset toasts.
 def test_a_given_duration_replaces_the_computed_one(toasts):
     toasts.show("Settings saved. The folder was created.", "warning", duration=10_000)
     assert toasts.durationMs == 10_000

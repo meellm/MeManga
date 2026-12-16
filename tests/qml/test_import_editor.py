@@ -1,4 +1,4 @@
-"""One import row in its editor (S38: D6, section 6.4) at 1100 x 750 in
+"""One import row in its editor at 1100 x 750 in
 the dark theme, over the import view-model and the engine's session over
 invented lists: each control is there exactly when its flag says, each
 press changes the row through the session, and the address field is

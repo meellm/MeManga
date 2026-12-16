@@ -5,9 +5,6 @@ one picker is open at a time: a call made while another is open returns
 "" at once (on Windows a picker runs a modal loop that stops the timers,
 so nothing should wait on a second one). The dialog belongs to the QML
 window through its window handle and is deleted after the call.
-
-``FakePickers`` hands out answers for tests; no test opens a native
-dialog.
 """
 
 from __future__ import annotations
@@ -118,25 +115,3 @@ class NativePickers:
         handle = dialog.windowHandle()
         if handle is not None:
             handle.setTransientParent(window)
-
-
-class FakePickers:
-    """Answers handed out in order ("" when none is left); ``calls``
-    records (kind, title, start, filters) of every call."""
-
-    def __init__(self, answers=()) -> None:
-        self.answers = list(answers)
-        self.calls: list[tuple[str, str, str, str]] = []
-
-    def _answer(self, kind: str, title: str, start: str, filters: str) -> str:
-        self.calls.append((kind, title, start, filters))
-        return self.answers.pop(0) if self.answers else ""
-
-    def choose_folder(self, title: str, start: str = "") -> str:
-        return self._answer("folder", title, start, "")
-
-    def open_file(self, title: str, start: str = "", filters: str = "") -> str:
-        return self._answer("open", title, start, filters)
-
-    def save_file(self, title: str, start: str = "", filters: str = "") -> str:
-        return self._answer("save", title, start, filters)

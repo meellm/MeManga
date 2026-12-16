@@ -1,5 +1,5 @@
-"""The General tab's view-model (``App.settings.general``, S28: ST05, ST06,
-ST07, ST08, ST09, MO07) over the real settings draft with the
+"""The General tab's view-model (``App.settings.general``)
+over the real settings draft with the
 application's fields, a fake config, a fake worker and fake pickers: the
 format with its image types, Browse, the directory hint, the preview, the
 save with its corrections and notices, the worker after a save. Ports the
@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from memanga.gui.quick.core import settings_general as general
-from memanga.gui.quick.platform.pickers import FakePickers
+from quick_fakes import FakePickers
 
 from .test_settings_general import GeneralConfig
 
@@ -249,7 +249,7 @@ def test_a_closed_settings_page_and_its_general_tab_go_with_the_last_reference(q
         gc.enable()
 
 
-# S45 6: the title bar switch over the window chrome rule.
+# The title bar switch over the window chrome rule.
 TITLE_BAR = "native_title_bar"
 HINT = "Takes effect the next time MeManga starts."
 FAILED_HINT = ("MeManga's own title bar did not work here last time. Turn this off to try it "
@@ -364,7 +364,6 @@ def test_a_reset_removes_the_title_bar_key(made):
         vm.close()
 
 
-# S45 6
 @pytest.mark.parametrize("platform, shown", [("linux", True), ("win32", True),
                                              ("darwin", True), ("freebsd", False)])
 def test_the_title_bar_row_is_there_only_where_a_title_bar_of_its_own_exists(

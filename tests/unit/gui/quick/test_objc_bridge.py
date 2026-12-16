@@ -1,4 +1,4 @@
-"""The Objective-C bridge of the macOS title bar (S47) against a fake
+"""The Objective-C bridge of the macOS title bar against a fake
 runtime library: a missing library, the per-call prototype and its
 arguments, a null receiver, selectors registered once; on a macOS
 runner the real runtime answers one harmless message."""
@@ -71,7 +71,6 @@ def _runtime(answer=0, classes=("NSObject",)):
     return runtime, lib, prototype
 
 
-# S47 1
 def test_load_raises_os_error_without_the_library():
     with pytest.raises(OSError):
         objc.load(find=lambda name: None, cdll=lambda path: pytest.fail("loaded"))
@@ -85,7 +84,6 @@ def test_load_types_the_runtime_functions():
     assert lib.sel_registerName.argtypes == [ctypes.c_char_p]
 
 
-# S47 2
 def test_send_casts_to_the_call_s_prototype_and_passes_the_arguments():
     runtime, lib, prototype = _runtime(answer=5)
     cls = runtime.cls("NSObject")
@@ -132,14 +130,12 @@ def test_responds_asks_respondsToSelector_with_a_boolean_result():
                     lib.objc_registered[b"setToolbarStyle:"])
 
 
-# S47 3
 def test_the_module_imports_without_the_library():
     assert callable(objc.load)
     assert not any(isinstance(value, type) and issubclass(value, ctypes.Structure)
                    for value in vars(objc).values())
 
 
-# S47 4
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS only")
 def test_the_real_runtime_answers_nsobject_class():
     runtime = objc.load()

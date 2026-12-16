@@ -51,7 +51,6 @@ def test_the_steps():
     assert half_step(50) == 40
 
 
-# S56-6 (TestSmartKeys::test_space_scrolls_the_page_then_turns)
 def test_space_scrolls_the_page_then_turns(reading):
     r = reading(TALL)
     window, turning = r.window, r.turning
@@ -74,7 +73,6 @@ def test_space_scrolls_the_page_then_turns(reading):
     assert r.turns == [1, 0]
 
 
-# S56-7 (TestPagedBoundary::test_held_keys_stop_at_the_first_and_last_view)
 def test_held_keys_stop_at_the_first_and_last_view(reading):
     r = reading(SINGLE)
     window, turning = r.window, r.turning
@@ -89,7 +87,6 @@ def test_held_keys_stop_at_the_first_and_last_view(reading):
     assert window.view_at() == 39 and r.turns == [39]
 
 
-# S56-8 (TestContinuousBoundary::test_page_keys_move_most_of_a_screen_and_arrows_stay)
 def test_page_keys_move_most_of_a_screen_and_arrows_stay(reading):
     r = reading()
     window, turning = r.window, r.turning
@@ -112,7 +109,6 @@ def test_page_keys_move_most_of_a_screen_and_arrows_stay(reading):
     assert turning.page_step(+1) is False and turning.smart_page(+1, KEY) is False
 
 
-# S56-9
 def test_edges_and_half_steps(reading):
     r = reading()
     window, turning = r.window, r.turning
@@ -128,7 +124,6 @@ def test_edges_and_half_steps(reading):
     assert turning.half(-1, KEY) is False
 
 
-# S56-10
 def test_first_and_last_view(reading):
     r = reading(SINGLE)
     window, turning = r.window, r.turning
@@ -142,7 +137,7 @@ def test_first_and_last_view(reading):
     assert r.turns == [39, 0]
 
 
-# ── S57: the chapter's edges ────────────────────────────────────────
+# ── The chapter's edges ────────────────────────────────────────
 
 class FakeBook(Book):
     """A chapter with neighbours, a clock the test moves and a record of
@@ -201,7 +196,6 @@ def _crossings(book):
     return [call for call in book.calls if isinstance(call, tuple) and call[0] == "cross"]
 
 
-# S57-6 (TestPagedBoundary::test_end_panel_then_a_calm_second_press_crosses)
 def test_end_panel_then_a_calm_second_press_crosses(booked):
     r = booked(SINGLE)
     window, turning, book = r.window, r.turning, r.book
@@ -230,7 +224,6 @@ def test_the_end_panel_waits_for_the_chapter_to_be_read(booked):
     assert book.calls == ["marked"] and window.boundary == "end"
 
 
-# S57-6 (test_restored_unread_last_view_marks_on_the_first_forward)
 def test_restored_unread_last_view_marks_on_the_first_forward(booked):
     r = booked(SINGLE)
     window, turning, book = r.window, r.turning, r.book
@@ -240,7 +233,6 @@ def test_restored_unread_last_view_marks_on_the_first_forward(booked):
     assert book.marked is True and window.boundary is None
 
 
-# S57-6 (test_backward_at_the_start_opens_the_previous_at_its_place)
 def test_backward_at_the_start_shows_the_start_panel_and_crosses(booked):
     r = booked(SINGLE)
     window, turning, book = r.window, r.turning, r.book
@@ -254,7 +246,6 @@ def test_backward_at_the_start_shows_the_start_panel_and_crosses(booked):
     assert r2.window.boundary is None
 
 
-# S57-6 (test_start_panel_leaves_forward_to_the_first_view)
 def test_start_panel_leaves_forward_to_the_first_view(booked):
     r = booked(TALL)
     window, turning = r.window, r.turning
@@ -264,7 +255,6 @@ def test_start_panel_leaves_forward_to_the_first_view(booked):
     assert window.boundary is None and window.view_at() == 0 and window.y == 0
 
 
-# S57-6 (test_held_keys_stop_at_the_first_and_last_view, now with neighbours)
 def test_held_keys_show_no_panel(booked):
     r = booked(SINGLE)
     window, turning, book = r.window, r.turning, r.book
@@ -274,7 +264,6 @@ def test_held_keys_show_no_panel(booked):
     assert turning.page_step(+1, REPEAT) is False and window.boundary is None
 
 
-# S57-6 (test_home_and_end_leave_a_panel_and_never_show_one)
 def test_home_and_end_leave_a_panel_and_never_show_one(booked):
     r = booked(SINGLE)
     window, turning, book = r.window, r.turning, r.book
@@ -290,7 +279,6 @@ def test_home_and_end_leave_a_panel_and_never_show_one(booked):
     assert window.boundary is None and window.view_at() == 0
 
 
-# S57-7 (TestClicks::test_zone_clicks_show_the_panel_and_never_cross)
 def test_pointer_turns_show_the_panel_and_never_cross(booked):
     r = booked(SINGLE)
     window, turning, book = r.window, r.turning, r.book
@@ -305,7 +293,6 @@ def test_pointer_turns_show_the_panel_and_never_cross(booked):
     assert window.boundary is None
 
 
-# S57-8 (TestSmartKeys: Space on a panel turns)
 def test_space_on_a_panel_turns(booked):
     r = booked(TALL)
     window, turning, book = r.window, r.turning, r.book
@@ -324,7 +311,6 @@ def _arms(book):
     return [call for call in book.calls if isinstance(call, tuple) and call[0] == "arm"]
 
 
-# S57-9 (TestContinuousBoundary::test_press_again_at_the_bottom_crosses)
 def test_press_again_at_the_bottom_crosses(booked):
     r = booked()
     window, turning, book = r.window, r.turning, r.book
@@ -340,7 +326,6 @@ def test_press_again_at_the_bottom_crosses(booked):
     assert _crossings(book) == [("cross", "13")] and turning.armed_at is None
 
 
-# S57-9 (test_arming_is_dropped: late, back)
 def test_arming_is_dropped_when_late_or_by_a_back_key(booked):
     r = booked()
     turning, book = r.turning, r.book
@@ -354,7 +339,6 @@ def test_arming_is_dropped_when_late_or_by_a_back_key(booked):
     assert turning.armed_at is None and "disarm" in book.calls
 
 
-# S57-9 (test_held_keys_end_and_wheel_never_arm_or_cross)
 def test_held_keys_and_end_never_arm(booked):
     r = booked()
     turning, book = r.turning, r.book

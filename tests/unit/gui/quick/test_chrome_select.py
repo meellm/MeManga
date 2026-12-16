@@ -1,4 +1,4 @@
-"""Which window chrome a run uses (S45): the decision over the
+"""Which window chrome a run uses: the decision over the
 environment switch, the setting (true, false or missing), a recorded
 failure, the start marker and the default of the platform and its window
 system; what the settings switch shows; a backend that cannot be made;
@@ -85,7 +85,6 @@ SESSIONS = ("xcb", "wayland", "windows", "cocoa", "offscreen", "")
 CHOICES = (None, False, True)
 
 
-# S45 1
 @pytest.mark.parametrize("platform", ["linux", "win32", "darwin", "freebsd"])
 def test_decide_over_every_row(platform):
     backend = platform in cs.BACKENDS
@@ -162,7 +161,6 @@ def test_the_switch_shows_what_the_next_start_uses(platform):
     assert cs.effective_native("win32", "windows", Config(), AppSettings()) is True
 
 
-# S45 2
 class Broken(WindowChrome):
     def __init__(self):
         raise RuntimeError("could not hook the window")
@@ -245,7 +243,6 @@ def test_make_returns_the_backend_and_sets_the_marker():
     assert type(kept) is WindowChrome and kept.fallback == ""
 
 
-# S45 3
 def test_the_marker_is_set_cleared_and_read():
     settings = AppSettings()
     assert cs.is_starting(settings) is False
@@ -310,7 +307,6 @@ def test_a_fallback_made_at_start_is_told_once(qapp):
     assert "missing" not in cs.FAILURE_TEXTS
 
 
-# S45 4
 @pytest.mark.parametrize("kind", ["move", "resize"])
 def test_a_refused_move_or_resize_is_recorded_and_told_once(qapp, kind):
     settings, told, seen = AppSettings(), [], []

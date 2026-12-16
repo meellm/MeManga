@@ -1,4 +1,4 @@
-"""The first run's browser components question (S43: FR06) over the
+"""The first run's browser components question over the
 first run's view-model with a stand-in installer: the three buttons and
 their places, the focus, Esc that skips, a failed install with its
 details, and Quit."""

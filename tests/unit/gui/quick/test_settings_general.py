@@ -1,5 +1,5 @@
-"""The General tab's settings as data (S28: ST05, ST06, ST07, ST08, ST09,
-MO07): loading, the directory check, the template's correction, the file
+"""The General tab's settings as data:
+loading, the directory check, the template's correction, the file
 name preview and the Kindle notice. Ports the General-tab tests of
 ``pages/test_pages.py::TestSettingsPage`` that concern the values."""
 
@@ -167,7 +167,6 @@ def test_kindle_notice_only_for_email_delivery_and_refused_formats():
         "Image folders (PNG) can't be sent to Kindle")
 
 
-# S45 6
 def test_the_system_title_bar_field_is_off_unless_set():
     config = GeneralConfig()
     assert "native_title_bar" not in config.data.get("gui", {})

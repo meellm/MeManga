@@ -1,4 +1,4 @@
-"""MeManga's own title bar on Linux (S45): frameless, custom mode, the
+"""MeManga's own title bar on Linux: frameless, custom mode, the
 window buttons and their insets while windowed, none in fullscreen; the
 backend is found by its path. A fake window, no QML engine."""
 
@@ -15,7 +15,6 @@ from .test_chrome_select import AppSettings, Config
 _STATE = Qt.WindowState
 
 
-# S45 5
 def test_linux_chrome_is_frameless_with_buttons_and_insets_while_windowed():
     chrome = LinuxChrome()
     assert chrome.mode == "custom"

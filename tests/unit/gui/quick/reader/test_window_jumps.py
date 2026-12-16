@@ -30,7 +30,6 @@ def window_of(qapp):
         each.window.shutdown()
 
 
-# S58-4
 def test_jump_to_view(window_of):
     s = window_of(SINGLE)
     window = s.window
@@ -40,7 +39,6 @@ def test_jump_to_view(window_of):
     assert window.jump_to_view(99) is True and window.view_at() == 39
 
 
-# S58-4 (TestJumpsNeverRead::test_a_jump_leaves_the_end_panel)
 def test_a_jump_leaves_the_end_panel(window_of):
     s = window_of(SINGLE)
     window = s.window
@@ -56,7 +54,6 @@ def test_the_strip_has_no_view_jump(window_of):
     assert window.jump_to_view(3) is False and window.y == 0
 
 
-# S58-5 (test_continuous_jump_puts_the_page_top_at_the_top)
 def test_continuous_jump_puts_the_page_top_at_the_top(window_of):
     s = window_of()
     window = s.window
@@ -82,7 +79,7 @@ def test_a_jump_in_a_paged_layout_is_no_page_jump(window_of):
     assert window.jump_to_page(3) is False and window.view_at() == 0
 
 
-# S58-5: a saved place still waiting is dropped
+# A saved place still waiting is dropped
 def test_a_jump_drops_a_saved_place_still_waiting(window_of):
     window = window_of().window
     window._start = Saved(anchor=Anchor(12, 0.4))  # still waiting for its page

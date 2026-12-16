@@ -1,4 +1,4 @@
-"""The Advanced tab's settings as data (S31: ST18, ST20, ST21, ST22):
+"""The Advanced tab's settings as data:
 loading, the refused time, threshold and command, the hints and the
 names of the scheduler's answers. Ports the value tests of the widget's
 scheduled-check, network, partial and post-processing groups in
@@ -68,7 +68,6 @@ def test_the_time_is_written_as_hh_mm():
     assert (config.get("cron.enabled"), config.get("cron.time")) == (True, "07:05")
 
 
-# 30 (S32: the value part)
 def test_the_cache_limit_loads_held_to_its_range_and_refuses_out_of_range():
     config = Config()
     config.set("gui.cover_cache_max_mb", 5)

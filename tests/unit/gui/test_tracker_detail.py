@@ -254,19 +254,15 @@ def every_text():
              facts(has_source=False), facts(held=2), facts(last_chapter="9"), facts(),
              facts(downloaded=1, last_chapter="9")]
     texts = [
-        tt.BLOCK_HEADING, tt.SYNC_HINT, tt.LINK_LABEL, tt.OPEN_LABEL, tt.UNLINK_LABEL,
-        tt.LINKING, tt.UNLINKING, tt.LINK_WAITING, tt.REPLACE_LABEL, tt.CHOOSE_SOURCE,
-        tt.CHOOSE_SOURCE_NAME, tt.NO_SOURCE_CHAPTERS, tt.MANUAL_HINT, tt.MANUAL_TOAST,
+        tt.LINKING, tt.UNLINKING, tt.LINK_WAITING,
+        tt.NO_SOURCE_CHAPTERS, tt.MANUAL_HINT, tt.MANUAL_TOAST,
         tt.pair_line(linked), tt.pair_state(linked),
-        tt.mode_not_changed("OSError"), tt.source_not_set("OSError"),
-        tt.baseline_not_saved("OSError"), tt.source_refused("not supported"),
-        tt.row_source_text(20),
+        tt.mode_not_changed("OSError"),
+        tt.baseline_not_saved("OSError"),
     ]
     for p in (ANILIST, MAL):
         texts += [
-            tt.link_name(p), tt.open_name(p), tt.unlink_name(p), tt.link_field_name(p),
-            tt.link_description(TITLE, p), tt.unlink_description(TITLE, p),
-            tt.open_description(TITLE, p, td.page_url(p, 7)),
+            tt.link_name(p), tt.unlink_name(p), tt.link_field_name(p),
             tt.link_intro(p), tt.replace_question(TITLE, p, 7, 8),
             tt.unlink_question(TITLE, p, True), tt.unlink_question(TITLE, p, False),
             tt.link_toast(p, {"changed": True, "replaced": None}),
@@ -279,8 +275,7 @@ def every_text():
                            "rollback_state", "rollback_config", "busy", "internal")),
         ]
     for f in hints:
-        texts += [tt.mode_hint(f), tt.mode_toast(f), tt.source_set_text(f),
-                  tt.choose_source_description(TITLE, f)]
+        texts += [tt.mode_hint(f), tt.mode_toast(f), tt.source_set_text(f)]
     return texts
 
 

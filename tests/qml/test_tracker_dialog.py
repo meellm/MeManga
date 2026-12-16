@@ -1,4 +1,4 @@
-"""The tracker dialog (S34: D3-D12) at 1100 x 750 in the dark theme over
+"""The tracker dialog at 1100 x 750 in the dark theme over
 the accounts view-model with a fake tracker service: the panel's place,
 each step's body and footer buttons, the pasted text leaving its field,
 and where the focus starts on each step. Names, ids and tokens are
@@ -52,7 +52,7 @@ def _post(trackers, rid, step, **data):
     trackers.deliver()
 
 
-def test_the_panel_follows_the_prototype(qtbot, trackers, quick_window, find,  # noqa: F811
+def test_the_panel_keeps_its_measures(qtbot, trackers, quick_window, find,  # noqa: F811
                                          assert_quiet):
     dialog = _open(qtbot, quick_window, find, trackers)
     panel = find(dialog, "dialogPanel")

@@ -13,11 +13,8 @@ from typing import Any, Dict, Optional
 
 from .tracker_texts import LABELS, label, status_words
 
-HEADERS = ("Import", "Title", "On your lists", "Result", "Source", "Auto-download")
 NO_SOURCE = "None"
 KEPT = "Not changed"
-MANUAL_ONLY = "Manual only"
-NO_CONTROL = "—"
 
 # Local statuses a new series gets, in words.
 _LOCAL_STATUS = {
@@ -58,22 +55,6 @@ _EDIT_REFUSALS = {
 }
 # Refusals of an edit that name a tracker when the row has one.
 _LINK_REFUSALS = frozenset({"series_linked", "series_twice"})
-# Codes a front end does not offer (a fixed row, a follow or link outside
-# the row's own, a wrong value type): one plain sentence, as for a row the
-# plan does not have and for any code not known here.
-NOT_OFFERED = frozenset(
-    {
-        "follow",
-        "fixed",
-        "link_candidate",
-        "title_type",
-        "title_not_used",
-        "source_type",
-        "source_not_used",
-        "field",
-        "status_unknown",
-    }
-)
 CANNOT_CHANGE = "That change cannot be made to this row."
 BUSY_TEXT = "The import is running. Nothing can be changed now."
 # An Import refused for a reason no edit can cure and with no sentence of
@@ -100,8 +81,6 @@ _REFUSED_IMPORT = {
     "load_error": "The library files could not be read. Nothing was changed.",
     "files": "The library files could not be read. Nothing was changed.",
 }
-# Refusals only a new read can cure.
-NEEDS_NEW_READ = frozenset(_REFUSED_IMPORT)
 
 ROLLBACK_STATE_TEXT = (
     "The import failed and the tracker details could not be put back. The "
@@ -193,27 +172,6 @@ def source_text(view: Any) -> str:
     return view.source_host or NO_SOURCE
 
 
-# Words beside a blocked auto-download box, so blocked and off differ by
-# text and not by colour.
-_BLOCKED_WORDS = {
-    "auto_not_selected": "Not imported",
-    "auto_no_source": "No source yet",
-    "auto_no_progress": "No progress yet",
-}
-BLOCKED_OTHER = "Not available"
-
-
-def auto_cell_text(view: Any) -> str:
-    """Column 5's text; the check box itself is the model's."""
-    if view.auto == "manual_only":
-        return MANUAL_ONLY
-    if view.auto == "absent":
-        return KEPT if keeps_series(view) else NO_CONTROL
-    if view.auto == "blocked":
-        return _BLOCKED_WORDS.get(view.auto_issue, BLOCKED_OTHER)
-    return ""
-
-
 def dropped_text(view: Any) -> str:
     return (
         f"Dropped on {label(view.follow)}: imported as Plan to read, manual only."
@@ -301,7 +259,7 @@ def edit_refusal_text(code: Optional[str], provider: Any = None) -> str:
         if not known:
             return "Two rows would link the same series on one tracker."
         return f"Two rows would link the same series on {label(provider)}."
-    return _EDIT_REFUSALS.get(code or "", CANNOT_CHANGE)  # NOT_OFFERED, no_row, unknown
+    return _EDIT_REFUSALS.get(code or "", CANNOT_CHANGE)  # a code no front end offers, no_row, unknown
 
 
 def refused_import_text(code: Optional[str], provider: Any = None) -> str:
@@ -383,15 +341,11 @@ def totals_text(totals: Dict[str, int]) -> str:
 
 # ── The import dialog and the source chooser ────────────────────────────
 
-IMPORT_LABEL = "Import from trackers…"
-IMPORT_NAME = "Import from trackers"
-IMPORT_TITLE = "Import from trackers"
 START_TEXT = (
     "This reads your lists. Nothing is added until you press Import, and an "
     "import never sends anything to a tracker."
 )
 READING_HINT = "A long list takes a while. Nothing is stored."
-FILTER_PENDING = "The filter above is not applied yet."
 BULK_UNDONE_TEXT = "Nothing was selected."
 MOVED_TEXT = "The row it is about is selected now."
 LINK_NOTE = (
@@ -428,10 +382,8 @@ RESULT_NOTHING_SENT = "Nothing was sent to a tracker and no check was started."
 RESULT_LINES = 200
 
 # Source chooser.
-CHOOSER_TITLE = "Choose a source"
 NO_SOURCES_TEXT = "No source is enabled for search. Enable some on the Sources page."
 OFFLINE_TEXT = "You are offline. Nothing was searched."
-NO_RESULTS_TEXT = "No result. The row keeps no source unless you paste an address."
 STOPPED_TEXT = "The search was stopped."
 # Results kept per source and in all; further ones are counted, not shown.
 PER_SOURCE = 5
@@ -588,7 +540,3 @@ def search_progress(done: int, total: int, results: int, failed: int,
     if dropped:
         text += f" · {dropped} more not shown"
     return text
-
-
-def result_line(result: Dict[str, Any]) -> str:
-    return f"{result.get('title')} — {result.get('source')} — {result.get('url')}"

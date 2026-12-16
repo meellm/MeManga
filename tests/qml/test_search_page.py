@@ -1,8 +1,8 @@
-"""The Search page (S17) at 1100 x 750, light, over the real view-model
+"""The Search page at 1100 x 750, light, over the real view-model
 with a fake worker: the top block, searching by Return and by the button,
 the busy and finished states, the result rows, "In library", Ctrl+K and
 Ctrl+F, offline, the Sources pill, Tab order, a streamed row keeping
-focus, and dark at 900 x 600; (S18) the Language pill and its panel, the
+focus, and dark at 900 x 600; the Language pill and its panel, the
 recent chips and the failure panel."""
 
 from __future__ import annotations
@@ -90,7 +90,7 @@ def languages(request, searching, quick_services):
     default selection holds switches every source on. Ask for it before
     ``page``."""
     from memanga.gui.quick.seams import Seams
-    from memanga.gui.quick.seams.languages import FakeLanguages
+    from quick_fakes import FakeLanguages
     from memanga.search import compute_search_sources
 
     count = getattr(request, "param", 2)
@@ -148,7 +148,7 @@ def _focused_name(quick_window):
 
 
 # 30
-def test_the_top_follows_the_prototype(page, quick_window, find, assert_quiet):
+def test_the_top_keeps_its_measures(page, quick_window, find, assert_quiet):
     assert _box(find(page, "searchHeadingBox")) == pytest.approx((90, 90, 920, 60), abs=1)
     assert find(page, "searchHeading").property("font").pixelSize() == 60
     sub = find(page, "searchSubLine")
@@ -213,7 +213,7 @@ def test_the_busy_state(qtbot, page, searching, quick_window, find, assert_quiet
 
 
 # 33
-def test_rows_follow_the_prototype(qtbot, page, searching, quick_window, find, named_items,
+def test_rows_keep_their_measures(qtbot, page, searching, quick_window, find, named_items,
                                    assert_quiet):
     _results(searching, "Alpha", "Beta", "Gamma")
     summary = find(page, "searchSummary")
@@ -422,7 +422,7 @@ def test_dark_and_narrow_have_no_overlap(qtbot, page, searching, quick_window, f
     assert_quiet(quick_window)
 
 
-# ── S18 ─────────────────────────────────────────────────────────────
+# ── The Language pill, the recent chips, the failure panel ──────────
 
 
 def _panel(page):

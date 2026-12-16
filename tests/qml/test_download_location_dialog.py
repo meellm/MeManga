@@ -1,4 +1,4 @@
-""""Where should downloads go?" (S43: FR05) over the first run's
+""""Where should downloads go?" over the first run's
 view-model and the real config: the layout, the focus and the folder,
 Enter and "Use this folder", the reason a folder cannot be used, Browse,
 and the ways out."""

@@ -1,5 +1,5 @@
-"""The Data section's view-model (``App.settings.data``, S32: ST23, ST24,
-ST25, ST26) over a real controller, config, state and bus, the real
+"""The Data section's view-model (``App.settings.data``)
+over a real controller, config, state and bus, the real
 dialog stack, fake pickers, a fake cover cache and fake trackers: the
 backup export and the two imports (checked first, a replace asked about,
 the write held back while the trackers work), the cache size, its limit
@@ -23,8 +23,8 @@ from memanga.gui.quick.core.backup_io import NOT_JSON
 from memanga.gui.quick.core.dialogs import Dialogs
 from memanga.gui.quick.core.errors import summarize_error
 from memanga.gui.quick.core.tasks import Tasks
-from memanga.gui.quick.platform.pickers import FakePickers
-from memanga.gui.quick.seams.read_online import FakeReadOnline
+from quick_fakes import FakePickers
+from quick_fakes import FakeReadOnline
 from memanga.gui.quick.viewmodels import settings_data as data
 from memanga.gui.quick.viewmodels.browser_install import BrowserInstallViewModel
 from memanga.gui.tracker_service import EVENT_IDLE

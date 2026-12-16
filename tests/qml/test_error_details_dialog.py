@@ -1,6 +1,6 @@
-"""The error details dialog (S26: NT03) at 1100 x 750, light, over the
+"""The error details dialog at 1100 x 750, light, over the
 real view-model with a fake clipboard: the notice, the message, the
-masked text and the hint in the prototype's box, Copy / Copied, Tab out of
+masked text and the hint in the design's box, Copy / Copied, Tab out of
 the text box, Esc and Enter."""
 
 from __future__ import annotations

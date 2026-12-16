@@ -62,7 +62,7 @@ def test_pan_moves_the_other_way_from_its_start():
     assert pan.active is False
 
 
-# ── S56: the key map, the click zones, the paged wheel ──────────────
+# ── The key map, the click zones, the paged wheel ──────────────
 
 _K = Qt.Key
 _M = Qt.KeyboardModifier
@@ -115,7 +115,6 @@ KEY_MAP = [
 ]
 
 
-# S56-1
 @pytest.mark.parametrize("key, modifiers, ltr, rtl, strip", KEY_MAP)
 def test_the_key_map(key, modifiers, ltr, rtl, strip):
     def action(paged, direction):
@@ -140,7 +139,7 @@ def test_held_keys_read_and_letters_wait():
         assert held(key) is None
 
 
-# S118: a key repeated within a moment is held, whatever its flag says
+# A key repeated within a moment is held, whatever its flag says
 N, P = _K.Key_N.value, _K.Key_P.value
 
 
@@ -180,7 +179,6 @@ def test_the_never_held_keys_are_the_letters_f11_and_escape():
                           _K.Key_F11.value, _K.Key_Escape.value}
 
 
-# S56-2
 def test_the_click_zones():
     assert zone(90, 900) == -1
     assert zone(450, 900) == 0
@@ -195,7 +193,6 @@ def _feed(wheel, dy, now, dx=0, can_forward=False, can_back=False):
     return wheel.feed(dx, dy, now, can_forward=can_forward, can_back=can_back)
 
 
-# S56-3 (TestPagedWheel::test_wheel_turns_once_per_notch_and_once_per_fine_gesture)
 def test_wheel_turns_once_per_notch_and_once_per_fine_gesture():
     wheel = PagedWheel()
     assert _feed(wheel, -120, 0.0) == "forward"
@@ -208,7 +205,6 @@ def test_wheel_turns_once_per_notch_and_once_per_fine_gesture():
     assert _feed(wheel, 120, 9.0) == "back"
 
 
-# S56-4
 def test_wheel_stops_at_the_page_edge_and_turns_after_a_pause():
     wheel = PagedWheel()
     assert _feed(wheel, -120, 0.0, can_forward=True) == "scroll"
@@ -221,7 +217,6 @@ def test_wheel_stops_at_the_page_edge_and_turns_after_a_pause():
     assert _feed(wheel, 0, 2.0) == "scroll"  # pixels only: no angle to count
 
 
-# S56-5
 def test_horizontal_wheel_never_turns():
     wheel = PagedWheel()
     for i in range(3):
