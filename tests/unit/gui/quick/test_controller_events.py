@@ -211,6 +211,14 @@ class TestKindleSentNotification:
         assert note["type"] == "kindle"
         assert note["message"] == "Sent to Kindle: ch71.pdf — local copy deleted"
 
+    @pytest.mark.parametrize("path", [
+        "C:\\Users\\me\\Manga\\Vinland Saga\\ch71.pdf",
+        "C:\\Manga/Vinland Saga\\ch71.pdf",
+    ])
+    def test_sent_names_the_file_of_a_windows_path(self, path):
+        note = self._notes({**self._SENT, "path": path})
+        assert note["message"] == "Sent to Kindle: ch71.pdf"
+
     def test_sent_but_delete_failed_is_a_warning_with_details(self):
         error = "[Errno 13] Permission denied: 'ch71.pdf'"
         note = self._notes({**self._SENT, "local_copy": "kept",

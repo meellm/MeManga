@@ -1017,14 +1017,13 @@ def cmd_set_status(args):
     """Set manga status (reading, plan, on-hold, dropped, completed).
 
     Deprecated by issue #348: `edit TARGET --status STATUS` replaces it.
-    Kept for one release, hidden from help and completion; stdout and
+    Still works, hidden from help and completion; stdout and
     exit codes are unchanged so existing scripts keep working.
     """
     import shlex
 
     sys.stderr.write(
-        "warning: 'memanga set' is deprecated and will be removed in the next "
-        "release; use: memanga edit "
+        "warning: 'memanga set' is deprecated; use: memanga edit "
         f"{shlex.quote(args.target)} --status {shlex.quote(args.status)}\n"
     )
     manga_list = config.get("manga", [])
@@ -2646,7 +2645,7 @@ def cmd_config(args):
             default=config.get("email.kindle_email", "")
         )
         sender_email = Prompt.ask(
-            "Sender Gmail",
+            "Sender email",
             default=config.get("email.sender_email", "")
         )
 
@@ -4744,11 +4743,10 @@ Examples:
 
     # set: deprecated by issue #348 in favour of `edit TARGET --status`.
     # Registered without help= so it stays out of the command list and the
-    # completion script; it still runs for one release.
+    # completion script; it still runs.
     p_set = subparsers.add_parser(
         "set",
-        description="Deprecated: use 'memanga edit TARGET --status STATUS'. "
-                    "'set' will be removed in the next release.",
+        description="Deprecated: use 'memanga edit TARGET --status STATUS' instead.",
     )
     p_set.add_argument("target", help="Manga title, or #N for its number in 'memanga list'")
     p_set.add_argument("status", choices=VALID_STATUSES, help="New status")
@@ -5345,7 +5343,7 @@ Examples:
             "Print a completion script for SHELL to stdout. Only bash is\n"
             "supported for now.\n\n"
             "Load it for the current session, or add the line to ~/.bashrc:\n"
-            "  source <(memanga completion bash)"
+            '  eval "$(memanga completion bash)"'
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

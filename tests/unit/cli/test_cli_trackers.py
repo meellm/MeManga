@@ -2013,3 +2013,15 @@ def test_a_fault_in_the_drain_after_read(run_cli, cfg_dir, remote, reading, monk
     if code == 0:
         assert ("Tracker update not sent (internal error: RuntimeError); it stays "
                 "queued.") in err
+
+
+@pytest.mark.parametrize("count, word, text", [
+    (1, "series", "1 series"),
+    (2, "series", "2 series"),
+    (2, "series link", "2 series links"),
+    (1, "day", "1 day"),
+    (2, "day", "2 days"),
+])
+def test_plural(count, word, text):
+    # "series" is its own plural.
+    assert cli_trackers._plural(count, word) == text

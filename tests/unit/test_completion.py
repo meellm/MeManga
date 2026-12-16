@@ -60,6 +60,12 @@ class TestScript:
         assert out.endswith("\n")
         assert "complete -o default -F _memanga memanga" in out
 
+    def test_script_says_to_load_it_with_eval(self, parser):
+        # `source <(...)` reads nothing on the bash that macOS ships.
+        out = completion.script("bash", parser)
+        assert out.splitlines()[1] == (
+            '# Load it with:  eval "$(memanga completion bash)"')
+
     @pytest.mark.parametrize("shell", ["zsh", "fish", "powershell"])
     def test_unsupported_shell_raises(self, parser, shell):
         with pytest.raises(ValueError):

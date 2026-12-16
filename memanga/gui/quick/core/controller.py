@@ -371,7 +371,8 @@ class AppController(QObject):
                                 data.get("delete_error") or "Unknown error",
                                 ntype="warn")
             return
-        message = f"Sent to Kindle: {data.get('path', '').split('/')[-1]}"
+        name = str(data.get("path", "")).replace("\\", "/").rsplit("/", 1)[-1]
+        message = f"Sent to Kindle: {name}"
         if local_copy == "deleted":
             message += " — local copy deleted"
         self.notifier.add("kindle", message)

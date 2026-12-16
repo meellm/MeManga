@@ -1294,7 +1294,10 @@ class TestConfigKeys:
         # Issue #345: no default on purpose; unset keeps "all" for configs
         # that already used email delivery. The title bar: unset is the
         # system's own default, true and false are the user's choice.
-        unset = {"email.kindle_scope", "gui.native_title_bar"}
+        # The layouts and online reading: unset until the desktop app or
+        # `config set` writes them.
+        unset = {"email.kindle_scope", "gui.native_title_bar",
+                 "gui.view_mode", "gui.reader_view_mode", "reader.read_online"}
         for key in CONFIG_KEYS:
             if key in unset:
                 assert cfg.get(key) is None, key
@@ -1676,6 +1679,9 @@ class TestReaderOptionKeys:
         ("reader.strip_width", "window", "window"),
         ("reader.page_gap", "small", "small"),
         ("reader.click_zones", "no", False),
+        ("reader.read_online", "off", False),
+        ("gui.reader_view_mode", "double", "double"),
+        ("gui.view_mode", "list", "list"),
     ])
     def test_set_accepts_valid_values(self, key, text, expected):
         from memanga.config import parse_config_value
@@ -1690,6 +1696,9 @@ class TestReaderOptionKeys:
         ("reader.strip_width", "huge"),
         ("reader.page_gap", "large"),
         ("reader.click_zones", "sometimes"),
+        ("reader.read_online", "maybe"),
+        ("gui.reader_view_mode", "webtoon"),
+        ("gui.view_mode", "table"),
     ])
     def test_set_refuses_invalid_values(self, key, text):
         from memanga.config import parse_config_value

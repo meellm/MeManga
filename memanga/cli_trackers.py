@@ -86,7 +86,10 @@ def _warn(message: str) -> None:
 
 
 def _plural(count: int, word: str) -> str:
-    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+    """``1 day``, ``2 days``; "series" is its own plural."""
+    if count == 1 or word == "series":
+        return f"{count} {word}"
+    return f"{count} {word}s"
 
 
 # ── Status ──────────────────────────────────────────────────────────────

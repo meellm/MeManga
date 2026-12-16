@@ -305,20 +305,16 @@ KEYS: Dict[str, KeyDoc] = {
         desktop="Settings → General",
         missing="While it is missing, MeManga picks for your system."),
     "gui.view_mode": KeyDoc(
-        "Layout of the library in the desktop app. `memanga config set` "
-        "does not accept this key.",
+        "Layout of the library in the desktop app.",
         desktop="the Grid view and List view buttons of the Library page",
-        kind="one of `grid`, `list`",
         missing="Missing until you switch the layout; `grid` is used."),
     "gui.reader_view_mode": KeyDoc(
         "Reader layout for a manga without a layout of its own. A layout "
         "chosen in the reader is stored with the manga; this key is "
         "written by Layout in Settings → Reader, by \"Use as default for all "
         "series\" in the reader's View options, and when that manga is no "
-        "longer in the library. `memanga config set` does not accept this "
-        "key.",
+        "longer in the library.",
         desktop="Settings → Reader",
-        kind="one of `continuous`, `single`, `double`",
         missing=(
             "While it is missing, `continuous` is used, or `double` when "
             "`gui.reader_dual_page` is `true`.")),
@@ -377,10 +373,8 @@ KEYS: Dict[str, KeyDoc] = {
         desktop="Settings → Reader"),
     "reader.read_online": KeyDoc(
         "Let the desktop app open a chapter that is not downloaded by reading "
-        "it from its source while the network is up. `memanga config set` "
-        "does not accept this key.",
+        "it from its source while the network is up.",
         desktop="Settings → Reader",
-        kind="`true` or `false`",
         missing="Missing until it is changed; chapters can be read online."),
 
     # ── MangaDex ───────────────────────────────────────────────────────
@@ -692,6 +686,9 @@ def _change_text(key: str) -> str:
                         " with `-`)")
         else:
             ways.append(_code(f"memanga config set {key} VALUE"))
+    elif doc.desktop and not doc.commands and not doc.managed:
+        # No command changes it: the file is the other way.
+        ways.append("by editing `config.yaml`")
     if not ways:
         if doc.managed:
             return "MeManga sets it; leave it as it is."

@@ -26,7 +26,7 @@ Only one of `--verbose` and `--quiet` can be given.
 - [`memanga add`](#memanga-add): Add a manga to track
 - [`memanga remove`](#memanga-remove): Remove a manga
 - [`memanga edit`](#memanga-edit): Edit a manga's sources, title, status, mode, Kindle toggle or fallback delay
-- [`memanga set`](#memanga-set): Deprecated: use 'memanga edit TARGET --status STATUS'.
+- [`memanga set`](#memanga-set): Deprecated: use 'memanga edit TARGET --status STATUS' instead.
 - [`memanga read`](#memanga-read): Mark chapters of a manga as read
 - [`memanga unread`](#memanga-unread): Mark chapters of a manga as unread
 - [`memanga path`](#memanga-path): Print the download folder of a manga
@@ -148,7 +148,7 @@ Only one of `--kindle` and `--no-kindle` can be given.
 memanga set target {reading,plan,on-hold,dropped,completed}
 ```
 
-Deprecated: use 'memanga edit TARGET --status STATUS'. 'set' will be removed in the next release.
+Deprecated: use 'memanga edit TARGET --status STATUS' instead.
 
 **Arguments**
 
@@ -369,7 +369,7 @@ Print one setting's value.
 memanga config get KEY
 ```
 
-KEY is one of: delivery.mode, delivery.download_dir, delivery.delete_after_send, delivery.output_format, delivery.naming_template, delivery.post_processing.enabled, delivery.post_processing.command, delivery.post_processing.fail_on_error, email.kindle_email, email.sender_email, email.smtp_server, email.smtp_port, email.smtp_tls, email.smtp_timeout, email.max_email_mb, email.app_password, email.kindle_scope, cron.enabled, cron.time, gui.sort_by, gui.auto_check, gui.auto_check_interval, gui.reader_prefetch_next, gui.network_check, gui.network_check_hosts, gui.mangadex_cover_fallback, gui.search_chapter_counts, gui.cover_cache_max_mb, gui.native_title_bar, reader.remove_after_read, reader.direction, reader.fit, reader.cover_alone, reader.strip_width, reader.page_gap, reader.click_zones, mangadex.data_saver, mangadex.removed_group_ids, partial_chapters.enabled, partial_chapters.threshold_percent, trackers.auto_sync, trackers.anilist.client_id, trackers.mal.client_id, trackers.mal.redirect_uri
+KEY is one of: delivery.mode, delivery.download_dir, delivery.delete_after_send, delivery.output_format, delivery.naming_template, delivery.post_processing.enabled, delivery.post_processing.command, delivery.post_processing.fail_on_error, email.kindle_email, email.sender_email, email.smtp_server, email.smtp_port, email.smtp_tls, email.smtp_timeout, email.max_email_mb, email.app_password, email.kindle_scope, cron.enabled, cron.time, gui.sort_by, gui.auto_check, gui.auto_check_interval, gui.reader_prefetch_next, gui.network_check, gui.network_check_hosts, gui.mangadex_cover_fallback, gui.search_chapter_counts, gui.cover_cache_max_mb, gui.native_title_bar, gui.view_mode, gui.reader_view_mode, reader.remove_after_read, reader.direction, reader.fit, reader.cover_alone, reader.strip_width, reader.page_gap, reader.click_zones, reader.read_online, mangadex.data_saver, mangadex.removed_group_ids, partial_chapters.enabled, partial_chapters.threshold_percent, trackers.auto_sync, trackers.anilist.client_id, trackers.mal.client_id, trackers.mal.redirect_uri
 
 **Arguments**
 
@@ -383,7 +383,7 @@ Change one setting.
 memanga config set KEY [VALUE]
 ```
 
-KEY is one of: delivery.mode, delivery.download_dir, delivery.delete_after_send, delivery.output_format, delivery.naming_template, delivery.post_processing.enabled, delivery.post_processing.command, delivery.post_processing.fail_on_error, email.kindle_email, email.sender_email, email.smtp_server, email.smtp_port, email.smtp_tls, email.smtp_timeout, email.max_email_mb, email.app_password, email.kindle_scope, cron.enabled, cron.time, gui.sort_by, gui.auto_check, gui.auto_check_interval, gui.reader_prefetch_next, gui.network_check, gui.network_check_hosts, gui.mangadex_cover_fallback, gui.search_chapter_counts, gui.cover_cache_max_mb, gui.native_title_bar, reader.remove_after_read, reader.direction, reader.fit, reader.cover_alone, reader.strip_width, reader.page_gap, reader.click_zones, mangadex.data_saver, mangadex.removed_group_ids, partial_chapters.enabled, partial_chapters.threshold_percent, trackers.auto_sync, trackers.anilist.client_id, trackers.mal.client_id, trackers.mal.redirect_uri. For email.app_password pass '-' and send the value on stdin, or omit VALUE on a terminal to be prompted.
+KEY is one of: delivery.mode, delivery.download_dir, delivery.delete_after_send, delivery.output_format, delivery.naming_template, delivery.post_processing.enabled, delivery.post_processing.command, delivery.post_processing.fail_on_error, email.kindle_email, email.sender_email, email.smtp_server, email.smtp_port, email.smtp_tls, email.smtp_timeout, email.max_email_mb, email.app_password, email.kindle_scope, cron.enabled, cron.time, gui.sort_by, gui.auto_check, gui.auto_check_interval, gui.reader_prefetch_next, gui.network_check, gui.network_check_hosts, gui.mangadex_cover_fallback, gui.search_chapter_counts, gui.cover_cache_max_mb, gui.native_title_bar, gui.view_mode, gui.reader_view_mode, reader.remove_after_read, reader.direction, reader.fit, reader.cover_alone, reader.strip_width, reader.page_gap, reader.click_zones, reader.read_online, mangadex.data_saver, mangadex.removed_group_ids, partial_chapters.enabled, partial_chapters.threshold_percent, trackers.auto_sync, trackers.anilist.client_id, trackers.mal.client_id, trackers.mal.redirect_uri. For email.app_password pass '-' and send the value on stdin, or omit VALUE on a terminal to be prompted.
 
 **Arguments**
 
@@ -964,7 +964,7 @@ Print a completion script for SHELL to stdout. Only bash is
 supported for now.
 
 Load it for the current session, or add the line to ~/.bashrc:
-  source <(memanga completion bash)
+  eval "$(memanga completion bash)"
 ```
 
 **Arguments**
