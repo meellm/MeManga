@@ -202,13 +202,13 @@ downloaded yet when you finish the current one. With **Settings → Reader →
 Prefetch the next chapter while reading** turned on, MeManga downloads the
 next chapter in the background while you read, so **Next** keeps working.
 
-This setting is off by default. In v0.6.0 it is under **Settings → Advanced
+This setting is off by default. In v0.6.0 it was under **Settings → Advanced
 → Reader**.
 
 ## Remove chapters after reading
 
 With **Settings → Reader → Remove a chapter from this device after reading
-it** turned on (in v0.6.0: **Settings → Advanced → Reader → Remove chapters
+it** turned on (in v0.6.0 this was **Settings → Advanced → Reader → Remove chapters
 after reading**), a chapter's file is removed from your download folder after you finish it
 in the reader. Your read progress is kept. The chapter's row still says
 **Read** and has a **Download** button again, and the chapter is counted under
@@ -228,7 +228,7 @@ choose another chapter meanwhile, the one you chose last opens. **N** and
 **P** also work while a chapter is opening; that chapter is then not marked
 read and does not become your place.
 
-## Read online <Badge type="info" text="Not in v0.6.0" />
+## Read online
 
 With **Settings → Reader → Read online without downloading** turned on,
 which is the default, a chapter you have not downloaded can be read from its

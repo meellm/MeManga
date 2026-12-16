@@ -159,7 +159,7 @@ All of these are in the config folder.
 | File | Written by | Content |
 |---|---|---|
 | `crash.log` | The desktop app you download, and `python -m memanga.gui` | Errors that closed the app. New entries are added at the end. |
-| `runtime.log` | The desktop app | What the app reports while it runs, written on every start. The three starts before are kept as `runtime.log.1` to `runtime.log.3`. <Badge type="info" text="Not in v0.6.0" /> In v0.6.0 only the Windows app writes it; on macOS and Linux the same messages go to the terminal you start the app from. |
+| `runtime.log` | The desktop app | What the app reports while it runs, written on every start. The three starts before are kept as `runtime.log.1` to `runtime.log.3`. In v0.6.0 only the Windows app wrote it; on macOS and Linux the same messages went to the terminal you start the app from. |
 | `diagnostics.log` | The command line with `--log-file` | Diagnostic messages of commands |
 | `memanga.log` | Scheduled checks on Linux and macOS | The output of each check; see [Check on a schedule](./schedule#where-the-output-goes) |
 | `error-details` | The desktop app | The full text of long error messages shown in **Notifications** |

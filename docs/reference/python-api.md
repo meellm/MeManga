@@ -33,7 +33,7 @@ for series in library.series(status="reading"):
 | `memanga.api.Series` | One tracked series |
 | `memanga.api.Source` | One source of a series |
 | `memanga.api.LibraryError` | Raised when the library cannot be read |
-| `memanga.__version__` | The version, as a string such as `"0.5.0"` |
+| `memanga.__version__` | The version, as a string such as `"1.0.0"` |
 
 These names, listed in `memanga.api.__all__`, and `memanga.__version__`
 are the only supported Python interface. Every other module of the

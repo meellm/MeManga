@@ -28,7 +28,7 @@ mouse's Back button turns a page instead.
 On macOS the menu bar has **MeManga** (**About MeManga**, **Settings…** ⌘,
 and **Quit**), **File** (**Close Window** ⌘W) and **Window** (**Minimize**
 ⌘M and **Zoom**). Quit and Close Window ask the same questions as closing
-the window. <Badge type="info" text="Not in v0.6.0" />
+the window.
 
 ## Moving around
 

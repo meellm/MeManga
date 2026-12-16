@@ -10,7 +10,7 @@ view at the bottom of the page when you scroll. Closing MeManga
 first asks about them: **Keep MeManga open** goes back to Settings, **Close
 without saving** drops them. **Reset to defaults** asks before it resets,
 and keeps your library, your download folder, your accounts and your blocked
-groups. <Badge type="info" text="Not in v0.6.0" />
+groups.
 
 ![The General settings with theme cards, delivery mode, download folder, output format, concurrent downloads and file naming](/media/settings-general.png)
 
@@ -122,4 +122,4 @@ Some settings are described where they are used:
 - **Settings → About** can copy version details for a bug report.
 - **Show details** under **Diagnostics** in **Settings → About** shows them,
   including the **Playwright** version and, in a downloaded app, a **Build**
-  row with its commit and build date. <Badge type="info" text="Not in v0.6.0" />
+  row with its commit and build date.

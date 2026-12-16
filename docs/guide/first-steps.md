@@ -13,9 +13,9 @@ downloading any chapters. If MeManga is not installed yet, start with
 2. The window opens on **Library**, which is empty at first. Later starts
    bring the window back at its last size and place, maximised if it was.
    On Wayland the system places it, so only the size and the maximised
-   state come back. <Badge type="info" text="Not in v0.6.0" />
+   state come back.
 3. The tabs at the top of the window open the main areas, and the bell
-   next to **Add manga** opens **Notifications**. In v0.6.0 they are all in
+   next to **Add manga** opens **Notifications**. In v0.6.0 they were all in
    the sidebar.
 
 | Area | What it is for |
