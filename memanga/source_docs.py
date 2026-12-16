@@ -473,13 +473,13 @@ def _adult_notice(sources, where):
     adult_searched = [s for s in adult if s.search_status == INCLUDED]
     lines = [
         "::: warning Adult content",
-        f"{_count_phrase(len(adult), 'source serves', 'sources serve')} adult content. {where} MeManga does not hide or filter them.",
+        f"{_count_phrase(len(adult), 'source serves', 'sources serve')} adult content. {where} MeManga does not filter their search results.",
         "",
     ]
     if adult_default:
-        lines.append(f"- **Desktop app:** the default selection includes {_domain_list(adult_default)}. The **Sources** page does not mark adult sources, so check this list before you turn a source on.")
+        lines.append(f"- **Desktop app:** the default selection includes {_domain_list(adult_default)}. The **Sources** page lists adult sources separately, under **Show adult sources**, and marks those included in search with **18+**.")
     else:
-        lines.append("- **Desktop app:** the default selection includes none of them. The **Sources** page does not mark adult sources, so check this list before you turn a source on.")
+        lines.append("- **Desktop app:** the default selection includes none of them. The **Sources** page lists adult sources separately, under **Show adult sources**, and marks those included in search with **18+**.")
     if adult_searched:
         lines.append(f"- **Command line:** while [`sources.disabled`](./config#sources-disabled) is missing, `memanga search` asks the default selection and the sources in your library. A saved list turns off only the sources on it, so an empty list asks every source that is included in search, and that includes {_domain_list(s.domain for s in adult_searched)}. Use `memanga search --source DOMAIN` to ask one source only.")
     lines.append(":::")
