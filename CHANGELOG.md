@@ -12,10 +12,12 @@ All notable changes are recorded here. Format loosely follows
 - The desktop app has a new interface. The main pages are tabs in the
   title bar (**Library**, **Search**, **Downloads**, **Sources** and
   **Settings**), and the bell next to **Add manga** opens
-  **Notifications**. MeManga draws its own title bar and window buttons on
-  Windows, macOS and Linux; **Settings → General** (`gui.native_title_bar`)
-  switches to the system's title bar from the next start. On macOS the
-  menu bar has the usual **MeManga**, **File** and **Window** menus.
+  **Notifications**. On Linux with X11, MeManga draws its own title bar
+  and window buttons by default; on Windows, macOS and Wayland the
+  system's title bar stays the default. **Settings → General → Use the
+  system title bar** (`gui.native_title_bar`) switches between the two
+  from the next start. On macOS the menu bar has the usual **MeManga**,
+  **File** and **Window** menus.
 - Read online: a chapter that is not downloaded opens from its source
   while you are online. Nothing is saved to the download folder, and
   **Download this chapter** in the reader downloads it. **Settings →
@@ -36,7 +38,6 @@ All notable changes are recorded here. Format loosely follows
   your library, download folder, accounts and blocked groups. **Settings →
   About** shows the Playwright version and, in a downloaded app, the
   build's commit and date.
-- The first start asks where downloads should go.
 - **Link** on a series' **Trackers** card searches AniList or MyAnimeList
   for the series' title and lists the entries found; **Enter the id or
   page address instead** links without a search. **Import…** in
@@ -73,7 +74,7 @@ All notable changes are recorded here. Format loosely follows
   `memanga edit TITLE --status STATUS`.
 - Command-line wording: the completion help shows
   `eval "$(memanga completion bash)"`, the setup asks for the **Sender
-  email**, and counts read correctly in the singular.
+  email**, and counts read correctly ("1 day", "2 series").
 - CI runs the macOS core tests on Intel, pull requests included, and
   re-runs a failed release or CI run whose failed jobs never got a runner.
 
@@ -107,14 +108,23 @@ All notable changes are recorded here. Format loosely follows
   password is read and saved in the background.
 - `memanga doctor` finds the Playwright version in a downloaded app, and
   the downloaded app honours `--config-dir`.
+- A locked keyring, or one that does not answer, now ends a send with
+  "The app password could not be read" in the desktop app and on the
+  command line, instead of "App password not configured". The chapter
+  stays saved and can be sent again.
+- A check records how each source of a series answered, under its own
+  name. A failing primary source no longer shows as working because the
+  backup answered, and a failing backup is shown too.
+- MangaDex covers come from MangaDex's API instead of the page's preview
+  banner, and a banner saved as a cover earlier is replaced.
 
 ### Security
 - The reader reads at most a fixed number of bytes from each file inside a
   chapter archive, whatever size the archive declares, accepts only stored
   and deflated members, and refuses EPUB metadata that declares entities.
 - A cover is downloaded only over `http` or `https`, up to 10 MiB and
-  through at most 5 redirects, and a cover download still running after
-  30 seconds is stopped.
+  through at most 5 redirects. The download is given up when more than
+  30 seconds have passed, checked each time a part of it arrives.
 - `crash.log` masks personal details the way the other logs do, and an
   error that ends a background thread is written there.
 
