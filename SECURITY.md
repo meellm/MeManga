@@ -25,7 +25,8 @@ output, logs or screenshots.
 
 `memanga config show` hides the app password and the part of an email
 address before the `@`. It does not remove everything personal, so read the
-output before you send it.
+output before you send it. Other commands, such as `memanga status --json`
+and `memanga config get email.kindle_email`, print email addresses in full.
 
 You'll get an acknowledgement within 72 hours. Once a fix lands we'll
 coordinate disclosure timing with you and credit you in the release

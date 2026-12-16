@@ -6,7 +6,8 @@ downloading any chapters. If MeManga is not installed yet, start with
 
 ## Desktop app
 
-1. Start MeManga. The first time, it asks to download the
+1. Start MeManga. The first time, it asks where downloads should go, then
+   asks to download the
    [browser components](./install#first-start-browser-components) it needs
    for some sources.
 2. The window opens on **Library**, which is empty at first. Later starts

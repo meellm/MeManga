@@ -27,10 +27,11 @@ For most people the daily scheduled check is the simpler choice.
 
 ### What you need
 
-- The **command-line version** of MeManga, installed from source: see
+- The **command-line version** of MeManga: any install that has the
+  `memanga` command, such as
   [Command line from source](./install#command-line-from-source). The
   desktop app you download has no command line, so it cannot run a check
-  in the background.
+  in the background; its daily check runs while it is open instead.
 - For the daily check on Linux and macOS, a working `cron` and the
   `crontab` command. On Windows, Task Scheduler.
 

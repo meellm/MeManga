@@ -158,7 +158,7 @@ All of these are in the config folder.
 
 | File | Written by | Content |
 |---|---|---|
-| `crash.log` | The desktop app | Errors that closed the app. New entries are added at the end. |
+| `crash.log` | The desktop app you download, and `python -m memanga.gui` | Errors that closed the app. New entries are added at the end. |
 | `runtime.log` | The desktop app | What the app reports while it runs, written on every start. The three starts before are kept as `runtime.log.1` to `runtime.log.3`. <Badge type="info" text="Not in v0.6.0" /> In v0.6.0 only the Windows app writes it; on macOS and Linux the same messages go to the terminal you start the app from. |
 | `diagnostics.log` | The command line with `--log-file` | Diagnostic messages of commands |
 | `memanga.log` | Scheduled checks on Linux and macOS | The output of each check; see [Check on a schedule](./schedule#where-the-output-goes) |
@@ -242,9 +242,10 @@ These pages cover problems after MeManga has started:
   [Docker](./docker#when-something-does-not-work).
 
 On the command line, `memanga doctor` checks the installation, the config
-and state files, the download folder, email, the keyring, the scheduled
-check and the browser components. It does not use the network unless you
-ask it to.
+and state files, the download folder, email, the keyring, the tracker
+connections, the mail server settings, the scheduled check, the source
+health saved earlier and the browser components. It does not use the network
+unless you ask it to.
 
 ## Report a problem
 

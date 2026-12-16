@@ -152,9 +152,9 @@ the workflow run and the commit that built it. With the
 ### First start: browser components
 
 Some sources only work through a real browser, so MeManga uses its own
-copies of Firefox and Chromium. The first time you start the app it asks to
-download them. This is a large download; the app's own prompt estimates it
-at about 250 MB.
+copies of Firefox and Chromium. The first time you start the app it asks
+where downloads should go, then asks to download them. This is a large
+download; the app's own prompt estimates it at about 250 MB.
 
 If you skip it, MeManga opens right away. Sources that need a browser fail
 until you install the components from **Settings → Advanced**.
@@ -347,12 +347,13 @@ the `.deb`, which installs the folder in `/opt/MeManga`. The AppImage and
 the Flatpak hold the same folder in a read-only image, so use the `.tar.gz`
 of the same release to replace components.
 
-On macOS the app is a single program file. To use a modified component,
-build the app from the source at the release tag: install the pinned
-packages with `pip install --no-deps -r requirements/build.txt`, install
-the modified component in their place, then run
+On macOS the app is an app bundle, `MeManga.app`. To use a modified
+component, build the app from the source at the release tag: install the
+pinned packages with `pip install --no-deps -r requirements/build.txt`,
+install the modified component in their place, then run
 `python build_app.py --no-install`, which builds from the packages already
-installed, and `python packaging/macos_app.py build --exe release/MeManga --dest release`.
+installed, and
+`python packaging/macos_app.py build --app release/MeManga.app`.
 
 Firefox and Chromium, which some sources need, are also third-party software
 under their own licenses: the Docker image includes them, and the desktop app

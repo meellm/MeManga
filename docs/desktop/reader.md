@@ -2,7 +2,7 @@
 
 MeManga has a built-in reader for the chapters you have downloaded. Open a
 series from the **Library** and choose **Read** on a downloaded chapter, or
-use **Continue reading** at the top of the Library.
+use **Resume reading** on the card at the top of the Library.
 
 ::: info Changed in v0.6.0
 In v0.5.0, **F** switched fit to width and zoom went up to 250%.
@@ -88,7 +88,7 @@ These keys work in the reader. The app's other shortcuts are on the
 | Left, Right | Move across a page wider than the window | Previous or next page or spread in the reading direction: with right to left, **Left** goes forward |
 | N, P | Next or previous chapter | Next or previous chapter |
 | G | Go to a page | Go to a page |
-| +, - | Zoom in or out | Zoom in or out |
+| +, =, - | Zoom in or out | Zoom in or out |
 | B, W, H, O | — | Fit the page, the width, the height or the original size |
 | F, F11 | Fullscreen on or off | Fullscreen on or off |
 | R | Retry the pages on screen that did not load | Retry the pages on screen that did not load |
@@ -117,27 +117,31 @@ keys keep turning and scrolling. **Enter** activates the focused button.
 
 ## Moving between chapters
 
-**Prev** and **Next** in the toolbar, and the **N** and **P** keys, move
-between the chapters you have downloaded. In continuous scroll, when the
-next chapter is downloaded, there is also a **Next** button at the end of
-the chapter.
+The next or previous chapter is the nearest one you have downloaded or can
+[read online](#read-online). **Prev** and **Next** in the toolbar show only
+when there is one, and they and the **N** and **P** keys open it from any
+page. In continuous scroll, the end of the chapter also has a **Next:
+Chapter N** button when there is a next chapter.
 
 In a single page or a two-page spread, going forward on the last page shows
-**End of Chapter N**, with a button for the next downloaded chapter, or
-**No next chapter downloaded**, and **Back to series**. When a previous
-chapter is downloaded, going back on the first page shows **Start of
-Chapter N**, with a button for it. On either panel, a second, separate key
-press in the same direction opens that next or previous chapter.
+**End of Chapter N**, with **Next: Chapter N** for the next chapter, or
+**The next chapter is not downloaded**, or **You are caught up** when the
+series has no later chapter, and **Back to series**. When there is a
+previous chapter, going back on the first page shows **Start of Chapter
+N**, with **Previous: Chapter N**. On either panel, a second, separate key
+press in the same direction opens that next or previous chapter; the end
+panel's hint adds **reads online** when the next chapter opens online.
 
 In continuous scroll, **Space**, **Page Down** or **Down** at the bottom of a
-finished chapter shows **Press again for Chapter N** when the next chapter
-is downloaded. Press one of them again within a few seconds to open it.
+finished chapter shows **Press again for Chapter N** when there is a next
+chapter, downloaded or read online. Press one of them again within a few
+seconds to open it.
 
 Holding down a key that turns or scrolls, the mouse wheel, clicks in the
 reading area and the mouse's Back and Forward buttons never open another
 chapter by themselves. The **Prev** and **Next** buttons and the chapter
-buttons at the end and start of a chapter do, and so do **N** and **P**: holding one of
-them down moves through several chapters.
+buttons at the end and start of a chapter do, and so do **N** and **P**:
+holding one of them down opens one chapter.
 
 ## Go to a page
 

@@ -6,19 +6,24 @@ controls. The reader has keys of its own; they are listed under
 
 ## Shortcuts
 
-On macOS, **Ctrl** in this table is the **Command** key (⌘).
+On macOS, **Ctrl** in this table is the **Command** key (⌘) and **Alt** is
+the **Option** key (⌥).
 
 | Keys | Where | What it does |
 |---|---|---|
-| Ctrl+K | Anywhere in the app | Opens **Search** with the cursor in the search field |
+| Ctrl+1 to Ctrl+5 | The main window | Opens **Library**, **Search**, **Downloads**, **Sources** or **Settings** |
+| Ctrl+K | The main window | Opens **Search** with the cursor in the search field |
 | Ctrl+, | The main window | Opens **Settings** |
+| Ctrl+N | The main window | Opens **Add manga** |
+| F5, Ctrl+R | The main window | Checks the library for new chapters now |
+| Ctrl+S | **Settings** | Saves the settings |
 | Ctrl+F | **Library** and **Sources** | Puts the cursor in the filter field, with its text selected |
 | Ctrl+F | **Search** | Puts the cursor in the search field, with its text selected |
-| Alt+Left on Windows and Linux (on Windows also Backspace), Cmd+[ on macOS | A series' page | Back to the **Library** |
+| Alt+Left, Ctrl+[, the mouse's Back button | A series' page, the reader and **Notifications** | Goes back: from a series' page to the **Library**, from the reader to the series' page, from **Notifications** to where you opened it |
 
-The keys for going back are the system's own **Back** keys, as Qt defines
-them for each platform. The **Ctrl+F** and **Back** shortcuts work only
-while their page is showing.
+These shortcuts do not work while a dialog is open. **Ctrl+F** and
+**Ctrl+S** work only while their page is showing. In the reader, the
+mouse's Back button turns a page instead.
 
 On macOS the menu bar has **MeManga** (**About MeManga**, **Settings…** ⌘,
 and **Quit**), **File** (**Close Window** ⌘W) and **Window** (**Minimize**
@@ -29,7 +34,7 @@ the window. <Badge type="info" text="Not in v0.6.0" />
 
 | Keys | What they do |
 |---|---|
-| Tab, Shift+Tab | Move to the next or previous control. This includes the Library's cards and rows, the continue-reading cards and the theme cards in Settings. |
+| Tab, Shift+Tab | Move to the next or previous control. This includes the Library's cards and rows, the card at the top of the Library and the theme cards in Settings. |
 | Enter, Space | Activate the focused button, card or row: a card opens its series. |
 | Menu key, Shift+F10 | Open the quick actions of the focused Library card or row |
 | Arrow keys, Enter | Choose an item in a menu or a drop-down, such as the Auto / Manual mode of a series |
