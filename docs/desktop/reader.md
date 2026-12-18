@@ -188,9 +188,11 @@ linked to. Your place in a chapter is never sent. See
 A page that could not be loaded says so and has a **Retry** button.
 
 - Click **Retry**, or press **R** to retry every such page on screen.
-- **Tab** reaches the **Retry** buttons in page order, then the chapter
-  buttons on the page, then the bottom bar. **Enter** or **Space** on a focused
-  **Retry** tries the page again. The arrow keys keep reading.
+- **Tab** reaches the **Retry** buttons of the pages on screen and close to
+  it, in page order, then the chapter buttons on the page, then the bottom
+  bar. For a page further away, scroll to it first, or press **R** when it
+  is on screen. **Enter** or **Space** on a focused **Retry** tries the page
+  again. The arrow keys keep reading.
 
 A page that is too large to show says so, with its size when it is known.
 It has no **Retry** button.

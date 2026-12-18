@@ -164,8 +164,9 @@ class PagedWheel:
 
 def wheel_pixels(angle: float, pixel: float, lines: int) -> float:
     """How far one wheel event moves the content towards its positive
-    delta: the event's pixels when it has them (high-resolution
-    touchpads), else its notches times the platform's lines."""
+    delta: the event's pixels when it has them, else its notches times
+    the platform's lines. The page passes pixels only for a touchpad
+    gesture (or an event without notches): a wheel's are dropped there."""
     if pixel:
         return float(pixel)
     return angle / 120 * max(1, int(lines)) * WHEEL_LINE_PX

@@ -128,6 +128,43 @@ def test_metrics_values(quick_window, snippet):
     assert metrics.property("pageStepFactor") == pytest.approx(0.85)
 
 
+# Plain objects for the wheel events: phase, pixelDelta, angleDelta.
+WHEEL_SNIPPET = """
+import QtQuick
+import MeManga.Theme
+QtObject {
+    function event(phase, px, py, ax, ay) {
+        return {phase: phase, pixelDelta: Qt.point(px, py), angleDelta: Qt.point(ax, ay)}
+    }
+    property real mouse: Metrics.wheelDistance(event(Qt.NoScrollPhase, 0, -15, 0, -120))
+    property real mouseUp: Metrics.wheelDistance(event(Qt.NoScrollPhase, 0, 15, 0, 120))
+    property real notch: Metrics.wheelDistance(event(Qt.NoScrollPhase, 0, 0, 0, -120))
+    property real pad: Metrics.wheelDistance(event(Qt.ScrollUpdate, 0, -37, 0, -296))
+    property real padBegin: Metrics.wheelDistance(event(Qt.ScrollBegin, 0, -5, 0, -60))
+    property real pixelsOnly: Metrics.wheelDistance(event(Qt.NoScrollPhase, 0, -12, 0, 0))
+    property real mouseX: Metrics.wheelPixels(event(Qt.NoScrollPhase, 15, -15, 120, -120)).x
+    property real mouseY: Metrics.wheelPixels(event(Qt.NoScrollPhase, 15, -15, 120, -120)).y
+    property real padX: Metrics.wheelPixels(event(Qt.ScrollUpdate, 9, -4, 108, -48)).x
+    property real padY: Metrics.wheelPixels(event(Qt.ScrollUpdate, 9, -4, 108, -48)).y
+}
+"""
+
+
+def test_a_wheel_without_a_phase_scrolls_by_notches(quick_window, snippet):
+    obj = snippet(quick_window.engine, WHEEL_SNIPPET)
+    # A wheel's 15 px are ignored: one notch is wheelStep.
+    assert obj.property("mouse") == pytest.approx(60)
+    assert obj.property("mouseUp") == pytest.approx(-60)
+    assert obj.property("notch") == pytest.approx(60)
+    # A touchpad gesture's pixels are distances, also in multiples of 120.
+    assert obj.property("pad") == pytest.approx(37)
+    assert obj.property("padBegin") == pytest.approx(5)
+    # No angle at all: the pixels are all there is.
+    assert obj.property("pixelsOnly") == pytest.approx(12)
+    assert (obj.property("mouseX"), obj.property("mouseY")) == (0, 0)
+    assert (obj.property("padX"), obj.property("padY")) == (9, -4)
+
+
 def test_motion_off_sets_zero_durations(quick_window, snippet):
     assert _theme(quick_window, snippet).property("durFast") == 0
 

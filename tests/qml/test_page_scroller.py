@@ -40,14 +40,16 @@ def _scene(item, x, y):
     return item.mapToScene(QPointF(x, y))
 
 
-def _wheel(quick_window, item, dy):
+def _wheel(quick_window, item, dy, pixels=0, phase=None):
+    """A wheel event over ``item``: ``dy`` units and ``pixels`` px, with
+    ``phase`` (none: an ordinary mouse wheel)."""
     from PySide6.QtCore import QCoreApplication, QPoint, Qt
     from PySide6.QtGui import QWheelEvent
 
     pos = _scene(item, 50, 50)
-    event = QWheelEvent(pos, quick_window.window.mapToGlobal(pos), QPoint(), QPoint(0, dy),
-                        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
-                        Qt.ScrollPhase.NoScrollPhase, False)
+    event = QWheelEvent(pos, quick_window.window.mapToGlobal(pos), QPoint(0, pixels),
+                        QPoint(0, dy), Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                        phase or Qt.ScrollPhase.NoScrollPhase, False)
     QCoreApplication.sendEvent(quick_window.window, event)
 
 
@@ -86,6 +88,19 @@ def test_wheel_scrolls_and_stops_at_the_ends(quick_window, make_item, assert_qui
     for _ in range(40):
         _wheel(quick_window, scroller, 120)
     assert scroller.property("contentY") == pytest.approx(0)
+    assert_quiet(quick_window)
+
+
+def test_a_wheel_notch_with_pixels_scrolls_a_notch(quick_window, make_item, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    scroller = _scroller(make_item)
+    # Wayland: a wheel notch with 15 px and no scroll phase.
+    _wheel(quick_window, scroller, -120, pixels=-15)
+    assert scroller.property("contentY") == pytest.approx(60)
+    # A touchpad gesture moves by its pixels, also at 296 units.
+    _wheel(quick_window, scroller, -296, pixels=-37, phase=Qt.ScrollPhase.ScrollUpdate)
+    assert scroller.property("contentY") == pytest.approx(97)
     assert_quiet(quick_window)
 
 

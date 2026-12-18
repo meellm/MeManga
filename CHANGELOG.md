@@ -127,6 +127,16 @@ All notable changes are recorded here. Format loosely follows
   **Sources** grid is read as selected, and the app password and tracker
   token fields are read with their label at the start of their
   description.
+- One notch of a mouse wheel scrolls the pages and the reader by a full
+  step on every system; on Wayland, for example, a notch could move only a
+  few pixels. Touchpads still scroll smoothly; on X11 they can move about
+  half as far as before.
+- A long text without spaces, such as a file path, wraps inside tooltips
+  and notices instead of running out of them.
+- When no usable keyring holds the app password, the notice after saving
+  is shown in full, and the hint under **App password** says that the
+  password is in plain text in the config file and where that file is,
+  also after a restart.
 - A locked system keyring can no longer hang the desktop app, and the app
   password is read and saved in the background.
 - `memanga doctor` finds the Playwright version in a downloaded app, and

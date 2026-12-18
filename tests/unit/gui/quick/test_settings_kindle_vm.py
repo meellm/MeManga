@@ -110,11 +110,13 @@ class Mail:
         return "MeManga test document"
 
 
-def _make(qapp, *, override=None, stored="", unread=False, fake_read=True):
+def _make(qapp, *, override=None, stored="", unread=False, fake_read=True, in_file=""):
     """The page over fakes. ``fake_read=False``: the saved password is
     read through the real keyring gateway (a test replaces the keyring).
     Storing a typed password is a fake: ``answer.store`` is what the
-    keyring did, ``answer.record_error`` what recording it raises."""
+    keyring did, ``answer.record_error`` what recording it raises;
+    recording writes the config's plain-text copy as the real one does.
+    ``in_file``: a password already in the config file (a restart)."""
     from memanga.gui.quick.core.nav import Nav
     from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
@@ -124,6 +126,8 @@ def _make(qapp, *, override=None, stored="", unread=False, fake_read=True):
     controller = SimpleNamespace(
         config=MailConfig(), worker=worker, tasks=Tasks(events, worker), notifier=Notifier(),
         toast=lambda text, kind="info", duration=None: toasts.append((text, kind, duration)))
+    if in_file:
+        controller.config.set("email.app_password", in_file)
     mail = Mail()
     reads, stores, records = [], [], []
     answer = SimpleNamespace(store="kept", record_error=None)
@@ -140,6 +144,7 @@ def _make(qapp, *, override=None, stored="", unread=False, fake_read=True):
         if answer.record_error is not None:
             raise answer.record_error
         records.append((password, kept))
+        config.set("email.app_password", "" if kept else password)
         return "keyring" if kept else "config"
 
     functions = {"login": mail.login, "send": mail.send, "override_of": lambda: override,
@@ -431,7 +436,7 @@ def test_the_plaintext_notice_follows_a_config_stored_password_once(made):
     assert made.records == [(SECRET, False)]
     assert made.toasts[-1] == (kindle.plaintext_notice(made.config.config_path), "warning",
                                10_000)
-    assert made.k.passwordHint == vm_kindle.STORED_HINT
+    assert made.k.passwordHint == vm_kindle.FILE_HINT.format(made.config.config_path)
     assert (made.vm.values["app_password_set"], made.vm.dirty) == (False, False)
     assert all(SECRET not in toast[0] for toast in made.toasts)
     made.vm.set("sender_email", "me@mail.example")
@@ -439,6 +444,46 @@ def test_the_plaintext_notice_follows_a_config_stored_password_once(made):
     assert made.toasts[-1] == ("Settings saved", "success", None)
     assert made.worker.jobs == []
     assert len(made.stores) == 1
+
+
+def test_a_password_in_the_config_file_is_named_in_the_hint(made):
+    from memanga.gui.quick.core import toasts as toast_text
+
+    folder = "/srv/" + "very-long-folder-name/" * 8
+    made.config.config_path = folder + "config.yaml"
+    assert len(made.config.config_path) >= 180
+    made.answer.store = "unusable"
+    made.vm.set("app_password", SECRET)
+    assert made.vm.save() is True
+    made.finish()
+    text = made.toasts[-1][0]
+    assert len(text) < 200
+    assert "config.yaml" in text and folder not in text and "very-long" not in text
+    assert toast_text.tidy(text) == text
+    hint = made.k.passwordHint
+    assert hint == vm_kindle.FILE_HINT.format(made.config.config_path)
+    assert hint.endswith("One is saved; leave this empty to keep it.")
+    assert all(SECRET not in shown for shown in (text, hint))
+    # A later save the keyring keeps clears the copy in the file.
+    made.answer.store = "kept"
+    made.vm.set("app_password", SECRET)
+    assert made.vm.save() is True
+    made.finish()
+    assert made.records[-1] == (SECRET, True)
+    assert made.k.passwordHint == vm_kindle.STORED_HINT
+
+
+def test_a_restart_with_the_password_in_the_config_file_names_it(qapp):
+    found = _make(qapp, stored="kept", in_file=SECRET)
+    assert found.k.passwordHint == vm_kindle.FILE_HINT.format(found.config.config_path)
+    found.finish()
+    assert found.k.passwordHint == vm_kindle.FILE_HINT.format(found.config.config_path)
+    assert SECRET not in found.k.passwordHint
+    found.vm.close()
+    env = _make(qapp, override=(SMTP_PASSWORD_ENV, "from-env"), stored="kept", in_file=SECRET)
+    env.finish()
+    assert env.k.passwordHint == vm_kindle.OVERRIDE_HINT.format(SMTP_PASSWORD_ENV)
+    env.vm.close()
 
 
 # 23

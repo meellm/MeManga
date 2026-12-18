@@ -49,6 +49,9 @@ OVERRIDE_HINT = "{} is set, so it is used instead of this field."
 STORED_HINT = ("An app password from your mail provider, not your account password. One is "
                "saved; leave this empty to keep it.")
 PASSWORD_HINT = "An app password from your mail provider, not your account password."
+FILE_HINT = ("An app password from your mail provider, not your account password. The saved one "
+             "is in plain text in {}; keep this file private (only your user account should be "
+             "able to read it). One is saved; leave this empty to keep it.")
 UNREAD_HINT = ("An app password from your mail provider, not your account password. A saved one "
                "could not be read because the system keyring is locked or did not answer; "
                "unlock it, or type the password here.")
@@ -381,8 +384,14 @@ class KindleSettings(QObject):
         settings = self._settings()
         draft = settings.draft() if settings is not None else {}
         email = kindle.emailing(draft)
+        config = self._config()
+        # Where a password in the config file is, also after a restart:
+        # the warning toast is gone by then.
+        config_path = str(getattr(config, "config_path", "") or "")
         if self._override:
             password_hint = OVERRIDE_HINT.format(self._override)
+        elif config_path and kindle.in_config_file(config):
+            password_hint = FILE_HINT.format(config_path)
         elif self._stored == "saved":
             password_hint = STORED_HINT
         elif self._stored == "unread":

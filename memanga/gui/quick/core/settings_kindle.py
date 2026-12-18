@@ -13,6 +13,7 @@ background after the save."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import Any, Callable
 
 from ....config import AppPasswordError, app_password_override, stored_app_password
@@ -51,11 +52,13 @@ TIMED_OUT = "Timed out"
 FAILED = "Failed: {}"
 FAILURE_CHARS = 40
 
+# The file's name only: a toast is cut at 200 characters, so the full path
+# is in the hint under the password field.
 PLAINTEXT = ("No system keyring is available, so the app password is stored in plain text in "
-             "{}. Keep this file private: only your user account should be able to read it.")
+             "{}. Keep this file private; its location is shown under the password field.")
 PLAINTEXT_LOCKED = ("The system keyring is locked or did not answer, so the app password is "
-                    "stored in plain text in {}. Keep this file private. To move it to the "
-                    "keyring, unlock it, then type the password here and save again.")
+                    "stored in plain text in {}. To move it, unlock the keyring, then type the "
+                    "password here and save again.")
 NOT_STORED = "The app password could not be saved ({}). Type it again and save."
 
 # The password typed in the last save (stripped; "" when none); the tab
@@ -286,5 +289,16 @@ def result_text(error: BaseException | None, action: str) -> tuple[str, str]:
 
 def plaintext_notice(config_path: Any, locked: bool = False) -> str:
     """The notice when a saved password went to the config file; with
-    ``locked`` the keyring was locked or did not answer."""
-    return (PLAINTEXT_LOCKED if locked else PLAINTEXT).format(config_path)
+    ``locked`` the keyring was locked or did not answer. Names the file,
+    not its directory: the full path is in the password field's hint."""
+    name = PurePath(str(config_path or "")).name or "config.yaml"
+    return (PLAINTEXT_LOCKED if locked else PLAINTEXT).format(name)
+
+
+def in_config_file(config: Any) -> bool:
+    """Whether a saved app password is in plain text in the config file.
+    Reads the config only (no keyring); never raises."""
+    try:
+        return bool(str(config.get("email.app_password") or "").strip())
+    except Exception:
+        return False

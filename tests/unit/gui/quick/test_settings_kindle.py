@@ -336,15 +336,36 @@ def test_result_texts():
     assert kind == "error"
     assert text.startswith("Failed: The connection")
     assert len(text) <= len("Failed: ") + 40
-    assert kindle.plaintext_notice("/srv/c.yaml") == kindle.PLAINTEXT.format("/srv/c.yaml")
+    assert kindle.plaintext_notice("/srv/c.yaml") == kindle.PLAINTEXT.format("c.yaml")
 
 
 def test_the_locked_notice_is_its_own_text():
     locked = kindle.plaintext_notice("/srv/c.yaml", locked=True)
-    assert locked == kindle.PLAINTEXT_LOCKED.format("/srv/c.yaml")
+    assert locked == kindle.PLAINTEXT_LOCKED.format("c.yaml")
     assert locked != kindle.plaintext_notice("/srv/c.yaml")
-    assert "/srv/c.yaml" in locked
+    assert "c.yaml" in locked and "/srv" not in locked
     assert "No system keyring" not in locked
+
+
+@pytest.mark.parametrize("locked", [False, True])
+def test_the_plaintext_notice_names_the_file_and_fits_a_toast(locked):
+    folder = "/srv/" + "a folder with spaces ä/" * 10
+    notice = kindle.plaintext_notice(folder + "config.yaml", locked=locked)
+    assert "config.yaml" in notice and "a folder" not in notice and "/srv" not in notice
+    # A toast is cut at 200 characters (core.toasts.MAX_CHARS).
+    assert len(notice) < 200
+    assert kindle.plaintext_notice("", locked=locked) == notice
+
+
+def test_a_password_in_the_config_file_is_found_without_a_keyring():
+    config = KindleConfig()
+    assert kindle.in_config_file(config) is False
+    config.set("email.app_password", "  ")
+    assert kindle.in_config_file(config) is False
+    config.set("email.app_password", SECRET)
+    assert kindle.in_config_file(config) is True
+    assert kindle.in_config_file(None) is False
+    assert kindle.in_config_file(SimpleNamespace()) is False
 
 
 # 11

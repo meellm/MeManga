@@ -217,9 +217,7 @@ Item {
             anchors.fill: parent
             acceptedButtons: Qt.AllButtons
             hoverEnabled: true
-            onWheel: wheel => scroller.scrollBy(wheel.pixelDelta.y !== 0
-                                                ? -wheel.pixelDelta.y
-                                                : -wheel.angleDelta.y / 120 * Metrics.wheelStep)
+            onWheel: wheel => scroller.scrollBy(Metrics.wheelDistance(wheel))
         }
 
         SettingsFooter {

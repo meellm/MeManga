@@ -215,6 +215,24 @@ def test_tooltip_object_exists_only_for_the_focused_or_hovered_control(
     assert_quiet(quick_window)
 
 
+def test_a_long_word_wraps_inside_the_tooltip(qtbot, quick_window, make_item, assert_quiet):
+    word = "x" * 200  # a path or an error code: no space to break at
+    holder = _make(make_item, f"""Item {{
+        id: holder
+        width: 100; height: 30
+        property bool shown: false
+        readonly property real labelWidth: tip.contentItem.width
+        readonly property real textWidth: tip.contentItem.contentWidth
+        readonly property int lines: tip.contentItem.lineCount
+        Tooltip {{ id: tip; text: "{word}"; visible: holder.shown }}
+    }}""")
+    holder.setProperty("shown", True)  # opened once in the window, as the loader does
+    qtbot.waitUntil(lambda: holder.property("lines") > 1, timeout=2000)
+    assert 0 < holder.property("labelWidth") <= 320
+    assert holder.property("textWidth") <= holder.property("labelWidth") + 0.5
+    assert_quiet(quick_window)
+
+
 def test_buttons_are_named_for_assistive_tech(quick_window, make_item, assert_quiet):
     probes = """
         property string accessibleName: Accessible.name
