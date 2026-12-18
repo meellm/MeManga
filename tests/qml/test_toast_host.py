@@ -99,6 +99,16 @@ def test_long_text_wraps_inside_the_window(qtbot, quick_window, find, assert_qui
     assert_quiet(quick_window)
 
 
+def test_a_long_word_wraps_inside_the_toast(qtbot, quick_window, find, assert_quiet):
+    word = "x" * 200  # a path or an error code: no space to break at
+    _show(quick_window, word, "error")
+    toast = _toast(quick_window, find, qtbot)
+    label = find(toast, "toastText")
+    qtbot.waitUntil(lambda: label.property("lineCount") > 1, timeout=2000)
+    assert label.property("contentWidth") <= label.property("width") + 0.5
+    assert_quiet(quick_window)
+
+
 def test_each_toast_is_announced_once(qtbot, quick_window, find, assert_quiet):
     toasts = quick_window.services.toasts
     _show(quick_window, "Library updated")

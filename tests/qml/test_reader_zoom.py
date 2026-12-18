@@ -22,16 +22,17 @@ def make_view(quick_services, tmp_path, monkeypatch):
     readers.close()
 
 
-def _wheel(window, x, y, angle_y, modifiers=None):
-    """A mouse wheel event at (x, y) of the window, sent to it."""
+def _wheel(window, x, y, angle_y, modifiers=None, pixel_y=0, phase=None):
+    """A mouse wheel event at (x, y) of the window, sent to it; with
+    ``pixel_y`` px and ``phase`` (none: an ordinary mouse wheel)."""
     from PySide6.QtCore import QCoreApplication, QPoint, QPointF, Qt
     from PySide6.QtGui import QWheelEvent
 
     position = QPointF(x, y)
     event = QWheelEvent(position, QPointF(window.mapToGlobal(position.toPoint())),
-                        QPoint(0, 0), QPoint(0, angle_y), Qt.MouseButton.NoButton,
+                        QPoint(0, pixel_y), QPoint(0, angle_y), Qt.MouseButton.NoButton,
                         modifiers or Qt.KeyboardModifier.NoModifier,
-                        Qt.ScrollPhase.NoScrollPhase, False)
+                        phase or Qt.ScrollPhase.NoScrollPhase, False)
     QCoreApplication.sendEvent(window, event)
 
 

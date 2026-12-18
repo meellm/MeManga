@@ -87,7 +87,7 @@ Item {
             pal: root.pal
             text: root.text
             font: Theme.sans(13.5, Font.Medium)
-            wrapMode: Text.WordWrap
+            wrapMode: Text.Wrap // a long word (a path) breaks too
             maximumLineCount: 3
             Accessible.ignored: true // the panel carries the text
         }

@@ -34,7 +34,7 @@ T.ToolTip {
         text: root.text
         pal: root.pal
         font: Theme.small
-        wrapMode: Text.WordWrap
+        wrapMode: Text.Wrap // a long word (a path) breaks too
         maximumLineCount: 6
     }
 }

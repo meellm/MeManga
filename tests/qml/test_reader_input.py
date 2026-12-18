@@ -243,3 +243,25 @@ def test_the_back_and_forward_buttons_turn_one_view(qtbot, make_view, quick_wind
     _button_click(window, centre, back=True)
     _view(qtbot, vm, 1)
     assert_quiet(quick_window)
+
+
+def test_a_wheel_notch_with_pixels_scrolls_by_lines(qtbot, make_view, quick_window, find,
+                                                    assert_quiet):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QGuiApplication
+
+    make_view("continuous")
+    _page, strip = _open(qtbot, quick_window, find)
+    window = quick_window.window
+    lines = QGuiApplication.styleHints().wheelScrollLines()
+    # Wayland: a wheel notch with 15 px and no scroll phase reaches the
+    # view-model without its pixels, so it moves the lines.
+    _wheel(window, 550, 400, -120, pixel_y=-15)
+    qtbot.waitUntil(lambda: strip.property("contentY") == pytest.approx(lines * 20),
+                    timeout=2000)
+    # A touchpad gesture's pixels reach it and are the distance.
+    _wheel(window, 550, 400, -296, pixel_y=-37, phase=Qt.ScrollPhase.ScrollUpdate)
+    qtbot.waitUntil(lambda: strip.property("contentY") == pytest.approx(lines * 20 + 37),
+                    timeout=2000)
+    assert strip.property("contentX") == 0
+    assert_quiet(quick_window)

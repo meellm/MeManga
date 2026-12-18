@@ -10,6 +10,7 @@ pragma ComponentBehavior: Bound
 // view's.
 import QtQuick
 import MeManga.Backend
+import MeManga.Theme
 
 Item {
     id: root
@@ -43,9 +44,12 @@ Item {
     WheelHandler {
         target: null
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        onWheel: event => root.vm.wheel(event.angleDelta.x, event.angleDelta.y,
-                                        event.pixelDelta.x, event.pixelDelta.y,
-                                        event.modifiers, event.x, event.y)
+        // Pixels only for a touchpad gesture (Metrics.wheelPixels).
+        onWheel: event => {
+            const pixels = Metrics.wheelPixels(event)
+            root.vm.wheel(event.angleDelta.x, event.angleDelta.y, pixels.x, pixels.y,
+                          event.modifiers, event.x, event.y)
+        }
     }
 
     DragHandler {

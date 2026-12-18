@@ -166,9 +166,7 @@ Item {
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             blocking: scroller.maxContentY > 0
-            onWheel: event => scroller.scrollBy(event.pixelDelta.y !== 0
-                                                ? -event.pixelDelta.y
-                                                : -event.angleDelta.y / 120 * Metrics.wheelStep)
+            onWheel: event => scroller.scrollBy(Metrics.wheelDistance(event))
         }
 
         // Keyboard users never lose the focused control off screen (the

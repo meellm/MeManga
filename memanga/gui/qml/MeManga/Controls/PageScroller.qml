@@ -100,9 +100,7 @@ Flickable {
     WheelHandler {
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         blocking: root.maxContentY > 0
-        onWheel: event => root.scrollBy(event.pixelDelta.y !== 0
-                                        ? -event.pixelDelta.y
-                                        : -event.angleDelta.y / 120 * Metrics.wheelStep)
+        onWheel: event => root.scrollBy(Metrics.wheelDistance(event))
     }
 
     // Keyboard users never lose the focused control off screen. Only

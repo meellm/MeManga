@@ -36,6 +36,20 @@ QtObject {
     function pagePadX(pageWidth) {
         return clamp(16, 0.03 * pageWidth, 36)
     }
+    // The pixel part of a wheel event to trust: a touchpad gesture's (it
+    // has a scroll phase), or an event with no angle at all. A wheel
+    // without a phase scrolls by notches even when it carries pixels
+    // (Wayland gives some wheels 15 px and 120 units), as Flickable does.
+    function wheelPixels(event) {
+        const fine = event.phase !== Qt.NoScrollPhase
+                     || (event.angleDelta.x === 0 && event.angleDelta.y === 0)
+        return fine ? event.pixelDelta : Qt.point(0, 0)
+    }
+    // How far a page scrolls down for one wheel event.
+    function wheelDistance(event) {
+        const pixels = wheelPixels(event).y
+        return pixels !== 0 ? -pixels : -event.angleDelta.y / 120 * wheelStep
+    }
     // One device pixel, in logical pixels, never thinner than 1 / dpr.
     // 1 while the ratio is unknown (an item not yet in a window).
     function hairline(dpr) {
