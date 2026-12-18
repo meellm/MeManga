@@ -763,6 +763,10 @@ def _close_smtp(smtp, polite: bool) -> None:
 
 # RFC 4954: the user name or password was refused.
 _CREDENTIALS_REFUSED = 535
+# The methods that send the password itself. After a 535 for one of them
+# the other cannot succeed. CRAM-MD5 sends a digest instead; a server that
+# stores hashed passwords refuses it with 535 while PLAIN works.
+_PASSWORD_METHODS = frozenset({"PLAIN", "LOGIN"})
 
 
 def _login_once(smtp, user: str, password: str) -> None:
@@ -773,7 +777,9 @@ def _login_once(smtp, user: str, password: str) -> None:
     after "535 credentials invalid" the next try cannot succeed: it is a
     second failed sign-in on the account, and a server that closes the
     connection on it (Gmail) turned the refusal into a connection error.
-    The first 535 ends the login and is the error raised. Any other
+    The first 535 for PLAIN or LOGIN ends the login and is the error
+    raised. A 535 for CRAM-MD5 does not: that method sends a digest, and a
+    server that cannot check it may still accept the password. Any other
     refusal (a method the server offers but does not accept) still goes on
     to the next method.
     """
@@ -786,7 +792,8 @@ def _login_once(smtp, user: str, password: str) -> None:
         try:
             return send_auth(mechanism, authobject, **kwargs)
         except smtplib.SMTPAuthenticationError as error:
-            if error.smtp_code == _CREDENTIALS_REFUSED:
+            if (error.smtp_code == _CREDENTIALS_REFUSED
+                    and str(mechanism).upper() in _PASSWORD_METHODS):
                 refused.append(error)
             raise
 

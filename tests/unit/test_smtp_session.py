@@ -9,6 +9,8 @@ connection but never sends the SMTP greeting, with a sub-second timeout.
 
 from __future__ import annotations
 
+import base64
+import hmac
 import smtplib
 import socket
 import ssl
@@ -420,15 +422,15 @@ def greeting_port():
         srv.close()
 
 
-def _scripted_smtp(*replies):
-    """A real, unconnected smtplib.SMTP that offers ``LOGIN PLAIN XOAUTH2``
-    and answers each command with the next of ``replies``: a (code, text)
+def _scripted_smtp(*replies, methods="LOGIN PLAIN XOAUTH2"):
+    """A real, unconnected smtplib.SMTP that offers ``methods`` and
+    answers each command with the next of ``replies``: a (code, text)
     pair, or an exception to raise. Commands after the last reply see the
     connection closed. Each command is recorded in ``smtp.commands``."""
     smtp = smtplib.SMTP()
     smtp.ehlo_resp = b"test"
     smtp.does_esmtp = True
-    smtp.esmtp_features = {"auth": "LOGIN PLAIN XOAUTH2"}
+    smtp.esmtp_features = {"auth": methods}
     smtp.commands = []
     script = list(replies)
 
@@ -445,6 +447,29 @@ def _scripted_smtp(*replies):
 
 
 _REFUSED = (535, b"5.7.8 Username and Password not accepted.")
+
+
+def _have_hmac_md5():
+    try:
+        hmac.new(b"k", b"m", "md5")
+    except ValueError:
+        return False
+    return True
+
+
+# Without HMAC-MD5 smtplib leaves CRAM-MD5 out of its methods.
+needs_cram_md5 = pytest.mark.skipif(not _have_hmac_md5(),
+                                    reason="no HMAC-MD5 in this Python")
+
+_CHALLENGE = b"<1896.697170952@postoffice.example.invalid>"
+_CRAM_MD5_METHODS = "CRAM-MD5 PLAIN LOGIN"
+
+
+def _cram_md5_line():
+    """The digest line smtplib sends for the test account."""
+    digest = hmac.new(b"test-app-password", _CHALLENGE, "md5").hexdigest()
+    return base64.b64encode(
+        f"sender@example.invalid {digest}".encode("ascii")).decode("ascii")
 
 
 class TestLoginOnce:
@@ -494,6 +519,36 @@ class TestLoginOnce:
             "replied: 535 5.7.8 Username and Password not accepted.")
         assert "test-app-password" not in str(exc_info.value)
         assert [cmd for cmd, _ in smtp.commands].count("AUTH") == 1
+
+    @needs_cram_md5
+    def test_refused_digest_method_still_tries_the_password(self):
+        # A server that stores hashed passwords cannot check a CRAM-MD5
+        # digest and refuses it with 535, while PLAIN works.
+        smtp = _scripted_smtp(
+            (334, base64.b64encode(_CHALLENGE)),
+            (535, b"5.7.8 Authentication failed"),
+            (235, b"2.7.0 Accepted"),
+            methods=_CRAM_MD5_METHODS)
+        _login_once(smtp, "sender@example.invalid", "test-app-password")
+        assert len(smtp.commands) == 3
+        assert smtp.commands[0] == ("AUTH", "CRAM-MD5")
+        assert smtp.commands[1] == (_cram_md5_line(), "")
+        assert smtp.commands[2][0] == "AUTH"
+        assert smtp.commands[2][1].startswith("PLAIN ")
+
+    @needs_cram_md5
+    def test_wrong_password_after_digest_method_is_sent_once(self):
+        smtp = _scripted_smtp(
+            (334, base64.b64encode(_CHALLENGE)),
+            (535, b"5.7.8 Authentication failed"),
+            (535, b"5.7.8 bad"),
+            methods=_CRAM_MD5_METHODS)
+        with pytest.raises(smtplib.SMTPAuthenticationError) as exc_info:
+            _login_once(smtp, "sender@example.invalid", "test-app-password")
+        assert exc_info.value.smtp_code == 535
+        assert len(smtp.commands) == 3
+        assert not any(f"{cmd} {args}".startswith("AUTH LOGIN")
+                       for cmd, args in smtp.commands)
 
 
 class TestTlsMode:
