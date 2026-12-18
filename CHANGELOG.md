@@ -191,6 +191,10 @@ All notable changes are recorded here. Format loosely follows
   regular file on Windows too.
 - `memanga setup` no longer ends with an error trace when the input ends
   at the browser download question; that is taken as a no.
+- Ending the input at a question (Ctrl+D, or Ctrl+Z then Enter on Windows)
+  stops the command with "error: input closed; stopped." instead of a
+  Python traceback. `memanga check` no longer reports the series as failed
+  and asks about the next one.
 - `memanga watch --help` shows the `--jitter` default as `0s`, and
   `memanga path --help` no longer mentions opening the folder.
 - In the reader, a reading key pressed while **Retry** has the keyboard

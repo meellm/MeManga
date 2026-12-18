@@ -495,6 +495,24 @@ def test_disconnect_declined(run_cli, cfg_dir, net, keyring, tty, tmp_path, monk
     assert files(cfg_dir) == before and keyring.writes() == []
 
 
+def test_disconnect_input_ends_at_the_question(run_cli, cfg_dir, net, keyring, tty,
+                                               tmp_path, monkeypatch, capsys):
+    set_client(run_cli)
+    assert connect_anilist(run_cli, net, tmp_path) == 0
+    before = files(cfg_dir)
+    keyring.log.clear()
+    capsys.readouterr()
+
+    def end_of_input(*a, **k):
+        raise EOFError
+    monkeypatch.setattr(cli_trackers.Confirm, "ask", end_of_input)
+    assert run_cli("tracker", "disconnect", "anilist") == 1
+    captured = capsys.readouterr()
+    assert captured.err.endswith("error: input closed; stopped.\n")
+    assert "Traceback" not in captured.out + captured.err
+    assert files(cfg_dir) == before and keyring.writes() == []
+
+
 # ── MyAnimeList connect ─────────────────────────────────────────────────
 
 @pytest.fixture
