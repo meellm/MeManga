@@ -372,18 +372,50 @@ def test_removing_the_only_series_of_a_filter_moves_the_focus_to_all(
     assert_quiet(quick_window)
 
 
-def test_a_rebuild_keeps_the_focus_on_the_same_series_without_scrolling(
+def test_removing_the_last_series_moves_the_focus_to_add_manga(
         qtbot, from_library, quick_window, find, named_items, assert_quiet):
-    from PySide6.QtCore import Qt
-
     tools = from_library
     library = find(quick_window.window, "page_library")
     qtbot.waitUntil(lambda: find(library, "shelfGrid").property("width") > 0, timeout=2000)
     _activate(qtbot, quick_window)
+    del tools.controller.config.values["manga"][1:]  # Akira alone
+    with qtbot.waitSignal(tools.vm.model.modelReset, timeout=SIGNAL_WAIT_MS):
+        tools.vm.refresh()
+    (card,) = _cards(named_items, library)
+    _remove_from_menu(qtbot, quick_window, find, named_items, library, card)
+    _refresh_from_the_bus(qtbot, tools)
+    qtbot.waitUntil(lambda: quick_window.window.activeFocusItem() is not None
+                    and quick_window.window.activeFocusItem().objectName()
+                    == "firstLaunchButton", timeout=2000)
+    focused = quick_window.window.activeFocusItem()
+    assert focused.property("text") == "Add manga"
+    assert focused.property("visualFocus") is True
+    assert find(library, "firstLaunch").property("visible") is True
+    assert_quiet(quick_window)
+
+
+def test_a_rebuild_keeps_the_focus_on_the_same_series_without_scrolling(
+        qtbot, from_library, quick_window, find, named_items, assert_quiet):
+    # The focused card is partly below the fold: a rebuild that gave the
+    # focus back with a Tab reason would scroll the page to it.
+    from PySide6.QtCore import Qt
+
+    tools = from_library
+    window = quick_window.window
+    window.resize(900, 600)  # the window's minimum size
+    qtbot.waitUntil(lambda: window.contentItem().height() == pytest.approx(600), timeout=2000)
+    library = find(window, "page_library")
+    qtbot.waitUntil(lambda: find(library, "shelfGrid").property("width") > 0, timeout=2000)
+    _flush()
+    _activate(qtbot, quick_window)
     scroller = find(library, "pageScroller")
     _cards(named_items, library)[2].forceActiveFocus(Qt.FocusReason.TabFocusReason)  # Claymore
     _flush()
-    top = scroller.property("contentY")
+    # The guard: a card reached with Tab was out of view, so the page
+    # scrolled to it.
+    assert scroller.property("contentY") > 0
+    scroller.setProperty("contentY", 0)
+    _flush()
     tools.controller.config.values["manga"].append({"title": "Bakuman", "status": "plan"})
     with qtbot.waitSignal(tools.vm.model.modelReset, timeout=SIGNAL_WAIT_MS):
         tools.vm.refresh()
@@ -391,7 +423,8 @@ def test_a_rebuild_keeps_the_focus_on_the_same_series_without_scrolling(
     focused = quick_window.window.activeFocusItem()
     assert focused.property("index") == 3  # Bakuman sorts before it
     assert focused.property("visualFocus") is True
-    assert scroller.property("contentY") == pytest.approx(top)
+    _flush()
+    assert scroller.property("contentY") == pytest.approx(0)
     assert_quiet(quick_window)
 
 

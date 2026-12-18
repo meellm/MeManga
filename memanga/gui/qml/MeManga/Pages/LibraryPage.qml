@@ -33,14 +33,19 @@ Item {
     }
 
     // After a card menu closed or the shelf was rebuilt: focus to the card
-    // or row of `key`, else the first one shown, else the "All" chip.
-    // Nothing when an action left the page or opened a dialog. `inPlace`:
-    // the card had the focus a moment ago; it gets its ring back without
-    // scrolling the page to it.
+    // or row of `key`, else the first one shown, else the "All" chip, else
+    // "Add manga" when the library is empty. Nothing when an action left
+    // the page or opened a dialog. `inPlace`: the card had the focus a
+    // moment ago; it gets its ring back without scrolling the page to it.
     function refocus(key, byKey, inPlace) {
-        if (!visible || !filled || App.dialogs.depth > 0)
+        if (!visible || App.dialogs.depth > 0)
             return
         const reason = byKey ? Qt.TabFocusReason : Qt.OtherFocusReason
+        if (!filled) {
+            // The last series is gone: the first of the three ways to add one.
+            firstLaunch.focusFirst(reason)
+            return
+        }
         const sameReason = byKey && inPlace ? Qt.ShortcutFocusReason : reason
         if (listView) {
             if (list.focusKey(key, sameReason))
@@ -107,6 +112,8 @@ Item {
         spacing: 0
 
         FirstLaunch {
+            id: firstLaunch
+
             objectName: "firstLaunch"
             width: parent ? parent.width : 0
             visible: !root.filled

@@ -110,8 +110,9 @@ All notable changes are recorded here. Format loosely follows
 - On Windows, Shift+F10 opens the menu of the focused Library card or row
   and of the focused chapter list, as the Menu key does.
 - After a series is removed from the Library, the keyboard focus moves to
-  the first card, or to **All** when no card is left, instead of getting
-  lost. A card that had the focus keeps it when the shelf is refreshed.
+  the first card, to **All** when the filter shows no card, or to **Add
+  manga** when the library is empty, instead of getting lost. A card that
+  had the focus keeps it when the shelf is refreshed.
 - A Library card menu opened from the keyboard highlights **Continue Ch.
   N** first when the series has a reading position.
 - Back from the reader, **Pick up where you left off** and the card menu's

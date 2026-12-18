@@ -575,14 +575,24 @@ def test_the_menu_key_highlights_continue_first(fake_shell, qtbot, page, quick_w
 
 def _signal_spy(obj, name):
     """A QSignalSpy on the signal ``name`` of ``obj`` (found by name: a QML
-    signal's signature spells its types the engine's way)."""
+    signal's signature spells its types the engine's way).
+
+    The wrapper of a QML type's meta-object is released at once. That
+    meta-object is freed with the engine, while the binding keeps its
+    wrapper by address: an item of a later test made at the same address
+    would come back from childItems() as that QMetaObject (seen with newer
+    PySide6)."""
     from PySide6.QtCore import QMetaMethod
     from PySide6.QtTest import QSignalSpy
+    from shiboken6 import invalidate
 
     meta = obj.metaObject()
-    (method,) = [meta.method(i) for i in range(meta.methodCount())
-                 if meta.method(i).methodType() == QMetaMethod.MethodType.Signal
-                 and meta.method(i).name().data().decode() == name]
+    try:
+        (method,) = [meta.method(i) for i in range(meta.methodCount())
+                     if meta.method(i).methodType() == QMetaMethod.MethodType.Signal
+                     and meta.method(i).name().data().decode() == name]
+    finally:
+        invalidate(meta)
     spy = QSignalSpy(obj, method)
     assert spy.isValid(), name
     return spy
