@@ -87,7 +87,7 @@ def test_gui_test_and_build_extras_pull_in_the_gui_extra(project, extra):
 
 def test_both_scripts_stay_declared(project):
     assert project["scripts"]["memanga"] == "memanga.cli:main"
-    assert project["scripts"]["memanga-gui"] == "memanga.gui:launch_gui"
+    assert project["scripts"]["memanga-gui"] == "memanga.gui:main"
 
 
 def test_no_module_outside_the_gui_imports_qt_at_import_time():

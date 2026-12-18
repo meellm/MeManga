@@ -107,7 +107,7 @@ All notable changes are recorded here. Format loosely follows
 - A locked system keyring can no longer hang the desktop app, and the app
   password is read and saved in the background.
 - `memanga doctor` finds the Playwright version in a downloaded app, and
-  the downloaded app honours `--config-dir`.
+  `memanga-gui` and the downloaded app honour `--config-dir`.
 - A locked keyring, or one that does not answer, now ends a send with
   "The app password could not be read" in the desktop app and on the
   command line, instead of "App password not configured". The chapter

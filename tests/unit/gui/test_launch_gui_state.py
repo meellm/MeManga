@@ -435,15 +435,79 @@ def _own_handlers():
             if getattr(h, output._OWN_HANDLER, False)]
 
 
-def test_console_script_is_launch_gui():
-    # The regression below covers the installed script only while it
-    # still points here.
+def test_console_script_is_main():
+    # The regressions below cover the installed script only while it
+    # still points here: main() applies --config-dir, then launch_gui().
     from pathlib import Path
     tomllib = pytest.importorskip("tomllib")
     pyproject = Path(__file__).resolve().parents[3] / "pyproject.toml"
     scripts = tomllib.loads(pyproject.read_text(encoding="utf-8"))[
         "project"]["scripts"]
-    assert scripts["memanga-gui"] == "memanga.gui:launch_gui"
+    assert scripts["memanga-gui"] == "memanga.gui:main"
+
+
+class TestScriptConfigDirOption:
+    """The ``memanga-gui`` script honours ``--config-dir`` like
+    ``python -m memanga.gui`` and the packaged app. ``setenv`` first in
+    every test, so the variable the option writes is undone after it."""
+
+    def test_the_option_wins_over_the_variable(self, isolated_home, fake_qt,
+                                               monkeypatch, tmp_path):
+        import sys
+
+        import memanga.gui as gui
+        root = tmp_path / "chosen"
+        monkeypatch.setenv("MEMANGA_CONFIG_DIR", str(tmp_path / "from-env"))
+        monkeypatch.setattr(sys, "argv", ["memanga-gui", "--config-dir", str(root)])
+        with pytest.raises(SystemExit) as exc:
+            gui.main()
+        assert exc.value.code == 0
+        config, state = fake_qt["windows"][0]
+        assert config.config_dir == state.config_dir == root
+        assert fake_qt["explicit"] == [root]
+        assert not (tmp_path / "from-env").exists()
+        assert sys.argv == ["memanga-gui"]
+
+    def test_a_missing_folder_stops_before_the_window(self, isolated_home,
+                                                      monkeypatch, capsys,
+                                                      tmp_path):
+        import os
+        import sys
+
+        import memanga.gui as gui
+
+        def never(*args, **kwargs):
+            pytest.fail("launch_gui() ran without a folder")
+
+        monkeypatch.setattr(gui, "launch_gui", never)
+        monkeypatch.setenv("MEMANGA_CONFIG_DIR", str(tmp_path / "from-env"))
+        monkeypatch.setattr(sys, "argv", ["memanga-gui", "--config-dir"])
+        with pytest.raises(SystemExit) as exc:
+            gui.main()
+        assert exc.value.code == 2
+        assert capsys.readouterr().err == "error: --config-dir needs a directory\n"
+        assert os.environ["MEMANGA_CONFIG_DIR"] == str(tmp_path / "from-env")
+        assert sys.argv == ["memanga-gui", "--config-dir"]
+
+    @pytest.mark.parametrize("form", ["separate", "equals"])
+    def test_the_folder_is_chosen_before_launch_gui_runs(self, isolated_home,
+                                                         monkeypatch, tmp_path,
+                                                         form):
+        import os
+        import sys
+
+        import memanga.gui as gui
+        seen = []
+        monkeypatch.setattr(gui, "launch_gui", lambda *a, **k: seen.append(
+            (os.environ.get("MEMANGA_CONFIG_DIR"), list(sys.argv))))
+        monkeypatch.setenv("MEMANGA_CONFIG_DIR", str(tmp_path / "from-env"))
+        monkeypatch.chdir(tmp_path)
+        option = (["--config-dir", "lib"] if form == "separate"
+                  else ["--config-dir=lib"])
+        monkeypatch.setattr(sys, "argv", ["memanga-gui", "-style", "fusion", *option])
+        gui.main()
+        from pathlib import Path
+        assert seen == [(str(Path.cwd() / "lib"), ["memanga-gui", "-style", "fusion"])]
 
 
 def test_direct_launch_redacts_url_credentials_in_logs(cfg_dir, fake_qt,

@@ -582,3 +582,11 @@ def launch_gui(config=None, state=None, explicit_config_dir=None):
         QMessageBox.critical(None, "MeManga", _window_problem(config_dir))
         sys.exit(1)
     sys.exit(code)
+
+
+def main():
+    """The ``memanga-gui`` script: ``--config-dir`` first, as the module
+    entry and the packaged app do, then the window."""
+    from .config_dir_flag import apply_config_dir_flag
+    apply_config_dir_flag()
+    launch_gui()

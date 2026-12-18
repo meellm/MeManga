@@ -114,7 +114,7 @@ Releases = "https://github.com/meellm/MeManga/releases"
 # would not be seen. The release downloads are the windowed app.
 [project.scripts]
 memanga = "memanga.cli:main"
-memanga-gui = "memanga.gui:launch_gui"
+memanga-gui = "memanga.gui:main"
 
 # Which versions requirements/*.txt pin: each package at its newest
 # release that fits the bounds above, as PyPI was at `resolve-at` (UTC),
