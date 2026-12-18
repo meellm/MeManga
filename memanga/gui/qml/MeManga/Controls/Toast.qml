@@ -128,7 +128,13 @@ Item {
             visible: root.actionLabel !== ""
             // A click runs the action and leaves the keys where they were.
             focusPolicy: Qt.TabFocus
-            onClicked: root.actionTriggered()
+            // Used: the keys go back first, so the next toast's action is
+            // not focused, and the toast not held, unasked.
+            onClicked: {
+                if (actionLink.activeFocus)
+                    root.giveFocusBack()
+                root.actionTriggered()
+            }
             // Also when the whole toast hides: visible is the effective one.
             onVisibleChanged: if (!actionLink.visible && actionLink.activeFocus) root.giveFocusBack()
         }

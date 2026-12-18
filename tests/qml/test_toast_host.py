@@ -205,6 +205,34 @@ def test_enter_on_the_action_gives_the_keys_back(qtbot, quick_window, find, make
     assert_quiet(quick_window)
 
 
+@pytest.mark.parametrize("use", ["click", "enter"])
+def test_a_used_action_does_not_leave_the_keys_on_the_next_toasts_action(
+        qtbot, quick_window, find, make_item, assert_quiet, use):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    toasts = quick_window.services.toasts
+    _, earlier = _earlier(make_item, find, qtbot)
+    _show(quick_window, "Chapter 3 marked read", action_label="Undo", action=lambda: None)
+    toast = _toast(quick_window, find, qtbot)
+    link = find(toast, "toastAction")
+    link.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    qtbot.waitUntil(lambda: toast.property("holding") is True, timeout=2000)
+    toasts.show("Chapter 4 marked read", "success", "Undo", lambda: None)  # waits its turn
+    if use == "click":
+        _click(quick_window, link)
+        _pointer_away(quick_window)
+    else:
+        QTest.keyClick(quick_window.window, Qt.Key.Key_Return)
+    assert find(toast, "toastText").property("text") == "Chapter 4 marked read"
+    assert link.property("visible") is True
+    assert link.property("activeFocus") is False
+    assert earlier.property("activeFocus") is True
+    qtbot.waitUntil(lambda: toast.property("holding") is False, timeout=2000)
+    assert toasts.timer.isActive()
+    assert_quiet(quick_window)
+
+
 def test_a_next_toast_without_an_action_is_not_held_by_the_focus(qtbot, quick_window, find,
                                                                  assert_quiet):
     from PySide6.QtCore import Qt
