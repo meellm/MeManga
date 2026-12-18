@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from .conftest import reported_check
 from .series_fakes import Config
 from .test_library_shelf import (_accessible, _activate, _click, _key, _laid_out, _one,
                                  _resize, _scene, _type)
@@ -499,10 +500,11 @@ def test_the_language_panel_opens_under_the_pill(qtbot, languages, page, quick_w
 # 29
 def test_ticking_keeps_the_panel_open_and_updates_the_pill(qtbot, languages, page,
                                                          quick_window, find, named_items,
-                                                         assert_quiet):
+                                                         accessibility, assert_quiet):
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
+    accessibility.start()
     panel = _open_panel(qtbot, quick_window, page, find)
     value = find(find(page, "languagePill"), "pillValue")
     english = _shown(named_items, panel)[0]
@@ -510,7 +512,7 @@ def test_ticking_keeps_the_panel_open_and_updates_the_pill(qtbot, languages, pag
     qtbot.waitUntil(lambda: value.property("text") == "English", timeout=2000)
     assert panel.property("visible") is True
     assert english.property("ticked") is True
-    assert _accessible(english).property("checked") is True
+    assert reported_check(english) == (True, True)
     (field,) = named_items(panel.property("contentItem"), "languageFind")
     field.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Down)

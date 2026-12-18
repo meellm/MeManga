@@ -408,6 +408,150 @@ def make_item(quick_window):
     QCoreApplication.processEvents()
 
 
+# The C++ names of what a starting assistive tool switches on: Itanium
+# (Linux, macOS) and MSVC x64 (Windows) manglings of
+# QGuiApplicationPrivate::platform_integration,
+# QPlatformIntegration::accessibility() const and
+# QPlatformAccessibility::setActive(bool), all exported by QtGui.
+_SWITCH_SYMBOLS = {
+    "itanium": ("_ZN22QGuiApplicationPrivate20platform_integrationE",
+                "_ZNK20QPlatformIntegration13accessibilityEv",
+                "_ZN22QPlatformAccessibility9setActiveEb"),
+    "msvc": ("?platform_integration@QGuiApplicationPrivate@@2PEAVQPlatformIntegration@@EA",
+             "?accessibility@QPlatformIntegration@@UEBAPEAVQPlatformAccessibility@@XZ",
+             "?setActive@QPlatformAccessibility@@QEAAX_N@Z"),
+}
+
+
+def _gui_library():
+    """(path, manglings) of the QtGui library this process loaded, or None."""
+    import ctypes
+    import sys
+
+    import PySide6
+    from PySide6.QtCore import QLibraryInfo
+
+    if sys.platform.startswith("linux"):
+        try:
+            with open("/proc/self/maps", encoding="utf-8") as maps:
+                for line in maps:
+                    path = line.split(maxsplit=5)[-1].strip()
+                    if Path(path).name.startswith("libQt6Gui.so"):
+                        return path, "itanium"
+        except OSError:
+            return None
+        return None
+    if sys.platform == "darwin":
+        for libs in (Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.LibrariesPath)),
+                     Path(PySide6.__file__).resolve().parent / "Qt" / "lib"):
+            path = libs / "QtGui.framework" / "Versions" / "A" / "QtGui"
+            if path.exists():
+                return str(path), "itanium"
+        return None
+    if sys.platform == "win32" and ctypes.sizeof(ctypes.c_void_p) == 8:
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        kernel32.GetModuleFileNameW.restype = wintypes.DWORD
+        kernel32.GetModuleFileNameW.argtypes = [wintypes.HMODULE, wintypes.LPWSTR,
+                                                wintypes.DWORD]
+        module = kernel32.GetModuleHandleW("Qt6Gui.dll")
+        if not module:
+            return None
+        buffer = ctypes.create_unicode_buffer(32768)
+        if not kernel32.GetModuleFileNameW(module, buffer, len(buffer)):
+            return None
+        return buffer.value, "msvc"
+    return None
+
+
+def _accessibility_switch():
+    """switch(on): what a starting or stopping assistive tool changes in Qt,
+    or None where it cannot be reached. QAccessible.setActive only tells
+    the observers: QAccessible.isActive stays false, and the controls then
+    write no accessible state. Qt's own tests turn the platform's
+    accessibility object on instead; this does the same through the
+    exported C++ symbols of the QtGui library already loaded."""
+    import ctypes
+
+    found = _gui_library()
+    if found is None:
+        return None
+    path, mangling = found
+    integration_name, accessibility_name, set_active_name = _SWITCH_SYMBOLS[mangling]
+    try:
+        gui = ctypes.CDLL(path)
+        integration = ctypes.c_void_p.in_dll(gui, integration_name).value
+        accessibility = gui[accessibility_name]
+        set_active = gui[set_active_name]
+    except (OSError, AttributeError, ValueError):
+        return None
+    if not integration:
+        return None
+    # The offscreen platform keeps Qt's default accessibility object.
+    accessibility.restype = ctypes.c_void_p
+    accessibility.argtypes = [ctypes.c_void_p]
+    platform = accessibility(integration)
+    if not platform:
+        return None
+    set_active.restype = None
+    set_active.argtypes = [ctypes.c_void_p, ctypes.c_bool]
+    return lambda on: set_active(platform, on)
+
+
+@pytest.fixture
+def accessibility(quick_window):
+    """start() -> bool: from now on Qt runs as with a screen reader started
+    (the controls write their accessible state, text fields their
+    placeholder as the description); False where that cannot be done.
+    Qt is back to its former state after the test."""
+    from PySide6.QtGui import QAccessible
+
+    switch = _accessibility_switch()
+    was_active = QAccessible.isActive()
+    started = []
+
+    def start():
+        if switch is None:
+            return False
+        switch(True)
+        assert QAccessible.isActive() is True
+        started.append(True)
+        return True
+
+    yield SimpleNamespace(start=start, reachable=switch is not None)
+    if started and not was_active:
+        switch(False)
+
+
+@pytest.fixture
+def assistive_tool(accessibility):
+    """start(): as ``accessibility.start``; the test is skipped where Qt's
+    switch cannot be reached."""
+    if not accessibility.reachable:
+        pytest.skip("the platform's accessibility switch cannot be reached here")
+    return accessibility.start
+
+
+def reported_check(item):
+    """(checkable, checked) as an assistive tool reads them from ``item``.
+    While a tool runs: its Accessible object. Without one, Qt's buttons
+    have not copied their state there yet (they do when a tool starts, in
+    QQuickAbstractButton::accessibilityActiveChanged), so the button's own
+    values, which are the ones copied. Start ``accessibility`` first where
+    it can be reached."""
+    from PySide6.QtGui import QAccessible
+
+    if QAccessible.isActive():
+        for child in item.children():
+            if child.metaObject().className().startswith("QQuickAccessibleAttached"):
+                return child.property("checkable"), child.property("checked")
+        raise AssertionError("no Accessible attached object")
+    return item.property("checkable"), item.property("checked")
+
+
 def visual_descendants(item):
     """Every item below ``item`` in the visual tree. A window's tree hangs
     from its content item. A popup is no item (older bindings hand it over

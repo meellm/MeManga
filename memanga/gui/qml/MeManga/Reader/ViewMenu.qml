@@ -94,7 +94,7 @@ Menu {
         pal: root.pal
         text: qsTr("First page alone")
         withToggle: true
-        checked: root.vm.coverAlone
+        chosen: root.vm.coverAlone
         visible: root.spreads
         // Not from `visible`: that reads false while the menu is closed.
         enabled: root.spreads && root.vm.controlsEnabled

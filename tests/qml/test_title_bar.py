@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from .conftest import reported_check
+
 LABELS = ["Library", "Search", "Downloads", "Sources", "Settings"]
 PAGES = ["library", "search", "downloads", "sources", "settings"]
 
@@ -299,14 +301,14 @@ def test_tab_pitch_is_label_width_plus_gap(quick_window, find, named_items, asse
     assert_quiet(quick_window)
 
 
-def test_names_for_assistive_tech(quick_window, find, named_items, assert_quiet):
+def test_names_for_assistive_tech(quick_window, find, named_items, accessibility,
+                                  assert_quiet):
     _bar, tabs = _tabs(quick_window, find, named_items)
+    accessibility.start()
     names = [_accessible(t).property("name") for t in tabs]
     assert names == LABELS
-    library = _accessible(tabs[0])
-    assert library.property("checkable") is True
-    assert library.property("checked") is True
-    assert _accessible(tabs[1]).property("checked") is False
+    assert reported_check(tabs[0]) == (True, True)
+    assert reported_check(tabs[1]) == (True, False)
     assert _accessible(find(quick_window.window, "tabBar")).property("name") == "Pages"
     assert _accessible(find(quick_window.window, "bellButton")).property("name") == "Notifications"
     assert _accessible(find(quick_window.window, "addButton")).property("name") == "Add manga"

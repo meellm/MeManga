@@ -22,8 +22,9 @@ ReaderBarButton {
     glyph: root.on ? "fullscreen-exit" : "fullscreen"
     toolTip: root.on ? qsTr("Leave fullscreen (F)") : qsTr("Fullscreen (F)")
     Accessible.name: qsTr("Fullscreen")
-    Accessible.checkable: true
-    Accessible.checked: root.on
+    checkable: true
+    checked: root.on
+    onToggled: checked = Qt.binding(() => root.on)
     onClicked: root.vm.toggleFullscreen()
 
     background: Rectangle {

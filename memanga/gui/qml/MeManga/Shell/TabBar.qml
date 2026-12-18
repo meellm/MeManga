@@ -85,8 +85,9 @@ Item {
                                  : page === "settings" && root.settingsDot
                                    ? qsTr("Settings, unsaved changes")
                                    : modelData.label
-                Accessible.checkable: true
-                Accessible.checked: selected
+                checkable: true
+                checked: selected
+                onToggled: checked = Qt.binding(() => tab.selected)
 
                 Keys.onLeftPressed: root.moveFocus(index, -1)
                 Keys.onRightPressed: root.moveFocus(index, 1)

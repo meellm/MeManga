@@ -31,6 +31,11 @@ Rectangle {
     Accessible.name: a11yName
     Accessible.checkable: canToggle
     Accessible.checked: canToggle && on
+    // The grid keeps the keyboard focus; the current tile reports it.
+    Accessible.focusable: true
+    Accessible.focused: current
+    Accessible.selectable: true
+    Accessible.selected: current
 
     Column {
         x: 16

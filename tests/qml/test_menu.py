@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from .conftest import reported_check
 from .test_library_shelf import _wait_for
 
 MENU = """
@@ -67,15 +68,15 @@ Item {
         objectName: "menu"
 
         MenuSection { objectName: "section"; text: "Layout" }
-        MenuItem { id: a; objectName: "single"; text: "Single page"; radio: true; checkable: true
-                   checked: true; hint: "1"; onTriggered: holder.note(a) }
-        MenuItem { id: b; objectName: "double"; text: "Double page"; radio: true; checkable: true
+        MenuItem { id: a; objectName: "single"; text: "Single page"; radio: true
+                   chosen: true; hint: "1"; onTriggered: holder.note(a) }
+        MenuItem { id: b; objectName: "double"; text: "Double page"; radio: true
                    hint: "2"; onTriggered: holder.note(b) }
         MenuSeparator { objectName: "separator" }
         MenuItem { id: c; objectName: "reset"; text: "Reset this series"; enabled: false
                    onTriggered: holder.note(c) }
         MenuItem { id: d; objectName: "auto"; text: "Auto-advance"; withToggle: true
-                   checkable: true; checked: true; onTriggered: holder.note(d) }
+                   chosen: true; onTriggered: holder.note(d) }
         MenuItem { id: e; objectName: "remove"; text: "Remove from library"; danger: true
                    onTriggered: holder.note(e) }
     }
@@ -420,7 +421,7 @@ def test_radio_and_toggle_items_show_their_state(qtbot, quick_window, make_item,
     assert toggle.property("visible") is True
     assert toggle.property("checked") is True
     assert _one(named_items, auto, "menuRadio").property("visible") is False
-    auto.setProperty("checked", False)
+    auto.setProperty("chosen", False)
     assert toggle.property("checked") is False
     assert_quiet(quick_window)
 
@@ -445,16 +446,17 @@ def test_danger_item_is_red(qtbot, quick_window, make_item, named_items, assert_
     assert_quiet(quick_window)
 
 
-def test_items_are_named_for_assistive_tech(qtbot, quick_window, make_item, assert_quiet):
+def test_items_are_named_for_assistive_tech(qtbot, quick_window, make_item, accessibility,
+                                            assert_quiet):
     holder = make_item(MENU)
     _open(qtbot, holder)
-    single = _accessible(_child(holder, "single"))
-    assert (single.property("name"), single.property("checkable"), single.property("checked")) == (
-        "Single page", True, True)
-    auto = _accessible(_child(holder, "auto"))
-    assert (auto.property("checkable"), auto.property("checked")) == (True, True)
-    remove = _accessible(_child(holder, "remove"))
-    assert (remove.property("name"), remove.property("checkable")) == ("Remove from library", False)
+    accessibility.start()
+    single, auto, remove = (_child(holder, n) for n in ("single", "auto", "remove"))
+    assert _accessible(single).property("name") == "Single page"
+    assert reported_check(single) == (True, True)
+    assert reported_check(auto) == (True, True)
+    assert _accessible(remove).property("name") == "Remove from library"
+    assert reported_check(remove)[0] is False
     assert_quiet(quick_window)
 
 

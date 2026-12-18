@@ -39,13 +39,14 @@ Column {
             rightPadding: 10
             hoverEnabled: true
             focusPolicy: Qt.StrongFocus
-            checkable: false
+            checkable: true
+            checked: modelData.current === true
             text: modelData.text
 
             Accessible.role: Accessible.RadioButton
             Accessible.name: text
-            Accessible.checkable: true
-            Accessible.checked: modelData.current === true
+
+            onToggled: checked = Qt.binding(() => choice.modelData.current === true)
 
             Keys.onReturnPressed: choice.clicked()
             Keys.onEnterPressed: choice.clicked()

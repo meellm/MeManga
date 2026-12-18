@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from .conftest import reported_check
 from .test_library_shelf import _accessible, _activate, _click, _key, _scene, _type
 
 TEMPLATE = "{title} - Chapter {chapter}"
@@ -282,9 +283,10 @@ def test_the_tab_keeps_its_measures(qtbot, general, quick_window, find, named_it
 
 # 24
 def test_a_theme_card_switches_the_theme_at_once_and_marks_itself(
-        qtbot, general, quick_window, find, assert_quiet):
+        qtbot, general, quick_window, find, accessibility, assert_quiet):
     from PySide6.QtCore import Qt
 
+    accessibility.start()
     _activate(qtbot, quick_window)
     page = _open(qtbot, quick_window, find)
     light, dark = find(page, "themeCard_light"), find(page, "themeCard_dark")
@@ -294,13 +296,13 @@ def test_a_theme_card_switches_the_theme_at_once_and_marks_itself(
     assert (light.property("activeFocusOnTab"), dark.property("activeFocusOnTab")) == (
         False, True)
     assert _accessible(light).property("name") == "Light theme"
-    assert _accessible(dark).property("checked") is True
+    assert (reported_check(dark), reported_check(light)) == ((True, True), (True, False))
     _click(quick_window, light)
     qtbot.waitUntil(lambda: general.appearance.theme == "light", timeout=2000)
     assert _in(light, "themeSelected").property("visible") is True
     assert _in(light, "themeCardRing").property("visible") is True
     assert _in(dark, "themeCardRing").property("visible") is False
-    assert _accessible(light).property("checked") is True
+    assert (reported_check(light), reported_check(dark)) == ((True, True), (True, False))
     light.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_Right)
     qtbot.waitUntil(lambda: general.appearance.theme == "dark", timeout=2000)

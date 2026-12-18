@@ -25,8 +25,9 @@ T.AbstractButton {
 
     Accessible.role: Accessible.RadioButton
     Accessible.name: text
-    Accessible.checkable: true
-    Accessible.checked: selected
+    checkable: true
+    checked: selected
+    onToggled: checked = Qt.binding(() => root.selected)
 
     Keys.onReturnPressed: root.clicked()
     Keys.onEnterPressed: root.clicked()

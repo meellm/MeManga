@@ -369,6 +369,31 @@ def test_arrow_keys_and_space_work_in_the_grid(qtbot, page, sourcing, quick_wind
     assert_quiet(quick_window)
 
 
+def test_the_current_tile_is_reported_selected_and_focused(qtbot, page, quick_window, find,
+                                                           named_items, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    def reported():
+        tiles = _tiles(named_items, page)
+        assert all(_accessible(t).property("focusable") for t in tiles)
+        assert all(_accessible(t).property("selectable") for t in tiles)
+        return [t.property("index") for t in tiles
+                if _accessible(t).property("selected") or _accessible(t).property("focused")]
+
+    _activate(qtbot, quick_window)
+    _show_grid_top(qtbot, page, find)
+    assert reported() == []
+    grid = find(page, "sourcesGrid")
+    grid.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    qtbot.waitUntil(lambda: reported() == [0], timeout=2000)
+    current = grid.property("currentItem")
+    assert (_accessible(current).property("selected"),
+            _accessible(current).property("focused")) == (True, True)
+    _key(quick_window, Qt.Key.Key_Right)
+    qtbot.waitUntil(lambda: reported() == [1], timeout=2000)
+    assert_quiet(quick_window)
+
+
 # 28
 def test_the_adult_link_shows_and_hides_them(qtbot, page, sourcing, quick_window, find,
                                              named_items, assert_quiet):

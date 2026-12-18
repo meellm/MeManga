@@ -87,7 +87,7 @@ Menu {
             pal: root.pal
             radio: true
             text: choice.label || ""
-            checked: root.status !== "" && root.status === choice.key
+            chosen: root.status !== "" && root.status === choice.key
             onTriggered: root.statusChosen(root.key, choice.key || "")
         }
 

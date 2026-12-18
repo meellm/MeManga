@@ -59,10 +59,11 @@ Rectangle {
                 text: modelData.label
                 toolTip: modelData.tip
                 Accessible.role: Accessible.RadioButton
-                Accessible.checkable: true
-                Accessible.checked: current
+                checkable: true
+                checked: current
                 Accessible.description: current ? qsTr("%1, current layout").arg(modelData.tip)
                                                  : modelData.tip
+                onToggled: checked = Qt.binding(() => button.current)
                 onClicked: root.vm.setLayout(modelData.mode)
 
                 background: Rectangle {
