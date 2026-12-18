@@ -460,7 +460,7 @@ Which sources are turned off. The desktop app writes these keys.
 
 ### sources.disabled
 
-Sources that are turned off, by domain. Search and the cover look-up skip them. `memanga config set` does not accept this key.
+Sources that are turned off, by domain. Search and the cover look-up skip them. A domain of a source that was added later counts as listed while the source's earlier domain is listed. `memanga config set` does not accept this key.
 
 - **Type:** list of domains
 - **Default:** not in a new config file. Missing until the desktop app first starts. It then saves a list that turns off every source outside its default selection. While the key is missing or has no value, search asks the default selection and the sources in your library. An empty list, `[]`, turns no source off.

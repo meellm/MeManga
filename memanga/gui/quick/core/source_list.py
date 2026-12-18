@@ -57,9 +57,12 @@ def count_line(config: Any, catalog: Iterable[Any]) -> str:
 
 
 def disabled(config: Any) -> set[str]:
-    """The domains excluded from search."""
+    """The domains excluded from search: the saved list and the domains
+    that follow one on it."""
+    from ....scrapers.catalog import effective_disabled
+
     value = config.get("sources.disabled")
-    return {str(d) for d in value} if isinstance(value, list) else set()
+    return effective_disabled(value) if isinstance(value, list) else set()
 
 
 def set_excluded(config: Any, domains: list[str], excluded: bool) -> BaseException | None:

@@ -239,6 +239,18 @@ class TestComputeSearchSources:
         }))
         assert "mgeko.cc" not in sources
 
+    def test_a_saved_list_with_comix_to_keeps_comix_out_of_search(self):
+        # A list saved before Comix got its new domains holds only the
+        # earlier one; the update must not switch the source on.
+        sources = compute_search_sources(FakeConfig({
+            "sources.disabled": ["comix.to"],
+        }))
+        assert [d for d in sources if d.startswith("comix.")] == []
+
+    def test_comix_is_searched_once_when_nothing_is_listed(self):
+        sources = compute_search_sources(FakeConfig({"sources.disabled": []}))
+        assert [d for d in sources if d.startswith("comix.")] == ["comix.to"]
+
     def test_unreachable_hiperdex_excluded(self):
         # hiperdex.com is blocked/unreachable from the audit network
         # (self-signed cert, regional access-block page), with no verified

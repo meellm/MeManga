@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | Sources (one scraper each) | 245 |
-| Domains, with other domains of the same source | 309 |
+| Domains, with other domains of the same source | 312 |
 | Included in search | 149 |
 | In the default selection | 5 |
 | Adult content | 26 |
@@ -63,7 +63,7 @@ These 5 sources are the default search selection. The first time the desktop app
 | weebcentral.com | — | browser | — | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | General library |
 | mangakatana.com | — | browser | — | — | Included in search | — | — | General library |
 | asurascans.com | asuracomic.net (not searched: alias, [issue 177](https://github.com/meellm/MeManga/issues/177)), asuratoon.com (not searched: alias, [issue 177](https://github.com/meellm/MeManga/issues/177)) | api | — | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | Manhwa specialist |
-| comix.to | — | browser | — | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | General library |
+| comix.to | comix.li, comix.st, comix.ws | browser | — | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | General library |
 | comick.io | comick.dev | api | — | — | Included in search | Search, chapters, pages | Search, chapters | General library |
 | mangahub.io | — | browser | — | — | Included in search | Chapters, pages | Search, chapters, pages, image | MangaHub network |
 | mangahere.cc | — | http | — | — | Included in search | Chapters, pages | Search, chapters, pages, image | General library |
