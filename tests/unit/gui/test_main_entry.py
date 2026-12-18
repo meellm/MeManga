@@ -446,6 +446,23 @@ def test_second_launch_does_not_touch_running_instance_log(tmp_path,
     assert not (tmp_path / "runtime.log.1").exists()
 
 
+def test_running_session_keeps_lines_of_a_second_launch(tmp_path):
+    """A refused second launch appends to the running session's log; what
+    the session writes afterwards must follow those lines, not replace
+    them."""
+    session = RuntimeLog()
+    log = session.open(tmp_path)
+    log.write("session, line 1\n")
+    # What a second launch does without the lock: open for appending.
+    with open(tmp_path / "runtime.log", "a", encoding="utf-8") as second:
+        second.write("second launch\n")
+    log.write("session, line 2\n")
+    _end_session(session)
+
+    assert (tmp_path / "runtime.log").read_text() == (
+        "session, line 1\nsecond launch\nsession, line 2\n")
+
+
 def test_runtime_log_appends_when_rotation_fails(tmp_path, monkeypatch):
     """A log that could not be moved aside (open elsewhere on Windows) is
     appended to, never truncated."""

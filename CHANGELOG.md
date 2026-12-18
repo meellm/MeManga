@@ -213,6 +213,9 @@ All notable changes are recorded here. Format loosely follows
 - A Weeb Central outage is reported as a failed source. A check used to
   say "No new chapters", and a search showed no results, while the site
   answered with an error page.
+- `runtime.log` keeps the lines written by a second start of the
+  desktop app that was refused because the app is already running.
+  The running app used to write over them.
 
 ### Security
 - The reader reads at most a fixed number of bytes from each file inside a
