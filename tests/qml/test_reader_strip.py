@@ -504,6 +504,30 @@ def test_reading_keys_on_a_retry_button_read(qtbot, make_reader, declared_png, q
     assert_quiet(quick_window)
 
 
+def test_a_retry_scrolled_out_of_the_kept_pages_gives_the_focus_to_the_page(
+        qtbot, make_reader, declared_png, quick_window, find, assert_quiet):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    window = quick_window.window
+    window.requestActivate()
+    qtbot.waitUntil(window.isActive, timeout=2000)
+    vm = _failing(make_reader, declared_png).vm
+    _page, strip = _open(qtbot, quick_window, find)
+    qtbot.waitUntil(lambda: _row(vm, 2).get("pageState") == "failed", timeout=10_000)
+    qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
+    _tab_to_retry(quick_window)
+    # End: page 3 leaves the kept range and its item goes away.
+    QTest.keyClick(window, Qt.Key.Key_End, Qt.KeyboardModifier.NoModifier)
+    qtbot.waitUntil(lambda: _item(strip, 2) is None, timeout=2000)
+    assert strip.property("contentY") > 0
+    assert _focused(quick_window) == "readerKeys"
+    QTest.keyClick(window, Qt.Key.Key_Home, Qt.KeyboardModifier.NoModifier)
+    qtbot.waitUntil(lambda: strip.property("contentY") == pytest.approx(0, abs=1),
+                    timeout=2000)
+    assert_quiet(quick_window)
+
+
 # A page that can't be read at all (no image header) keeps its
 # place in the chapter and fails there, with Retry.
 def test_an_unreadable_page_keeps_its_place_and_fails(qtbot, make_reader, quick_window, find,
