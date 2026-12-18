@@ -1,6 +1,6 @@
 # Supported Sources
 
-MeManga registers 309 domains across 245 scrapers. Registration does not mean a site is currently reachable.
+MeManga registers 312 domains across 245 scrapers. Registration does not mean a site is currently reachable.
 Search status says whether a search can ask a source, not whether it is in the default selection; direct URLs remain available for registered sources.
 Use `memanga sources --json` for per-domain skip reasons and issue numbers; open those numbers in the repository issue tracker.
 Live probe: the steps the weekly [scraper health check](https://github.com/meellm/MeManga/actions/workflows/scraper-health.yml) runs against this source after opening its home page, out of search, chapters (the chapter list), pages (the page list of one chapter) and image (downloading one page). Being in the probe does not mean the last run passed.
@@ -17,7 +17,7 @@ The [documentation site](https://meellm.github.io/MeManga/reference/sources) exp
 | weebcentral.com | — | browser | — | No | Included in search | General library | Search, chapters, pages, image | Search, chapters, pages |
 | mangakatana.com | — | browser | — | No | Included in search | General library | — | — |
 | asurascans.com | asuracomic.net (Not searched (alias)), asuratoon.com (Not searched (alias)) | api | — | No | Included in search | Manhwa specialist | Search, chapters, pages, image | Search, chapters, pages |
-| comix.to | — | browser | — | No | Included in search | General library | Search, chapters, pages, image | Search, chapters, pages |
+| comix.to | comix.li (Included in search), comix.st (Included in search), comix.ws (Included in search) | browser | — | No | Included in search | General library | Search, chapters, pages, image | Search, chapters, pages |
 | comick.io | comick.dev (Included in search) | api | — | No | Included in search | General library | Search, chapters | Search, chapters, pages |
 | mangahub.io | — | browser | — | No | Included in search | MangaHub network | Search, chapters, pages, image | Chapters, pages |
 | mangahere.cc | — | http | — | No | Included in search | General library | Search, chapters, pages, image | Chapters, pages |

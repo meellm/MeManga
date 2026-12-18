@@ -364,6 +364,9 @@ _SCRAPER_PATHS: Dict[str, str] = {
 
     # Comix - Popular manga/manhwa aggregator (Playwright)
     "comix.to": "comix:ComixScraper",
+    "comix.li": "comix:ComixScraper",
+    "comix.st": "comix:ComixScraper",
+    "comix.ws": "comix:ComixScraper",
 
     # FanFox (MangaFox) - Large manga library (Playwright)
     "fanfox.net": "fanfox:FanFoxScraper",

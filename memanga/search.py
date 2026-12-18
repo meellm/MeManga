@@ -83,7 +83,7 @@ def sort_sources_by_popularity(sources: List[str]) -> List[str]:
     return sorted(sources, key=lambda d: (source_rank(d), d))
 
 
-from .scrapers.catalog import SEARCH_SKIPS
+from .scrapers.catalog import SEARCH_SKIPS, effective_disabled
 
 # Kept as a set for existing callers. Reasons live in SEARCH_SKIPS.
 BROKEN_SEARCH_SOURCES = set(SEARCH_SKIPS)
@@ -118,7 +118,7 @@ def compute_search_sources(config) -> List[str]:
         TEMPLATE_SCRAPERS = {}
 
     saved_disabled = config.get("sources.disabled")
-    disabled = set(saved_disabled or [])
+    disabled = effective_disabled(saved_disabled or [])
     library: set = set()
     for m in config.get("manga", []):
         for s in m.get("sources", []) or []:

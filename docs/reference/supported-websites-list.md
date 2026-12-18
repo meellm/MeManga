@@ -16,7 +16,7 @@
 | `mangakatana.com` | — | — | In search |
 | `mangareader.to` | — | — | Left out of search |
 | `manganato.gg` | — | — | Left out of search |
-| `comix.to` | — | — | In search |
+| `comix.to` | `comix.li`, `comix.st`, `comix.ws` | — | In search |
 | `comick.io` | `comick.dev` | — | In search |
 | `mangahub.io` | — | — | In search |
 | `mangahere.cc` | — | — | In search |

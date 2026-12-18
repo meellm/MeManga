@@ -160,6 +160,26 @@ def test_on_means_any_domain_enabled():
     assert every[0]["on"] is False
 
 
+COMIX = ("comix.to", ("comix.li", "comix.st", "comix.ws"))
+
+
+def test_a_source_stays_off_when_only_its_earlier_domain_is_listed():
+    config = Config({"sources.disabled": ["comix.to"]})
+    entry, = source_list.entries([_info(*COMIX)], config, None, ())
+    assert entry["on"] is False
+
+
+def test_switching_it_on_clears_every_domain():
+    config = Config({"sources.disabled": ["a.com", "comix.to"]})
+    entry, = source_list.entries([_info(*COMIX)], config, None, ())
+
+    assert source_list.set_excluded(config, entry["domains"], False) is None
+
+    assert config.values["sources.disabled"] == ["a.com"]
+    entry, = source_list.entries([_info(*COMIX)], config, None, ())
+    assert entry["on"] is True
+
+
 def test_never_saved_selection_uses_the_default_set():
     catalog = [_info("a.com"), _info("b.com", default_enabled=False)]
     made = source_list.entries(catalog, Config({}), Languages({}), {})

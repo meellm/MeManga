@@ -426,7 +426,9 @@ KEYS: Dict[str, KeyDoc] = {
     # ── Sources ────────────────────────────────────────────────────────
     "sources.disabled": KeyDoc(
         "Sources that are turned off, by domain. Search and the cover "
-        "look-up skip them. `memanga config set` does not accept this key.",
+        "look-up skip them. A domain of a source that was added later counts "
+        "as listed while the source's earlier domain is listed. `memanga "
+        "config set` does not accept this key.",
         desktop="the Sources page",
         kind="list of domains",
         missing=(

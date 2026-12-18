@@ -210,6 +210,10 @@ All notable changes are recorded here. Format loosely follows
   and searches, chapter lists and downloads from mangafire.to failed with
   "HTTP 404". A series saved from MangaFire needs no change; its chapter
   links are renewed at the next check.
+- Comix works on its new domains. The site is leaving comix.to; MeManga
+  now searches it on comix.li and accepts series addresses on comix.li,
+  comix.st and comix.ws. A series saved with a comix.to address needs no
+  change.
 - A Weeb Central outage is reported as a failed source. A check used to
   say "No new chapters", and a search showed no results, while the site
   answered with an error page.

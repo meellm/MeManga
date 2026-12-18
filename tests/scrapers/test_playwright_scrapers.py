@@ -324,7 +324,7 @@ class TestComixSearch:
             "Kubera",
             "Arelyn Is Sick and Tired",
         ]
-        assert results[0].url == "https://comix.to/title/45nl-kubera"
+        assert results[0].url == "https://comix.li/title/45nl-kubera"
         assert results[0].cover_url == "https://static.comix.to/k.jpg"
 
 
@@ -340,7 +340,7 @@ class TestComixChapters:
         assert [c.number for c in chapters] == ["705", "704"]
         assert chapters[0].title == "S3-423"
         assert chapters[0].url == (
-            "https://comix.to/title/45nl-kubera/10512172-chapter-705"
+            "https://comix.li/title/45nl-kubera/10512172-chapter-705"
         )
 
 

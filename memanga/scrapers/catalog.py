@@ -19,7 +19,7 @@ Sources page health check are the place to find that out.
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -184,6 +184,21 @@ DEFAULT_ENABLED_SOURCES: List[str] = [
     "mangabuddy.com",
     "weebcentral.com",
 ]
+
+# A domain added to a source after selections were saved. While the
+# domain it follows is on a saved `sources.disabled` list, it is off
+# too: the list was written before it existed.
+DOMAIN_FOLLOWS: Dict[str, str] = {
+    "comix.li": "comix.to",
+    "comix.st": "comix.to",
+    "comix.ws": "comix.to",
+}
+
+
+def effective_disabled(saved: Iterable[str]) -> Set[str]:
+    """``saved`` plus every domain that follows a domain in it."""
+    off = {str(d) for d in saved}
+    return off | {new for new, old in DOMAIN_FOLLOWS.items() if old in off}
 
 
 # ─────────────────────────────────────────────────────────────────────
