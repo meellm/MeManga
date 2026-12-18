@@ -278,7 +278,8 @@ class ComixScraper(PlaywrightScraper):
 
             img = link.find("img")
             if img and not entry["cover_url"]:
-                entry["cover_url"] = img.get("data-src") or img.get("src")
+                cover = img.get("data-src") or img.get("src")
+                entry["cover_url"] = urljoin(self.base_url, cover) if cover else None
                 if not entry["title"]:
                     entry["title"] = img.get("alt", "")
 

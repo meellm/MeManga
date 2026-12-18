@@ -327,6 +327,15 @@ class TestComixSearch:
         assert results[0].url == "https://comix.li/title/45nl-kubera"
         assert results[0].cover_url == "https://static.comix.to/k.jpg"
 
+    def test_a_relative_cover_is_given_with_the_site_address(self, comix):
+        html = """
+        <a href="/title/45nl-kubera"><img src="/images/covers/aa/bb/k@280.jpg"
+           alt="Kubera"></a>
+        """
+        result, = comix._parse_search_html(html)
+        assert result.cover_url == (
+            "https://comix.li/images/covers/aa/bb/k@280.jpg")
+
 
 class TestComixChapters:
     def test_extracts_chapter_rows(self, comix):
