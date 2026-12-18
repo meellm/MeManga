@@ -1,13 +1,14 @@
 """The tracker dialog's link steps at 1100 x 750
 in the dark theme: the series card and its pills, picking an entry,
-entering an id or address, and the close button while a link job runs.
+entering an id or address, Cancel on the unlink question, Done after
+Continue, and the close button while a link job runs.
 The state is real; the tracker service and the search are fakes. Titles
 and ids are invented."""
 
 from __future__ import annotations
 
 from .test_detail_trackers_card import LIBRARY, MAL_ID, TITLE, links  # noqa: F401
-from .test_edit_series_dialog import wait_dialog
+from .test_edit_series_dialog import wait_depth, wait_dialog
 from .test_library_shelf import _activate, _click, _key, _laid_out, _scene, _type
 from .test_settings_general import _focused
 from .test_tracker_dialog import _step
@@ -43,6 +44,56 @@ def test_the_card_without_a_connection(qtbot, links, quick_window, find,  # noqa
     assert find(dialog, "dialogTitle").property("text") == "Unlink from MyAnimeList"
     assert _visible(dialog, find, "trackerCancel", "linkUnlinkGo") == \
         {"trackerCancel", "linkUnlinkGo"}
+
+
+def test_cancel_on_the_unlink_question_returns_to_the_card(qtbot, links,  # noqa: F811
+                                                            quick_window, find, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    dialog = _open(qtbot, quick_window, find, links, "mal")
+    body = _step(qtbot, dialog, find, "link_manage")
+    _activate(qtbot, quick_window)
+    _click(quick_window, find(body, "linkUnlink"))
+    _step(qtbot, dialog, find, "link_unlink")
+    _click(quick_window, find(dialog, "trackerCancel"))
+    qtbot.waitUntil(lambda: links.vm.property("step") == "link_manage", timeout=2000)
+    body = _step(qtbot, dialog, find, "link_manage")
+    assert dialog.property("opened") is True
+    assert find(dialog, "dialogTitle").property("text") == "MyAnimeList"
+    assert not any(call[0] == "unlink" for call in links.service.calls)
+    # Esc on the question still closes the dialog.
+    _click(quick_window, find(body, "linkUnlink"))
+    _step(qtbot, dialog, find, "link_unlink")
+    qtbot.waitUntil(lambda: _focused(quick_window) == "trackerCancel", timeout=2000)
+    _key(quick_window, Qt.Key.Key_Escape)
+    wait_depth(qtbot, quick_window, 0)
+    assert not any(call[0] == "unlink" for call in links.service.calls)
+    assert_quiet(quick_window)
+
+
+def test_the_card_says_done_after_continue(qtbot, links, quick_window, find,  # noqa: F811
+                                           assert_quiet):
+    links.config.set("trackers.mal.client_id", "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6")
+    dialog = _open(qtbot, quick_window, find, links, "mal")
+    body = _step(qtbot, dialog, find, "link_manage")
+    _activate(qtbot, quick_window)
+    _click(quick_window, find(body, "linkConnect"))
+    qtbot.waitUntil(lambda: links.vm.property("step") == "intro", timeout=2000)
+    links.connect.start()
+    rid = links.service.last("begin_mal")[-1]
+    links.state.trackers.connect_account("mal", 525252, "Sentinel Name",
+                                         connection_id="b" * 32, auth_state="ok")
+    links.service.post(rid, "connected")
+    links.deliver(rid)
+    _step(qtbot, dialog, find, "connected")
+    done = find(dialog, "trackerDone")
+    qtbot.waitUntil(lambda: done.property("text") == "Continue", timeout=2000)
+    _click(quick_window, done)
+    qtbot.waitUntil(lambda: links.vm.property("step") == "link_manage", timeout=2000)
+    _step(qtbot, dialog, find, "link_manage")
+    qtbot.waitUntil(lambda: find(dialog, "trackerDone").property("text") == "Done",
+                    timeout=2000)
+    assert_quiet(quick_window)
 
 
 def _link_calls(links):  # noqa: F811

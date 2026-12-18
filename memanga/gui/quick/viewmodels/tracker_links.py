@@ -258,6 +258,15 @@ class TrackerLinksFlow(QObject):
             self._replace_id = None
             self._message = ""
             self._go(ENTER)
+        elif self._step == UNLINK:
+            # Cancel on the unlink question: back to the series card.
+            self._waiting_update = False
+            if self._view() is None:  # the series is gone
+                owner = self._owner()
+                if owner is not None:
+                    owner.close_dialog()
+            else:
+                self._go_by_pair()
 
     @Slot()
     @guarded

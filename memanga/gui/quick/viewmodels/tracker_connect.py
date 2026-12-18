@@ -309,6 +309,8 @@ class TrackerConnectFlow(QObject):
                 if owner is not None:
                     owner.save_pending(self._provider)
         self._step = ""
+        # The published values describe no step any more ("Continue" goes).
+        self._publish()
         self._changed_request()
 
     # ── results ─────────────────────────────────────────────────────

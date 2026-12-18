@@ -14,8 +14,14 @@ Item {
     property string actionLabel: ""
     property real maxWidth: 520
 
-    // Pointer over the panel or keyboard focus on the action.
-    readonly property bool holding: hover.hovered || actionLink.activeFocus
+    // Pointer over the shown panel, or keyboard focus on its shown action.
+    // Qt leaves the focus on an item that is hidden, so a toast that left
+    // must not hold the next one.
+    readonly property bool holding: root.visible
+                                    && (hover.hovered
+                                        || (actionLink.visible && actionLink.activeFocus))
+    // The control that had the keys before the action took them.
+    property Item focusBefore: null
     // Everything on a line except the message.
     readonly property real chromeWidth: 2 * 18
                                         + (dot.visible ? dot.width + row.spacing : 0)
@@ -30,6 +36,26 @@ Item {
     height: implicitHeight
 
     onHoldingChanged: root.heldChanged(root.holding)
+
+    // The action left the screen with the keys: they go back to the control
+    // that had them, or the action just lets go.
+    function giveFocusBack() {
+        const target = root.focusBefore
+        if (target && target.visible && target.enabled)
+            target.forceActiveFocus(Qt.OtherFocusReason)
+        else
+            actionLink.focus = false
+    }
+
+    Connections {
+        target: root.Window.window
+
+        function onActiveFocusItemChanged() {
+            const item = root.Window.window.activeFocusItem
+            if (item && item !== actionLink)
+                root.focusBefore = item
+        }
+    }
 
     Accessible.role: Accessible.AlertMessage
     Accessible.name: text
@@ -100,7 +126,17 @@ Item {
             pal: root.pal
             text: root.actionLabel
             visible: root.actionLabel !== ""
-            onClicked: root.actionTriggered()
+            // A click runs the action and leaves the keys where they were.
+            focusPolicy: Qt.TabFocus
+            // Used: the keys go back first, so the next toast's action is
+            // not focused, and the toast not held, unasked.
+            onClicked: {
+                if (actionLink.activeFocus)
+                    root.giveFocusBack()
+                root.actionTriggered()
+            }
+            // Also when the whole toast hides: visible is the effective one.
+            onVisibleChanged: if (!actionLink.visible && actionLink.activeFocus) root.giveFocusBack()
         }
     }
 
