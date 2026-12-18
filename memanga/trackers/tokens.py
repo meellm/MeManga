@@ -428,7 +428,7 @@ class TokenStore:
                     pass
                 return
             payload = {"version": TOKEN_FILE_VERSION, "connections": connections}
-            # The temp file is made with mode 0600 (mkstemp) and replaces
+            # The temp file is made with mode 0600 from the start and replaces
             # the old file, so the tokens are never readable by others.
             atomic_write_text(self.path, json.dumps(payload, indent=2) + "\n")
         except OSError:

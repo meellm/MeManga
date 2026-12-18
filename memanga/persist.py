@@ -19,10 +19,40 @@ import os
 import secrets
 import shutil
 import stat
-import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+
+
+def _on_windows() -> bool:
+    return os.name == "nt"
+
+
+# Names create_temp_file tries before it gives up. Each has 64 random bits,
+# so only a genuine collision makes it try again.
+_TEMP_TRIES = 20
+
+
+def create_temp_file(directory, prefix: str = "tmp", suffix: str = ".tmp"):
+    """A new private file in ``directory``: ``(fd, path)``, as
+    tempfile.mkstemp gives.
+
+    The flags and the mode are mkstemp's, so the file is owner-only from
+    the start. Only an existing name is tried again; PermissionError is
+    raised at once. On Windows, mkstemp of Python 3.12 and older (and of
+    3.13 releases before the upstream fix) retried it almost without end
+    for a folder that refuses new files, and a save hung.
+    """
+    flags = (os.O_RDWR | os.O_CREAT | os.O_EXCL
+             | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    for _ in range(_TEMP_TRIES):
+        path = os.path.join(directory, f"{prefix}{secrets.token_hex(8)}{suffix}")
+        try:
+            return os.open(path, flags, 0o600), path
+        except FileExistsError:
+            continue
+    raise FileExistsError(errno.EEXIST, "No usable temporary file name found",
+                          str(directory))
 
 
 class SaveError(OSError):
@@ -54,8 +84,15 @@ def atomic_write_text(path: Path, text: str, backup_path: Optional[Path] = None)
     """
     path = Path(path)
     backup_tmp = None
+    if _on_windows() and path.exists() and not os.access(path, os.W_OK):
+        # On Windows os.access reports a file's read-only attribute. Such
+        # a file cannot be replaced, and a backup link made next to it
+        # would share the attribute and could not be removed again: fail
+        # before anything is created.
+        raise SaveError(path, PermissionError(errno.EACCES,
+                                              os.strerror(errno.EACCES)))
     try:
-        fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+        fd, tmp_path = create_temp_file(path.parent)
     except OSError as e:
         raise SaveError(path, e) from e
     try:
@@ -107,7 +144,7 @@ def atomic_write_bytes(path: Path, data: bytes):
     if not isinstance(data, (bytes, bytearray)):
         raise TypeError("data must be bytes")
     try:
-        fd, tmp_path = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+        fd, tmp_path = create_temp_file(path.parent)
     except OSError as e:
         raise SaveError(path, e) from e
     try:

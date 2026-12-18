@@ -117,6 +117,14 @@ All notable changes are recorded here. Format loosely follows
   backup answered, and a failing backup is shown too.
 - MangaDex covers come from MangaDex's API instead of the page's preview
   banner, and a banner saved as a cover earlier is replaced.
+- On Windows, saving into a folder that cannot be written now fails at
+  once with "Could not save" instead of hanging, and a refused save no
+  longer leaves a `.tmp` file behind.
+- `memanga doctor`, `memanga cron` and the schedule row in Settings no
+  longer print or log an error trace on a Windows with a display language
+  other than English.
+- On Windows, a command whose output is sent to `NUL` no longer ends
+  with an encoding error after its work is done.
 
 ### Security
 - The reader reads at most a fixed number of bytes from each file inside a

@@ -517,6 +517,22 @@ class TestUtf8Streams:
         tty, utf8 = _Stream(tty=True, encoding="cp1252"), _Stream(encoding="UTF8")
         monkeypatch.setattr(sys, "stdout", tty)
         monkeypatch.setattr(sys, "stderr", utf8)
-        output.ensure_utf8_streams()
+        with monkeypatch.context() as m:
+            m.setattr(os, "name", "posix")
+            output.ensure_utf8_streams()
         assert tty.reconfigured is None
         assert utf8.reconfigured is None
+
+    def test_windows_legacy_terminal_replaces_what_it_cannot_encode(
+            self, monkeypatch):
+        """NUL is a terminal to isatty() on Windows and keeps a legacy
+        code page: discarded output must not fail the command."""
+        legacy = _Stream(tty=True, encoding="cp1254")
+        console = _Stream(tty=True, encoding="utf-8")
+        monkeypatch.setattr(sys, "stdout", legacy)
+        monkeypatch.setattr(sys, "stderr", console)
+        with monkeypatch.context() as m:
+            m.setattr(os, "name", "nt")
+            output.ensure_utf8_streams()
+        assert legacy.reconfigured == {"errors": "replace"}
+        assert console.reconfigured is None

@@ -98,7 +98,10 @@ def _install_playwright_browsers_stream(on_line, cancelled):
                 cmd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
+                # The installer (Node) prints UTF-8, not the ANSI page.
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
                 env=env,
                 **no_window_kwargs(),

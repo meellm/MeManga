@@ -131,7 +131,7 @@ class NotificationStore(StateDomain):
         name = f"{uuid.uuid4().hex}.txt"
         try:
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-            # atomic_write_text creates the file owner-only (mkstemp).
+            # atomic_write_text creates the file owner-only (mode 0600).
             atomic_write_text(folder / name,
                               text[:self.FULL_DETAILS_MAX_CHARS])
         except (OSError, SaveError) as e:

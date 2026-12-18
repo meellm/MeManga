@@ -24,7 +24,6 @@ import re
 import shlex
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -33,10 +32,11 @@ import yaml
 
 from . import __version__
 from .config import AppPasswordError, app_password_override, get_app_password
-from .cron import WINDOWS_TASK_NAME, is_managed_line
+from .cron import WINDOWS_TASK_NAME, console_output_kwargs, is_managed_line
 from .email_settings import EmailSettings
 from .emailer import EmailAuthError, kindle_format_error, smtp_login
 from .first_run import missing_host_dependencies
+from .persist import create_temp_file
 
 SCHEMA_VERSION = 1
 
@@ -93,7 +93,7 @@ def _probe_writable(directory: Path) -> Optional[str]:
     which is wrong for root, ACLs and read-only mounts.
     """
     try:
-        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".memanga-doctor-")
+        fd, tmp = create_temp_file(directory, prefix=".memanga-doctor-", suffix="")
     except OSError as e:
         return e.strerror or str(e)
     os.close(fd)
@@ -620,7 +620,8 @@ def check_scheduler(config, state=None, runner: Callable = subprocess.run,
         details["task_name"] = WINDOWS_TASK_NAME
         try:
             result = runner(["schtasks", "/query", "/tn", WINDOWS_TASK_NAME],
-                            capture_output=True, text=True, timeout=10)
+                            capture_output=True, text=True, timeout=10,
+                            **console_output_kwargs())
             installed = result.returncode == 0
         except (OSError, subprocess.SubprocessError):
             installed = None
