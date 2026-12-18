@@ -525,8 +525,28 @@ def test_an_unreadable_token_store_is_unknown(folder):
     root, state, store, keyring = folder
     connect(state, store, "anilist", Account(1, "a"), OLD)
     keyring.fail_get = True
+    assert state.trackers.get_account("anilist")["token_store"] == KEYRING
     row = accounts.status(Config(root), state, store)[0]
     assert (row.auth_state, row.reason) == ("unknown", "token store unavailable")
+
+
+@pytest.mark.parametrize("content", [None, b'{"other": "settings"}'])
+def test_a_lost_sign_in_file_is_not_found_while_the_keyring_fails(folder, content):
+    root, state, store, keyring = folder
+    keyring.fail_set = True
+    connect(state, store, "anilist", Account(1, "a"), OLD)  # file store
+    assert state.trackers.get_account("anilist")["token_store"] == FILE
+    if content is None:
+        store.path.unlink()
+    else:
+        store.path.write_bytes(content)
+    keyring.fail_get = True
+    state.flush()
+    before = files(root)
+    row = accounts.status(Config(root), state, store)[0]
+    assert (row.auth_state, row.reason, row.token_store) == (
+        "reauth_required", "sign-in not found", None)
+    assert files(root) == before
 
 
 def test_status_rows_for_mal_and_an_expiring_anilist_sign_in(folder):
@@ -573,6 +593,16 @@ def test_an_account_switch_names_and_drops_the_queued_updates(folder):
     assert state.trackers.pending_pairs("anilist") == []
     same = accounts.plan_connect(state, "anilist", Account(2, "b"))
     assert same.pending == 0
+
+
+def test_an_account_switch_counts_a_series_with_only_a_queued_update(folder):
+    root, state, store, _ = folder
+    connect(state, store, "anilist", Account(1, "a"), OLD)
+    add_snapshot(state, "A")
+    state.trackers.set_pending("B", "anilist", 102, MARK)  # no snapshot yet
+    plan = accounts.plan_connect(state, "anilist", Account(2, "b"))
+    assert (plan.kind, plan.snapshots, plan.pending) == (SWITCH, 2, 1)
+    assert state.trackers.disconnect("anilist") == plan.snapshots
 
 
 def test_mark_reauth_required_only_touches_the_same_connection(folder):

@@ -5884,6 +5884,25 @@ class TestSetupCommand:
         assert calls == [[sys.executable, "-m", "playwright", "install", "chromium"]]
         assert "Downloaded and started" in capsys.readouterr().out
 
+    def test_end_of_input_at_the_download_question_is_a_no(self, run_cli, monkeypatch,
+                                                           capsys, no_installer):
+        from memanga import cli, doctor
+        monkeypatch.setattr(doctor, "_probe_browsers", self._probe({"firefox"}))
+        monkeypatch.setattr("memanga.cli._stdin_is_tty", lambda: True)
+        asked = []
+
+        def end_of_input(prompt, *a, **k):
+            asked.append(prompt)
+            raise EOFError
+        monkeypatch.setattr(cli.Confirm, "ask", end_of_input)
+        assert run_cli("setup") == 1
+        captured = capsys.readouterr()
+        assert len(asked) == 1 and "Download the Playwright chromium" in str(asked[0])
+        assert "--install-browsers" in captured.out
+        assert "Setup is not complete" in captured.out
+        assert "Traceback" not in captured.out + captured.err
+        assert no_installer == []
+
     def test_no_install_flag(self, run_cli, monkeypatch, capsys, no_installer):
         from memanga import doctor
         monkeypatch.setattr(doctor, "_probe_browsers", self._probe(set()))
@@ -8558,6 +8577,15 @@ class TestPathOpen:
         out = capsys.readouterr().out
         assert "Print the download folder of a manga" in out
         assert "Open the download folder of a manga" in out
+
+    def test_only_open_mentions_opening_the_folder(self):
+        from memanga import cli
+        [commands] = [a for a in cli.build_parser()._actions if a.dest == "command"]
+        path_text = commands.choices["path"].description
+        open_text = commands.choices["open"].description
+        assert "opened" not in path_text
+        assert "or it has no download folder yet;" in path_text
+        assert "or the folder could not be opened;" in open_text
 
 
 # ─────────────────────────────────────────────────────────────────────────

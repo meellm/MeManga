@@ -141,7 +141,7 @@ been sent, and only then.
 ### Email subject
 
 The subject of each email is the chapter's file name without its extension.
-With the default file naming this looks like `Some Title - Chapter 12`.
+With the default file naming this looks like `Some Title - Chapter 0012.000`.
 
 There is no setting to change the subject, and MeManga adds nothing to it
 apart from the part numbers described below. It does not add a conversion
@@ -157,8 +157,8 @@ under a safe size.
 
 - **PDF:** a chapter that is too large is split into several PDFs, each sent
   in its own email. The parts are numbered at the end of the subject and of
-  the file name: `Some Title - Chapter 12.01`, `Some Title - Chapter 12.02`,
-  and so on. They arrive on your Kindle as separate documents.
+  the file name: `Some Title - Chapter 0012.000.01`,
+  `Some Title - Chapter 0012.000.02` and so on. They arrive on your Kindle as separate documents.
 - **EPUB:** an EPUB cannot be split. One that is too large is not sent, and
   MeManga tells you to use PDF instead.
 

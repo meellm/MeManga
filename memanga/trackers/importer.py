@@ -948,7 +948,7 @@ def open_client(
             provider=provider,
         )
     store = token_store if token_store is not None else TokenStore(state.config_dir)
-    tokens = store.load(provider, connection_id)
+    tokens = store.load(provider, connection_id, recorded=block.get("token_store"))
     if tokens is None:
         raise AuthRequired(
             f"The {label} sign-in is missing; connect again.", provider=provider
@@ -1691,6 +1691,13 @@ def read_plan_file(path: Any) -> Plan:
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     except OSError as e:
+        # Windows refuses to open a folder with "Permission denied".
+        # os.path.isdir, not Path.is_dir: up to Python 3.13 the latter
+        # raises again when the path cannot be examined either.
+        if os.path.isdir(path):
+            raise PlanError(
+                f"{path} is not a regular file. Nothing was changed."
+            ) from None
         raise PlanError(
             f"Could not read {path}: {e.strerror or type(e).__name__}."
         ) from None

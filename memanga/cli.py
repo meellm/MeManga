@@ -4414,7 +4414,12 @@ def cmd_setup(args):
                       f"{_esc(result.message)}")
 
     def confirm(question):
-        return Confirm.ask(_question(_esc(question)), default=True)
+        try:
+            return Confirm.ask(_question(_esc(question)), default=True)
+        except EOFError:
+            # The input ended (Ctrl+D, or Ctrl+Z then Enter on Windows): no.
+            console.print()
+            return False
 
     def notify(text):
         console.print(f"[dim]{_esc(text)}[/dim]")
@@ -4785,12 +4790,14 @@ Examples:
         p_mark.set_defaults(func=cmd_read, mark_read=mark_read)
 
     # path / open (issue #357): the manga's download folder.
-    for name, func, help_text, detail in (
+    for name, func, help_text, detail, no_folder in (
         ("path", cmd_path, "Print the download folder of a manga",
          "Only the absolute path is printed to stdout, so scripts can use\n"
-         "it: cd \"$(memanga path TARGET)\"."),
+         "it: cd \"$(memanga path TARGET)\".",
+         "or it has no download folder yet;"),
         ("open", cmd_open, "Open the download folder of a manga in the file manager",
-         "Uses the system file manager (xdg-open on Linux)."),
+         "Uses the system file manager (xdg-open on Linux).",
+         "it has no download folder yet, or the folder could not be opened;"),
     ):
         p_folder = subparsers.add_parser(
             name, help=help_text,
@@ -4799,7 +4806,7 @@ Examples:
                 f"{detail}\n"
                 "Nothing is created; a manga with nothing downloaded yet is an error.\n\n"
                 "Exit codes: 0 success; 1 the manga was not found or is ambiguous,\n"
-                "it has no download folder yet, or the folder could not be opened;\n"
+                f"{no_folder}\n"
                 "2 usage error."
             ),
             formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -4945,7 +4952,7 @@ Examples:
         help="Time between check starts (default: 6h, at least 15m)")
     p_watch.add_argument(
         "--jitter", type=_watch_jitter_arg, default=0, metavar="DURATION",
-        help="Add a random delay of up to DURATION to each wait (default: 0)")
+        help="Add a random delay of up to DURATION to each wait (default: 0s)")
     p_watch.set_defaults(func=cmd_watch)
     
     # sources

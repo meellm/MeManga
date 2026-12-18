@@ -34,8 +34,9 @@ says where the config folder is; `state.json` is next to `config.yaml`.
 | `state.json.corrupt-…` | A copy of a `state.json` that could not be read. MeManga never deletes it. |
 | `tracker_tokens.json` | Tracker sign-ins, only when there is no usable system keyring. Readable by you only, never backed up or exported. |
 | `error-details/` | The full text of long error messages in the desktop app's notifications, for the newest 20 of them. |
-| `diagnostics.log` | Diagnostic messages, only when you start MeManga with `--log-file`. |
-| `crash.log`, `runtime.log`, `memanga.log` | The other log files; see [Log files](../guide/troubleshooting#log-files). |
+| `diagnostics.log` | Diagnostic messages, only when you start MeManga with `--log-file`. Older messages move to `diagnostics.log.1` to `diagnostics.log.3`, up to 1 MB each. |
+| `runtime.log` | What the desktop app reports while it runs. The three starts before are kept as `runtime.log.1` to `runtime.log.3`. |
+| `crash.log`, `memanga.log` | The other log files; see [Log files](../guide/troubleshooting#log-files). |
 | `covers/` | The desktop app's cover cache. |
 | `MOVED.txt` | Only in the old `~/.config/memanga` folder after MeManga moved its files to the new config folder. It names the new folder. |
 | `memanga.lock` | Shows that a MeManga process is working with these files. |

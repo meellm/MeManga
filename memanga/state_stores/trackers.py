@@ -282,6 +282,21 @@ class TrackerStore(StateDomain):
                 if _is_current(data, provider, _snapshots(data, title).get(provider))
             ]
 
+    def count_snapshots(self, provider: str) -> int:
+        """How many series hold any record on ``provider``: the number a
+        disconnect or an account switch drops. Unlike
+        :meth:`titles_with_snapshots` it also counts a record of another
+        connection, a damaged one and one with only a pending mark."""
+        check_provider(provider)
+        with self._backend._locked() as data:
+            return sum(
+                1
+                for entry in data.get("manga", {}).values()
+                if isinstance(entry, dict)
+                and isinstance(entry.get(SNAPSHOTS_KEY), dict)
+                and provider in entry[SNAPSHOTS_KEY]
+            )
+
     # ── Pending marks ──────────────────────────────────────────────────
 
     def record_state(self, manga_title: str, provider: str, media_id: int) -> str:

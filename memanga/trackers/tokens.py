@@ -184,12 +184,15 @@ class TokenStore:
 
     # ── Reading ────────────────────────────────────────────────────────
 
-    def load(self, provider: str, connection_id: str) -> Optional[Tokens]:
+    def load(
+        self, provider: str, connection_id: str, *, recorded: Optional[str] = None
+    ) -> Optional[Tokens]:
         """The tokens of the connection, or None when none are stored.
 
         The token file wins over the keyring. Raises
         :class:`TokenStoreError` when the keyring or the file cannot be
-        read.
+        read. ``recorded`` is where the account block says the tokens
+        were stored (see :meth:`location`).
         """
         check_provider(provider)
         _check_connection(connection_id)
@@ -200,12 +203,14 @@ class TokenStore:
                 if found is not None:
                     _register(found)
                     return found
-            found = self._keyring_load(provider, connection_id)
+            found = self._keyring_load_unless_file(provider, connection_id, recorded)
             if found is not None:
                 _register(found)
             return found
 
-    def location(self, provider: str, connection_id: str) -> Optional[str]:
+    def location(
+        self, provider: str, connection_id: str, *, recorded: Optional[str] = None
+    ) -> Optional[str]:
         """``FILE`` or ``KEYRING`` for where the connection's tokens are,
         or None when none are stored.
 
@@ -214,6 +219,14 @@ class TokenStore:
         log), so a read-only command can call it without the config
         folder lock. Raises :class:`TokenStoreError` when the keyring or
         the file cannot be read.
+
+        ``recorded`` is where the account block says the tokens were
+        stored (``token_store``). When it is ``FILE`` and the file holds
+        no record of the connection (no file, or one that is not a
+        sign-in file), a keyring that cannot be read counts as holding
+        nothing: :meth:`save` puts tokens in the file only when the
+        keyring did not take them, and then removes the keyring entries,
+        so the sign-in is lost rather than unreadable.
         """
         check_provider(provider)
         _check_connection(connection_id)
@@ -221,9 +234,24 @@ class TokenStore:
             data = self._read_file(repair=False)
             if data is not None and _record_tokens(data, provider, connection_id):
                 return FILE
-            if self._keyring_load(provider, connection_id) is not None:
+            if (
+                self._keyring_load_unless_file(provider, connection_id, recorded)
+                is not None
+            ):
                 return KEYRING
             return None
+
+    def _keyring_load_unless_file(
+        self, provider: str, connection_id: str, recorded: Optional[str]
+    ) -> Optional[Tokens]:
+        """:meth:`_keyring_load`, or None when the keyring cannot be read
+        and ``recorded`` is ``FILE`` (see :meth:`location`)."""
+        try:
+            return self._keyring_load(provider, connection_id)
+        except TokenStoreError:
+            if recorded == FILE:
+                return None
+            raise
 
     def _keyring_load(self, provider: str, connection_id: str) -> Optional[Tokens]:
         label = PROVIDER_LABELS[provider]

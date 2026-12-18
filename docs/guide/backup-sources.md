@@ -20,13 +20,14 @@ two ways:
 
 ### In the desktop app
 
-When you add a series, **Add backup source** is ticked. Paste the series
-page of the backup into **Backup URL** and set **Fallback delay (days)**;
-the default is 2.
+When you add a series, the **Add backup source** switch is on. Paste the
+series page of the backup into **Backup source URL** and set
+**Fallback delay (days)**; the default is 2.
 
-To add or change the backup later, open the series, choose **Edit**, fill
-in **Backup URL** and **Fallback delay (days)**, and choose
-**Save Changes**. The form shows and keeps one backup source.
+To add or change the backup later, open the series and choose **Edit**. In
+**Edit series**, turn on **Backup source**, paste its address or use
+**Find a source…**, set **Switch to the backup after … days of failures**,
+and choose **Save changes**. The form shows and keeps one backup source.
 
 ### On the command line
 
@@ -84,8 +85,8 @@ of it.
 
 ## Remove a backup
 
-- **Desktop app:** open the series, choose **Edit**, empty **Backup URL**
-  and choose **Save Changes**.
+- **Desktop app:** open the series, choose **Edit**, turn off
+  **Backup source** and choose **Save changes**.
 - **Command line:** `memanga edit "TITLE" --no-backup` removes every backup
   source of the series and its delay.
 

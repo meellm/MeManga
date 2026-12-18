@@ -166,6 +166,18 @@ class TestWatchReport:
         assert "(in 6h)" in capsys.readouterr().out
 
 
+def test_the_jitter_default_named_in_the_help_is_accepted():
+    import re
+
+    from memanga import cli
+    [commands] = [a for a in cli.build_parser()._actions if a.dest == "command"]
+    [jitter] = [a for a in commands.choices["watch"]._actions
+                if "--jitter" in a.option_strings]
+    named = re.search(r"\(default: (\S+)\)", jitter.help).group(1)
+    assert named == "0s"
+    assert jitter.type(named) == jitter.default == 0
+
+
 def test_watch_is_in_help(monkeypatch, isolated_home, capsys):
     from memanga import cli
     monkeypatch.setattr(sys, "argv", ["memanga", "--help"])
