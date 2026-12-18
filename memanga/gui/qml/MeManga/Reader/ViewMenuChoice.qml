@@ -16,7 +16,7 @@ MenuItem {
 
     objectName: "view_" + option + "_" + value
     radio: true
-    checked: current === value
+    chosen: current === value
     visible: shown
     enabled: shown && vm.controlsEnabled
     height: shown ? implicitHeight : 0

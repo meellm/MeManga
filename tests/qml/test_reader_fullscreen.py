@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pytest
 
+from .conftest import reported_check
 from .reader_fakes import Readers
 from .test_reader_bottom_bar import TAB_ORDER, _click, _key, _tab_until
 from .test_reader_strip import _box, _focused, _item, _open
@@ -29,8 +30,6 @@ import MeManga.Theme
 Item {
     property string line: Theme.palette.line
     property Item target: null
-    property bool checked: target ? target.Accessible.checked : false
-    property bool checkable: target ? target.Accessible.checkable : false
     property string name: target ? target.Accessible.name : ""
 }
 """
@@ -180,7 +179,7 @@ def test_the_button_sits_at_the_end_of_the_bar(qtbot, make_view, quick_window, f
 
 
 def test_the_button_enters_and_shows_its_state(qtbot, make_view, quick_window, find, make_item,
-                                               assert_quiet):
+                                               accessibility, assert_quiet):
     probe = make_item(PROBE)
     reader = make_view("continuous")
     window = _active(qtbot, quick_window)
@@ -189,7 +188,8 @@ def test_the_button_enters_and_shows_its_state(qtbot, make_view, quick_window, f
     probe.setProperty("target", button)
     glyph = find(page, "fullscreenGlyph")
     assert glyph.property("name") == "fullscreen"
-    assert probe.property("checkable") is True and probe.property("checked") is False
+    accessibility.start()
+    assert reported_check(button) == (True, False)
     assert probe.property("name") == "Fullscreen"
     _click(window, 1052 + 17, 13 + 14)
     qtbot.waitUntil(lambda: reader.vm.property("fullscreen") is True, timeout=2000)
@@ -198,8 +198,32 @@ def test_the_button_enters_and_shows_its_state(qtbot, make_view, quick_window, f
     qtbot.waitUntil(lambda: fill.property("color").name().lower()
                     == probe.property("line").lower(), timeout=2000)
     assert glyph.property("name") == "fullscreen-exit"
-    assert probe.property("checked") is True
+    assert reported_check(button) == (True, True)
     assert reader.vm.property("noticeText") == "Fullscreen. Esc to leave."
+    assert_quiet(quick_window)
+
+
+def test_an_assistive_tool_reads_the_fullscreen_and_layout_states(qtbot, make_view, quick_window,
+                                                                  find, named_items,
+                                                                  assistive_tool, assert_quiet):
+    from .test_library_shelf import _accessible
+
+    reader = make_view("continuous")
+    window = _active(qtbot, quick_window)
+    page, _strip = _open(qtbot, quick_window, find)
+    assistive_tool()
+    layouts = [_accessible(named_items(page, "layout_" + mode)[0])
+               for mode in ("continuous", "single", "double")]
+    assert [(a.property("checkable"), a.property("checked")) for a in layouts] == [
+        (True, True), (True, False), (True, False)]
+    button = _accessible(find(page, "readerFullscreen"))
+    assert (button.property("checkable"), button.property("checked")) == (True, False)
+    _click(window, 1052 + 17, 13 + 14)
+    qtbot.waitUntil(lambda: reader.vm.property("fullscreen") is True, timeout=2000)
+    assert button.property("checked") is True
+    reader.vm.toggleFullscreen()
+    qtbot.waitUntil(lambda: reader.vm.property("fullscreen") is False, timeout=2000)
+    assert button.property("checked") is False
     assert_quiet(quick_window)
 
 

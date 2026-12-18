@@ -84,8 +84,9 @@ Column {
 
             Accessible.role: Accessible.PageTab
             Accessible.name: text
-            Accessible.checkable: true
-            Accessible.checked: selected
+            checkable: true
+            checked: selected
+            onToggled: checked = Qt.binding(() => button.selected)
 
             Keys.onUpPressed: root.pick(index - 1)
             Keys.onDownPressed: root.pick(index + 1)

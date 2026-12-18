@@ -26,8 +26,9 @@ T.AbstractButton {
 
     Accessible.role: Accessible.Button
     Accessible.name: a11yName
-    Accessible.checkable: true
-    Accessible.checked: selected
+    checkable: true
+    checked: selected
+    onToggled: checked = Qt.binding(() => root.selected)
 
     Keys.onReturnPressed: root.clicked()
     Keys.onEnterPressed: root.clicked()

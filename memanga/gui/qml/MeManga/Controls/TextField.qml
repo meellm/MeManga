@@ -1,6 +1,8 @@
 pragma ComponentBehavior: Bound
 // A single-line text field: pill (filters, search) or field (dialogs,
-// settings). `label` is the accessible name; the placeholder describes it.
+// settings). `label` is the accessible name; `details` (the placeholder by
+// default) describes it. Qt hides a password field's name, so there the
+// label leads the description.
 // Clearable fields show a clear button while there is text, and Esc clears.
 import QtQuick
 import QtQuick.Templates as T
@@ -19,12 +21,24 @@ T.TextField {
     property string glyph: "" // leading icon
     property bool clearable: false
     property real cornerRadius: -1 // -1 = the shape and size's
+    property string details: placeholderText // read by assistive tools after the name
 
     readonly property real radius: cornerRadius >= 0 ? cornerRadius
                                  : shape === "pill" ? height / 2 : size === "s" ? 10 : 14
     readonly property bool clearShown: clearable && text !== ""
     readonly property real padV: mono ? 8 : size === "l" ? 15 : size === "m" ? 12 : 8
     readonly property real padH: mono ? 12 : size === "l" ? 22 : size === "m" ? 16 : 14
+    readonly property bool secret: echoMode === TextInput.Password
+                                   || echoMode === TextInput.PasswordEchoOnEdit
+    readonly property string spokenDetails: !secret || label === "" ? details
+                                          : details === "" ? label
+                                          : qsTr("%1. %2").arg(label).arg(details)
+
+    // Qt 6.8 to 6.10 write the placeholder over the description when an
+    // assistive tool starts (and as the field is built while one runs).
+    function restoreDetails() {
+        root.Accessible.description = Qt.binding(() => root.spokenDetails)
+    }
 
     topPadding: padV
     bottomPadding: padV
@@ -46,7 +60,11 @@ T.TextField {
 
     Accessible.role: Accessible.EditableText
     Accessible.name: label
-    Accessible.description: placeholderText
+    Accessible.description: spokenDetails
+    Accessible.onDescriptionChanged: {
+        if (root.secret && root.Accessible.description !== root.spokenDetails)
+            Qt.callLater(root.restoreDetails)
+    }
 
     Keys.onEscapePressed: event => {
         if (root.clearable && root.text !== "")

@@ -282,7 +282,7 @@ Column {
             pal: root.pal
             radio: true
             text: modelData.label
-            checked: modelData.value === root.chapters.sort
+            chosen: modelData.value === root.chapters.sort
             onTriggered: root.chapters.setSort(modelData.value)
         }
 

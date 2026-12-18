@@ -45,7 +45,7 @@ Menu {
             radio: true
             text: choice.label || ""
             hint: choice.count !== undefined ? String(choice.count) : ""
-            checked: choice.value === root.current
+            chosen: choice.value === root.current
             onTriggered: root.chosen(choice.value || "all")
         }
 

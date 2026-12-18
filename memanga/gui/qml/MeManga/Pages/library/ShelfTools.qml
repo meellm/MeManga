@@ -92,7 +92,7 @@ Item {
             pal: root.pal
             radio: true
             text: modelData.label
-            checked: modelData.key === root.sortBy
+            chosen: modelData.key === root.sortBy
             onTriggered: root.sortPicked(modelData.key)
         }
 

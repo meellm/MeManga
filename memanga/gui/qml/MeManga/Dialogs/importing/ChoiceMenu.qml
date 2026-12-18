@@ -86,7 +86,7 @@ Item {
             pal: root.pal
             radio: true
             text: root.textAt(index)
-            checked: index === root.currentIndex
+            chosen: index === root.currentIndex
             onTriggered: root.picked(root.valueAt(index))
         }
 

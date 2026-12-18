@@ -23,8 +23,9 @@ T.AbstractButton {
 
     Accessible.role: Accessible.CheckBox
     Accessible.name: label
-    Accessible.checkable: true
-    Accessible.checked: ticked
+    checkable: true
+    checked: ticked
+    onToggled: checked = Qt.binding(() => root.ticked)
 
     background: Rectangle {
         objectName: "languageRowFill"

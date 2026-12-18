@@ -34,8 +34,9 @@ T.AbstractButton {
 
     Accessible.role: Accessible.RadioButton
     Accessible.name: dark ? qsTr("Dark theme") : qsTr("Light theme")
-    Accessible.checkable: true
-    Accessible.checked: current
+    checkable: true
+    checked: current
+    onToggled: checked = Qt.binding(() => root.current)
 
     onClicked: choose()
     Keys.onReturnPressed: choose()

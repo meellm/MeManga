@@ -57,7 +57,7 @@ SettingRow {
         echoMode: root.password ? TextInput.Password : TextInput.Normal
         inputMethodHints: root.digits ? Qt.ImhDigitsOnly : Qt.ImhNone
         validator: root.digits ? digitsOnly : null
-        Accessible.description: root.description
+        details: root.description
         onTextEdited: root.vm.set(root.settingKey, input.text)
 
         RegularExpressionValidator {

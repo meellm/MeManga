@@ -314,6 +314,24 @@ def test_the_rail_takes_arrow_keys_and_tab_enters_the_panel(qtbot, probe, find, 
     assert_quiet(quick_window)
 
 
+def test_the_rail_reports_the_chosen_tab_to_an_assistive_tool(qtbot, probe, rail_tab, drafting,
+                                                              assistive_tool, assert_quiet,
+                                                              quick_window):
+    from PySide6.QtCore import Qt
+
+    assistive_tool()
+    general, reader = (_accessible(rail_tab(probe, v)) for v in ("general", "reader"))
+    assert [(a.property("checkable"), a.property("checked")) for a in (general, reader)] == [
+        (True, True), (True, False)]
+    rail_tab(probe, "general").forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _press(probe, Qt.Key.Key_Space)  # the chosen tab stays chosen
+    assert (drafting.vm.tab, general.property("checked")) == ("general", True)
+    _press(probe, Qt.Key.Key_Down)
+    qtbot.waitUntil(lambda: drafting.vm.tab == "reader", timeout=2000)
+    assert (general.property("checked"), reader.property("checked")) == (False, True)
+    assert_quiet(quick_window)
+
+
 # 36
 def test_controls_wrap_under_the_label_when_narrow(qtbot, probe, find, assert_quiet,
                                                    quick_window):

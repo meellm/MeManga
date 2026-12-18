@@ -120,6 +120,13 @@ All notable changes are recorded here. Format loosely follows
 - Shift+Tab sent as Tab with Shift, as some on-screen and remote keyboards
   do, moves backward out of the page tabs and out of switches such as the
   Library's grid and list switch, instead of forward.
+- With a screen reader running, the chosen filter, status, view, page tab,
+  settings section, theme, language, menu choice and reader layout are
+  read as checked and the others as not checked, and **Fullscreen** in the
+  reader is read as checked while it is on. The current tile of the
+  **Sources** grid is read as selected, and the app password and tracker
+  token fields are read with their label at the start of their
+  description.
 - A locked system keyring can no longer hang the desktop app, and the app
   password is read and saved in the background.
 - `memanga doctor` finds the Playwright version in a downloaded app, and

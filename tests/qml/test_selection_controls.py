@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import pytest
 
+from .conftest import reported_check
+
 HEADER = "import QtQuick\nimport MeManga.Controls\n"
 
 # Dark theme tokens (the default in tests).
@@ -380,13 +382,13 @@ def test_segmented_pill_radius(quick_window, make_item, named_items, assert_quie
 
 
 def test_segment_names_and_checked_state_for_assistive_tech(quick_window, make_item, named_items,
-                                                            assert_quiet):
+                                                            accessibility, assert_quiet):
+    accessibility.start()
     control = _segmented(make_item, value="b")
     assert _accessible(control).property("name") == "Theme"
-    states = [(_accessible(s).property("name"), _accessible(s).property("checked"))
+    states = [(_accessible(s).property("name"), reported_check(s))
               for s in _segments(named_items, control)]
-    assert states == [("Alpha", False), ("Beta", True), ("Gamma", False)]
-    assert all(_accessible(s).property("checkable") for s in _segments(named_items, control))
+    assert states == [("Alpha", (True, False)), ("Beta", (True, True)), ("Gamma", (True, False))]
     assert_quiet(quick_window)
 
 
@@ -492,11 +494,13 @@ def test_chip_click_and_keys(qtbot, quick_window, make_item, assert_quiet):
     assert_quiet(quick_window)
 
 
-def test_chip_accessible_name_uses_the_given_name(quick_window, make_item, assert_quiet):
+def test_chip_accessible_name_uses_the_given_name(quick_window, make_item, accessibility,
+                                                  assert_quiet):
     chip = _chip(make_item, 'count: "12"; a11yName: "Reading, 12 series"; selected: true')
+    accessibility.start()
     a11y = _accessible(chip)
     assert a11y.property("name") == "Reading, 12 series"
-    assert a11y.property("checked") is True
+    assert reported_check(chip) == (True, True)
     assert _accessible(_chip(make_item)).property("name") == "Reading"
     assert_quiet(quick_window)
 

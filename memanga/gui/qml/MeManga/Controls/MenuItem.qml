@@ -10,8 +10,9 @@ T.MenuItem {
 
     property Scheme pal: Theme.palette
     property string hint: "" // shortcut hint, right aligned
-    property bool radio: false // leading radio mark showing `checked`
-    property bool withToggle: false // trailing switch showing `checked`
+    property bool chosen: false // the row's mark; set by the owner
+    property bool radio: false // leading radio mark showing `chosen`
+    property bool withToggle: false // trailing switch showing `chosen`
     property bool danger: false
 
     topPadding: 7
@@ -22,21 +23,20 @@ T.MenuItem {
     hoverEnabled: true
     implicitWidth: ListView.view ? ListView.view.width : 248
     implicitHeight: Math.max(contentItem.implicitHeight, 22) + topPadding + bottomPadding
+    checkable: radio || withToggle
+    checked: chosen // a click flips it; onToggled gives it back to the owner
 
     Accessible.role: radio ? Accessible.RadioButton
                    : withToggle ? Accessible.CheckBox
                    : Accessible.MenuItem
     Accessible.name: text
-    Accessible.checkable: radio || withToggle
-    Accessible.checked: checked
 
+    onToggled: checked = Qt.binding(() => root.chosen)
     // Return and Enter trigger the row as Space does, on every platform.
     Keys.onReturnPressed: root.activate()
     Keys.onEnterPressed: root.activate()
 
     function activate() {
-        if (root.checkable)
-            root.toggle()
         root.clicked()
     }
 

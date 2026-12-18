@@ -192,15 +192,13 @@ T.Control {
 
                     Accessible.role: Accessible.RadioButton
                     Accessible.name: modelData.label
-                    Accessible.checkable: true
-                    Accessible.checked: selected
+                    checkable: true
+                    checked: selected
+                    onToggled: checked = Qt.binding(() => segment.selected)
                     Accessible.description: !available ? (modelData.toolTip || "")
                                           : selected ? root.currentDescription : ""
 
-                    onClicked: {
-                        if (!selected && available)
-                            root.picked(modelData.value)
-                    }
+                    onClicked: if (!selected && available) root.picked(modelData.value)
 
                     Keys.onPressed: event => {
                         switch (event.key) {
