@@ -188,6 +188,9 @@ class Turning:
         moved = window.go_to_view(window.view_count() - 1 if last else 0)
         if moved:
             self._turned()
+        elif not last and window.boundary is None and window.y > 0.5:
+            # Already on the first page: Home shows its top.
+            moved = self._move(window.x, 0.0)
         self._book.finish()
         return moved
 

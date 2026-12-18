@@ -101,6 +101,17 @@ Flickable {
 
     Repeater {
         model: root.vm.window
+        // A page item goes away (a turn, another chapter, a far scroll)
+        // while its Retry has the focus: Qt would leave the focus on
+        // nothing, so the page takes it first.
+        onItemRemoved: (index, item) => {
+            for (let at = root.Window.activeFocusItem; at; at = at.parent) {
+                if (at === item) {
+                    root.keyTarget.forceActiveFocus(Qt.OtherFocusReason)
+                    return
+                }
+            }
+        }
 
         delegate: ReaderPageItem {
             pal: root.pal

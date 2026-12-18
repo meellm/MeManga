@@ -137,6 +137,17 @@ def test_first_and_last_view(reading):
     assert r.turns == [39, 0]
 
 
+def test_home_on_the_first_view_shows_its_top(reading):
+    r = reading(TALL)
+    window, turning = r.window, r.turning
+    assert turning.smart_page(+1, KEY) is True
+    assert window.view_at() == 0 and window.y == pytest.approx(591)
+    assert turning.view(False) is True
+    assert window.view_at() == 0 and window.y == 0
+    assert turning.view(False) is False
+    assert r.turns == []
+
+
 # ── The chapter's edges ────────────────────────────────────────
 
 class FakeBook(Book):

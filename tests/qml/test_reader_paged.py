@@ -11,7 +11,8 @@ import pytest
 
 from .reader_fakes import Readers
 from .test_library_shelf import _accessible
-from .test_reader_strip import TITLE, _box, _focused, _item, _items, _open, _until_sharp
+from .test_reader_strip import (TITLE, _box, _focused, _item, _items, _open, _row,
+                                _tab_to_retry, _until_sharp)
 
 MODES = ("continuous", "single", "double")
 BODY_TOP = 54  # the bar's height; no credit line
@@ -220,6 +221,29 @@ def test_a_turn_shows_what_was_decoded_ahead(qtbot, make_paged, quick_window, fi
     # Only the view newly in reach is decoded.
     assert reader.queued[mark:] == [(4, *raster)]
     _until_sharp(qtbot, vm, 1)
+    assert_quiet(quick_window)
+
+
+def test_a_turn_from_a_focused_retry_gives_the_focus_to_the_page(qtbot, make_paged,
+                                                                declared_png, quick_window,
+                                                                find, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    window = _active(qtbot, quick_window)
+    # The first page has a header with no pixels behind it: it fails.
+    vm = make_paged("single", special={0: declared_png(800, 1200)}).vm
+    _page, strip = _open(qtbot, quick_window, find)
+    qtbot.waitUntil(lambda: _row(vm, 0).get("pageState") == "failed", timeout=10_000)
+    qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
+    _tab_to_retry(quick_window)
+    # Left is forward under right to left; the failed page's item goes.
+    _press(window, Qt.Key.Key_Left)
+    assert vm.property("viewIndex") == 1
+    _shown(qtbot, strip, [1])
+    assert _focused(quick_window) == "readerKeys"
+    _press(window, Qt.Key.Key_Left)
+    assert vm.property("viewIndex") == 2
+    _shown(qtbot, strip, [2])
     assert_quiet(quick_window)
 
 

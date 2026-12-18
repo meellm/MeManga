@@ -193,6 +193,10 @@ All notable changes are recorded here. Format loosely follows
   at the browser download question; that is taken as a no.
 - `memanga watch --help` shows the `--jitter` default as `0s`, and
   `memanga path --help` no longer mentions opening the folder.
+- In the reader, a reading key pressed while **Retry** has the keyboard
+  focus no longer leaves the keyboard without a target when the page
+  changes; the keys keep turning and scrolling. **Home** on the first page
+  of a paged layout shows the top of that page.
 
 ### Security
 - The reader reads at most a fixed number of bytes from each file inside a
