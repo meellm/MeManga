@@ -103,7 +103,8 @@ Flickable {
         model: root.vm.window
         // A page item goes away (a turn, another chapter, a far scroll)
         // while its Retry has the focus: Qt would leave the focus on
-        // nothing, so the page takes it first.
+        // nothing, so the page takes it first (ReaderFocusKeeper covers
+        // the other ways a focused Retry is unloaded).
         onItemRemoved: (index, item) => {
             for (let at = root.Window.activeFocusItem; at; at = at.parent) {
                 if (at === item) {

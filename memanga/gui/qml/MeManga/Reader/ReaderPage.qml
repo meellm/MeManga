@@ -50,6 +50,11 @@ FocusScope {
         Accessible.focusable: true
     }
 
+    ReaderFocusKeeper {
+        page: root
+        keyTarget: root.initialFocusItem
+    }
+
     ReaderTopBar {
         id: topBar
 

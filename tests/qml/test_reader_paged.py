@@ -247,6 +247,33 @@ def test_a_turn_from_a_focused_retry_gives_the_focus_to_the_page(qtbot, make_pag
     assert_quiet(quick_window)
 
 
+def test_another_chapter_from_a_focused_retry_gives_the_focus_to_the_page(
+        qtbot, make_paged, declared_png, quick_window, find, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    window = _active(qtbot, quick_window)
+    # Chapter 1's first page fails; chapter 2 is downloaded too.
+    vm = make_paged("single", special={0: declared_png(800, 1200)}, second=True).vm
+    _page, _strip = _open(qtbot, quick_window, find)
+    qtbot.waitUntil(lambda: _row(vm, 0).get("pageState") == "failed", timeout=10_000)
+    qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
+    # Through the bar (with Next) to the page's Retry.
+    for _ in range(12):
+        _press(window, Qt.Key.Key_Tab)
+        if _focused(quick_window) == "pageRetry":
+            break
+    assert _focused(quick_window) == "pageRetry"
+    # N opens chapter 2: the Retry goes with chapter 1's page.
+    _press(window, Qt.Key.Key_N)
+    qtbot.waitUntil(lambda: vm.property("chapterText") == "Chapter 2", timeout=10_000)
+    qtbot.waitUntil(lambda: vm.property("state") == "open", timeout=10_000)
+    qtbot.waitUntil(lambda: _focused(quick_window) == "readerKeys", timeout=2000)
+    assert vm.property("viewIndex") == 0
+    _press(window, Qt.Key.Key_Left)
+    assert vm.property("viewIndex") == 1
+    assert_quiet(quick_window)
+
+
 def test_the_bars_controls_are_named_for_assistive_tech(qtbot, make_paged, quick_window, find,
                                                         named_items, assert_quiet):
     make_paged("single")

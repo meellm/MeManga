@@ -23,9 +23,10 @@ def wide_png() -> bytes:
 
 class Readers:
     """``make(mode, page=None, wide=None, chrome=None, special=None,
-    clock=None, fs_timer=None)``: the reader over chapter 1 of the test
-    series (page ``wide`` 1600 x 1200, pages by index replaced by the
-    bytes of ``special``), the layout ``mode`` stored for the series
+    clock=None, fs_timer=None, second=False)``: the reader over chapter 1
+    of the test series (page ``wide`` 1600 x 1200, pages by index replaced
+    by the bytes of ``special``; with ``second`` a plain chapter 2 is
+    downloaded too), the layout ``mode`` stored for the series
     (nothing for None), with ``page`` a saved place there, the window
     ``chrome``, and the fullscreen ``clock`` and poll ``fs_timer`` given to
     it (the real ones for None). ``queued`` records the decodes queued as
@@ -50,7 +51,7 @@ class Readers:
         monkeypatch.setattr(page_files.PageLoader, "request", request)
 
     def make(self, mode="continuous", page=None, wide=None, chrome=None, special=None,
-             clock=None, fs_timer=None):
+             clock=None, fs_timer=None, second=False):
         from memanga.gui.quick.viewmodels.reader import ReaderViewModel
         from memanga.state import State
 
@@ -67,6 +68,9 @@ class Readers:
             special[wide] = wide_png()
         _cbz(folder / f"{TITLE} - Chapter 1.cbz", special)
         state.add_downloaded_chapter(TITLE, "1")
+        if second:
+            _cbz(folder / f"{TITLE} - Chapter 2.cbz")
+            state.add_downloaded_chapter(TITLE, "2")
         if page is not None:
             state.set_reader_position(TITLE, "1", mode=mode or "continuous", page_index=page,
                                       page_count=PAGES)
