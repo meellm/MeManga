@@ -132,7 +132,9 @@ All notable changes are recorded here. Format loosely follows
   whole chapter list is fetched instead of the newest few. If a series
   stopped at a wrong, too high chapter number, download the missing
   chapters with `memanga check TITLE --from N` or from the series' page.
-  Entries without a chapter number, such as notices, are not listed.
+  Entries that are not named as a numbered chapter, such as notices, side
+  stories and bonus chapters, are not listed, and an entry that covers
+  several chapters, such as "Chapter 1-7", is listed as chapter 1.7.
 - Weeb Central chapter titles no longer end in "Last Read" and a time.
 - A MangaDex series that no longer exists is reported as a failed check
   instead of as caught up.

@@ -175,6 +175,25 @@ class TestMangaBuddyChapters:
         assert [c.title for c in chapters if c.numeric in (175, 188)] == [
             "Chapter 175", "Chapter 188"]
 
+    def test_a_number_ending_in_point_zero_is_the_whole_number(
+            self, buddy, monkeypatch, patch_html, load_fixture):
+        names = [  # newest first, as the site lists them
+            "Chapter 175.10", "Chapter 175.1", "Chapter 150.0", "Chapter 150",
+            "Chapter 78.0", "Chapter 2", "Chapter 2.0", "Chapter 0.0",
+        ]
+        answer = {"success": True, "data": {"chapters": [
+            {"name": name, "url": f"/sample-series/entry-{n}"}
+            for n, name in enumerate(names)]}}
+        self._serve_list(buddy, monkeypatch, patch_html, load_fixture, answer)
+
+        titles = {c.number: c.title for c in buddy.get_chapters(self.SERIES)}
+
+        assert titles == {
+            "0": "Chapter 0.0", "2": "Chapter 2", "78": "Chapter 78.0",
+            "150": "Chapter 150.0",  # the first listed of the two
+            "175.1": "Chapter 175.1", "175.10": "Chapter 175.10",
+        }
+
     def test_failed_list_request_is_raised_not_page_rows(self, buddy, monkeypatch,
                                                          patch_html, load_fixture):
         import requests

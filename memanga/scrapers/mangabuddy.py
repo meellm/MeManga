@@ -168,8 +168,9 @@ class MangaBuddyScraper(PlaywrightScraper):
         The entries' ``number`` is a running index, not the chapter
         number, so the number is read from the chapter name. Names without
         a chapter number are left out; a hyphen between two numbers is a
-        decimal point ("Chapter 188-1" is 188.1). One chapter is kept per
-        address and per number, the first as listed.
+        decimal point ("Chapter 188-1" is 188.1). A number ending in ".0"
+        is the whole number. One chapter is kept per address and per
+        number, the first as listed.
         """
         config = props.get("siteConfig")
         api = config.get("apiUrl") if isinstance(config, dict) else None
@@ -203,6 +204,10 @@ class MangaBuddyScraper(PlaywrightScraper):
                 continue
             # The site writes some decimals with a hyphen ("188-1").
             number = match.group(1).replace("-", ".")
+            # "150.0" is the site's second spelling of 150. "175.10" is
+            # the tenth part of 175 and stays, so only a fraction of
+            # zeros is dropped.
+            number = re.sub(r"\.0+$", "", number)
             url = href if href.startswith("http") else f"{self.base_url}{href}"
             if url in seen_urls or number in seen_numbers:
                 continue
