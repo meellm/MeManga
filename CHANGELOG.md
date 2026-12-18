@@ -179,6 +179,19 @@ All notable changes are recorded here. Format loosely follows
   keeps its shape. `cbz`, `zip` and `png` output keep the full size.
 - A page over the pixel limit is refused without a raw library warning
   printed in front of the message.
+- The question before switching to another tracker account counts every
+  series whose saved sync details will be rebuilt, including one that
+  holds only a queued update.
+- A tracker whose sign-in was kept in the sign-in file is reported as
+  "sign-in not found" when that file is missing or unusable and no keyring
+  can be read, so `memanga tracker status` and the desktop app ask for a
+  new sign-in instead of reporting an unreadable keyring.
+- `memanga tracker import --apply` given a folder says that it is not a
+  regular file on Windows too.
+- `memanga setup` no longer ends with an error trace when the input ends
+  at the browser download question; that is taken as a no.
+- `memanga watch --help` shows the `--jitter` default as `0s`, and
+  `memanga path --help` no longer mentions opening the folder.
 
 ### Security
 - The reader reads at most a fixed number of bytes from each file inside a

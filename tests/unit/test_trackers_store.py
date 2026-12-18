@@ -435,3 +435,16 @@ class TestPendingMarks:
         connected.trackers.set_pending("A", "anilist", 101, self.MARK)
         assert connected.trackers.disconnect("anilist") == 1
         assert "tracker_sync" not in connected._data["manga"]["A"]
+
+    def test_count_snapshots_counts_what_a_disconnect_drops(self, connected):
+        store = connected.trackers
+        assert store.count_snapshots("anilist") == 0
+        store.set_snapshot("A", "anilist", _record())
+        store.set_pending("B", "anilist", 102, self.MARK)  # only a queued update
+        with connected._lock:
+            connected._data["manga"]["C"] = {"tracker_sync": "garbage"}
+            connected._data["manga"]["D"] = "garbage"
+        assert store.titles_with_snapshots("anilist") == ["A"]
+        assert store.count_snapshots("anilist") == 2
+        assert store.count_snapshots("mal") == 0
+        assert store.count_snapshots("anilist") == store.disconnect("anilist")

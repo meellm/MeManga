@@ -360,6 +360,26 @@ def test_status_runs_on_the_tracker_thread_and_one_waits_at_most(home):
     h.assert_threads()
 
 
+@pytest.mark.parametrize("recorded, line", [
+    ("file", "Sign-in not found. Reconnect."),
+    ("keyring", "The keyring cannot be read right now."),
+])
+def test_a_lost_sign_in_file_reads_as_not_found_while_the_keyring_fails(
+        home, recorded, line):
+    h = home("anilist")
+    h.state.trackers.update_account("anilist", token_store=recorded)
+    h.state.save()
+    h.vault.values.clear()
+    assert not h.store.path.exists()
+
+    def unreadable(service, key):
+        raise RuntimeError("backend detail")
+    h.vault.get_password = unreadable
+    [result] = h.until(h.svc.request_status(), ts.STEP_STATUS)
+    row = result.data["rows"]["anilist"]
+    assert tt.connection_line(h.state.trackers.get_account("anilist"), row) == line
+
+
 
 def test_a_first_anilist_connect_saves_the_token_before_the_state(home, monkeypatch):
     h = home()

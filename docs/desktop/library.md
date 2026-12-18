@@ -94,7 +94,8 @@ MyAnimeList for the series. **Link** searches the tracker for the series,
 and **Manage** on a linked tracker opens the series there or unlinks it.
 Its **Sync now** reads every connected tracker for the whole library, as
 **Sync now…** in **Settings → Trackers** does. A series imported without a
-source shows **No source** and **Choose source…**. See
+source shows **No source** in its **Sources** card; **Change** opens **Edit
+series**, where **Find a source…** looks for one. See
 [Sync with AniList or MyAnimeList](../guide/trackers#link-a-series).
 
 ## The chapter list

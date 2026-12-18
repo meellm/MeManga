@@ -192,9 +192,9 @@ Only when you have connected AniList or MyAnimeList. See
   `memanga read` makes a waiting update for the trackers the series is linked
   to. While automatic sending is on, waiting updates are sent right then,
   and also when the desktop app starts, on its retry timer, after a library
-  check, after connecting, when the app is back online, when you turn
-  automatic sending on in Settings, and after a `memanga check` that is not a
-  dry run. Imported progress alone starts no automatic send. An update sends
+  check, after connecting in the desktop app, when the app is back online,
+  when you turn automatic sending on in Settings, and after a `memanga check`
+  that is not a dry run. Imported progress alone starts no automatic send. An update sends
   your highest chapter read for the series, which can include imported
   progress. Updates may appear in your public activity there.
 - **Covers of imported series:** the desktop app loads the cover from the

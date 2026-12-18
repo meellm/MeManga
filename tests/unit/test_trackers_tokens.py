@@ -606,6 +606,47 @@ def test_location_of_an_unreadable_keyring_is_an_error(tmp_path):
     assert_secret_free(str(info.value))
 
 
+NOT_A_SIGN_IN_FILE = b'{"other": "settings"}'
+
+
+@pytest.mark.parametrize("content", [None, NOT_A_SIGN_IN_FILE])
+@pytest.mark.parametrize("read", ["location", "load"])
+def test_an_unreadable_keyring_holds_nothing_for_a_sign_in_recorded_in_the_file(
+        tmp_path, content, read):
+    store, _ = make_store(tmp_path, fail_get=True)
+    if content is not None:
+        store.path.write_bytes(content)
+    call = getattr(store, read)
+    assert call(MAL, CID_A, recorded=FILE) is None
+    for recorded in (None, KEYRING):
+        with pytest.raises(TokenStoreError):
+            call(MAL, CID_A, recorded=recorded)
+    with pytest.raises(TokenStoreError):
+        call(MAL, CID_A)
+    if content is not None:
+        assert store.path.read_bytes() == content
+
+
+def test_a_sign_in_recorded_in_the_file_is_still_read_from_it(tmp_path):
+    store, keyring = make_store(tmp_path, discard=True)
+    store.save(MAL, CID_A, OLD)
+    keyring.fail_get = True
+    assert store.location(MAL, CID_A, recorded=FILE) == FILE
+    assert store.load(MAL, CID_A, recorded=FILE) == OLD
+
+
+def test_an_unreadable_sign_in_file_stays_an_error(tmp_path, monkeypatch):
+    store, _ = make_store(tmp_path, fail_get=True)
+    store.path.write_bytes(NOT_A_SIGN_IN_FILE)
+
+    def refused(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(tokens.os, "open", refused)
+    for read in (store.location, store.load):
+        with pytest.raises(TokenStoreError, match="sign-in file"):
+            read(MAL, CID_A, recorded=FILE)
+
+
 def test_connection_id_check_is_public():
     assert tokens.valid_connection_id(CID_A)
     for bad in ("A" * 32, "a" * 31, None, 7, "planted"):

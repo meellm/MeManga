@@ -41,15 +41,16 @@ memanga config set trackers.mal.client_id ID
 ## Connect
 
 In the desktop app, choose **Connect** next to the tracker under
-**Accounts** in **Settings → Trackers**. It is available once a valid client
-ID is saved.
+**Accounts** in **Settings → Trackers**. When no client ID is saved yet, it
+first asks for one and shows how to get it.
 On the command line, run `memanga tracker connect anilist` or
 `memanga tracker connect mal`.
 
 - **AniList:** approve MeManga in the browser, then paste the token the page
   shows. If the page shows an error instead, paste the whole address from the
   address bar. On the command line, `--token-file FILE` reads it from a file,
-  or from standard input with `-`.
+  or from standard input with `-`. Use it when the copied token wraps over
+  several lines.
 - **MyAnimeList:** approve MeManga, and the browser comes back to MeManga on
   this computer. If it cannot, paste the whole address the browser ends on.
   The page will not load. On a machine without a browser, use
@@ -91,9 +92,10 @@ and it never sends anything to a tracker.
 - **New series** are added without a source, in manual mode. Nothing is
   downloaded, checked or emailed. Their progress on the tracker shows as
   **Read to chapter N**; no file is claimed.
-- **A source** can be chosen for a row with **Choose source…**: a search, or
-  the address of the series on a supported source. Leaving it as **None**
-  adds the series without one.
+- **A source** can be chosen in a row's editor (the pencil button): **Find a
+  source** searches for it, or paste the address of the series on a supported
+  source and choose **Use address**. **Remove source** takes it away again.
+  Leaving it as **None** adds the series without one.
 - **Auto-download** can be turned on for a row you are reading, once it has a
   source and progress of at least 1 on the tracker. The next library check then
   downloads every chapter after that number that the source lists. If the

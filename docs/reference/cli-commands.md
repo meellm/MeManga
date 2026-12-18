@@ -235,7 +235,7 @@ it: cd "$(memanga path TARGET)".
 Nothing is created; a manga with nothing downloaded yet is an error.
 
 Exit codes: 0 success; 1 the manga was not found or is ambiguous,
-it has no download folder yet, or the folder could not be opened;
+or it has no download folder yet;
 2 usage error.
 ```
 
@@ -459,7 +459,7 @@ Durations: a number with d, h, m or s, e.g. 6h, 90m or 1h30m.
 **Options**
 
 - `--every DURATION`: Time between check starts (default: 6h, at least 15m)
-- `--jitter DURATION`: Add a random delay of up to DURATION to each wait (default: 0)
+- `--jitter DURATION`: Add a random delay of up to DURATION to each wait (default: 0s)
 
 ## memanga sources
 

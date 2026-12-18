@@ -397,6 +397,10 @@ You can also:
 If your settings are still in `~/.config/memanga`, MeManga moves that folder
 to the new location once, when it can do so safely.
 Otherwise it keeps using the old folder.
+If the new location already holds MeManga data, MeManga uses that and leaves
+the old folder as it is. After a move, the old folder keeps only a
+`MOVED.txt` note that names the new one; see
+[Files in the config folder](../reference/state#files-in-the-config-folder).
 
 The Flatpak keeps its config folder in
 `~/.var/app/io.github.meellm.MeManga/config/memanga` and its browser
