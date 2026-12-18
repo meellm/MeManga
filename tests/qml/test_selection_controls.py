@@ -311,6 +311,28 @@ def test_segmented_tab_and_backtab_leave_after_an_outside_value(
     assert_quiet(quick_window)
 
 
+def test_segmented_tab_with_shift_leaves_backward(qtbot, quick_window, make_item, named_items,
+                                                  assert_quiet):
+    # Some virtual and remote keyboards send Shift+Tab as Tab with Shift,
+    # not as Backtab: it leaves backward all the same.
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    column = _make(make_item, "Column {\n"
+                   'Item { objectName: "before"; width: 10; height: 10; activeFocusOnTab: true }\n'
+                   "Segmented {" + SEGMENTS + 'value: "b" }\n'
+                   'Item { objectName: "after"; width: 10; height: 10; activeFocusOnTab: true }\n'
+                   "}")
+    segments = _segments(named_items, column)
+    _activate(qtbot, quick_window)
+    for modifier, name in ((Qt.KeyboardModifier.ShiftModifier, "before"),
+                           (Qt.KeyboardModifier.NoModifier, "after")):
+        _tab_focus(segments[1])
+        QTest.keyClick(quick_window.window, Qt.Key.Key_Tab, modifier)
+        assert quick_window.window.activeFocusItem().objectName() == name, modifier
+    assert_quiet(quick_window)
+
+
 def test_segmented_compact_is_smaller(quick_window, make_item, assert_quiet):
     regular = _segmented(make_item)
     compact = _segmented(make_item, "compact: true")

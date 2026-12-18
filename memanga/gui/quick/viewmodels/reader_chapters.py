@@ -263,6 +263,10 @@ class ReaderChaptersMixin:
             return
         self._progress_due = None
         self._controller.state.set_reading_progress(*due)
+        # The Library's hero and card menus name the chapter to continue.
+        events = getattr(self._controller, "events", None)
+        if events is not None:
+            events.publish("reading_progress", {"title": due[0], "chapter": due[1]})
 
     # ── the read rule ───────────────────────────────────────────────
 

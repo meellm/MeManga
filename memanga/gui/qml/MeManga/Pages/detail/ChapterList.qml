@@ -74,6 +74,16 @@ Item {
     implicitHeight: count > 0 ? count * pitch - 2 : 0
     height: implicitHeight
 
+    // The current row's menu, as the Menu key opens it. A shortcut and not
+    // only the key handler: on Windows, Shift+F10 reaches the window as a
+    // key only while a shortcut for it is enabled.
+    Shortcut {
+        objectName: "chapterMenuShortcut"
+        sequences: ["Shift+F10"]
+        enabled: list.activeFocus
+        onActivated: frame.requestMenu()
+    }
+
     ListView {
         id: list
 

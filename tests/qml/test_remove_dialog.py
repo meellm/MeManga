@@ -1,7 +1,7 @@
 """The "Remove series" dialog at 1100 x 750 over the real view-model
 with fake controllers and a fake trash: the series page button and the
 library card menu, the design's boxes, Cancel first, the two boxes,
-the removal and the focus afterwards."""
+the removal and the focus afterwards, also once the shelf is rebuilt."""
 
 from __future__ import annotations
 
@@ -12,8 +12,9 @@ import pytest
 from .series_fakes import install
 from .test_download_range import _bottom, _flush, _right
 from .test_edit_series_dialog import wait_depth, wait_dialog
-from .test_library_shelf import _activate, _click, _key, _scene
-from .test_library_tools import Menu, _cards, _wait_closed, tools  # noqa: F401  (fixture)
+from .test_library_shelf import SIGNAL_WAIT_MS, _activate, _click, _key, _scene
+from .test_library_tools import (Menu, _cards, _list_view, _wait_closed,
+                                 tools)  # noqa: F401  (fixture)
 
 LONG = ("The Extraordinarily Long and Winding Chronicle of a Swordsman Who Never "
         "Stopped Travelling")
@@ -297,4 +298,115 @@ def test_the_tab_walk_stays_in_the_dialog(qtbot, removing, page, quick_window, f
     names = dialog_walk(quick_window, dialog)
     assert names[0] == "removeCancel"
     assert "dialogClose" in names
+    assert_quiet(quick_window)
+
+
+# ── the focus after the shelf is rebuilt ────────────────────────────
+
+def _remove_from_menu(qtbot, quick_window, find, named_items, library, item):
+    """Removes ``item``'s series through its menu (opened with the Menu
+    key) and the dialog. The library's refresh has not run yet: the bus
+    is not polled, so the card is still there and has the focus back."""
+    from PySide6.QtCore import Qt
+
+    menu = Menu(library, "cardMenu")
+    item.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Menu)
+    menu.wait_open(qtbot, quick_window.window)
+    (remove,) = named_items(menu.list, "menuRemove")
+    _click(quick_window, remove)
+    dialog = wait_dialog(qtbot, quick_window, find, "removeLoader", "removeDialog")
+    _wait_closed(qtbot, menu, quick_window.window)
+    _click(quick_window, find(dialog, "removeConfirm"))
+    wait_depth(qtbot, quick_window, 0)
+    qtbot.waitUntil(lambda: item.property("activeFocus") is True, timeout=2000)
+
+
+def _refresh_from_the_bus(qtbot, tools):
+    """Hands the removal's event to the library, then waits for its own
+    delayed refresh to rebuild the shelf."""
+    with qtbot.waitSignal(tools.vm.model.modelReset, timeout=SIGNAL_WAIT_MS):
+        tools.controller.events.poll()
+
+
+def _focused_key(quick_window):
+    item = quick_window.window.activeFocusItem()
+    return item.property("key") if item is not None else None
+
+
+@pytest.mark.parametrize("view", ["grid", "list"])
+def test_removing_a_series_moves_the_focus_to_the_first_card(
+        qtbot, from_library, quick_window, find, named_items, assert_quiet, view):
+    tools = from_library
+    library = find(quick_window.window, "page_library")
+    qtbot.waitUntil(lambda: find(library, "shelfGrid").property("width") > 0, timeout=2000)
+    _activate(qtbot, quick_window)
+    items = (_list_view(qtbot, tools, named_items, library) if view == "list"
+             else _cards(named_items, library))
+    _remove_from_menu(qtbot, quick_window, find, named_items, library, items[1])  # Berserk
+    _refresh_from_the_bus(qtbot, tools)
+    qtbot.waitUntil(lambda: _focused_key(quick_window) == "Akira", timeout=2000)
+    focused = quick_window.window.activeFocusItem()
+    assert focused.objectName() == ("shelfRow" if view == "list" else "shelfCard")
+    assert focused.property("visualFocus") is True
+    assert "Berserk" not in [m["title"] for m in tools.controller.config.get("manga")]
+    assert_quiet(quick_window)
+
+
+def test_removing_the_only_series_of_a_filter_moves_the_focus_to_all(
+        qtbot, from_library, quick_window, find, named_items, assert_quiet):
+    tools = from_library
+    library = find(quick_window.window, "page_library")
+    qtbot.waitUntil(lambda: find(library, "shelfGrid").property("width") > 0, timeout=2000)
+    _activate(qtbot, quick_window)
+    tools.vm.setStatusFilter("plan")
+    qtbot.waitUntil(lambda: [c.property("key") for c in _cards(named_items, library)] == [
+        "Akira"], timeout=2000)
+    _remove_from_menu(qtbot, quick_window, find, named_items, library,
+                      _cards(named_items, library)[0])
+    _refresh_from_the_bus(qtbot, tools)
+    qtbot.waitUntil(lambda: quick_window.window.activeFocusItem() is not None
+                    and quick_window.window.activeFocusItem().objectName() == "shelfChip",
+                    timeout=2000)
+    assert quick_window.window.activeFocusItem().property("text") == "All"
+    assert_quiet(quick_window)
+
+
+def test_a_rebuild_keeps_the_focus_on_the_same_series_without_scrolling(
+        qtbot, from_library, quick_window, find, named_items, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    tools = from_library
+    library = find(quick_window.window, "page_library")
+    qtbot.waitUntil(lambda: find(library, "shelfGrid").property("width") > 0, timeout=2000)
+    _activate(qtbot, quick_window)
+    scroller = find(library, "pageScroller")
+    _cards(named_items, library)[2].forceActiveFocus(Qt.FocusReason.TabFocusReason)  # Claymore
+    _flush()
+    top = scroller.property("contentY")
+    tools.controller.config.values["manga"].append({"title": "Bakuman", "status": "plan"})
+    with qtbot.waitSignal(tools.vm.model.modelReset, timeout=SIGNAL_WAIT_MS):
+        tools.vm.refresh()
+    qtbot.waitUntil(lambda: _focused_key(quick_window) == "Claymore", timeout=2000)
+    focused = quick_window.window.activeFocusItem()
+    assert focused.property("index") == 3  # Bakuman sorts before it
+    assert focused.property("visualFocus") is True
+    assert scroller.property("contentY") == pytest.approx(top)
+    assert_quiet(quick_window)
+
+
+def test_a_rebuild_leaves_the_focus_in_the_filter_field(
+        qtbot, from_library, quick_window, find, named_items, assert_quiet):
+    tools = from_library
+    library = find(quick_window.window, "page_library")
+    qtbot.waitUntil(lambda: find(library, "shelfGrid").property("width") > 0, timeout=2000)
+    _activate(qtbot, quick_window)
+    field = find(library, "shelfFilter")
+    field.forceActiveFocus()
+    qtbot.waitUntil(lambda: field.property("activeFocus") is True, timeout=2000)
+    tools.controller.config.values["manga"].append({"title": "Bakuman", "status": "plan"})
+    with qtbot.waitSignal(tools.vm.model.modelReset, timeout=SIGNAL_WAIT_MS):
+        tools.vm.refresh()
+    _flush()
+    assert field.property("activeFocus") is True
     assert_quiet(quick_window)

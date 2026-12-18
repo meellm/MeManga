@@ -204,6 +204,27 @@ def test_backtab_after_a_shortcut_page_change_leaves_the_tabs(
     assert_quiet(quick_window)
 
 
+def test_tab_with_shift_leaves_the_tabs_backward(qtbot, quick_window, find, named_items,
+                                                 assert_quiet):
+    # Some virtual and remote keyboards send Shift+Tab as Tab with Shift,
+    # not as Backtab: it goes where Backtab goes.
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    _bar, tabs = _tabs(quick_window, find, named_items)
+    tabs[0].forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Backtab)
+    backward = _focused(quick_window)
+    assert backward is not None and backward not in tabs
+    tabs[0].forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+    assert _focused(quick_window) == backward
+    tabs[0].forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Tab)
+    assert _focused(quick_window).objectName() == "statusIndicator"
+    assert_quiet(quick_window)
+
+
 def test_bell_opens_notifications_and_shows_selected(qtbot, quick_window, find, named_items,
                                                      assert_quiet):
     nav = quick_window.services.nav

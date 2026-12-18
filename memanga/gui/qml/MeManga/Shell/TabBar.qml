@@ -93,7 +93,9 @@ Item {
                 Keys.onReturnPressed: tab.clicked()
                 Keys.onEnterPressed: tab.clicked()
                 Keys.onTabPressed: event => {
-                    root.leave(true)
+                    // Tab with Shift (from some virtual keyboards) leaves
+                    // backward, as Backtab does.
+                    root.leave(!(event.modifiers & Qt.ShiftModifier))
                     event.accepted = true
                 }
                 Keys.onBacktabPressed: event => {

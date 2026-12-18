@@ -25,23 +25,32 @@ Item {
     // The series whose "Remove series" dialog the card menu opened: focus
     // goes back to its card when the dialog closes.
     property string removeKey: ""
+    // The card or row that has the keys, else null. Both views' cards and
+    // rows are children of the view's own item.
+    readonly property Item focusedShelfItem: {
+        const item = root.Window.activeFocusItem
+        return item && (item.parent === grid || item.parent === list) ? item : null
+    }
 
-    // After a card menu closed: focus to the card or row of `key`, else
-    // the first one shown, else the "All" chip. Nothing when an action
-    // left the page or opened a dialog.
-    function refocus(key, byKey) {
+    // After a card menu closed or the shelf was rebuilt: focus to the card
+    // or row of `key`, else the first one shown, else the "All" chip.
+    // Nothing when an action left the page or opened a dialog. `inPlace`:
+    // the card had the focus a moment ago; it gets its ring back without
+    // scrolling the page to it.
+    function refocus(key, byKey, inPlace) {
         if (!visible || !filled || App.dialogs.depth > 0)
             return
         const reason = byKey ? Qt.TabFocusReason : Qt.OtherFocusReason
+        const sameReason = byKey && inPlace ? Qt.ShortcutFocusReason : reason
         if (listView) {
-            if (list.focusKey(key, reason))
+            if (list.focusKey(key, sameReason))
                 return
             if (list.visible && list.count > 0) {
                 list.focusRow(0, reason)
                 return
             }
         } else {
-            if (grid.focusKey(key, reason))
+            if (grid.focusKey(key, sameReason))
                 return
             if (grid.visible && grid.count > 0) {
                 grid.focusCard(0, reason)
@@ -49,6 +58,14 @@ Item {
             }
         }
         header.focusChip(0, reason)
+    }
+    // A card's or row's series key and the reason it took the focus.
+    // Untyped: `focusedShelfItem` is only known as an Item.
+    function keyOf(item) {
+        return item.key
+    }
+    function focusReasonOf(item) {
+        return item.focusReason
     }
     function openMenu(key, anchor, x, y, fromKeyboard) {
         cardMenu.openFor(library.model.byKey(key), anchor, x, y, fromKeyboard)
@@ -66,6 +83,18 @@ Item {
         sequences: ["Ctrl+F"]
         enabled: root.visible && root.filled && App.dialogs.depth === 0
         onActivated: root.focusFilter()
+    }
+    // The card or row menu, as the Menu key opens it. A shortcut and not
+    // only a key handler: on Windows, Shift+F10 reaches the window as a key
+    // only while a shortcut for it is enabled.
+    Shortcut {
+        objectName: "shelfMenuShortcut"
+        sequences: ["Shift+F10"]
+        enabled: root.visible && App.dialogs.depth === 0 && root.focusedShelfItem !== null
+        onActivated: {
+            const item = root.focusedShelfItem
+            root.openMenu(root.keyOf(item), item, 12, 12, true)
+        }
     }
 
     PageScroller {
@@ -201,6 +230,37 @@ Item {
                     onClicked: root.library.clearFilters()
                 }
             }
+        }
+    }
+
+    // A new set of series rebuilds every card and row, the focused one
+    // too: the focus goes back to the same series, else to the first card,
+    // else to the "All" chip.
+    Connections {
+        id: rebuild
+
+        // The series whose card had the focus, kept across the reset.
+        property string key: ""
+        property bool byKey: false
+        property bool pending: false
+
+        target: root.library.model
+
+        function onModelAboutToBeReset() {
+            const item = root.focusedShelfItem
+            if (!item)
+                return
+            const reason = root.focusReasonOf(item)
+            rebuild.key = root.keyOf(item)
+            rebuild.byKey = reason === Qt.TabFocusReason || reason === Qt.BacktabFocusReason
+                            || reason === Qt.ShortcutFocusReason
+            rebuild.pending = true
+        }
+        function onModelReset() {
+            if (!rebuild.pending)
+                return
+            rebuild.pending = false
+            Qt.callLater(root.refocus, rebuild.key, rebuild.byKey, true)
         }
     }
 

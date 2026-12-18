@@ -96,7 +96,8 @@ Menu {
         withToggle: true
         checked: root.vm.coverAlone
         visible: root.spreads
-        enabled: visible && root.vm.controlsEnabled
+        // Not from `visible`: that reads false while the menu is closed.
+        enabled: root.spreads && root.vm.controlsEnabled
         height: visible ? implicitHeight : 0
         onTriggered: root.vm.setOption("cover_alone", !root.vm.coverAlone)
     }

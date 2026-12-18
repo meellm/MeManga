@@ -223,7 +223,9 @@ T.Control {
                             segment.clicked()
                             break
                         case Qt.Key_Tab:
-                            root.leave(true)
+                            // Tab with Shift (from some virtual keyboards)
+                            // leaves backward, as Backtab does.
+                            root.leave(!(event.modifiers & Qt.ShiftModifier))
                             break
                         case Qt.Key_Backtab:
                             root.leave(false)
