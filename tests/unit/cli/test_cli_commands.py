@@ -6865,6 +6865,19 @@ class TestCheckExitCodes:
         assert "Unexpected error" not in captured.out + captured.err
         assert "Traceback" not in captured.out + captured.err
 
+    def test_eof_error_outside_the_question_is_that_series_error(
+            self, run_cli, seeded, fake_download, monkeypatch, capsys):
+        # Cut-off data raises EOFError too (gzip, bz2, lzma, zipfile); only
+        # the end of input at the download question ends the run.
+        self._updates(monkeypatch, {"Alpha": EOFError("cut-off data"),
+                                    "Beta": ["1"]})
+        capsys.readouterr()
+        assert run_cli("check", "--auto") == 3
+        captured = capsys.readouterr()
+        assert "Unexpected error: cut-off data" in captured.err
+        assert "1/1 chapters downloaded" in captured.out
+        assert "input closed" not in captured.err
+
     def test_deferral_ends_that_manga_only_and_exits_3(
             self, run_cli, seeded, monkeypatch, tmp_path, capsys):
         from memanga import cli

@@ -1142,6 +1142,9 @@ def run() -> int:
         except _Stop:
             pass
         except _InputClosed:
+            # As on the command line (cli._run_main): keep what the
+            # command had marked before the input ended.
+            cli._flush_state_on_interrupt()
             cli.console.print()
             sys.stdout.flush()
             sys.stderr.write(cli.INPUT_CLOSED_MESSAGE + "\n")

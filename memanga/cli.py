@@ -1943,6 +1943,7 @@ def cmd_check(args):
 
         console.print(f"[dim]Checking:[/dim] [cyan]{_esc(title)}[/cyan]...")
         total_checked += 1
+        asking = False
         
         try:
             force_suspicious = getattr(args, 'force_suspicious', False)
@@ -2042,8 +2043,10 @@ def cmd_check(args):
                     total_unconfirmed += 1
                     continue
                 if not should_download:
+                    asking = True
                     should_download = Confirm.ask(
                         _question(f"     Download {ch_label}?"), default=True)
+                    asking = False
 
                 if not should_download:
                     continue
@@ -2079,15 +2082,15 @@ def cmd_check(args):
             # Ends the run (#230): no further chapter may be downloaded or
             # delivered once results can't be recorded.
             raise
-        except EOFError:
-            # The input ended at the download question: that ends the run
-            # (see _run_main); it is not an error of this series.
-            raise
         except DownloaderError as e:
             _diagnostic(logging.ERROR, f"  [red]└─ Error: {_esc(e)}[/red]",
                         "%s: Error: %s", title, e)
             total_errored += 1
         except Exception as e:
+            if asking and isinstance(e, EOFError):
+                # The input ended at the download question: that ends the
+                # run (see _run_main); it is not an error of this series.
+                raise
             _diagnostic(logging.ERROR,
                         f"  [red]└─ Unexpected error: {_esc(e)}[/red]",
                         "%s: Unexpected error: %s", title, e)
