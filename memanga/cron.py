@@ -5,6 +5,7 @@ Windows Task Scheduler command, plus the install/remove/status service
 both surfaces call (issue #297).
 """
 
+import codecs
 import csv
 import os
 import platform
@@ -281,13 +282,45 @@ def _uses_task_scheduler() -> bool:
     return platform.system() == "Windows"
 
 
+def _console_encoding() -> str:
+    """The console's output code page as a codec name (``cp857``), or
+    ``oem`` without a console or for a page Python has no codec for."""
+    try:
+        import ctypes
+        page = ctypes.windll.kernel32.GetConsoleOutputCP()  # 0 without a console
+        if page:
+            codecs.lookup(f"cp{page}")
+            return f"cp{page}"
+    except Exception:
+        pass
+    return "oem"
+
+
+def console_output_kwargs() -> dict:
+    """How to decode what a Windows console program (schtasks) prints.
+
+    schtasks writes in the console's code page, not the ANSI page that
+    ``text=True`` decodes with, so localized messages failed to decode in
+    subprocess's reader thread, where no caller could catch it. Uses the
+    console's output code page, else the OEM page, and never raises.
+    Empty elsewhere.
+    """
+    if os.name != "nt":
+        return {}
+    return {"encoding": _console_encoding(), "errors": "replace"}
+
+
 def _run(runner, argv, **kwargs):
     """Run one scheduler command with captured text output and a timeout.
 
     ``runner`` defaults to :func:`subprocess.run`; the GUI passes one that
-    hides the console window in the windowed desktop build.
+    hides the console window in the windowed desktop build. schtasks
+    output is decoded as :func:`console_output_kwargs` says; crontab stays
+    strict, so a crontab that cannot be read is never rewritten.
     """
     runner = runner or subprocess.run
+    if argv and argv[0] == "schtasks":
+        kwargs = {**console_output_kwargs(), **kwargs}
     return runner(argv, capture_output=True, text=True,
                   timeout=SCHEDULER_TIMEOUT, **kwargs)
 

@@ -796,3 +796,88 @@ class TestTaskSchedulerService:
 
         runner = DeleteThenUndecodable(results={"/delete": (1, "")})
         assert remove_schedule(runner=runner).status is ScheduleStatus.FAILED
+
+
+class TestConsoleOutputDecoding:
+    """schtasks output is decoded with the console's code page and never
+    raises (a localized "not found" broke the strict ANSI decode)."""
+
+    CONSOLE = {"encoding": "cp857", "errors": "replace"}
+
+    @staticmethod
+    def _fake_ctypes(page=None, error=None):
+        """Stands in for ctypes, so no test calls into a real console."""
+        from types import SimpleNamespace
+
+        def get_console_output_cp():
+            if error is not None:
+                raise error
+            return page
+        kernel32 = SimpleNamespace(GetConsoleOutputCP=get_console_output_cp)
+        return SimpleNamespace(windll=SimpleNamespace(kernel32=kernel32))
+
+    @pytest.mark.skipif(os.name == "nt", reason="the empty answer off Windows")
+    def test_no_extra_arguments_off_windows(self):
+        assert cron_mod.console_output_kwargs() == {}
+
+    def test_windows_uses_the_console_page_and_replaces(self, monkeypatch):
+        with monkeypatch.context() as m:
+            m.setitem(sys.modules, "ctypes", self._fake_ctypes(857))
+            m.setattr(os, "name", "nt")
+            kwargs = cron_mod.console_output_kwargs()
+        assert kwargs == {"encoding": "cp857", "errors": "replace"}
+
+    @pytest.mark.parametrize("page, error, expected", [
+        (65001, None, "cp65001"),  # chcp 65001: an alias of UTF-8
+        (850, None, "cp850"),
+        (0, None, "oem"),  # no console (the windowed app)
+        (None, OSError("no console API"), "oem"),
+    ])
+    def test_console_encoding(self, monkeypatch, page, error, expected):
+        with monkeypatch.context() as m:
+            m.setitem(sys.modules, "ctypes", self._fake_ctypes(page, error))
+            assert cron_mod._console_encoding() == expected
+
+    def test_page_without_codec_falls_back_to_oem(self, monkeypatch):
+        real_lookup = cron_mod.codecs.lookup
+
+        def lookup(name):
+            if name == "cp12345":
+                raise LookupError(name)
+            return real_lookup(name)
+
+        with monkeypatch.context() as m:
+            m.setitem(sys.modules, "ctypes", self._fake_ctypes(12345))
+            m.setattr(cron_mod.codecs, "lookup", lookup)
+            assert cron_mod._console_encoding() == "oem"
+
+    def test_every_schtasks_call_replaces_undecodable_bytes(self, monkeypatch,
+                                                            on_windows):
+        monkeypatch.setattr(cron_mod, "console_output_kwargs",
+                            lambda: dict(self.CONSOLE))
+        runner = FakeScheduler(results={"/delete": (1, ""), "/query /tn": (1, ""),
+                                        "/query /fo": (0, "")})
+        install_schedule(6, 0, runtime_dir="C:/cfg", runner=runner)
+        schedule_status(runner=runner)
+        remove_schedule(runner=runner)
+
+        assert {argv[1] for argv, _ in runner.calls} == {"/create", "/query",
+                                                          "/delete"}
+        for argv, kwargs in runner.calls:
+            assert argv[0] == "schtasks"
+            assert kwargs["encoding"] == "cp857" and kwargs["errors"] == "replace"
+            assert kwargs["capture_output"] and kwargs["text"]
+            assert kwargs["timeout"] == SCHEDULER_TIMEOUT
+
+    def test_crontab_calls_stay_strict(self, monkeypatch, on_linux):
+        monkeypatch.setattr(cron_mod, "console_output_kwargs",
+                            lambda: dict(self.CONSOLE))
+        runner = FakeScheduler(f"{MANAGED}\n")
+        _install(runner)
+        schedule_status(runner=runner)
+        remove_schedule(runner=runner)
+
+        assert runner.calls
+        for argv, kwargs in runner.calls:
+            assert argv[0] == "crontab"
+            assert "encoding" not in kwargs and "errors" not in kwargs

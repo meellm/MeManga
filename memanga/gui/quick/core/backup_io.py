@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from ....backup import (BackupVersionError, export_payload, validate_backup,
                         validate_tracker_fields)
+from ....persist import create_temp_file
 
 NOT_JSON = "This file is not valid JSON."
 NOT_A_BACKUP = "This is not a MeManga backup."
@@ -34,8 +34,7 @@ def export_to(path: Any, config: Any, state: Any) -> int:
     file beside it, moved into place); returns the series written."""
     data = export_payload(config.get("manga", []), state.get("manga", {}))
     target = Path(path)
-    handle, temporary = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp",
-                                         dir=str(target.parent))
+    handle, temporary = create_temp_file(target.parent, prefix=f".{target.name}.")
     try:
         with os.fdopen(handle, "w", encoding="utf-8") as file:
             json.dump(data, file, indent=2, default=str)

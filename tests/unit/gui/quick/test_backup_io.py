@@ -4,7 +4,9 @@ of the widget's import and export tests (``pages/test_pages.py``)."""
 
 from __future__ import annotations
 
+import errno
 import json
+import os
 
 import pytest
 
@@ -62,6 +64,31 @@ def test_export_leaves_no_partial_file_when_the_write_fails(config, state, tmp_p
     assert target.read_text(encoding="utf-8") == "the old export"
     # No temporary file is left beside it.
     assert [p.name for p in target.parent.iterdir()] == ["memanga_export.json"]
+
+
+# 16b
+def test_export_into_a_folder_that_refuses_files_fails_at_once(config, state, tmp_path,
+                                                               monkeypatch):
+    """A refused temporary file is not retried (old Pythons on Windows
+    tried again almost without end) and nothing is left behind."""
+    config.set("manga", [dict(m) for m in LIBRARY])
+    target = tmp_path / "out" / "memanga_export.json"
+    target.parent.mkdir()
+    real_open = os.open
+    creates = []
+
+    def refuse(path, flags, *args, **kwargs):
+        if flags & os.O_EXCL:
+            creates.append(path)
+            raise PermissionError(errno.EACCES, "Permission denied", path)
+        return real_open(path, flags, *args, **kwargs)
+
+    with monkeypatch.context() as m:
+        m.setattr(os, "open", refuse)
+        with pytest.raises(PermissionError):
+            export_to(target, config, state)
+    assert len(creates) == 1
+    assert list(target.parent.iterdir()) == []
 
 
 # 17

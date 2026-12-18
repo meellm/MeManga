@@ -303,7 +303,7 @@ def _verify_playwright() -> int:
         result = subprocess.run(
             [str(node), str(cli), "install", *_REQUIRED_BROWSERS],
             env=get_driver_env(), capture_output=True, text=True,
-            timeout=900,
+            encoding="utf-8", errors="replace", timeout=900,
         )
         if result.returncode != 0:
             print(f"[Verify] FAIL: install exited {result.returncode}:\n"

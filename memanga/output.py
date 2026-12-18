@@ -488,16 +488,19 @@ def is_plain_console(console) -> bool:
 
 
 def ensure_utf8_streams() -> None:
-    """Reconfigure redirected stdout/stderr to UTF-8.
+    """Make stdout/stderr write any text without raising.
 
     A redirected stream on Windows uses the ANSI code page, so a chapter
-    title or symbol outside it raised UnicodeEncodeError mid-run.
-    Terminals and streams that are already UTF-8 are left alone;
-    unencodable characters are replaced rather than raised.
+    title or symbol outside it raised UnicodeEncodeError mid-run; such a
+    stream is reconfigured to UTF-8. Streams that are already UTF-8 are
+    left alone, and so are terminals, except on Windows: there isatty()
+    is also true for NUL, which keeps a legacy code page, so a terminal
+    that is not UTF-8 keeps its encoding but replaces characters it
+    cannot encode. A real Windows console is UTF-8 and is not touched.
     """
     for name in ("stdout", "stderr"):
         stream = getattr(sys, name, None)
-        if stream is None or _stream_is_tty(stream):
+        if stream is None:
             continue
         encoding = getattr(stream, "encoding", None)
         try:
@@ -505,10 +508,16 @@ def ensure_utf8_streams() -> None:
                 continue
         except LookupError:
             pass
+        if _stream_is_tty(stream):
+            if os.name != "nt":
+                continue
+            change = {"errors": "replace"}
+        else:
+            change = {"encoding": "utf-8", "errors": "replace"}
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is None:
             continue
         try:
-            reconfigure(encoding="utf-8", errors="replace")
+            reconfigure(**change)
         except (ValueError, OSError, LookupError):
             pass

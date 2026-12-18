@@ -4,7 +4,9 @@ Network and browser work is stubbed: SMTP login, crontab and Playwright
 are replaced with fakes so the suite stays offline and deterministic.
 """
 
+import errno
 import json
+import os
 import sys
 import types
 from pathlib import Path
@@ -274,6 +276,27 @@ class TestLocalPathChecks:
         result = doctor.check_download_dir(config)
         assert result.status == doctor.FAIL
         assert "Permission denied" in result.message
+
+    def test_probe_leaves_nothing_behind(self, tmp_path):
+        assert doctor._probe_writable(tmp_path) is None
+        assert list(tmp_path.iterdir()) == []
+
+    def test_probe_of_a_folder_that_refuses_files_stops_at_once(
+            self, tmp_path, monkeypatch):
+        """A refused file is never retried (old Pythons on Windows tried
+        again almost without end, so doctor hung)."""
+        creates = []
+
+        def refuse(path, flags, *args, **kwargs):
+            creates.append(path)
+            raise PermissionError(errno.EACCES, "Permission denied", path)
+
+        with monkeypatch.context() as m:
+            m.setattr(os, "open", refuse)
+            error = doctor._probe_writable(tmp_path)
+        assert error == "Permission denied"
+        assert len(creates) == 1
+        assert list(tmp_path.iterdir()) == []
 
 
 class TestEmailAndKeyring:
@@ -560,6 +583,21 @@ class TestScheduler:
         result = doctor.check_scheduler(config, runner=runner, system="Windows")
         assert result.status == doctor.OK
         assert calls[0][:2] == ["schtasks", "/query"]
+
+    def test_windows_task_query_decodes_with_the_console_page(
+            self, config, monkeypatch):
+        """A localized schtasks message must never fail to decode."""
+        monkeypatch.setattr(doctor, "console_output_kwargs",
+                            lambda: {"encoding": "cp857", "errors": "replace"})
+        seen = []
+
+        def runner(argv, **kwargs):
+            seen.append(kwargs)
+            return _run_result(1)
+        doctor.check_scheduler(config, runner=runner, system="Windows")
+        assert seen[0]["encoding"] == "cp857"
+        assert seen[0]["errors"] == "replace"
+        assert seen[0]["text"] is True
 
 
 class TestSources:
