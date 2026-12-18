@@ -274,6 +274,45 @@ class TestBackupRecovery:
         assert looked_up == []
         assert state.get_failed_chapters(TITLE)["71"]["source"] == "backup.test"
 
+    def test_chapter_only_on_backup_is_saved_as_from_backup(
+            self, state, tmp_path, pdf):
+        downloads = _Downloads({("backup.test", False): pdf})
+        pipeline = _pipeline(state, tmp_path, downloads)
+
+        outcome = pipeline.process(WITH_BACKUP, _backup())
+
+        assert outcome.status is ChapterStatus.COMPLETE
+        assert outcome.from_backup
+        assert outcome.source == "backup.test"
+        assert pipeline.reporter.events == [
+            ("downloading", "backup.test"),
+            ("saved", ChapterStatus.COMPLETE, True),
+        ]
+        entry = state.get_download_history()[0]
+        assert entry["source"] == "backup.test"
+        assert entry["from_backup"] is True
+
+    def test_chapter_only_on_backup_kept_as_partial_is_from_backup(
+            self, state, tmp_path, pdf):
+        # A backup chapter has no other source to prefer, so its one
+        # attempt already accepts a partial.
+        downloads = _Downloads({("backup.test", True): ("partial", pdf, [7], 40)})
+        pipeline = _pipeline(state, tmp_path, downloads,
+                             allow_partial=True, partial_threshold=10)
+
+        outcome = pipeline.process(WITH_BACKUP, _backup())
+
+        assert outcome.status is ChapterStatus.PARTIAL
+        assert outcome.from_backup
+        assert outcome.source == "backup.test"
+        assert downloads.calls == [("backup.test", True)]
+        record = state.get_partial_chapter(TITLE, "71")
+        assert record["source"] == "backup.test"
+        assert record["from_backup"] is True
+        assert pipeline.reporter.events[-1] == (
+            "saved", ChapterStatus.PARTIAL, True)
+        assert state.get_download_history()[0]["from_backup"] is True
+
 
 class TestFailure:
     def test_both_sources_fail_records_combined_failure(self, state, tmp_path):

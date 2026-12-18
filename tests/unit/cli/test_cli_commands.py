@@ -7019,18 +7019,28 @@ class TestChapterCheckpoint:
             lambda manga, number, *a, **k: self._chapter(
                 number, "backup.test", is_backup=True))
 
-    @pytest.mark.parametrize("route", ["primary", "backup", "partial"])
+    @pytest.mark.parametrize(
+        "route", ["primary", "backup", "partial", "only_on_backup"])
     def test_check_records_each_chapter_before_the_next(
             self, run_cli, library, sent, isolated_home, monkeypatch,
-            tmp_path, route):
+            tmp_path, capsys, route):
         from memanga import cli
-        from memanga.downloader import DownloaderError
+        from memanga.downloader import ChapterWithSource, DownloaderError
+        from memanga.scrapers.base import Chapter
 
         if route == "partial":
             library.set("partial_chapters.enabled", True)
             library.set("partial_chapters.threshold_percent", 10)
             library.save()
         self._two_new_chapters(monkeypatch)
+        if route == "only_on_backup":
+            # Chapter 71 was found on the backup source alone.
+            only_on_backup = ChapterWithSource(
+                Chapter(number="71", url="https://backup.test/c/71"),
+                "backup.test", "https://backup.test/vs", is_backup=True)
+            monkeypatch.setattr(
+                cli, "check_for_updates",
+                lambda *a, **k: [only_on_backup, self._chapter("72")])
         seen = []
 
         def fake_download(manga, chapter, *a, **k):
@@ -7039,7 +7049,7 @@ class TestChapterCheckpoint:
             if chapter.number == "72":
                 seen.append(self._on_disk(isolated_home))
                 return path
-            if route == "primary":
+            if route in ("primary", "only_on_backup"):
                 return path
             if not chapter.is_backup:
                 raise DownloaderError("primary incomplete",
@@ -7067,6 +7077,9 @@ class TestChapterCheckpoint:
         partial = disk.get_partial_chapter(self.TITLE, "71")
         assert (partial is not None) is (route == "partial")
         assert disk.get_failed_chapters(self.TITLE) == {}
+        if route in ("backup", "only_on_backup"):
+            assert entry["source"] == "backup.test"
+            assert "Saved from backup: backup.test-71.pdf" in capsys.readouterr().out
 
     def test_failed_retry_records_each_chapter_before_the_next(
             self, run_cli, config, state, isolated_home, monkeypatch,

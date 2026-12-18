@@ -395,16 +395,34 @@ class TestCommandDiagnostics:
                     " — 2/10 page(s) missing (pages [3, 4])")
         assert (expected in err) is shown
 
-    def test_interactive_stderr_keeps_rich_rendering(self, capsys):
+    @pytest.mark.parametrize("backup_error, expected", [
+        (None, "     [red]Failed: boom[/red]"),
+        ("b", "     [red]Failed: Primary: boom; Backup: b[/red]"),
+    ])
+    def test_interactive_stderr_keeps_rich_rendering(self, capsys,
+                                                      backup_error, expected):
         from memanga import cli, output
+        from memanga.chapter_pipeline import ChapterOutcome, ChapterStatus
 
         rendered = []
         output.configure_logging(logging.WARNING, timestamps=False)
         output.set_console_renderer(rendered.append)
-        cli._ConsoleChapterReporter().failed(
-            type("Outcome", (), {"chapter": "7", "error": "boom"})())
-        assert rendered == ["     [red]Failed: boom[/red]"]
+        cli._ConsoleChapterReporter().failed(ChapterOutcome(
+            chapter="7", status=ChapterStatus.FAILED, error="boom",
+            backup_error=backup_error))
+        assert rendered == [expected]
         assert capsys.readouterr().err == ""
+
+    def test_failed_line_names_the_backup_error(self, capsys):
+        from memanga import cli, output
+        from memanga.chapter_pipeline import ChapterOutcome, ChapterStatus
+
+        output.configure_logging(logging.WARNING)
+        cli._ConsoleChapterReporter().failed(ChapterOutcome(
+            chapter="1", status=ChapterStatus.FAILED, error="boom",
+            backup_error="b"))
+        assert ("ERROR memanga.cli: Chapter 1: Failed: Primary: boom; Backup: b"
+                in capsys.readouterr().err)
 
     def test_without_logging_setup_prints_as_before(self, capsys):
         # cmd_* called directly (the TUI, tests): no handlers installed.

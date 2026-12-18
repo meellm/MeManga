@@ -248,7 +248,7 @@ class ChapterPipeline:
                                  is_from_backup, primary_allow_partial)
         return self._save(
             manga, chapter, path, partial,
-            from_backup=False,
+            from_backup=is_from_backup,
             source=chapter_source(manga, chapter),
         )
 
@@ -326,7 +326,7 @@ class ChapterPipeline:
             # The primary was already tried with partial allowed above
             # when there is no backup.
             if not primary_allow_partial:
-                candidates.append((chapter, False))
+                candidates.append((chapter, is_from_backup))
             for candidate, from_backup in candidates:
                 partial = {}
                 try:
