@@ -6,7 +6,8 @@ pragma ComponentBehavior: Bound
 // answers sit in the footer, with what Apply will do left of them on the
 // review. Enter presses the focused control only (it never applies); when
 // the step changes the focus moves to the step's first control (Cancel on
-// a question) and the step's text is announced. Closing during a save or
+// a question) and the step's text is announced. Cancel on the unlink
+// question goes back to the series card. Closing during a save or
 // an apply is allowed: the save runs to its end and its outcome is a
 // toast; the apply stops between series and its outcome goes to
 // Notifications. While a link or unlink waits, closing cancels it; once
@@ -152,7 +153,8 @@ Dialog {
                 visible: root.cancelShown
                 fill: "sunk2"
                 text: qsTr("Cancel")
-                onClicked: root.ownsClose ? root.tr.closeAsked() : root.close()
+                onClicked: root.step === "link_unlink" ? root.links.back()
+                         : root.ownsClose ? root.tr.closeAsked() : root.close()
             }
 
             FooterPill {

@@ -312,6 +312,24 @@ def test_linked_without_a_connection_connects_then_returns(world):
     assert made.vm.step == "link_manage" and made.flow.card["connected"] is True
 
 
+@pytest.mark.parametrize("links, step", [({"anilist": IDS["anilist"]}, "link_manage"),
+                                         ({}, "link_pick")])
+def test_continue_leaves_no_continue_label_behind(world, links, step):
+    # The Done button reads the label; on the link steps it says "Done".
+    made = world(links=links, connected=(), ids=True)
+    made.flow.open("anilist")
+    if links:
+        made.flow.connectFirst()
+    _connect_anilist(made)
+    assert made.connect.continueLabel == "Continue"
+    changes = []
+    made.connect.changed.connect(lambda: changes.append(1))
+    made.connect.done()
+    assert made.vm.step == step
+    assert made.connect.continueLabel == ""
+    assert changes
+
+
 def test_a_plain_connect_still_closes_with_done(world):
     made = world(links={}, connected=(), ids=True)
     made.vm.connectAccount("anilist")
@@ -564,6 +582,31 @@ def test_unlink_without_a_connection_closes(world):
     made.deliver(rid)
     assert made.toasts[-1] == ("Nothing to unlink.", "success")
     assert made.dialogs.stack == [] and made.vm.step == ""
+
+
+def test_cancel_on_the_unlink_question_returns_to_the_card(world):
+    made = world(setup=lambda s: (snap(s, "anilist", "CURRENT", 5), mark(s, "anilist")))
+    made.flow.open("anilist")
+    made.flow.askUnlink()
+    assert made.flow.text == TT.unlink_question(TITLE, "anilist", True)
+    made.flow.back()
+    assert made.vm.step == "link_manage" and made.vm.title == "AniList"
+    assert made.dialogs.stack
+    assert not any(call[0] == "unlink" for call in made.service.calls)
+    assert made.config.get("manga")[0]["trackers"]["anilist"] == {"id": IDS["anilist"]}
+    # Asked again, the question is as before.
+    made.flow.askUnlink()
+    assert made.flow.text == TT.unlink_question(TITLE, "anilist", True)
+
+
+def test_cancel_on_the_unlink_question_of_a_removed_series_closes(world):
+    made = world()
+    made.flow.open("mal")
+    made.flow.askUnlink()
+    made.config.set("manga", [])
+    made.flow.back()
+    assert made.dialogs.stack == [] and made.vm.step == ""
+    assert not any(call[0] == "unlink" for call in made.service.calls)
 
 
 def test_a_failed_unlink_is_shown(world):
