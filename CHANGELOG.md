@@ -127,9 +127,10 @@ All notable changes are recorded here. Format loosely follows
   **Sources** grid is read as selected, and the app password and tracker
   token fields are read with their label at the start of their
   description.
-- On Wayland, one notch of a mouse wheel scrolls the pages and the reader
-  as far as on other systems, not only a few pixels. Touchpads still
-  scroll smoothly.
+- One notch of a mouse wheel scrolls the pages and the reader by a full
+  step on every system; on Wayland, for example, a notch could move only a
+  few pixels. Touchpads still scroll smoothly; on X11 they can move about
+  half as far as before.
 - A long text without spaces, such as a file path, wraps inside tooltips
   and notices instead of running out of them.
 - When no usable keyring holds the app password, the notice after saving

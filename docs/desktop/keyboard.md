@@ -23,9 +23,10 @@ the **Option** key (⌥).
 
 These shortcuts do not work while a dialog is open. **Ctrl+F** and
 **Ctrl+S** work only while their page is showing. In the reader, the
-mouse's Back button turns a page instead. On keyboard layouts where `[`
-needs AltGr, such as Turkish and German, **Ctrl+[** cannot be typed; use
-**Alt+Left** or the mouse's Back button.
+mouse's Back button turns a page instead.
+On keyboard layouts where `[` has no key of its own, such as Turkish and
+German, **Ctrl+[** may not work; use **Alt+Left**, which works on every
+layout and also in the reader.
 
 On macOS the menu bar has **MeManga** (**About MeManga**, **Settings…** ⌘,
 and **Quit**), **File** (**Close Window** ⌘W) and **Window** (**Minimize**
