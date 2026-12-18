@@ -2109,6 +2109,10 @@ class TestConfigActions:
             def starttls(self, **k):
                 calls.append(("starttls",))
 
+            def auth(self, mechanism, authobject, **kwargs):
+                # The login below is faked and never calls it.
+                raise AssertionError("unexpected AUTH command")
+
             def login(self, user, password):
                 calls.append(("login", user, password))
 

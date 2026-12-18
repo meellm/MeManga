@@ -761,6 +761,42 @@ def _close_smtp(smtp, polite: bool) -> None:
         pass
 
 
+# RFC 4954: the user name or password was refused.
+_CREDENTIALS_REFUSED = 535
+
+
+def _login_once(smtp, user: str, password: str) -> None:
+    """Log in; a refused password is sent to the server only once.
+
+    smtplib's login() tries every method the server offers (PLAIN, then
+    LOGIN) and goes on after any refusal. Both carry the same password, so
+    after "535 credentials invalid" the next try cannot succeed: it is a
+    second failed sign-in on the account, and a server that closes the
+    connection on it (Gmail) turned the refusal into a connection error.
+    The first 535 ends the login and is the error raised. Any other
+    refusal (a method the server offers but does not accept) still goes on
+    to the next method.
+    """
+    send_auth = smtp.auth
+    refused: List[smtplib.SMTPAuthenticationError] = []
+
+    def auth(mechanism, authobject, **kwargs):
+        if refused:
+            raise refused[0]
+        try:
+            return send_auth(mechanism, authobject, **kwargs)
+        except smtplib.SMTPAuthenticationError as error:
+            if error.smtp_code == _CREDENTIALS_REFUSED:
+                refused.append(error)
+            raise
+
+    smtp.auth = auth
+    try:
+        smtp.login(user, password)
+    finally:
+        del smtp.auth
+
+
 @contextmanager
 def smtp_session(
     sender_email: str,
@@ -797,7 +833,7 @@ def smtp_session(
         else:
             smtp = smtplib.SMTP(smtp_server, int(smtp_port), timeout=timeout)
             smtp.starttls(context=_tls_context())
-        smtp.login(sender_email, app_password)
+        _login_once(smtp, sender_email, app_password)
         yield smtp
         polite = True
     except (smtplib.SMTPException, OSError) as e:

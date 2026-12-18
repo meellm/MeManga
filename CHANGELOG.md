@@ -145,6 +145,11 @@ All notable changes are recorded here. Format loosely follows
   "The app password could not be read" in the desktop app and on the
   command line, instead of "App password not configured". The chapter
   stays saved and can be sent again.
+- A wrong email password is reported as "SMTP authentication failed"
+  with the mail server's reply also when the server closes the
+  connection after refusing it, as Gmail does. It used to be reported
+  as a failed connection. A refused password is sent to the server
+  once per attempt, not once per sign-in method.
 - A check records how each source of a series answered, under its own
   name. A failing primary source no longer shows as working because the
   backup answered, and a failing backup is shown too.

@@ -25,7 +25,7 @@ from memanga.emailer import (DEFAULT_SMTP_TIMEOUT, MAX_SMTP_TIMEOUT,
                              EmailProviderError, EmailTimeoutError,
                              send_test_document, send_to_kindle, smtp_login,
                              smtp_session, smtp_timeout, smtp_tls_mode)
-from memanga.emailer import check_email_config
+from memanga.emailer import _login_once, check_email_config
 
 SERVER = "smtp.example.invalid"
 
@@ -67,10 +67,24 @@ def pdf(tmp_path):
     return path
 
 
+class _Connection(MagicMock):
+    """A mocked SMTP connection. As on smtplib.SMTP, ``auth`` is a method
+    of the class: each login puts its own ``auth`` on the instance and
+    deletes it afterwards, and a deleted MagicMock attribute would stay
+    deleted for the next session on the same double. The mocked login
+    never sends an AUTH command. Child mocks stay plain MagicMocks."""
+
+    def auth(self, mechanism, authobject, **kwargs):
+        raise AssertionError("login is mocked; no AUTH command is sent")
+
+    def _get_child_mock(self, **kwargs):
+        return MagicMock(**kwargs)
+
+
 @pytest.fixture
 def smtp_factory():
     """smtplib.SMTP replaced by a mock returning a mock connection."""
-    with patch("smtplib.SMTP", return_value=MagicMock()) as factory:
+    with patch("smtplib.SMTP", return_value=_Connection()) as factory:
         yield factory
 
 
@@ -367,7 +381,7 @@ class TestErrorMapping:
 @pytest.fixture
 def ssl_factory():
     """smtplib.SMTP_SSL replaced by a mock returning a mock connection."""
-    with patch("smtplib.SMTP_SSL", return_value=MagicMock()) as factory:
+    with patch("smtplib.SMTP_SSL", return_value=_Connection()) as factory:
         yield factory
 
 
@@ -404,6 +418,82 @@ def greeting_port():
         for conn in conns:
             conn.close()
         srv.close()
+
+
+def _scripted_smtp(*replies):
+    """A real, unconnected smtplib.SMTP that offers ``LOGIN PLAIN XOAUTH2``
+    and answers each command with the next of ``replies``: a (code, text)
+    pair, or an exception to raise. Commands after the last reply see the
+    connection closed. Each command is recorded in ``smtp.commands``."""
+    smtp = smtplib.SMTP()
+    smtp.ehlo_resp = b"test"
+    smtp.does_esmtp = True
+    smtp.esmtp_features = {"auth": "LOGIN PLAIN XOAUTH2"}
+    smtp.commands = []
+    script = list(replies)
+
+    def docmd(cmd, args=""):
+        smtp.commands.append((cmd, args))
+        reply = script.pop(0) if script else smtplib.SMTPServerDisconnected(
+            "Connection unexpectedly closed")
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    smtp.docmd = docmd
+    return smtp
+
+
+_REFUSED = (535, b"5.7.8 Username and Password not accepted.")
+
+
+class TestLoginOnce:
+    """A refused password ends the login at the first refusal. smtplib's
+    login() tries the next method with the same password, and Gmail
+    closes the connection on that second try, which hid the refusal
+    behind "Connection unexpectedly closed"."""
+
+    def test_refused_password_is_sent_once_and_reported(self):
+        smtp = _scripted_smtp(_REFUSED)
+        with pytest.raises(smtplib.SMTPAuthenticationError) as exc_info:
+            _login_once(smtp, "sender@example.invalid", "test-app-password")
+        assert exc_info.value.smtp_code == 535
+        assert len(smtp.commands) == 1
+        cmd, args = smtp.commands[0]
+        assert cmd == "AUTH" and args.startswith("PLAIN ")
+
+    def test_unsupported_method_still_falls_back(self):
+        smtp = _scripted_smtp(
+            (504, b"5.5.4 Unrecognized authentication type"),
+            (334, b"UGFzc3dvcmQ6"),
+            (235, b"2.7.0 Accepted"))
+        _login_once(smtp, "sender@example.invalid", "test-app-password")
+        assert len(smtp.commands) == 3
+        assert smtp.commands[0][1].startswith("PLAIN ")
+        assert smtp.commands[1][0] == "AUTH"
+        assert smtp.commands[1][1].startswith("LOGIN")
+
+    def test_login_leaves_the_connection_object_unchanged(self):
+        accepted = _scripted_smtp((235, b"2.7.0 Accepted"))
+        _login_once(accepted, "sender@example.invalid", "test-app-password")
+        assert "auth" not in vars(accepted)
+
+        refused = _scripted_smtp(_REFUSED)
+        with pytest.raises(smtplib.SMTPAuthenticationError):
+            _login_once(refused, "sender@example.invalid", "test-app-password")
+        assert "auth" not in vars(refused)
+
+    def test_session_reports_refusal_when_server_then_disconnects(self):
+        smtp = _scripted_smtp(_REFUSED)
+        smtp.starttls = MagicMock()
+        with patch("smtplib.SMTP", return_value=smtp):
+            with pytest.raises(EmailAuthError) as exc_info:
+                _login()
+        assert str(exc_info.value) == (
+            "SMTP authentication failed. Check email/password. Server "
+            "replied: 535 5.7.8 Username and Password not accepted.")
+        assert "test-app-password" not in str(exc_info.value)
+        assert [cmd for cmd, _ in smtp.commands].count("AUTH") == 1
 
 
 class TestTlsMode:
