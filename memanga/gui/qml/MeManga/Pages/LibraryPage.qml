@@ -205,38 +205,12 @@ Item {
                                                                                 fromKeyboard)
         }
 
-        Item {
+        ShelfNoMatches {
             objectName: "shelfNoMatches"
             width: parent ? parent.width : 0
-            height: noMatchesRow.y + noMatchesRow.height + 48
             visible: root.library.noMatches
-
-            Row {
-                id: noMatchesRow
-
-                objectName: "shelfNoMatchesRow"
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: 48
-                spacing: 4
-
-                Label {
-                    objectName: "shelfNoMatchesText"
-                    anchors.verticalCenter: parent.verticalCenter
-                    pal: root.pal
-                    tone: "ink3"
-                    font: Theme.sans(14)
-                    text: qsTr("Nothing on the shelf matches.")
-                }
-
-                LinkButton {
-                    objectName: "shelfClearFilters"
-                    anchors.verticalCenter: parent.verticalCenter
-                    pal: root.pal
-                    px: 14
-                    text: qsTr("Clear filters")
-                    onClicked: root.library.clearFilters()
-                }
-            }
+            pal: root.pal
+            onClearClicked: root.library.clearFilters()
         }
     }
 
