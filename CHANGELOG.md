@@ -86,6 +86,9 @@ All notable changes are recorded here. Format loosely follows
   `memanga.gui._check_playwright_browsers`) and the test doubles that
   shipped inside the package. None was part of the documented interface
   (`memanga.api`).
+- The bato.to source. The site has closed. A series that still points
+  there fails its check; give it another source with `memanga edit` or
+  in **Edit series**.
 
 ### Fixed
 - The reader opens only the file that belongs to the chapter. A chapter
@@ -125,6 +128,14 @@ All notable changes are recorded here. Format loosely follows
   other than English.
 - On Windows, a command whose output is sent to `NUL` no longer ends
   with an encoding error after its work is done.
+- MangaBuddy: chapter numbers are read from the chapter names, and the
+  whole chapter list is fetched instead of the newest few. If a series
+  stopped at a wrong, too high chapter number, download the missing
+  chapters with `memanga check TITLE --from N` or from the series' page.
+  Entries without a chapter number, such as notices, are not listed.
+- Weeb Central chapter titles no longer end in "Last Read" and a time.
+- A MangaDex series that no longer exists is reported as a failed check
+  instead of as caught up.
 
 ### Security
 - The reader reads at most a fixed number of bytes from each file inside a

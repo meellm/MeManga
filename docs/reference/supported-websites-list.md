@@ -14,7 +14,6 @@
 | `mangabuddy.com` | — | — | In search, on by default |
 | `weebcentral.com` | — | — | In search, on by default |
 | `mangakatana.com` | — | — | In search |
-| `bato.to` | `batoto.to` | — | Left out of search |
 | `mangareader.to` | — | — | Left out of search |
 | `manganato.gg` | — | — | Left out of search |
 | `comix.to` | — | — | In search |

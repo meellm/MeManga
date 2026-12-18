@@ -369,9 +369,17 @@ class WeebCentralScraper(PlaywrightScraper):
                 if chapter_url in seen_urls:
                     continue
 
-                chapter_text = (link.inner_text() or "").strip()
-                # Drop trailing date that follows on its own line.
-                chapter_text = re.sub(r"\n.*$", "", chapter_text).strip()
+                # The fragment is loaded without the site's script, so the
+                # row's "Last Read" label stays visible and its <time>
+                # holds a raw timestamp: read the name element only.
+                name = link.query_selector("span.grow > span")
+                chapter_text = ((name.inner_text() or "").strip()
+                                if name is not None else "")
+                if not chapter_text:
+                    chapter_text = (link.inner_text() or "").strip()
+                    chapter_text = re.split(
+                        r"\n|\s+Last Read\b|\s+\d{4}-\d{2}-\d{2}T",
+                        chapter_text, maxsplit=1)[0].strip()
 
                 match = re.search(r"chapter[.\s-]*(\d+\.?\d*)",
                                    chapter_text, re.I)

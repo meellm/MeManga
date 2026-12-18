@@ -459,6 +459,8 @@ class TestWeebCentralChapterListIsComplete:
                 return f"/chapters/C{self.n}"
             def inner_text(self):
                 return f"Chapter {self.n}"
+            def query_selector(self, _selector):
+                return None
 
         class _FakePage:
             def __init__(self):

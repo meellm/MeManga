@@ -11,6 +11,8 @@ methods exist on each scraper.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from memanga.scrapers.mangabuddy import MangaBuddyScraper
@@ -112,6 +114,109 @@ class TestMangaBuddyChapters:
         assert nums == sorted(nums)
         # Decimal preserved
         assert any(c.number == "15.5" for c in chapters)
+
+    # The Comizy series page holds only the newest chapters; the whole
+    # list comes from <apiUrl>/titles/<id>/chapters. Its "number" is a
+    # running index, so the chapter number is read from the name.
+    SERIES = "https://mangabuddy.com/sample-series"
+    LIST_URL = "https://api.comizy.io/titles/Ab12Cd34/chapters"
+
+    def _serve_list(self, buddy, monkeypatch, patch_html, load_fixture, answer):
+        patch_html(buddy, load_fixture("playwright_html", "mangabuddy_manga_next.html"))
+        requested = []
+
+        def get_json(url, *a, **k):
+            requested.append(url)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        monkeypatch.setattr(buddy, "_get_json", get_json)
+        return requested
+
+    def test_full_list_numbers_come_from_names(self, buddy, monkeypatch, patch_html,
+                                               load_fixture, load_json_fixture):
+        answer = load_json_fixture("playwright_html", "mangabuddy_chapter_list.json")
+        requested = self._serve_list(buddy, monkeypatch, patch_html, load_fixture, answer)
+
+        chapters = buddy.get_chapters(self.SERIES)
+
+        assert requested == [self.LIST_URL]
+        assert [c.number for c in chapters] == [
+            "4", "75", "103", "166.5", "230.5", "239.7", "241"]
+        assert "230.52" not in [c.number for c in chapters]
+        # One chapter 75: the first as listed.
+        seventy_five = [c for c in chapters if c.numeric == 75]
+        assert [(c.title, c.url) for c in seventy_five] == [
+            ("Chapter 75", "https://mangabuddy.com/sample-series/chapter-75")]
+        assert chapters[3].title == "Chapter 166.5: together with everyone"
+        assert chapters[0].title == "Vol.1 Chapter 4"
+        assert all(c.url.startswith("https://mangabuddy.com/") for c in chapters)
+        assert chapters[-1].date == "2026-12-17T00:15:18.000Z"
+
+    def test_notices_are_left_out_and_chapter_0_and_hyphen_decimals_are_listed(
+            self, buddy, monkeypatch, patch_html, load_fixture):
+        names = [  # newest first, as the site lists them
+            "Chapter 188.5", "Chapter 188-1", "Hitaus.", "Chapter 188",
+            "Chapter 175-16", "Chapter 175", "Notice. : Sad News",
+            "Side.10 : A side story", "Hitaus.156", "Chapter spoiler",
+            "Chapter 3 - 2", "Chapter 1: The start", "Chapter 0: Prologue",
+        ]
+        answer = {"success": True, "data": {"chapters": [
+            {"name": name, "url": f"/sample-series/entry-{n}"}
+            for n, name in enumerate(names)]}}
+        self._serve_list(buddy, monkeypatch, patch_html, load_fixture, answer)
+
+        chapters = buddy.get_chapters(self.SERIES)
+
+        assert [c.number for c in chapters] == [
+            "0", "1", "3", "175", "175.16", "188", "188.1", "188.5"]
+        assert chapters[0].title == "Chapter 0: Prologue"
+        assert [c.title for c in chapters if c.numeric in (175, 188)] == [
+            "Chapter 175", "Chapter 188"]
+
+    def test_failed_list_request_is_raised_not_page_rows(self, buddy, monkeypatch,
+                                                         patch_html, load_fixture):
+        import requests
+
+        self._serve_list(buddy, monkeypatch, patch_html, load_fixture,
+                         requests.HTTPError("503 error"))
+        with pytest.raises(requests.HTTPError):
+            buddy.get_chapters(self.SERIES)
+
+    @pytest.mark.parametrize("config", [
+        {}, {"apiUrl": ""}, {"apiUrl": "http://api.comizy.io"}, {"apiUrl": None},
+    ])
+    def test_missing_list_address_is_an_error(self, buddy, monkeypatch, patch_html, config):
+        html = (
+            '<html><body><script id="__NEXT_DATA__" type="application/json">'
+            '{"props":{"pageProps":{"initialManga":{"id":"Ab12Cd34"},'
+            f'"siteConfig":{json.dumps(config)}}}}}}}'
+            "</script></body></html>"
+        )
+        patch_html(buddy, html)
+        monkeypatch.setattr(buddy, "_get_json", lambda *a, **k: pytest.fail("no request"))
+        with pytest.raises(ValueError, match="did not name its chapter list"):
+            buddy.get_chapters(self.SERIES)
+
+    @pytest.mark.parametrize("answer", [
+        {"success": False}, {"data": {"chapters": None}}, [],
+    ])
+    def test_answer_without_a_list_is_an_error(self, buddy, monkeypatch, patch_html,
+                                               load_fixture, answer):
+        self._serve_list(buddy, monkeypatch, patch_html, load_fixture, answer)
+        with pytest.raises(ValueError, match="did not return a chapter list"):
+            buddy.get_chapters(self.SERIES)
+
+    def test_rows_without_next_data_read_the_name_only(self, buddy, patch_html,
+                                                       load_fixture):
+        # A row also holds its index, age and counters; "Chapter 181" +
+        # "4 days ago" must not read as 1814.
+        patch_html(buddy, load_fixture("playwright_html", "mangabuddy_manga_rows.html"))
+        chapters = buddy.get_chapters(self.SERIES)
+        assert [c.number for c in chapters] == ["181", "230.5", "241"]
+        assert [c.title for c in chapters] == [
+            "Chapter 181", "Chapter 230.5", "Chapter 241"]
 
 
 class TestMangaBuddyNextPages:

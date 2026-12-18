@@ -1,6 +1,6 @@
 # Supported Sources
 
-MeManga registers 311 domains across 246 scrapers. Registration does not mean a site is currently reachable.
+MeManga registers 309 domains across 245 scrapers. Registration does not mean a site is currently reachable.
 Search status says whether a search can ask a source, not whether it is in the default selection; direct URLs remain available for registered sources.
 Use `memanga sources --json` for per-domain skip reasons and issue numbers; open those numbers in the repository issue tracker.
 Live probe: the steps the weekly [scraper health check](https://github.com/meellm/MeManga/actions/workflows/scraper-health.yml) runs against this source after opening its home page, out of search, chapters (the chapter list), pages (the page list of one chapter) and image (downloading one page). Being in the probe does not mean the last run passed.
@@ -42,7 +42,6 @@ The [documentation site](https://meellm.github.io/MeManga/reference/sources) exp
 | bakidou.com | — | http | — | No | Not searched (template) | Baki (All Series) | — | Shared parser: chapters, pages |
 | bakirahen.com | — | http | — | No | Included in search | Baki Rahen | — | — |
 | bananafishmanga.com | — | http | — | No | Not searched (template) | Banana Fish | — | Shared parser: chapters, pages |
-| bato.to | batoto.to (Not searched (unreliable)) | http | — | No | Not searched (unreliable) | Community uploads | — | — |
 | beastarsmanga.com | — | http | — | No | Included in search | Beastars | — | Chapters, pages |
 | beckmanga.com | — | http | — | No | Not searched (template) | Beck: Mongolian Chop Squad | — | Shared parser: chapters, pages |
 | berserk-manga.com | w3.berserk-manga.com (Not searched (template)), w4.berserk-manga.com (Not searched (template)) | http | — | No | Not searched (template) | Berserk | — | Shared parser: chapters, pages |

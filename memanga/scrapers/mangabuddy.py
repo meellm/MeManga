@@ -109,11 +109,23 @@ class MangaBuddyScraper(PlaywrightScraper):
         return results
 
     def get_chapters(self, manga_url: str) -> List[Chapter]:
-        """Get all chapters for a manga."""
+        """Get all chapters for a manga.
+
+        The Comizy series page lists only the newest chapters, so the
+        whole list comes from the site's chapter list address named in
+        ``#__NEXT_DATA__``. If that fails, the error is raised: a partial
+        list is never returned as the whole series. Pages without
+        ``#__NEXT_DATA__`` (the old markup) are read from their links.
+        """
         from bs4 import BeautifulSoup
 
         html = self._get_html(manga_url)
         soup = BeautifulSoup(html, "html.parser")
+
+        props = self._next_page_props(soup)
+        manga = props.get("initialManga")
+        if isinstance(manga, dict) and manga.get("id"):
+            return self._listed_chapters(props)
 
         chapters = []
         for link in soup.select(".chapter-list a, .chapters a, a[href*='/chapter']"):
@@ -122,7 +134,10 @@ class MangaBuddyScraper(PlaywrightScraper):
                 continue
 
             chapter_url = href if href.startswith("http") else f"{self.base_url}{href}"
-            chapter_text = link.get_text(strip=True)
+            # A Comizy row also holds its index, age and counters; only
+            # the name element carries the chapter name.
+            name = link.select_one("[data-chapter-name]")
+            chapter_text = (name or link).get_text(strip=True)
 
             # Extract chapter number
             match = re.search(r'chapter[_\s-]*(\d+\.?\d*)', chapter_text, re.I)
@@ -146,6 +161,62 @@ class MangaBuddyScraper(PlaywrightScraper):
                 unique.append(ch)
 
         return sorted(unique, key=lambda x: x.numeric)
+
+    def _listed_chapters(self, props: dict) -> List[Chapter]:
+        """Every chapter from ``<apiUrl>/titles/<id>/chapters``.
+
+        The entries' ``number`` is a running index, not the chapter
+        number, so the number is read from the chapter name. Names without
+        a chapter number are left out; a hyphen between two numbers is a
+        decimal point ("Chapter 188-1" is 188.1). One chapter is kept per
+        address and per number, the first as listed.
+        """
+        config = props.get("siteConfig")
+        api = config.get("apiUrl") if isinstance(config, dict) else None
+        if not isinstance(api, str) or not api.startswith("https://"):
+            raise ValueError("MangaBuddy did not name its chapter list")
+
+        data = self._get_json(
+            f"{api.rstrip('/')}/titles/{props['initialManga']['id']}/chapters")
+        body = data.get("data") if isinstance(data, dict) else None
+        entries = body.get("chapters") if isinstance(body, dict) else None
+        if not isinstance(entries, list):
+            raise ValueError("MangaBuddy did not return a chapter list")
+
+        chapters = []
+        seen_urls = set()
+        seen_numbers = set()
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            name, href = entry.get("name"), entry.get("url")
+            if not isinstance(name, str) or not name.strip():
+                continue
+            if not isinstance(href, str) or not href.strip():
+                continue
+            name, href = name.strip(), href.strip()
+            match = (re.search(r"chapter\s*(\d+(?:[.-]\d+)?)", name, re.I)
+                     or re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*", name))
+            if not match:
+                # A notice or an extra without a chapter number: the app
+                # knows a chapter by its number, so it cannot be listed.
+                continue
+            # The site writes some decimals with a hyphen ("188-1").
+            number = match.group(1).replace("-", ".")
+            url = href if href.startswith("http") else f"{self.base_url}{href}"
+            if url in seen_urls or number in seen_numbers:
+                continue
+            seen_urls.add(url)
+            seen_numbers.add(number)
+            updated = entry.get("updated_at")
+            chapters.append(Chapter(
+                number=number,
+                title=name,
+                url=url,
+                date=updated if isinstance(updated, str) and updated else None,
+            ))
+
+        return sorted(chapters, key=lambda x: x.numeric)
 
     def _parse_next_pages(self, html: str) -> List[str]:
         """Parse Comizy chapter images from ``pageProps.initialChapter``.
