@@ -138,6 +138,17 @@ All notable changes are recorded here. Format loosely follows
 - Weeb Central chapter titles no longer end in "Last Read" and a time.
 - A MangaDex series that no longer exists is reported as a failed check
   instead of as caught up.
+- A chapter that was found only on a backup source is reported and
+  recorded as from the backup.
+- When the backup source fails too, the "Failed" line of `memanga check`
+  names both errors.
+- The desktop app's check counter counts only the series it checks.
+- A page with a side over 65,500 pixels, more than a JPEG file can
+  hold, no longer fails a PDF, EPUB or `jpg` download with "broken data
+  stream when writing image file". The page is scaled down to fit and
+  keeps its shape. `cbz`, `zip` and `png` output keep the full size.
+- A page over the pixel limit is refused without a raw library warning
+  printed in front of the message.
 
 ### Security
 - The reader reads at most a fixed number of bytes from each file inside a

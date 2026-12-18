@@ -7,6 +7,7 @@ from PIL import Image
 
 from ...image_limits import open_image
 from ..errors import DownloaderError
+from .images import _fit_jpeg
 
 
 def _images_to_folder(image_paths: List[Path], output_dir: Path, img_format: str):
@@ -50,6 +51,8 @@ def _images_to_folder(image_paths: List[Path], output_dir: Path, img_format: str
                 img.close()
                 img = converted
 
+            if pil_format == "JPEG":
+                _fit_jpeg(img, Path(img_path).name)
             out_path = output_dir / f"{i:03d}{ext}"
             img.save(out_path, format=pil_format, **save_kwargs)
         finally:

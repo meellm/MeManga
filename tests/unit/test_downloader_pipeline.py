@@ -24,6 +24,14 @@ from pathlib import Path
 from PIL import Image
 
 
+def _tall_png(tmp_path, size=(8, 65535), name="tall.png"):
+    """A one-colour PNG with a side over the 65,500 pixels libjpeg can
+    write, and still cheap in memory."""
+    path = tmp_path / name
+    Image.new("RGB", size, (90, 120, 200)).save(path, "PNG")
+    return path
+
+
 # ─────────────────────────────────────────────────────────────────────────
 # Shared fakes
 # ─────────────────────────────────────────────────────────────────────────
@@ -621,6 +629,18 @@ class TestImagesToPdf:
             _images_to_pdf([jpg_paths[0], bad, jpg_paths[1]], out)
         assert not out.exists()
 
+    def test_page_taller_than_a_jpeg_is_saved(self, jpg_paths, tmp_path):
+        pikepdf = pytest.importorskip("pikepdf")
+        from memanga.downloader import _images_to_pdf
+        out = tmp_path / "ch.pdf"
+        # 64 pixels wide: the PDF library draws a page this tall at a
+        # tenth of its size, and a narrower one would fall under the
+        # smallest page a PDF allows.
+        tall = _tall_png(tmp_path, size=(64, 65535))
+        _images_to_pdf([jpg_paths[0], tall], out)
+        with pikepdf.open(out) as pdf:
+            assert len(pdf.pages) == 2
+
 
 _OCF = "urn:oasis:names:tc:opendocument:xmlns:container"
 _OPF = "http://www.idpf.org/2007/opf"
@@ -797,6 +817,18 @@ class TestImagesToFolder:
         names = [f.name for f in files]
         assert names == sorted(names)
 
+    def test_jpg_folder_scales_a_page_taller_than_a_jpeg(self, tmp_path):
+        from memanga.downloader import _images_to_folder
+        tall = _tall_png(tmp_path)
+        _images_to_folder([tall], tmp_path / "jpg", img_format="jpg")
+        _images_to_folder([tall], tmp_path / "png", img_format="png")
+        with Image.open(tmp_path / "jpg" / "000.jpg") as img:
+            assert img.format == "JPEG"
+            assert img.size == (8, 65500)
+        # PNG has no such limit: the page keeps its size.
+        with Image.open(tmp_path / "png" / "000.png") as img:
+            assert img.size == (8, 65535)
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # Filename helpers
@@ -877,6 +909,16 @@ class TestImageToJpegBytes:
         # Transparency gets flattened onto white → JPEG bytes
         assert data[:2] == b"\xff\xd8"
         assert (width, height) == (100, 100)
+
+    def test_a_side_over_the_jpeg_limit_is_scaled_to_fit(self, tmp_path):
+        """libjpeg writes at most 65,500 pixels a side; a longer page is
+        scaled down, keeping its shape, instead of failing."""
+        from memanga.downloader import _image_to_jpeg_bytes
+        data, width, height = _image_to_jpeg_bytes(_tall_png(tmp_path))
+        assert data[:2] == b"\xff\xd8"
+        assert (width, height) == (8, 65500)
+        with Image.open(io.BytesIO(data)) as img:
+            assert img.size == (8, 65500)
 
 
 # ─────────────────────────────────────────────────────────────────────────
@@ -1681,6 +1723,32 @@ class TestPagePixelLimit:
                 _images_to_epub(jpg_paths, out.with_suffix(".epub"), "X", "1")
             else:
                 _images_to_folder(jpg_paths, out, "jpg")
+
+
+class TestPagePixelLimitOutput:
+    def test_page_just_over_the_limit_prints_no_library_warning(
+            self, tmp_path, declared_png):
+        """Between the page limit and twice it Pillow only warns, and
+        Python printed that warning, with the library's path, in front of
+        the refusal. A child process sees what a user sees."""
+        import subprocess
+        page = tmp_path / "page.png"
+        page.write_bytes(declared_png(20000, 7000))
+        code = (
+            "import sys\n"
+            "from memanga.image_limits import ImageTooLargeError, open_image\n"
+            "try:\n"
+            "    open_image(sys.argv[1])\n"
+            "except ImageTooLargeError as error:\n"
+            "    print(error)\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code, str(page)],
+            cwd=Path(__file__).resolve().parents[2],
+            capture_output=True, text=True, timeout=120)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.startswith("image is 20000 x 7000 pixels")
+        assert result.stderr == ""
 
 
 # ─────────────────────────────────────────────────────────────────────────

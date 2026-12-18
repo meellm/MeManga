@@ -786,7 +786,6 @@ class BackgroundWorker:
             self._events.publish("check_complete", _complete_payload(
                 [], errors=1, queue_all=queue_all, retry_failed=only_failed))
             return
-        logger.info("Checking %d manga for updates", len(manga_list))
         for m in manga_list:
             logger.debug("  '%s' source=%s status=%s", m.get('title'),
                          m.get('source', ''), m.get('status', 'reading'))
@@ -809,9 +808,19 @@ class BackgroundWorker:
                 self._events.publish("check_complete",
                                      _complete_payload([], errors=1))
                 return
+
+            def _checked(manga):
+                # The same two tests as the skips below: the counter counts
+                # only the series that are really checked.
+                return ((force or manga.get("status", "reading") == "reading")
+                        and manga_has_source(manga))
+
+            total = sum(1 for manga in manga_list if _checked(manga))
+            position = 0
+            logger.info("Checking %d manga for updates", total)
             results = []
             errors = 0
-            for i, manga in enumerate(manga_list):
+            for manga in manga_list:
                 if self._shutdown:
                     # Closing: stop at the next manga, publish nothing.
                     return
@@ -832,10 +841,11 @@ class BackgroundWorker:
                                    "manga's page."))
                         errors += 1
                     continue
-                logger.info("Checking '%s' (%d/%d)", title, i + 1, len(manga_list))
+                position += 1
+                logger.info("Checking '%s' (%d/%d)", title, position, total)
                 self._events.publish(
                     "check_progress",
-                    _progress_payload(i + 1, len(manga_list), title),
+                    _progress_payload(position, total, title),
                 )
 
                 # Filled by the check: how each source answered.

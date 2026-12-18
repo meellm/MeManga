@@ -1638,8 +1638,8 @@ class _ConsoleChapterReporter(ChapterReporter):
 
     def failed(self, outcome):
         _diagnostic(logging.ERROR,
-                    f"     [red]Failed: {_esc(outcome.error)}[/red]",
-                    "Chapter %s: Failed: %s", outcome.chapter, outcome.error)
+                    f"     [red]Failed: {_esc(outcome.message)}[/red]",
+                    "Chapter %s: Failed: %s", outcome.chapter, outcome.message)
 
 
 def _chapter_pipeline(output_format=None, max_retries=DEFAULT_PAGE_RETRIES,

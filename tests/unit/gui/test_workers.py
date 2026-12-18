@@ -2127,6 +2127,57 @@ class TestCheckUpdates:
         assert progress[0]["request_id"] == "Correlated one:1"
         assert done[0]["request_id"] == "Correlated one:1"
 
+    @staticmethod
+    def _series(title, status="reading", source=True):
+        manga = {"title": title, "status": status}
+        if source:
+            manga.update(source="mock.test", url=f"https://mock.test/{title}")
+        else:
+            manga["sources"] = []
+        return manga
+
+    def _progress(self, worker, event_bus, state, monkeypatch, manga_list,
+                  force=False):
+        progress = []
+        event_bus.subscribe("check_progress", lambda d: progress.append(d))
+        self._run_check(worker, event_bus, state, monkeypatch, manga_list,
+                        force=force)
+        return [(p["current"], p["total"], p["title"]) for p in progress]
+
+    def test_progress_counts_only_the_series_checked(
+            self, worker, event_bus, state, monkeypatch):
+        manga_list = [
+            self._series("Plan one", "plan"),
+            self._series("Read one"),
+            self._series("Dropped one", "dropped"),
+            self._series("Read two"),
+            self._series("Completed one", "completed"),
+            self._series("Held one", "on_hold"),
+            self._series("Read three"),
+        ]
+        assert self._progress(worker, event_bus, state, monkeypatch,
+                              manga_list) == [
+            (1, 3, "Read one"), (2, 3, "Read two"), (3, 3, "Read three")]
+
+    def test_progress_leaves_out_a_series_without_a_source(
+            self, worker, event_bus, state, monkeypatch):
+        manga_list = [
+            self._series("Read one"),
+            self._series("No source one", source=False),
+            self._series("Plan one", "plan"),
+            self._series("Read two"),
+            self._series("Read three"),
+        ]
+        assert self._progress(worker, event_bus, state, monkeypatch,
+                              manga_list) == [
+            (1, 3, "Read one"), (2, 3, "Read two"), (3, 3, "Read three")]
+
+    def test_forced_check_of_a_dropped_series_counts_one(
+            self, worker, event_bus, state, monkeypatch):
+        assert self._progress(worker, event_bus, state, monkeypatch,
+                              [self._series("Dropped one", "dropped")],
+                              force=True) == [(1, 1, "Dropped one")]
+
 
 
 class TestFirstCheckAfterTrackerProgress:
