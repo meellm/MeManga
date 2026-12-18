@@ -1144,7 +1144,7 @@ def run() -> int:
         except _InputClosed:
             cli.console.print()
             sys.stdout.flush()
-            sys.stderr.write("error: input closed; stopped.\n")
+            sys.stderr.write(cli.INPUT_CLOSED_MESSAGE + "\n")
             return cli.EXIT_ERROR
         cli.console.print()
         _print_menu()

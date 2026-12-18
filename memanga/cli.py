@@ -89,6 +89,10 @@ EXIT_PARTIAL = 3        # check / failed retry ran but some chapters failed
 EXIT_INTERRUPTED = 130  # Ctrl-C
 EXIT_TERMINATED = 143   # SIGTERM (128 + 15): cron timeout, service stop
 
+# Printed on stderr, with exit 1, when the input ends at a question
+# (Ctrl+D, or Ctrl+Z then Enter on Windows). Shared with the menu.
+INPUT_CLOSED_MESSAGE = "error: input closed; stopped."
+
 
 def _esc(value) -> str:
     """Escape data (titles, statuses, paths, errors) for interpolation
@@ -2074,6 +2078,10 @@ def cmd_check(args):
         except StateCheckpointError:
             # Ends the run (#230): no further chapter may be downloaded or
             # delivered once results can't be recorded.
+            raise
+        except EOFError:
+            # The input ended at the download question: that ends the run
+            # (see _run_main); it is not an error of this series.
             raise
         except DownloaderError as e:
             _diagnostic(logging.ERROR, f"  [red]└─ Error: {_esc(e)}[/red]",
@@ -4490,6 +4498,15 @@ def _run_main():
         _flush_state_on_interrupt()
         err_console.print("\n[dim]Interrupted.[/dim]")
         sys.exit(EXIT_INTERRUPTED)
+    except EOFError:
+        # A question was waiting and the input ended (Ctrl+D, or Ctrl+Z then
+        # Enter on Windows). Ends the command as Ctrl+C does, with exit 1.
+        logger.debug("Input ended at a question", exc_info=True)
+        _flush_state_on_interrupt()
+        console.print()
+        sys.stdout.flush()
+        sys.stderr.write(INPUT_CLOSED_MESSAGE + "\n")
+        sys.exit(EXIT_ERROR)
     except TerminationRequested:
         _flush_state_on_interrupt()
         err_console.print("\n[dim]Terminated.[/dim]")

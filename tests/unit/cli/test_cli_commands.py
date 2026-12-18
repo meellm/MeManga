@@ -1873,6 +1873,21 @@ class TestConfigActions:
         assert "stdin" in capsys.readouterr().err
         assert keyring_store == {}
 
+    def test_secret_prompt_input_ends(self, run_cli, config, tty, monkeypatch,
+                                      capsys, keyring_store):
+        # Ctrl+D at the hidden prompt: a short message, no traceback.
+        from memanga import cli
+
+        def end_of_input(*a, **k):
+            raise EOFError
+        monkeypatch.setattr(cli.Prompt, "ask", end_of_input)
+        assert run_cli("config", "set", "email.app_password") == 1
+        captured = capsys.readouterr()
+        assert captured.err.endswith("error: input closed; stopped.\n")
+        assert "Traceback" not in captured.out + captured.err
+        assert keyring_store == {}
+        assert not config.get("email.app_password")
+
     def test_get_secret_unset_prints_empty_line(self, run_cli, capsys):
         assert run_cli("config", "get", "email.app_password") == 0
         assert capsys.readouterr().out == "\n"
@@ -6671,6 +6686,38 @@ class TestExitCodes:
         assert "Interrupted" in captured.err
         assert captured.out == ""
 
+    def test_end_of_input_at_remove_question_exits_1(self, run_cli, config,
+                                                     monkeypatch, capsys):
+        from memanga import cli
+
+        self._seed(config, "Kept")
+        monkeypatch.setattr(cli, "_stdin_is_tty", lambda: True)
+
+        def end_of_input(*a, **k):
+            raise EOFError
+        monkeypatch.setattr(cli.Confirm, "ask", end_of_input)
+        capsys.readouterr()
+        assert run_cli("remove", "Kept") == 1
+        captured = capsys.readouterr()
+        assert captured.err.endswith("error: input closed; stopped.\n")
+        assert "Traceback" not in captured.out + captured.err
+        assert [m["title"] for m in config.get("manga", [])] == ["Kept"]
+
+    def test_end_of_input_saves_marked_state(self, run_cli, isolated_home,
+                                             monkeypatch, capsys):
+        from memanga import cli
+        from memanga.state import State
+
+        def _input_ends(args):
+            cli.state.add_notification("info", "Marked before the input ended")
+            raise EOFError
+        monkeypatch.setattr(cli, "cmd_list", _input_ends)
+        assert run_cli("list") == 1
+        assert "error: input closed; stopped." in capsys.readouterr().err
+        saved = State(config_dir=isolated_home / ".config" / "memanga")
+        assert [n["message"] for n in saved.get_notifications()] == [
+            "Marked before the input ended"]
+
     def test_console_script_targets_wrapped_main(self):
         # Issue #234: the installed `memanga` script must enter through
         # main(), which owns the Ctrl-C handling, not _main().
@@ -6796,6 +6843,27 @@ class TestCheckExitCodes:
         assert run_cli("check", "--auto") == 1
         err = capsys.readouterr().err
         assert "HTTP 503" in err and "boom" in err
+
+    def test_end_of_input_at_download_question_ends_the_run(
+            self, run_cli, seeded, fake_download, monkeypatch, capsys):
+        from memanga import cli
+
+        self._updates(monkeypatch, {"Alpha": ["1"], "Beta": ["2"]})
+        monkeypatch.setattr(cli, "_stdin_is_tty", lambda: True)
+        asked = []
+
+        def end_of_input(prompt, *a, **k):
+            asked.append(str(prompt))
+            raise EOFError
+        monkeypatch.setattr(cli.Confirm, "ask", end_of_input)
+        capsys.readouterr()
+        assert run_cli("check") == 1
+        captured = capsys.readouterr()
+        # The run ends at the first question; Beta is not asked about.
+        assert len(asked) == 1
+        assert captured.err.endswith("error: input closed; stopped.\n")
+        assert "Unexpected error" not in captured.out + captured.err
+        assert "Traceback" not in captured.out + captured.err
 
     def test_deferral_ends_that_manga_only_and_exits_3(
             self, run_cli, seeded, monkeypatch, tmp_path, capsys):
