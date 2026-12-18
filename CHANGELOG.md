@@ -183,9 +183,10 @@ All notable changes are recorded here. Format loosely follows
   series whose saved sync details will be rebuilt, including one that
   holds only a queued update.
 - A tracker whose sign-in was kept in the sign-in file is reported as
-  "sign-in not found" when that file is missing or unusable and no keyring
-  can be read, so `memanga tracker status` and the desktop app ask for a
-  new sign-in instead of reporting an unreadable keyring.
+  "sign-in not found" when that file is missing or does not hold the
+  sign-in and no keyring can be read, so `memanga tracker status` and the
+  desktop app ask for a new sign-in instead of reporting an unreadable
+  keyring.
 - `memanga tracker import --apply` given a folder says that it is not a
   regular file on Windows too.
 - `memanga setup` no longer ends with an error trace when the input ends

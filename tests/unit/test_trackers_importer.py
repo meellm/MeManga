@@ -385,6 +385,13 @@ def test_an_unreadable_plan_file_says_it_could_not_be_read(tmp_path, monkeypatch
         importer.read_plan_file(path)
 
 
+def test_a_plan_path_that_cannot_be_examined_says_it_could_not_be_read(tmp_path):
+    # Opening and examining both fail for a name this long; up to
+    # Python 3.13 Path.is_dir raises for it.
+    with pytest.raises(PlanError, match="Could not read "):
+        importer.read_plan_file(tmp_path / ("x" * 300))
+
+
 class _UnreadableKeyring(MemoryKeyring):
     def get_password(self, service, key):
         raise RuntimeError("backend detail")

@@ -1692,7 +1692,9 @@ def read_plan_file(path: Any) -> Plan:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
     except OSError as e:
         # Windows refuses to open a folder with "Permission denied".
-        if path.is_dir():
+        # os.path.isdir, not Path.is_dir: up to Python 3.13 the latter
+        # raises again when the path cannot be examined either.
+        if os.path.isdir(path):
             raise PlanError(
                 f"{path} is not a regular file. Nothing was changed."
             ) from None
