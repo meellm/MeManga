@@ -42,9 +42,11 @@ Menu {
         objectName: "menuContinue"
         pal: root.pal
         text: qsTr("Continue Ch. %1").arg(root.continueChapter)
-        // Hidden rows take no room and no highlight.
+        // Hidden rows take no room and no highlight. Not `enabled: visible`:
+        // the first row is chosen while the menu is still closed, and every
+        // row of a closed menu reads as not visible.
         visible: root.continueChapter !== ""
-        enabled: visible
+        enabled: root.continueChapter !== ""
         height: visible ? implicitHeight : 0
         onTriggered: root.continueChosen(root.key)
     }

@@ -25,23 +25,37 @@ Item {
     // The series whose "Remove series" dialog the card menu opened: focus
     // goes back to its card when the dialog closes.
     property string removeKey: ""
+    // The card or row that has the keys, else null. Both views' cards and
+    // rows are children of the view's own item.
+    readonly property Item focusedShelfItem: {
+        const item = root.Window.activeFocusItem
+        return item && (item.parent === grid || item.parent === list) ? item : null
+    }
 
-    // After a card menu closed: focus to the card or row of `key`, else
-    // the first one shown, else the "All" chip. Nothing when an action
-    // left the page or opened a dialog.
-    function refocus(key, byKey) {
-        if (!visible || !filled || App.dialogs.depth > 0)
+    // After a card menu closed or the shelf was rebuilt: focus to the card
+    // or row of `key`, else the first one shown, else the "All" chip, else
+    // "Add manga" when the library is empty. Nothing when an action left
+    // the page or opened a dialog. `inPlace`: the card had the focus a
+    // moment ago; it gets its ring back without scrolling the page to it.
+    function refocus(key, byKey, inPlace) {
+        if (!visible || App.dialogs.depth > 0)
             return
         const reason = byKey ? Qt.TabFocusReason : Qt.OtherFocusReason
+        if (!filled) {
+            // The last series is gone: the first of the three ways to add one.
+            firstLaunch.focusFirst(reason)
+            return
+        }
+        const sameReason = byKey && inPlace ? Qt.ShortcutFocusReason : reason
         if (listView) {
-            if (list.focusKey(key, reason))
+            if (list.focusKey(key, sameReason))
                 return
             if (list.visible && list.count > 0) {
                 list.focusRow(0, reason)
                 return
             }
         } else {
-            if (grid.focusKey(key, reason))
+            if (grid.focusKey(key, sameReason))
                 return
             if (grid.visible && grid.count > 0) {
                 grid.focusCard(0, reason)
@@ -49,6 +63,14 @@ Item {
             }
         }
         header.focusChip(0, reason)
+    }
+    // A card's or row's series key and the reason it took the focus.
+    // Untyped: `focusedShelfItem` is only known as an Item.
+    function keyOf(item) {
+        return item.key
+    }
+    function focusReasonOf(item) {
+        return item.focusReason
     }
     function openMenu(key, anchor, x, y, fromKeyboard) {
         cardMenu.openFor(library.model.byKey(key), anchor, x, y, fromKeyboard)
@@ -67,6 +89,18 @@ Item {
         enabled: root.visible && root.filled && App.dialogs.depth === 0
         onActivated: root.focusFilter()
     }
+    // The card or row menu, as the Menu key opens it. A shortcut and not
+    // only a key handler: on Windows, Shift+F10 reaches the window as a key
+    // only while a shortcut for it is enabled.
+    Shortcut {
+        objectName: "shelfMenuShortcut"
+        sequences: ["Shift+F10"]
+        enabled: root.visible && App.dialogs.depth === 0 && root.focusedShelfItem !== null
+        onActivated: {
+            const item = root.focusedShelfItem
+            root.openMenu(root.keyOf(item), item, 12, 12, true)
+        }
+    }
 
     PageScroller {
         id: scroller
@@ -78,6 +112,8 @@ Item {
         spacing: 0
 
         FirstLaunch {
+            id: firstLaunch
+
             objectName: "firstLaunch"
             width: parent ? parent.width : 0
             visible: !root.filled
@@ -169,38 +205,43 @@ Item {
                                                                                 fromKeyboard)
         }
 
-        Item {
+        ShelfNoMatches {
             objectName: "shelfNoMatches"
             width: parent ? parent.width : 0
-            height: noMatchesRow.y + noMatchesRow.height + 48
             visible: root.library.noMatches
+            pal: root.pal
+            onClearClicked: root.library.clearFilters()
+        }
+    }
 
-            Row {
-                id: noMatchesRow
+    // A new set of series rebuilds every card and row, the focused one
+    // too: the focus goes back to the same series, else to the first card,
+    // else to the "All" chip.
+    Connections {
+        id: rebuild
 
-                objectName: "shelfNoMatchesRow"
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: 48
-                spacing: 4
+        // The series whose card had the focus, kept across the reset.
+        property string key: ""
+        property bool byKey: false
+        property bool pending: false
 
-                Label {
-                    objectName: "shelfNoMatchesText"
-                    anchors.verticalCenter: parent.verticalCenter
-                    pal: root.pal
-                    tone: "ink3"
-                    font: Theme.sans(14)
-                    text: qsTr("Nothing on the shelf matches.")
-                }
+        target: root.library.model
 
-                LinkButton {
-                    objectName: "shelfClearFilters"
-                    anchors.verticalCenter: parent.verticalCenter
-                    pal: root.pal
-                    px: 14
-                    text: qsTr("Clear filters")
-                    onClicked: root.library.clearFilters()
-                }
-            }
+        function onModelAboutToBeReset() {
+            const item = root.focusedShelfItem
+            if (!item)
+                return
+            const reason = root.focusReasonOf(item)
+            rebuild.key = root.keyOf(item)
+            rebuild.byKey = reason === Qt.TabFocusReason || reason === Qt.BacktabFocusReason
+                            || reason === Qt.ShortcutFocusReason
+            rebuild.pending = true
+        }
+        function onModelReset() {
+            if (!rebuild.pending)
+                return
+            rebuild.pending = false
+            Qt.callLater(root.refocus, rebuild.key, rebuild.byKey, true)
         }
     }
 

@@ -13,6 +13,8 @@ from memanga.gui.quick.models.library import LibraryModel
 from memanga.gui.quick.viewmodels.library import (FILTER_MS, REFRESH_MS, LibraryViewModel,
                                                   chip_maps)
 
+from .test_library_home import _read
+
 LIBRARY = [
     {"title": "Delta", "status": "reading"},
     {"title": "alpha", "status": "plan"},
@@ -21,7 +23,7 @@ LIBRARY = [
     {"title": "Echo", "status": "dropped"},
 ]
 EVENTS = ("check_complete", "check_complete_silent", "download_complete", "chapter_read",
-          "chapter_removed", "library_updated")
+          "chapter_removed", "library_updated", "reading_progress")
 BADGE = FIRST_ROLE + LibraryModel.ROLES.index("badge")
 A11Y = FIRST_ROLE + LibraryModel.ROLES.index("a11yName")
 
@@ -286,6 +288,29 @@ def test_another_page_only_marks_it_stale(make_vm, controller, nav):
 
     assert not vm._stale
     assert "Foxtrot" in _titles(vm)
+
+
+def test_a_chapter_opened_in_the_reader_is_named_on_return(make_vm, controller, nav):
+    # The reader writes the progress and tells the Library, which is not
+    # shown then: it refreshes when the user comes back.
+    state = controller.state
+    _read(state, "Bravo", "4", "2026-01-02T10:00:00")
+    vm = make_vm()
+    assert (vm.property("hero")["key"], vm.property("hero")["chapter"]) == ("Bravo", "4")
+    nav.go("search")
+    state.set_reading_progress("Delta", "7")
+    controller.events.publish("reading_progress", {"title": "Delta", "chapter": "7"})
+    controller.events.poll()
+    assert vm._stale
+    assert not vm._refresh_timer.isActive()
+    assert vm.property("hero")["key"] == "Bravo"
+
+    nav.go("library")
+
+    assert not vm._stale
+    assert (vm.property("hero")["key"], vm.property("hero")["chapter"]) == ("Delta", "7")
+    row = vm.model.get(_titles(vm).index("Delta"))
+    assert row["continueChapter"] == "7"
 
 
 def test_leaving_with_a_refresh_pending_makes_it_stale(make_vm, controller, nav):

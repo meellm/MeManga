@@ -78,6 +78,16 @@ Item {
         else
             root.importClicked()
     }
+    // The keys to the first choice's button ("Add manga"). Untyped: the
+    // repeater knows its cards only as Items.
+    function buttonOf(card) {
+        return card.button
+    }
+    function focusFirst(reason) {
+        const first = cards.itemAt(0)
+        if (first)
+            KeyFocus.give(root.buttonOf(first), reason)
+    }
 
     objectName: "firstLaunch"
     implicitHeight: column.y + column.height + 56
@@ -150,6 +160,7 @@ Item {
 
                     required property var modelData
                     required property int index
+                    readonly property Item button: cardButton
 
                     objectName: "firstLaunchCard"
                     x: (index % root.cardColumns) * (root.cardWidth + root.cardGap)

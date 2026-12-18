@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from .test_shell_status import _bus, fake_shell  # noqa: F401  (fixture)
+
 LIBRARY = [
     {"title": "Akira", "status": "plan"},
     {"title": "Berserk", "status": "reading",
@@ -546,6 +548,124 @@ def test_keys_open_the_card_menu(qtbot, page, quick_window, named_items, assert_
     assert card.property("visualFocus") is True
     assert_quiet(quick_window)
 
+@pytest.mark.parametrize("offline", [False, True])
+def test_the_menu_key_highlights_continue_first(fake_shell, qtbot, page, quick_window,
+                                                named_items, assert_quiet, offline):
+    # "Continue" is the first row whenever the series has a reading
+    # position, also offline, where "Check for updates" is off.
+    from PySide6.QtCore import Qt
+
+    if offline:
+        fake_shell.controller.events.publish("network_offline", {})
+        _bus(fake_shell)
+    _activate(qtbot, quick_window)
+    menu = Menu(page, "cardMenu")
+    card = _cards(named_items, page)[1]  # Berserk: at chapter 3
+    card.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_Menu)
+    menu.wait_open(qtbot, quick_window.window)
+    assert menu.shown()[0] == "menuContinue"
+    assert menu.menu.property("currentIndex") == 0
+    assert _focused(quick_window).objectName() == "menuContinue"
+    assert _one(named_items, menu.list, "menuCheck").property("enabled") is (not offline)
+    _key(quick_window, Qt.Key.Key_Escape)
+    _wait_closed(qtbot, menu, quick_window.window)
+    assert_quiet(quick_window)
+
+
+def _signal_spy(obj, name):
+    """A QSignalSpy on the signal ``name`` of ``obj`` (found by name: a QML
+    signal's signature spells its types the engine's way).
+
+    The wrapper of a QML type's meta-object is released at once. That
+    meta-object is freed with the engine, while the binding keeps its
+    wrapper by address: an item of a later test made at the same address
+    would come back from childItems() as that QMetaObject (seen with newer
+    PySide6)."""
+    from PySide6.QtCore import QMetaMethod
+    from PySide6.QtTest import QSignalSpy
+    from shiboken6 import invalidate
+
+    meta = obj.metaObject()
+    try:
+        (method,) = [meta.method(i) for i in range(meta.methodCount())
+                     if meta.method(i).methodType() == QMetaMethod.MethodType.Signal
+                     and meta.method(i).name().data().decode() == name]
+    finally:
+        invalidate(meta)
+    spy = QSignalSpy(obj, method)
+    assert spy.isValid(), name
+    return spy
+
+
+def _menu_shortcut(page):
+    from PySide6.QtCore import QObject
+
+    found = page.findChild(QObject, "shelfMenuShortcut")
+    assert found is not None
+    return found
+
+
+@pytest.mark.parametrize("view", ["grid", "list"])
+def test_shift_f10_opens_the_menu_once_through_its_shortcut(
+        qtbot, page, quick_window, tools, find, named_items, assert_quiet, view):
+    # On Windows the key reaches the window only while a shortcut for it is
+    # enabled. The shortcut takes it: the view's own key handler (which
+    # asks for the menu with menuRequested) never sees it.
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    menu = Menu(page, "cardMenu")
+    shortcut = _menu_shortcut(page)
+    if view == "list":
+        items, shelf = _list_view(qtbot, tools, named_items, page), find(page, "shelfList")
+    else:
+        items, shelf = _cards(named_items, page), find(page, "shelfGrid")
+    requested = _signal_spy(shelf, "menuRequested")
+    opened = _signal_spy(menu.menu, "opened")
+    items[1].forceActiveFocus(Qt.FocusReason.TabFocusReason)  # Berserk
+    assert shortcut.property("enabled") is True
+    _key(quick_window, Qt.Key.Key_F10, Qt.KeyboardModifier.ShiftModifier)
+    menu.wait_open(qtbot, quick_window.window)
+    assert (opened.count(), requested.count()) == (1, 0)
+    assert menu.menu.property("parent") == items[1]
+    assert _focused(quick_window).objectName() == "menuContinue"
+    assert shortcut.property("enabled") is False  # the menu has the keys
+    _key(quick_window, Qt.Key.Key_Escape)
+    _wait_closed(qtbot, menu, quick_window.window)
+    qtbot.waitUntil(lambda: items[1].property("activeFocus") is True, timeout=2000)
+    assert opened.count() == 1
+    assert_quiet(quick_window)
+
+
+def test_shift_f10_is_off_in_the_filter_and_under_a_dialog(
+        qtbot, page, quick_window, find, named_items, assert_quiet):
+    from PySide6.QtCore import QCoreApplication, QEvent, Qt
+
+    _activate(qtbot, quick_window)
+    menu = Menu(page, "cardMenu")
+    shortcut = _menu_shortcut(page)
+    field = find(page, "shelfFilter")
+    field.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    qtbot.waitUntil(lambda: field.property("activeFocus") is True, timeout=2000)
+    assert shortcut.property("enabled") is False
+    _key(quick_window, Qt.Key.Key_F10, Qt.KeyboardModifier.ShiftModifier)
+    QCoreApplication.processEvents()
+    assert menu.menu.property("visible") is False
+
+    card = _cards(named_items, page)[0]
+    card.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    assert shortcut.property("enabled") is True
+    services = quick_window.services
+    services.dialogs.confirm("Remove series?", "Downloaded chapters stay on disk.", "Remove")
+    qtbot.waitUntil(lambda: shortcut.property("enabled") is False, timeout=2000)
+    _key(quick_window, Qt.Key.Key_F10, Qt.KeyboardModifier.ShiftModifier)
+    QCoreApplication.processEvents()
+    assert menu.menu.property("visible") is False
+    services.dialogs.close_all()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    QCoreApplication.processEvents()
+    assert_quiet(quick_window)
 
 
 def test_the_menu_height_follows_a_hidden_row(qtbot, page, quick_window, named_items,

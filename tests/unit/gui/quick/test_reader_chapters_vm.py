@@ -23,7 +23,7 @@ from .conftest import FakeNav
 from .reader.page_fakes import FakeLoader, pages
 from .reader.page_files import write_pages
 from .reader.test_session import MANGA, TITLE, quick_open  # noqa: F401
-from .test_reader_vm import LIBRARY, NONE, FakeSession, _activate
+from .test_reader_vm import LIBRARY, NONE, FakeSession, _activate, _make
 
 _K = Qt.Key
 SPACE, END, HOME = _K.Key_Space.value, _K.Key_End.value, _K.Key_Home.value
@@ -665,6 +665,40 @@ def test_closing_unsubscribes_check_complete(controller, monkeypatch):
     controller.events.publish("check_complete", {"request_id": "Berserk:12"})
     controller.events.poll()
     assert len(seen) == 1
+
+
+# An opened chapter tells the Library, which names it on its return.
+
+def test_an_opened_chapter_publishes_its_reading_progress_once(controller):
+    seen = []
+    controller.events.subscribe("reading_progress", seen.append)
+    nav = FakeNav()
+    vm, session = _make(controller, nav)
+    _activate(nav, "Berserk", "12")
+    session.show(FAILED, failure="The source did not answer.")
+    controller.events.poll()
+    assert seen == []  # a failed opening writes and tells nothing
+    session.show(OPEN, pages=pages(3))
+    session.show(OPEN, pages=pages(4))  # opened again: once per request
+    controller.events.poll()
+    assert seen == [{"title": "Berserk", "chapter": "12"}]
+    _activate(nav, "Berserk", "13")
+    session.show(OPEN, pages=pages(3))
+    controller.events.poll()
+    assert seen[1:] == [{"title": "Berserk", "chapter": "13"}]
+    vm.close()
+
+
+def test_a_series_not_in_the_library_publishes_no_progress(controller):
+    seen = []
+    controller.events.subscribe("reading_progress", seen.append)
+    nav = FakeNav()
+    vm, session = _make(controller, nav)
+    _activate(nav, "Gone", "1")
+    session.show(OPEN, pages=pages(3))
+    controller.events.poll()
+    assert seen == []
+    vm.close()
 
 
 # A check's completion acts for the chapter on screen; any check, the

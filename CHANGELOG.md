@@ -107,6 +107,19 @@ All notable changes are recorded here. Format loosely follows
   the whole chapter.
 - Keyboard focus and its ring return to the control that opened a menu
   when the menu closes, with Qt 6.9 and newer.
+- On Windows, Shift+F10 opens the menu of the focused Library card or row
+  and of the focused chapter list, as the Menu key does.
+- After a series is removed from the Library, the keyboard focus moves to
+  the first card, to **All** when the filter shows no card, or to **Add
+  manga** when the library is empty, instead of getting lost. A card that
+  had the focus keeps it when the shelf is refreshed.
+- A Library card menu opened from the keyboard highlights **Continue Ch.
+  N** first when the series has a reading position.
+- Back from the reader, **Pick up where you left off** and the card menu's
+  **Continue** name the chapter just opened.
+- Shift+Tab sent as Tab with Shift, as some on-screen and remote keyboards
+  do, moves backward out of the page tabs and out of switches such as the
+  Library's grid and list switch, instead of forward.
 - A locked system keyring can no longer hang the desktop app, and the app
   password is read and saved in the background.
 - `memanga doctor` finds the Playwright version in a downloaded app, and

@@ -39,7 +39,7 @@ REFRESH_MS = 300
 ALL_LABEL = "All"
 FILTERS = ("all", *strings.STATUS_ORDER)
 REFRESH_EVENTS = ("check_complete_silent", "download_complete", "chapter_read",
-                  "chapter_removed", "library_updated")
+                  "chapter_removed", "library_updated", "reading_progress")
 OFFLINE_TOAST = "You're offline. Connect to download new chapters."
 SORT_LABELS = {"title": "Title A–Z", "last_updated": "Last updated",
                "recently_added": "Recently added", "chapter_count": "Chapter count",

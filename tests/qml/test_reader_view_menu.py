@@ -257,6 +257,9 @@ def test_first_page_alone_shows_and_changes_the_pairing(qtbot, make_view, quick_
     menu = _opened(qtbot, quick_window, find)
     assert toggle.property("checked") is False
     _escape(qtbot, quick_window, menu)
+    # Usable while the menu is closed too, where a keyboard opening
+    # chooses the row to highlight.
+    assert row.property("enabled") is True
     assert_quiet(quick_window)
 
 

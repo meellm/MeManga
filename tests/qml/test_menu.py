@@ -82,6 +82,40 @@ Item {
 }
 """
 
+# A first row shown only sometimes, opened from the keyboard: the row to
+# highlight is chosen while the menu is still closed.
+FIRST_ROW = """
+import QtQuick
+import MeManga.Controls
+
+Item {
+    id: holder
+
+    width: 10; height: 10
+    property bool shown: true
+    property int chosen: -2
+    property QtObject menu: m
+    property int request: 0
+    onRequestChanged: {
+        if (request === 1) {
+            chosen = m.edgeIndex(1)
+            m.openAt(holder, 0, holder.height, chosen)
+        }
+        request = 0
+    }
+
+    Menu {
+        id: m
+
+        objectName: "menu"
+
+        MenuItem { objectName: "first"; text: "Continue"; visible: holder.shown
+                   enabled: holder.shown; height: visible ? implicitHeight : 0 }
+        MenuItem { objectName: "second"; text: "Check for updates" }
+    }
+}
+"""
+
 INK, INK3, RED, SURFACE, LINE, SUNK2 = (
     "#f1ecdf", "#a59e8b", "#e08377", "#231f19", "#39332a", "#2c2720")
 
@@ -421,4 +455,25 @@ def test_items_are_named_for_assistive_tech(qtbot, quick_window, make_item, asse
     assert (auto.property("checkable"), auto.property("checked")) == (True, True)
     remove = _accessible(_child(holder, "remove"))
     assert (remove.property("name"), remove.property("checkable")) == ("Remove from library", False)
+    assert_quiet(quick_window)
+
+
+def test_a_keyboard_opening_highlights_a_first_row_shown_only_sometimes(
+        qtbot, quick_window, make_item, assert_quiet):
+    # The row's `enabled` follows the same condition as its `visible`, not
+    # `visible` itself, which reads false while the menu is closed.
+    from PySide6.QtCore import Qt
+
+    holder = make_item(FIRST_ROW)
+    _activate(qtbot, quick_window)
+    menu = holder.property("menu")
+    for shown, index, name in ((True, 0, "first"), (False, 1, "second")):
+        holder.setProperty("shown", shown)
+        holder.setProperty("request", 1)
+        qtbot.waitUntil(lambda: menu.property("opened") is True, timeout=2000)
+        assert holder.property("chosen") == index
+        assert menu.property("currentIndex") == index
+        assert _child(holder, name).property("activeFocus") is True
+        _key(quick_window, Qt.Key.Key_Escape)
+        _closed(qtbot, menu)
     assert_quiet(quick_window)

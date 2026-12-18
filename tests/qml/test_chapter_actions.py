@@ -9,7 +9,7 @@ import pytest
 from .series_fakes import chapters, install
 from .test_chapter_list import (PITCH, _activate, _click, _key, _key_at, _one, _rows,
                                 _scene, _show_row)
-from .test_library_tools import Menu, _wait_closed
+from .test_library_tools import Menu, _signal_spy, _wait_closed
 
 LIBRARY = [
     {"title": "Berserk", "status": "reading",
@@ -289,4 +289,39 @@ def test_keys_open_the_chapter_menu_of_the_current_row(qtbot, page, series, quic
     assert view.property("currentIndex") == 1
     row = _rows(view)["chapterRow_39"]
     qtbot.waitUntil(lambda: row.property("ringOn") is True, timeout=2000)
+    assert_quiet(quick_window)
+
+
+def test_shift_f10_opens_the_chapter_menu_once_through_its_shortcut(
+        qtbot, page, series, quick_window, find, named_items, assert_quiet):
+    # On Windows the key reaches the window only while a shortcut for it is
+    # enabled: one is, while the list has the keys, and the list's own key
+    # handler no longer sees the key.
+    from PySide6.QtCore import QCoreApplication, QObject, Qt
+
+    _activate(qtbot, quick_window)
+    menu = Menu(page, "chapterMenu")
+    view = find(page, "chapterRows")
+    frame = find(page, "chapterList")
+    shortcut = page.findChild(QObject, "chapterMenuShortcut")
+    assert shortcut is not None
+    chips = sorted(named_items(page, "chapterChip"), key=lambda c: _scene(c).x())
+    chips[-1].forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    assert shortcut.property("enabled") is False
+    _key(quick_window, Qt.Key.Key_F10, Qt.KeyboardModifier.ShiftModifier)
+    QCoreApplication.processEvents()
+    assert menu.menu.property("visible") is False
+
+    _show_row(qtbot, series, find, page, 1)
+    view.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    assert shortcut.property("enabled") is True
+    requested = _signal_spy(frame, "menuRequested")
+    opened = _signal_spy(menu.menu, "opened")
+    _key(quick_window, Qt.Key.Key_F10, Qt.KeyboardModifier.ShiftModifier)
+    menu.wait_open(qtbot, quick_window.window)
+    assert (requested.count(), opened.count()) == (1, 1)
+    assert shortcut.property("enabled") is False  # the menu has the keys
+    _key(quick_window, Qt.Key.Key_Escape)
+    _wait_closed(qtbot, menu, quick_window.window)
+    qtbot.waitUntil(lambda: view.property("activeFocus") is True, timeout=2000)
     assert_quiet(quick_window)
