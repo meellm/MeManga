@@ -18,7 +18,8 @@ downloaded chapter. To check the app without animations, set
 
 - [ ] The page tabs are announced as tabs in a list named "Pages", each by
       its plain name ("Library", "Search", "Downloads", "Sources",
-      "Settings"), and the selected one as selected.
+      "Settings"), and the selected one as checked. On Windows, "selected"
+      follows the keyboard focus.
 - [ ] With downloads running, the Downloads tab says "Downloads, 3 in
       progress"; with unsaved settings, the Settings tab says "Settings,
       unsaved changes".
@@ -75,9 +76,11 @@ downloaded chapter. To check the app without animations, set
 - [ ] Theme cards are announced as "Dark theme" / "Light theme"; the active one
       is announced as checked.
 - [ ] Download directory, file naming template, concurrent downloads slider,
-      Kindle/SMTP fields, app password, daily auto-check time, max pages
+      Kindle/SMTP fields, daily auto-check time, max pages
       allowed to fail and post-processing command each announce their label,
       not their placeholder or an empty name.
+- [ ] Password fields (App password and tracker token) have no accessible
+      name because the toolkit hides it; their label starts the description.
 - [ ] The "Download format" choices (PDF, EPUB, CBZ, ZIP, Images) and, for
       Images, the "Image type" choices are announced in a group with that
       name, the chosen one as checked. "MangaDex data saver" is a switch.
