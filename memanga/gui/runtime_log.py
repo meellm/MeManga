@@ -251,7 +251,9 @@ class RuntimeLog:
         running" dialog) appends to the running instance's log instead of
         moving or truncating it, as does a launch that could not take the
         lock at all and any launch whose rotation failed because the file is
-        still open elsewhere (Windows).
+        still open elsewhere (Windows). Every launch opens the file for
+        appending, so the running session and a refused second launch never
+        write over each other.
         """
         from ..output import rotate_log_file
         from ..process_lock import ConfigDirBusy, ConfigDirLock, ConfigDirLockError
@@ -266,11 +268,15 @@ class RuntimeLog:
             # no lock could be taken to rule that out (launch_gui() reports
             # the latter).
             lock = None
-            mode = "a"
         else:
-            mode = "w" if rotate_log_file(path, BACKUPS) else "a"
+            # Moves the earlier session's file aside. Where that fails (the
+            # file is open elsewhere on Windows) this session continues it.
+            rotate_log_file(path, BACKUPS)
         try:
-            log = open(path, mode, encoding="utf-8", buffering=1)
+            # For appending, also when the file is new: a second launch
+            # appends to this file while the session runs, and a writer
+            # with a position of its own would write over those lines.
+            log = open(path, "a", encoding="utf-8", buffering=1)
         except OSError:
             if lock is not None:
                 lock.release()

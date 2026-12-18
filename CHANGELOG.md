@@ -145,6 +145,11 @@ All notable changes are recorded here. Format loosely follows
   "The app password could not be read" in the desktop app and on the
   command line, instead of "App password not configured". The chapter
   stays saved and can be sent again.
+- A wrong email password is reported as "SMTP authentication failed"
+  with the mail server's reply also when the server closes the
+  connection after refusing it, as Gmail does. It used to be reported
+  as a failed connection. A refused password is sent to the server
+  once per attempt, not once per sign-in method.
 - A check records how each source of a series answered, under its own
   name. A failing primary source no longer shows as working because the
   backup answered, and a failing backup is shown too.
@@ -208,6 +213,9 @@ All notable changes are recorded here. Format loosely follows
 - A Weeb Central outage is reported as a failed source. A check used to
   say "No new chapters", and a search showed no results, while the site
   answered with an error page.
+- `runtime.log` keeps the lines written by a second start of the
+  desktop app that was refused because the app is already running.
+  The running app used to write over them.
 
 ### Security
 - The reader reads at most a fixed number of bytes from each file inside a
