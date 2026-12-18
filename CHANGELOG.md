@@ -197,6 +197,13 @@ All notable changes are recorded here. Format loosely follows
   focus no longer leaves the keyboard without a target when the page or
   the chapter changes; the keys keep turning and scrolling. **Home** on
   the first page of a paged layout shows the top of that page.
+- MangaFire works again. The site changed its interface on 2026-12-17,
+  and searches, chapter lists and downloads from mangafire.to failed with
+  "HTTP 404". A series saved from MangaFire needs no change; its chapter
+  links are renewed at the next check.
+- A Weeb Central outage is reported as a failed source. A check used to
+  say "No new chapters", and a search showed no results, while the site
+  answered with an error page.
 
 ### Security
 - The reader reads at most a fixed number of bytes from each file inside a
