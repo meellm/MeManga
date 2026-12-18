@@ -43,6 +43,9 @@ class _Element:
     def inner_text(self):
         return self._text
 
+    def query_selector(self, _selector):
+        return None
+
 
 class _Locator:
     def count(self):

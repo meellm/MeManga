@@ -28,7 +28,7 @@ def test_rendered_source_metadata_and_search_status():
     assert included[2:7] == ["api", "en", "No", "Included in search",
                              "Fan-translation library"]
 
-    skipped = _source_row("bato.to")
+    skipped = _source_row("mangatown.com")
     assert skipped[5] == "Not searched (unreliable)"
 
     template = _source_row("manga18fx.com")

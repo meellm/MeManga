@@ -208,6 +208,8 @@ class MangaDexScraper(BaseScraper):
             items = data.get("data", [])
             
             if not items:
+                if offset == 0:
+                    self._raise_if_no_series(manga_id)
                 break
             
             for item in items:
@@ -249,6 +251,23 @@ class MangaDexScraper(BaseScraper):
         
         return unique_chapters
     
+    def _raise_if_no_series(self, manga_id: str) -> None:
+        """Raise when MangaDex has no series ``manga_id``.
+
+        The feed of an unknown series answers like an empty one, so an
+        empty first page is checked against the series itself. Only a
+        clear 404 counts; any other failure of this lookup keeps the
+        empty list.
+        """
+        try:
+            self._get_json(f"{self.base_url}/manga/{manga_id}")
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code == 404:
+                raise ValueError("MangaDex has no series at this address.") from exc
+            logger.debug("MangaDex series lookup failed for %s: %s", manga_id, exc)
+        except (requests.RequestException, ValueError) as exc:
+            logger.debug("MangaDex series lookup failed for %s: %s", manga_id, exc)
+
     def get_pages(self, chapter_url: str) -> List[str]:
         """Get all page image URLs for a chapter."""
         chapter_id = self._extract_chapter_id(chapter_url)

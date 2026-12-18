@@ -2230,9 +2230,9 @@ class TestSourcesCommand:
         assert "nhentai.net" in domains
         rows = {source["domain"]: source for source in payload["sources"]}
         assert rows["mangadex.org"]["search_status"] == "Included in search"
-        assert rows["bato.to"]["search_status"] == "Not searched (unreliable)"
-        assert rows["bato.to"]["search_skip"]["reason"] == "unreliable"
-        assert rows["bato.to"]["searchable"] is False
+        assert rows["mangatown.com"]["search_status"] == "Not searched (unreliable)"
+        assert rows["mangatown.com"]["search_skip"]["reason"] == "unreliable"
+        assert rows["mangatown.com"]["searchable"] is False
         assert rows["manga18fx.com"]["template"]
         assert rows["manga18fx.com"]["searchable"] is False
         assert rows["manga18fx.com"]["search_status"] == "Not searched (template)"
@@ -2254,7 +2254,7 @@ class TestSourcesCommand:
         # Saved under an alias, as a library entry on an old domain would.
         for _ in range(3):
             state.update_source_health("asuracomic.net", False, error_msg="HTTP 503")
-        state.update_source_health("bato.to", False, error_msg="timed out")
+        state.update_source_health("mangatown.com", False, error_msg="timed out")
         state.save()
 
     def test_json_reports_saved_health(self, run_cli, capsys, seeded_health):
@@ -2266,7 +2266,7 @@ class TestSourcesCommand:
         assert asura["status"] == "error"
         assert asura["domain"] == "asuracomic.net"
         assert asura["error_count"] == 3
-        assert rows["bato.to"]["health"]["status"] == "warning"
+        assert rows["mangatown.com"]["health"]["status"] == "warning"
         assert rows["nhentai.net"]["health"] is None
         # Existing keys stay as they were.
         assert rows["mangadex.org"]["search_status"] == "Included in search"
@@ -2278,16 +2278,16 @@ class TestSourcesCommand:
     def test_health_filter(self, run_cli, capsys, seeded_health):
         assert set(self._json(run_cli, capsys, "--health", "ok")) == {"mangadex.org"}
         assert set(self._json(run_cli, capsys, "--health", "error",
-                              "--health", "warning")) == {"asurascans.com", "bato.to"}
+                              "--health", "warning")) == {"asurascans.com", "mangatown.com"}
         unknown = self._json(run_cli, capsys, "--health", "unknown")
         assert "nhentai.net" in unknown
-        assert not {"mangadex.org", "asurascans.com", "bato.to"} & set(unknown)
+        assert not {"mangadex.org", "asurascans.com", "mangatown.com"} & set(unknown)
 
     def test_search_filter(self, run_cli, capsys):
         included = self._json(run_cli, capsys, "--search", "included")
         skipped = self._json(run_cli, capsys, "--search", "not-searched")
         assert "mangadex.org" in included and "mangadex.org" not in skipped
-        assert "bato.to" in skipped and "bato.to" not in included
+        assert "mangatown.com" in skipped and "mangatown.com" not in included
         assert all(r["searchable"] for r in included.values())
         assert not any(r["searchable"] for r in skipped.values())
 
@@ -2296,9 +2296,9 @@ class TestSourcesCommand:
         assert set(self._json(run_cli, capsys, "mangadex")) == {"mangadex.org"}
 
     def test_filters_combine(self, run_cli, capsys, seeded_health):
-        assert self._json(run_cli, capsys, "bato", "--search", "included") == {}
-        assert set(self._json(run_cli, capsys, "bato", "--health", "warning",
-                              "--search", "not-searched")) == {"bato.to"}
+        assert self._json(run_cli, capsys, "mangatown", "--search", "included") == {}
+        assert set(self._json(run_cli, capsys, "mangatown", "--health", "warning",
+                              "--search", "not-searched")) == {"mangatown.com"}
 
     def test_bad_filter_value_is_usage_error(self, run_cli):
         assert run_cli("sources", "--health", "broken") == 2

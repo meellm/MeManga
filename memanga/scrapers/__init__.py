@@ -75,10 +75,6 @@ _SCRAPER_PATHS: Dict[str, str] = {
     # MangaBuddy
     "mangabuddy.com": "mangabuddy:MangaBuddyScraper",
 
-    # Bato.to
-    "bato.to": "batoto:BatoToScraper",
-    "batoto.to": "batoto:BatoToScraper",
-
     # Mangago
     "mangago.me": "mangago:MangagoScraper",
     "www.mangago.me": "mangago:MangagoScraper",

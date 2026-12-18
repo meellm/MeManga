@@ -199,6 +199,99 @@ class TestGetChapters:
             scraper.get_chapters("https://mangadex.org/foo/x")
 
 
+class TestUnknownSeries:
+    """The feed of an unknown series answers 200 with no items, like an
+    empty one; only the series lookup tells them apart."""
+
+    MANGA_ID = "11111111-2222-4333-8444-555555555555"
+    URL = f"https://mangadex.org/title/{MANGA_ID}"
+    LOOKUP = f"https://api.mangadex.org/manga/{MANGA_ID}"
+
+    @staticmethod
+    def _http_error(status):
+        response = requests.Response()
+        response.status_code = status
+        return requests.HTTPError(f"{status} error", response=response)
+
+    def _serve(self, monkeypatch, scraper, feed, lookup):
+        requested = []
+
+        def fake_json(url, *a, **k):
+            requested.append(url)
+            if url.endswith("/feed"):
+                return feed
+            assert url == self.LOOKUP
+            if isinstance(lookup, Exception):
+                raise lookup
+            return lookup
+
+        monkeypatch.setattr(scraper, "_get_json", fake_json)
+        return requested
+
+    def test_empty_feed_and_lookup_404_is_an_error(self, monkeypatch, scraper):
+        self._serve(monkeypatch, scraper, {"result": "ok", "data": [], "total": 0},
+                    self._http_error(404))
+        with pytest.raises(ValueError, match="MangaDex has no series at this address."):
+            scraper.get_chapters(self.URL)
+
+    def test_empty_feed_of_a_real_series_is_empty(self, monkeypatch, scraper):
+        requested = self._serve(monkeypatch, scraper, {"data": []},
+                                {"result": "ok", "data": {"id": self.MANGA_ID}})
+        assert scraper.get_chapters(self.URL) == []
+        assert requested[-1] == self.LOOKUP
+
+    @pytest.mark.parametrize("failure", [
+        "503", requests.Timeout("timed out"), requests.ConnectionError("down"),
+    ])
+    def test_failed_lookup_keeps_the_empty_list(self, monkeypatch, scraper, failure):
+        error = self._http_error(503) if failure == "503" else failure
+        self._serve(monkeypatch, scraper, {"data": []}, error)
+        assert scraper.get_chapters(self.URL) == []
+
+    def test_feed_with_items_sends_no_lookup(self, monkeypatch, scraper,
+                                             load_json_fixture):
+        requested = self._serve(monkeypatch, scraper,
+                                load_json_fixture("mangadex", "feed.json"),
+                                pytest.fail)
+        assert scraper.get_chapters(self.URL)
+        assert self.LOOKUP not in requested
+
+    def test_feed_of_only_external_chapters_sends_no_lookup(self, monkeypatch, scraper):
+        external = {"data": [{"id": "ext-1", "attributes": {
+            "chapter": "1", "externalUrl": "https://example.com/1", "pages": 0},
+            "relationships": []}]}
+        requested = self._serve(monkeypatch, scraper, external, pytest.fail)
+        assert scraper.get_chapters(self.URL) == []
+        assert self.LOOKUP not in requested
+
+    def test_404_lookup_is_sent_once_through_the_session(self, scraper):
+        """A 404 is not retried: one feed request, one lookup."""
+        seen = []
+
+        class Serve(requests.adapters.BaseAdapter):
+            def send(self, request, **kwargs):
+                seen.append(request.url.split("?")[0])
+                response = requests.Response()
+                if request.url.split("?")[0].endswith("/feed"):
+                    response.status_code = 200
+                    response._content = b'{"result":"ok","data":[],"total":0}'
+                else:
+                    response.status_code = 404
+                    response._content = b'{"result":"error"}'
+                response.request = request
+                response.url = request.url
+                return response
+
+            def close(self):
+                pass
+
+        scraper.session.trust_env = False
+        scraper.session.mount("https://", Serve())
+        with pytest.raises(ValueError, match="no series at this address"):
+            scraper.get_chapters(self.URL)
+        assert seen == [f"{self.LOOKUP}/feed", self.LOOKUP]
+
+
 class TestGetPages:
     def test_builds_high_quality_urls(self, scraper, patch_json, load_json_fixture):
         payload = load_json_fixture("mangadex", "server.json")

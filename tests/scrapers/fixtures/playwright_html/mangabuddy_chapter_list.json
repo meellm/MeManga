@@ -1,0 +1,108 @@
+{
+  "success": true,
+  "message": "",
+  "data": {
+    "chapters": [
+      {
+        "id": "x278",
+        "url": "/sample-series/chapter-241",
+        "name": "Chapter 241",
+        "slug": "chapter-241",
+        "views": 100,
+        "comments_count": 0,
+        "updated_at": "2026-12-17T00:15:18.000Z",
+        "number": 278
+      },
+      {
+        "id": "x277",
+        "url": "/sample-series/chapter-239.7",
+        "name": "Chapter 239.7",
+        "slug": "chapter-239.7",
+        "views": 100,
+        "comments_count": 0,
+        "updated_at": "2026-12-10T00:00:00.000Z",
+        "number": 277
+      },
+      {
+        "id": "x268",
+        "url": "/sample-series/chapter-230.5",
+        "name": "Chapter 230.5",
+        "slug": "chapter-230.5",
+        "views": 100,
+        "comments_count": 0,
+        "updated_at": "2024-11-02T09:00:00.000Z",
+        "number": 268
+      },
+      {
+        "id": "x190",
+        "url": "/sample-series/chapter-166.5",
+        "name": "Chapter 166.5: together with everyone",
+        "slug": "chapter-166.5",
+        "views": 100,
+        "comments_count": 0,
+        "updated_at": "2023-05-01T00:00:00.000Z",
+        "number": 190
+      },
+      {
+        "id": "x120",
+        "url": "/sample-series/chapter-103",
+        "name": "103",
+        "slug": "chapter-103",
+        "views": 100,
+        "comments_count": 0,
+        "updated_at": "2022-08-01T00:00:00.000Z",
+        "number": 120
+      },
+      {
+        "id": "x95",
+        "url": "/sample-series/chapter-75",
+        "name": "Chapter 75",
+        "slug": "chapter-75",
+        "views": 100,
+        "comments_count": 0,
+        "updated_at": "2022-01-03T00:00:00.000Z",
+        "number": 95
+      },
+      {
+        "id": "x94",
+        "url": "/sample-series/chapter-75-2",
+        "name": "75",
+        "slug": "chapter-75-2",
+        "views": 100,
+        "comments_count": 0,
+        "updated_at": "2022-01-02T00:00:00.000Z",
+        "number": 94
+      },
+      {
+        "id": "x93",
+        "url": "/sample-series/vol-4-chapter-75",
+        "name": "Vol.4 chapter 75",
+        "slug": "vol-4-chapter-75",
+        "views": 100,
+        "comments_count": 0,
+        "updated_at": "2022-01-01T00:00:00.000Z",
+        "number": 93
+      },
+      {
+        "id": "x5",
+        "url": "/sample-series/vol-1-chapter-4",
+        "name": "Vol.1 Chapter 4",
+        "slug": "vol-1-chapter-4",
+        "views": 100,
+        "comments_count": 0,
+        "updated_at": "2021-01-01T00:00:00.000Z",
+        "number": 5
+      },
+      {
+        "id": "x4",
+        "url": "",
+        "name": "Chapter 300",
+        "slug": "",
+        "views": 100,
+        "comments_count": 0,
+        "updated_at": "2021-01-01T00:00:00.000Z",
+        "number": 4
+      }
+    ]
+  }
+}

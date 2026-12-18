@@ -11,7 +11,7 @@ def test_search_skips_preserve_legacy_set_and_registered_domains():
         "mangareader.to",
         "mangatown.com", "www.mangatown.com",
         "manhwa18.cc", "mangafreak.me", "mangafreak.ws",
-        "ww2.mangafreak.me", "bato.to", "batoto.to", "hiperdex.com",
+        "ww2.mangafreak.me", "hiperdex.com",
         "mangago.me", "www.mangago.me", "asuracomic.net",
         "asuratoon.com", "lectormangass.net", "mangabolt.com",
         "truemanga.com", "mangamonk.com", "mangahub.us",

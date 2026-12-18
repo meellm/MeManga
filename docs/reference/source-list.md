@@ -4,8 +4,8 @@
 
 | | |
 |---|---|
-| Sources (one scraper each) | 246 |
-| Domains, with other domains of the same source | 311 |
+| Sources (one scraper each) | 245 |
+| Domains, with other domains of the same source | 309 |
 | Included in search | 149 |
 | In the default selection | 5 |
 | Adult content | 26 |
@@ -207,11 +207,10 @@ These 5 sources are the default search selection. The first time the desktop app
 
 ## Sources left out of search
 
-18 sources. Series you already follow from them are still checked, and you can add a series by its address.
+17 sources. Series you already follow from them are still checked, and you can add a series by its address.
 
 | Source | Other domains | Engine | Language | Adult | Search | Parser tests | Live probe | Notes |
 |---|---|---|---|---|---|---|---|---|
-| bato.to | batoto.to | http | — | — | Not searched (unreliable) | — | — | Community uploads |
 | flamecomics.xyz | — | browser | — | — | Not searched (needs-js) | — | — | Manhwa translations |
 | hivetoons.org | hivetoon.com | browser | — | — | Not searched (needs-js) | — | — | Void Scans network |
 | kagane.org | kagane.to | browser | — | — | Not searched (challenge), [issue 182](https://github.com/meellm/MeManga/issues/182) | — | — | General library |
