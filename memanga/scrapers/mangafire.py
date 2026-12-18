@@ -4,24 +4,32 @@ MangaFire.to scraper using the site's JSON API.
 MangaFire moved from server-rendered /manga/slug.hid pages with /ajax
 endpoints to an SPA under /title/hid-slug backed by a JSON API:
 
-- GET /api/titles?keyword={query}                              (search)
-- GET /api/titles/{hid}/chapters?language=en&limit=100&page=N  (chapter list)
-- GET /api/chapters/{chapter_id}                               (page image URLs)
+- GET /api/v2/titles?keyword={query}                              (search)
+- GET /api/v2/titles/{hid}/chapters?language=en&limit=100&page=N  (chapter list)
+- GET /api/v2/chapters/{chapter_id}                               (page image URLs)
 
-All three are token-protected: a tokenless call is answered with HTTP 403
-``{"message": "Missing token."}``. Every request has to carry a ``vrf``
-query parameter computed by ``sign_api_request`` below, so the whole
-scraper runs on plain HTTP.
+Every call carries a time-based ``vrf`` query parameter computed by
+``sign_api_request`` below; a tokenless call is answered with HTTP 403
+``{"message": "Missing token."}``. Successful answers are encrypted and
+compressed (``decode_api_body``), so the whole scraper runs on plain HTTP.
 
 Image descrambling based on:
 - https://github.com/f4rh4d-4hmed/MangaFire-API
+
+Request signing and answer decoding based on:
+- keiyoushi extensions-source, all/mangafire VrfSigner.kt
 """
 
 import base64
+import hashlib
+import hmac
+import json
 import logging
 import re
+import time
+import zlib
 from io import BytesIO
-from typing import List, Optional, Dict, Sequence, Tuple
+from typing import List, Optional, Dict, Tuple
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse
 
@@ -38,10 +46,10 @@ logger = logging.getLogger(__name__)
 
 BASE_URL = "https://mangafire.to"
 
-# The SPA's axios client is created with baseURL "/api", so the path it
-# signs is relative to that prefix: /api/titles/dkw/chapters is signed as
-# /titles/dkw/chapters. Strip the prefix before signing.
-API_PREFIX = "/api"
+# Every API route lives under this prefix. The signature covers the full
+# path as sent, prefix included: /api/v2/titles/dkw/chapters?... is signed
+# as exactly that text.
+API_PREFIX = "/api/v2"
 
 
 class MangaFireError(RuntimeError):
@@ -49,7 +57,8 @@ class MangaFireError(RuntimeError):
 
 
 class MangaFireTokenError(MangaFireError):
-    """MangaFire refused the request's ``vrf`` signature."""
+    """MangaFire refused the request's ``vrf`` token (invalid, missing or
+    expired)."""
 
 
 class MangaFireChallengeError(MangaFireError):
@@ -152,87 +161,186 @@ class ImageDescrambler:
 
 
 # ==================== Request signing ====================
-# MangaFire's API checks a ``vrf`` query parameter derived from the call
-# itself, so a token is single-purpose: the one for keyword=one piece is
-# answered with HTTP 403 {"message": "Invalid token."} on keyword=naruto.
-# The token is the canonical request (see _canonical_api_request) as
-# UTF-8, run through three chained byte-substitution stages, then
-# URL-safe base64 without padding. Each stage is (table, key, seed):
-# every output byte is table[byte ^ key[i % len(key)] ^ previous output
-# byte], starting from the seed. The scheme carries no session state, so
-# signing needs neither a browser nor cookies.
-_VRF_STAGES = tuple(
-    (base64.b64decode(table), base64.b64decode(key), seed)
-    for table, key, seed in (
-        ("yINlmUNho8VYJT+ibTIP+9ESiULpVEtMOoD6U6lRE0R/xwXo/Xp9NrUgC4cw/Lmo"
-         "33vUyjUE40kUoEWIr/fxfNNcq2s79ShQ5NhNrFnJ4hXPwOu/SuXzIbuTQKGFvfm0"
-         "8E9jvCfqAtoDqvQq3dVWPQFmJjgvkISBeXY3BgANR+yVnjGbcxZ47d6kLNfZPIay"
-         "Tq3/YGySb1KuVZodWp/WGNAO5pfMcpaK53Hhs0allBszaMaxuouOwdxbwgxIw6Yu"
-         "nSsXjI05Yi0j9j4eHKfSXR8Ifo/Od+8iamRfCXTyvm7NGRGYdcQ0ywcK/u6RXhrb"
-         "cCm4t2eCtrDgQVecJGkQ+A==",
-         "0Ec58JOY3uBzJK9m3zqIOpdlF7UFiax9DmA=", 0x5A),
-        ("IUFltCxD3Oc2cwCgkJffthaOg9cgPUb0LgW6H/VtfcF0kc5F25t+aWj6JH9VOhOa"
-         "Y0rAFdUxlDnl5BLNvwEJvQtP5qcw7vdb/K+chnbwnspSHT8mz5lqwz41TezG0hkO"
-         "06FTjJZhsyNuFLDpD2ZZxQj/QIRcF90zpmQ7Byu483WsQqUE0C342HL+JXngRB6f"
-         "RzxRyVTaKu83h7UYTJ0QMt6ixFh6S3F8gqkKwrGTL3jHNBsD45UnifK8+RGtishQ"
-         "V2K3rujLKEkiZxpr2dYcudFW4oFsDKhad3CLBvuyTqsCo4B7mL5IKQ1vXo/MOOvq"
-         "1I1d8ar9X6Ttu5KF4fZgiA==",
-         "AAdjb1iPY8CiDmq9H34tKTBF8a3oDQ==", 0x35),
-        ("NQHlu1/wVO5EmkwQymF810qqY2xG1k2obcas4Z9mCsPEIFl9pRIjFxbJ7ybMHbBc"
-         "kT5Ton85E0FOeHezbh/mjlEYpmpnlXOS8dgrqeq2KfxImTh1YK9y0PeMNhzA1OQz"
-         "SY9brYOJq/l2QnE/hwOeZIhPixVSKIUlDb5vLcH6RWKxkIEMuP0bDwIqQ71AJJaE"
-         "aMJL7A6YtyIwoRT+L5v4aZzodN/0+3nOGsfblFjgxSfPzVDjNFeNl5P26+kEC/8A"
-         "HgdrpAbt3hHz3HrRN1Y6e+JHgF7ncFWnoF0y3THL1S71WgWGCa6KtSzTCCG58n68"
-         "nTyj2T3Sshk7utqCtMi/ZQ==",
-         "DELOJgPsVaCcblDtTGMdHzM=", 0xBA),
-    )
-)
+# MangaFire's API checks a ``vrf`` query parameter: an HMAC-SHA256 over the
+# current 10-minute period and the request's path and query exactly as
+# sent, so a token is single-purpose and short-lived. The server accepts
+# the current period and its two neighbours, and refuses anything else
+# with HTTP 403 {"code": "invalid_token" | "missing_token" |
+# "token_expired"}. The scheme carries no session state, so signing needs
+# neither a browser nor cookies. The key is the site's own public client
+# value, the same for every visitor.
+_SIGN_KEY = bytes.fromhex(
+    "094a0f89c9824dc1c39867de5ad376c0173f4f48554d3bed808732de70132e96")
+_DATA_KEY = bytes.fromhex(
+    "b60ceae8b003f9d2e44e28cd96bc90b041c675b05a2062bbad46032ee2783ec7")
+_TOKEN_WINDOW_S = 600
+
+_BASE36_DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
 
 
-def _sorted_api_params(params: Sequence[Tuple[str, str]]
-                       ) -> List[Tuple[str, str]]:
-    """Order query params the way the signature covers them: by key,
-    keeping the order of repeated keys (``sorted`` is stable)."""
-    return sorted(params, key=lambda pair: pair[0])
+def _base36(number: int) -> str:
+    """``number`` in base 36 with lower-case letters (``1797600000 // 600``
+    is ``1s7q8``)."""
+    digits = ""
+    while True:
+        number, rest = divmod(number, 36)
+        digits = _BASE36_DIGITS[rest] + digits
+        if not number:
+            return digits
 
 
-def _canonical_api_request(api_path: str,
-                           params: Sequence[Tuple[str, str]]) -> str:
-    """The plaintext a ``vrf`` token signs.
-
-    ``api_path`` relative to ``API_PREFIX`` (``/titles``), then the
-    params sorted by key and joined as ``key=value`` with the values
-    decoded (``keyword=one piece``). A repeated ``key[]`` is numbered
-    ``key[0]``, ``key[1]``, … in the order it was given.
-    """
-    parts = []
-    seen: Dict[str, int] = {}
-    for key, value in _sorted_api_params(params):
-        if key.endswith('[]'):
-            index = seen.get(key, 0)
-            seen[key] = index + 1
-            key = f"{key[:-2]}[{index}]"
-        parts.append(f"{key}={value}")
-    return f"{api_path}?{'&'.join(parts)}" if parts else api_path
-
-
-def sign_api_request(api_path: str,
-                     params: Sequence[Tuple[str, str]] = ()) -> str:
+def sign_api_request(target: str, now: Optional[float] = None) -> str:
     """Return the ``vrf`` token for one API call.
 
-    ``api_path`` is relative to the API prefix (``/titles``, not
-    ``/api/titles``) and ``params`` are the call's other query
-    parameters, decoded.
+    ``target`` is the path with its query exactly as it will be sent,
+    without ``vrf`` (``/api/v2/titles?keyword=one+piece``). ``now`` is the
+    Unix time to sign for; it defaults to the current time.
     """
-    data = _canonical_api_request(api_path, params).encode('utf-8')
-    for table, key, seed in _VRF_STAGES:
-        out = bytearray(len(data))
-        previous = seed
-        for i, byte in enumerate(data):
-            previous = table[byte ^ key[i % len(key)] ^ previous]
-            out[i] = previous
-        data = bytes(out)
-    return base64.urlsafe_b64encode(data).rstrip(b'=').decode('ascii')
+    seconds = time.time() if now is None else now
+    period = _base36(int(seconds // _TOKEN_WINDOW_S))
+    mac = hmac.new(_SIGN_KEY, f"{period}\n{target}".encode("utf-8"),
+                   hashlib.sha256).digest()
+    return f"utl.{period}.{base64.urlsafe_b64encode(mac).decode('ascii')[:16]}"
+
+
+# ==================== Answer decoding ====================
+# A successful answer carries ``x-enc: 1``: 12 bytes of nonce, then
+# AES-256-GCM ciphertext with its 16-byte tag at the end, over a raw
+# deflate stream of the JSON text. Error answers are plain JSON.
+#
+# Only the counter-mode half of GCM is done here, with a small AES-256
+# (encryption direction only, FIPS 197). The tag is not checked, on
+# purpose: the key is a public value every client has, so the tag cannot
+# prove where the data came from; the transport is already protected by
+# TLS; and a wrong key or a damaged body fails at inflate or at JSON
+# parsing. This cipher is not constant-time. Nothing here is secret, so
+# that does not matter, but do not reuse it for real secrets.
+_GCM_NONCE_SIZE = 12
+_GCM_TAG_SIZE = 16
+# Largest decoded answer accepted. A full chapter list page is far below.
+_MAX_DECODED_BYTES = 16 * 1024 * 1024
+
+
+def _xtime(value: int) -> int:
+    """Multiply by x (that is, 2) in AES's field GF(2^8)."""
+    value <<= 1
+    return (value ^ 0x11B) if value & 0x100 else value
+
+
+def _gf_mul(a: int, b: int) -> int:
+    """Multiply two elements of GF(2^8)."""
+    result = 0
+    while b:
+        if b & 1:
+            result ^= a
+        a = _xtime(a)
+        b >>= 1
+    return result
+
+
+def _build_sbox() -> bytes:
+    """AES S-box from its definition: the multiplicative inverse in
+    GF(2^8) (0 for 0), then the affine map with constant 0x63."""
+    sbox = bytearray(256)
+    for value in range(256):
+        inverse = 0
+        if value:
+            # a^254 is a^-1 in GF(2^8).
+            inverse, base, power = 1, value, 254
+            while power:
+                if power & 1:
+                    inverse = _gf_mul(inverse, base)
+                base = _gf_mul(base, base)
+                power >>= 1
+        out = inverse
+        for shift in range(1, 5):
+            out ^= ((inverse << shift) | (inverse >> (8 - shift))) & 0xFF
+        sbox[value] = out ^ 0x63
+    return bytes(sbox)
+
+
+_SBOX = _build_sbox()
+
+
+def _aes256_round_keys(key: bytes) -> List[bytes]:
+    """The 15 round keys of AES-256 (FIPS 197, 5.2)."""
+    if len(key) != 32:
+        raise ValueError("AES-256 needs a 32-byte key")
+    words = [list(key[i:i + 4]) for i in range(0, 32, 4)]
+    rcon = 1
+    for i in range(8, 60):
+        word = list(words[i - 1])
+        if i % 8 == 0:
+            word = [_SBOX[b] for b in word[1:] + word[:1]]
+            word[0] ^= rcon
+            rcon = _xtime(rcon)
+        elif i % 8 == 4:
+            word = [_SBOX[b] for b in word]
+        words.append([a ^ b for a, b in zip(words[i - 8], word)])
+    return [bytes(sum(words[4 * r:4 * r + 4], [])) for r in range(15)]
+
+
+def _aes256_encrypt_block(round_keys: List[bytes], block: bytes) -> bytes:
+    """Encrypt one 16-byte block (FIPS 197, 5.1). The state is kept in
+    input order: byte ``row + 4 * column``."""
+    state = [b ^ k for b, k in zip(block, round_keys[0])]
+    for rnd in range(1, 15):
+        state = [_SBOX[b] for b in state]
+        # ShiftRows: row r moves r columns to the left.
+        state = [state[(i + 4 * (i % 4)) % 16] for i in range(16)]
+        if rnd != 14:
+            mixed = []
+            for c in range(0, 16, 4):
+                a0, a1, a2, a3 = state[c:c + 4]
+                total = a0 ^ a1 ^ a2 ^ a3
+                mixed += [a0 ^ total ^ _xtime(a0 ^ a1),
+                          a1 ^ total ^ _xtime(a1 ^ a2),
+                          a2 ^ total ^ _xtime(a2 ^ a3),
+                          a3 ^ total ^ _xtime(a3 ^ a0)]
+            state = mixed
+        state = [b ^ k for b, k in zip(state, round_keys[rnd])]
+    return bytes(state)
+
+
+def _inflate_raw(data: bytes) -> bytes:
+    """Inflate a raw deflate stream (no zlib header), at most
+    ``_MAX_DECODED_BYTES`` of output; anything else is a ``ValueError``."""
+    inflater = zlib.decompressobj(-15)
+    try:
+        out = inflater.decompress(data, _MAX_DECODED_BYTES)
+    except zlib.error as e:
+        raise ValueError(f"not a deflate stream: {e}") from e
+    if inflater.unconsumed_tail:
+        raise ValueError(
+            f"decoded answer is larger than {_MAX_DECODED_BYTES} bytes")
+    if not inflater.eof:
+        raise ValueError("deflate stream is incomplete")
+    if inflater.unused_data:
+        raise ValueError("data left over after the deflate stream")
+    return out
+
+
+def decode_api_body(body: bytes, key: Optional[bytes] = None):
+    """Decode an encrypted API answer to its JSON value.
+
+    ``key`` defaults to MangaFire's data key. Raises ``ValueError`` when
+    the body cannot be decoded; undecoded bytes are never returned.
+    """
+    key = _DATA_KEY if key is None else key
+    if not isinstance(body, (bytes, bytearray)) \
+            or len(body) < _GCM_NONCE_SIZE + _GCM_TAG_SIZE:
+        raise ValueError("encrypted answer is too short")
+    nonce = bytes(body[:_GCM_NONCE_SIZE])
+    ciphertext = bytes(body[_GCM_NONCE_SIZE:-_GCM_TAG_SIZE])
+    round_keys = _aes256_round_keys(key)
+    plain = bytearray()
+    # GCM with a 96-bit nonce: the counter block of ciphertext block i
+    # (from 0) is nonce + (i + 2) as 4 bytes big endian.
+    for i in range(0, len(ciphertext), 16):
+        counter = nonce + (i // 16 + 2).to_bytes(4, "big")
+        stream = _aes256_encrypt_block(round_keys, counter)
+        plain += bytes(c ^ s for c, s in zip(ciphertext[i:i + 16], stream))
+    return json.loads(_inflate_raw(bytes(plain)).decode("utf-8"))
 
 
 # ==================== MangaFire Scraper ====================
@@ -241,7 +349,8 @@ class MangaFireScraper(BaseScraper):
     Scraper for MangaFire.to
 
     Features:
-    - JSON API access, signed with a per-request VRF token
+    - JSON API access, signed with a time-based VRF token per request
+    - Encrypted, compressed API answers decoded locally
     - Image descrambling for protected images
     - Multi-language support (en, es, fr, ja, pt, etc.)
     """
@@ -288,7 +397,7 @@ class MangaFireScraper(BaseScraper):
             return match.group(1)
         if match := re.search(r'/read/[^/]+\.([^/.]+)/', path):
             return match.group(1)
-        if match := re.search(r'/api/titles/([^/]+)', path):
+        if match := re.search(r'/api/(?:v2/)?titles/([^/]+)', path):
             return match.group(1)
         return ''
 
@@ -303,30 +412,29 @@ class MangaFireScraper(BaseScraper):
         return str(value).strip()
 
     def _split_api_url(self, url: str) -> Tuple[str, List[Tuple[str, str]]]:
-        """Split a MangaFire API URL into the path and params to sign.
+        """Split a MangaFire API URL into its full path and its params.
 
-        The path is returned relative to ``API_PREFIX`` because that is
-        what the signature covers. Any ``vrf`` already on the URL is
-        dropped: a token covers the request's *other* parameters, so
-        signing over a previous token could never validate.
+        Any ``vrf`` already on the URL is dropped: a token covers the
+        request's *other* parameters, so signing over a previous token
+        could never validate.
         """
         parsed = urlparse(url)
-        path = parsed.path
-        if path.startswith(API_PREFIX):
-            path = path[len(API_PREFIX):]
         params = [
             (key, value)
             for key, value in parse_qsl(parsed.query, keep_blank_values=True)
             if key != 'vrf'
         ]
-        return path, params
+        return parsed.path, params
 
-    def _signed_api_url(self, api_path: str,
+    def _signed_api_url(self, path: str,
                         params: List[Tuple[str, str]]) -> str:
-        """Rebuild the request URL: its params in signed order, then ``vrf``."""
-        query = _sorted_api_params(params)
-        query.append(('vrf', sign_api_request(api_path, params)))
-        return f"{self.base_url}{API_PREFIX}{api_path}?{urlencode(query)}"
+        """Build the request URL: the path and its params in the given
+        order, then ``vrf``. The text signed is byte for byte the text
+        sent."""
+        query = urlencode(params)
+        target = f"{path}?{query}" if query else path
+        separator = '&' if query else '?'
+        return f"{self.base_url}{target}{separator}vrf={sign_api_request(target)}"
 
     @staticmethod
     def _challenge_kind(response, payload: dict) -> Optional[str]:
@@ -353,19 +461,19 @@ class MangaFireScraper(BaseScraper):
 
         Signs the call with its ``vrf`` token; a tokenless request is
         answered with HTTP 403 ``{"message": "Missing token."}``. The
-        token is a pure function of the request, so a rejected one is
-        not retried: signing again would send the same token. A
-        rejection, a challenge and any other failure each raise their
-        own error; none of them is ever returned as data.
+        token depends only on the request and the current 10-minute
+        period, which the server accepts with a margin of one period
+        either way, so a rejected token is not retried: signing again
+        would send the same token. An encrypted answer is decoded first.
+        A rejection, a challenge, an answer that cannot be decoded and
+        any other failure each raise their own error; none of them is
+        ever returned as data.
         """
-        api_path, params = self._split_api_url(url)
-        response = self._api_get(url, self._signed_api_url(api_path, params))
+        path, params = self._split_api_url(url)
+        response = self._api_get(url, self._signed_api_url(path, params))
         status = response.status_code
 
-        try:
-            payload, json_error = response.json(), None
-        except ValueError as e:
-            payload, json_error = None, e
+        payload, json_error = self._read_payload(response, url)
         info = payload if isinstance(payload, dict) else {}
 
         challenge = self._challenge_kind(response, info)
@@ -378,7 +486,18 @@ class MangaFireScraper(BaseScraper):
         if status != 200:
             message = f"MangaFire returned HTTP {status} for {url}"
             detail = str(info.get('message') or info.get('error') or '').strip()
-            if status == 403 and 'token' in detail.lower():
+            code = str(info.get('code') or '').lower()
+            if status == 403 and code == 'token_expired':
+                # The server takes a clock up to about one period off, so
+                # an expired token means a wrong clock: signing again
+                # would give the same token.
+                raise MangaFireTokenError(
+                    f"{message} (the request's time-based token was refused "
+                    f"as expired; check that this computer's date and time "
+                    f"are right)"
+                )
+            if status == 403 and (code in ('invalid_token', 'missing_token')
+                                  or 'token' in detail.lower()):
                 raise MangaFireTokenError(
                     f"{message} (MangaFire rejected the request's vrf "
                     f"signature: {detail!r}; its signing scheme may have "
@@ -396,6 +515,28 @@ class MangaFireScraper(BaseScraper):
                 f"{type(payload).__name__} instead of an object"
             )
         return payload
+
+    @staticmethod
+    def _read_payload(response, url: str):
+        """The answer's JSON value and, for a plain body that is not
+        JSON, the parse error; as ``(payload, json_error)``.
+
+        An answer marked ``x-enc: 1`` is decrypted and inflated first;
+        one that cannot be decoded raises ``MangaFireError``.
+        """
+        headers = getattr(response, 'headers', None) or {}
+        if str(headers.get('x-enc') or '').strip() == '1':
+            try:
+                return decode_api_body(response.content), None
+            except (ValueError, zlib.error) as e:
+                raise MangaFireError(
+                    f"MangaFire returned a response that could not be "
+                    f"decoded for {url}; its encoding may have changed"
+                ) from e
+        try:
+            return response.json(), None
+        except ValueError as e:
+            return None, e
 
     def _api_get(self, url: str, request_url: str):
         """Issue one signed API request, mapping transport errors.
@@ -431,8 +572,8 @@ class MangaFireScraper(BaseScraper):
         lang = 'en'
         chap_num = '1'
 
-        if parts[:2] == ['api', 'chapters'] and len(parts) >= 3:
-            return parts[2], lang, chap_num
+        if parts[:3] == ['api', 'v2', 'chapters'] and len(parts) >= 4:
+            return parts[3], lang, chap_num
 
         # New reader/title URLs carry the title hid before the first dash.
         if len(parts) >= 2 and parts[0] == 'title':
@@ -465,14 +606,14 @@ class MangaFireScraper(BaseScraper):
         """Search for manga via MangaFire's JSON API.
 
         The browse page renders results client-side, but the SPA's own
-        /api/titles endpoint returns the search payload directly. The
+        /api/v2/titles endpoint returns the search payload directly. The
         keyword is trimmed first: a keyword with a leading or trailing
         space is refused (HTTP 403) instead of searched.
         """
-        api_url = (f"{self.base_url}/api/titles"
+        api_url = (f"{self.base_url}{API_PREFIX}/titles"
                    f"?{urlencode({'keyword': query.strip()})}")
         data = self._api_get_json(api_url)
-        items = data.get('items')
+        items = data.get('data')
         if not isinstance(items, list):
             raise MangaFireError(
                 f"MangaFire returned an invalid search response for {api_url}"
@@ -532,11 +673,11 @@ class MangaFireScraper(BaseScraper):
 
         for page in range(1, self._MAX_CHAPTER_PAGES + 1):
             api_url = (
-                f"{self.base_url}/api/titles/{manga_id}/chapters"
+                f"{self.base_url}{API_PREFIX}/titles/{manga_id}/chapters"
                 f"?language={language}&limit=100&page={page}"
             )
             data = self._api_get_json(api_url)
-            items = data.get('items')
+            items = data.get('data')
             if not isinstance(items, list):
                 raise MangaFireError(
                     f"MangaFire returned an invalid chapter list for {api_url}"
@@ -559,19 +700,19 @@ class MangaFireScraper(BaseScraper):
                 chapters.append(Chapter(
                     number=number,
                     title=name or f"Chapter {number}",
-                    url=f"{self.base_url}/api/chapters/{chapter_id}",
+                    url=f"{self.base_url}{API_PREFIX}/chapters/{chapter_id}",
                 ))
 
             meta = data.get('meta') if isinstance(data.get('meta'), dict) else {}
-            # A missing (or null) hasNext ends the list, as before; any
+            # A missing (or null) has_more ends the list, as before; any
             # value but a JSON boolean is a continuation we can't trust.
-            has_next = meta.get('hasNext')
+            has_next = meta.get('has_more')
             if has_next is None or has_next is False:
                 return sorted(chapters, key=lambda x: x.numeric)
             if has_next is not True:
                 raise MangaFireError(
                     f"MangaFire returned a malformed chapter list continuation "
-                    f"for {api_url} (hasNext={has_next!r}); the chapter list "
+                    f"for {api_url} (has_more={has_next!r}); the chapter list "
                     f"would be incomplete"
                 )
             if not new_ids:
@@ -591,10 +732,18 @@ class MangaFireScraper(BaseScraper):
     def _resolve_chapter_api_url(self, chapter_url: str) -> str:
         """Resolve a saved MangaFire chapter URL to the current chapter API URL."""
         parsed = urlparse(chapter_url)
-        if re.search(r'/api/chapters/\d+', parsed.path):
+        if re.search(rf'{API_PREFIX}/chapters/[A-Za-z0-9]+', parsed.path):
             if chapter_url.startswith('http'):
                 return chapter_url
             return f"{self.base_url}{parsed.path}"
+        if re.search(r'/api/chapters/\d+', parsed.path):
+            # The removed interface's link names neither the series nor
+            # the chapter number, so it cannot be mapped to a new one.
+            raise MangaFireError(
+                f"{chapter_url} is a saved link to MangaFire's old interface, "
+                f"which the site has removed; check the series again to get "
+                f"the current link"
+            )
 
         manga_id, lang, chap_num = self._parse_chapter_url(chapter_url)
         if not manga_id:
@@ -620,6 +769,8 @@ class MangaFireScraper(BaseScraper):
             data.get('data') if isinstance(data.get('data'), dict) else data
         )
         pages = chapter_data.get('pages') if isinstance(chapter_data, dict) else None
+        if isinstance(pages, dict):
+            pages = pages.get('items')
         if not isinstance(pages, list):
             raise MangaFireError(
                 f"MangaFire returned an invalid page list for {api_url}"

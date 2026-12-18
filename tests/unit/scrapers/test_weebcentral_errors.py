@@ -137,6 +137,19 @@ def _not_found():
                  url="https://weebcentral.com/404")
 
 
+class _Status(_Page):
+    """A page whose navigation answers with an HTTP status, as a site
+    outage does (a 5xx or a Cloudflare 52x error page)."""
+
+    def __init__(self, status, **kwargs):
+        super().__init__(**kwargs)
+        self._status = status
+
+    def goto(self, url, **kwargs):
+        super().goto(url, **kwargs)
+        return type("_R", (), {"status": self._status})()
+
+
 def _search_html(*titles):
     links = "".join(
         f'<a href="/series/{i}/x"><abbr title="{t}">{t}</abbr></a>'
@@ -285,14 +298,19 @@ class TestGetPages:
 
 
 class TestCallers:
+    @pytest.mark.parametrize("failing, reason", [
+        (_challenge, "Cloudflare challenge did not clear"),
+        (lambda: _Status(522), "the chapter list answered HTTP 522"),
+    ])
     def test_update_check_reports_source_failure(self, site, state,
-                                                 monkeypatch, caplog):
-        """A blocked primary must not read as "checked, nothing new" nor
-        as an unsupported source."""
+                                                 monkeypatch, caplog,
+                                                 failing, reason):
+        """A blocked or failing primary must not read as "checked,
+        nothing new" nor as an unsupported source."""
         from memanga.downloader import DownloaderError, check_for_updates
         import memanga.downloader as dl
 
-        site.serve(_challenge(), _challenge())
+        site.serve(failing(), failing())
         monkeypatch.setattr(dl.updates, "get_scraper",
                             lambda d: wc.WeebCentralScraper())
         manga = {"title": "X", "sources": [
@@ -306,7 +324,7 @@ class TestCallers:
         message = str(exc.value)
         assert message.startswith("All sources failed for 'X': ")
         assert ("weebcentral.com: WeebCentral chapter list failed for "
-                f"{SERIES_URL}: Cloudflare challenge did not clear") in message
+                f"{SERIES_URL}: {reason}") in message
         assert "Failed to fetch from weebcentral.com" in caplog.text
         assert "Unsupported source" not in caplog.text
 
@@ -518,3 +536,74 @@ class TestFragments:
 
         with pytest.raises(wc.WeebCentralNotFoundError):
             wc.WeebCentralScraper().get_chapters(SERIES_URL)
+
+
+class TestErrorStatus:
+    """An error page that is neither a 404 nor a challenge (a 5xx, a
+    Cloudflare 52x page) lists no chapters or series, so it used to read
+    as an empty series or an empty search: "No new chapters" during an
+    outage, and the backup source skipped."""
+
+    def test_chapter_list_error_status_raises_after_one_retry(self, site):
+        site.serve(_Status(522), _Status(522))
+
+        with pytest.raises(wc.WeebCentralError) as exc:
+            wc.WeebCentralScraper().get_chapters(SERIES_URL)
+
+        assert not isinstance(exc.value, wc.WeebCentralNotFoundError)
+        _assert_failure(exc.value, wc.WeebCentralError, "chapter list",
+                        SERIES_URL)
+        assert "the chapter list answered HTTP 522" in str(exc.value)
+        assert site.restarts == 1
+
+    def test_chapter_list_error_then_good_page_returns_chapters(self, site):
+        site.serve(_Status(522), _Status(200, chapters=["2", "1"]))
+
+        chapters = wc.WeebCentralScraper().get_chapters(SERIES_URL)
+
+        assert [c.number for c in chapters] == ["1", "2"]
+        assert site.restarts == 1
+
+    def test_chapter_list_404_is_still_not_found(self, site):
+        site.serve(_Status(404), _Status(404))
+
+        with pytest.raises(wc.WeebCentralNotFoundError) as exc:
+            wc.WeebCentralScraper().get_chapters(SERIES_URL)
+
+        assert "series page not found (404)" in str(exc.value)
+
+    @pytest.mark.parametrize("status", [404, 503])
+    def test_search_error_status_raises(self, site, status):
+        site.serve(_Status(status), _Page(), _Status(status))
+
+        with pytest.raises(wc.WeebCentralError) as exc:
+            wc.WeebCentralScraper().search("Blue Lock")
+
+        _assert_failure(exc.value, wc.WeebCentralError, "search",
+                        "'Blue Lock'")
+        assert f"the search answered HTTP {status}" in str(exc.value)
+        # First attempt, homepage warm-up, one retry; nothing more.
+        assert site.opened == 3
+
+    def test_search_challenge_with_403_is_still_a_challenge(self, site):
+        challenge = dict(html=CHALLENGE_HTML, title="Just a moment...")
+        site.serve(_Status(403, **challenge), _Page(),
+                   _Status(403, **challenge))
+
+        with pytest.raises(wc.WeebCentralChallengeError) as exc:
+            wc.WeebCentralScraper().search("Blue Lock")
+
+        _assert_failure(exc.value, wc.WeebCentralChallengeError,
+                        "search", "'Blue Lock'")
+        assert "Cloudflare challenge did not clear" in str(exc.value)
+
+    def test_page_list_error_status_raises(self, site):
+        site.serve(_Status(503), _Status(503))
+
+        with pytest.raises(wc.WeebCentralError) as exc:
+            wc.WeebCentralScraper().get_pages(CHAPTER_URL)
+
+        _assert_failure(exc.value, wc.WeebCentralError, "page list",
+                        CHAPTER_URL)
+        assert "the page list answered HTTP 503" in str(exc.value)
+        assert site.restarts == 1
