@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/public/media/app-library.png" alt="MeManga library with seven tracked series, their reading status and new-chapter counts" width="860">
+  <img src="docs/public/media/readme-library-light.png" alt="MeManga library in the light theme: a card to resume Boy's Abyss, a list of new chapters and a shelf of 13 tracked series with their reading status" width="860">
 </p>
 
 ## What it does
@@ -37,7 +37,8 @@ for new chapters. It knows
   French, Turkish, Japanese, Indonesian and German.
 - **Download your way.** Save chapters as PDF, EPUB, CBZ, ZIP or image
   folders.
-- **Read in the app.** The desktop app has its own reader.
+- **Read in the app.** The desktop app has its own [reader](#reader).
+- **Read online.** Open chapters in the app without downloading them first.
 - **Keep your trackers in step.** Import AniList or MyAnimeList lists and
   sync your reading progress.
 - **Send to Kindle.** Deliver chapters to a Kindle by email.
@@ -45,12 +46,32 @@ for new chapters. It knows
   in Docker.
 
 <p align="center">
-  <img src="docs/public/media/app-detail.png" alt="Series page for Blue Lock with its source, status, download options, trackers and chapter list" width="49%">
-  <img src="docs/public/media/app-reader.png" alt="MeManga reader showing page 1 of Blue Lock chapter 369" width="49%">
+  <img src="docs/public/media/app-detail-light.png" alt="Series page for Boy's Abyss in the light theme, with its source, status, download options, trackers and chapter list" width="49%">
+  <img src="docs/public/media/app-detail.png" alt="The same series page in the dark theme" width="49%">
+  <br>
+  <sub>A series page in the light and dark themes.</sub>
   <br>
   <sub>Series titles and artwork
   belong to their owners and appear here only to demonstrate the app. See
   <a href="https://meellm.github.io/MeManga/reference/sources#using-sources-responsibly">Using sources responsibly</a>.</sub>
+</p>
+
+## Reader
+
+Chapters open in the desktop app's reader, downloaded or online. The
+[reader manual](https://meellm.github.io/MeManga/desktop/reader) has the
+details.
+
+- **Three layouts.** Continuous scroll, single page or two-page spread,
+  remembered for each series.
+- **Made for manga.** By default, paged layouts read right to left and a
+  spread starts with the first page alone.
+- **Fit and zoom.** Zoom up to 400%, and in paged layouts fit the page, its
+  width or its height.
+- **Your place is kept.** Pick up an unfinished chapter where you left it.
+
+<p align="center">
+  <img src="docs/public/media/app-reader-light.png" alt="MeManga reader in the light theme, in continuous scroll on page 1 of 33 of Boy's Abyss chapter 2, with chapter, layout and zoom controls in the toolbar" width="860">
 </p>
 
 ## Get started
@@ -68,7 +89,7 @@ for new chapters. It knows
   and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <p align="center">
-  <img src="docs/public/media/cli-demo.gif" alt="Terminal recording: memanga search adds Blue Lock from weebcentral.com, memanga check downloads chapters 369 and 370 as PDF files, and memanga list shows the tracked series" width="760">
+  <img src="docs/public/media/cli-demo.gif" alt="Terminal recording: memanga search adds Blue Lock from weebcentral.com, memanga check downloads chapters 370 and 371 as PDF files, and memanga list shows the tracked series" width="760">
 </p>
 
 Installing with `pip`, `pipx` or `uv` from PyPI is
