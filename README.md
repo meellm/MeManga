@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/public/media/app-library.png" alt="MeManga library with seven tracked series, their reading status and new-chapter counts" width="860">
+  <img src="docs/public/media/readme-library.png" alt="MeManga library with 13 tracked series, their reading status and new-chapter counts" width="860">
 </p>
 
 ## What it does
@@ -38,6 +38,7 @@ for new chapters. It knows
 - **Download your way.** Save chapters as PDF, EPUB, CBZ, ZIP or image
   folders.
 - **Read in the app.** The desktop app has its own reader.
+- **Read online.** Open chapters in the app without downloading them first.
 - **Keep your trackers in step.** Import AniList or MyAnimeList lists and
   sync your reading progress.
 - **Send to Kindle.** Deliver chapters to a Kindle by email.
@@ -45,8 +46,8 @@ for new chapters. It knows
   in Docker.
 
 <p align="center">
-  <img src="docs/public/media/app-detail.png" alt="Series page for Blue Lock with its source, status, download options, trackers and chapter list" width="49%">
-  <img src="docs/public/media/app-reader.png" alt="MeManga reader showing page 1 of Blue Lock chapter 369" width="49%">
+  <img src="docs/public/media/app-detail.png" alt="Series page for Boy's Abyss with its source, status, download options, trackers and chapter list" width="49%">
+  <img src="docs/public/media/app-reader.png" alt="MeManga reader showing page 1 of Boy's Abyss chapter 2" width="49%">
   <br>
   <sub>Series titles and artwork
   belong to their owners and appear here only to demonstrate the app. See
@@ -68,7 +69,7 @@ for new chapters. It knows
   and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <p align="center">
-  <img src="docs/public/media/cli-demo.gif" alt="Terminal recording: memanga search adds Blue Lock from weebcentral.com, memanga check downloads chapters 369 and 370 as PDF files, and memanga list shows the tracked series" width="760">
+  <img src="docs/public/media/cli-demo.gif" alt="Terminal recording: memanga search adds Blue Lock from weebcentral.com, memanga check downloads chapters 370 and 371 as PDF files, and memanga list shows the tracked series" width="760">
 </p>
 
 Installing with `pip`, `pipx` or `uv` from PyPI is
