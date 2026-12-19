@@ -327,6 +327,28 @@ def configure_logging(level: int, *, log_file=None,
     root.setLevel(min(h.level for h in handlers))
 
 
+def add_log_stream(stream) -> logging.StreamHandler:
+    """Also write log records to ``stream``, an open text file.
+
+    For a file the caller opened and keeps (the desktop app's
+    ``runtime.log``): redacted, with timestamps, at INFO or the level set by
+    :func:`configure_logging` if that is more verbose. The other handlers
+    keep their levels. The next :func:`configure_logging` or
+    :func:`reset_logging` removes the handler and leaves the file open.
+    """
+    global _saved_root_level
+    root = logging.getLogger()
+    if _saved_root_level is None:
+        _saved_root_level = root.level
+    level = min(root.level, logging.INFO)
+    handler = _own(logging.StreamHandler(stream))
+    handler.setLevel(level)
+    handler.setFormatter(_formatter(True))
+    root.addHandler(handler)
+    root.setLevel(level)
+    return handler
+
+
 def logging_configured() -> bool:
     """True once :func:`configure_logging` installed its handlers."""
     return any(getattr(h, _OWN_HANDLER, False)
@@ -466,16 +488,19 @@ def is_plain_console(console) -> bool:
 
 
 def ensure_utf8_streams() -> None:
-    """Reconfigure redirected stdout/stderr to UTF-8.
+    """Make stdout/stderr write any text without raising.
 
     A redirected stream on Windows uses the ANSI code page, so a chapter
-    title or symbol outside it raised UnicodeEncodeError mid-run.
-    Terminals and streams that are already UTF-8 are left alone;
-    unencodable characters are replaced rather than raised.
+    title or symbol outside it raised UnicodeEncodeError mid-run; such a
+    stream is reconfigured to UTF-8. Streams that are already UTF-8 are
+    left alone, and so are terminals, except on Windows: there isatty()
+    is also true for NUL, which keeps a legacy code page, so a terminal
+    that is not UTF-8 keeps its encoding but replaces characters it
+    cannot encode. A real Windows console is UTF-8 and is not touched.
     """
     for name in ("stdout", "stderr"):
         stream = getattr(sys, name, None)
-        if stream is None or _stream_is_tty(stream):
+        if stream is None:
             continue
         encoding = getattr(stream, "encoding", None)
         try:
@@ -483,10 +508,16 @@ def ensure_utf8_streams() -> None:
                 continue
         except LookupError:
             pass
+        if _stream_is_tty(stream):
+            if os.name != "nt":
+                continue
+            change = {"errors": "replace"}
+        else:
+            change = {"encoding": "utf-8", "errors": "replace"}
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is None:
             continue
         try:
-            reconfigure(encoding="utf-8", errors="replace")
+            reconfigure(**change)
         except (ValueError, OSError, LookupError):
             pass

@@ -1,5 +1,5 @@
 {
-  "_comment": "MeManga state example. The app creates and maintains this file automatically at ~/.config/memanga/state.json — you should not need to edit it by hand. Included only as a schema reference.",
+  "_comment": "MeManga state example. The app creates and maintains this file automatically as state.json in the config folder, next to config.yaml (run memanga config path to see where that is). You should not need to edit it by hand. Included only as a schema reference.",
 
   "schema_version": 1,
   "manga": {

@@ -20,10 +20,10 @@ The JSON report shape is a stable contract for scripts; bump
 import json
 import os
 import platform
+import re
 import shlex
 import subprocess
 import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -32,10 +32,11 @@ import yaml
 
 from . import __version__
 from .config import AppPasswordError, app_password_override, get_app_password
-from .cron import WINDOWS_TASK_NAME, is_managed_line
+from .cron import WINDOWS_TASK_NAME, console_output_kwargs, is_managed_line
 from .email_settings import EmailSettings
 from .emailer import EmailAuthError, kindle_format_error, smtp_login
 from .first_run import missing_host_dependencies
+from .persist import create_temp_file
 
 SCHEMA_VERSION = 1
 
@@ -92,7 +93,7 @@ def _probe_writable(directory: Path) -> Optional[str]:
     which is wrong for root, ACLs and read-only mounts.
     """
     try:
-        fd, tmp = tempfile.mkstemp(dir=directory, prefix=".memanga-doctor-")
+        fd, tmp = create_temp_file(directory, prefix=".memanga-doctor-", suffix="")
     except OSError as e:
         return e.strerror or str(e)
     os.close(fd)
@@ -480,7 +481,8 @@ def check_trackers(config, state, token_store=None) -> CheckResult:
         elif row.days_left is not None and row.days_left < 0:
             why = "the sign-in has expired"
         else:
-            why = f"the sign-in expires in {row.days_left} days"
+            days = row.days_left
+            why = "the sign-in expires in " + ("1 day" if days == 1 else f"{days} days")
         problems.append(f"{row.label}: {why}; run 'memanga tracker connect {row.provider}'")
     connected = [row.label for row in rows if row.connected]
     if not connected:
@@ -618,7 +620,8 @@ def check_scheduler(config, state=None, runner: Callable = subprocess.run,
         details["task_name"] = WINDOWS_TASK_NAME
         try:
             result = runner(["schtasks", "/query", "/tn", WINDOWS_TASK_NAME],
-                            capture_output=True, text=True, timeout=10)
+                            capture_output=True, text=True, timeout=10,
+                            **console_output_kwargs())
             installed = result.returncode == 0
         except (OSError, subprocess.SubprocessError):
             installed = None
@@ -799,10 +802,30 @@ _INSTALL_LABELS = {
 }
 
 
+def _version_text(value: Any) -> Optional[str]:
+    return value if isinstance(value, str) and value else None
+
+
 def _package_version(name: str) -> Optional[str]:
+    """The installed version of ``name``, or None when it is not there.
+
+    A packaged build carries some packages without their metadata; then
+    the version the package records in itself is used
+    (``<name>._repo_version.version``, then ``<name>.__version__``)."""
+    import importlib
     from importlib import metadata
     try:
         return metadata.version(name)
+    except Exception:
+        pass
+    try:
+        found = _version_text(importlib.import_module(f"{name}._repo_version").version)
+    except Exception:
+        found = None
+    if found:
+        return found
+    try:
+        return _version_text(importlib.import_module(name).__version__)
     except Exception:
         return None
 
@@ -817,8 +840,41 @@ def _qt_version() -> Optional[str]:
         return None
 
 
+BUILD_INFO_FILE = "build_info.json"
+_BUILD_COMMIT = re.compile(r"[0-9a-f]{7,40}")
+_BUILD_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def build_info() -> Dict[str, str]:
+    """The packaged build's identity (``build_info.json``, written by the
+    build into the bundle root): ``commit`` and ``built`` when they are
+    well-formed. A run from source, a missing or broken file gives {}."""
+    if not getattr(sys, "frozen", False):
+        return {}
+    try:
+        path = Path(getattr(sys, "_MEIPASS")) / BUILD_INFO_FILE
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    info = {}
+    commit, built = data.get("commit"), data.get("built")
+    if isinstance(commit, str) and _BUILD_COMMIT.fullmatch(commit):
+        info["commit"] = commit
+    if isinstance(built, str) and _BUILD_DATE.fullmatch(built):
+        info["built"] = built
+    return info
+
+
+def _build_text(info: Dict[str, str]) -> Optional[str]:
+    """"<commit> · <date>", either alone, or None."""
+    parts = [info[key] for key in ("commit", "built") if info.get(key)]
+    return " · ".join(parts) or None
+
+
 def about_basics() -> Dict[str, Any]:
-    """Fast About fields: versions, install mode and platform."""
+    """Fast About fields: versions, build, install mode and platform."""
     package_dir = Path(__file__).resolve().parent
     try:
         mode = _install_mode(package_dir, _distribution_info(package_dir))
@@ -826,6 +882,7 @@ def about_basics() -> Dict[str, Any]:
         mode = "unknown"
     return {
         "version": __version__,
+        "build": _build_text(build_info()),
         "install_mode": mode,
         "frozen": bool(getattr(sys, "frozen", False)),
         "python": f"{platform.python_version()} ({platform.python_implementation()})",
@@ -908,8 +965,11 @@ def about_rows(info: Dict[str, Any]) -> List[Tuple[str, str]]:
     fields from checks that have not finished read "Checking…".
     """
     mode = info.get("install_mode") or "unknown"
+    # A packaged build names itself; a run from source has no such row.
+    build = [("Build", str(info["build"]))] if info.get("build") else []
     return [
         ("MeManga", str(info.get("version") or "unknown")),
+        *build,
         ("Install", _INSTALL_LABELS.get(mode, mode)),
         ("Frozen", _yes_no(info.get("frozen"))),
         ("Python", str(info.get("python") or "unknown")),

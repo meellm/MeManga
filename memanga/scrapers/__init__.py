@@ -75,10 +75,6 @@ _SCRAPER_PATHS: Dict[str, str] = {
     # MangaBuddy
     "mangabuddy.com": "mangabuddy:MangaBuddyScraper",
 
-    # Bato.to
-    "bato.to": "batoto:BatoToScraper",
-    "batoto.to": "batoto:BatoToScraper",
-
     # Mangago
     "mangago.me": "mangago:MangagoScraper",
     "www.mangago.me": "mangago:MangagoScraper",
@@ -368,6 +364,9 @@ _SCRAPER_PATHS: Dict[str, str] = {
 
     # Comix - Popular manga/manhwa aggregator (Playwright)
     "comix.to": "comix:ComixScraper",
+    "comix.li": "comix:ComixScraper",
+    "comix.st": "comix:ComixScraper",
+    "comix.ws": "comix:ComixScraper",
 
     # FanFox (MangaFox) - Large manga library (Playwright)
     "fanfox.net": "fanfox:FanFoxScraper",

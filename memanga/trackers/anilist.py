@@ -1,5 +1,5 @@
 """AniList client: the signed-in user, their manga list, one list entry,
-the chapter counts of series, and progress updates.
+the chapter counts of series, a search by title, and progress updates.
 
 AniList has one GraphQL endpoint. A request is authenticated with the
 user's access token as a ``Bearer`` header; the token comes from the
@@ -31,6 +31,9 @@ What the API documents and this client relies on:
   when the series is complete, so it is unknown for a running series.
   What a page leaves out (an unknown id, for example) is not documented;
   a series that is not returned is treated as not found.
+- ``Page.media(search, type, sort)`` searches by title; ``type: MANGA``
+  covers the formats ``MANGA``, ``NOVEL`` and ``ONE_SHOT``. Without an
+  ``isAdult`` argument no adult filter is asked for, as in the list.
 
 Every value read from a response is checked for its type and range, and
 the ids in it must be the ones asked for; anything else fails the whole
@@ -82,6 +85,10 @@ WRITE_STATUSES = ("CURRENT",)
 # Largest page of series the totals read asks for (the documented maximum
 # of perPage).
 TOTALS_PER_PAGE = 50
+# Most results one search asks for (the documented maximum of perPage).
+SEARCH_MAX = 50
+# Longest search text sent; a longer one is cut.
+MAX_SEARCH_TEXT = 200
 
 # Error messages that mean the token is not accepted, compared after
 # strip() and casefold(). Exact, never a substring.
@@ -124,6 +131,14 @@ _TOTALS_QUERY = (
     " media(id_in: $ids, type: MANGA) { id type chapters } } }"
 )
 
+_SEARCH_QUERY = (
+    "query ($search: String!, $perPage: Int!) {"
+    " Page(page: 1, perPage: $perPage) {"
+    " media(search: $search, type: MANGA, sort: SEARCH_MATCH) {"
+    " id idMal type format chapters isAdult synonyms"
+    " title { userPreferred romaji english native } coverImage { large } } } }"
+)
+
 
 def _save_mutation(with_status: bool) -> str:
     """The update mutation with exactly the arguments that are sent."""
@@ -148,6 +163,11 @@ def _bad(what: str) -> Permanent:
 def _clean_text(value: str) -> str:
     text = "".join(c if c.isprintable() else " " for c in value)
     return redact(" ".join(text.split()))
+
+
+def _search_text(value: str) -> str:
+    text = "".join(c if c.isprintable() else " " for c in value)
+    return " ".join(text.split())[:MAX_SEARCH_TEXT].strip()
 
 
 def _validation_reason(validation: Any) -> str:
@@ -326,7 +346,12 @@ def _cover(value: Any) -> Optional[str]:
     return url
 
 
-def _media_info(media: Mapping[str, Any]) -> MediaInfo:
+def _media_info(
+    media: Mapping[str, Any],
+    *,
+    media_id: Optional[int] = None,
+    total: Optional[int] = None,
+) -> MediaInfo:
     titles: List[str] = []
     title = _optional_object(media.get("title"), "title")
     for key in ("userPreferred", "romaji", "english", "native"):
@@ -353,6 +378,8 @@ def _media_info(media: Mapping[str, Any]) -> MediaInfo:
         format=None if kind is None else _enum(kind, "series"),
         is_adult=is_adult,
         cover_url=_cover(media.get("coverImage")),
+        media_id=media_id,
+        total=total,
     )
 
 
@@ -601,6 +628,48 @@ class AniListClient:
                     raise _bad("series list")
                 found[media_id] = chapters
         return found
+
+    def search_manga(
+        self, text: str, *, limit: int = 10, budget: Optional[Budget] = None
+    ) -> List[MediaInfo]:
+        """Series whose title matches ``text``, best match first, at most
+        ``limit`` (1 to SEARCH_MAX; other numbers are brought into that
+        range). One request; none, and an empty result, for a text that
+        is empty once cleaned. Light novels and one-shots are included
+        and told apart by ``format``; adult series are not filtered and
+        carry ``is_adult``. Each result has its ``media_id`` and, when
+        AniList knows it, its chapter count in ``total``. A series
+        without any title is left out. An item that is not a manga, or
+        any other unexpected value, fails the call."""
+        if not isinstance(text, str):
+            raise ValueError("search text must be text")
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise ValueError("limit must be a whole number")
+        wanted = max(1, min(limit, SEARCH_MAX))
+        search = _search_text(text)
+        if not search:
+            return []
+        data = self._request(
+            _SEARCH_QUERY, {"search": search, "perPage": wanted}, budget
+        )
+        page = _object(data.get("Page"), "series list")
+        media = page.get("media")
+        if not isinstance(media, list):
+            raise _bad("series list")
+        found: Dict[int, MediaInfo] = {}
+        for raw in media:
+            item = _object(raw, "series")
+            media_id = _id(item.get("id"), "series")
+            if item.get("type") != "MANGA":
+                raise _bad("series")
+            info = _media_info(
+                item,
+                media_id=media_id,
+                total=_optional_count(item.get("chapters"), "chapter count"),
+            )
+            if info.titles and media_id not in found:
+                found[media_id] = info
+        return list(found.values())[:wanted]
 
     def save_progress(
         self,

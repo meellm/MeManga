@@ -4,6 +4,7 @@ https://api.mangadex.org/docs/
 """
 
 import logging
+import queue
 import threading
 import time
 from pathlib import Path
@@ -12,12 +13,62 @@ from urllib.parse import urlparse
 
 import requests
 from memanga import __version__
-from .base import BaseScraper, Chapter, Manga, _retry
+from .base import (BaseScraper, Chapter, Manga, _pause, _raise_if_cancelled, _retry,
+                   _spacing_turn, current_request_scope)
 
 
 USER_AGENT = f"MeManga/{__version__} (+https://github.com/meellm/MeManga)"
 _REPORT_URL = "https://api.mangadex.network/report"
+# Reports waiting to be sent; more are dropped (a silent report service).
+_REPORT_BACKLOG = 64
 logger = logging.getLogger(__name__)
+
+
+class _Reports:
+    """MangaDex@Home reports sent one at a time by a daemon thread of
+    their own, so a page worker (and a close waiting for it) never waits
+    for the report service. Best effort: reports still waiting when the
+    process ends are lost."""
+
+    def __init__(self):
+        self._queue = queue.Queue(maxsize=_REPORT_BACKLOG)
+        self._lock = threading.Lock()
+        self._thread = None
+
+    def submit(self, report: dict) -> None:
+        """Queue one report; never blocks, never raises."""
+        try:
+            self._queue.put_nowait(report)
+        except queue.Full:
+            logger.debug("MangaDex@Home report dropped: %d waiting", _REPORT_BACKLOG)
+        try:
+            self._start()
+        except Exception as exc:
+            logger.debug("MangaDex@Home reports not started: %s", exc)
+
+    def _start(self) -> None:
+        with self._lock:
+            if self._thread is None:
+                thread = threading.Thread(target=self._run, name="mangadex-reports",
+                                          daemon=True)
+                thread.start()
+                self._thread = thread
+
+    def _run(self) -> None:
+        # This thread's own session keeps the connection alive.
+        session = requests.Session()
+        while True:
+            self._send(session.post, self._queue.get())
+
+    @staticmethod
+    def _send(post, report: dict) -> None:
+        try:
+            post(_REPORT_URL, json=report, headers={"User-Agent": USER_AGENT}, timeout=5)
+        except Exception as exc:
+            logger.debug("MangaDex@Home report failed: %s", exc)
+
+
+_REPORTS = _Reports()
 
 # MangaDex group IDs whose active leaders asked MeManga to stop offering their
 # chapters. Users can add more with `config --mangadex-remove-group`.
@@ -113,6 +164,26 @@ class MangaDexScraper(BaseScraper):
         
         return results
     
+    def get_cover_url(self, manga_url: str) -> Optional[str]:
+        """The series' cover, 512 px wide, from the API. The page's
+        og:image, which the base class reads, is a banner MangaDex makes
+        for link previews (the title as text), not the cover."""
+        manga_id = self._extract_manga_id(manga_url)
+        if not manga_id:
+            return None
+        try:
+            data = self._get_json(f"{self.base_url}/manga/{manga_id}",
+                                  params={"includes[]": ["cover_art"]})
+        except Exception:
+            return None
+        for rel in (data.get("data") or {}).get("relationships", []) or []:
+            if rel.get("type") != "cover_art":
+                continue
+            file_name = (rel.get("attributes") or {}).get("fileName")
+            if file_name:
+                return f"https://uploads.mangadex.org/covers/{manga_id}/{file_name}.512.jpg"
+        return None
+
     def get_chapters(self, manga_url: str) -> List[Chapter]:
         """Get all English chapters for a manga."""
         manga_id = self._extract_manga_id(manga_url)
@@ -137,6 +208,8 @@ class MangaDexScraper(BaseScraper):
             items = data.get("data", [])
             
             if not items:
+                if offset == 0:
+                    self._raise_if_no_series(manga_id)
                 break
             
             for item in items:
@@ -178,6 +251,23 @@ class MangaDexScraper(BaseScraper):
         
         return unique_chapters
     
+    def _raise_if_no_series(self, manga_id: str) -> None:
+        """Raise when MangaDex has no series ``manga_id``.
+
+        The feed of an unknown series answers like an empty one, so an
+        empty first page is checked against the series itself. Only a
+        clear 404 counts; any other failure of this lookup keeps the
+        empty list.
+        """
+        try:
+            self._get_json(f"{self.base_url}/manga/{manga_id}")
+        except requests.HTTPError as exc:
+            if exc.response is not None and exc.response.status_code == 404:
+                raise ValueError("MangaDex has no series at this address.") from exc
+            logger.debug("MangaDex series lookup failed for %s: %s", manga_id, exc)
+        except (requests.RequestException, ValueError) as exc:
+            logger.debug("MangaDex series lookup failed for %s: %s", manga_id, exc)
+
     def get_pages(self, chapter_url: str) -> List[str]:
         """Get all page image URLs for a chapter."""
         chapter_id = self._extract_chapter_id(chapter_url)
@@ -240,13 +330,16 @@ class MangaDexScraper(BaseScraper):
         url = f"{base}{sep}{rest}"
 
         def _attempt():
-            # Same spacing and retry budget as BaseScraper._request, but each
-            # attempt is reported on its own.
-            with self._rate_lock:
+            # Same spacing, cancel and retry budget as BaseScraper._request,
+            # but each attempt is reported on its own.
+            scope = current_request_scope()
+            with _spacing_turn(self._rate_lock, scope):
                 elapsed = time.time() - self._last_request
                 if elapsed < self._rate_limit:
-                    time.sleep(self._rate_limit - elapsed)
+                    _pause(self._rate_limit - elapsed, scope)
                 self._last_request = time.time()
+            # A request never sent is not reported.
+            _raise_if_cancelled(scope)
 
             start = time.monotonic()
             response = None
@@ -268,6 +361,10 @@ class MangaDexScraper(BaseScraper):
                 base_delay=1.0,
                 exceptions=(requests.RequestException,),
             )
+        except InterruptedError:
+            # Cancelled: the node did not fail; the caller sees the cancel.
+            logger.debug("Stopped retrieving %s: cancelled", url)
+            return False
         except Exception as exc:
             logger.debug("Failed to retrieve %s: %s", url, exc)
             self._refresh_node(chapter_hash, base)
@@ -282,7 +379,7 @@ class MangaDexScraper(BaseScraper):
 
     @staticmethod
     def _report(url, success, response, content, start):
-        """Send one MangaDex@Home report; never affects the image result."""
+        """Queue one MangaDex@Home report; never affects the image result."""
         try:
             report = {
                 "url": url,
@@ -292,7 +389,6 @@ class MangaDexScraper(BaseScraper):
                 "bytes": len(content),
                 "duration": max(0, round((time.monotonic() - start) * 1000)),
             }
-            requests.post(_REPORT_URL, json=report,
-                          headers={"User-Agent": USER_AGENT}, timeout=5)
+            _REPORTS.submit(report)
         except Exception as exc:
             logger.debug("MangaDex@Home report failed: %s", exc)

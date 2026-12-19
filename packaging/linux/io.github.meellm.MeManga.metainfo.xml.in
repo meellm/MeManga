@@ -4,7 +4,8 @@
 <component type="desktop-application">
   <id>io.github.meellm.MeManga</id>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>MIT</project_license>
+  <!-- MeManga is MIT; the app also ships fonts under the OFL 1.1. -->
+  <project_license>MIT AND OFL-1.1</project_license>
   <name>MeManga</name>
   <summary>Keep up with the manga you follow</summary>
   <description>

@@ -5,4 +5,4 @@ every other module is internal and may change in any release.
 """
 
 # The one place the version is set; pyproject.toml reads it at build time.
-__version__ = "0.6.0"
+__version__ = "1.0.0"

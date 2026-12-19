@@ -16,6 +16,7 @@ python -m pytest tests/unit/test_api.py             # one file
 python -m pytest tests/unit/test_api.py -k reload   # tests in it by name
 python -m pytest tests/unit --ignore=tests/unit/gui # the non-GUI unit tests
 python -m pytest -n auto                            # the default run, in parallel
+MEMANGA_QML_TESTS=1 python -m pytest tests/qml      # the QML engine tests
 ```
 
 ## Layout
@@ -24,12 +25,15 @@ python -m pytest -n auto                            # the default run, in parall
 |---|---|
 | `unit/` | Tests of one module or area each: config, state and its stores, the downloader and chapter pipeline, email, search, scheduling, the docs generators, packaging and the workflow files |
 | `unit/cli/` | The command-line commands and their output |
-| `unit/gui/` | The desktop app: `components/`, `pages/` and `theme/`, plus the window, background workers, events, caches, keyboard use and accessible names |
+| `unit/gui/` | The desktop app's Python side outside the Qt Quick interface: the background workers, the tracker service and its requests, moving files to the system trash, caches, events, the network status, the runtime log, the browser install and the start-up entry |
+| `unit/gui/quick/` | The Qt Quick interface's Python side without a QML engine: view models, models, the controller and its helpers; `platform/` for the window and system integration, `reader/` for the reader's layout, input and page loading, and `seams/` for the name search, languages and the read-online cache |
+| `qml/` | Tests that load the QML files in a Qt Quick engine, with their fakes in the `*_fakes.py` files and a probe window in `settings/`. They are skipped unless `MEMANGA_QML_TESTS=1` is set |
 | `unit/scrapers/` | The scraper base class, the browser worker, the source catalog and registry, and a few scrapers in depth |
 | `unit/fixtures/` | Data files for unit tests, such as config and state files in older layouts |
 | `scrapers/` | Parser tests that run each scraper on saved pages and responses in `scrapers/fixtures/`, one file per site or template family |
 | `scrapers/live/` | Live probes against the real sites, only run when selected (see below) |
 | `integration/` | Flows across several parts, mostly through the desktop window |
+| `quick_fakes.py` | Test doubles for the desktop app's pickers and seams, shared by `unit/gui/quick/` and `qml/` |
 
 ## Shared fixtures
 
@@ -84,7 +88,8 @@ pages, mocks and Qt's offscreen platform. A passing run does not show that
 a site works today, or how the desktop app looks and sounds to a person.
 Those are checked by the live probes and by hand: the
 [accessibility checklist](../docs/ACCESSIBILITY.md) covers a screen
-reader and keyboard pass.
+reader and keyboard pass. CI runs every test on the offscreen platform; the
+one real-window test, `qml/test_reader_fullscreen.py`, skips itself there.
 
 ## Adding a test
 

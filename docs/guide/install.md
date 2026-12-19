@@ -152,9 +152,9 @@ the workflow run and the commit that built it. With the
 ### First start: browser components
 
 Some sources only work through a real browser, so MeManga uses its own
-copies of Firefox and Chromium. The first time you start the app it asks to
-download them. This is a large download; the app's own prompt estimates it
-at about 250 MB.
+copies of Firefox and Chromium. The first time you start the app it asks
+where downloads should go, then asks to download them. This is a large
+download; the app's own prompt estimates it at about 250 MB.
 
 If you skip it, MeManga opens right away. Sources that need a browser fail
 until you install the components from **Settings → Advanced**.
@@ -300,13 +300,18 @@ memanga setup
 `memanga setup` prepares the first run, as described
 [above](#command-line-from-source). For the desktop app, install the `gui`
 extra, for example `pipx install "memanga[gui]"`, and start it with
-`memanga --gui`.
+`memanga --gui`. The extra needs PySide6 6.8.0.2 or newer. When an older
+PySide6 is installed, the app exits with a message that says how to install
+a newer one.
 
 ## Third-party licenses
 
 MeManga's own code is under the MIT license. The desktop downloads and the
 Docker image also contain third-party software under its own licenses.
 Among them, Qt, PySide6, Shiboken6 and img2pdf are used under the GNU LGPL.
+The desktop downloads also carry the interface's fonts, Geist and
+Instrument Serif, under the SIL Open Font License 1.1; their license texts
+sit next to the fonts in each download (`memanga/gui/assets/fonts`).
 
 The Docker image comes with a `THIRD_PARTY_NOTICES.txt` that reproduces
 those licenses, links the source code of the LGPL components, and explains
@@ -342,12 +347,13 @@ the `.deb`, which installs the folder in `/opt/MeManga`. The AppImage and
 the Flatpak hold the same folder in a read-only image, so use the `.tar.gz`
 of the same release to replace components.
 
-On macOS the app is a single program file. To use a modified component,
-build the app from the source at the release tag: install the pinned
-packages with `pip install --no-deps -r requirements/build.txt`, install
-the modified component in their place, then run
+On macOS the app is an app bundle, `MeManga.app`. To use a modified
+component, build the app from the source at the release tag: install the
+pinned packages with `pip install --no-deps -r requirements/build.txt`,
+install the modified component in their place, then run
 `python build_app.py --no-install`, which builds from the packages already
-installed, and `python packaging/macos_app.py build --exe release/MeManga --dest release`.
+installed, and
+`python packaging/macos_app.py build --app release/MeManga.app`.
 
 Firefox and Chromium, which some sources need, are also third-party software
 under their own licenses: the Docker image includes them, and the desktop app
@@ -391,6 +397,10 @@ You can also:
 If your settings are still in `~/.config/memanga`, MeManga moves that folder
 to the new location once, when it can do so safely.
 Otherwise it keeps using the old folder.
+If the new location already holds MeManga data, MeManga uses that and leaves
+the old folder as it is. After a move, the old folder keeps only a
+`MOVED.txt` note that names the new one; see
+[Files in the config folder](../reference/state#files-in-the-config-folder).
 
 The Flatpak keeps its config folder in
 `~/.var/app/io.github.meellm.MeManga/config/memanga` and its browser

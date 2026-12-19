@@ -10,9 +10,12 @@ the image with ImageTooLargeError when it is over.
 
 The limit is MAX_PAGE_PIXELS = 2,048 x 65,535 pixels (about 134
 megapixels). Webtoon pages are tall strips, rarely wider than 2,000
-pixels, and 65,535 pixels is the tallest a JPEG can be (the side limit
-of the JPEG format; WebP stops at 16,383), so a strip as wide as any
-source serves reaches the tallest JPEG and still fits. Decoded at 4
+pixels, and 65,535 pixels is the side limit of the JPEG format (WebP
+stops at 16,383), so a strip as wide as any source serves and as tall
+as a JPEG file can say still fits. libjpeg, which Pillow reads and
+writes JPEG files with, stops a little lower, at 65,500 pixels a side:
+a page written as JPEG with a longer side is scaled down to fit (see
+downloader/formats/images.py). Decoded at 4
 bytes per pixel, as Pillow and Qt hold an RGBA page, the largest
 accepted page takes 512 MiB, which bounds what one decode can claim.
 Pillow's own default (about 89 megapixels, a warning only; an error at
@@ -22,15 +25,20 @@ bytes per pixel) is lower still.
 
 Importing this module also sets Pillow's process-wide limit to the
 same value, so an image opened through Pillow anywhere else (a library,
-a script) is held to it too: Pillow warns above the limit and refuses
-an image above twice it.
+a script) is held to it too: Pillow refuses an image above it.
 """
+
+import warnings
 
 from PIL import Image
 
 MAX_PAGE_PIXELS = 2048 * 65535
 
 Image.MAX_IMAGE_PIXELS = MAX_PAGE_PIXELS
+# Pillow only warns between the limit and twice the limit, and Python
+# prints that warning with the path of the library. As an error it is
+# caught in open_image and reported like every other refusal.
+warnings.simplefilter("error", Image.DecompressionBombWarning)
 
 
 class ImageTooLargeError(ValueError):

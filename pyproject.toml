@@ -10,8 +10,10 @@ name = "memanga"
 dynamic = ["version"]
 description = "Automatic manga downloader with Kindle support"
 readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE"]
+# MeManga is MIT; the wheel also carries the interface's fonts, which are
+# under the SIL Open Font License 1.1 with their licence texts.
+license = "MIT AND OFL-1.1"
+license-files = ["LICENSE", "memanga/gui/assets/fonts/OFL-*.txt"]
 authors = [{name = "meellm"}]
 # 3.10: the oldest Python the code runs on. It uses dataclass `slots` and
 # `kw_only` (config.py) and typing.TypeGuard (state_stores/trackers.py),
@@ -29,7 +31,7 @@ keywords = [
     "pdf",
 ]
 classifiers = [
-    "Development Status :: 4 - Beta",
+    "Development Status :: 5 - Production/Stable",
     "Environment :: Console",
     "Environment :: X11 Applications :: Qt",
     "Intended Audience :: End Users/Desktop",
@@ -67,7 +69,7 @@ dependencies = [
 #
 # The desktop app. The default install is the CLI only, for servers,
 # containers and scheduled checks.
-gui = ["PySide6>=6.5.0"]
+gui = ["PySide6>=6.8.0.2"]
 # The GUI tests and the desktop build need the app's Qt runtime.
 dev = [
     "memanga[gui]",
@@ -112,7 +114,7 @@ Releases = "https://github.com/meellm/MeManga/releases"
 # would not be seen. The release downloads are the windowed app.
 [project.scripts]
 memanga = "memanga.cli:main"
-memanga-gui = "memanga.gui:launch_gui"
+memanga-gui = "memanga.gui:main"
 
 # Which versions requirements/*.txt pin: each package at its newest
 # release that fits the bounds above, as PyPI was at `resolve-at` (UTC),
@@ -182,10 +184,19 @@ version = {attr = "memanga.__version__"}
 [tool.setuptools.packages.find]
 include = ["memanga*"]
 
-# The desktop app's icon set. Built packages leave out non-Python files
-# that are not listed here.
+# The desktop app's icon set, and the Qt Quick interface: its QML files
+# and the fonts it ships with their licences. Built packages leave out
+# non-Python files that are not listed here.
 [tool.setuptools.package-data]
-"memanga.gui" = ["assets/icon/*.png"]
+"memanga.gui" = [
+    "assets/icon/*.png",
+    "assets/fonts/*.ttf",
+    "assets/fonts/*.txt",
+    "qml/*.qml",
+    "qml/**/*.qml",
+    "qml/**/qmldir",
+    "qml/**/*.svg",
+]
 
 # Code quality checks (#289). With the dev install, from the repository
 # root:

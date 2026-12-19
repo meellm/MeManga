@@ -206,6 +206,13 @@ class TestCompletionCommand:
         assert run_cli("completion", "bash") == 0
         assert "--gui" not in capsys.readouterr().out
 
+    def test_help_loads_the_script_with_eval(self, run_cli, capsys):
+        # `source <(...)` reads nothing on the bash that macOS ships.
+        assert run_cli("completion", "--help") == 0
+        out = capsys.readouterr().out
+        assert 'eval "$(memanga completion bash)"' in out
+        assert "source <(" not in out
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # `list` / `ls` — show the library
@@ -545,14 +552,18 @@ class TestSetStatusCommand:
         assert self._status(config) == "plan"
 
     def test_set_warns_with_edit_replacement(self, run_cli, config, capsys):
-        # Issue #348: `set` still works for one release, with the exact
-        # `edit` command on stderr and stdout unchanged.
+        # Issue #348: `set` still works, with the exact `edit` command on
+        # stderr and stdout unchanged. The warning names no release.
         self._seed(config)
         capsys.readouterr()
         assert run_cli("set", "#1", "on-hold") == 0
         captured = capsys.readouterr()
         assert "deprecated" in captured.err
         assert "memanga edit '#1' --status on-hold" in captured.err
+        assert ("warning: 'memanga set' is deprecated; use: memanga edit "
+                "'#1' --status on-hold") in captured.err.splitlines()
+        assert "removed" not in captured.err
+        assert "next release" not in captured.err
         assert "deprecated" not in captured.out
         assert "on-hold" in captured.out
         assert self._status(config) == "on-hold"
@@ -576,7 +587,8 @@ class TestSetStatusCommand:
     def test_set_help_still_works(self, run_cli, capsys):
         assert run_cli("set", "--help") == 0
         out = " ".join(capsys.readouterr().out.split())
-        assert "Deprecated: use 'memanga edit TARGET --status STATUS'" in out
+        assert "Deprecated: use 'memanga edit TARGET --status STATUS' instead." in out
+        assert "removed" not in out
 
     def test_update_help_names_edit(self, run_cli, capsys):
         assert run_cli("update", "--help") == 0
@@ -1019,6 +1031,7 @@ class TestCheckCommand:
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **kw: sent.append(kw["pdf_path"].name))
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
 
         rc = run_cli("check", "--download", *argv)
         return rc, sent, before[0], capsys.readouterr().err
@@ -1059,6 +1072,47 @@ class TestCheckCommand:
         assert rc == 0
         assert sent == [f"71.{fmt}", f"72.{fmt}"]
         assert "can't be sent to Kindle" not in before + after
+
+    def test_check_says_when_the_keyring_did_not_answer(
+            self, run_cli, config, monkeypatch, tmp_path, capsys):
+        # A saved password the keyring did not give is not "not configured":
+        # the chapter is saved, kept for a later send, and the run says why.
+        from memanga import cli
+        from memanga.config import APP_PASSWORD_UNREAD, AppPasswordUnread
+
+        config.set("delivery.mode", "email")
+        config.set("delivery.output_format", "pdf")
+        config.set("email.kindle_email", "reader@example.com")
+        config.set("email.sender_email", "sender@example.com")
+        config.set("manga", [{"title": "Vinland Saga", "status": "reading",
+                              "source": "primary.test",
+                              "url": "https://primary.test/vs"}])
+        config.save()
+        chapter = types.SimpleNamespace(
+            number="71", title="", url="https://primary.test/c/71",
+            source="primary.test", is_backup=False)
+        path = tmp_path / "71.pdf"
+        path.write_bytes(b"data")
+        sent = []
+
+        def unread(cfg):
+            raise AppPasswordUnread(APP_PASSWORD_UNREAD)
+
+        monkeypatch.setattr(cli, "check_for_updates", lambda *a, **k: [chapter])
+        monkeypatch.setattr(cli, "download_chapter", lambda *a, **k: path)
+        monkeypatch.setattr(cli, "send_to_kindle", lambda **kw: sent.append(kw))
+        monkeypatch.setattr(cli, "delivery_app_password", unread)
+        capsys.readouterr()
+
+        rc = run_cli("check", "--download")
+
+        assert rc == cli.EXIT_PARTIAL
+        assert sent == []
+        assert cli.state.is_chapter_downloaded("Vinland Saga", "71")
+        record = cli.state.failures.get_undelivered("Vinland Saga")["71"]
+        assert record["error"] == APP_PASSWORD_UNREAD
+        captured = capsys.readouterr()
+        assert APP_PASSWORD_UNREAD in " ".join((captured.out + captured.err).split())
 
     def test_backup_success_in_email_mode_sends_before_marking_downloaded(
             self, run_cli, config, monkeypatch, tmp_path):
@@ -1107,6 +1161,7 @@ class TestCheckCommand:
         monkeypatch.setattr(cli, "download_chapter", fake_download)
         monkeypatch.setattr(cli, "send_to_kindle", fake_send_to_kindle)
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
 
         rc = run_cli("check", "--auto", "--quiet")
 
@@ -1171,6 +1226,7 @@ class TestCheckCommand:
         monkeypatch.setattr(cli, "download_chapter", fake_download)
         monkeypatch.setattr(cli, "send_to_kindle", fake_send_to_kindle)
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
 
         rc = run_cli("check", "--auto", "--quiet")
 
@@ -1523,6 +1579,25 @@ class TestConfigActions:
         assert run_cli("config", "get", "email.smtp_port") == 0
         assert capsys.readouterr().out == "465\n"
 
+    @pytest.mark.parametrize("key,value,stored,printed", [
+        ("reader.read_online", "false", False, "false\n"),
+        ("gui.reader_view_mode", "double", "double", "double\n"),
+        ("gui.view_mode", "list", "list", "list\n"),
+    ])
+    def test_set_desktop_layout_and_online_keys(self, run_cli, capsys, key,
+                                                value, stored, printed):
+        # Unset, `get` prints an empty line; `set` stores the typed value
+        # where the desktop app reads it.
+        from memanga.config import Config
+        assert run_cli("config", "get", key) == 0
+        assert capsys.readouterr().out == "\n"
+        assert run_cli("config", "set", key, value) == 0
+        value_now = Config().get(key)
+        assert value_now == stored and type(value_now) is type(stored)
+        capsys.readouterr()
+        assert run_cli("config", "get", key) == 0
+        assert capsys.readouterr().out == printed
+
     def test_set_smtp_tls(self, run_cli, config, capsys):
         # Issue #366.
         assert run_cli("config", "get", "email.smtp_tls") == 0
@@ -1590,6 +1665,9 @@ class TestConfigActions:
         ("email.kindle_scope", "some"),
         ("partial_chapters.threshold_percent", "150"),
         ("delivery.mode", "fax"),
+        ("reader.read_online", "maybe"),
+        ("gui.reader_view_mode", "webtoon"),
+        ("gui.view_mode", "table"),
     ])
     def test_set_invalid_value_does_not_write(self, run_cli, config_path,
                                               capsys, key, value):
@@ -1731,6 +1809,13 @@ class TestConfigActions:
         assert "Your library has 2 manga" in out
         assert "keeps that" in out
 
+    def test_wizard_asks_for_the_sender_email(self, run_cli, monkeypatch,
+                                              config, tty):
+        # Any SMTP account can send, not only Gmail.
+        prompts = self._run_wizard_email(run_cli, monkeypatch)
+        assert "Sender email" in prompts
+        assert "Sender Gmail" not in prompts
+
     def test_wizard_can_choose_every_manga(self, run_cli, monkeypatch,
                                            config, tty):
         self._run_wizard_email(run_cli, monkeypatch, scope_answer="2")
@@ -1787,6 +1872,21 @@ class TestConfigActions:
         assert run_cli("config", "set", "email.app_password") == 1
         assert "stdin" in capsys.readouterr().err
         assert keyring_store == {}
+
+    def test_secret_prompt_input_ends(self, run_cli, config, tty, monkeypatch,
+                                      capsys, keyring_store):
+        # Ctrl+D at the hidden prompt: a short message, no traceback.
+        from memanga import cli
+
+        def end_of_input(*a, **k):
+            raise EOFError
+        monkeypatch.setattr(cli.Prompt, "ask", end_of_input)
+        assert run_cli("config", "set", "email.app_password") == 1
+        captured = capsys.readouterr()
+        assert captured.err.endswith("error: input closed; stopped.\n")
+        assert "Traceback" not in captured.out + captured.err
+        assert keyring_store == {}
+        assert not config.get("email.app_password")
 
     def test_get_secret_unset_prints_empty_line(self, run_cli, capsys):
         assert run_cli("config", "get", "email.app_password") == 0
@@ -2009,6 +2109,10 @@ class TestConfigActions:
             def starttls(self, **k):
                 calls.append(("starttls",))
 
+            def auth(self, mechanism, authobject, **kwargs):
+                # The login below is faked and never calls it.
+                raise AssertionError("unexpected AUTH command")
+
             def login(self, user, password):
                 calls.append(("login", user, password))
 
@@ -2145,9 +2249,9 @@ class TestSourcesCommand:
         assert "nhentai.net" in domains
         rows = {source["domain"]: source for source in payload["sources"]}
         assert rows["mangadex.org"]["search_status"] == "Included in search"
-        assert rows["bato.to"]["search_status"] == "Not searched (unreliable)"
-        assert rows["bato.to"]["search_skip"]["reason"] == "unreliable"
-        assert rows["bato.to"]["searchable"] is False
+        assert rows["mangatown.com"]["search_status"] == "Not searched (unreliable)"
+        assert rows["mangatown.com"]["search_skip"]["reason"] == "unreliable"
+        assert rows["mangatown.com"]["searchable"] is False
         assert rows["manga18fx.com"]["template"]
         assert rows["manga18fx.com"]["searchable"] is False
         assert rows["manga18fx.com"]["search_status"] == "Not searched (template)"
@@ -2169,7 +2273,7 @@ class TestSourcesCommand:
         # Saved under an alias, as a library entry on an old domain would.
         for _ in range(3):
             state.update_source_health("asuracomic.net", False, error_msg="HTTP 503")
-        state.update_source_health("bato.to", False, error_msg="timed out")
+        state.update_source_health("mangatown.com", False, error_msg="timed out")
         state.save()
 
     def test_json_reports_saved_health(self, run_cli, capsys, seeded_health):
@@ -2181,7 +2285,7 @@ class TestSourcesCommand:
         assert asura["status"] == "error"
         assert asura["domain"] == "asuracomic.net"
         assert asura["error_count"] == 3
-        assert rows["bato.to"]["health"]["status"] == "warning"
+        assert rows["mangatown.com"]["health"]["status"] == "warning"
         assert rows["nhentai.net"]["health"] is None
         # Existing keys stay as they were.
         assert rows["mangadex.org"]["search_status"] == "Included in search"
@@ -2193,16 +2297,16 @@ class TestSourcesCommand:
     def test_health_filter(self, run_cli, capsys, seeded_health):
         assert set(self._json(run_cli, capsys, "--health", "ok")) == {"mangadex.org"}
         assert set(self._json(run_cli, capsys, "--health", "error",
-                              "--health", "warning")) == {"asurascans.com", "bato.to"}
+                              "--health", "warning")) == {"asurascans.com", "mangatown.com"}
         unknown = self._json(run_cli, capsys, "--health", "unknown")
         assert "nhentai.net" in unknown
-        assert not {"mangadex.org", "asurascans.com", "bato.to"} & set(unknown)
+        assert not {"mangadex.org", "asurascans.com", "mangatown.com"} & set(unknown)
 
     def test_search_filter(self, run_cli, capsys):
         included = self._json(run_cli, capsys, "--search", "included")
         skipped = self._json(run_cli, capsys, "--search", "not-searched")
         assert "mangadex.org" in included and "mangadex.org" not in skipped
-        assert "bato.to" in skipped and "bato.to" not in included
+        assert "mangatown.com" in skipped and "mangatown.com" not in included
         assert all(r["searchable"] for r in included.values())
         assert not any(r["searchable"] for r in skipped.values())
 
@@ -2211,9 +2315,9 @@ class TestSourcesCommand:
         assert set(self._json(run_cli, capsys, "mangadex")) == {"mangadex.org"}
 
     def test_filters_combine(self, run_cli, capsys, seeded_health):
-        assert self._json(run_cli, capsys, "bato", "--search", "included") == {}
-        assert set(self._json(run_cli, capsys, "bato", "--health", "warning",
-                              "--search", "not-searched")) == {"bato.to"}
+        assert self._json(run_cli, capsys, "mangatown", "--search", "included") == {}
+        assert set(self._json(run_cli, capsys, "mangatown", "--health", "warning",
+                              "--search", "not-searched")) == {"mangatown.com"}
 
     def test_bad_filter_value_is_usage_error(self, run_cli):
         assert run_cli("sources", "--health", "broken") == 2
@@ -4655,6 +4759,7 @@ class TestFailedSubcommands:
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **kwargs: sent.append(kwargs["pdf_path"]))
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
 
         assert run_cli("failed", "retry") == 0
         assert sent == [backup_path]
@@ -4878,6 +4983,7 @@ class TestSendPending:
         ])
         config.save()
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
 
     @pytest.fixture
     def pending(self, cli_state, tmp_path):
@@ -4952,7 +5058,7 @@ class TestSendPending:
         config.set("email.smtp_timeout", 9)
         config.save()
         lookups, calls = [], []
-        monkeypatch.setattr(cli, "get_app_password",
+        monkeypatch.setattr(cli, "delivery_app_password",
                             lambda cfg: lookups.append(cfg) or "pw")
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **kw: calls.append(kw))
@@ -5212,6 +5318,7 @@ class TestSendChapters:
         ])
         config.save()
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
 
     @pytest.fixture
     def saved(self, cli_state, downloads):
@@ -5795,6 +5902,25 @@ class TestSetupCommand:
         assert run_cli("setup", "--install-browsers") == 0
         assert calls == [[sys.executable, "-m", "playwright", "install", "chromium"]]
         assert "Downloaded and started" in capsys.readouterr().out
+
+    def test_end_of_input_at_the_download_question_is_a_no(self, run_cli, monkeypatch,
+                                                           capsys, no_installer):
+        from memanga import cli, doctor
+        monkeypatch.setattr(doctor, "_probe_browsers", self._probe({"firefox"}))
+        monkeypatch.setattr("memanga.cli._stdin_is_tty", lambda: True)
+        asked = []
+
+        def end_of_input(prompt, *a, **k):
+            asked.append(prompt)
+            raise EOFError
+        monkeypatch.setattr(cli.Confirm, "ask", end_of_input)
+        assert run_cli("setup") == 1
+        captured = capsys.readouterr()
+        assert len(asked) == 1 and "Download the Playwright chromium" in str(asked[0])
+        assert "--install-browsers" in captured.out
+        assert "Setup is not complete" in captured.out
+        assert "Traceback" not in captured.out + captured.err
+        assert no_installer == []
 
     def test_no_install_flag(self, run_cli, monkeypatch, capsys, no_installer):
         from memanga import doctor
@@ -6564,6 +6690,38 @@ class TestExitCodes:
         assert "Interrupted" in captured.err
         assert captured.out == ""
 
+    def test_end_of_input_at_remove_question_exits_1(self, run_cli, config,
+                                                     monkeypatch, capsys):
+        from memanga import cli
+
+        self._seed(config, "Kept")
+        monkeypatch.setattr(cli, "_stdin_is_tty", lambda: True)
+
+        def end_of_input(*a, **k):
+            raise EOFError
+        monkeypatch.setattr(cli.Confirm, "ask", end_of_input)
+        capsys.readouterr()
+        assert run_cli("remove", "Kept") == 1
+        captured = capsys.readouterr()
+        assert captured.err.endswith("error: input closed; stopped.\n")
+        assert "Traceback" not in captured.out + captured.err
+        assert [m["title"] for m in config.get("manga", [])] == ["Kept"]
+
+    def test_end_of_input_saves_marked_state(self, run_cli, isolated_home,
+                                             monkeypatch, capsys):
+        from memanga import cli
+        from memanga.state import State
+
+        def _input_ends(args):
+            cli.state.add_notification("info", "Marked before the input ended")
+            raise EOFError
+        monkeypatch.setattr(cli, "cmd_list", _input_ends)
+        assert run_cli("list") == 1
+        assert "error: input closed; stopped." in capsys.readouterr().err
+        saved = State(config_dir=isolated_home / ".config" / "memanga")
+        assert [n["message"] for n in saved.get_notifications()] == [
+            "Marked before the input ended"]
+
     def test_console_script_targets_wrapped_main(self):
         # Issue #234: the installed `memanga` script must enter through
         # main(), which owns the Ctrl-C handling, not _main().
@@ -6689,6 +6847,40 @@ class TestCheckExitCodes:
         assert run_cli("check", "--auto") == 1
         err = capsys.readouterr().err
         assert "HTTP 503" in err and "boom" in err
+
+    def test_end_of_input_at_download_question_ends_the_run(
+            self, run_cli, seeded, fake_download, monkeypatch, capsys):
+        from memanga import cli
+
+        self._updates(monkeypatch, {"Alpha": ["1"], "Beta": ["2"]})
+        monkeypatch.setattr(cli, "_stdin_is_tty", lambda: True)
+        asked = []
+
+        def end_of_input(prompt, *a, **k):
+            asked.append(str(prompt))
+            raise EOFError
+        monkeypatch.setattr(cli.Confirm, "ask", end_of_input)
+        capsys.readouterr()
+        assert run_cli("check") == 1
+        captured = capsys.readouterr()
+        # The run ends at the first question; Beta is not asked about.
+        assert len(asked) == 1
+        assert captured.err.endswith("error: input closed; stopped.\n")
+        assert "Unexpected error" not in captured.out + captured.err
+        assert "Traceback" not in captured.out + captured.err
+
+    def test_eof_error_outside_the_question_is_that_series_error(
+            self, run_cli, seeded, fake_download, monkeypatch, capsys):
+        # Cut-off data raises EOFError too (gzip, bz2, lzma, zipfile); only
+        # the end of input at the download question ends the run.
+        self._updates(monkeypatch, {"Alpha": EOFError("cut-off data"),
+                                    "Beta": ["1"]})
+        capsys.readouterr()
+        assert run_cli("check", "--auto") == 3
+        captured = capsys.readouterr()
+        assert "Unexpected error: cut-off data" in captured.err
+        assert "1/1 chapters downloaded" in captured.out
+        assert "input closed" not in captured.err
 
     def test_deferral_ends_that_manga_only_and_exits_3(
             self, run_cli, seeded, monkeypatch, tmp_path, capsys):
@@ -6908,6 +7100,7 @@ class TestChapterCheckpoint:
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **kw: sent.append(kw["pdf_path"].name))
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
         return sent
 
     @staticmethod
@@ -6930,18 +7123,28 @@ class TestChapterCheckpoint:
             lambda manga, number, *a, **k: self._chapter(
                 number, "backup.test", is_backup=True))
 
-    @pytest.mark.parametrize("route", ["primary", "backup", "partial"])
+    @pytest.mark.parametrize(
+        "route", ["primary", "backup", "partial", "only_on_backup"])
     def test_check_records_each_chapter_before_the_next(
             self, run_cli, library, sent, isolated_home, monkeypatch,
-            tmp_path, route):
+            tmp_path, capsys, route):
         from memanga import cli
-        from memanga.downloader import DownloaderError
+        from memanga.downloader import ChapterWithSource, DownloaderError
+        from memanga.scrapers.base import Chapter
 
         if route == "partial":
             library.set("partial_chapters.enabled", True)
             library.set("partial_chapters.threshold_percent", 10)
             library.save()
         self._two_new_chapters(monkeypatch)
+        if route == "only_on_backup":
+            # Chapter 71 was found on the backup source alone.
+            only_on_backup = ChapterWithSource(
+                Chapter(number="71", url="https://backup.test/c/71"),
+                "backup.test", "https://backup.test/vs", is_backup=True)
+            monkeypatch.setattr(
+                cli, "check_for_updates",
+                lambda *a, **k: [only_on_backup, self._chapter("72")])
         seen = []
 
         def fake_download(manga, chapter, *a, **k):
@@ -6950,7 +7153,7 @@ class TestChapterCheckpoint:
             if chapter.number == "72":
                 seen.append(self._on_disk(isolated_home))
                 return path
-            if route == "primary":
+            if route in ("primary", "only_on_backup"):
                 return path
             if not chapter.is_backup:
                 raise DownloaderError("primary incomplete",
@@ -6978,6 +7181,9 @@ class TestChapterCheckpoint:
         partial = disk.get_partial_chapter(self.TITLE, "71")
         assert (partial is not None) is (route == "partial")
         assert disk.get_failed_chapters(self.TITLE) == {}
+        if route in ("backup", "only_on_backup"):
+            assert entry["source"] == "backup.test"
+            assert "Saved from backup: backup.test-71.pdf" in capsys.readouterr().out
 
     def test_failed_retry_records_each_chapter_before_the_next(
             self, run_cli, config, state, isolated_home, monkeypatch,
@@ -7242,6 +7448,7 @@ class TestCheckModes:
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **k: rec["email"].append(k["pdf_path"]))
         monkeypatch.setattr(cli, "get_app_password", lambda cfg: "x")
+        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "x")
         monkeypatch.setattr(cli, "_find_chapter_on_backup", lambda *a, **k: None)
         monkeypatch.setattr(cli, "restart_browsers", _restart)
         monkeypatch.setattr(cli.Confirm, "ask", _prompt)
@@ -8455,6 +8662,15 @@ class TestPathOpen:
         out = capsys.readouterr().out
         assert "Print the download folder of a manga" in out
         assert "Open the download folder of a manga" in out
+
+    def test_only_open_mentions_opening_the_folder(self):
+        from memanga import cli
+        [commands] = [a for a in cli.build_parser()._actions if a.dest == "command"]
+        path_text = commands.choices["path"].description
+        open_text = commands.choices["open"].description
+        assert "opened" not in path_text
+        assert "or it has no download folder yet;" in path_text
+        assert "or the folder could not be opened;" in open_text
 
 
 # ─────────────────────────────────────────────────────────────────────────

@@ -4,7 +4,9 @@ The fixtures in fixtures/playwright_html/weebcentral_*.html are either
 sanitized excerpts of real pages captured 2026-10-28 (search, series
 before/after "Show All Chapters", reader) or clearly labelled SYNTHETIC
 pages for edge cases that were not seen live. Excerpts keep a few rows /
-pages of each list, not the whole page.
+pages of each list, not the whole page. weebcentral_full_list_as_served.html
+keeps the full-chapter-list row shape read 2026-12-18, before any script
+runs, with made-up chapter ids.
 
 No browser runs here. ``_DomPage`` exposes a parsed fixture through the
 small part of Playwright's page API the scraper uses, and the scraper's
@@ -71,7 +73,11 @@ class _Element:
         return self._el.get(name)
 
     def inner_text(self):
-        return "\n".join(_visible_text(self._el))
+        return self._page.joiner.join(_visible_text(self._el))
+
+    def query_selector(self, selector):
+        found = self._el.select_one(selector)
+        return _Element(found, self._page) if found is not None else None
 
     def click(self, timeout=None):
         self._page.clicks.append(self._el.get_text(" ", strip=True))
@@ -104,10 +110,14 @@ class _Locator:
 
 
 class _DomPage:
-    def __init__(self, html, title="", url=BASE, after_click=None):
+    """``inline=True``: text pieces join with spaces, as innerText renders a
+    fragment loaded without the site's stylesheet (every row on one line)."""
+
+    def __init__(self, html, title="", url=BASE, after_click=None, inline=False):
         self.url = url
         self._title = title
         self.after_click = after_click
+        self.joiner = " " if inline else "\n"
         self.clicks = []
         self.closed = False
         self.load(html)
@@ -373,6 +383,47 @@ class TestChapters:
         # One entry per number, ascending; the first upload of 2 wins.
         assert _numbers(chapters) == ["0", "1", "1.5", "2"]
         assert chapters[-1].url.endswith("/SYN0000002A")
+
+
+    def test_fragment_as_served_titles_are_names_only(self, scraper, load_fixture):
+        # Loaded without the site's script, the fragment shows the "Last
+        # Read" label and the raw timestamp on the chapter's line.
+        page = _page(load_fixture, "weebcentral_full_list_as_served.html",
+                     inline=True)
+        assert "Last Read" in page.query_selector_all(
+            'a[href*="/chapters/"]')[0].inner_text()
+
+        chapters = scraper._collect_chapters(page)
+
+        assert [c.title for c in chapters] == [
+            "Chapter 38", "Chapter 37", "Chapter 1"]
+        assert _numbers(chapters) == ["38", "37", "1"]
+        assert not any("Last Read" in c.title or "T17:" in c.title
+                       for c in chapters)
+
+    @pytest.mark.parametrize("text", [
+        "Chapter 38 Last Read 2024-09-07T17:04:15.717343Z",
+        "Chapter 38 2024-09-07T17:04:15.717343Z",
+        "Chapter 38\n7h",
+    ])
+    def test_row_without_name_element_is_cut(self, scraper, text):
+        page = _DomPage(f'<a href="/chapters/SYN00000038">{text}</a>')
+
+        chapter, = scraper._collect_chapters(page)
+
+        assert chapter.title == "Chapter 38"
+        assert chapter.number == "38"
+
+    def test_name_with_subtitle_is_kept_whole(self, scraper):
+        page = _DomPage(
+            '<a href="/chapters/SYN0000125"><span class="grow">'
+            '<span>Chapter 12.5 Extra</span><span>Last Read</span></span>'
+            '<time>2024-09-07T17:04:15.717343Z</time></a>', inline=True)
+
+        chapter, = scraper._collect_chapters(page)
+
+        assert chapter.title == "Chapter 12.5 Extra"
+        assert chapter.number == "12.5"
 
 
 # ──────────────────────────────────────────────────────────────────────

@@ -6,9 +6,243 @@ All notable changes are recorded here. Format loosely follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-19
+
+### Added
+- The desktop app has a new interface. The main pages are tabs in the
+  title bar (**Library**, **Search**, **Downloads**, **Sources** and
+  **Settings**), and the bell next to **Add manga** opens
+  **Notifications**. On Linux with X11, MeManga draws its own title bar
+  and window buttons by default; on Windows, macOS and Wayland the
+  system's title bar stays the default. **Settings → General → Use the
+  system title bar** (`gui.native_title_bar`) switches between the two
+  from the next start. On macOS the menu bar has the usual **MeManga**,
+  **File** and **Window** menus.
+- Read online: a chapter that is not downloaded opens from its source
+  while you are online. Nothing is saved to the download folder, and
+  **Download this chapter** in the reader downloads it. **Settings →
+  Reader → Read online without downloading** (`reader.read_online`) turns
+  it off; it is on by default.
+- **Add manga** opens on **Find it for me**: type a series' name, and
+  MeManga looks it up on the sources, picks the most complete one as
+  primary and a second one as backup. **Paste a link** takes an address as
+  before.
+- A chapter's menu on a series' page has **Mark as read**, **Mark as
+  unread** and **Mark previous as read**, each with **Undo**, and **Mark
+  all read** is above the list.
+- **Check for updates** under **Scraper updates**, on the **Sources** page
+  and in **Settings → Advanced**, asks GitHub for the latest MeManga
+  release. It runs only when you choose it.
+- Settings has a **Reader** tab. Closing MeManga with unsaved settings
+  asks first, and **Reset to defaults** asks before it resets and keeps
+  your library, download folder, accounts and blocked groups. **Settings →
+  About** shows the Playwright version and, in a downloaded app, the
+  build's commit and date.
+- **Link** on a series' **Trackers** card searches AniList or MyAnimeList
+  for the series' title and lists the entries found; **Enter the id or
+  page address instead** links without a search. **Import…** in
+  **Settings → Trackers** shows a tracker list before adding it.
+- The window opens at its last size and place. On Wayland the system
+  places it, so only the size and the maximised state come back.
+- New shortcuts in the main window: **Ctrl+1** to **Ctrl+5** open the
+  pages, **Ctrl+N** opens **Add manga**, **F5** or **Ctrl+R** checks for
+  new chapters, **Ctrl+S** saves the settings, and the mouse's Back button
+  goes back.
+- `memanga config set` and `config get` accept `gui.view_mode`,
+  `gui.reader_view_mode` and `reader.read_online`.
+- The desktop app writes `runtime.log` on every start on macOS and Linux
+  too, not only on Windows.
+
 ### Changed
+- The desktop app needs PySide6 6.8.0.2 or newer (the `gui` extra). With
+  an older PySide6 the app exits with the version it found and the command
+  that installs a newer one. After an upgrade from pip, run
+  `pip install --upgrade "memanga[gui]"`; with pipx,
+  `pipx install --force "memanga[gui]"`. The desktop downloads include
+  their own Qt and need nothing.
+- The main areas moved from the sidebar to the tabs in the title bar, and
+  the reader's settings from **Settings → Advanced → Reader** to
+  **Settings → Reader**. The **Downloads** page shows running downloads,
+  the ones waiting under **Up next** and the **History** on one page
+  instead of three tabs. **Re-check health** on the Sources page is now
+  **Recheck all**.
+- The first time the **Sources** page is opened in the desktop app with
+  this version, it turns the sources labelled adult off once. Turn them
+  on again on that page; after that they stay as you set them.
+- `memanga set` is not removed. It stays deprecated and keeps working, and
+  its warning and help no longer announce a removal; use
+  `memanga edit TITLE --status STATUS`.
+- Command-line wording: the completion help shows
+  `eval "$(memanga completion bash)"`, the setup asks for the **Sender
+  email**, and counts read correctly ("1 day", "2 series").
 - CI runs the macOS core tests on Intel, pull requests included, and
   re-runs a failed release or CI run whose failed jobs never got a runner.
+
+### Removed
+- The earlier desktop interface. The new one replaces all of it.
+- Unused internal names left from the earlier desktop interface (text
+  constants in `memanga/gui/tracker_texts.py` and
+  `memanga/gui/tracker_import_texts.py`, `GuiWorker.calculate_storage`,
+  `memanga.gui._check_playwright_browsers`) and the test doubles that
+  shipped inside the package. None was part of the documented interface
+  (`memanga.api`).
+- The bato.to source. The site has closed. A series that still points
+  there fails its check; give it another source with `memanga edit` or
+  in **Edit series**.
+
+### Fixed
+- The reader opens only the file that belongs to the chapter. A chapter
+  whose file is missing no longer opens, marks as read or removes the file
+  of a neighbouring chapter, and linked files and files outside the
+  download folder are not opened.
+- A series cannot be renamed while one of its chapters is queued or still
+  downloading, including a cancelled download that has not stopped yet.
+- Removing a series cancels only its own downloads. Removing "Re" used to
+  cancel the chapters of "Re:Zero" too.
+- A chapter saved as a folder of images gets a safe folder name, so a
+  chapter label with `/`, `..` or other characters a file name cannot hold
+  stays one folder inside the series' folder. Folders saved under the old
+  names are still found.
+- A damaged page inside a chapter archive leaves out that page instead of
+  the whole chapter.
+- Keyboard focus and its ring return to the control that opened a menu
+  when the menu closes, with Qt 6.9 and newer.
+- On Windows, Shift+F10 opens the menu of the focused Library card or row
+  and of the focused chapter list, as the Menu key does.
+- After a series is removed from the Library, the keyboard focus moves to
+  the first card, to **All** when the filter shows no card, or to **Add
+  manga** when the library is empty, instead of getting lost. A card that
+  had the focus keeps it when the shelf is refreshed.
+- A Library card menu opened from the keyboard highlights **Continue Ch.
+  N** first when the series has a reading position.
+- Back from the reader, **Pick up where you left off** and the card menu's
+  **Continue** name the chapter just opened.
+- Shift+Tab sent as Tab with Shift, as some on-screen and remote keyboards
+  do, moves backward out of the page tabs and out of switches such as the
+  Library's grid and list switch, instead of forward.
+- With a screen reader running, the chosen filter, status, view, page tab,
+  settings section, theme, language, menu choice and reader layout are
+  read as checked and the others as not checked, and **Fullscreen** in the
+  reader is read as checked while it is on. The current tile of the
+  **Sources** grid is read as selected, and the app password and tracker
+  token fields are read with their label at the start of their
+  description.
+- One notch of a mouse wheel scrolls the pages and the reader by a full
+  step on every system; on Wayland, for example, a notch could move only a
+  few pixels. Touchpads still scroll smoothly; on X11 they can move about
+  half as far as before.
+- A long text without spaces, such as a file path, wraps inside tooltips
+  and notices instead of running out of them.
+- When no usable keyring holds the app password, the notice after saving
+  is shown in full, and the hint under **App password** says that the
+  password is in plain text in the config file and where that file is,
+  also after a restart.
+- A locked system keyring can no longer hang the desktop app, and the app
+  password is read and saved in the background.
+- `memanga doctor` finds the Playwright version in a downloaded app, and
+  `memanga-gui` and the downloaded app honour `--config-dir`.
+- A locked keyring, or one that does not answer, now ends a send with
+  "The app password could not be read" in the desktop app and on the
+  command line, instead of "App password not configured". The chapter
+  stays saved and can be sent again.
+- A wrong email password is reported as "SMTP authentication failed"
+  with the mail server's reply also when the server closes the
+  connection after refusing it, as Gmail does. It used to be reported
+  as a failed connection. A refused password is sent to the server
+  once per attempt, not once per sign-in method.
+- A check records how each source of a series answered, under its own
+  name. A failing primary source no longer shows as working because the
+  backup answered, and a failing backup is shown too.
+- MangaDex covers come from MangaDex's API instead of the page's preview
+  banner, and a banner saved as a cover earlier is replaced.
+- On Windows, saving into a folder that cannot be written now fails at
+  once with "Could not save" instead of hanging, and a refused save no
+  longer leaves a `.tmp` file behind.
+- `memanga doctor`, `memanga cron` and the schedule row in Settings no
+  longer print or log an error trace on a Windows with a display language
+  other than English.
+- On Windows, a command whose output is sent to `NUL` no longer ends
+  with an encoding error after its work is done.
+- MangaBuddy: chapter numbers are read from the chapter names, and the
+  whole chapter list is fetched instead of the newest few. If a series
+  stopped at a wrong, too high chapter number, download the missing
+  chapters with `memanga check TITLE --from N` or from the series' page.
+  Entries that are not named as a numbered chapter, such as notices, side
+  stories and bonus chapters, are not listed, and an entry that covers
+  several chapters, such as "Chapter 1-7", is listed as chapter 1.7.
+- Weeb Central chapter titles no longer end in "Last Read" and a time.
+- A MangaDex series that no longer exists is reported as a failed check
+  instead of as caught up.
+- A chapter that was found only on a backup source is reported and
+  recorded as from the backup.
+- When the backup source fails too, the "Failed" line of `memanga check`
+  names both errors.
+- The desktop app's check counter counts only the series it checks.
+- A page with a side over 65,500 pixels, more than a JPEG file can
+  hold, no longer fails a PDF, EPUB or `jpg` download with "broken data
+  stream when writing image file". The page is scaled down to fit and
+  keeps its shape. `cbz`, `zip` and `png` output keep the full size.
+- A page over the pixel limit is refused without a raw library warning
+  printed in front of the message.
+- The question before switching to another tracker account counts every
+  series whose saved sync details will be rebuilt, including one that
+  holds only a queued update.
+- A tracker whose sign-in was kept in the sign-in file is reported as
+  "sign-in not found" when that file is missing or does not hold the
+  sign-in and no keyring can be read, so `memanga tracker status` and the
+  desktop app ask for a new sign-in instead of reporting an unreadable
+  keyring.
+- `memanga tracker import --apply` given a folder says that it is not a
+  regular file on Windows too.
+- `memanga setup` no longer ends with an error trace when the input ends
+  at the browser download question; that is taken as a no.
+- Ending the input at a question (Ctrl+D, or Ctrl+Z then Enter on Windows)
+  stops the command with "error: input closed; stopped." instead of a
+  Python traceback. `memanga check` no longer reports the series as failed
+  and asks about the next one.
+- `memanga watch --help` shows the `--jitter` default as `0s`, and
+  `memanga path --help` no longer mentions opening the folder.
+- In the reader, a reading key pressed while **Retry** has the keyboard
+  focus no longer leaves the keyboard without a target when the page or
+  the chapter changes; the keys keep turning and scrolling. **Home** on
+  the first page of a paged layout shows the top of that page.
+- MangaFire works again. The site changed its interface on 2026-12-17,
+  and searches, chapter lists and downloads from mangafire.to failed with
+  "HTTP 404". A series saved from MangaFire needs no change; its chapter
+  links are renewed at the next check.
+- Comix works on its new domains. The site is leaving comix.to; MeManga
+  now searches it on comix.li and accepts series addresses on comix.li,
+  comix.st and comix.ws. A series saved with a comix.to address needs no
+  change.
+- A Weeb Central outage is reported as a failed source. A check used to
+  say "No new chapters", and a search showed no results, while the site
+  answered with an error page.
+- `runtime.log` keeps the lines written by a second start of the
+  desktop app that was refused because the app is already running.
+  The running app used to write over them.
+- The counts beside the filter chips are easier to read in the light theme.
+
+### Security
+- The reader reads at most a fixed number of bytes from each file inside a
+  chapter archive, whatever size the archive declares, accepts only stored
+  and deflated members, and refuses EPUB metadata that declares entities.
+- A cover is downloaded only over `http` or `https`, up to 10 MiB and
+  through at most 5 redirects. The download is given up when more than
+  30 seconds have passed, checked each time a part of it arrives.
+- `crash.log` masks personal details the way the other logs do, and an
+  error that ends a background thread is written there.
+
+### Known issues
+- Windows: while a screen reader or another accessibility tool is running, memory use grows with use; restarting MeManga frees it.
+- Email: messages are sent without a `Date` or `Message-ID` header and
+  without a text part, so a mail provider may file them as spam.
+- Comix: the chapter list of a long series can take several minutes to
+  load. `memanga search` waits for it when it counts chapters;
+  `--no-chips` skips the counts.
+- MyAnimeList: on the command line, a sign-in with a code that is no
+  longer valid may end with the technical message `(invalid_request)`.
+  Nothing is changed; start the sign-in again.
+- Tooltips appear at once instead of after a short delay.
 
 ## [0.6.0] - 2026-12-07
 
@@ -1370,7 +1604,8 @@ The oldest tagged and published release is v0.2.0, so this changelog
 starts there. Earlier work, including the untagged version 0.1.0, is in
 the git history.
 
-[Unreleased]: https://github.com/meellm/MeManga/compare/v0.6.0...main
+[Unreleased]: https://github.com/meellm/MeManga/compare/v1.0.0...main
+[1.0.0]: https://github.com/meellm/MeManga/compare/v0.6.0...v1.0.0
 [0.6.0]: https://github.com/meellm/MeManga/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/meellm/MeManga/compare/v0.4.4...v0.5.0
 [0.4.4]: https://github.com/meellm/MeManga/compare/v0.4.3...v0.4.4

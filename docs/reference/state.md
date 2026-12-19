@@ -34,7 +34,11 @@ says where the config folder is; `state.json` is next to `config.yaml`.
 | `state.json.corrupt-…` | A copy of a `state.json` that could not be read. MeManga never deletes it. |
 | `tracker_tokens.json` | Tracker sign-ins, only when there is no usable system keyring. Readable by you only, never backed up or exported. |
 | `error-details/` | The full text of long error messages in the desktop app's notifications, for the newest 20 of them. |
-| `diagnostics.log` | Diagnostic messages, only when you start MeManga with `--log-file`. |
+| `diagnostics.log` | Diagnostic messages, only when you start MeManga with `--log-file`. Older messages move to `diagnostics.log.1` to `diagnostics.log.3`, up to 1 MB each. |
+| `runtime.log` | What the desktop app reports while it runs. The three starts before are kept as `runtime.log.1` to `runtime.log.3`. |
+| `crash.log`, `memanga.log` | The other log files; see [Log files](../guide/troubleshooting#log-files). |
+| `covers/` | The desktop app's cover cache. |
+| `MOVED.txt` | Only in the old `~/.config/memanga` folder after MeManga moved its files to the new config folder. It names the new folder. |
 | `memanga.lock` | Shows that a MeManga process is working with these files. |
 
 ## Safety copies and export files
@@ -93,7 +97,8 @@ still run. Fix the file, or go back to `config.yaml.bak` as described above.
 
 ### Export
 
-- **Desktop app:** Settings → Advanced → Import / Export → **Export**.
+- **Desktop app:** Settings → Advanced → Data → Library backup →
+  **Export**.
 - **Command line:** `memanga export FILE`. Without a file name it writes
   `memanga_export.json` in the current folder. `memanga export -` writes
   to standard output instead.
@@ -136,7 +141,7 @@ A shortened example with one series:
 
 ### Import and merge
 
-- **Desktop app:** **Import (Merge)**.
+- **Desktop app:** **Import (merge)**.
 - **Command line:** `memanga import FILE`, or `memanga import -` to read
   standard input.
 
@@ -165,7 +170,7 @@ on both sides:
 
 ### Import and replace
 
-- **Desktop app:** **Import (Replace)**. It replaces right away, without
+- **Desktop app:** **Import (replace)**. It replaces right away, without
   asking again: export your current library first.
 - **Command line:** `memanga import --replace FILE`. It asks before it
   replaces anything; `--yes` answers for you.
@@ -214,7 +219,9 @@ conversion. For `state.json` it is currently `1`.
   `2026-11-16T08:30:00.123456+00:00`, so that records from different
   computers can be compared.
 - **Chapters** are text, as the source names them: `"12"`, `"10.5"` or
-  `"3 Part 1"`. Lists of chapters are kept in chapter order.
+  `"3 Part 1"`. `downloaded` and `external_chapters` are kept in chapter
+  order; `read_chapters` is in the order the chapters were marked read,
+  until an import merges it.
 - **Series** are keyed by their exact title in your library. Renaming a
   series moves its state and its download history to the new title.
 
@@ -259,8 +266,8 @@ history, so adding it again later continues where it was. `memanga remove
 | Field | Type | What it holds |
 |---|---|---|
 | `read_chapters` | list of chapters | Chapters marked as read, in the reader, in the chapter list or with `memanga read` and `memanga unread`. |
-| `reading_progress` | object | `last_chapter`, the chapter last opened in the reader, and `last_read`, when. The desktop app's Continue reading uses it. |
-| `reader_positions` | object | By chapter: where reading stopped inside it, as `mode` (the reader layout), `updated_at` and `page_index` or `scroll_ratio` (0 to 1). Removed when the chapter is finished or marked read. |
+| `reading_progress` | object | `last_chapter`, the chapter last opened in the reader, and `last_read`, when. The card at the top of the desktop app's Library uses it. |
+| `reader_positions` | object | By chapter: where reading stopped inside it, as `mode` (the reader layout), `updated_at`, `page_index`, `page_count` and, in continuous scroll, `scroll_ratio` and `page_offset` (each 0 to 1). Removed when the chapter is finished or marked read. |
 | `external_chapters` | list of chapters | Chapters you marked as read somewhere else. They are not downloaded. |
 | `read_elsewhere_upto` | number | Progress a tracker reported: chapters up to this number were read elsewhere. They become `external_chapters` once the chapter list is known. |
 

@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
+import threading
 
 import pytest
 import requests
 
 from memanga import __version__
-from memanga.scrapers.base import BaseScraper
+from memanga.scrapers.base import BaseScraper, request_scope
 
-from memanga.scrapers.mangadex import MangaDexScraper
+from memanga.scrapers.mangadex import (_REPORT_URL, _REPORTS, USER_AGENT, MangaDexScraper,
+                                       _Reports)
 
 # What these tests run on saved or canned site responses; read by
 # python -m memanga.source_docs for the sources docs.
@@ -87,6 +90,49 @@ class TestSessionHeaders:
             other.session.close()
 
 
+class TestCover:
+    """The cover comes from the API; the page's og:image is a link banner
+    (og.mangadex.org), not the cover."""
+
+    ID = "11111111-1111-1111-1111-111111111111"
+
+    def test_the_cover_art_of_the_series(self, scraper, monkeypatch):
+        asked = []
+
+        def _get_json(url, **kwargs):
+            asked.append((url, kwargs))
+            return {"data": {"id": self.ID, "relationships": [
+                {"type": "author", "id": "a"},
+                {"type": "cover_art", "attributes": {"fileName": "vol1.png"}}]}}
+
+        monkeypatch.setattr(scraper, "_get_json", _get_json)
+        assert scraper.get_cover_url(f"https://mangadex.org/title/{self.ID}/blue-lock") == \
+            f"https://uploads.mangadex.org/covers/{self.ID}/vol1.png.512.jpg"
+        assert asked == [(f"https://api.mangadex.org/manga/{self.ID}",
+                          {"params": {"includes[]": ["cover_art"]}})]
+
+    @pytest.mark.parametrize("answer", [
+        {"data": {"relationships": [{"type": "author"}]}},
+        {"data": {"relationships": [{"type": "cover_art", "attributes": {}}]}},
+        {"result": "error"},
+        RuntimeError("HTTP 503"),
+    ])
+    def test_no_cover_is_none_never_the_page_image(self, scraper, monkeypatch, answer):
+        def _get_json(url, **kwargs):
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        monkeypatch.setattr(scraper, "_get_json", _get_json)
+        monkeypatch.setattr(scraper, "_get_html",
+                            lambda url: pytest.fail("the page's og:image was read"))
+        assert scraper.get_cover_url(f"https://mangadex.org/title/{self.ID}") is None
+
+    def test_an_address_without_a_series_asks_nothing(self, scraper, monkeypatch):
+        monkeypatch.setattr(scraper, "_get_json", lambda *a, **k: pytest.fail("asked"))
+        assert scraper.get_cover_url("https://mangadex.org/foo/x") is None
+
+
 class TestExtractIDs:
     def test_manga_id(self, scraper):
         assert scraper._extract_manga_id(
@@ -151,6 +197,99 @@ class TestGetChapters:
     def test_invalid_manga_url_raises(self, scraper):
         with pytest.raises(ValueError):
             scraper.get_chapters("https://mangadex.org/foo/x")
+
+
+class TestUnknownSeries:
+    """The feed of an unknown series answers 200 with no items, like an
+    empty one; only the series lookup tells them apart."""
+
+    MANGA_ID = "11111111-2222-4333-8444-555555555555"
+    URL = f"https://mangadex.org/title/{MANGA_ID}"
+    LOOKUP = f"https://api.mangadex.org/manga/{MANGA_ID}"
+
+    @staticmethod
+    def _http_error(status):
+        response = requests.Response()
+        response.status_code = status
+        return requests.HTTPError(f"{status} error", response=response)
+
+    def _serve(self, monkeypatch, scraper, feed, lookup):
+        requested = []
+
+        def fake_json(url, *a, **k):
+            requested.append(url)
+            if url.endswith("/feed"):
+                return feed
+            assert url == self.LOOKUP
+            if isinstance(lookup, Exception):
+                raise lookup
+            return lookup
+
+        monkeypatch.setattr(scraper, "_get_json", fake_json)
+        return requested
+
+    def test_empty_feed_and_lookup_404_is_an_error(self, monkeypatch, scraper):
+        self._serve(monkeypatch, scraper, {"result": "ok", "data": [], "total": 0},
+                    self._http_error(404))
+        with pytest.raises(ValueError, match="MangaDex has no series at this address."):
+            scraper.get_chapters(self.URL)
+
+    def test_empty_feed_of_a_real_series_is_empty(self, monkeypatch, scraper):
+        requested = self._serve(monkeypatch, scraper, {"data": []},
+                                {"result": "ok", "data": {"id": self.MANGA_ID}})
+        assert scraper.get_chapters(self.URL) == []
+        assert requested[-1] == self.LOOKUP
+
+    @pytest.mark.parametrize("failure", [
+        "503", requests.Timeout("timed out"), requests.ConnectionError("down"),
+    ])
+    def test_failed_lookup_keeps_the_empty_list(self, monkeypatch, scraper, failure):
+        error = self._http_error(503) if failure == "503" else failure
+        self._serve(monkeypatch, scraper, {"data": []}, error)
+        assert scraper.get_chapters(self.URL) == []
+
+    def test_feed_with_items_sends_no_lookup(self, monkeypatch, scraper,
+                                             load_json_fixture):
+        requested = self._serve(monkeypatch, scraper,
+                                load_json_fixture("mangadex", "feed.json"),
+                                pytest.fail)
+        assert scraper.get_chapters(self.URL)
+        assert self.LOOKUP not in requested
+
+    def test_feed_of_only_external_chapters_sends_no_lookup(self, monkeypatch, scraper):
+        external = {"data": [{"id": "ext-1", "attributes": {
+            "chapter": "1", "externalUrl": "https://example.com/1", "pages": 0},
+            "relationships": []}]}
+        requested = self._serve(monkeypatch, scraper, external, pytest.fail)
+        assert scraper.get_chapters(self.URL) == []
+        assert self.LOOKUP not in requested
+
+    def test_404_lookup_is_sent_once_through_the_session(self, scraper):
+        """A 404 is not retried: one feed request, one lookup."""
+        seen = []
+
+        class Serve(requests.adapters.BaseAdapter):
+            def send(self, request, **kwargs):
+                seen.append(request.url.split("?")[0])
+                response = requests.Response()
+                if request.url.split("?")[0].endswith("/feed"):
+                    response.status_code = 200
+                    response._content = b'{"result":"ok","data":[],"total":0}'
+                else:
+                    response.status_code = 404
+                    response._content = b'{"result":"error"}'
+                response.request = request
+                response.url = request.url
+                return response
+
+            def close(self):
+                pass
+
+        scraper.session.trust_env = False
+        scraper.session.mount("https://", Serve())
+        with pytest.raises(ValueError, match="no series at this address"):
+            scraper.get_chapters(self.URL)
+        assert seen == [f"{self.LOOKUP}/feed", self.LOOKUP]
 
 
 class TestGetPages:
@@ -229,6 +368,35 @@ class TestGroupCreditAndRemoval:
         assert scraper.data_saver is True
         assert scraper.removed_group_ids == {"group-a"}
 
+    def test_downloader_reads_the_choices_of_a_given_config_folder(
+            self, scraper, config, tmp_path):
+        from memanga.config import Config
+        from memanga.downloader import _configure_mangadex
+        from memanga.state import State
+
+        library = Config(config_dir=tmp_path / "library")
+        library.set("mangadex.data_saver", True)
+        library.set("mangadex.removed_group_ids", ["group-b"])
+        library.save()
+        config.set("mangadex.data_saver", False)
+        config.set("mangadex.removed_group_ids", ["group-a"])
+        config.save()
+
+        # No state: the folder given.
+        _configure_mangadex(scraper, config_dir=library.config_dir)
+        assert scraper.data_saver is True
+        assert scraper.removed_group_ids == {"group-b"}
+        # A state's folder wins over the one given.
+        _configure_mangadex(scraper, State(config_dir=config.config_dir),
+                            config_dir=library.config_dir)
+        assert scraper.data_saver is False
+        assert scraper.removed_group_ids == {"group-a"}
+        # Neither: the default folder.
+        _configure_mangadex(scraper, State(config_dir=library.config_dir))
+        _configure_mangadex(scraper)
+        assert scraper.data_saver is False
+        assert scraper.removed_group_ids == {"group-a"}
+
 
 NODE = "https://node1.mangadex.network"
 
@@ -247,6 +415,15 @@ def _ok(content=b"image bytes"):
     return response
 
 
+@pytest.fixture
+def reports_sent_at_once(monkeypatch):
+    """The report sender posts at once on the calling thread, through
+    whatever ``requests.post`` the test put in place."""
+    monkeypatch.setattr(_REPORTS, "submit",
+                        lambda report: _Reports._send(requests.post, report))
+
+
+@pytest.mark.usefixtures("reports_sent_at_once")
 class TestImageReports:
     def test_success_reports_cache_bytes_and_duration(self, scraper, monkeypatch, tmp_path):
         response = requests.Response()
@@ -400,6 +577,167 @@ class TestImageReports:
         assert fetched == [old_url] * 3 + [new_url]
         assert [(r["url"], r["success"]) for r in reports] == [
             (old_url, False)] * 3 + [(new_url, True)]
+
+
+class _CancelInPause:
+    """A cancel event that is set the moment the spacing pause waits on
+    it; records the seconds asked for."""
+
+    def __init__(self):
+        self.waits = []
+
+    def is_set(self):
+        return bool(self.waits)
+
+    def wait(self, seconds=None):
+        self.waits.append(seconds)
+        return True
+
+
+@pytest.mark.usefixtures("reports_sent_at_once")
+class TestImageCancel:
+    @pytest.fixture
+    def watched(self, scraper, monkeypatch):
+        """No sleep, request, report or node refresh may happen; the
+        spacing clock is put back afterwards."""
+        import time
+
+        calls = {"get": [], "reports": [], "refreshed": []}
+        monkeypatch.setattr(time, "sleep", lambda s: pytest.fail(f"slept {s} s"))
+        monkeypatch.setattr(scraper.session, "get",
+                            lambda url, **k: calls["get"].append(url) or _ok())
+        monkeypatch.setattr(requests, "post",
+                            lambda url, **k: calls["reports"].append(k["json"]))
+        monkeypatch.setattr(scraper, "_refresh_node",
+                            lambda *a: calls["refreshed"].append(a))
+        last = scraper._last_request
+        yield calls
+        scraper._last_request = last
+
+    def test_a_cancel_before_the_call_sends_nothing(self, scraper, watched, tmp_path):
+        cancel = threading.Event()
+        cancel.set()
+        path = tmp_path / "page.png"
+        with request_scope(cancel=cancel):
+            assert scraper.download_image(f"{NODE}/data/hash/page.png", path) is False
+        assert watched == {"get": [], "reports": [], "refreshed": []}
+        assert not path.exists()
+
+    def test_a_cancel_in_the_spacing_pause_sends_nothing(self, scraper, watched, tmp_path):
+        import time
+
+        cancel = _CancelInPause()
+        scraper._last_request = time.time()
+        url = f"{NODE}/data/hash/page.png"
+        with request_scope(cancel=cancel):
+            assert scraper.download_image(url, tmp_path / "page.png") is False
+        assert len(cancel.waits) == 1 and 0 < cancel.waits[0] <= scraper._rate_limit
+        assert watched == {"get": [], "reports": [], "refreshed": []}
+        # The rate lock was let go: the next page under a new scope is sent.
+        scraper._last_request = 0.0
+        with request_scope(cancel=threading.Event()):
+            assert scraper.download_image(url, tmp_path / "page.png") is True
+        assert watched["get"] == [url] and len(watched["reports"]) == 1
+        assert watched["refreshed"] == []
+
+
+class TestReportSender:
+    """The page worker only queues its report; one daemon thread sends
+    them, a full backlog drops them, a failure is only logged."""
+
+    @pytest.fixture
+    def reports(self, monkeypatch):
+        fresh = _Reports()
+        monkeypatch.setattr("memanga.scrapers.mangadex._REPORTS", fresh)
+        return fresh
+
+    def test_the_image_hands_its_report_over_and_posts_nothing(self, scraper, reports,
+                                                               monkeypatch, tmp_path):
+        started = []
+        monkeypatch.setattr(reports, "_start", lambda: started.append(True))
+
+        def no_post(*a, **k):
+            pytest.fail("a report was posted on the page worker")
+
+        monkeypatch.setattr(requests, "post", no_post)
+        monkeypatch.setattr(requests.Session, "post", no_post)
+        monkeypatch.setattr(scraper.session, "get", lambda *a, **k: _ok())
+        url = f"{NODE}/data/hash/page.png"
+        path = tmp_path / "page.png"
+        assert scraper.download_image(url, path) is True
+        assert path.read_bytes() == b"image bytes"
+        report = reports._queue.get_nowait()
+        assert (report["url"], report["success"], report["bytes"]) == (
+            url, True, len(b"image bytes"))
+        assert reports._queue.empty() and started == [True]
+
+    def test_a_silent_report_service_never_holds_the_caller(self, reports, monkeypatch):
+        entered, release, drained = threading.Event(), threading.Event(), threading.Event()
+        sent = []
+
+        def send(post, report):
+            sent.append(report)
+            entered.set()
+            release.wait(5)
+            if len(sent) == 2:
+                drained.set()
+
+        monkeypatch.setattr(reports, "_send", send)
+        try:
+            reports.submit({"n": 1})
+            thread = reports._thread
+            reports.submit({"n": 2})
+            assert entered.wait(5)
+            # The first is on the wire, the second waits; both calls returned.
+            assert sent == [{"n": 1}] and list(reports._queue.queue) == [{"n": 2}]
+            assert reports._thread is thread
+            assert thread.daemon is True and thread.name == "mangadex-reports"
+        finally:
+            release.set()
+        assert drained.wait(5)
+        assert sent == [{"n": 1}, {"n": 2}]
+
+    def test_a_full_backlog_drops_the_report(self, reports, monkeypatch, caplog):
+        monkeypatch.setattr(reports, "_start", lambda: None)
+        for n in range(64):
+            reports.submit({"n": n})
+        with caplog.at_level(logging.DEBUG, logger="memanga.scrapers.mangadex"):
+            assert reports.submit({"n": 64}) is None
+        assert reports._queue.qsize() == 64 and reports._queue.queue[-1] == {"n": 63}
+        assert "MangaDex@Home report dropped" in caplog.text
+
+    def test_a_thread_that_cannot_start_never_raises(self, reports, monkeypatch):
+        def refuse():
+            raise RuntimeError("can't start new thread")
+
+        monkeypatch.setattr(reports, "_start", refuse)
+        assert reports.submit({"n": 1}) is None
+        assert list(reports._queue.queue) == [{"n": 1}]
+
+    def test_send_posts_the_report_and_only_logs_a_failure(self, caplog):
+        calls = []
+        assert _Reports._send(lambda url, **k: calls.append((url, k)), {"n": 1}) is None
+        assert calls == [(_REPORT_URL, {"json": {"n": 1},
+                                        "headers": {"User-Agent": USER_AGENT},
+                                        "timeout": 5})]
+
+        def refuse(*a, **k):
+            raise requests.ConnectionError("no answer")
+
+        with caplog.at_level(logging.DEBUG, logger="memanga.scrapers.mangadex"):
+            assert _Reports._send(refuse, {"n": 2}) is None
+        assert "MangaDex@Home report failed: no answer" in caplog.text
+
+    def test_a_failing_hand_over_keeps_the_image(self, scraper, reports, monkeypatch,
+                                                 tmp_path):
+        def fail(report):
+            raise RuntimeError("no sender")
+
+        monkeypatch.setattr(reports, "submit", fail)
+        monkeypatch.setattr(scraper.session, "get", lambda *a, **k: _ok())
+        path = tmp_path / "page.png"
+        assert scraper.download_image(f"{NODE}/data/hash/page.png", path) is True
+        assert path.read_bytes() == b"image bytes"
 
 
 def test_cover_fallback_uses_versioned_api_identity(monkeypatch):

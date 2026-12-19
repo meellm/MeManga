@@ -19,6 +19,155 @@ import pytest
 
 
 # ─────────────────────────────────────────────────────────────────────────
+# Temp files of a save: a refused folder fails at once, never loops
+# ─────────────────────────────────────────────────────────────────────────
+
+
+def _exclusive_creates(monkeypatch_context, refuse_first=None, refuse_all=None):
+    """Patch os.open (inside an active monkeypatch context) so new-file
+    creates can be refused; returns the list of create calls seen."""
+    import os
+    real_open = os.open
+    creates = []
+
+    def spy(path, flags, *args, **kwargs):
+        if flags & os.O_EXCL:
+            creates.append(path)
+            if refuse_all is not None:
+                raise refuse_all
+            if refuse_first is not None and len(creates) == 1:
+                raise refuse_first
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch_context.setattr(os, "open", spy)
+    return creates
+
+
+class TestTempFiles:
+    @pytest.mark.parametrize("binary", [False, True])
+    def test_refused_folder_fails_after_one_try(self, tmp_path, monkeypatch,
+                                                binary):
+        from memanga.persist import SaveError, atomic_write_bytes, atomic_write_text
+        target = tmp_path / "config.yaml"
+        target.write_text("old", encoding="utf-8")
+        refused = PermissionError(errno.EACCES, "Permission denied")
+        with monkeypatch.context() as m:
+            creates = _exclusive_creates(m, refuse_all=refused)
+            with pytest.raises(SaveError) as caught:
+                if binary:
+                    atomic_write_bytes(target, b"new")
+                else:
+                    atomic_write_text(target, "new")
+        assert len(creates) == 1
+        assert caught.value.errno == errno.EACCES
+        assert "Permission denied" in str(caught.value)
+        assert target.read_text(encoding="utf-8") == "old"
+        assert [p.name for p in tmp_path.iterdir()] == ["config.yaml"]
+
+    def test_existing_name_is_tried_again(self, tmp_path, monkeypatch):
+        from memanga.persist import atomic_write_text
+        target = tmp_path / "config.yaml"
+        with monkeypatch.context() as m:
+            creates = _exclusive_creates(
+                m, refuse_first=FileExistsError(errno.EEXIST, "File exists"))
+            atomic_write_text(target, "new")
+        assert len(creates) == 2
+        assert target.read_text(encoding="utf-8") == "new"
+        assert [p.name for p in tmp_path.iterdir()] == ["config.yaml"]
+
+    def test_gives_up_after_a_bounded_number_of_names(self, tmp_path,
+                                                      monkeypatch):
+        from memanga import persist
+        taken = FileExistsError(errno.EEXIST, "File exists")
+        with monkeypatch.context() as m:
+            creates = _exclusive_creates(m, refuse_all=taken)
+            with pytest.raises(FileExistsError):
+                persist.create_temp_file(tmp_path)
+        assert len(creates) == persist._TEMP_TRIES
+
+    def test_temp_file_name_and_place(self, tmp_path):
+        import os
+        from memanga.persist import create_temp_file
+        fd, path = create_temp_file(tmp_path, prefix=".x.")
+        os.close(fd)
+        assert os.path.dirname(path) == str(tmp_path)
+        name = os.path.basename(path)
+        assert name.startswith(".x.") and name.endswith(".tmp")
+
+    @pytest.mark.skipif(__import__("os").name == "nt",
+                        reason="POSIX permission bits")
+    def test_temp_file_is_owner_only(self, tmp_path):
+        import os
+        import stat as stat_mod
+        from memanga.persist import create_temp_file
+        fd, path = create_temp_file(tmp_path)
+        try:
+            assert stat_mod.S_IMODE(os.fstat(fd).st_mode) == 0o600
+        finally:
+            os.close(fd)
+
+    @pytest.mark.skipif(__import__("os").name == "nt",
+                        reason="POSIX permission bits")
+    def test_read_only_folder_fails_at_once(self, tmp_path):
+        import os
+        from memanga.persist import SaveError, atomic_write_text
+        if os.geteuid() == 0:
+            pytest.skip("root can write into a read-only folder")
+        folder = tmp_path / "cfg"
+        folder.mkdir()
+        target = folder / "config.yaml"
+        target.write_text("old", encoding="utf-8")
+        folder.chmod(0o555)
+        try:
+            with pytest.raises(SaveError):
+                atomic_write_text(target, "new", backup_path=folder / "config.yaml.bak")
+        finally:
+            folder.chmod(0o755)
+        assert target.read_text(encoding="utf-8") == "old"
+        assert [p.name for p in folder.iterdir()] == ["config.yaml"]
+
+    def test_read_only_file_on_windows_leaves_nothing_behind(self, tmp_path,
+                                                             monkeypatch):
+        """A file Windows marks read-only cannot be replaced, and a backup
+        link to it could not be removed again: fail before creating one."""
+        import os
+        from memanga import persist
+        target = tmp_path / "config.yaml"
+        target.write_text("old", encoding="utf-8")
+        before = sorted(p.name for p in tmp_path.iterdir())
+        real_access = os.access
+
+        def access(path, mode, *args, **kwargs):
+            if os.fspath(path) == os.fspath(target):
+                return False
+            return real_access(path, mode, *args, **kwargs)
+
+        with monkeypatch.context() as m:
+            m.setattr(persist, "_on_windows", lambda: True)
+            m.setattr(os, "access", access)
+            creates = _exclusive_creates(m)
+            with pytest.raises(persist.SaveError) as caught:
+                persist.atomic_write_text(target, "new",
+                                          backup_path=tmp_path / "config.yaml.bak")
+        assert creates == []
+        assert caught.value.errno == errno.EACCES
+        assert "Permission denied" in str(caught.value)
+        assert sorted(p.name for p in tmp_path.iterdir()) == before
+        assert target.read_text(encoding="utf-8") == "old"
+
+    @pytest.mark.skipif(__import__("os").name == "nt",
+                        reason="the read-only attribute check is Windows only")
+    def test_read_only_file_off_windows_is_still_replaced(self, tmp_path):
+        from memanga.persist import atomic_write_text
+        target = tmp_path / "config.yaml"
+        target.write_text("old", encoding="utf-8")
+        target.chmod(0o444)
+        atomic_write_text(target, "new", backup_path=tmp_path / "config.yaml.bak")
+        assert target.read_text(encoding="utf-8") == "new"
+        assert (tmp_path / "config.yaml.bak").read_text(encoding="utf-8") == "old"
+
+
+# ─────────────────────────────────────────────────────────────────────────
 # Atomic save — state.json should never be partially written
 # ─────────────────────────────────────────────────────────────────────────
 
@@ -26,18 +175,18 @@ import pytest
 class TestAtomicSave:
     def test_flush_uses_temp_file(self, state, tmp_path, monkeypatch):
         """flush() should write to a .tmp file then rename atomically.
-        We patch tempfile.mkstemp to verify the temp-file pattern."""
-        import tempfile
-        original_mkstemp = tempfile.mkstemp
+        We spy on create_temp_file to verify the temp-file pattern."""
+        from memanga import persist
+        original = persist.create_temp_file
         calls = []
         def _spy(*a, **k):
-            r = original_mkstemp(*a, **k)
+            r = original(*a, **k)
             calls.append((a, k))
             return r
-        monkeypatch.setattr(tempfile, "mkstemp", _spy)
+        monkeypatch.setattr(persist, "create_temp_file", _spy)
         state.add_notification("info", "x")
         state.flush()
-        assert calls, "flush() must use mkstemp for atomic write"
+        assert calls, "flush() must write through a temp file"
 
     def test_save_survives_partial_write(self, state, isolated_home):
         """Even if a previous run died mid-flush leaving a .tmp file

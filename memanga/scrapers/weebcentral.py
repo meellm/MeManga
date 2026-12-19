@@ -166,6 +166,19 @@ class WeebCentralScraper(PlaywrightScraper):
             f"WeebCentral {operation} failed for {target}: {_first_line(error)}"
         )
 
+    @staticmethod
+    def _require_ok(response, what: str) -> None:
+        """Raise when ``response`` is an HTTP error answer.
+
+        An error page that is not a 404 or a challenge (a 5xx, a
+        Cloudflare 52x page) has no chapter or series links, so read as
+        content it would look like an empty series or an empty search.
+        A missing response or status is left alone.
+        """
+        status = getattr(response, "status", None)
+        if isinstance(status, int) and status >= 400:
+            raise WeebCentralError(f"the {what} answered HTTP {status}")
+
     # A second attempt needs at least this much of the caller's budget
     # (on top of STEP_RESERVE_S) to have a real chance of loading a page.
     _RETRY_MIN_S = 15.0
@@ -233,8 +246,8 @@ class WeebCentralScraper(PlaywrightScraper):
             search_url = self._SEARCH_URL_FMT.format(
                 base=self.base_url, q=quote_plus(query),
             )
-            page.goto(search_url, wait_until="domcontentloaded",
-                      timeout=step_timeout_ms(30000))
+            response = page.goto(search_url, wait_until="domcontentloaded",
+                                 timeout=step_timeout_ms(30000))
             # Wait for at least one real series link OR the empty-state
             # render, then snapshot. wait_for_selector returns instantly
             # when the link already exists in the static HTML the
@@ -252,6 +265,7 @@ class WeebCentralScraper(PlaywrightScraper):
             if _looks_like_cloudflare(content, page.title() or ""):
                 # Signal the caller to retry after a warm-up.
                 raise WeebCentralChallengeError("Cloudflare challenge did not clear")
+            self._require_ok(response, "search")
 
             soup = BeautifulSoup(content, "html.parser")
             for link in soup.select('a[href*="/series/"]'):
@@ -369,9 +383,17 @@ class WeebCentralScraper(PlaywrightScraper):
                 if chapter_url in seen_urls:
                     continue
 
-                chapter_text = (link.inner_text() or "").strip()
-                # Drop trailing date that follows on its own line.
-                chapter_text = re.sub(r"\n.*$", "", chapter_text).strip()
+                # The fragment is loaded without the site's script, so the
+                # row's "Last Read" label stays visible and its <time>
+                # holds a raw timestamp: read the name element only.
+                name = link.query_selector("span.grow > span")
+                chapter_text = ((name.inner_text() or "").strip()
+                                if name is not None else "")
+                if not chapter_text:
+                    chapter_text = (link.inner_text() or "").strip()
+                    chapter_text = re.split(
+                        r"\n|\s+Last Read\b|\s+\d{4}-\d{2}-\d{2}T",
+                        chapter_text, maxsplit=1)[0].strip()
 
                 match = re.search(r"chapter[.\s-]*(\d+\.?\d*)",
                                    chapter_text, re.I)
@@ -474,6 +496,7 @@ class WeebCentralScraper(PlaywrightScraper):
             if (getattr(response, "status", None) == 404
                     or self._looks_like_404(page)):
                 raise WeebCentralNotFoundError("series page not found (404)")
+            self._require_ok(response, "chapter list")
 
             chapters = self._collect_chapters(page)
             logger.debug("Found %s chapter links", len(chapters))
@@ -589,7 +612,9 @@ class WeebCentralScraper(PlaywrightScraper):
             raise WeebCentralError(f"not a chapter URL: {chapter_url}")
         _, _, page = self._new_page()
         try:
-            self._goto_cleared(page, images_url, 45000, referer=chapter_url)
+            response = self._goto_cleared(page, images_url, 45000,
+                                          referer=chapter_url)
+            self._require_ok(response, "page list")
             pages = self._collect_page_images(page)
             logger.debug("Found %s pages", len(pages))
             return pages

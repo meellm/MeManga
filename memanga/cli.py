@@ -39,8 +39,8 @@ from .backup import (
 from .config import (CONFIG_DIR_ENV, CONFIG_KEYS, AppPasswordError, Config,
                      ConfigError, UnknownConfigKey, app_password_override,
                      config_key_spec, config_problems, default_config_dir,
-                     default_root_moved, explicit_config_dir,
-                     get_app_password, parse_config_value,
+                     default_root_moved, delivery_app_password,
+                     explicit_config_dir, get_app_password, parse_config_value,
                      plaintext_password_notice, set_app_password)
 from .cron import (CONTAINER_SCHEDULING_TEXT, ScheduleStatus, install_schedule,
                    parse_schedule_time, remove_schedule, running_in_container,
@@ -88,6 +88,10 @@ EXIT_USAGE = 2          # usage error (raised by argparse itself)
 EXIT_PARTIAL = 3        # check / failed retry ran but some chapters failed
 EXIT_INTERRUPTED = 130  # Ctrl-C
 EXIT_TERMINATED = 143   # SIGTERM (128 + 15): cron timeout, service stop
+
+# Printed on stderr, with exit 1, when the input ends at a question
+# (Ctrl+D, or Ctrl+Z then Enter on Windows). Shared with the menu.
+INPUT_CLOSED_MESSAGE = "error: input closed; stopped."
 
 
 def _esc(value) -> str:
@@ -1017,14 +1021,13 @@ def cmd_set_status(args):
     """Set manga status (reading, plan, on-hold, dropped, completed).
 
     Deprecated by issue #348: `edit TARGET --status STATUS` replaces it.
-    Kept for one release, hidden from help and completion; stdout and
+    Still works, hidden from help and completion; stdout and
     exit codes are unchanged so existing scripts keep working.
     """
     import shlex
 
     sys.stderr.write(
-        "warning: 'memanga set' is deprecated and will be removed in the next "
-        "release; use: memanga edit "
+        "warning: 'memanga set' is deprecated; use: memanga edit "
         f"{shlex.quote(args.target)} --status {shlex.quote(args.status)}\n"
     )
     manga_list = config.get("manga", [])
@@ -1639,8 +1642,8 @@ class _ConsoleChapterReporter(ChapterReporter):
 
     def failed(self, outcome):
         _diagnostic(logging.ERROR,
-                    f"     [red]Failed: {_esc(outcome.error)}[/red]",
-                    "Chapter %s: Failed: %s", outcome.chapter, outcome.error)
+                    f"     [red]Failed: {_esc(outcome.message)}[/red]",
+                    "Chapter %s: Failed: %s", outcome.chapter, outcome.message)
 
 
 def _chapter_pipeline(output_format=None, max_retries=DEFAULT_PAGE_RETRIES,
@@ -1676,7 +1679,7 @@ def _chapter_pipeline(output_format=None, max_retries=DEFAULT_PAGE_RETRIES,
         download=download_chapter,
         find_backup=_find_chapter_on_backup,
         send=send_to_kindle,
-        app_password=lambda: get_app_password(config),
+        app_password=lambda: delivery_app_password(config),
     )
 
 
@@ -1940,6 +1943,7 @@ def cmd_check(args):
 
         console.print(f"[dim]Checking:[/dim] [cyan]{_esc(title)}[/cyan]...")
         total_checked += 1
+        asking = False
         
         try:
             force_suspicious = getattr(args, 'force_suspicious', False)
@@ -2039,8 +2043,10 @@ def cmd_check(args):
                     total_unconfirmed += 1
                     continue
                 if not should_download:
+                    asking = True
                     should_download = Confirm.ask(
                         _question(f"     Download {ch_label}?"), default=True)
+                    asking = False
 
                 if not should_download:
                     continue
@@ -2081,6 +2087,10 @@ def cmd_check(args):
                         "%s: Error: %s", title, e)
             total_errored += 1
         except Exception as e:
+            if asking and isinstance(e, EOFError):
+                # The input ended at the download question: that ends the
+                # run (see _run_main); it is not an error of this series.
+                raise
             _diagnostic(logging.ERROR,
                         f"  [red]└─ Unexpected error: {_esc(e)}[/red]",
                         "%s: Unexpected error: %s", title, e)
@@ -2646,7 +2656,7 @@ def cmd_config(args):
             default=config.get("email.kindle_email", "")
         )
         sender_email = Prompt.ask(
-            "Sender Gmail",
+            "Sender email",
             default=config.get("email.sender_email", "")
         )
 
@@ -4415,7 +4425,12 @@ def cmd_setup(args):
                       f"{_esc(result.message)}")
 
     def confirm(question):
-        return Confirm.ask(_question(_esc(question)), default=True)
+        try:
+            return Confirm.ask(_question(_esc(question)), default=True)
+        except EOFError:
+            # The input ended (Ctrl+D, or Ctrl+Z then Enter on Windows): no.
+            console.print()
+            return False
 
     def notify(text):
         console.print(f"[dim]{_esc(text)}[/dim]")
@@ -4486,6 +4501,15 @@ def _run_main():
         _flush_state_on_interrupt()
         err_console.print("\n[dim]Interrupted.[/dim]")
         sys.exit(EXIT_INTERRUPTED)
+    except EOFError:
+        # A question was waiting and the input ended (Ctrl+D, or Ctrl+Z then
+        # Enter on Windows). Ends the command as Ctrl+C does, with exit 1.
+        logger.debug("Input ended at a question", exc_info=True)
+        _flush_state_on_interrupt()
+        console.print()
+        sys.stdout.flush()
+        sys.stderr.write(INPUT_CLOSED_MESSAGE + "\n")
+        sys.exit(EXIT_ERROR)
     except TerminationRequested:
         _flush_state_on_interrupt()
         err_console.print("\n[dim]Terminated.[/dim]")
@@ -4744,11 +4768,10 @@ Examples:
 
     # set: deprecated by issue #348 in favour of `edit TARGET --status`.
     # Registered without help= so it stays out of the command list and the
-    # completion script; it still runs for one release.
+    # completion script; it still runs.
     p_set = subparsers.add_parser(
         "set",
-        description="Deprecated: use 'memanga edit TARGET --status STATUS'. "
-                    "'set' will be removed in the next release.",
+        description="Deprecated: use 'memanga edit TARGET --status STATUS' instead.",
     )
     p_set.add_argument("target", help="Manga title, or #N for its number in 'memanga list'")
     p_set.add_argument("status", choices=VALID_STATUSES, help="New status")
@@ -4787,12 +4810,14 @@ Examples:
         p_mark.set_defaults(func=cmd_read, mark_read=mark_read)
 
     # path / open (issue #357): the manga's download folder.
-    for name, func, help_text, detail in (
+    for name, func, help_text, detail, no_folder in (
         ("path", cmd_path, "Print the download folder of a manga",
          "Only the absolute path is printed to stdout, so scripts can use\n"
-         "it: cd \"$(memanga path TARGET)\"."),
+         "it: cd \"$(memanga path TARGET)\".",
+         "or it has no download folder yet;"),
         ("open", cmd_open, "Open the download folder of a manga in the file manager",
-         "Uses the system file manager (xdg-open on Linux)."),
+         "Uses the system file manager (xdg-open on Linux).",
+         "it has no download folder yet, or the folder could not be opened;"),
     ):
         p_folder = subparsers.add_parser(
             name, help=help_text,
@@ -4801,7 +4826,7 @@ Examples:
                 f"{detail}\n"
                 "Nothing is created; a manga with nothing downloaded yet is an error.\n\n"
                 "Exit codes: 0 success; 1 the manga was not found or is ambiguous,\n"
-                "it has no download folder yet, or the folder could not be opened;\n"
+                f"{no_folder}\n"
                 "2 usage error."
             ),
             formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -4947,7 +4972,7 @@ Examples:
         help="Time between check starts (default: 6h, at least 15m)")
     p_watch.add_argument(
         "--jitter", type=_watch_jitter_arg, default=0, metavar="DURATION",
-        help="Add a random delay of up to DURATION to each wait (default: 0)")
+        help="Add a random delay of up to DURATION to each wait (default: 0s)")
     p_watch.set_defaults(func=cmd_watch)
     
     # sources
@@ -5345,7 +5370,7 @@ Examples:
             "Print a completion script for SHELL to stdout. Only bash is\n"
             "supported for now.\n\n"
             "Load it for the current session, or add the line to ~/.bashrc:\n"
-            "  source <(memanga completion bash)"
+            '  eval "$(memanga completion bash)"'
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )

@@ -14,10 +14,9 @@
 | `mangabuddy.com` | — | — | In search, on by default |
 | `weebcentral.com` | — | — | In search, on by default |
 | `mangakatana.com` | — | — | In search |
-| `bato.to` | `batoto.to` | — | Left out of search |
 | `mangareader.to` | — | — | Left out of search |
 | `manganato.gg` | — | — | Left out of search |
-| `comix.to` | — | — | In search |
+| `comix.to` | `comix.li`, `comix.st`, `comix.ws` | — | In search |
 | `comick.io` | `comick.dev` | — | In search |
 | `mangahub.io` | — | — | In search |
 | `mangahere.cc` | — | — | In search |
@@ -292,9 +291,9 @@
 ## Adult sources
 
 ::: warning Adult content
-26 sources serve adult content. They are all in this section. MeManga does not hide or filter them.
+26 sources serve adult content. They are all in this section. MeManga does not filter their search results.
 
-- **Desktop app:** the default selection includes none of them. The **Sources** page does not mark adult sources, so check this list before you turn a source on.
+- **Desktop app:** the default selection includes none of them. The **Sources** page lists adult sources separately, under **Show adult sources**, and marks those included in search with **18+**.
 - **Command line:** while [`sources.disabled`](./config#sources-disabled) is missing, `memanga search` asks the default selection and the sources in your library. A saved list turns off only the sources on it, so an empty list asks every source that is included in search, and that includes `bluesolo.org`, `dynasty-scans.com`, `e-hentai.org`, `furyosociety.com`, `hentai20.io`, `hentaifox.com`, `hentairead.com`, `imhentai.xxx`, `inmanga.com`, `inventariooculto.com`, `lelscanfr.com`, `mahoushoujobu.com`, `mangahome.com`, `mangarw.com`, `mangavault.lat`, `manytoon.com`, `nhentai.net`, `noranofansub.com`, `punkrecordz.com`, `rakuentranslations.com`, `rawkuma.net`, `rawuwu.net`, `yuri-online.com`. Use `memanga search --source DOMAIN` to ask one source only.
 :::
 

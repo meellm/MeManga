@@ -495,6 +495,24 @@ def test_disconnect_declined(run_cli, cfg_dir, net, keyring, tty, tmp_path, monk
     assert files(cfg_dir) == before and keyring.writes() == []
 
 
+def test_disconnect_input_ends_at_the_question(run_cli, cfg_dir, net, keyring, tty,
+                                               tmp_path, monkeypatch, capsys):
+    set_client(run_cli)
+    assert connect_anilist(run_cli, net, tmp_path) == 0
+    before = files(cfg_dir)
+    keyring.log.clear()
+    capsys.readouterr()
+
+    def end_of_input(*a, **k):
+        raise EOFError
+    monkeypatch.setattr(cli_trackers.Confirm, "ask", end_of_input)
+    assert run_cli("tracker", "disconnect", "anilist") == 1
+    captured = capsys.readouterr()
+    assert captured.err.endswith("error: input closed; stopped.\n")
+    assert "Traceback" not in captured.out + captured.err
+    assert files(cfg_dir) == before and keyring.writes() == []
+
+
 # ── MyAnimeList connect ─────────────────────────────────────────────────
 
 @pytest.fixture
@@ -2013,3 +2031,15 @@ def test_a_fault_in_the_drain_after_read(run_cli, cfg_dir, remote, reading, monk
     if code == 0:
         assert ("Tracker update not sent (internal error: RuntimeError); it stays "
                 "queued.") in err
+
+
+@pytest.mark.parametrize("count, word, text", [
+    (1, "series", "1 series"),
+    (2, "series", "2 series"),
+    (2, "series link", "2 series links"),
+    (1, "day", "1 day"),
+    (2, "day", "2 days"),
+])
+def test_plural(count, word, text):
+    # "series" is its own plural.
+    assert cli_trackers._plural(count, word) == text

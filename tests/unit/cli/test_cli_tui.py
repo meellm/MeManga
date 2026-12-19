@@ -266,6 +266,28 @@ def test_eof_inside_a_command_ends_the_session(drive, cfg_dir, seed):
     assert [m["title"] for m in Config(cfg_dir).get("manga")] == ["Alpha"]
 
 
+def test_eof_at_a_check_question_saves_marked_state(drive, cfg_dir, seed,
+                                                    monkeypatch):
+    from memanga.scrapers.base import Chapter
+    from memanga.state import State
+
+    seed("Alpha")
+
+    def _updates(manga, *a, **k):
+        cli.state.add_notification("info", "Marked before the input ended")
+        return [Chapter(number="1")]
+    monkeypatch.setattr(cli, "check_for_updates", _updates)
+    # Check for new chapters, all reading manga, ask for each chapter,
+    # configured format; the input ends at the first download question.
+    code, out, err = drive("5", "", "2", "")
+    assert code == 1
+    assert "Download Chapter 1?" in out
+    assert err.endswith("error: input closed; stopped.\n")
+    assert "Traceback" not in out + err
+    assert [n["message"] for n in State(config_dir=cfg_dir).get_notifications()] == [
+        "Marked before the input ended"]
+
+
 def test_ctrl_c_inside_a_command_keeps_exit_130(drive, cfg_dir, seed):
     seed("Alpha")
     code, _, err = drive("2", "2", "^C")

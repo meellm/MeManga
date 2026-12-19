@@ -3,7 +3,7 @@ FROM python:3.12-slim
 LABEL org.opencontainers.image.title="MeManga" \
       org.opencontainers.image.description="Automatic manga downloader with Kindle support (CLI)" \
       org.opencontainers.image.source="https://github.com/meellm/MeManga" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="MIT AND OFL-1.1"
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

@@ -4,6 +4,9 @@ mutation, app-password keyring helpers, persistence round-trips."""
 from __future__ import annotations
 
 import sys
+import threading
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -796,6 +799,154 @@ class TestKeyringHelpers:
         # return the empty string (not None — Config never stores None).
         assert get_app_password(config) == ""
 
+    def test_the_test_keyring_is_in_memory(self, config, memory_keyring):
+        from memanga.config import get_app_password, set_app_password, stored_app_password
+        assert stored_app_password(config) == ("", False)
+        assert set_app_password(config, "secret-pw") == "keyring"
+        assert memory_keyring.values == {("memanga", "app_password"): "secret-pw"}
+        assert get_app_password(config) == "secret-pw"
+
+
+class TestUnansweredKeyring:
+    """A keyring that does not answer (a locked collection whose prompt
+    nobody answers): reads and saves end within the wait."""
+
+    WAIT_S = 0.5
+
+    @pytest.fixture
+    def silent_keyring(self, monkeypatch):
+        import keyring
+        from memanga import keyring_access
+        found = SimpleNamespace(release=threading.Event(), deleted=threading.Event(),
+                                calls=[])
+        keyring_access.call(lambda: None, wait=30)  # the keyring thread is up and idle
+
+        def wait_for_release(*args):
+            found.calls.append(args)
+            found.release.wait()
+
+        monkeypatch.setattr(keyring, "get_password", wait_for_release)
+        monkeypatch.setattr(keyring, "set_password", wait_for_release)
+        monkeypatch.setattr(keyring, "delete_password", lambda *args: found.deleted.set())
+        keyring_access.set_default_wait(self.WAIT_S)
+        yield found
+        found.release.set()
+
+    def test_a_read_uses_the_config_file(self, config, silent_keyring):
+        from memanga.config import get_app_password, stored_app_password
+        config.set("email.app_password", "config-pw")
+        started = time.monotonic()
+        assert stored_app_password(config) == ("config-pw", False)
+        assert get_app_password(config) == "config-pw"
+        assert time.monotonic() - started < 5
+        assert len(silent_keyring.calls) == 1  # the second read did not ask again
+
+    def test_a_read_with_nothing_else_is_unread(self, config, silent_keyring):
+        from memanga.config import get_app_password, stored_app_password
+        assert stored_app_password(config) == ("", True)
+        assert stored_app_password(config, prompt=False) == ("", True)
+        assert get_app_password(config) == ""
+
+    def test_a_save_goes_to_the_config_file_and_a_late_write_is_taken_back(
+            self, config, silent_keyring):
+        from memanga.config import set_app_password, stored_app_password
+        assert set_app_password(config, "secret-pw") == "config"
+        config.reload()
+        assert config.get("email.app_password") == "secret-pw"
+        assert stored_app_password(config) == ("secret-pw", False)
+        silent_keyring.release.set()
+        assert silent_keyring.deleted.wait(5)
+
+    def test_store_in_keyring_does_not_wait_forever(self, config, silent_keyring):
+        from memanga.config import store_in_keyring
+        started = time.monotonic()
+        assert store_in_keyring("secret-pw") == "locked"
+        assert time.monotonic() - started < 5
+        assert config.get("email.app_password") == ""  # no config is touched
+        silent_keyring.release.set()
+        assert silent_keyring.deleted.wait(5)  # the late write is taken back
+
+    def test_delivery_says_the_keyring_did_not_answer(self, config, silent_keyring):
+        from memanga.config import (APP_PASSWORD_UNREAD, AppPasswordError,
+                                    AppPasswordUnread, delivery_app_password)
+        with pytest.raises(AppPasswordUnread) as raised:
+            delivery_app_password(config)
+        assert str(raised.value) == APP_PASSWORD_UNREAD
+        assert isinstance(raised.value, AppPasswordError)
+
+    def test_delivery_uses_the_config_file(self, config, silent_keyring):
+        from memanga.config import delivery_app_password
+        config.set("email.app_password", "config-pw")
+        assert delivery_app_password(config) == "config-pw"
+
+
+class TestDeliveryAppPassword:
+    """The password a chapter is sent with, read when it is sent: a saved
+    one the keyring does not give is an error, not "not configured"."""
+
+    @pytest.fixture
+    def failing_keyring(self, monkeypatch):
+        """``keyring.get_password`` raises what ``failing_keyring.error``
+        holds."""
+        import keyring
+        found = SimpleNamespace(error=None)
+
+        def get_password(*args):
+            raise found.error
+        monkeypatch.setattr(keyring, "get_password", get_password)
+        return found
+
+    def test_a_password_in_the_keyring_is_sent(self, config, memory_keyring):
+        from memanga.config import delivery_app_password
+        memory_keyring.values[("memanga", "app_password")] = "keyring-pw"
+        assert delivery_app_password(config) == "keyring-pw"
+
+    def test_nothing_saved_anywhere_is_empty(self, config, memory_keyring):
+        from memanga.config import delivery_app_password
+        assert delivery_app_password(config) == ""
+
+    def test_the_environment_wins_without_a_keyring_read(self, config, monkeypatch):
+        from memanga import keyring_access
+        from memanga.config import delivery_app_password
+
+        def no_read(*args, **kwargs):
+            pytest.fail("the keyring was read")
+        monkeypatch.setattr(keyring_access, "get_password", no_read)
+        monkeypatch.setenv("MEMANGA_SMTP_PASSWORD", "env-pw")
+        assert delivery_app_password(config) == "env-pw"
+
+    def test_an_unusable_override_gives_none_without_raising(self, config, tmp_path,
+                                                            monkeypatch):
+        from memanga.config import delivery_app_password
+        config.set("email.app_password", "config-pw")
+        monkeypatch.setenv("MEMANGA_SMTP_PASSWORD_FILE", str(tmp_path / "missing"))
+        assert delivery_app_password(config) == ""
+
+    def test_a_locked_keyring_is_unread(self, config, failing_keyring):
+        from keyring.errors import KeyringLocked
+        from memanga.config import (APP_PASSWORD_UNREAD, AppPasswordUnread,
+                                    delivery_app_password, stored_app_password)
+        failing_keyring.error = KeyringLocked("Failed to unlock the collection!")
+        assert stored_app_password(config) == ("", True)
+        with pytest.raises(AppPasswordUnread) as raised:
+            delivery_app_password(config)
+        assert str(raised.value) == APP_PASSWORD_UNREAD
+        # A password in the config file is used all the same.
+        config.set("email.app_password", "config-pw")
+        assert stored_app_password(config) == ("config-pw", False)
+        assert delivery_app_password(config) == "config-pw"
+
+    def test_another_keyring_error_counts_as_none(self, config, failing_keyring):
+        from memanga.config import delivery_app_password, stored_app_password
+        failing_keyring.error = RuntimeError("no backend")
+        assert stored_app_password(config) == ("", False)
+        assert delivery_app_password(config) == ""
+
+    def test_the_unread_text_is_not_masked_in_logs(self):
+        from memanga.config import APP_PASSWORD_UNREAD
+        from memanga.output import redact
+        assert redact(APP_PASSWORD_UNREAD) == APP_PASSWORD_UNREAD
+
 
 class TestAppPasswordStorage:
     """Issue #247: the plaintext fallback is reported, and the password
@@ -826,6 +977,62 @@ class TestAppPasswordStorage:
         assert set_app_password(config, "secret-pw") == "keyring"
         assert config.get("email.app_password") == ""
         assert keyring_store == {("memanga", "app_password"): "secret-pw"}
+
+    def test_store_in_keyring_says_kept(self, keyring_store):
+        from memanga.config import store_in_keyring
+        assert store_in_keyring("secret-pw") == "kept"
+        assert keyring_store == {("memanga", "app_password"): "secret-pw"}
+
+    def test_store_in_keyring_says_unusable(self, broken_keyring):
+        from memanga.config import store_in_keyring
+        assert store_in_keyring("secret-pw") == "unusable"
+
+    def test_a_discarding_keyring_is_unusable(self, monkeypatch):
+        import keyring
+        from memanga.config import store_in_keyring
+        monkeypatch.setattr(keyring, "set_password", lambda s, u, p: None)
+        monkeypatch.setattr(keyring, "get_password", lambda s, u: None)
+        assert store_in_keyring("secret-pw") == "unusable"
+
+    def test_store_in_keyring_says_locked(self, monkeypatch):
+        import keyring
+        from keyring.errors import KeyringLocked
+        from memanga.config import store_in_keyring
+
+        def locked(*args):
+            raise KeyringLocked("Failed to unlock the collection!")
+        monkeypatch.setattr(keyring, "set_password", locked)
+        assert store_in_keyring("secret-pw") == "locked"
+
+    def test_record_clears_the_plain_copy_when_kept(self, config, monkeypatch):
+        from memanga.config import record_app_password
+        config.set("email.app_password", "old-plain")
+        config.save()
+        assert record_app_password(config, "secret-pw", True) == "keyring"
+        config.reload()
+        assert config.get("email.app_password") == ""
+        # Without a plain copy the config file is not written.
+        saves = []
+        monkeypatch.setattr(config, "save", lambda *a, **k: saves.append(1))
+        assert record_app_password(config, "secret-pw", True) == "keyring"
+        assert saves == []
+
+    def test_record_writes_the_config_when_not_kept(self, config):
+        from memanga.config import record_app_password
+        assert record_app_password(config, "secret-pw", False) == "config"
+        config.reload()
+        assert config.get("email.app_password") == "secret-pw"
+
+    @pytest.mark.parametrize("kept", [True, False])
+    def test_record_raises_what_the_save_raises(self, config, monkeypatch, kept):
+        from memanga.config import record_app_password
+        config.set("email.app_password", "old-plain")
+
+        def fail(*args, **kwargs):
+            raise OSError("disk full")
+        monkeypatch.setattr(config, "save", fail)
+        with pytest.raises(OSError):
+            record_app_password(config, "secret-pw", kept)
 
     def test_keyring_failure_falls_back_to_config(self, config, broken_keyring):
         from memanga.config import get_app_password, set_app_password
@@ -1085,8 +1292,12 @@ class TestConfigKeys:
         from memanga.config import CONFIG_KEYS, Config, config_value_problem
         cfg = Config()
         # Issue #345: no default on purpose; unset keeps "all" for configs
-        # that already used email delivery.
-        unset = {"email.kindle_scope"}
+        # that already used email delivery. The title bar: unset is the
+        # system's own default, true and false are the user's choice.
+        # The layouts and online reading: unset until the desktop app or
+        # `config set` writes them.
+        unset = {"email.kindle_scope", "gui.native_title_bar",
+                 "gui.view_mode", "gui.reader_view_mode", "reader.read_online"}
         for key in CONFIG_KEYS:
             if key in unset:
                 assert cfg.get(key) is None, key
@@ -1468,6 +1679,9 @@ class TestReaderOptionKeys:
         ("reader.strip_width", "window", "window"),
         ("reader.page_gap", "small", "small"),
         ("reader.click_zones", "no", False),
+        ("reader.read_online", "off", False),
+        ("gui.reader_view_mode", "double", "double"),
+        ("gui.view_mode", "list", "list"),
     ])
     def test_set_accepts_valid_values(self, key, text, expected):
         from memanga.config import parse_config_value
@@ -1482,6 +1696,9 @@ class TestReaderOptionKeys:
         ("reader.strip_width", "huge"),
         ("reader.page_gap", "large"),
         ("reader.click_zones", "sometimes"),
+        ("reader.read_online", "maybe"),
+        ("gui.reader_view_mode", "webtoon"),
+        ("gui.view_mode", "table"),
     ])
     def test_set_refuses_invalid_values(self, key, text):
         from memanga.config import parse_config_value

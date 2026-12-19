@@ -1,8 +1,9 @@
 """Source metadata contracts shared by search, CLI, GUI and docs."""
 
 from memanga.scrapers import (DEFAULT_ENABLED_SOURCES, POPULAR_SOURCES,
-                              SCRAPERS, list_supported_sources)
-from memanga.scrapers.catalog import SEARCH_SKIPS, source_catalog
+                              SCRAPERS, list_supported_sources, scraper_key)
+from memanga.scrapers.catalog import (DOMAIN_FOLLOWS, SEARCH_SKIPS,
+                                      source_catalog)
 from memanga.search import BROKEN_SEARCH_SOURCES
 
 
@@ -11,7 +12,7 @@ def test_search_skips_preserve_legacy_set_and_registered_domains():
         "mangareader.to",
         "mangatown.com", "www.mangatown.com",
         "manhwa18.cc", "mangafreak.me", "mangafreak.ws",
-        "ww2.mangafreak.me", "bato.to", "batoto.to", "hiperdex.com",
+        "ww2.mangafreak.me", "hiperdex.com",
         "mangago.me", "www.mangago.me", "asuracomic.net",
         "asuratoon.com", "lectormangass.net", "mangabolt.com",
         "truemanga.com", "mangamonk.com", "mangahub.us",
@@ -45,6 +46,18 @@ def test_catalog_covers_supported_domains_once():
     assert len(domains) == len(set(domains))
     assert set(domains) == set(list_supported_sources())
     assert rows[0].domain == "mangadex.org"
+
+
+def test_comix_lists_its_new_domains_under_the_ranked_one():
+    rows = {row.domain: row for row in source_catalog()}
+    assert set(rows["comix.to"].aliases) == {"comix.li", "comix.st",
+                                             "comix.ws"}
+
+
+def test_followed_domains_belong_to_the_same_scraper():
+    for new, old in DOMAIN_FOLLOWS.items():
+        assert scraper_key(new) is not None
+        assert scraper_key(new) == scraper_key(old)
 
 
 def test_declared_metadata_is_exposed():

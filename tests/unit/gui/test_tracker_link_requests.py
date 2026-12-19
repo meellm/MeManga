@@ -365,6 +365,32 @@ def test_a_link_ends_a_running_drain_between_series_then_runs(home):
     h.assert_threads()
 
 
+def test_an_unlink_behind_a_running_drain_leaves_no_link_on_disk(home):
+    # As right after a connect: the update it asked for runs, an unlink
+    # comes. Once "unlinked" is posted the file holds no link, and the end
+    # of the drain writes none back.
+    h = two_ahead(home)
+    for title in ("First", "Second"):
+        h.mark(title, ANILIST)
+    h.fake.gate.clear()
+    h.fake.started.clear()
+    assert h.svc.request_drain("timer")
+    assert h.fake.started.wait(5)
+    rid = h.svc.unlink("First", ANILIST)
+    h.fake.gate.set()
+    [*_, done] = wait(h, rid)
+    assert (done.step, done.data) == (ts.STEP_UNLINKED, {"removed": True})
+    assert "trackers" not in config_entry(h, "First")
+    assert config_entry(h, "Second")["trackers"] == {ANILIST: {"id": 30002}}
+    assert ANILIST not in stored(h, "First")
+    after_unlink = (h.root / "config.yaml").read_bytes()
+    h.idle()
+    assert h.finished(), "the drain did not end"
+    assert (h.root / "config.yaml").read_bytes() == after_unlink
+    assert ANILIST not in stored(h, "First")
+    h.assert_threads()
+
+
 def test_cancel_before_the_job_starts_writes_nothing(home):
     h = two_ahead(home)
     h.mark("First", ANILIST)

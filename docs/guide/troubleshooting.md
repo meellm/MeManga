@@ -21,7 +21,7 @@ folder can be inside one of the other folders.
 | What | Where | What is in it |
 |---|---|---|
 | Config folder | See [where MeManga keeps its files](./install#where-memanga-keeps-its-files). | Settings and library (`config.yaml`), downloads and reading history (`state.json`), log files, the cover cache (`covers`) |
-| Download folder | Shown in **Settings → General → Download Directory**. It starts as `Downloads/MeManga` in your user folder, and it is that folder too when `config.yaml` has no `delivery.download_dir` setting. Only when the setting is there without a value (`download_dir:` or `null`) is it `downloads` inside the config folder. | The chapters you downloaded |
+| Download folder | Shown in **Settings → General → Download directory**. It starts as `Downloads/MeManga` in your user folder, and it is that folder too when `config.yaml` has no `delivery.download_dir` setting. Only when the setting is there without a value (`download_dir:` or `null`) is it `downloads` inside the config folder. | The chapters you downloaded |
 | Browser components | Windows: `%LOCALAPPDATA%\ms-playwright`. macOS: `~/Library/Caches/ms-playwright`. Linux: `ms-playwright` in `$XDG_CACHE_HOME`, or `~/.cache/ms-playwright` | Firefox and Chromium for MeManga, and possibly for other programs that use Playwright |
 | The program | Where you saved or unpacked it, or where the installer or package put it | The desktop app, or the folder you installed the command line in |
 
@@ -152,14 +152,27 @@ Look in runtime.log in the config folder instead; see Log files below.
 
 :::
 
+## Known limits
+
+- Windows: while a screen reader or another accessibility tool is running, memory use grows with use; restarting MeManga frees it.
+- Email: messages are sent without a `Date` or `Message-ID` header and
+  without a text part, so a mail provider may file them as spam.
+- Comix: the chapter list of a long series can take several minutes to
+  load. `memanga search` waits for it when it counts chapters;
+  `--no-chips` skips the counts.
+- MyAnimeList: on the command line, a sign-in with a code that is no
+  longer valid may end with the technical message `(invalid_request)`.
+  Nothing is changed; start the sign-in again.
+- Tooltips appear at once instead of after a short delay.
+
 ## Log files
 
 All of these are in the config folder.
 
 | File | Written by | Content |
 |---|---|---|
-| `crash.log` | The desktop app | Errors that closed the app. New entries are added at the end. |
-| `runtime.log` | The desktop app on Windows | What the app reports while it runs. The three sessions before are kept as `runtime.log.1` to `runtime.log.3`. On macOS and Linux the same messages go to the terminal you start the app from. |
+| `crash.log` | The desktop app you download, and `python -m memanga.gui` | Errors that closed the app. New entries are added at the end. |
+| `runtime.log` | The desktop app | What the app reports while it runs, written on every start. The three starts before are kept as `runtime.log.1` to `runtime.log.3`. In v0.6.0 only the Windows app wrote it; on macOS and Linux the same messages went to the terminal you start the app from. |
 | `diagnostics.log` | The command line with `--log-file` | Diagnostic messages of commands |
 | `memanga.log` | Scheduled checks on Linux and macOS | The output of each check; see [Check on a schedule](./schedule#where-the-output-goes) |
 | `error-details` | The desktop app | The full text of long error messages shown in **Notifications** |
@@ -242,9 +255,10 @@ These pages cover problems after MeManga has started:
   [Docker](./docker#when-something-does-not-work).
 
 On the command line, `memanga doctor` checks the installation, the config
-and state files, the download folder, email, the keyring, the scheduled
-check and the browser components. It does not use the network unless you
-ask it to.
+and state files, the download folder, email, the keyring, the tracker
+connections, the mail server settings, the scheduled check, the source
+health saved earlier and the browser components. It does not use the network
+unless you ask it to.
 
 ## Report a problem
 
@@ -270,14 +284,14 @@ describes.
 ## Move to another computer
 
 1. Note where the download folder is: **Settings → General → Download
-   Directory**, or `memanga config get delivery.download_dir`.
+   directory**, or `memanga config get delivery.download_dir`.
 2. Close MeManga on both computers, including any `memanga watch`.
 3. Copy the config folder and the download folder to the new computer. If
    the download folder is inside the config folder, it comes along with it.
 4. Put the config folder where MeManga looks for it on the new computer:
    see [where MeManga keeps its files](./install#where-memanga-keeps-its-files).
 5. Start MeManga. If the download folder is in a different place now, set it
-   in **Settings → General → Download Directory** or with `memanga config
+   in **Settings → General → Download directory** or with `memanga config
    set delivery.download_dir PATH`.
 6. Enter the email app password again: it stays in the old computer's
    keyring. If MeManga had to save it in `config.yaml`, it came along with
@@ -319,10 +333,10 @@ These steps remove MeManga. They keep your downloaded chapters only if the
 download folder is outside the folders you remove, so check that first.
 
 1. **Remove the scheduled check first**, while MeManga is still installed:
-   `memanga cron remove`, or **Settings → Advanced → Scheduled Checks →
-   Remove**. Stop any `memanga watch`.
+   `memanga cron remove`, or **Remove** under **System schedule** in
+   **Settings → Advanced → Checking**. Stop any `memanga watch`.
 2. **Find the download folder**: **Settings → General → Download
-   Directory**, or `memanga config get delivery.download_dir`.
+   directory**, or `memanga config get delivery.download_dir`.
 3. Close MeManga. **If the download folder is inside the config folder or
    inside the program's folder**, move it somewhere else, or copy it to a
    safe place, before you go on. This is the case, for example, for a

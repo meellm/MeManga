@@ -58,8 +58,8 @@ def audit():
 
 def test_ci_runs_on_main_and_for_the_release(ci):
     on = _triggers(ci)
-    assert on["push"]["branches"] == ["main"]
-    assert on["pull_request"]["branches"] == ["main"]
+    assert on["push"]["branches"] == ["main", "release/**", "feat/**"]
+    assert on["pull_request"]["branches"] == ["main", "release/**"]
     assert "workflow_call" in on
     assert ci["permissions"] == {"contents": "read"}
     # Whole suite on every docs change too: tests read README.md and
@@ -114,10 +114,154 @@ def test_setup_heavy_shards_hand_out_single_tests(ci):
     # one file per worker the largest file alone sets the shard's time.
     for cell in ci["jobs"]["tests"]["strategy"]["matrix"]["include"]:
         selected, _ = _shards(ci)[cell["shard"]]
-        if any(_under(p, ["tests/unit/gui", "tests/integration"]) for p in selected):
+        if any(_under(p, ["tests/unit/gui", "tests/integration", "tests/qml"])
+               for p in selected):
             assert cell["dist"] == "worksteal", cell["shard"]
     (line,) = _pytest_runs(ci["jobs"]["tests"])
     assert "--dist ${{ matrix.dist }} ${{ matrix.paths }}" in line
+
+
+def test_qml_engine_tests_run_only_where_they_are_enabled(ci):
+    # The QML engine tests skip themselves unless MEMANGA_QML_TESTS=1: one
+    # Linux shard and the Windows and macOS qml-compat cells enable them
+    # (qml-newest-qt too, see below).
+    cells = ci["jobs"]["tests"]["strategy"]["matrix"]["include"]
+    enabled = [c for c in cells if c.get("qml") == "1"]
+    assert len(enabled) == 1
+    assert enabled[0]["paths"] == "tests/qml"
+    (run,) = [s for s in ci["jobs"]["tests"]["steps"] if s.get("name") == "Run tests"]
+    assert run["env"]["MEMANGA_QML_TESTS"] == "${{ matrix.qml || '0' }}"
+    assert run["env"]["QT_QUICK_BACKEND"] == "software"
+    job = ci["jobs"]["qml-compat"]
+    assert job["runs-on"] == "${{ matrix.os }}"
+    assert job["strategy"]["matrix"]["os"] == ["windows-latest", "macos-26-intel"]
+    assert job["env"]["MEMANGA_QML_TESTS"] == "1"
+    (line,) = _pytest_runs(job)
+    selected = [a for a in shlex.split(line) if a.startswith("tests/")]
+    assert selected == ["tests/qml"]
+
+
+# The newest PySide6 that a fresh `pip install memanga[gui]` gets. Bumped
+# by hand at each release, together with NEWEST_PYSIDE6 in ci.yml.
+NEWEST_PYSIDE6 = "6.12.1"
+
+
+def _version(text):
+    return tuple(int(part) for part in text.split("."))
+
+
+def test_qml_tests_also_run_on_the_pinned_newest_pyside6(ci):
+    # The lock tests an older PySide6 than new installs get: one Linux job
+    # runs the QML engine tests on a pinned newest release. It is a normal
+    # gate (no continue-on-error) and nothing in it floats, so only a
+    # commit can turn it red.
+    job = ci["jobs"]["qml-newest-qt"]
+    assert job["runs-on"] == "ubuntu-24.04"
+    assert "strategy" not in job
+    assert "continue-on-error" not in job
+    assert not [s for s in job["steps"] if "continue-on-error" in s]
+    assert job["env"] == {"NEWEST_PYSIDE6": NEWEST_PYSIDE6,
+                          "MEMANGA_QML_TESTS": "1",
+                          "QT_QPA_PLATFORM": "offscreen",
+                          "QT_QUICK_BACKEND": "software"}
+    (setup,) = [s for s in job["steps"]
+                if str(s.get("uses", "")).startswith("actions/setup-python@")]
+    assert setup["with"]["python-version"] == "3.12"
+    lock = (ROOT / "requirements" / "dev.txt").read_text(encoding="utf-8")
+    locked = re.search(r"^pyside6==([\d.]+) ", lock, re.M).group(1)
+    assert _version(NEWEST_PYSIDE6) > _version(locked)
+    # The lock installs with its hashes, then a second pip command without
+    # hashes or constraints upgrades PySide6: since 6.12 it pulls
+    # distributions the lock does not list.
+    runs = _runs(job)
+    (lock_install,) = [i for i, r in enumerate(runs)
+                       if "--require-hashes -r requirements/dev.txt" in r]
+    (upgrade,) = [i for i, r in enumerate(runs) if "PySide6==" in r]
+    (tests,) = [i for i, r in enumerate(runs) if "-m pytest" in r]
+    assert lock_install < upgrade < tests
+    lines = runs[upgrade].splitlines()
+    assert lines[0] == 'python -m pip install --upgrade "PySide6==$NEWEST_PYSIDE6"'
+    assert "python -m pip check" in lines
+    # The log shows what ran, read from the package metadata and from Qt
+    # itself: PySide6 6.12 has no PySide6.__version__.
+    assert "version('PySide6')" in runs[upgrade]
+    assert "QtCore.qVersion()" in runs[upgrade]
+    assert "PySide6.__version__" not in runs[upgrade]
+    for line in "\n".join(runs).splitlines():
+        if "pip install" in line and "pyside6" in line.lower():
+            assert "PySide6==" in line, line
+            assert "--require-hashes" not in line and " -c " not in line, line
+    assert "PIP_REQUIRE_HASHES" not in str(ci)
+    (line,) = _pytest_runs(job)
+    selected = [a for a in shlex.split(line) if a.startswith("tests/")]
+    assert selected == ["tests/qml"]
+    # pytest-qt's report header reads PySide6.__version__, which 6.12 no
+    # longer has: the run skips the header there, and only there.
+    assert "--no-header" in shlex.split(line)
+    for name in ("tests", "qml-compat"):
+        for other in _pytest_runs(ci["jobs"][name]):
+            assert "--no-header" not in other, (name, other)
+
+
+def test_a_test_that_stops_prints_its_stacks(ci):
+    # A worker stuck in one test prints its Python stacks after 300 s;
+    # nothing is stopped by it.
+    for name in ("tests", "qml-compat", "qml-newest-qt"):
+        lines = _pytest_runs(ci["jobs"][name])
+        assert lines, name
+        for line in lines:
+            assert "-o faulthandler_timeout=300" in line, (name, line)
+            assert "-n auto" in line, (name, line)
+
+
+def test_a_stuck_qml_shard_ends_with_a_native_dump(ci):
+    # Linux qml shard only: past its deadline every thread of pytest and
+    # its workers is dumped with gdb, then they are aborted (Python stacks
+    # too), well before the job's timeout.
+    job = ci["jobs"]["tests"]
+    (run,) = [s for s in job["steps"] if s.get("name") == "Run tests"]
+    assert run["env"]["HANG_DEADLINE_S"] == "${{ matrix.qml == '1' && '900' || '' }}"
+    deadline = int(re.search(r"&& '(\d+)'", run["env"]["HANG_DEADLINE_S"]).group(1))
+    assert 0 < deadline < job["timeout-minutes"] * 60
+    assert deadline <= 900  # about four times a green run: a hang wastes little
+    text = run["run"]
+    assert 'thread apply all bt' in text and "-ABRT" in text
+    assert 'sleep "$HANG_DEADLINE_S"' in text
+    assert text.splitlines()[-1] == 'exit "$status"'  # pytest's own result
+    # Only this run's pytest and its descendants, found by PID: no
+    # process is picked by a command line that mentions pytest.
+    assert "-f pytest" not in text
+    assert "pgrep -P" in text
+    # pytest runs in the foreground: a background command of the step's
+    # shell starts with SIGINT ignored, and the tests that send SIGINT
+    # would never end. A wrapper writes the PID and becomes pytest.
+    (pytest_line,) = _pytest_runs(job)
+    wrapper = "bash -c 'echo \"$$\" > \"$0\"; exec \"$@\"' \"$pid_file\" python -m pytest "
+    assert pytest_line.strip().startswith(wrapper)
+    assert pytest_line.rstrip().endswith("|| status=$?")
+    assert "$!" not in text.replace("watcher=$!", "")  # nothing else in the background
+    assert 'cat "$pid_file"' in text
+    assert text.index("watcher=$!") < text.index("python -m pytest")
+    (debugger,) = [s for s in job["steps"]
+                   if s.get("name") == "Install the debugger for a hang dump"]
+    assert debugger["if"] == "matrix.qml == '1'"
+    assert debugger["continue-on-error"] is True
+    names = [s.get("name") for s in job["steps"]]
+    assert names.index("Install the debugger for a hang dump") < names.index("Run tests")
+    for other in ("compat", "compat-macos", "qml-compat", "qml-newest-qt"):
+        assert "HANG_DEADLINE_S" not in str(ci["jobs"][other]), other
+
+
+def test_quick_tests_are_left_out_of_the_gui_shard(ci):
+    shards = _shards(ci)
+    assert shards["gui"] == (["tests/unit/gui"], ["tests/unit/gui/quick"])
+    assert shards["quick"] == (["tests/unit/gui/quick"], [])
+
+
+def test_the_linux_shards_are_named(ci):
+    # Branch protection requires the checks by these names.
+    cells = ci["jobs"]["tests"]["strategy"]["matrix"]["include"]
+    assert [c["shard"] for c in cells] == ["core", "gui", "quick", "qml", "integration"]
 
 
 def test_linux_shards_run_the_release_python(ci):
@@ -202,7 +346,7 @@ def test_rerun_only_when_no_failed_job_got_a_runner(rerun):
 
 
 def test_test_jobs_install_the_hashed_dev_lock(ci):
-    for name in ("tests", "compat", "compat-macos"):
+    for name in ("tests", "compat", "compat-macos", "qml-newest-qt"):
         runs = "\n".join(_runs(ci["jobs"][name]))
         assert "python -m pip install --require-hashes -r requirements/dev.txt" in runs
         assert "python -m pip install --no-deps -e ." in runs
@@ -221,6 +365,84 @@ def test_package_mirror_stall_fails_fast(ci):
             if "apt-get" in line:
                 assert "$apt_options" in line, line
 
+
+_QT_STEPS = ("Name the Qt system package cache", "Restore the Qt system packages",
+             "Install Linux system libraries for Qt", "Keep the Qt system packages")
+
+
+def _qt_steps(job):
+    return [s for s in job["steps"] if s.get("name") in _QT_STEPS]
+
+
+def test_linux_jobs_install_qt_libraries_from_a_per_image_cache(ci):
+    # The mirror ran at about 40 kB/s and held the step past ten minutes;
+    # a runner image seen before installs its cached packages offline.
+    steps = _qt_steps(ci["jobs"]["tests"])
+    assert [s["name"] for s in steps] == list(_QT_STEPS)
+    assert _qt_steps(ci["jobs"]["compat"]) == steps
+    assert _qt_steps(ci["jobs"]["qml-newest-qt"]) == steps
+    key, restore, install, save = steps
+    assert all(s["if"].startswith("runner.os == 'Linux'") for s in steps)
+    for name in ("ImageOS", "ImageVersion", "RUNNER_ARCH", "QT_SYSTEM_PACKAGES"):
+        assert name in key["run"], name
+    assert restore["uses"].startswith("actions/cache/restore@")
+    assert save["uses"].startswith("actions/cache/save@")
+    for step in (restore, save):
+        # No restore-keys: packages of another image would not fit.
+        assert step["with"] == {"path": "~/qt-debs",
+                                "key": "${{ steps.qt-debs-key.outputs.key }}"}
+    assert save["if"] == ("runner.os == 'Linux' && "
+                          "steps.qt-debs.outputs.cache-hit != 'true'")
+    run = install["run"]
+    assert install["env"] == {"CACHE_HIT": "${{ steps.qt-debs.outputs.cache-hit }}"}
+    assert "Acquire::Languages=none" in run
+    assert "--download-only --no-install-recommends" in run
+    assert 'dpkg -i "${packages[@]}"' in run
+
+
+def test_qt_packages_cover_what_the_offscreen_platform_loads(ci):
+    # Every test runs on Qt's offscreen platform, so the xcb libraries of
+    # the desktop platform are not installed; the step checks that the
+    # libraries Qt links against are there after the install.
+    conftest = (ROOT / "tests" / "conftest.py").read_text(encoding="utf-8")
+    assert 'os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")' in conftest
+    assert ci["jobs"]["qml-compat"]["env"]["QT_QPA_PLATFORM"] == "offscreen"
+    packages = ci["env"]["QT_SYSTEM_PACKAGES"].split()
+    assert {"libegl1", "libgl1", "libxkbcommon0", "libfontconfig1",
+            "libdbus-1-3"} <= set(packages)
+    assert not [p for p in packages if "xcb" in p]
+    run = "\n".join(s["run"] for s in _qt_steps(ci["jobs"]["tests"]) if "run" in s)
+    for lib in ("libEGL.so.1", "libGL.so.1", "libX11.so.6", "libxkbcommon.so.0",
+                "libfontconfig.so.1", "libdbus-1.so.3"):
+        assert lib in run, lib
+
+
+
+def test_qml_lint_fails_on_any_warning(ci):
+    # The backend types come from the checked-in packaging/qmltypes copy,
+    # so a QML warning fails the run like any other check.
+    job = ci["jobs"]["qmllint"]
+    assert isinstance(job["timeout-minutes"], int)
+    runs = "\n".join(_runs(job))
+    assert "python -m pip install --require-hashes -r requirements/dev.txt" in runs
+    assert re.search(r"pyside6-qmllint -I memanga/gui/qml -I packaging/qmltypes"
+                     r" \\\s+--max-warnings 0", runs)
+    assert "git ls-files -z 'memanga/gui/qml/*.qml'" in runs
+    assert [name for name, other in ci["jobs"].items()
+            if "continue-on-error" in other] == []
+    ini = (ROOT / ".qmllint.ini").read_text(encoding="utf-8")
+    for category in ("ImportFailure", "MissingType", "UnqualifiedAccess",
+                     "UnresolvedType"):
+        assert f"{category}=warning" in ini, category
+
+
+def test_qml_strings_extract_for_translation(ci):
+    (step,) = [s for s in ci["jobs"]["qmllint"]["steps"]
+               if "pyside6-lupdate" in s.get("run", "")]
+    run = step["run"]
+    assert ('pyside6-lupdate -extensions qml memanga/gui/qml -ts "$RUNNER_TEMP/memanga.ts"'
+            in run)
+    assert "grep -Ei" in run and "exit 1" in run
 
 def test_lint_installs_ruff_from_its_hashed_wheel(ci):
     (run,) = [r for r in _runs(ci["jobs"]["lint"]) if "ruff" in r]
@@ -544,11 +766,16 @@ def test_desktop_build_runs_on_branches_that_change_the_packaging(desktop):
     assert "tags" not in on["push"]
     assert on["push"]["paths"] == [
         "packaging/**", "build_app.py", "requirements/build.txt",
-        "pyproject.toml", "memanga/gui/__main__.py",
+        "pyproject.toml", "memanga/gui/__init__.py", "memanga/gui/__main__.py",
+        "memanga/gui/runtime_log.py", "memanga/gui/quick/launch.py",
+        "memanga/gui/assets/fonts/**",
         ".github/workflows/desktop-build.yml"]
-    # The frozen-only startup code (the browsers' library path) is proven
-    # on the branch, not first on a tag.
-    assert (ROOT / "memanga" / "gui" / "__main__.py").is_file()
+    # The start path of the built app, the frozen-only startup code (the
+    # browsers' library path) and the self-tests every built app runs are
+    # proven on the branch, not first on a tag.
+    for path in ("__init__.py", "__main__.py", "runtime_log.py", "quick/launch.py",
+                 "assets/fonts"):
+        assert (ROOT / "memanga" / "gui" / path).exists(), path
 
 
 def test_desktop_build_only_reads_and_keeps_artifacts_per_leg(desktop):
@@ -605,6 +832,73 @@ def test_github_release_assets_are_the_desktop_downloads_only(desktop):
     assert packages["with"]["name"] == "MeManga-${{ matrix.platform }}-packages"
     (flatpak,) = _steps_using(desktop["jobs"]["flatpak-packages"], "actions/upload-artifact")
     assert flatpak["with"]["name"] == "MeManga-${{ matrix.platform }}-flatpak"
+
+
+NOTARIZED = "steps.notarization.outputs.macos_notarization == 'enabled'"
+# Each package check's command for the two self-tests.
+CHECK_SCRIPTS = {
+    "packaging/windows/check_installer.ps1": "Start-Process -FilePath $exe -ArgumentList '{}'",
+    "packaging/macos/check_dmg.sh": '"$app/Contents/MacOS/MeManga" {}',
+    "packaging/linux/check_deb_debian13.sh": "as_user memanga-desktop {} 2>&1",
+    "packaging/linux/check_flatpak.sh": 'with_session_bus flatpak run --user "$app_id" {}',
+}
+
+
+def test_every_leg_verifies_the_qt_quick_interface(desktop):
+    steps = desktop["jobs"]["build"]["steps"]
+    names = [step.get("name", "") for step in steps]
+    verify = {step["if"]: (i, step) for i, step in enumerate(steps)
+              if "--verify-qml" in step.get("run", "")}
+    assert set(verify) == {"runner.os == 'Windows'", "runner.os == 'macOS'",
+                           "runner.os == 'Linux'", NOTARIZED}
+    for i, step in verify.values():
+        assert step["timeout-minutes"] == 5, step["name"]
+        assert "|| true" not in step["run"].split("--verify-qml", 1)[1].split("\n", 1)[0]
+    windows = verify["runner.os == 'Windows'"][1]
+    assert windows["shell"] == "pwsh"
+    assert '-ArgumentList "--verify-qml" -PassThru -Wait' in windows["run"]
+    assert "runtime.log" in windows["run"] and "exit 1" in windows["run"]
+    assert ('"release/MeManga.app/Contents/MacOS/${{ matrix.artifact_name }}" '
+            '--verify-qml ||') in (
+        verify["runner.os == 'macOS'"][1]["run"])
+    assert '"./release/MeManga/${{ matrix.artifact_name }}" --verify-qml ||' in (
+        verify["runner.os == 'Linux'"][1]["run"])
+    assert '"release/MeManga.app/Contents/MacOS/MeManga" --verify-qml ||' in (
+        verify[NOTARIZED][1]["run"])
+    # Right after the Playwright self-tests, before anything is packaged.
+    playwright = max(names.index(f"Verify Playwright works inside the built executable ({system})")
+                     for system in ("Windows", "macOS"))
+    size = names.index("Report the app size")
+    for key in ("runner.os == 'Windows'", "runner.os == 'macOS'", "runner.os == 'Linux'"):
+        assert playwright < verify[key][0] < names.index("Package macOS app bundle (MeManga.app)")
+        assert size < verify[key][0]
+    signed = names.index("Verify Playwright works inside the signed macOS app")
+    assert signed < verify[NOTARIZED][0] < names.index("Build macOS disk image (.dmg)")
+    # And in the checks of the installer, the disk image, the Debian 13
+    # package and the Flatpak, after their Playwright self-test.
+    for script, command in CHECK_SCRIPTS.items():
+        text = (ROOT / script).read_text(encoding="utf-8")
+        qml, playwright = command.format("--verify-qml"), command.format("--verify-playwright")
+        assert text.count(qml) == 1, script
+        assert text.index(playwright) < text.index(qml), script
+        assert "--verify-qml || true" not in text, script
+
+
+def test_desktop_build_reports_the_app_size(desktop):
+    steps = desktop["jobs"]["build"]["steps"]
+    (size,) = [s for s in steps if s.get("name") == "Report the app size"]
+    assert "if" not in size and size["shell"] == "bash"
+    assert "du -sk release" in size["run"]
+    assert '>> "$GITHUB_STEP_SUMMARY"' in size["run"]
+    names = [s.get("name") for s in steps]
+    assert names.index("Check third-party notices") < names.index("Report the app size")
+
+
+def test_notices_check_requires_the_interface_fonts(desktop):
+    (check,) = [s for s in desktop["jobs"]["build"]["steps"]
+                if s.get("name") == "Check third-party notices"]
+    for name in ("geist", "instrument-serif"):
+        assert f"--require {name}" in check["run"], name
 
 
 def test_no_desktop_build_step_may_fail_unnoticed(desktop):

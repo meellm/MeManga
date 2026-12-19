@@ -3,7 +3,8 @@
 Qt entry points are replaced with fakes so the test never opens a window
 or enters the event loop. The fakes forward every other class attribute to
 the real Qt class: pytest-qt calls QApplication.instance() around every
-test, and runs while these patches are in place.
+test, and runs while these patches are in place. The Qt Quick start is
+faked; ``windows`` records the config and state it got.
 """
 
 from __future__ import annotations
@@ -30,13 +31,12 @@ def _forwarding(real):
 
 @pytest.fixture
 def fake_qt(qapp, monkeypatch):
-    import PySide6.QtCore
     import PySide6.QtWidgets
     import memanga.gui as gui
-    import memanga.gui.app as app_mod
+    import memanga.gui.quick.launch as quick_launch
 
     calls = {"critical": [], "warning": [], "windows": [], "explicit": [],
-             "startup": []}
+             "startup": [], "runtime_log": []}
     real_app = PySide6.QtWidgets.QApplication
 
     class FakeApplication(metaclass=_forwarding(real_app)):
@@ -55,9 +55,6 @@ def fake_qt(qapp, monkeypatch):
         def setWindowIcon(self, icon):
             pass
 
-        def exec(self):
-            return 0
-
     class FakeMessageBox(metaclass=_forwarding(PySide6.QtWidgets.QMessageBox)):
         @staticmethod
         def critical(parent, title, text):
@@ -67,30 +64,21 @@ def fake_qt(qapp, monkeypatch):
         def warning(parent, title, text):
             calls["warning"].append(text)
 
-    class FakeTimer(metaclass=_forwarding(PySide6.QtCore.QTimer)):
-        @staticmethod
-        def singleShot(msec, fn):
-            fn()
+    def run_quick(qapp, config, state, explicit_config_dir=None):
+        # The Qt Quick interface shows the start notices itself (its first
+        # run sequence, tested on its own).
+        calls["windows"].append((config, state))
+        calls["explicit"].append(explicit_config_dir)
+        return 0
 
-    class FakeWindow:
-        def __init__(self, config=None, app_state=None,
-                     explicit_config_dir=None):
-            calls["windows"].append((config, app_state))
-            calls["explicit"].append(explicit_config_dir)
-
-        def show(self):
-            pass
-
+    # One log per process, and it takes over the standard streams: its own
+    # tests (test_runtime_log.py) start it.
+    monkeypatch.setattr(gui, "_ensure_runtime_log", calls["runtime_log"].append)
     monkeypatch.setattr(PySide6.QtWidgets, "QApplication", FakeApplication)
     monkeypatch.setattr(PySide6.QtWidgets, "QMessageBox", FakeMessageBox)
-    monkeypatch.setattr(PySide6.QtCore, "QTimer", FakeTimer)
-    monkeypatch.setattr(app_mod, "MeMangaApp", FakeWindow)
+    monkeypatch.setattr(quick_launch, "run", run_quick)
     monkeypatch.setattr(gui, "_set_windows_app_user_model_id", lambda: None)
-    monkeypatch.setattr(gui, "_ensure_browsers", lambda config=None: None)
-    # The first-run questions open dialogs; they have tests of their own.
-    monkeypatch.setattr(gui, "_first_run_setup", lambda window, config: None)
     monkeypatch.setattr(gui, "_load_app_icon", lambda: None)
-    monkeypatch.setattr("memanga.gui.theme.apply", lambda qapp: None)
     return calls
 
 
@@ -109,32 +97,12 @@ def test_broken_config_shows_error_instead_of_crashing(cfg_dir, fake_qt):
     assert (cfg_dir / "config.yaml").read_text(encoding="utf-8") == "manga: [unclosed\n"
 
 
-def test_invalid_setting_is_shown_and_the_app_starts(cfg_dir, fake_qt):
-    # Issue #293.
-    (cfg_dir / "config.yaml").write_text(
-        "delivery:\n  delete_after_send: 'no'\n", encoding="utf-8")
-    assert _launch() == 0
-    assert len(fake_qt["windows"]) == 1
-    assert fake_qt["critical"] == []
-    assert "delivery.delete_after_send" in fake_qt["warning"][0]
-
-
 def test_unloadable_state_shows_error_and_keeps_file(cfg_dir, fake_qt):
     (cfg_dir / "state.json").mkdir()
     assert _launch() == 1
     assert "state file" in fake_qt["critical"][0]
     assert fake_qt["windows"] == []
     assert (cfg_dir / "state.json").is_dir()
-
-
-def test_damaged_state_warns_once_window_is_shown(cfg_dir, fake_qt):
-    (cfg_dir / "state.json").write_text("{bad", encoding="utf-8")
-    assert _launch() == 0
-    assert fake_qt["critical"] == []
-    assert len(fake_qt["warning"]) == 1
-    assert "kept as" in fake_qt["warning"][0]
-    config, state = fake_qt["windows"][0]
-    assert state.recovery_notice == fake_qt["warning"][0]
 
 
 def test_healthy_files_show_no_dialog(cfg_dir, fake_qt):
@@ -169,36 +137,20 @@ def test_desktop_file_name_reaches_qt(qapp):
 
 def test_passed_objects_reach_the_window(cfg_dir, fake_qt):
     """The CLI hands over its loaded config/state (`memanga --gui`); the
-    window must get those, not reload a repaired state file."""
+    window must get those, not reload a repaired state file. The Qt
+    Quick window shows the recovery notice itself (its first run)."""
     from memanga.config import Config
     from memanga.gui import launch_gui
     from memanga.state import State
     (cfg_dir / "state.json").write_text("{bad", encoding="utf-8")
     config = Config(cfg_dir, tolerate_errors=True)
     state = State(cfg_dir)
+    assert state.recovery_notice
     with pytest.raises(SystemExit) as exc:
         launch_gui(config=config, state=state)
     assert exc.value.code == 0
     assert fake_qt["windows"] == [(config, state)]
-    assert fake_qt["warning"] == [state.recovery_notice]
-
-
-def test_window_keeps_passed_config_and_state(qapp, theme, isolated_home):
-    from memanga.config import Config
-    from memanga.gui.app import MeMangaApp
-    from memanga.state import State
-    config = Config(tolerate_errors=True)
-    state = State()
-    w = MeMangaApp(config=config, app_state=state)
-    try:
-        assert w.config is config
-        assert w.app_state is state
-    finally:
-        try:
-            w.worker.shutdown()
-        except Exception:
-            pass
-        w.close()
+    assert fake_qt["critical"] == [] and fake_qt["warning"] == []
 
 
 def test_startup_problem_none_for_healthy_objects():
@@ -370,11 +322,10 @@ class TestMoveRaceWithDirectGui:
         lock is let go instead of being held for the whole session."""
         import os
         import sys
-        from pathlib import Path
 
-        import memanga
         from memanga import config as config_mod
         from memanga import gui
+        from memanga.gui.runtime_log import RuntimeLog
 
         legacy, native = dirs
         # The other process finished its move before the entry started.
@@ -384,15 +335,13 @@ class TestMoveRaceWithDirectGui:
         (legacy / config_mod.MOVED_NOTE).write_text("moved", encoding="utf-8")
         (native / "runtime.log").write_text("earlier session\n", encoding="utf-8")
 
-        src = (Path(memanga.__file__).parent / "gui" / "__main__.py").read_text()
-        entry: dict = {}
-        exec(src.split("if getattr(sys")[0], entry)
-        old_log = entry["_open_runtime_log"](legacy)
+        session = RuntimeLog()
+        old_log = session.open(legacy)
         old_log.write("entry\n")
         monkeypatch.setattr(sys, "stderr", old_log)
         dup2 = []
         monkeypatch.setattr(os, "dup2", lambda fd, target: dup2.append(target))
-        monkeypatch.setattr(gui, "_runtime_log_mover", entry["_move_runtime_log"])
+        monkeypatch.setattr(gui, "_runtime_log_mover", session.move)
         real = config_mod.default_config_dir
         calls = []
 
@@ -421,12 +370,13 @@ class TestMoveRaceWithDirectGui:
         assert lock_holder.can_lock(legacy)
         assert not lock_holder.can_lock(native)
         assert dup2 == [2]
+        assert fake_qt["runtime_log"] == [native]
         assert (legacy / "runtime.log").read_text(encoding="utf-8") == "entry\n"
         assert (native / "runtime.log").read_text(encoding="utf-8") == "window\n"
         # The platform folder's previous session was rotated, not lost.
         assert (native / "runtime.log.1").read_text(
             encoding="utf-8") == "earlier session\n"
-        lock = entry["_runtime_log_lock"]
+        lock = session.lock
         assert lock.acquired and lock.config_dir == native
         new_log.close()
         lock.release()
@@ -485,15 +435,79 @@ def _own_handlers():
             if getattr(h, output._OWN_HANDLER, False)]
 
 
-def test_console_script_is_launch_gui():
-    # The regression below covers the installed script only while it
-    # still points here.
+def test_console_script_is_main():
+    # The regressions below cover the installed script only while it
+    # still points here: main() applies --config-dir, then launch_gui().
     from pathlib import Path
     tomllib = pytest.importorskip("tomllib")
     pyproject = Path(__file__).resolve().parents[3] / "pyproject.toml"
     scripts = tomllib.loads(pyproject.read_text(encoding="utf-8"))[
         "project"]["scripts"]
-    assert scripts["memanga-gui"] == "memanga.gui:launch_gui"
+    assert scripts["memanga-gui"] == "memanga.gui:main"
+
+
+class TestScriptConfigDirOption:
+    """The ``memanga-gui`` script honours ``--config-dir`` like
+    ``python -m memanga.gui`` and the packaged app. ``setenv`` first in
+    every test, so the variable the option writes is undone after it."""
+
+    def test_the_option_wins_over_the_variable(self, isolated_home, fake_qt,
+                                               monkeypatch, tmp_path):
+        import sys
+
+        import memanga.gui as gui
+        root = tmp_path / "chosen"
+        monkeypatch.setenv("MEMANGA_CONFIG_DIR", str(tmp_path / "from-env"))
+        monkeypatch.setattr(sys, "argv", ["memanga-gui", "--config-dir", str(root)])
+        with pytest.raises(SystemExit) as exc:
+            gui.main()
+        assert exc.value.code == 0
+        config, state = fake_qt["windows"][0]
+        assert config.config_dir == state.config_dir == root
+        assert fake_qt["explicit"] == [root]
+        assert not (tmp_path / "from-env").exists()
+        assert sys.argv == ["memanga-gui"]
+
+    def test_a_missing_folder_stops_before_the_window(self, isolated_home,
+                                                      monkeypatch, capsys,
+                                                      tmp_path):
+        import os
+        import sys
+
+        import memanga.gui as gui
+
+        def never(*args, **kwargs):
+            pytest.fail("launch_gui() ran without a folder")
+
+        monkeypatch.setattr(gui, "launch_gui", never)
+        monkeypatch.setenv("MEMANGA_CONFIG_DIR", str(tmp_path / "from-env"))
+        monkeypatch.setattr(sys, "argv", ["memanga-gui", "--config-dir"])
+        with pytest.raises(SystemExit) as exc:
+            gui.main()
+        assert exc.value.code == 2
+        assert capsys.readouterr().err == "error: --config-dir needs a directory\n"
+        assert os.environ["MEMANGA_CONFIG_DIR"] == str(tmp_path / "from-env")
+        assert sys.argv == ["memanga-gui", "--config-dir"]
+
+    @pytest.mark.parametrize("form", ["separate", "equals"])
+    def test_the_folder_is_chosen_before_launch_gui_runs(self, isolated_home,
+                                                         monkeypatch, tmp_path,
+                                                         form):
+        import os
+        import sys
+
+        import memanga.gui as gui
+        seen = []
+        monkeypatch.setattr(gui, "launch_gui", lambda *a, **k: seen.append(
+            (os.environ.get("MEMANGA_CONFIG_DIR"), list(sys.argv))))
+        monkeypatch.setenv("MEMANGA_CONFIG_DIR", str(tmp_path / "from-env"))
+        monkeypatch.chdir(tmp_path)
+        option = (["--config-dir", "lib"] if form == "separate"
+                  else ["--config-dir=lib"])
+        monkeypatch.setattr(sys, "argv", ["memanga-gui", "-style", "fusion", *option])
+        gui.main()
+        from pathlib import Path
+        assert seen == [(str(Path.cwd() / "lib"), ["memanga-gui", "-style", "fusion"])]
 
 
 def test_direct_launch_redacts_url_credentials_in_logs(cfg_dir, fake_qt,
@@ -505,7 +519,7 @@ def test_direct_launch_redacts_url_credentials_in_logs(cfg_dir, fake_qt,
 
     assert _launch() == 0
     capsys.readouterr()
-    logging.getLogger("memanga.gui.app").error(
+    logging.getLogger("memanga.gui.quick.launch").error(
         "Check failed: %s: %s", "T", _CREDENTIAL_ERROR)
     try:
         raise RuntimeError(_CREDENTIAL_ERROR)
@@ -517,7 +531,7 @@ def test_direct_launch_redacts_url_credentials_in_logs(cfg_dir, fake_qt,
     assert "/manga/https://***@host/path" in err
     assert "host='127.0.0.1', port=9" in err
     assert "Connection refused" in err
-    assert "ERROR memanga.gui.app: Check failed: T:" in err
+    assert "ERROR memanga.gui.quick.launch: Check failed: T:" in err
 
 
 def test_launch_keeps_logging_set_up_by_the_caller(cfg_dir, fake_qt):

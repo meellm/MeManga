@@ -13,22 +13,9 @@ def cover_cache(qapp, isolated_home, event_bus):
     return CoverCache(isolated_home / ".config" / "memanga", event_bus)
 
 
-class TestPlaceholder:
-    def test_returns_pixmap_for_size(self, cover_cache):
-        pm = cover_cache.get_placeholder((170, 230))
-        assert not pm.isNull()
-        assert pm.width() == 170 and pm.height() == 230
-
-    def test_cached_per_size(self, cover_cache):
-        a = cover_cache.get_placeholder((100, 100))
-        b = cover_cache.get_placeholder((100, 100))
-        assert a is b  # identity — cached
-
-
 class TestGetCover:
-    def test_returns_placeholder_for_none_url(self, cover_cache):
-        pm = cover_cache.get_cover(None, (170, 230))
-        assert not pm.isNull()
+    def test_returns_nothing_for_none_url(self, cover_cache):
+        assert cover_cache.get_cover(None, (170, 230)) is None
 
     def test_marks_failed(self, cover_cache):
         cover_cache.mark_failed("https://broken.test/x.jpg")
@@ -42,13 +29,13 @@ class TestGetCover:
 
         pm = cover_cache.get_cover(url, (50, 60))
         assert pm.width() == 50 and pm.height() == 60
-        assert pm is not cover_cache.get_placeholder((50, 60))
+        assert not pm.isNull()
 
 
 class TestCorruptDiskCache:
     """Issue #48 — cached bytes that don't decode as an image (e.g. an
     HTML block page saved by an older build) must be dropped and the
-    URL refetched, not returned as a permanent placeholder.
+    URL refetched, not kept as a cover that never shows.
     """
 
     def test_bad_cached_bytes_dropped_and_refetched(self, cover_cache,
@@ -63,34 +50,10 @@ class TestCorruptDiskCache:
 
         pm = cover_cache.get_cover(url, (50, 60))
 
-        assert not pm.isNull()        # placeholder while refetching
+        assert pm is None              # nothing while refetching
         assert not disk_path.exists()  # corrupt file dropped
         event_bus.poll()
         assert requested and requested[0]["url"] == url
-
-
-class TestPlaceholderIdentity:
-    def test_placeholder_is_recognised(self, cover_cache):
-        assert cover_cache.is_placeholder(cover_cache.get_placeholder((40, 60)))
-        assert cover_cache.is_placeholder(cover_cache.get_cover(None, (40, 60)))
-
-    def test_real_cover_is_not_a_placeholder(self, cover_cache):
-        from PIL import Image
-        url = "https://covers.test/real.jpg"
-        Image.new("RGB", (200, 300), "red").save(
-            cover_cache._disk_path(url), format="PNG")
-        assert not cover_cache.is_placeholder(cover_cache.get_cover(url, (40, 60)))
-
-    def test_placeholder_follows_the_theme(self, cover_cache, qapp, theme):
-        dark = cover_cache.get_placeholder((40, 60))
-        theme.set_theme("light", qapp)
-        light = cover_cache.get_placeholder((40, 60))
-        assert dark is not light
-        assert (dark.toImage().pixelColor(0, 0).name()
-                != light.toImage().pixelColor(0, 0).name())
-        # Both are still known as placeholders.
-        assert cover_cache.is_placeholder(dark)
-        assert cover_cache.is_placeholder(light)
 
 
 class TestMemoryBudget:
@@ -296,8 +259,8 @@ class TestDiskLimit:
         assert not cover_cache._disk_path(url).exists()
         assert other.exists()  # nothing else was evicted for it
         assert cover_cache.disk_usage() <= cover_cache.disk_limit_bytes
-        # Shown as a cover that failed: placeholder, and no fetch loop.
-        assert cover_cache.is_placeholder(cover_cache.get_cover(url, (20, 30)))
+        # Shown as a cover that failed: no cover, and no fetch loop.
+        assert cover_cache.get_cover(url, (20, 30)) is None
         event_bus.poll()
         assert events == [{"url": url, "error": True, "too_large": True}]
 

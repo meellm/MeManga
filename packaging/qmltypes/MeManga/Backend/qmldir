@@ -1,0 +1,4 @@
+module MeManga.Backend
+typeinfo backend.qmltypes
+depends QtQml
+depends QtQuick

@@ -33,7 +33,7 @@ HEADER = (
 # The latest published release and the keys its code reads. A published
 # release does not change; update both when a new release is published,
 # together with docs/.vitepress/release.ts.
-RELEASE_TAG = "v0.6.0"
+RELEASE_TAG = "v1.0.0"
 RELEASE_KEYS = frozenset({
     "schema_version",
     "manga",
@@ -51,16 +51,16 @@ RELEASE_KEYS = frozenset({
     "gui.network_check", "gui.network_check_hosts",
     "gui.mangadex_cover_fallback", "gui.search_chapter_counts",
     "gui.cover_cache_max_mb", "gui.browser_install_skipped",
-    "gui.download_dir_confirmed",
+    "gui.download_dir_confirmed", "gui.native_title_bar",
     "reader.remove_after_read", "reader.direction", "reader.fit",
     "reader.cover_alone", "reader.strip_width", "reader.page_gap",
-    "reader.click_zones",
+    "reader.click_zones", "reader.read_online",
     "trackers.auto_sync", "trackers.anilist.client_id",
     "trackers.mal.client_id", "trackers.mal.redirect_uri",
     "partial_chapters.enabled", "partial_chapters.threshold_percent",
     "mangadex.data_saver", "mangadex.removed_group_ids",
     "sources.disabled", "sources.first_run_seeded",
-    "sources.recurated_asura",
+    "sources.recurated_asura", "sources.adult_default_off",
 })
 
 
@@ -147,7 +147,7 @@ KEYS: Dict[str, KeyDoc] = {
     "delivery.mode": KeyDoc(
         "`local` keeps downloaded chapters in the download folder. `email` "
         "also sends them to a Kindle by email.",
-        desktop="Settings → General",
+        desktop="Settings → Kindle & email",
         commands=("memanga config",)),
     "delivery.download_dir": KeyDoc(
         "Folder where downloaded chapters are saved. Each series gets a "
@@ -157,7 +157,7 @@ KEYS: Dict[str, KeyDoc] = {
     "delivery.delete_after_send": KeyDoc(
         "With email delivery, delete a chapter's file once it has been sent. "
         "A file that cannot be deleted stays on disk.",
-        desktop="Settings → Kindle / Email",
+        desktop="Settings → Kindle & email",
         commands=("memanga config",)),
     "delivery.output_format": KeyDoc(
         "File format of downloaded chapters: a `pdf` or `epub` document, a "
@@ -197,29 +197,32 @@ KEYS: Dict[str, KeyDoc] = {
     # ── Email ──────────────────────────────────────────────────────────
     "email.kindle_email": KeyDoc(
         "Your Kindle's Send to Kindle email address.",
-        desktop="Settings → Kindle / Email",
+        desktop="Settings → Kindle & email",
         commands=("memanga config",)),
     "email.sender_email": KeyDoc(
         "The address the emails are sent from. It has to be on the list of "
         "approved senders in your Amazon account.",
-        desktop="Settings → Kindle / Email",
+        desktop="Settings → Kindle & email",
         commands=("memanga config",)),
     "email.smtp_server": KeyDoc(
         "The mail server that sends the emails.",
-        desktop="Settings → Kindle / Email"),
+        desktop="Settings → Kindle & email"),
     "email.smtp_port": KeyDoc(
         "The port of the mail server.",
-        desktop="Settings → Kindle / Email"),
+        desktop="Settings → Kindle & email"),
     "email.smtp_tls": KeyDoc(
         "How the connection to the mail server is encrypted. `auto` uses "
         "implicit TLS on port 465 and STARTTLS on every other port; "
-        "`starttls` and `implicit` always use that method."),
+        "`starttls` and `implicit` always use that method.",
+        desktop="Settings → Kindle & email"),
     "email.smtp_timeout": KeyDoc(
-        "Seconds to wait for the mail server at each step of sending."),
+        "Seconds to wait for the mail server at each step of sending.",
+        desktop="Settings → Kindle & email"),
     "email.max_email_mb": KeyDoc(
         "The largest email your mail provider accepts, in MB. A PDF that "
         "does not fit is split into parts that are sent one after another; "
-        "an EPUB that does not fit is not sent, and a warning says why."),
+        "an EPUB that does not fit is not sent, and a warning says why.",
+        desktop="Settings → Kindle & email"),
     "email.app_password": KeyDoc(
         "The password for the mail server, usually an app password. Leave "
         "it empty here: MeManga keeps the password in the system keyring "
@@ -227,13 +230,13 @@ KEYS: Dict[str, KeyDoc] = {
         "usable keyring. `MEMANGA_SMTP_PASSWORD`, or "
         "`MEMANGA_SMTP_PASSWORD_FILE` naming a file that holds the password, "
         "is used instead when set.",
-        desktop="Settings → Kindle / Email",
+        desktop="Settings → Kindle & email",
         commands=("memanga config",)),
     "email.kindle_scope": KeyDoc(
         "Which manga are sent: `all` sends every manga, `selected` only the "
         "manga whose Kindle toggle is on. A manga that has its own Kindle "
         "choice always follows it.",
-        desktop="Settings → General",
+        desktop="Settings → Kindle & email",
         commands=("memanga config",),
         missing=(
             "While it is missing, every manga without a choice of its own "
@@ -258,16 +261,17 @@ KEYS: Dict[str, KeyDoc] = {
         "Order of the library in the desktop app.",
         desktop="the sort menu of the Library page"),
     "gui.auto_check": KeyDoc(
-        "When the desktop app starts or comes back online, check for new "
-        "chapters if the last check is older than "
-        "`gui.auto_check_interval`."),
+        "Let the desktop app check for new chapters by itself while it "
+        "runs: soon after it starts and after it comes back online, when "
+        "the last check is older than `gui.auto_check_interval`, and again "
+        "each time that interval has passed."),
     "gui.auto_check_interval": KeyDoc(
-        "Seconds since the last check after which the desktop app checks "
-        "again by itself."),
+        "Seconds between the desktop app's own checks: it checks again "
+        "once the last check is older than this."),
     "gui.reader_prefetch_next": KeyDoc(
         "While you read a manga in manual mode, download its next available "
         "chapter in the background.",
-        desktop="Settings → Advanced"),
+        desktop="Settings → Reader"),
     "gui.network_check": KeyDoc(
         "Let the desktop app find out whether it is online by opening a "
         "connection to a well-known host. No data is sent over it.",
@@ -289,21 +293,28 @@ KEYS: Dict[str, KeyDoc] = {
         "used longest ago are removed; they are loaded again when needed.",
         desktop="Settings → Advanced"),
     "gui.max_concurrent_downloads": KeyDoc(
-        "How many chapters the desktop app downloads at the same time.",
+        "How many chapters the desktop app downloads at the same time. "
+        "`memanga config set` does not accept this key.",
         desktop="Settings → General",
         kind="whole number from 1 to 8",
         missing="While it is missing, 2 are downloaded at the same time."),
+    "gui.native_title_bar": KeyDoc(
+        "Use the system's title bar and window frame (true) or MeManga's "
+        "own title bar with its window buttons (false). It takes effect the "
+        "next time the desktop app starts.",
+        desktop="Settings → General",
+        missing="While it is missing, MeManga picks for your system."),
     "gui.view_mode": KeyDoc(
         "Layout of the library in the desktop app.",
         desktop="the Grid view and List view buttons of the Library page",
-        kind="one of `grid`, `list`",
         missing="Missing until you switch the layout; `grid` is used."),
     "gui.reader_view_mode": KeyDoc(
         "Reader layout for a manga without a layout of its own. A layout "
         "chosen in the reader is stored with the manga; this key is "
-        "written by \"Use as default for all series\" in the reader's View "
-        "options, and when that manga is no longer in the library.",
-        kind="one of `continuous`, `single`, `double`",
+        "written by Layout in Settings → Reader, by \"Use as default for all "
+        "series\" in the reader's View options, and when that manga is no "
+        "longer in the library.",
+        desktop="Settings → Reader",
         missing=(
             "While it is missing, `continuous` is used, or `double` when "
             "`gui.reader_dual_page` is `true`.")),
@@ -330,35 +341,41 @@ KEYS: Dict[str, KeyDoc] = {
     "reader.remove_after_read": KeyDoc(
         "Delete a chapter's downloaded file after you have read it in the "
         "built-in reader.",
-        desktop="Settings → Advanced"),
+        desktop="Settings → Reader"),
     "reader.direction": KeyDoc(
         "Reading direction of the single-page and two-page layouts: `rtl` "
         "(right to left, as manga) or `ltr`. In a spread the lower page "
         "number is on the right with `rtl`, and the left arrow key goes "
         "forward. A manga's own choice wins over this.",
-        desktop="View options in the reader"),
+        desktop="Settings → Reader, or the View options in the reader"),
     "reader.fit": KeyDoc(
         "How a page fits the window in the single-page and two-page "
         "layouts: the whole page, the width, the height, or the original "
         "size. A manga's own choice wins over this.",
-        desktop="View options in the reader"),
+        desktop="Settings → Reader, or the View options in the reader"),
     "reader.cover_alone": KeyDoc(
         "Show the first page alone in the two-page layout, so spreads pair "
         "as printed. A manga's own choice wins over this.",
-        desktop="View options in the reader"),
+        desktop="Settings → Reader, or the View options in the reader"),
     "reader.strip_width": KeyDoc(
         "Width of the continuous strip: `narrow`, `medium`, `wide` or "
         "`window` (as wide as the window). A manga's own choice wins over "
         "this.",
-        desktop="View options in the reader"),
+        desktop="Settings → Reader, or the View options in the reader"),
     "reader.page_gap": KeyDoc(
         "Space between pages in the continuous strip: `none` or `small`. A "
         "manga's own choice wins over this.",
-        desktop="View options in the reader"),
+        desktop="Settings → Reader, or the View options in the reader"),
     "reader.click_zones": KeyDoc(
         "In the single-page and two-page layouts of the built-in reader, "
         "clicking the left or right third of the reading area, margins beside "
-        "the page included, turns the page."),
+        "the page included, turns the page.",
+        desktop="Settings → Reader"),
+    "reader.read_online": KeyDoc(
+        "Let the desktop app open a chapter that is not downloaded by reading "
+        "it from its source while the network is up.",
+        desktop="Settings → Reader",
+        missing="Missing until it is changed; chapters can be read online."),
 
     # ── MangaDex ───────────────────────────────────────────────────────
     "mangadex.data_saver": KeyDoc(
@@ -388,14 +405,18 @@ KEYS: Dict[str, KeyDoc] = {
         "Send your progress to the connected trackers by itself when you "
         "finish a chapter of a linked series. Finished chapters are sent to "
         "each tracker the series is linked to and may appear in your public "
-        "activity there."),
+        "activity there.",
+        desktop="Settings → Trackers"),
     "trackers.anilist.client_id": KeyDoc(
         "The client ID of your own AniList API client. Only the ID: MeManga "
-        "never needs the client secret. Empty uses the client ID built into "
-        "MeManga, when it has one."),
+        "never needs the client secret. MeManga has no built-in client ID: "
+        "while this is empty, AniList cannot be connected.",
+        desktop="Settings → Trackers"),
     "trackers.mal.client_id": KeyDoc(
-        "The client ID of your own MyAnimeList API client. Empty uses the "
-        "client ID built into MeManga, when it has one."),
+        "The client ID of your own MyAnimeList API client. MeManga has no "
+        "built-in client ID: while this is empty, MyAnimeList cannot be "
+        "connected.",
+        desktop="Settings → Trackers"),
     "trackers.mal.redirect_uri": KeyDoc(
         "The redirect address registered for that MyAnimeList client, when "
         f"it is not `{DEFAULT_MAL_REDIRECT_URI}`. MeManga listens "
@@ -405,7 +426,9 @@ KEYS: Dict[str, KeyDoc] = {
     # ── Sources ────────────────────────────────────────────────────────
     "sources.disabled": KeyDoc(
         "Sources that are turned off, by domain. Search and the cover "
-        "look-up skip them.",
+        "look-up skip them. A domain of a source that was added later counts "
+        "as listed while the source's earlier domain is listed. `memanga "
+        "config set` does not accept this key.",
         desktop="the Sources page",
         kind="list of domains",
         missing=(
@@ -417,6 +440,12 @@ KEYS: Dict[str, KeyDoc] = {
     "sources.first_run_seeded": KeyDoc(
         "Records that the desktop app has set up `sources.disabled` for the "
         "first time.",
+        managed=True,
+        kind="`true` or `false`",
+        missing="Missing until the desktop app first starts."),
+    "sources.adult_default_off": KeyDoc(
+        "Records that the desktop app has turned the adult sources off once; "
+        "after that they stay as you set them.",
         managed=True,
         kind="`true` or `false`",
         missing="Missing until the desktop app first starts."),
@@ -659,6 +688,9 @@ def _change_text(key: str) -> str:
                         " with `-`)")
         else:
             ways.append(_code(f"memanga config set {key} VALUE"))
+    elif doc.desktop and not doc.commands and not doc.managed:
+        # No command changes it: the file is the other way.
+        ways.append("by editing `config.yaml`")
     if not ways:
         if doc.managed:
             return "MeManga sets it; leave it as it is."

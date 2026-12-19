@@ -27,7 +27,8 @@ your tracker password or a client secret.
    if you changed it.
 4. Copy its Client ID.
 
-Enter the ID in **Settings → Trackers** and choose **Save settings**, or set
+Enter the ID as **AniList client ID** or **MyAnimeList client ID** under
+**Advanced** in **Settings → Trackers** and choose **Save settings**, or set
 it on the command line:
 
 ```sh
@@ -39,15 +40,17 @@ memanga config set trackers.mal.client_id ID
 
 ## Connect
 
-In the desktop app, choose **Connect…** in that tracker's block in
-**Settings → Trackers**. It is available once a valid client ID is saved.
+In the desktop app, choose **Connect** next to the tracker under
+**Accounts** in **Settings → Trackers**. When no client ID is saved yet, it
+first asks for one and shows how to get it.
 On the command line, run `memanga tracker connect anilist` or
 `memanga tracker connect mal`.
 
 - **AniList:** approve MeManga in the browser, then paste the token the page
   shows. If the page shows an error instead, paste the whole address from the
   address bar. On the command line, `--token-file FILE` reads it from a file,
-  or from standard input with `-`.
+  or from standard input with `-`. Use it when the copied token wraps over
+  several lines.
 - **MyAnimeList:** approve MeManga, and the browser comes back to MeManga on
   this computer. If it cannot, paste the whole address the browser ends on.
   The page will not load. On a machine without a browser, use
@@ -60,12 +63,20 @@ an export. **Settings → Trackers** shows where it is kept and, for AniList,
 when it expires. Reconnect before that date. MyAnimeList renews the sign-in
 by itself.
 
+To use another account in the app, choose **Disconnect**, then **Connect**
+and sign in with the other account. When a tracker needs a new sign-in,
+**Reconnect** is offered instead; signing in there with a different account
+asks first, and **Switch account** rebuilds the saved sync details for that
+tracker and drops its waiting updates. On the command line,
+`memanga tracker connect` asks the same while another account is connected,
+and `--yes` answers for you.
+
 The `memanga tracker` commands, except `memanga tracker status`, cannot run
 while the desktop app is open. Close the app first.
 
 ## Import your lists
 
-**Import from trackers…** in **Settings → Trackers**, or
+**Import…** in **Settings → Trackers**, or
 `memanga tracker import` on the command line, reads your whole list on each
 connected tracker. It shows what would be added before anything is added,
 and it never sends anything to a tracker.
@@ -81,9 +92,10 @@ and it never sends anything to a tracker.
 - **New series** are added without a source, in manual mode. Nothing is
   downloaded, checked or emailed. Their progress on the tracker shows as
   **Read to chapter N**; no file is claimed.
-- **A source** can be chosen for a row with **Choose source…**: a search, or
-  the address of the series on a supported source. Leaving it as **None**
-  adds the series without one.
+- **A source** can be chosen in a row's editor (the pencil button): **Find a
+  source** searches for it, or paste the address of the series on a supported
+  source and choose **Use address**. **Remove source** takes it away again.
+  Leaving it as **None** adds the series without one.
 - **Auto-download** can be turned on for a row you are reading, once it has a
   source and progress of at least 1 on the tracker. The next library check then
   downloads every chapter after that number that the source lists. If the
@@ -124,18 +136,37 @@ A first batch that looks too large is held back and reported in
 
 ## Link a series
 
-The **Trackers** block on a series' page shows what MeManga last read from
+The **Trackers** card on a series' page shows what MeManga last read from
 each tracker. Opening the page asks no tracker.
 
-- **Link…** takes the tracker's id or the address of its manga page, such as
-  `https://anilist.co/manga/ID` or `https://myanimelist.net/manga/ID`.
-- **Unlink…** removes the link. The entry stays on your tracker list.
-- **Open page** opens the series on the tracker in your browser.
+- **Link** searches the tracker for the series' title and lists the entries
+  it finds, with their kind and chapter count. Choose **Link** on the right
+  one. The search needs a connected tracker; if it is not connected, the
+  dialog connects it first.
+- **Enter the id or page address instead**, or **Link by id or address
+  instead** while connecting, takes the tracker's id or the address of its
+  manga page, such as `https://anilist.co/manga/ID` or
+  `https://myanimelist.net/manga/ID`. This needs no connection.
+- **Manage** on a linked tracker has **Open on AniList** or **Open on
+  MyAnimeList**, **Sync now** and **Unlink**. **Sync now** reads every
+  connected tracker for the whole library, as described under
+  [Sync now](#sync-now). **Unlink** removes the link; the entry stays on
+  your tracker list. While the tracker is connected, the dialog then
+  searches it for the series' title again, as **Link** does.
 
-Link and Unlink work offline and send nothing. They do not change the
-status, mode or source. The id is not checked when you link, so a wrong one
-shows at the next sync. Replacing a link drops what was stored for the old
-one, including an update that was waiting.
+The search sends the series' title to the tracker, as described under
+[Network connections](../reference/network#trackers). On MyAnimeList it
+needs at least 3 characters; for a shorter title nothing is found, so enter
+the id or address. Adult entries are listed too, without a mark.
+
+Linking by id or address sends nothing. Unlink removes only the link kept
+by MeManga. In the app, while the tracker is connected, the title search
+follows it, with your sign-in. `memanga tracker unlink` and unlinking while
+the tracker is not connected make no tracker request. Linking and unlinking
+do not change the status, mode or source. An id you enter is not checked
+when you link, so a
+wrong one shows at the next sync. Replacing a link drops what was stored
+for the old one, including an update that was waiting.
 
 On the command line:
 
@@ -210,7 +241,7 @@ tracker. A tracker can also change fields by itself.
 
 ## Disconnect
 
-**Disconnect…** in **Settings → Trackers**, or
+**Disconnect** in **Settings → Trackers**, or
 `memanga tracker disconnect anilist`, removes the sign-in from this
 computer. The saved sync details are removed from `state.json`. Its backup
 copy, `state.json.bak`, keeps them and the account name until the next save.

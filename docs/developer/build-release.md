@@ -28,9 +28,9 @@ for building, not the one you develop in.
 |---|---|---|
 | For | Trying a build, with a console window for tracebacks | The app as it is released, without a console |
 | Installs first | `requirements/build.txt` | `requirements/build.txt`, only with hashes, wheels only, every package reinstalled |
-| PyInstaller layout | One file | One folder on Windows and Linux; one file on macOS |
-| Output | `MeManga-Dev.exe` (Windows) or `MeManga-Dev` in the root of the clone | `release/MeManga/` with `MeManga.exe` or `MeManga` and `_internal/` (Windows, Linux), or the file `release/MeManga` (macOS), plus `release/THIRD_PARTY_NOTICES.txt`, a build record that is not shipped |
-| After the build | Moves the file to the root, deletes `build/` and `dist/` | Replaces `release/MeManga` and the notices file, deletes `build/` and `dist/`, and on Windows and Linux checks the folder with `packaging/third_party_notices.py check-bundle` |
+| PyInstaller layout | One file | One folder on Windows and Linux; an app bundle on macOS |
+| Output | `MeManga-Dev.exe` (Windows) or `MeManga-Dev` in the root of the clone | `release/MeManga/` with `MeManga.exe` or `MeManga` and `_internal/` (Windows, Linux), or the bundle `release/MeManga.app` (macOS), plus `release/THIRD_PARTY_NOTICES.txt`, a build record that is not shipped |
+| After the build | Moves the file to the root, deletes `build/` and `dist/` | Replaces `release/MeManga` or `release/MeManga.app` and the notices file, deletes `build/` and `dist/`, and on Windows and Linux checks the folder with `packaging/third_party_notices.py check-bundle` |
 
 Both scripts check that the main modules import before PyInstaller runs.
 When PyInstaller fails, they leave `build/` and `dist/` in place to look
@@ -43,8 +43,8 @@ component, as the [third-party notices](../guide/install#third-party-licenses)
 describe for the LGPL components, and for the release workflow, which
 installs and checks the environment itself before it builds.
 
-**macOS.** `build_app.py` makes the one-file program; the release workflow
-then wraps it in `MeManga.app` with `packaging/macos_app.py build`. A
+**macOS.** `build_app.py` makes the app bundle `release/MeManga.app`; the
+release workflow then finishes it with `packaging/macos_app.py build`. A
 local build is signed ad hoc, as PyInstaller does by default
 ([PyInstaller: macOS code signing](https://pyinstaller.org/en/stable/feature-notes.html#macos-binary-code-signing)),
 unless `MEMANGA_CODESIGN_IDENTITY` names a signing identity. With an
@@ -118,7 +118,9 @@ the Build & Release workflow (`.github/workflows/release.yml`).
    that links the license texts in `packaging/licenses` at the tag and the
    [third-party licenses](../guide/install#third-party-licenses), unless the
    announcement already links those texts at the tag.
-4. Push the tag `v` plus that version, for example `v1.2.3`.
+4. Raise `NEWEST_PYSIDE6` in `.github/workflows/ci.yml` to the newest
+   supported PySide6 version.
+5. Push the tag `v` plus that version, for example `v1.2.3`.
 
 The workflow then runs. Each publishing step needs the steps before it to
 pass:
@@ -178,7 +180,9 @@ downloads:
 - `RELEASE_TAG` and `RELEASE_KEYS` in `memanga/config_docs.py`, then run
   `python -m memanga.config_docs`;
 - the image in `compose.yaml` and the tags in the
-  [Docker guide](../guide/docker).
+  [Docker guide](../guide/docker);
+- release-specific notes in the guides, removing development-only labels
+  for features that shipped.
 
 **The Docker image** has its own Docker Image workflow. The same tag
 starts it, but it does not wait for the release workflow or its checks. It

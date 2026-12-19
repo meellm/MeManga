@@ -231,7 +231,7 @@ def plan_connect(state: Any, provider: str, account: Account) -> ConnectPlan:
         SWITCH,
         account.name,
         old_name if isinstance(old_name, str) else None,
-        len(state.trackers.titles_with_snapshots(provider)),
+        state.trackers.count_snapshots(provider),
         state.trackers.count_pending(provider),
         _block=block,
     )
@@ -534,7 +534,9 @@ def _auth_state(
     if not valid_connection_id(connection_id):
         return REAUTH_REQUIRED, NOT_FOUND, None
     try:
-        location = store.location(provider, connection_id)
+        location = store.location(
+            provider, connection_id, recorded=block.get("token_store")
+        )
     except TokenStoreError:
         return UNKNOWN, STORE_UNAVAILABLE, None
     if location is None:

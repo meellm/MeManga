@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, List, Mapping, Optional
 
+from . import keyring_access
 from .perf import timed
 from .persist import atomic_write_text
 from .process_lock import ConfigDirBusy, ConfigDirLock, ConfigDirLockError
@@ -888,13 +889,23 @@ _PASSWORD_FILE_MAX_BYTES = 4096
 
 
 class AppPasswordError(Exception):
-    """$MEMANGA_SMTP_PASSWORD(_FILE) is set but cannot be used. The
+    """$MEMANGA_SMTP_PASSWORD(_FILE) is set but cannot be used, or, for
+    :class:`AppPasswordUnread`, the keyring did not give a saved one. The
     message never contains the password.
 
     Messages built from it must not put a colon right after the word
     "password" ("App password: ..."): log redaction (memanga.output)
     treats that as a secret and masks the next word.
     """
+
+
+class AppPasswordUnread(AppPasswordError):
+    """A saved app password may exist, but the keyring did not give it."""
+
+
+APP_PASSWORD_UNREAD = (
+    "The app password could not be read: the system keyring is locked or "
+    "did not answer. Unlock it and send again.")
 
 
 def app_password_override(environ=None):
@@ -951,6 +962,40 @@ def app_password_override(environ=None):
     return SMTP_PASSWORD_FILE_ENV, password
 
 
+def stored_app_password(cfg: Config, *, prompt: bool = True,
+                        wait: Optional[float] = None) -> tuple[str, bool]:
+    """``(password, unread)``: the app password as :func:`get_app_password`
+    finds it, and whether a saved one may exist that could not be read.
+
+    ``unread`` is True only when the keyring did not answer within
+    ``wait`` seconds (see :mod:`memanga.keyring_access`), or refused
+    because it is locked, and the config file holds no password. With
+    ``prompt=False`` a keyring that would first ask the user to unlock it
+    counts as not answering. Never raises.
+    """
+    try:
+        override = app_password_override()
+    except AppPasswordError as e:
+        logger.warning("App password not available: %s", e)
+        return "", False
+    if override:
+        return override[1], False
+    unread = False
+    try:
+        password = keyring_access.get_password(_KEYRING_SERVICE, _KEYRING_KEY,
+                                               wait=wait, prompt=prompt)
+        if password:
+            return password, False
+    except keyring_access.KeyringUnanswered:
+        logger.debug("The keyring did not answer; trying the config file")
+        unread = True
+    except Exception as error:
+        # A dismissed unlock prompt: one may be saved all the same.
+        unread = keyring_access.says_locked(error)
+    stored = cfg.get("email.app_password", "")
+    return stored, unread and not stored
+
+
 def get_app_password(cfg: Config) -> str:
     """Get the app password: $MEMANGA_SMTP_PASSWORD or the file named by
     $MEMANGA_SMTP_PASSWORD_FILE, else the keyring, else the config file.
@@ -958,22 +1003,70 @@ def get_app_password(cfg: Config) -> str:
     Never raises. When an override is set but unusable, the problem is
     logged and "" is returned: a stored password is not used in its
     place, so delivery fails visibly instead of with a stale password.
+    A keyring that does not answer in time counts as holding none.
+    """
+    return stored_app_password(cfg)[0]
+
+
+def delivery_app_password(cfg: Config, *, wait: Optional[float] = None) -> str:
+    """The app password to send with, read now. Raises AppPasswordUnread
+    when a saved one may exist and the keyring did not give it; "" when
+    there is none (the emailer then says it is not configured). An
+    unusable override is logged and gives "", as in get_app_password.
+
+    May wait for the keyring up to ``wait`` seconds (the default wait of
+    memanga.keyring_access): call it on the thread that sends, never on
+    the GUI thread.
+    """
+    password, unread = stored_app_password(cfg, wait=wait)
+    if unread:
+        raise AppPasswordUnread(APP_PASSWORD_UNREAD)
+    return password
+
+
+KEYRING_KEPT, KEYRING_LOCKED, KEYRING_UNUSABLE = "kept", "locked", "unusable"
+
+
+def store_in_keyring(password: str, *, wait: Optional[float] = None) -> str:
+    """Put the app password in the system keyring and say how that went:
+    "kept"; "locked" when the keyring did not answer within ``wait``
+    seconds or refused because it is locked; "unusable" for a keyring
+    that is missing, fails or discards what it is given. Never raises and
+    touches no config.
+
+    May wait for the keyring (the default wait of memanga.keyring_access):
+    not for the GUI thread. A write that lands after the wait is taken
+    back there.
     """
     try:
-        override = app_password_override()
-    except AppPasswordError as e:
-        logger.warning("App password not available: %s", e)
-        return ""
-    if override:
-        return override[1]
-    try:
-        import keyring
-        password = keyring.get_password(_KEYRING_SERVICE, _KEYRING_KEY)
-        if password:
-            return password
-    except Exception:
-        pass
-    return cfg.get("email.app_password", "")
+        # A backend that discards secrets does not raise; it is read back.
+        kept = keyring_access.set_password(_KEYRING_SERVICE, _KEYRING_KEY,
+                                           password, wait=wait)
+        if kept != password:
+            raise RuntimeError("keyring did not keep the password")
+        return KEYRING_KEPT
+    except Exception as e:
+        # The type only: a backend's message is not worth the risk.
+        logger.debug("Keyring unavailable (%s); using the config file",
+                     type(e).__name__)
+        locked = (isinstance(e, keyring_access.KeyringUnanswered)
+                  or keyring_access.says_locked(e))
+        return KEYRING_LOCKED if locked else KEYRING_UNUSABLE
+
+
+def record_app_password(cfg: Config, password: str, kept: bool) -> str:
+    """After :func:`store_in_keyring`: with ``kept`` a plain-text copy in
+    the config file is cleared, without it the password is written
+    there. Saves config when it changed; what the save raises is raised
+    on. Returns where the password is: "keyring" or "config"."""
+    if kept:
+        if cfg.get("email.app_password"):
+            cfg.set("email.app_password", "")
+            cfg.save()
+        return "keyring"
+    cfg.set("email.app_password", password)
+    cfg.save()
+    return "config"
 
 
 def set_app_password(cfg: Config, password: str) -> str:
@@ -982,27 +1075,11 @@ def set_app_password(cfg: Config, password: str) -> str:
 
     A "config" result means the password is now in plain text in
     ``cfg.config_path``; callers tell the user (see
-    :func:`plaintext_password_notice`).
+    :func:`plaintext_password_notice`). A keyring that does not answer in
+    time counts as unusable.
     """
-    try:
-        import keyring
-        keyring.set_password(_KEYRING_SERVICE, _KEYRING_KEY, password)
-        # A backend that discards secrets does not raise; read it back.
-        if keyring.get_password(_KEYRING_SERVICE, _KEYRING_KEY) != password:
-            raise RuntimeError("keyring did not keep the password")
-        # Clear plaintext from config if keyring succeeded
-        if cfg.get("email.app_password"):
-            cfg.set("email.app_password", "")
-            cfg.save()
-        return "keyring"
-    except Exception as e:
-        # The type only: a backend's message is not worth the risk.
-        logger.debug("Keyring unavailable (%s); using the config file",
-                     type(e).__name__)
-    # Fallback: store in config
-    cfg.set("email.app_password", password)
-    cfg.save()
-    return "config"
+    return record_app_password(
+        cfg, password, store_in_keyring(password) == KEYRING_KEPT)
 
 
 def plaintext_password_notice(cfg: Config) -> str:
@@ -1069,8 +1146,18 @@ CONFIG_KEYS = {
     "gui.search_chapter_counts": {"kind": "bool"},
     # Bounds match MIN/MAX_DISK_LIMIT_MB in gui/cache.py.
     "gui.cover_cache_max_mb": {"kind": "int", "min": 10, "max": 10000},
+    # Not in the defaults on purpose: missing means the system's own
+    # default, read once at start by the Qt Quick interface
+    # (gui/quick/platform/chrome_select.py).
+    "gui.native_title_bar": {"kind": "bool"},
+    # Not in the defaults: missing means "grid" / the older two-page
+    # setting. Choices match VIEW_MODES in gui/quick/viewmodels/library.py
+    # and in gui/quick/reader/options.py.
+    "gui.view_mode": {"kind": "choice", "choices": ("grid", "list")},
+    "gui.reader_view_mode": {"kind": "choice",
+                             "choices": ("continuous", "single", "double")},
     "reader.remove_after_read": {"kind": "bool"},
-    # Choices match the reader's options (gui/pages/reader_layout.py).
+    # Choices match the reader's options (gui/quick/reader/layout.py).
     "reader.direction": {"kind": "choice", "choices": ("rtl", "ltr")},
     "reader.fit": {"kind": "choice",
                    "choices": ("page", "width", "height", "original")},
@@ -1079,6 +1166,8 @@ CONFIG_KEYS = {
                            "choices": ("narrow", "medium", "wide", "window")},
     "reader.page_gap": {"kind": "choice", "choices": ("none", "small")},
     "reader.click_zones": {"kind": "bool"},
+    # Not in the defaults: missing means on (gui/quick/seams/read_online.py).
+    "reader.read_online": {"kind": "bool"},
     "mangadex.data_saver": {"kind": "bool"},
     "mangadex.removed_group_ids": {
         "kind": "list", "read_only": "memanga config --mangadex-remove-group"},

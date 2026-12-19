@@ -9,19 +9,21 @@ from __future__ import annotations
 import io
 import time
 import types
+from urllib.parse import urlsplit
 
 import pytest
 import requests
 
 from memanga.scrapers import comix as cx
+from memanga.scrapers import scraper_key
 
 # What these tests run on saved or canned site responses; read by
 # python -m memanga.source_docs for the sources docs.
 PARSER_TESTS = {"ComixScraper": ("chapters", "pages")}
 
 
-CHAPTER_URL = "https://comix.to/title/45nl-kubera/10700277-chapter-671"
-SERIES_URL = "https://comix.to/title/45nl-kubera"
+CHAPTER_URL = "https://comix.li/title/45nl-kubera/10700277-chapter-671"
+SERIES_URL = "https://comix.li/title/45nl-kubera"
 
 
 class _Timeout(Exception):
@@ -200,7 +202,7 @@ class TestReaderPages:
             cx.ComixScraper().get_pages(CHAPTER_URL)
 
     def test_a_non_http_image_url_is_refused(self, serve):
-        serve(_Reader(["blob:https://comix.to/1"]))
+        serve(_Reader(["blob:https://comix.li/1"]))
 
         with pytest.raises(cx.ComixSourceError, match="has no image URL"):
             cx.ComixScraper().get_pages(CHAPTER_URL)
@@ -219,11 +221,17 @@ def _rows(first, count):
 
 
 class _Cookies:
+    """Cookies by (host, name); like a browser context, ``cookies(url)``
+    returns only those of that address's host."""
+
     def __init__(self):
         self.jar = {}
 
-    def cookies(self, *_):
-        return [{"name": n, "value": v} for n, v in self.jar.items()]
+    def cookies(self, url=None):
+        host = urlsplit(url).hostname if url else None
+        return [{"name": name, "value": value, "domain": domain}
+                for (domain, name), value in self.jar.items()
+                if host in (None, domain)]
 
 
 class _ApiResponse:
@@ -232,7 +240,7 @@ class _ApiResponse:
         self.url = url
 
 
-SITE_CHECK_URL = "https://comix.to/@waf/challenge"
+SITE_CHECK_URL = "https://comix.li/@waf/challenge"
 _TITLE_ONLY = "<html><body><h1>Kubera</h1><h2>Chapters</h2></body></html>"
 
 
@@ -243,8 +251,8 @@ class _ChapterList:
     of an earlier page, a partial list, or nothing.
 
     ``gated`` pages get a 403 from the chapter API and show only the
-    title until the site check's pass cookie is set. The check page
-    sets it after ``passes_after`` waits, or never when None.
+    title until the site check's pass cookie is set for their host. The
+    check page sets it after ``passes_after`` waits, or never when None.
     ``regate`` keeps refusing even with the cookie.
     ``initial_data`` is the page's initial-data JSON text.
     """
@@ -259,6 +267,7 @@ class _ChapterList:
         self.initial_data = initial_data
         self.visited = []
         self.current = None
+        self.host = None
         self.handlers = []
         self.frames = []
         self.context = _Cookies()
@@ -270,24 +279,26 @@ class _ChapterList:
 
     def _refused(self):
         return self.current in self.gated and (
-            self.regate or "waf_pass" not in self.context.jar)
+            self.regate or (self.host, "waf_pass") not in self.context.jar)
 
     def goto(self, url, **_):
         self.visited.append(url)
-        if url == SITE_CHECK_URL:
+        self.host = urlsplit(url).hostname
+        if urlsplit(url).path == cx._SITE_CHECK_PATH:
             self.current = None
             return
         self.current = int(url.rsplit("page=", 1)[1])
         if self._refused():
             for handler in self.handlers:
                 handler(_ApiResponse(
-                    403, f"https://comix.to/api/v1/manga/1/chapters?page={self.current}"))
+                    403, f"https://{self.host}/api/v1/manga/1/chapters"
+                         f"?page={self.current}"))
 
     def wait_for_timeout(self, _ms):
         if self.current is None and self.passes_after is not None:
             self._check_waits += 1
             if self._check_waits >= self.passes_after:
-                self.context.jar["waf_pass"] = "fresh"
+                self.context.jar[(self.host, "waf_pass")] = "fresh"
 
     def content(self):
         if self.current is None or self._refused():
@@ -355,7 +366,7 @@ class TestChapterList:
         with pytest.raises(cx.ComixSourceError) as exc:
             cx.ComixScraper().get_chapters(SERIES_URL)
 
-        assert ("chapter list page 3 for https://comix.to/title/45nl-kubera "
+        assert ("chapter list page 3 for https://comix.li/title/45nl-kubera "
                 "did not load: it showed 0 rows, 0 of them new, with 1194 of "
                 "the 1234 reported chapters still missing") in str(exc.value)
         assert listing.visits(3) == cx.ComixScraper._LIST_ATTEMPTS
@@ -543,6 +554,123 @@ class TestSiteCheck:
         assert str(exc.value).endswith(
             "the chapter API answered HTTP [403]")
         assert listing.visited.count(SITE_CHECK_URL) == 1
+
+
+# ──────────────────────────────────────────────────────────────────────
+# Domains
+# ──────────────────────────────────────────────────────────────────────
+
+
+class _Browse:
+    """The browse page with its search box."""
+
+    def __init__(self):
+        self.visited = []
+
+    def goto(self, url, **_):
+        self.visited.append(url)
+
+    def wait_for_selector(self, *_, **__):
+        pass
+
+    def fill(self, *_):
+        pass
+
+    def wait_for_timeout(self, _ms):
+        pass
+
+    def content(self):
+        return '<a href="/title/45nl-kubera">Kubera</a>'
+
+    def close(self):
+        pass
+
+
+class TestDomains:
+    """Comix left comix.to for comix.li, comix.st and comix.ws."""
+
+    @pytest.mark.parametrize("domain", [
+        "comix.li", "comix.st", "comix.ws", "www.comix.li", "comix.to"])
+    def test_new_domains_reach_the_comix_scraper(self, domain):
+        assert scraper_key(domain) == "comix:ComixScraper"
+
+    def test_search_opens_the_current_domain(self, serve):
+        browse = serve(_Browse())
+
+        results = cx.ComixScraper()._search_in_thread("x")
+
+        assert browse.visited == ["https://comix.li/browse"]
+        assert [r.url for r in results] == [SERIES_URL]
+
+    @pytest.mark.parametrize("saved, read", [
+        # A saved comix.to series is read on the current domain.
+        ("https://comix.to", "https://comix.li"),
+        ("https://www.comix.to", "https://comix.li"),
+        # A series on another official domain keeps its host.
+        ("https://comix.st", "https://comix.st"),
+        ("https://comix.ws", "https://comix.ws"),
+    ])
+    def test_the_list_and_its_chapters_are_on_the_series_domain(
+            self, serve, saved, read):
+        pages = {p: _total(40) + _rows(1 + 20 * (p - 1), 20) for p in (1, 2)}
+        listing = serve(_ChapterList(pages))
+
+        chapters = cx.ComixScraper().get_chapters(f"{saved}/title/abc12-x")
+
+        assert listing.visited == [f"{read}/title/abc12-x?page=1",
+                                   f"{read}/title/abc12-x?page=2"]
+        assert len(chapters) == 40
+        assert all(c.url.startswith(f"{read}/title/") for c in chapters)
+
+    @pytest.mark.parametrize("saved, read", [
+        ("https://comix.to", "https://comix.li"),
+        ("https://comix.st", "https://comix.st"),
+    ])
+    def test_the_site_check_opens_on_the_domain_of_the_series(
+            self, serve, monkeypatch, saved, read):
+        monkeypatch.setattr(cx.ComixScraper, "_SITE_CHECK_POLLS", 3)
+        listing = _ChapterList({1: _total(5) + _rows(1, 5)}, gated={1},
+                               passes_after=1)
+        # A pass left over from the old domain is not a pass here.
+        listing.context.jar[("comix.to", "waf_pass")] = "old"
+        serve(listing)
+
+        chapters = cx.ComixScraper().get_chapters(f"{saved}/title/abc12-x")
+
+        assert len(chapters) == 5
+        assert listing.visited == [f"{read}/title/abc12-x?page=1",
+                                   f"{read}/@waf/challenge",
+                                   f"{read}/title/abc12-x?page=1"]
+
+    def test_a_pass_for_another_domain_does_not_end_the_check(
+            self, serve, monkeypatch):
+        monkeypatch.setattr(cx.ComixScraper, "_SITE_CHECK_POLLS", 3)
+        listing = _ChapterList({1: _rows(1, 5)}, gated={1})
+        serve(listing)
+
+        def old_domain_pass(_ms):
+            listing.context.jar[("comix.to", "waf_pass")] = "new"
+        listing.wait_for_timeout = old_domain_pass
+
+        with pytest.raises(cx.ComixSourceError, match="did not pass"):
+            cx.ComixScraper().get_chapters("https://comix.st/title/abc12-x")
+
+    def test_a_comix_to_chapter_is_opened_on_the_current_domain(self, serve):
+        reader = serve(_Reader(_sources(2)))
+
+        cx.ComixScraper().get_pages(
+            "https://comix.to/title/abc12-x/1-chapter-1")
+
+        assert reader.url == "https://comix.li/title/abc12-x/1-chapter-1"
+
+    @pytest.mark.parametrize("url", [
+        "https://example.test/title/abc12-x?page=2",
+        "https://comix.to.example.test/title/abc12-x",
+        "https://comix.name/title/abc12-x",
+        "https://comix.st/title/abc12-x",
+    ])
+    def test_an_address_of_another_site_is_left_alone(self, url):
+        assert cx.ComixScraper()._live(url) == url
 
 
 # ──────────────────────────────────────────────────────────────────────

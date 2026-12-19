@@ -74,6 +74,8 @@ PARSING_PROBES = {
     # Signs every API call with a locally computed vrf token
     # (issue #142). This probe is what catches MangaFire changing that
     # scheme again — without a valid token every stage 403s at once.
+    # The routes later moved to /api/v2, with a time-based token and
+    # encrypted answers.
     "mangafire.to": ProbeSpec("MangaFire (vrf-signed JSON API)",
                                 query="one piece"),
     # Loaded in the browser as HTMX fragments: search is /search/data,

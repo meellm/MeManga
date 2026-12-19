@@ -342,8 +342,7 @@ memanga edit "TITLE" --status STATUS
 Where this stands:
 
 - v0.5.0 is the first tagged release that prints the warning.
-- The warning text says `set` will be removed "in the next release". The
-  policy above allows that, because v0.5.0 carries the warning.
+- The warning says to use `memanga edit TARGET --status STATUS` instead.
 
 No other command or option is deprecated today.
 

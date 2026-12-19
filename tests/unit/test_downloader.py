@@ -312,6 +312,21 @@ class TestChapterBaseName:
                                   source) == \
             _sanitize_filename(f"{source} 0002.000")
 
+    def test_a_shortened_title_is_the_same_from_the_cache(self):
+        from memanga.downloader.naming import (_MAX_NAME_LENGTH, _chapter_base_name,
+                                               _title_that_fits)
+        template = "{title} - Chapter {chapter}"
+        chapters = ["0002.000", "0003.000", "0002_Part 01 A Long Part Names"]
+        assert len(chapters[2]) == 30
+        _title_that_fits.cache_clear()
+        first = [_chapter_base_name(template, _LONG_TITLE, c) for c in chapters]
+        second = [_chapter_base_name(template, _LONG_TITLE, c) for c in chapters]
+        assert second == first
+        for chapter, name in zip(chapters, first):
+            assert len(name) <= _MAX_NAME_LENGTH
+            assert name.endswith(f" - Chapter {chapter}"), name
+        assert _title_that_fits.cache_info().misses == 2
+
 
 class TestChapterFilenameLabels:
     def test_current_form_first_then_legacy_forms(self):
@@ -609,6 +624,116 @@ class TestDownloadChapterPath:
         assert rel.parts[0] == "untitled"
 
 
+class TestDownloadChapterWorkRoot:
+    """A caller's work folder holds the download's temporary ``dl-*``
+    folder, which is gone after success, failure and cancel; without one
+    the system temp folder is used, as before."""
+
+    MANGA = {"title": "Bleach", "url": "https://mock.test/m", "source": "mock.test"}
+
+    @staticmethod
+    def _chapter():
+        return types.SimpleNamespace(
+            number="1", title="", url="https://mock.test/c/1",
+            source="mock.test", source_url="https://mock.test/c/1",
+            is_backup=False,
+        )
+
+    @staticmethod
+    def _record_pages(scraper, folders, ok=True):
+        save = scraper.download_image
+
+        def download_image(url, path):
+            folders.add(Path(path).parent)
+            return save(url, path) if ok else False
+        scraper.download_image = download_image
+
+    def test_pages_are_fetched_under_the_work_root(self, tmp_path, patch_get_scraper):
+        from memanga.downloader import download_chapter
+        from memanga.downloader.chapter import WORK_PREFIX
+
+        folders = set()
+        self._record_pages(patch_get_scraper, folders)
+        root = tmp_path / "cache" / "work" / "lib"
+        path = download_chapter(self.MANGA, self._chapter(), tmp_path / "out", "cbz", None,
+                                work_root=root)
+        assert Path(path).is_file() and Path(path).parent.parent == tmp_path / "out"
+        (folder,) = folders
+        assert folder.parent == root and folder.name.startswith(WORK_PREFIX)
+        assert not folder.exists()
+        assert list(root.iterdir()) == []
+
+    def test_the_folder_is_removed_after_a_failure(self, tmp_path, patch_get_scraper):
+        from memanga.downloader import DownloaderError, download_chapter
+
+        folders = set()
+        self._record_pages(patch_get_scraper, folders, ok=False)
+        root = tmp_path / "work"
+        with pytest.raises(DownloaderError):
+            download_chapter(self.MANGA, self._chapter(), tmp_path / "out", "cbz", None,
+                             max_retries=0, work_root=root)
+        (folder,) = folders
+        assert folder.parent == root and not folder.exists()
+        assert list(root.iterdir()) == []
+
+    def test_the_folder_is_removed_after_a_cancel(self, tmp_path, patch_get_scraper):
+        import threading
+
+        from memanga.downloader import download_chapter
+
+        root = tmp_path / "work"
+        cancel = threading.Event()
+        seen = []
+
+        def get_pages(url):
+            seen.extend(root.iterdir())  # the download's folder exists now
+            cancel.set()
+            raise RuntimeError("stopped")
+        patch_get_scraper.get_pages = get_pages
+        with pytest.raises(InterruptedError):
+            download_chapter(self.MANGA, self._chapter(), tmp_path / "out", "cbz", None,
+                             cancel_event=cancel, work_root=root)
+        assert len(seen) == 1 and seen[0].name.startswith("dl-")
+        assert list(root.iterdir()) == []
+
+    def test_without_a_work_root_the_system_temp_folder_is_used(self, tmp_path,
+                                                                 patch_get_scraper,
+                                                                 monkeypatch):
+        import tempfile
+
+        from memanga.downloader import download_chapter
+
+        system_temp = tmp_path / "system-temp"
+        system_temp.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(system_temp))
+        folders = set()
+        self._record_pages(patch_get_scraper, folders)
+        download_chapter(self.MANGA, self._chapter(), tmp_path / "out", "cbz", None)
+        (folder,) = folders
+        assert folder.parent == system_temp and not folder.exists()
+
+    def test_an_unusable_work_root_falls_back_to_the_temp_folder(self, tmp_path,
+                                                                  patch_get_scraper,
+                                                                  monkeypatch):
+        import tempfile
+
+        from memanga.downloader import download_chapter
+
+        system_temp = tmp_path / "system-temp"
+        system_temp.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(system_temp))
+        blocked = tmp_path / "a-file"
+        blocked.write_text("not a folder", encoding="utf-8")
+        folders = set()
+        self._record_pages(patch_get_scraper, folders)
+        path = download_chapter(self.MANGA, self._chapter(), tmp_path / "out", "cbz", None,
+                                work_root=blocked)
+        assert Path(path).is_file()
+        (folder,) = folders
+        assert folder.parent == system_temp
+        assert blocked.read_text(encoding="utf-8") == "not a folder"
+
+
 class TestDownloadChapterCancel:
     def test_cancel_waits_for_started_page_workers(self, tmp_path,
                                                    patch_get_scraper):
@@ -869,6 +994,39 @@ class TestNamingTemplate:
         path = download_chapter(manga, self._chapter("7"), tmp_path, "jpg",
                                 state)
         assert Path(path).name == "Chapter 0007.000"
+        assert Path(path).is_dir()
+
+    @pytest.mark.parametrize("label", ["Extra: A?", "1/2", "x/../../y", "..",
+                                       "", "a\x00b"])
+    def test_image_folder_name_is_one_safe_name(self, tmp_path,
+                                                patch_get_scraper, state,
+                                                label):
+        # A label with characters a file name cannot hold gives one safe
+        # folder directly in the series folder, never a nested or outside
+        # one.
+        from memanga.downloader import _sanitize_filename, download_chapter
+        manga = {"title": "MyManga", "url": "https://mock.test/m",
+                 "source": "mock.test"}
+        root = tmp_path / "dl"
+        path = Path(download_chapter(manga, self._chapter(label), root, "jpg",
+                                     state))
+        series = root / "MyManga"
+        assert path.parent == series
+        assert path.name == _sanitize_filename("Chapter " + label)
+        assert path.is_dir()
+        assert len([p for p in path.iterdir() if p.suffix == ".jpg"]) == 3
+        assert [p.name for p in tmp_path.iterdir()] == ["dl"]
+        assert [p.name for p in root.iterdir()] == ["MyManga"]
+        assert [p.name for p in series.iterdir()] == [path.name]
+
+    def test_image_folder_name_keeps_other_scripts(self, tmp_path,
+                                                   patch_get_scraper, state):
+        from memanga.downloader import download_chapter
+        manga = {"title": "MyManga", "url": "https://mock.test/m",
+                 "source": "mock.test"}
+        path = download_chapter(manga, self._chapter("第1話"), tmp_path, "jpg",
+                                state)
+        assert Path(path).name == "Chapter 第1話"
         assert Path(path).is_dir()
 
 

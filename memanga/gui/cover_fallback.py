@@ -15,6 +15,7 @@ MangaDex off in Sources or turned the lookup off in Settings.
 
 import re
 from typing import Optional
+from urllib.parse import urlparse
 
 import requests
 from ..scrapers.mangadex import USER_AGENT
@@ -24,6 +25,17 @@ _MANGADEX_API = "https://api.mangadex.org/manga"
 _COVER_BASE = "https://uploads.mangadex.org/covers"
 _TIMEOUT = 10
 _MANGADEX_DOMAIN = "mangadex.org"
+
+
+def is_link_banner(url) -> bool:
+    """Whether ``url`` is the banner MangaDex makes for link previews
+    (og.mangadex.org: the title as text, not the cover). Its pages give it
+    as their og:image, so it was stored as the cover of MangaDex series
+    until the scraper asked the API; the backfill replaces it."""
+    try:
+        return urlparse(str(url or "")).hostname == "og.mangadex.org"
+    except ValueError:
+        return False
 
 
 def mangadex_fallback_allowed(config) -> bool:

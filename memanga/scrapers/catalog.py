@@ -19,7 +19,7 @@ Sources page health check are the place to find that out.
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 
 # ─────────────────────────────────────────────────────────────────────
@@ -92,8 +92,7 @@ SEARCH_SKIPS: Dict[str, SearchSkip] = {
     **_skips(SkipReason.UNRELIABLE, "",
              "mangatown.com", "www.mangatown.com",
              "manhwa18.cc",
-             "mangafreak.me", "mangafreak.ws", "ww2.mangafreak.me",
-             "bato.to", "batoto.to"),
+             "mangafreak.me", "mangafreak.ws", "ww2.mangafreak.me"),
     **_skips(SkipReason.UNRELIABLE,
              "Search endpoint ignores queries; use direct series URLs.",
              "raw.senmanga.com"),
@@ -186,6 +185,21 @@ DEFAULT_ENABLED_SOURCES: List[str] = [
     "weebcentral.com",
 ]
 
+# A domain added to a source after selections were saved. While the
+# domain it follows is on a saved `sources.disabled` list, it is off
+# too: the list was written before it existed.
+DOMAIN_FOLLOWS: Dict[str, str] = {
+    "comix.li": "comix.to",
+    "comix.st": "comix.to",
+    "comix.ws": "comix.to",
+}
+
+
+def effective_disabled(saved: Iterable[str]) -> Set[str]:
+    """``saved`` plus every domain that follows a domain in it."""
+    off = {str(d) for d in saved}
+    return off | {new for new, old in DOMAIN_FOLLOWS.items() if old in off}
+
 
 # ─────────────────────────────────────────────────────────────────────
 # Short descriptions for the docs and `memanga sources`. Template sites
@@ -213,7 +227,6 @@ SOURCE_NOTES: Dict[str, str] = {
     "mangafox.fun": "MangaHub network",
     "mangahub.us": "MangaHub network",
     "1manga.co": "MangaHub network",
-    "bato.to": "Community uploads",
     "mangareader.to": "General library",
     "mangago.me": "Yaoi/Shoujo collection",
     "mangadot.net": "Multi-language aggregator",

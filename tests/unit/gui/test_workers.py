@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import threading
 import pytest
 
@@ -42,10 +43,11 @@ class TestPauseResume:
 
 
 @pytest.fixture
-def gated_downloads(monkeypatch):
+def gated_downloads(monkeypatch, worker):
     """Patch the downloader with a fake that blocks until released,
     so tests can hold jobs "in flight" and observe real concurrency
-    (in total and per chapter ``source``).
+    (in total and per chapter ``source``). Afterwards ``worker`` starts
+    nothing more, and its started chapters end before the patch goes.
     """
     import time
     import memanga.downloader as dl
@@ -102,7 +104,11 @@ def gated_downloads(monkeypatch):
 
     monkeypatch.setattr(dl, "download_chapter", fake_download_chapter)
     yield h
+    # A chapter that started once a gate opened would otherwise call the
+    # next test's fake, before that test made its gates.
+    worker.stop_downloads()
     h.release_all()
+    assert h.wait_for(lambda: worker.owned_jobs()[0] == 0, timeout=10.0)
 
 
 class TestPauseResumeQueue:
@@ -268,7 +274,9 @@ class TestDownloadScheduling:
         assert worker._active_downloads == 8
         assert len(worker._download_queue) == 7
         self._drained(worker, gated_downloads)
-        event_bus.poll()
+        # A poll takes at most POLL_CAP events; fifteen jobs publish more.
+        while event_bus.poll() == event_bus.POLL_CAP:
+            pass
         assert sorted(completed) == sorted(f"M:{i}" for i in range(1, 16))
         assert gated_downloads.max_running == 8
         assert max(gated_downloads.max_by_source.values()) == 2
@@ -675,6 +683,23 @@ class TestSourceHolds:
         assert seen["source_hold"] == []
         assert worker.active_tasks == {} and worker._download_queue == []
 
+    def test_a_deferred_chapter_still_counts_for_its_series(
+            self, worker, event_bus, gated_downloads, state, clock, timers):
+        seen = self._events(event_bus, "download_settled")
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        gated_downloads.defer["M:1"] = self._refusal()
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(
+            lambda: self._queued(worker) == ["M:1"]
+            and worker._active_downloads == 0)
+        assert worker.has_unfinished_downloads("M")
+        event_bus.poll()
+        assert seen["download_settled"] == []
+        worker.cancel_download("M:1")
+        assert not worker.has_unfinished_downloads("M")
+
     def test_shutdown_stops_the_wakeup(self, worker, gated_downloads, state,
                                        clock, timers):
         self._hold_source_a(worker, gated_downloads, state)
@@ -788,6 +813,7 @@ class TestHoldLifetimeAndExplicitRequests:
             # can say so (the queued event names the source).
             assert seen["source_resumed"] == []
             assert [d["source"] for d in seen["download_queued"]] == ["a.test"]
+            assert [d["domain"] for d in seen["download_queued"]] == ["a.test"]
             assert worker.held_sources()["a.test"]["stopped"] is True
             assert not gated_downloads.wait_for(
                 lambda: gated_downloads.running, timeout=0.3)
@@ -918,17 +944,23 @@ class TestAttemptIdentity:
 class TestAdmissionMessage:
     @pytest.mark.parametrize("args, kwargs, expected", [
         ((293,), dict(already_queued=5, saved=2, listed=300),
-         "Queued 293 chapter(s). 5 already in the queue, 2 already saved."),
-        ((298,), dict(saved=2, listed=300), "Queued 298 chapter(s). 2 already saved."),
+         "Queued 293 chapters. 5 already in the queue, 2 already saved."),
+        ((298,), dict(saved=2, listed=300), "Queued 298 chapters. 2 already saved."),
         ((0,), dict(already_queued=104, saved=3),
          "Nothing new to queue. 104 already in the queue, 3 already saved."),
         ((0,), dict(saved=107, listed=107),
-         "All 107 listed chapter(s) are already saved."),
+         "All 107 listed chapters are already saved."),
+        ((0,), dict(saved=2, listed=2), "All 2 listed chapters are already saved."),
+        ((0,), dict(saved=1, listed=1), "The listed chapter is already saved."),
         ((0,), dict(), "No chapters to download"),
-        ((107,), dict(again=107), "Queued 107 chapter(s) to download again."),
+        ((107,), dict(again=107), "Queued 107 chapters to download again."),
+        ((1,), dict(again=1), "Queued 1 chapter to download again."),
+        ((2,), dict(again=2), "Queued 2 chapters to download again."),
         # Only chapters that were saved are "again".
-        ((2,), dict(again=1), "Queued 2 chapter(s), 1 to download again."),
-        ((1,), dict(again=0), "Queued 1 chapter(s)."),
+        ((2,), dict(again=1), "Queued 2 chapters, 1 to download again."),
+        ((3,), dict(again=1), "Queued 3 chapters, 1 to download again."),
+        ((1,), dict(again=0), "Queued 1 chapter."),
+        ((2,), dict(), "Queued 2 chapters."),
         # Retry while the failed chapter is already queued: nothing new,
         # never "no failed chapters".
         ((0,), dict(retry_failed=True, already_queued=1),
@@ -940,11 +972,15 @@ class TestAdmissionMessage:
          "Nothing new to retry. 2 not listed by the source. "
          "1 already in the queue, 1 not queued."),
         ((3,), dict(retry_failed=True, not_listed=1),
-         "Retrying 3 failed chapter(s). 1 not listed by the source."),
+         "Retrying 3 failed chapters. 1 not listed by the source."),
+        ((1,), dict(retry_failed=True), "Retrying 1 failed chapter."),
+        ((2,), dict(retry_failed=True), "Retrying 2 failed chapters."),
         ((0,), dict(retry_failed=True, not_listed=2),
          "No failed chapters to retry. 2 not listed by the source."),
-        ((5,), dict(explicit=False, selected=5), "Found 5 new chapter(s). Queued 5."),
-        ((1,), dict(not_queued=2), "Queued 1 chapter(s). 2 not queued."),
+        ((5,), dict(explicit=False, selected=5), "Found 5 new chapters. Queued 5."),
+        ((1,), dict(explicit=False, selected=1), "Found 1 new chapter. Queued 1."),
+        ((2,), dict(explicit=False, selected=2), "Found 2 new chapters. Queued 2."),
+        ((1,), dict(not_queued=2), "Queued 1 chapter. 2 not queued."),
     ])
     def test_message(self, args, kwargs, expected):
         from memanga.gui.workers import admission_message
@@ -952,8 +988,14 @@ class TestAdmissionMessage:
 
     @pytest.mark.parametrize("counts, expected", [
         (dict(saved=280, partial=3, failed=17, unlisted_failures=12),
-         "One Piece: 280 saved, 3 partial, 17 failed (12 failure(s) without "
+         "One Piece: 280 saved, 3 partial, 17 failed (12 failures without "
          "their own notification; see the Downloads page or 'memanga failed')"),
+        (dict(failed=6, unlisted_failures=1),
+         "One Piece: 6 failed (1 failure without its own notification; see the "
+         "Downloads page or 'memanga failed')"),
+        (dict(failed=7, unlisted_failures=2),
+         "One Piece: 7 failed (2 failures without their own notification; see the "
+         "Downloads page or 'memanga failed')"),
         (dict(saved=41), "One Piece: 41 saved"),
     ])
     def test_batch_summary(self, counts, expected):
@@ -964,14 +1006,21 @@ class TestAdmissionMessage:
 class TestSourceHoldMessage:
     @pytest.mark.parametrize("data, expected", [
         ({"host": "x.test", "waiting": 5, "seconds": 120, "stopped": False},
-         "x.test asked to wait 2 min. 5 chapter(s) are waiting and will "
+         "x.test asked to wait 2 min. 5 chapters are waiting and will "
          "continue by themselves."),
         ({"host": "x.test", "waiting": 5, "seconds": 120, "stopped": True},
-         "x.test keeps limiting requests. 5 chapter(s) are waiting. Press "
+         "x.test keeps limiting requests. 5 chapters are waiting. Press "
+         "Resume all on the Downloads page, or Download all again, to try "
+         "again."),
+        ({"host": "x.test", "waiting": 1, "seconds": 120, "stopped": True},
+         "x.test keeps limiting requests. 1 chapter is waiting. Press "
          "Resume all on the Downloads page, or Download all again, to try "
          "again."),
         ({"host": "x.test", "waiting": 1, "seconds": 45, "stopped": False},
-         "x.test asked to wait 45 s. 1 chapter(s) are waiting and will "
+         "x.test asked to wait 45 s. 1 chapter is waiting and will "
+         "continue by itself."),
+        ({"host": "x.test", "waiting": 2, "seconds": 45, "stopped": False},
+         "x.test asked to wait 45 s. 2 chapters are waiting and will "
          "continue by themselves."),
     ])
     def test_message(self, data, expected):
@@ -1302,6 +1351,106 @@ class TestDownloadChapter:
         assert errors
 
 
+class TestWorkRoot:
+    """Chapter downloads fetch into the library's work folder in the cache;
+    the ``dl-*`` folders an earlier, killed run left there are removed once,
+    in the background, before the folder is used."""
+
+    def test_leftovers_are_removed_and_the_rest_is_kept(self, worker, tmp_path):
+        import os
+
+        root = tmp_path / "work" / "lib"
+        (root / "dl-abc" / "sub").mkdir(parents=True)
+        (root / "dl-abc" / "sub" / "page_000.jpg").write_bytes(b"x" * 64)
+        (root / "dl-def").mkdir()
+        (root / "dl-file").write_text("a file, not a folder", encoding="utf-8")
+        (root / "other").mkdir()
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        (outside / "keep.txt").write_text("kept", encoding="utf-8")
+        try:
+            os.symlink(outside, root / "dl-link", target_is_directory=True)
+            linked = True
+        except (OSError, NotImplementedError):
+            linked = False  # no link rights (Windows without developer mode)
+        future = worker.use_work_root(root)
+        assert future is not None
+        future.result(timeout=10)
+        names = sorted(p.name for p in root.iterdir())
+        assert names == sorted(["dl-file", "other"] + (["dl-link"] if linked else []))
+        assert (outside / "keep.txt").read_text(encoding="utf-8") == "kept"
+        assert worker._work_root == root
+
+    def test_the_folder_is_listed_before_it_is_used(self, worker, tmp_path, monkeypatch):
+        import os
+
+        root = tmp_path / "work"
+        (root / "dl-old").mkdir(parents=True)
+        listdir = os.listdir
+
+        def listing_then_a_new_download(path):
+            names = listdir(path)
+            # Nothing of this run uses the folder until it is listed.
+            assert worker._work_root is None
+            (root / "dl-new").mkdir()
+            return names
+
+        monkeypatch.setattr(os, "listdir", listing_then_a_new_download)
+        worker._sweep_work_root(root)
+        monkeypatch.undo()
+        assert sorted(p.name for p in root.iterdir()) == ["dl-new"]
+        assert worker._work_root == root
+
+    def test_a_missing_folder_is_made_and_an_unusable_one_is_not_used(self, worker,
+                                                                      tmp_path):
+        root = tmp_path / "cache" / "work" / "lib"
+        worker._sweep_work_root(root)
+        assert root.is_dir() and worker._work_root == root
+        blocked = tmp_path / "a-file"
+        blocked.write_text("x", encoding="utf-8")
+        other = type(worker)(worker._events)
+        try:
+            other._sweep_work_root(blocked)
+            assert other._work_root is None
+        finally:
+            other.shutdown()
+
+    def test_downloads_get_the_work_root_once_it_is_set(self, worker, monkeypatch,
+                                                        state, tmp_path):
+        import types
+        import memanga.downloader as dl
+
+        calls = []
+        done = threading.Event()
+
+        def fake_download_chapter(manga, chapter, output_dir, output_format, **kwargs):
+            calls.append(kwargs.get("work_root"))
+            done.set()
+            return tmp_path / "out" / "M" / f"Chapter {chapter.number}.cbz"
+
+        monkeypatch.setattr(dl, "download_chapter", fake_download_chapter)
+
+        def download(number):
+            done.clear()
+            worker.download_chapter({"title": "M"}, types.SimpleNamespace(number=number),
+                                    str(tmp_path / "out"), "cbz", state)
+            assert done.wait(10)
+
+        download("1")
+        root = tmp_path / "work"
+        worker.use_work_root(root).result(timeout=10)
+        download("2")
+        assert calls == [None, root]
+
+    def test_nothing_is_swept_after_shutdown(self, event_bus, tmp_path):
+        from memanga.gui.workers import BackgroundWorker
+
+        closed = BackgroundWorker(event_bus)
+        closed.shutdown()
+        assert closed.use_work_root(tmp_path / "work") is None
+        assert not (tmp_path / "work").exists()
+
+
 class TestPingSources:
     def test_dispatches_to_pool(self, worker, state, monkeypatch):
         # Patch requests.head so we don't hit the network.
@@ -1496,6 +1645,19 @@ class TestCoverFetch:
         assert "Referer" not in headers
         assert "User-Agent" in headers
 
+    def test_mangadex_covers_get_the_client_user_agent(self):
+        # MangaDex answers a browser identity with an HTML page (200),
+        # so its covers never loaded; its scraper's agent gets the image.
+        from memanga.gui.workers import BROWSER_USER_AGENT_SHORT, cover_request_headers
+        from memanga.scrapers.mangadex import USER_AGENT
+        for url in ("https://uploads.mangadex.org/covers/abc/def.256.jpg",
+                    "https://mangadex.org/covers/abc/def.jpg"):
+            assert cover_request_headers(url)["User-Agent"] == USER_AGENT
+        # Other hosts, and look-alikes, keep the browser's.
+        for url in (self._CDN_URL, "https://notmangadex.org/c.jpg",
+                    "https://mangadex.org.example/c.jpg", "not a url"):
+            assert cover_request_headers(url)["User-Agent"] == BROWSER_USER_AGENT_SHORT
+
     def test_mangahere_cdn_url_gets_referer(self):
         # Issue #174: fmcdn.mangahere.com answers a refererless request
         # with a 403 HTML page, so the cover stayed blank.
@@ -1525,26 +1687,15 @@ class TestCoverFetch:
                                     "text/html; charset=UTF-8")
         assert not looks_like_image(b"")
 
-    def _run_fetch(self, worker, event_bus, monkeypatch, body, ctype):
-        """Drive fetch_cover against a faked requests.get; return the
+    def _run_fetch(self, worker, event_bus, monkeypatch, body, ctype,
+                   headers=None):
+        """Drive fetch_cover against a faked requests.Session; return the
         (recording cache, captured request headers, error events)."""
         import time
-        import requests
 
-        captured = {}
-
-        class _Resp:
-            content = body
-            headers = {"Content-Type": ctype}
-
-            def raise_for_status(self):
-                pass
-
-        def _fake_get(url, timeout=None, headers=None):
-            captured.update(headers or {})
-            return _Resp()
-
-        monkeypatch.setattr(requests, "get", _fake_get)
+        response = _FakeCoverResponse(
+            [body], {"Content-Type": ctype, **(headers or {})})
+        sessions = _fake_cover_sessions(monkeypatch, response)
 
         errors = []
         event_bus.subscribe(
@@ -1558,6 +1709,7 @@ class TestCoverFetch:
             event_bus.poll()
             time.sleep(0.02)
         event_bus.poll()
+        captured = dict(sessions[0].kwargs.get("headers") or {}) if sessions else {}
         return cache, captured, errors
 
     def test_image_response_saved_with_referer(self, worker, event_bus,
@@ -1583,6 +1735,147 @@ class TestCoverFetch:
         assert errors and errors[0]["url"] == self._CDN_URL
 
 
+    def test_refused_cover_marks_failed(self, worker, event_bus,
+                                        monkeypatch):
+        from memanga.gui.workers import COVER_MAX_BYTES
+        cache, _captured, errors = self._run_fetch(
+            worker, event_bus, monkeypatch, self._WEBP_BYTES, "image/webp",
+            headers={"Content-Length": str(COVER_MAX_BYTES + 1)})
+        assert cache.saved == {}
+        assert cache.failed == [self._CDN_URL]
+        assert errors and errors[0]["url"] == self._CDN_URL
+
+
+class _FakeCoverResponse:
+    """A streamed response: yields *chunks*, records what was read."""
+
+    def __init__(self, chunks, headers=None, on_chunk=None):
+        self._chunks = chunks
+        self.headers = dict(headers or {})
+        self._on_chunk = on_chunk
+        self.iterated = False
+        self.yielded = 0
+        self.chunk_size = None
+        self.closed = False
+
+    def raise_for_status(self):
+        pass
+
+    def iter_content(self, chunk_size=None):
+        self.iterated = True
+        self.chunk_size = chunk_size
+        for chunk in self._chunks:
+            self.yielded += 1
+            if self._on_chunk:
+                self._on_chunk()
+            yield chunk
+
+    def close(self):
+        self.closed = True
+
+
+def _fake_cover_sessions(monkeypatch, response):
+    """Replace requests.Session with a fake whose get() answers *response*;
+    returns the list of sessions made."""
+    import requests
+
+    made = []
+
+    class _Session:
+        def __init__(self):
+            self.max_redirects = 30
+            self.url = None
+            self.kwargs = {}
+            self.closed = False
+            made.append(self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.closed = True
+            return False
+
+        def get(self, url, **kwargs):
+            self.url = url
+            self.kwargs = kwargs
+            return response
+
+    monkeypatch.setattr(requests, "Session", _Session)
+    return made
+
+
+class TestReadCover:
+    """Cover downloads are bounded: http and https only, a size cap checked on
+    the declared length and on the running total, a total time checked
+    between chunks, and a few redirects at most."""
+
+    _URL = "https://cdn.readdetectiveconan.com/file/mangapill/i/580.webp"
+
+    @pytest.mark.parametrize("url", ["ftp://covers.test/c.jpg",
+                                     "file:///covers/c.jpg"])
+    def test_other_schemes_are_not_fetched(self, monkeypatch, url):
+        from memanga.gui.workers import read_cover
+        sessions = _fake_cover_sessions(monkeypatch, _FakeCoverResponse([]))
+        with pytest.raises(ValueError):
+            read_cover(url)
+        assert sessions == []
+
+    def test_declared_length_over_the_cap_is_refused_unread(self,
+                                                            monkeypatch):
+        from memanga.gui.workers import COVER_MAX_BYTES, read_cover
+        response = _FakeCoverResponse(
+            [b"x"], {"Content-Length": f" {COVER_MAX_BYTES + 1} "})
+        _fake_cover_sessions(monkeypatch, response)
+        with pytest.raises(ValueError):
+            read_cover(self._URL)
+        assert not response.iterated
+        assert response.closed
+
+    def test_body_over_the_cap_stops_at_the_crossing_chunk(self,
+                                                           monkeypatch):
+        from memanga.gui import workers
+        monkeypatch.setattr(workers, "COVER_MAX_BYTES", 64 << 10)
+        response = _FakeCoverResponse(
+            (bytes(16 << 10) for _ in range(1000)),
+            {"Content-Length": "unknown"})
+        _fake_cover_sessions(monkeypatch, response)
+        with pytest.raises(ValueError):
+            workers.read_cover(self._URL)
+        assert response.yielded == 5  # 80 KiB: the first total over 64 KiB
+        assert response.closed
+
+    def test_download_past_the_deadline_stops(self, monkeypatch):
+        from memanga.gui.workers import read_cover
+        now = [0.0]
+
+        def advance():
+            now[0] += 11.0
+
+        response = _FakeCoverResponse([b"a"] * 10, {}, on_chunk=advance)
+        _fake_cover_sessions(monkeypatch, response)
+        with pytest.raises(TimeoutError):
+            read_cover(self._URL, clock=lambda: now[0])
+        assert response.yielded == 3  # 33 s after the start
+        assert response.closed
+
+    def test_image_is_returned_with_its_type(self, monkeypatch):
+        from memanga.gui.workers import read_cover
+        response = _FakeCoverResponse([b"RIFF", b"WEBP"],
+                                      {"Content-Type": "image/webp",
+                                       "Content-Length": "8"})
+        sessions = _fake_cover_sessions(monkeypatch, response)
+        assert read_cover(self._URL) == (b"RIFFWEBP", "image/webp")
+        (session,) = sessions
+        assert session.url == self._URL
+        assert session.max_redirects == 5
+        assert session.kwargs["stream"] is True
+        assert session.kwargs["timeout"] == 15
+        assert session.kwargs["headers"]["Referer"] == "https://mangapill.com/"
+        assert response.chunk_size == 16384
+        assert response.closed and session.closed
+
+
 class TestCheckUpdates:
     """Issue #30: explicit per-manga checks must bypass the reading-only
     filter that the library-wide sweep applies to non-reading manga."""
@@ -1593,7 +1886,7 @@ class TestCheckUpdates:
         import memanga.downloader as downloader
         checked = []
 
-        def _fake_check(manga, _state, return_all=False):
+        def _fake_check(manga, _state, return_all=False, **_kw):
             checked.append(manga.get("title"))
             if manga.get("title") in fail:
                 raise RuntimeError("source down")
@@ -1680,6 +1973,115 @@ class TestCheckUpdates:
         assert done[0]["errors"] == len(published) == errors
         assert check_failed_outright(done[0]) is outright
 
+    def _check_sources(self, worker, event_bus, state, monkeypatch, answers):
+        """Check one series with a primary and a backup source through the
+        real check; ``answers``: chapter numbers, or the error, of each.
+        The published payloads of ``check_complete`` and ``check_error``."""
+        from memanga.downloader import updates
+        from memanga.scrapers.base import Chapter
+
+        class _Scraper:
+            def __init__(self, answer):
+                self.answer = answer
+
+            def get_chapters(self, _url):
+                if isinstance(self.answer, Exception):
+                    raise self.answer
+                return [Chapter(number=str(n), url=f"u/{n}") for n in self.answer]
+
+        monkeypatch.setattr(updates, "get_scraper",
+                            lambda source: _Scraper(answers[source]))
+        done, errors = [], []
+        event_bus.subscribe("check_complete", done.append)
+        event_bus.subscribe("check_error", errors.append)
+        worker.check_updates([{"title": "M", "status": "reading", "sources": [
+            {"source": source, "url": f"https://{source}/m"} for source in answers]}],
+            state, config=None, force=True)
+        assert _wait(lambda: event_bus.poll() >= 0 and done)
+        return done[0], errors
+
+    @staticmethod
+    def _health(state):
+        return {source: (entry["status"], entry.get("last_error_msg", ""))
+                for source, entry in state.get_all_source_health().items()}
+
+    def test_a_failing_primary_is_not_healthy_when_the_backup_answers(
+            self, worker, event_bus, state, monkeypatch):
+        done, errors = self._check_sources(worker, event_bus, state, monkeypatch, {
+            "primary.test": RuntimeError("HTTP 503"), "backup.test": [1, 2]})
+        assert self._health(state) == {"primary.test": ("warning", "HTTP 503"),
+                                       "backup.test": ("ok", "")}
+        # A backup that covers for the primary is no error of the series.
+        assert len(done["results"]) == 1 and done["errors"] == 0 and errors == []
+
+    def test_a_failing_backup_is_recorded(self, worker, event_bus, state, monkeypatch):
+        done, _errors = self._check_sources(worker, event_bus, state, monkeypatch, {
+            "primary.test": [1, 2], "backup.test": RuntimeError("HTTP 522")})
+        assert self._health(state) == {"primary.test": ("ok", ""),
+                                       "backup.test": ("warning", "HTTP 522")}
+        [result] = done["results"]
+        assert [c.number for c in result["all_chapters"]] == ["1", "2"]
+
+    def test_a_source_without_chapters_is_not_healthy(self, worker, event_bus, state,
+                                                      monkeypatch):
+        self._check_sources(worker, event_bus, state, monkeypatch, {
+            "primary.test": [], "backup.test": [1]})
+        assert self._health(state) == {
+            "primary.test": ("warning", "No chapters returned"), "backup.test": ("ok", "")}
+
+    def test_every_source_failing_records_each_and_reports_the_series(
+            self, worker, event_bus, state, monkeypatch):
+        done, errors = self._check_sources(worker, event_bus, state, monkeypatch, {
+            "primary.test": RuntimeError("HTTP 503"), "backup.test": RuntimeError("HTTP 522")})
+        assert self._health(state) == {"primary.test": ("warning", "HTTP 503"),
+                                       "backup.test": ("warning", "HTTP 522")}
+        assert done["results"] == [] and done["errors"] == 1
+        assert [e["error"] for e in errors] == [
+            "All sources failed for 'M': primary.test: HTTP 503; backup.test: HTTP 522"]
+
+    @staticmethod
+    def _check_failed_records(caplog):
+        return [r for r in caplog.records if r.name == "memanga.gui.workers"
+                and r.getMessage().startswith("Check failed for")]
+
+    def test_a_handled_check_failure_is_logged_without_a_traceback(
+            self, worker, event_bus, state, monkeypatch, caplog):
+        # Every source answering 404: each is logged where it failed and
+        # the user is told; the series' line needs no traceback.
+        import logging
+        with caplog.at_level(logging.DEBUG, logger="memanga.gui.workers"):
+            done, errors = self._check_sources(worker, event_bus, state, monkeypatch, {
+                "primary.test": RuntimeError("HTTP 404"),
+                "backup.test": RuntimeError("HTTP 404")})
+        [record] = self._check_failed_records(caplog)
+        assert record.levelno == logging.ERROR and not record.exc_info
+        assert record.getMessage() == (
+            "Check failed for 'M': All sources failed for 'M': "
+            "primary.test: HTTP 404; backup.test: HTTP 404")
+        assert done["results"] == [] and done["errors"] == 1 and len(errors) == 1
+        assert self._health(state) == {"primary.test": ("warning", "HTTP 404"),
+                                       "backup.test": ("warning", "HTTP 404")}
+
+    def test_an_unexpected_check_failure_keeps_its_traceback(
+            self, worker, event_bus, state, monkeypatch, caplog):
+        import logging
+        with caplog.at_level(logging.DEBUG, logger="memanga.gui.workers"):
+            self._run_check(worker, event_bus, state, monkeypatch, [
+                {"title": "Down one", "status": "reading",
+                 "source": "mock.test", "url": "u"}], force=True, fail=("Down one",))
+        [record] = self._check_failed_records(caplog)
+        assert record.levelno == logging.ERROR
+        assert record.exc_info and record.exc_info[0] is RuntimeError
+
+    def test_a_check_that_breaks_before_a_source_blames_them_all(
+            self, worker, event_bus, state, monkeypatch):
+        self._run_check(worker, event_bus, state, monkeypatch, [
+            {"title": "Down one", "status": "reading", "sources": [
+                {"source": "primary.test", "url": "https://primary.test/m"},
+                "https://backup.test/m"]}], force=True, fail=("Down one",))
+        assert self._health(state) == {"primary.test": ("warning", "source down"),
+                                       "backup.test": ("warning", "source down")}
+
     def test_sweep_with_nothing_to_check_is_not_a_failure(
             self, worker, event_bus, state, monkeypatch):
         # The sweep passes over source-free and non-reading entries
@@ -1700,7 +2102,7 @@ class TestCheckUpdates:
         import time
         import memanga.downloader as downloader
 
-        def _fake_check(_manga, _state, return_all=False):
+        def _fake_check(_manga, _state, return_all=False, **_kw):
             return ([], []) if return_all else []
 
         monkeypatch.setattr(downloader, "check_for_updates", _fake_check)
@@ -1724,6 +2126,57 @@ class TestCheckUpdates:
         assert progress
         assert progress[0]["request_id"] == "Correlated one:1"
         assert done[0]["request_id"] == "Correlated one:1"
+
+    @staticmethod
+    def _series(title, status="reading", source=True):
+        manga = {"title": title, "status": status}
+        if source:
+            manga.update(source="mock.test", url=f"https://mock.test/{title}")
+        else:
+            manga["sources"] = []
+        return manga
+
+    def _progress(self, worker, event_bus, state, monkeypatch, manga_list,
+                  force=False):
+        progress = []
+        event_bus.subscribe("check_progress", lambda d: progress.append(d))
+        self._run_check(worker, event_bus, state, monkeypatch, manga_list,
+                        force=force)
+        return [(p["current"], p["total"], p["title"]) for p in progress]
+
+    def test_progress_counts_only_the_series_checked(
+            self, worker, event_bus, state, monkeypatch):
+        manga_list = [
+            self._series("Plan one", "plan"),
+            self._series("Read one"),
+            self._series("Dropped one", "dropped"),
+            self._series("Read two"),
+            self._series("Completed one", "completed"),
+            self._series("Held one", "on_hold"),
+            self._series("Read three"),
+        ]
+        assert self._progress(worker, event_bus, state, monkeypatch,
+                              manga_list) == [
+            (1, 3, "Read one"), (2, 3, "Read two"), (3, 3, "Read three")]
+
+    def test_progress_leaves_out_a_series_without_a_source(
+            self, worker, event_bus, state, monkeypatch):
+        manga_list = [
+            self._series("Read one"),
+            self._series("No source one", source=False),
+            self._series("Plan one", "plan"),
+            self._series("Read two"),
+            self._series("Read three"),
+        ]
+        assert self._progress(worker, event_bus, state, monkeypatch,
+                              manga_list) == [
+            (1, 3, "Read one"), (2, 3, "Read two"), (3, 3, "Read three")]
+
+    def test_forced_check_of_a_dropped_series_counts_one(
+            self, worker, event_bus, state, monkeypatch):
+        assert self._progress(worker, event_bus, state, monkeypatch,
+                              [self._series("Dropped one", "dropped")],
+                              force=True) == [(1, 1, "Dropped one")]
 
 
 
@@ -2054,7 +2507,7 @@ class TestSharedChapterPipeline:
             "primary.test", "https://primary.test/vs")
 
     def _run(self, worker, event_bus, state, monkeypatch, fake_dl,
-             fake_send=None, output_format="pdf", **kwargs):
+             fake_send=None, output_format="pdf", manga=None, **kwargs):
         """Queue one chapter and collect every event it publishes."""
         import time
         import memanga.downloader as dl
@@ -2073,7 +2526,7 @@ class TestSharedChapterPipeline:
                      "kindle_skipped"):
             event_bus.subscribe(name, lambda d, n=name: events.append((n, d)))
 
-        worker.download_chapter(self._MANGA, self._chapter(),
+        worker.download_chapter(manga or self._MANGA, self._chapter(),
                                 "/tmp/out", output_format, state, **kwargs)
 
         terminal = {"download_complete", "download_error", "download_cancelled"}
@@ -2286,7 +2739,7 @@ class TestSharedChapterPipeline:
         assert record["path"] == str(pdf)
 
     def _resend(self, worker, event_bus, state, monkeypatch, fake_send,
-                manga=None, **kwargs):
+                manga=None, kindle_cfg=None, **kwargs):
         """Send the recorded chapter again; collect events until done."""
         import time
         import memanga.emailer as emailer
@@ -2297,7 +2750,7 @@ class TestSharedChapterPipeline:
             event_bus.subscribe(name, lambda d, n=name: events.append((n, d)))
 
         worker.send_pending(manga or self._MANGA, "71", state,
-                            self._KINDLE, **kwargs)
+                            kindle_cfg or self._KINDLE, **kwargs)
 
         deadline = time.monotonic() + 5.0
         while time.monotonic() < deadline:
@@ -2398,6 +2851,160 @@ class TestSharedChapterPipeline:
         assert pdf.exists()
         record = state.failures.get_undelivered("Vinland Saga")["71"]
         assert (record["error"], record["attempts"]) == ("Mailbox full", 2)
+
+    # ── the app password, read when the chapter is sent ─────────────
+
+    _NO_PW = dataclasses.replace(_KINDLE, app_password=None)
+
+    def test_the_password_is_read_when_the_chapter_is_sent(
+            self, worker, event_bus, state, monkeypatch, tmp_path):
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        downloaded, reads, sent = [], [], []
+
+        def fake_dl(manga, chapter, *a, **k):
+            downloaded.append(True)
+            return pdf
+
+        def reader():
+            reads.append((threading.current_thread(), bool(downloaded)))
+            return "from-reader"
+
+        events = self._run(worker, event_bus, state, monkeypatch, fake_dl,
+                           lambda **kw: sent.append(kw),
+                           kindle_cfg=self._NO_PW, app_password=reader)
+
+        assert self._names(events)[-2:] == ["kindle_sent", "download_complete"]
+        assert sent[0]["app_password"] == "from-reader"
+        ((thread, after_download),) = reads
+        assert after_download is True
+        assert thread is not threading.main_thread()
+
+    def test_an_unread_password_is_a_kindle_error(
+            self, worker, event_bus, state, monkeypatch, tmp_path):
+        from memanga.config import APP_PASSWORD_UNREAD, AppPasswordUnread
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        sent = []
+
+        def reader():
+            raise AppPasswordUnread(APP_PASSWORD_UNREAD)
+
+        events = self._run(worker, event_bus, state, monkeypatch,
+                           lambda manga, chapter, *a, **k: pdf,
+                           lambda **kw: sent.append(kw),
+                           kindle_cfg=self._NO_PW, app_password=reader,
+                           delete_after_send=True)
+
+        assert self._names(events)[-2:] == ["kindle_error", "download_complete"]
+        assert "download_error" not in self._names(events)
+        assert events[-2][1]["error"] == APP_PASSWORD_UNREAD
+        assert sent == []
+        assert pdf.exists()
+        assert state.is_chapter_downloaded("Vinland Saga", "71")
+        record = state.failures.get_undelivered("Vinland Saga")["71"]
+        assert record["error"] == APP_PASSWORD_UNREAD
+
+    @pytest.mark.parametrize("kindle_cfg, manga", [
+        (None, None),
+        (_KINDLE, {**_MANGA, "send_to_kindle": False}),
+    ])
+    def test_a_local_chapter_never_reads_the_password(
+            self, worker, event_bus, state, monkeypatch, tmp_path, kindle_cfg, manga):
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        reads, sent = [], []
+
+        events = self._run(worker, event_bus, state, monkeypatch,
+                           lambda manga, chapter, *a, **k: pdf,
+                           lambda **kw: sent.append(kw), manga=manga,
+                           kindle_cfg=kindle_cfg,
+                           app_password=lambda: reads.append(1) or "pw")
+
+        assert self._names(events)[-1] == "download_complete"
+        assert reads == [] and sent == []
+
+    def test_the_reader_wins_over_the_settings_password(
+            self, worker, event_bus, state, monkeypatch, tmp_path):
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        sent = []
+
+        self._run(worker, event_bus, state, monkeypatch,
+                  lambda manga, chapter, *a, **k: pdf,
+                  lambda **kw: sent.append(kw),
+                  kindle_cfg=self._KINDLE, app_password=lambda: "from-reader")
+
+        assert self._KINDLE.app_password == "secret"
+        assert [kw["app_password"] for kw in sent] == ["from-reader"]
+
+    def test_send_pending_reads_the_password_when_it_sends(
+            self, worker, event_bus, state, monkeypatch, tmp_path):
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        state.add_downloaded_chapter("Vinland Saga", "71")
+        state.failures.add_undelivered("Vinland Saga", "71", str(pdf), "SMTP down")
+        reads, sent = [], []
+
+        def reader():
+            reads.append(threading.current_thread())
+            return "from-reader"
+
+        events = self._resend(worker, event_bus, state, monkeypatch,
+                              lambda **kw: sent.append(kw),
+                              kindle_cfg=self._NO_PW, app_password=reader)
+
+        assert self._names(events) == ["kindle_sent", "kindle_resend_done"]
+        assert sent[0]["app_password"] == "from-reader"
+        (thread,) = reads
+        assert thread is not threading.main_thread()
+
+    def test_send_pending_with_an_unread_password(
+            self, worker, event_bus, state, monkeypatch, tmp_path):
+        from memanga.config import APP_PASSWORD_UNREAD, AppPasswordUnread
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        state.failures.add_undelivered("Vinland Saga", "71", str(pdf), "SMTP down")
+        sent = []
+
+        def reader():
+            raise AppPasswordUnread(APP_PASSWORD_UNREAD)
+
+        events = self._resend(worker, event_bus, state, monkeypatch,
+                              lambda **kw: sent.append(kw),
+                              kindle_cfg=self._NO_PW, app_password=reader,
+                              delete_after_send=True)
+
+        assert self._names(events) == ["kindle_error", "kindle_resend_done"]
+        assert events[0][1]["error"] == APP_PASSWORD_UNREAD
+        assert events[-1][1]["sent"] is False
+        assert sent == []
+        assert pdf.exists()
+        record = state.failures.get_undelivered("Vinland Saga")["71"]
+        assert (record["error"], record["attempts"]) == (APP_PASSWORD_UNREAD, 2)
+
+    def test_the_real_reader_reports_an_unanswered_keyring(
+            self, worker, event_bus, state, config, monkeypatch, tmp_path):
+        from memanga import keyring_access
+        from memanga.config import APP_PASSWORD_UNREAD
+        from memanga.email_settings import app_password_reader
+        pdf = tmp_path / "ch71.pdf"
+        pdf.write_bytes(b"%PDF")
+        sent = []
+
+        def unanswered(*args, **kwargs):
+            raise keyring_access.KeyringUnanswered("the keyring is locked")
+        monkeypatch.setattr(keyring_access, "get_password", unanswered)
+
+        events = self._run(worker, event_bus, state, monkeypatch,
+                           lambda manga, chapter, *a, **k: pdf,
+                           lambda **kw: sent.append(kw),
+                           kindle_cfg=self._NO_PW,
+                           app_password=app_password_reader(config))
+
+        assert self._names(events)[-2:] == ["kindle_error", "download_complete"]
+        assert events[-2][1]["error"] == APP_PASSWORD_UNREAD
+        assert sent == []
 
     def test_kindle_preparation_error_still_completes(
             self, worker, event_bus, state, monkeypatch, tmp_path):
@@ -2873,6 +3480,103 @@ class TestCancelledBeforeStart:
         assert worker._running_by_source == {} and worker.active_tasks == {}
 
 
+class TestUnfinishedDownloads:
+    """A series has unfinished downloads while a chapter of it is queued
+    or its job has not returned, cancelled or not."""
+
+    _queue = staticmethod(TestDownloadScheduling._queue)
+
+    def test_a_cancelled_running_chapter_counts_until_its_job_returns(
+            self, worker, gated_downloads, state):
+        assert not worker.has_unfinished_downloads("M")
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        assert worker.has_unfinished_downloads("M")
+        assert not worker.has_unfinished_downloads("Other")
+        worker.cancel_download("M:1")
+        assert not worker.is_pending("M:1")
+        assert worker.has_unfinished_downloads("M")
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        assert not worker.has_unfinished_downloads("M")
+        assert worker._started == {}
+
+    def test_pending_ids_follow_the_series_title_not_the_id_text(
+            self, worker, gated_downloads, state):
+        worker.set_max_concurrent_downloads(2)
+        self._queue(worker, gated_downloads, state, "a.test/1", title="Re")
+        self._queue(worker, gated_downloads, state, "b.test/1", title="Re:Zero")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"Re:1", "Re:Zero:1"})
+        self._queue(worker, gated_downloads, state, "a.test/2", title="Re")
+        self._queue(worker, gated_downloads, state, "b.test/2", title="Re:Zero")
+        assert sorted(worker.pending_download_ids("Re")) == ["Re:1", "Re:2"]
+        assert sorted(worker.pending_download_ids("Re:Zero")) == [
+            "Re:Zero:1", "Re:Zero:2"]
+        assert worker.pending_download_ids("Unknown") == []
+        worker.cancel_download("Re:1")
+        assert worker.pending_download_ids("Re") == ["Re:2"]
+        assert "Re:1" in gated_downloads.running
+        assert worker.has_unfinished_downloads("Re")
+
+    def test_a_cancelled_queued_chapter_stops_counting_at_once(
+            self, worker, gated_downloads, state):
+        worker.pause_all()
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert worker.has_unfinished_downloads("M")
+        worker.cancel_download("M:1")
+        assert not worker.has_unfinished_downloads("M")
+
+    def test_a_new_request_does_not_hide_the_cancelled_job(
+            self, worker, gated_downloads, state):
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        worker.cancel_download("M:1")
+        worker.pause_all()
+        # The replacement stays queued.
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        worker.cancel_download("M:1")
+        assert worker.active_tasks == {}
+        assert worker._download_queue == []
+        assert worker.has_unfinished_downloads("M")
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        assert not worker.has_unfinished_downloads("M")
+
+    def test_the_job_is_settled_after_its_slot_is_back(
+            self, worker, event_bus, gated_downloads, state):
+        seen = []
+        event_bus.subscribe("download_settled", lambda d: seen.append((
+            d["task_id"], d["title"], d["attempt"],
+            worker.has_unfinished_downloads("M"))))
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        attempt = worker.last_admitted_attempt("M:1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(
+            lambda: event_bus.poll() >= 0 and seen)
+        assert seen == [("M:1", "M", attempt, False)]
+
+    def test_a_rename_waits_for_a_cancelled_job(
+            self, worker, gated_downloads, state, config):
+        import types
+        from memanga.gui.quick.core import edit_series
+        controller = types.SimpleNamespace(worker=worker, config=config,
+                                           state=state)
+        self._queue(worker, gated_downloads, state, "a.test/1")
+        assert gated_downloads.wait_for(
+            lambda: gated_downloads.running == {"M:1"})
+        worker.cancel_download("M:1")
+        assert edit_series.title_problem(controller, "M", "Renamed") == (
+            edit_series.WAIT_FOR_DOWNLOADS)
+        gated_downloads.release("M:1")
+        assert gated_downloads.wait_for(lambda: worker._active_downloads == 0)
+        assert edit_series.title_problem(controller, "M", "Renamed") == ""
+
+
 class TestWriterJobs:
     """Jobs that may write state or config are counted from submission
     until they end (after their last event); after the stop none starts
@@ -2921,8 +3625,17 @@ class TestWriterJobs:
         assert _wait(lambda: worker.owned_jobs() == (0, 0))
 
     def test_a_queued_job_never_runs_after_the_stop(self, worker):
-        gate = threading.Event()
-        busy = [worker.submit_task(lambda: gate.wait(5.0)) for _ in range(3)]
+        gate, started = threading.Event(), threading.Semaphore(0)
+
+        def _busy():
+            started.release()
+            gate.wait(5.0)
+
+        # The pool's three threads are all inside a job before the stop:
+        # a job that has not started by then ends without its work and
+        # would leave the count early.
+        busy = [worker.submit_task(_busy) for _ in range(3)]
+        assert all(started.acquire(timeout=5.0) for _ in range(3))
         ran = []
         try:
             assert worker.submit_task(lambda: ran.append(1)) is not None
@@ -2968,6 +3681,33 @@ class TestWriterJobs:
         assert "check_complete" not in seen
         assert worker.download_counts()["listing"] == 0
 
+    def test_cancel_all_stops_a_download_all_still_listing(
+            self, worker, event_bus, state, monkeypatch):
+        # "Cancel all" while "Download all" checks its series: it stops at
+        # the next series and its result says so (it queues nothing). A
+        # request made after the cancel is not touched.
+        entered, gate = threading.Event(), threading.Event()
+        checked = self._gated_check(monkeypatch, gate, entered)
+        seen = []
+        event_bus.subscribe("check_complete", seen.append)
+        worker.check_updates(self._manga("A", "B"), state, config=None,
+                             force=True, queue_all=True)
+        try:
+            assert entered.wait(5.0)
+            assert worker.cancel_all() == ([], [])
+        finally:
+            gate.set()
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+        event_bus.poll()
+        assert checked == ["A"]
+        assert [d.get("cancelled") for d in seen] == [True]
+        worker.check_updates(self._manga("C"), state, config=None,
+                             force=True, queue_all=True)
+        assert _wait(lambda: worker.owned_jobs() == (0, 0))
+        event_bus.poll()
+        assert checked == ["A", "C"]
+        assert "cancelled" not in seen[-1]
+
     @pytest.mark.parametrize("queue_all, request_id, listing", [
         (True, None, 1),     # Download all: the user's request
         (True, 7, 0),        # a page's own lookup
@@ -2990,6 +3730,33 @@ class TestWriterJobs:
         assert _wait(lambda: worker.owned_jobs() == (0, 0))
         assert worker.download_counts()["listing"] == 0
         event_bus.poll()
+
+    @pytest.mark.parametrize("queue_all, request_id, announced", [
+        (True, None, [1, 0]),   # Download all: the user's request
+        (True, 7, []),          # a page's own lookup
+        (False, None, []),      # the background sweep
+    ])
+    def test_a_download_all_announces_its_listing(
+            self, worker, event_bus, state, monkeypatch, queue_all,
+            request_id, announced):
+        # Nothing is queued while a "Download all" lists its chapters, so
+        # no download event tells the pages it is live work: its count is
+        # announced when it starts and again after it ended.
+        entered, gate = threading.Event(), threading.Event()
+        self._gated_check(monkeypatch, gate, entered)
+        seen = []
+        event_bus.subscribe("downloads_listing", lambda d: seen.append(d["listing"]))
+        worker.check_updates(self._manga("A"), state, config=None,
+                             force=True, queue_all=queue_all,
+                             request_id=request_id)
+        try:
+            assert entered.wait(5.0)
+            event_bus.poll()
+            assert seen == announced[:1]
+        finally:
+            gate.set()
+        assert _wait(lambda: event_bus.poll() >= 0 and seen == announced)
+        assert worker.download_counts()["listing"] == 0
 
     @pytest.mark.parametrize("offline", [False, True])
     def test_writers_are_refused_after_the_stop_without_an_event(
@@ -3014,13 +3781,11 @@ class TestWriterJobs:
         assert worker.owned_jobs() == (0, 0)
         assert event_bus.poll() == 0 and seen == []
 
-    def test_search_and_storage_are_not_counted(
-            self, worker, tmp_path, monkeypatch):
+    def test_search_is_not_counted(self, worker, monkeypatch):
         submitted = []
         monkeypatch.setattr(worker._pool, "submit",
                             lambda fn, *a, **k: submitted.append(fn)
                             or object())
-        worker.calculate_storage(str(tmp_path))
         worker.search_manga("x", ["mock.test"])
         assert worker.owned_jobs() == (0, 0)
         worker.submit_task(lambda: None)   # counted, never run here
@@ -3072,19 +3837,27 @@ class TestDownloadCounts:
 class TestCloseTexts:
     @pytest.mark.parametrize("counts, start", [
         (dict(running=2, waiting=5),
-         "2 chapter(s) are downloading and 5 are waiting."),
-        (dict(running=2), "2 chapter(s) are downloading."),
-        (dict(waiting=5), "5 chapter(s) are waiting to download."),
+         "2 chapters are downloading and 5 are waiting."),
+        (dict(running=1, waiting=1), "1 chapter is downloading and 1 is waiting."),
+        (dict(running=1, waiting=3), "1 chapter is downloading and 3 are waiting."),
+        (dict(running=2, waiting=1), "2 chapters are downloading and 1 is waiting."),
+        (dict(running=2), "2 chapters are downloading."),
+        (dict(running=1), "1 chapter is downloading."),
+        (dict(waiting=5), "5 chapters are waiting to download."),
+        (dict(waiting=1), "1 chapter is waiting to download."),
         (dict(waiting=5, held=3),
-         "5 chapter(s) are waiting to download. 3 of the waiting ones are "
+         "5 chapters are waiting to download. 3 of the waiting ones are "
+         "held because a source asked to wait."),
+        (dict(waiting=5, held=1),
+         "5 chapters are waiting to download. 1 of the waiting ones is "
          "held because a source asked to wait."),
         (dict(running=1, waiting=4, paused=True),
-         "1 chapter(s) are downloading and 4 are waiting. Downloads are "
+         "1 chapter is downloading and 4 are waiting. Downloads are "
          "paused."),
         (dict(listing=1),
          "A download request is still looking up its chapters."),
         (dict(running=1, listing=2),
-         "1 chapter(s) are downloading. A download request is still "
+         "1 chapter is downloading. A download request is still "
          "looking up its chapters."),
     ])
     def test_question(self, counts, start):
@@ -3096,10 +3869,12 @@ class TestCloseTexts:
         assert text.endswith("To get the rest later, use Download all again.")
 
     @pytest.mark.parametrize("downloads, other, lines", [
-        (2, 0, ["2 chapter(s) are stopping or being saved."]),
-        (0, 1, ["1 other task(s) are finishing."]),
-        (3, 2, ["3 chapter(s) are stopping or being saved.",
-                "2 other task(s) are finishing."]),
+        (2, 0, ["2 chapters are stopping or being saved."]),
+        (1, 0, ["1 chapter is stopping or being saved."]),
+        (0, 1, ["1 other task is finishing."]),
+        (0, 2, ["2 other tasks are finishing."]),
+        (3, 2, ["3 chapters are stopping or being saved.",
+                "2 other tasks are finishing."]),
         (0, 0, []),
     ])
     def test_wait(self, downloads, other, lines):
@@ -3109,3 +3884,21 @@ class TestCloseTexts:
         assert head.split("\n") == ["Finishing before MeManga closes…"] + lines
         assert "cannot be interrupted" in tail
         assert tail.endswith("MeManga closes by itself when this is done.")
+
+
+def test_the_shown_domain_and_the_scheduling_key_are_apart():
+    # The key of a known scraper is its "module:Class" path, shared by
+    # its domains; events give the domain beside it for people to read.
+    from types import SimpleNamespace
+
+    from memanga.gui.workers import download_source_domain, download_source_key
+
+    manga = {"title": "T", "sources": [{"source": "www.MangaPark.cc",
+                                        "url": "https://mangapark.cc/title/1"}]}
+    chapter = SimpleNamespace(number="1", source=None)
+    assert download_source_domain(manga, chapter) == "mangapark.cc"
+    assert download_source_key(manga, chapter).endswith(":MangaParkCCScraper")
+    backup = SimpleNamespace(number="1", source="MangaDex.org")
+    assert download_source_domain(manga, backup) == "mangadex.org"
+    assert download_source_domain({"title": "T"}, SimpleNamespace(source="")) == ""
+    assert download_source_key({"title": "T"}, SimpleNamespace(source="")) == "unknown"

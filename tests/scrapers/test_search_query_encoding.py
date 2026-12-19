@@ -57,7 +57,6 @@ def _make(module, cls):
 
 # (module, class, search path, query parameter, fixed parameters kept as-is)
 QUERY_CASES = [
-    ("batoto", "BatoToScraper", "/search", "word", {}),
     ("coffeemanga", "CoffeeMangaScraper", "/", "s", {"post_type": "wp-manga"}),
     ("ehentai", "EHentaiScraper", "/", "f_search", {}),
     ("hentaifox", "HentaiFoxScraper", "/search/", "q", {"page": "1"}),

@@ -26,7 +26,7 @@ else and is easy to remove.
 
 2. Turn it on, with the full path to Python and to the script.
 
-   In the desktop app, open **Settings → Advanced → Post-Processing**, tick
+   In the desktop app, open **Settings → Advanced → Downloads**, turn on
    **Run a command after each chapter download**, enter the command and
    choose **Save settings**.
 
@@ -39,7 +39,7 @@ else and is easy to remove.
 
 3. Download a chapter. A new line appears in `downloads.log`.
 
-To turn it off, untick the box, or run
+To turn it off, turn the switch off, or run
 `memanga config set delivery.post_processing.enabled false`.
 
 If you edit `config.yaml` by hand, write `enabled` and `fail_on_error` as

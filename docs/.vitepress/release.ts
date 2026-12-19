@@ -2,9 +2,9 @@
 // branch, which can be ahead of it, so pages name the release they mean.
 // Update this file when a new release is published.
 export const release = {
-  tag: 'v0.6.0',
-  published: '2026-12-07',
-  url: 'https://github.com/meellm/MeManga/releases/tag/v0.6.0',
+  tag: 'v1.0.0',
+  published: '2026-12-19',
+  url: 'https://github.com/meellm/MeManga/releases/tag/v1.0.0',
   assets: [
     { platform: 'Windows (x64), installer', file: 'MeManga-windows-x64-setup.exe' },
     { platform: 'Windows (x64), portable', file: 'MeManga-windows-x64.zip' },

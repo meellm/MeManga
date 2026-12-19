@@ -199,7 +199,8 @@ class TestMangaFireSearchUsesJsonApi:
 
     Issue #142 added a `vrf` token to that call. It is computed locally,
     so the whole search is one plain JSON request, never scraped HTML
-    and never a browser.
+    and never a browser. The site later moved the API to /api/v2 with a
+    time-based token over the path and query exactly as sent.
     """
 
     class _FakeResponse:
@@ -223,12 +224,16 @@ class TestMangaFireSearchUsesJsonApi:
             self.urls.append(url)
             return TestMangaFireSearchUsesJsonApi._FakeResponse(self._payload)
 
-    def test_search_hits_titles_api_with_encoded_keyword(self):
+    def test_search_hits_titles_api_with_encoded_keyword(self, monkeypatch):
+        import types
         from memanga.scrapers import mangafire as mf
 
+        # One clock for the request and the expected token.
+        monkeypatch.setattr(mf, "time",
+                            types.SimpleNamespace(time=lambda: 1797600000))
         scraper = mf.MangaFireScraper()
         scraper.session = self._FakeSession({
-            "items": [{
+            "data": [{
                 "title": "Blue Lock",
                 "url": "/title/abc-blue-lock",
                 "poster": {"medium": "https://cdn.example/bl@280.jpg"},
@@ -239,10 +244,10 @@ class TestMangaFireSearchUsesJsonApi:
         results = scraper.search("blue lock/2")
 
         # One JSON call, keyword still escaped so the slash can't break
-        # out into the path, signed over the decoded keyword.
-        token = mf.sign_api_request("/titles", [("keyword", "blue lock/2")])
+        # out into the path, signed over the path and query as sent.
+        token = mf.sign_api_request("/api/v2/titles?keyword=blue+lock%2F2")
         assert scraper.session.urls == [
-            "https://mangafire.to/api/titles?keyword=blue+lock%2F2"
+            "https://mangafire.to/api/v2/titles?keyword=blue+lock%2F2"
             f"&vrf={token}",
         ]
         assert results and results[0].url == "https://mangafire.to/title/abc-blue-lock"
@@ -270,15 +275,19 @@ class TestMangaFireSearchUsesJsonApi:
         import playwright.sync_api as pwapi
         monkeypatch.setattr(pwapi, "sync_playwright", lambda: _BoomPW())
 
+        import types
+
+        monkeypatch.setattr(mf, "time",
+                            types.SimpleNamespace(time=lambda: 1797600000))
         scraper = mf.MangaFireScraper()
-        scraper.session = self._FakeSession({"items": [], "meta": {}})
+        scraper.session = self._FakeSession({"data": [], "meta": {}})
         scraper.search("x")
 
         assert called["n"] == 0, "search must stay browser-free"
         assert mf.MangaFireScraper.engine == "http"
         assert scraper.session.urls == [
-            "https://mangafire.to/api/titles?keyword=x"
-            f"&vrf={mf.sign_api_request('/titles', [('keyword', 'x')])}",
+            "https://mangafire.to/api/v2/titles?keyword=x"
+            f"&vrf={mf.sign_api_request('/api/v2/titles?keyword=x')}",
         ]
 
 
@@ -459,6 +468,8 @@ class TestWeebCentralChapterListIsComplete:
                 return f"/chapters/C{self.n}"
             def inner_text(self):
                 return f"Chapter {self.n}"
+            def query_selector(self, _selector):
+                return None
 
         class _FakePage:
             def __init__(self):

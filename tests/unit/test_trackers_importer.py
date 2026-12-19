@@ -357,6 +357,58 @@ def test_oversized_plan_file_is_refused_before_reading(matched, tmp_path, monkey
         importer.load_plan(path.read_bytes())
 
 
+def test_a_folder_as_plan_file_is_not_a_regular_file(tmp_path):
+    with pytest.raises(PlanError, match="is not a regular file. Nothing was changed."):
+        importer.read_plan_file(tmp_path)
+
+
+def _refuse_open(monkeypatch):
+    def refused(path, *args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(path))
+    monkeypatch.setattr(importer.os, "open", refused)
+
+
+def test_a_folder_refused_as_on_windows_is_not_a_regular_file(tmp_path, monkeypatch):
+    # Windows refuses to open a folder with "Permission denied".
+    _refuse_open(monkeypatch)
+    with pytest.raises(PlanError) as refused:
+        importer.read_plan_file(tmp_path)
+    assert "is not a regular file. Nothing was changed." in str(refused.value)
+    assert "Permission denied" not in str(refused.value)
+
+
+def test_an_unreadable_plan_file_says_it_could_not_be_read(tmp_path, monkeypatch):
+    path = tmp_path / "plan.json"
+    path.write_text("{}", encoding="utf-8")
+    _refuse_open(monkeypatch)
+    with pytest.raises(PlanError, match="Could not read .*Permission denied"):
+        importer.read_plan_file(path)
+
+
+def test_a_plan_path_that_cannot_be_examined_says_it_could_not_be_read(tmp_path):
+    # Opening and examining both fail for a name this long; up to
+    # Python 3.13 Path.is_dir raises for it.
+    with pytest.raises(PlanError, match="Could not read "):
+        importer.read_plan_file(tmp_path / ("x" * 300))
+
+
+class _UnreadableKeyring(MemoryKeyring):
+    def get_password(self, service, key):
+        raise RuntimeError("backend detail")
+
+
+def test_a_lost_sign_in_file_asks_to_connect_again(make_lib):
+    lib = make_lib()
+    store = TokenStore(lib.root, keyring=_UnreadableKeyring())
+    assert not store.path.exists()
+    lib.state.trackers.update_account(ANILIST, token_store=tokens.FILE)
+    with pytest.raises(importer.AuthRequired, match="sign-in is missing; connect again"):
+        importer.open_client(lib.config, lib.state, ANILIST, store)
+    lib.state.trackers.update_account(ANILIST, token_store=tokens.KEYRING)
+    with pytest.raises(tokens.TokenStoreError):
+        importer.open_client(lib.config, lib.state, ANILIST, store)
+
+
 def test_edited_choices_round_trip(matched):
     lib, plan = matched
     data = plan.to_dict()

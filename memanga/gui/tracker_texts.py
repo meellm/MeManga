@@ -38,12 +38,7 @@ BAD_REDIRECT = (
     "The saved redirect address is not a loopback address. Fix "
     "trackers.mal.redirect_uri."
 )
-NEEDS_ID = "Enter a client ID and save."
-NEEDS_SAVE = "Save settings first."
 BUSY_TEXT = "Another sign-in is in progress."
-SAVE_REFUSED = "Settings not saved. Check the client ID under Trackers."
-HOW_TO = "How to get a client ID"
-REDIRECT_LABEL = "Redirect address"
 
 ANILIST_PASTE_HINT = (
     "Approve MeManga in the browser, then paste the token it shows. If the "
@@ -55,7 +50,6 @@ MAL_PASTE_HINT = (
 )
 SAVING_TEXT = "Saving the sign-in…"
 REMOVING_TEXT = "Removing the sign-in…"
-IMPORT_WAIT = "Waiting for a tracker update to finish…"
 IMPORT_CANCELLED = "Import cancelled. Nothing was changed."
 
 # Status row facts (as `accounts.status` reports them).
@@ -392,9 +386,6 @@ def how_to_lines(steps: Any) -> str:
 
 # ── Sync now (Settings → Trackers) ──────────────────────────────────────
 
-SYNC_NOW_LABEL = "Sync now…"
-SYNC_NOW_NAME = "Sync now"
-SYNC_NEEDS_CONNECTION = "Connect a tracker first."
 SYNC_TITLE = "Sync now"
 SYNC_BUSY = "Another tracker action is in progress."
 APPLYING_TEXT = "Syncing with the trackers…"
@@ -756,17 +747,9 @@ def sync_closed_toast(stopped: bool) -> str:
 # ``tracker_detail.ProgressFacts``; only their attributes are read. No
 # sentence holds an account name or id, a connection id or a command.
 
-BLOCK_HEADING = "Trackers"
-SYNC_HINT = "To send or raise progress, use Sync now in Settings → Trackers."
-LINK_LABEL = "Link…"
-OPEN_LABEL = "Open page"
-UNLINK_LABEL = "Unlink…"
 LINKING = "Linking…"
 UNLINKING = "Unlinking…"
 LINK_WAITING = "Waiting for a tracker update to finish…"
-REPLACE_LABEL = "Replace link"
-CHOOSE_SOURCE = "Choose source…"
-CHOOSE_SOURCE_NAME = "Choose a source"
 NO_SOURCE_CHAPTERS = "No source yet, so there is no chapter list. Choose a source above."
 MANUAL_HINT = "Manual: download chapters individually below"
 MANUAL_TOAST = "Mode: Manual — chapters won't auto-download"
@@ -857,24 +840,8 @@ def link_name(provider: Any) -> str:
     return f"Link to {label(provider)}"
 
 
-def open_name(provider: Any) -> str:
-    return f"Open the {label(provider)} page"
-
-
 def unlink_name(provider: Any) -> str:
     return f"Unlink from {label(provider)}"
-
-
-def link_description(title: Any, provider: Any) -> str:
-    return f"Link {title} to its {label(provider)} entry (asks for the id or page)"
-
-
-def open_description(title: Any, provider: Any, url: Any) -> str:
-    return f"{title} on {label(provider)}: {url}"
-
-
-def unlink_description(title: Any, provider: Any) -> str:
-    return f"Unlink {title} from {label(provider)} (asks first)"
 
 
 def link_title(provider: Any) -> str:
@@ -963,6 +930,25 @@ def link_failure_text(code: Optional[str], provider: Any, data: Dict[str, Any]) 
     return f"Something went wrong ({data.get('error') or 'error'}). Nothing was changed."
 
 
+def search_failure_text(code: Optional[str], provider: Any, data: Dict[str, Any]) -> str:
+    """Why a search for a series' entry gave nothing: fixed sentences and a
+    class name only."""
+    name = label(provider)
+    if code == "not_connected":
+        return f"{name} is not connected."
+    if code == "sign_in":
+        return f"{name} needs a new sign-in. Reconnect it in Settings → Trackers."
+    if code == "settings":
+        return f"{name} cannot be used with the saved client ID."
+    if code == "try_later":
+        return f"{name} asked MeManga to wait. Try again later."
+    if code == "unreachable":
+        return f"{name} could not be reached."
+    if code == "busy":
+        return SYNC_BUSY
+    return f"{name} could not be searched ({data.get('error') or 'error'})."
+
+
 def mode_hint(facts: Any) -> str:
     """What the series' mode does next. "Auto" sentences say what the next
     check downloads, and that a first batch that looks too large is held."""
@@ -996,10 +982,6 @@ def mode_not_changed(error: Any) -> str:
     return f"The mode was not changed ({error or 'error'})."
 
 
-def source_not_set(error: Any) -> str:
-    return f"The source was not set ({error or 'error'}). Nothing was changed."
-
-
 def baseline_not_saved(error: Any) -> str:
     return (
         "Nothing was saved: where automatic downloads start could not be recorded "
@@ -1016,23 +998,3 @@ def source_set_text(facts: Any) -> str:
     if not facts.auto:
         return "Source set. Nothing downloads by itself: this series is on Manual."
     return f"Source set. {_without_auto(mode_hint(facts))}"
-
-
-def choose_source_description(title: Any, facts: Any) -> str:
-    """What choosing a source leads to, said before it is pressed."""
-    if not facts.auto:
-        return (
-            f"Choose a source for {title}. It is on Manual: nothing downloads by "
-            "itself."
-        )
-    return f"Choose a source for {title}. {mode_hint(facts)}"
-
-
-def row_source_text(progress: Any) -> str:
-    """The Library list row of a source-free series with read progress."""
-    return f"No source · read to {progress}"
-
-
-def source_refused(reason: Any) -> str:
-    """A chosen address that the source rule refuses (its fixed reason)."""
-    return f"The source was not set: {reason or 'the address is not supported'}."

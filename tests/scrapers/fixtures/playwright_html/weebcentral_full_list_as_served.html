@@ -1,0 +1,64 @@
+<!-- WeebCentral fixture: the /series/<id>/full-chapter-list fragment AS SERVED, before any script runs,
+     row shape read 2026-12-18. Nothing hides the "Last Read" label (only an x-show directive, no inline
+     display: none), and <time> holds the raw timestamp. Three rows; chapter ids are made up, svg bodies
+     emptied. -->
+<div class="flex items-center" x-data="{ new_chapter: checkNewChapter('2024-09-07T17:04:15.717343Z') }" x-show="mark_chapters == 'null'">
+<a class="hover:bg-base-300 flex-1 flex items-center p-2" href="/chapters/SYN00000038">
+<span class="me-2">
+<img alt="" class="w-4 h-4" decoding="async" height="16" src="/static/images/chapter-badge.svg" width="16"/>
+</span>
+<span class="grow flex items-center gap-2">
+<span class="">Chapter 38</span>
+<span class="flex gap-1 items-center link-info" x-show="last_read_chapter === 'SYN00000038'">
+<svg aria-hidden="true" class="w-4 h-4" fill="currentColor" viewbox="0 0 384 512"></svg>
+<span class="hidden md:inline">Last Read</span>
+</span>
+<span x-show="new_chapter">
+<img alt="" class="w-5 h-5" decoding="async" height="20" src="/static/images/new-chapter.svg" width="20"/>
+</span>
+</span>
+<time class="text-datetime opacity-50" datetime="2024-09-07T17:04:15.717Z">2024-09-07T17:04:15.717343Z</time>
+</a>
+<input class="checkbox ms-4" form="mark-as-read-form" name="chapter_id" type="checkbox" value="SYN00000038" x-show="mark_chapters == 'read'"/>
+<input class="checkbox ms-4" form="mark-as-unread-form" name="chapter_id" type="checkbox" value="SYN00000038" x-show="mark_chapters == 'unread'"/>
+</div>
+<div class="flex items-center" x-data="{ new_chapter: checkNewChapter('2024-08-31T17:04:15.717343Z') }" x-show="mark_chapters == 'null'">
+<a class="hover:bg-base-300 flex-1 flex items-center p-2" href="/chapters/SYN00000037">
+<span class="me-2">
+<img alt="" class="w-4 h-4" decoding="async" height="16" src="/static/images/chapter-badge.svg" width="16"/>
+</span>
+<span class="grow flex items-center gap-2">
+<span class="">Chapter 37</span>
+<span class="flex gap-1 items-center link-info" x-show="last_read_chapter === 'SYN00000037'">
+<svg aria-hidden="true" class="w-4 h-4" fill="currentColor" viewbox="0 0 384 512"></svg>
+<span class="hidden md:inline">Last Read</span>
+</span>
+<span x-show="new_chapter">
+<img alt="" class="w-5 h-5" decoding="async" height="20" src="/static/images/new-chapter.svg" width="20"/>
+</span>
+</span>
+<time class="text-datetime opacity-50" datetime="2024-08-31T17:04:15.717Z">2024-08-31T17:04:15.717343Z</time>
+</a>
+<input class="checkbox ms-4" form="mark-as-read-form" name="chapter_id" type="checkbox" value="SYN00000037" x-show="mark_chapters == 'read'"/>
+<input class="checkbox ms-4" form="mark-as-unread-form" name="chapter_id" type="checkbox" value="SYN00000037" x-show="mark_chapters == 'unread'"/>
+</div>
+<div class="flex items-center" x-data="{ new_chapter: checkNewChapter('2023-01-07T17:04:15.717343Z') }" x-show="mark_chapters == 'null'">
+<a class="hover:bg-base-300 flex-1 flex items-center p-2" href="/chapters/SYN00000001">
+<span class="me-2">
+<img alt="" class="w-4 h-4" decoding="async" height="16" src="/static/images/chapter-badge-official.svg" width="16"/>
+</span>
+<span class="grow flex items-center gap-2">
+<span class="">Chapter 1</span>
+<span class="flex gap-1 items-center link-info" x-show="last_read_chapter === 'SYN00000001'">
+<svg aria-hidden="true" class="w-4 h-4" fill="currentColor" viewbox="0 0 384 512"></svg>
+<span class="hidden md:inline">Last Read</span>
+</span>
+<span x-show="new_chapter">
+<img alt="" class="w-5 h-5" decoding="async" height="20" src="/static/images/new-chapter.svg" width="20"/>
+</span>
+</span>
+<time class="text-datetime opacity-50" datetime="2023-01-07T17:04:15.717Z">2023-01-07T17:04:15.717343Z</time>
+</a>
+<input class="checkbox ms-4" form="mark-as-read-form" name="chapter_id" type="checkbox" value="SYN00000001" x-show="mark_chapters == 'read'"/>
+<input class="checkbox ms-4" form="mark-as-unread-form" name="chapter_id" type="checkbox" value="SYN00000001" x-show="mark_chapters == 'unread'"/>
+</div>

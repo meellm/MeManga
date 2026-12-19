@@ -11,28 +11,37 @@ keyboard reachability has its own checklist below, and color contrast is
 not part of either list.
 
 Start with a library of at least two manga, one with new chapters, and one
-downloaded chapter.
+downloaded chapter. To check the app without animations, set
+`MEMANGA_REDUCED_MOTION=1` before you start it.
 
-## Sidebar
+## Title bar
 
-- [ ] Each nav item is announced by its plain name ("Library", "Downloads",
-      "Search", "Notifications", "Sources", "Settings"), without stray padding.
-- [ ] Items with a count badge also announce what the number means
-      (for example "2 manga in library", "3 unread notifications").
-- [ ] The auto-check bar in the footer is announced as "Auto-check progress".
+- [ ] The page tabs are announced as tabs in a list named "Pages", each by
+      its plain name ("Library", "Search", "Downloads", "Sources",
+      "Settings"), and the selected one as checked. On Windows, "selected"
+      follows the keyboard focus.
+- [ ] With downloads running, the Downloads tab says "Downloads, 3 in
+      progress"; with unsaved settings, the Settings tab says "Settings,
+      unsaved changes".
+- [ ] The bell is announced as "Notifications", or "Notifications, 3
+      unread" when there are unread ones.
+- [ ] The check status is a button announced by its text (for example
+      "Caught up · next check 18:00") with the description "Check for new
+      chapters now".
 
 ## Library
 
-- [ ] The filter field is announced as "Filter library". The sort box says
-      what it does ("Sort library" or, where the platform announces a drop-down
-      by its current choice, as on Linux, the description "Sort order of the
-      library").
+- [ ] The filter field is announced as "Filter library". The sort button is
+      announced as "Sort by, " and the current order, such as "Sort by,
+      Last updated".
 - [ ] The view toggles are announced as "Grid view" and "List view"; the active
-      one says "Current view", the other what it switches to.
+      one has the description "Current view", the other none.
 - [ ] Each cover card (grid) and row (list) is announced by the manga title,
-      followed by status, chapter progress, new-chapter count and
-      "opens details".
-- [ ] Continue-reading cards are announced by title with the last read chapter.
+      followed by status, chapter progress and new-chapter count, with the
+      description "Opens the series".
+- [ ] On the card at the top of the Library, the cover is announced as
+      "Open" and the series' title; "Resume reading" (or "Start reading")
+      and "Chapters" are separate buttons.
 
 ## Detail
 
@@ -62,15 +71,19 @@ downloaded chapter.
 
 ## Settings
 
-- [ ] Tabs are announced as "General", "Kindle / Email", "Advanced", "About".
+- [ ] Tabs are announced as "General", "Reader", "Kindle & email",
+      "Trackers", "Advanced", "About".
 - [ ] Theme cards are announced as "Dark theme" / "Light theme"; the active one
-      says "Selected".
+      is announced as checked.
 - [ ] Download directory, file naming template, concurrent downloads slider,
-      Kindle/SMTP fields, app password, daily auto-check time, max pages
+      Kindle/SMTP fields, daily auto-check time, max pages
       allowed to fail and post-processing command each announce their label,
       not their placeholder or an empty name.
-- [ ] The Output Format and MangaDex Image Quality drop-downs say what they
-      set, not only their current choice ("pdf", "Original").
+- [ ] Password fields (App password and tracker token) have no accessible
+      name because the toolkit hides it; their label starts the description.
+- [ ] The "Download format" choices (PDF, EPUB, CBZ, ZIP, Images) and, for
+      Images, the "Image type" choices are announced in a group with that
+      name, the chosen one as checked. "MangaDex data saver" is a switch.
 
 # Keyboard checklist
 
@@ -82,9 +95,9 @@ under [Keyboard](https://meellm.github.io/MeManga/desktop/reader#keyboard) on th
 ## Focus ring
 
 - [ ] `Tab` and `Shift+Tab` show a clearly visible ring on every stop:
-      sidebar items, buttons (including primary ones), tabs, chips, text
+      page tabs, buttons (including primary ones), other tabs, chips, text
       fields, drop-downs, check boxes, Library cards and rows,
-      continue-reading cards and theme cards.
+      the card at the top of the Library and theme cards.
 - [ ] Clicking a button with the mouse does not leave a ring on it.
 - [ ] Labels don't shift by a pixel when the ring appears.
 - [ ] No Tab stop is invisible: every press of `Tab` moves the ring to a
@@ -97,17 +110,19 @@ under [Keyboard](https://meellm.github.io/MeManga/desktop/reader#keyboard) on th
       row; `Enter` or `Space` opens Detail with focus on its first control;
       the `Menu` key or `Shift+F10` opens the quick actions menu, which arrow
       keys and `Enter` operate.
-- [ ] Detail: every chapter button can be reached; `Alt+←` (`Cmd+[` on
-      macOS) returns to Library; the mode drop-down opens with `Space`, and
+- [ ] Detail: every chapter button can be reached; `Alt+←` or `Ctrl/Cmd+[`
+      returns to Library; the mode drop-down opens with `Space`, and
       arrow keys highlight Auto / Manual and `Enter` picks one.
 - [ ] Reader: every key in the reader's key table works in all three layouts, also
       after clicking a toolbar button or the page; `Ctrl/Cmd+0` resets zoom.
 - [ ] Search, Sources, Downloads, Notifications: every control can be
-      reached and used; `Ctrl/Cmd+F` puts the cursor in the filter or search
-      field.
+      reached and used. `Ctrl/Cmd+F` puts the cursor in the filter or search
+      field only in Library, Sources and Search.
 - [ ] Settings (`Ctrl/Cmd+,`): every tab, field and the Save button can be
       reached; the theme cards switch theme with `Enter` or `Space`.
 - [ ] Dialogs (Add manga, Download from, Remove, error details): focus
       starts inside the dialog, `Tab` goes × → fields → Cancel → primary
       button and stays in the dialog, the ring on Cancel is not cut off, and
       `Esc` closes it.
+- [ ] First start: "Where should downloads go?" starts in the "Download
+      folder" field, and "Browser components" on "Download now".

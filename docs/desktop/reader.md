@@ -2,7 +2,7 @@
 
 MeManga has a built-in reader for the chapters you have downloaded. Open a
 series from the **Library** and choose **Read** on a downloaded chapter, or
-use **Continue reading** at the top of the Library.
+use **Resume reading** on the card at the top of the Library.
 
 ::: info Changed in v0.6.0
 In v0.5.0, **F** switched fit to width and zoom went up to 250%.
@@ -25,9 +25,9 @@ In a two-page spread, every wide page (a page wider than it is tall) is
 shown alone, and by default so is the first page, so the pages pair as
 printed.
 
-![The reader showing page 1 of Blue Lock chapter 369, with the layout and zoom controls in the toolbar](/media/app-reader.png)
+![The reader showing page 1 of 12 of a sample chapter, with the chapter, layout and zoom controls in the toolbar](/media/app-reader-1.0.0.png)
 
-<small>The reader. Desktop app v0.6.0. The page shown is from Blue Lock, which belongs to its owners and appears only to demonstrate the reader. See [Using sources responsibly](../reference/sources#using-sources-responsibly).</small>
+<small>The reader with a sample chapter. Desktop app v1.0.0.</small>
 
 ## View options
 
@@ -88,7 +88,7 @@ These keys work in the reader. The app's other shortcuts are on the
 | Left, Right | Move across a page wider than the window | Previous or next page or spread in the reading direction: with right to left, **Left** goes forward |
 | N, P | Next or previous chapter | Next or previous chapter |
 | G | Go to a page | Go to a page |
-| +, - | Zoom in or out | Zoom in or out |
+| +, =, - | Zoom in or out | Zoom in or out |
 | B, W, H, O | — | Fit the page, the width, the height or the original size |
 | F, F11 | Fullscreen on or off | Fullscreen on or off |
 | R | Retry the pages on screen that did not load | Retry the pages on screen that did not load |
@@ -117,27 +117,31 @@ keys keep turning and scrolling. **Enter** activates the focused button.
 
 ## Moving between chapters
 
-**Prev** and **Next** in the toolbar, and the **N** and **P** keys, move
-between the chapters you have downloaded. In continuous scroll, when the
-next chapter is downloaded, there is also a **Next** button at the end of
-the chapter.
+The next or previous chapter is the nearest one you have downloaded or can
+[read online](#read-online). **Prev** and **Next** in the toolbar show only
+when there is one, and they and the **N** and **P** keys open it from any
+page. In continuous scroll, the end of the chapter also has a **Next:
+Chapter N** button when there is a next chapter.
 
 In a single page or a two-page spread, going forward on the last page shows
-**End of Chapter N**, with a button for the next downloaded chapter, or
-**No next chapter downloaded**, and **Back to series**. When a previous
-chapter is downloaded, going back on the first page shows **Start of
-Chapter N**, with a button for it. On either panel, a second, separate key
-press in the same direction opens that next or previous chapter.
+**End of Chapter N**, with **Next: Chapter N** for the next chapter, or
+**The next chapter is not downloaded**, or **You are caught up** when the
+series has no later chapter, and **Back to series**. When there is a
+previous chapter, going back on the first page shows **Start of Chapter
+N**, with **Previous: Chapter N**. On either panel, a second, separate key
+press in the same direction opens that next or previous chapter; the end
+panel's hint adds **reads online** when the next chapter opens online.
 
 In continuous scroll, **Space**, **Page Down** or **Down** at the bottom of a
-finished chapter shows **Press again for Chapter N** when the next chapter
-is downloaded. Press one of them again within a few seconds to open it.
+finished chapter shows **Press again for Chapter N** when there is a next
+chapter, downloaded or read online. Press one of them again within a few
+seconds to open it.
 
 Holding down a key that turns or scrolls, the mouse wheel, clicks in the
 reading area and the mouse's Back and Forward buttons never open another
 chapter by themselves. The **Prev** and **Next** buttons and the chapter
-buttons at the end and start of a chapter do, and so do **N** and **P**: holding one of
-them down moves through several chapters.
+buttons at the end and start of a chapter do, and so do **N** and **P**:
+holding one of them down opens one chapter.
 
 ## Go to a page
 
@@ -184,9 +188,11 @@ linked to. Your place in a chapter is never sent. See
 A page that could not be loaded says so and has a **Retry** button.
 
 - Click **Retry**, or press **R** to retry every such page on screen.
-- **Tab** reaches the **Retry** buttons in page order, then the chapter
-  buttons on the page, then the bottom bar. **Enter** or **Space** on a focused
-  **Retry** tries the page again. The arrow keys keep reading.
+- **Tab** reaches the **Retry** buttons of the pages on screen and close to
+  it, in page order, then the chapter buttons on the page, then the bottom
+  bar. For a page further away, scroll to it first, or press **R** when it
+  is on screen. **Enter** or **Space** on a focused **Retry** tries the page
+  again. The arrow keys keep reading.
 
 A page that is too large to show says so, with its size when it is known.
 It has no **Retry** button.
@@ -194,17 +200,18 @@ It has no **Retry** button.
 ## Prefetch the next chapter
 
 In [manual mode](./library#auto-and-manual-mode) the next chapter may not be
-downloaded yet when you finish the current one. With **Settings → Advanced →
-Reader → Prefetch the next chapter while reading** turned on, MeManga
-downloads the next chapter in the background while you read, so **Next**
-keeps working.
+downloaded yet when you finish the current one. With **Settings → Reader →
+Prefetch the next chapter while reading** turned on, MeManga downloads the
+next chapter in the background while you read, so **Next** keeps working.
 
-This setting is off by default.
+This setting is off by default. In v0.6.0 it was under **Settings → Advanced
+→ Reader**.
 
 ## Remove chapters after reading
 
-With **Settings → Advanced → Reader → Remove chapters after reading** turned
-on, a chapter's file is removed from your download folder after you finish it
+With **Settings → Reader → Remove a chapter from this device after reading
+it** turned on (in v0.6.0 this was **Settings → Advanced → Reader → Remove chapters
+after reading**), a chapter's file is removed from your download folder after you finish it
 in the reader. Your read progress is kept. The chapter's row still says
 **Read** and has a **Download** button again, and the chapter is counted under
 the **Not downloaded** filter.
@@ -219,4 +226,19 @@ The reader opens chapters in every format MeManga saves: PDF, EPUB, CBZ, ZIP
 and image folders.
 
 A chapter that takes a moment to open shows **Opening chapter…**. If you
-choose another chapter meanwhile, the one you chose last opens.
+choose another chapter meanwhile, the one you chose last opens. **N** and
+**P** also work while a chapter is opening; that chapter is then not marked
+read and does not become your place.
+
+## Read online
+
+With **Settings → Reader → Read online without downloading** turned on,
+which is the default, a chapter you have not downloaded can be read from its
+source while you are online. Its row says **reads online**, and **Read
+online** in its menu opens it. The chapter opens at the first page that
+arrives, and the other pages fill in as they load.
+
+Nothing is saved to your download folder, and the chapter does not count as
+downloaded. It is not marked read until every page has finished loading.
+**Download this chapter**, next to the source's name in the reader,
+downloads it. A chapter you have downloaded always opens from your device.

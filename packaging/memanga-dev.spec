@@ -11,12 +11,15 @@ the repo root. Includes:
   - The playwright driver data tree so the first-launch
     `playwright install firefox chromium` works without a separate
     pip install of playwright on the user's machine
+  - The Qt Quick interface: its QML files, its fonts with their licence
+    texts, and the Qt QML modules listed in packaging/qml_filter.py
 
 This build keeps `console=True` so any traceback prints to a
 terminal — useful during development.
 """
 
 import os
+import sys
 from pathlib import Path
 
 import certifi
@@ -70,6 +73,8 @@ hidden_imports += [
     "bs4",
     "playwright",
     "playwright.sync_api",
+    # The version the diagnostics show: the bundle has no dist-info.
+    "playwright._repo_version",
     "playwright_stealth",
     "certifi",
     "PySide6",
@@ -79,7 +84,22 @@ hidden_imports += [
     "PySide6.QtSvg",
     # Reader: whole-page PDF rendering (issue #382). Imported lazily.
     "PySide6.QtPdf",
+    # The Qt Quick interface (the window and --verify-qml).
+    # Imported lazily.
+    "PySide6.QtQml",
+    "PySide6.QtQuick",
+    "memanga.gui.quick.launch",
 ]
+
+# The window chrome backend is imported by name (chrome_select.BACKENDS),
+# so the analysis does not find it. Only this platform's: the others
+# import bindings of their own platform.
+if sys.platform == "win32":
+    hidden_imports += ["memanga.gui.quick.platform.chrome_windows"]
+elif sys.platform == "darwin":
+    hidden_imports += ["memanga.gui.quick.platform.chrome_macos"]
+else:
+    hidden_imports += ["memanga.gui.quick.platform.chrome_linux"]
 
 datas = [
     (certifi_dir, "certifi"),
@@ -90,10 +110,30 @@ datas = [
         os.path.join(project_root, "memanga", "gui", "assets", "icon"),
         os.path.join("memanga", "gui", "assets", "icon"),
     ),
+    # The Qt Quick interface: its QML files, and its fonts with their
+    # licence texts (the whole folder, so the OFL texts travel with them).
+    (
+        os.path.join(project_root, "memanga", "gui", "qml"),
+        os.path.join("memanga", "gui", "qml"),
+    ),
+    (
+        os.path.join(project_root, "memanga", "gui", "assets", "fonts"),
+        os.path.join("memanga", "gui", "assets", "fonts"),
+    ),
 ]
 # Playwright's driver tree (node binary + cli.js) — needed at runtime
 # for `playwright install firefox chromium` on first launch.
 datas += collect_data_files("playwright", include_py_files=False)
+
+# Which build this is: build_info.json at the bundle root, as in the
+# release spec (written into PyInstaller's work folder).
+import importlib.util as _ilu
+
+_version_resource_spec = _ilu.spec_from_file_location(
+    "memanga_version_resource", os.path.join(project_root, "packaging", "version_resource.py"))
+_version_resource = _ilu.module_from_spec(_version_resource_spec)
+_version_resource_spec.loader.exec_module(_version_resource)
+datas.append((str(_version_resource.write_build_info(workpath)), "."))
 
 
 a = Analysis(
@@ -102,15 +142,17 @@ a = Analysis(
     binaries=[],
     datas=datas,
     hiddenimports=hidden_imports,
-    hookspath=[],
+    # This hook replaces PyInstaller's own for PySide6.QtQml and collects
+    # only the QML modules listed in packaging/qml_filter.py.
+    hookspath=[os.path.join(project_root, "packaging", "hooks")],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
         # Same exclude list as the release spec — see
         # packaging/memanga-release.spec for the full rationale.
         # We strip every Qt6 module we don't import so the binary
-        # doesn't ship 80-100 MB of unused Qt6Quick / Qt6WebEngine
-        # / Qt6Multimedia DLLs.
+        # doesn't ship 80-100 MB of unused Qt6WebEngine /
+        # Qt6Multimedia / Qt6Quick3D DLLs.
         "matplotlib", "numpy", "scipy", "pandas",
         "tkinter.test", "unittest", "test", "customtkinter",
         "ebooklib", "fitz", "pymupdf",
@@ -122,12 +164,11 @@ a = Analysis(
         "PySide6.QtDesigner", "PySide6.QtGraphs",
         "PySide6.QtHelp", "PySide6.QtHttpServer",
         "PySide6.QtLocation", "PySide6.QtMultimedia",
-        "PySide6.QtMultimediaWidgets", "PySide6.QtNetwork",
+        "PySide6.QtMultimediaWidgets",
         "PySide6.QtNetworkAuth", "PySide6.QtNfc",
-        "PySide6.QtOpenGL", "PySide6.QtOpenGLWidgets",
+        "PySide6.QtOpenGLWidgets",
         "PySide6.QtPdfWidgets",
         "PySide6.QtPositioning", "PySide6.QtPrintSupport",
-        "PySide6.QtQml", "PySide6.QtQuick",
         "PySide6.QtQuick3D", "PySide6.QtQuickControls2",
         "PySide6.QtQuickWidgets", "PySide6.QtRemoteObjects",
         "PySide6.QtScxml", "PySide6.QtSensors",
@@ -143,6 +184,26 @@ a = Analysis(
     cipher=block_cipher,
     noarchive=False,
 )
+
+# The Qt Quick interface: keep only the QML modules
+# packaging/qml_filter.py allows, drop Qt's QML debugging plugins, and stop
+# the build when a forbidden Qt library is still collected or a QML module
+# the interface needs is missing. No warning-only path.
+_qml_filter_spec = _ilu.spec_from_file_location(
+    "memanga_qml_filter", os.path.join(project_root, "packaging", "qml_filter.py"))
+_qml_filter = _ilu.module_from_spec(_qml_filter_spec)
+_qml_filter_spec.loader.exec_module(_qml_filter)
+a.binaries = _qml_filter.filter_toc(a.binaries)
+a.datas = _qml_filter.filter_toc(a.datas)
+_collected = [e[0] for toc in (a.binaries, a.datas) for e in toc]
+_forbidden = _qml_filter.forbidden_libraries(_collected)
+if _forbidden:
+    raise SystemExit("Qt libraries that must not ship: " + ", ".join(_forbidden)
+                     + "; drop the module that needs them in packaging/qml_filter.py")
+_missing = _qml_filter.required_missing(_collected)
+if _missing:
+    raise SystemExit("Qt QML modules the interface needs are not collected: "
+                     + ", ".join(_missing))
 
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 

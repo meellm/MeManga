@@ -39,15 +39,18 @@ from test_trackers_sync import (
     reply,
     series,
 )
+from test_trackers_importer import Library, fetched, item
 
-from .components.test_tracker_import_model import big_library
-from memanga.gui.components.tracker_import_model import SHOWS, STATUSES
 from .test_tracker_service import _guards  # noqa: F401  (autouse fixture)
 from .test_tracker_sync_requests import home, two_ahead  # noqa: F401  (fixture)
 
 SOURCE = "https://mangadex.org/title/abc/example"
 BODY = "sentinel-provider-body"
 UPDATED_LATER = 1_800_000_000  # after the fake MyAnimeList date
+ROWS = 2000
+# The import table's filters: what it shows and which list status.
+SHOWS = ("all", "selected", "not_selected", "needs_choice", "disagree", "in_library", "skipped")
+STATUSES = ("any", "reading", "plan", "on-hold", "completed", "dropped")
 
 
 # ── The fake's lists, with titles, cross ids, formats and dates ─────────
@@ -486,7 +489,6 @@ def test_a_refused_import_changes_nothing_and_keeps_the_request(full, change, co
     assert (refused.step, refused.code, refused.data) == (ts.STEP_REFUSED, code,
                                                           {"key": None})
     assert full.files() == before
-    assert code in tx.NEEDS_NEW_READ
     assert tx.import_refusal_needs_read(refused.code) is True
     assert full.svc.import_session(rid) is session and session.frozen is False
     assert full.svc.cancel(rid) is True
@@ -952,17 +954,20 @@ def test_every_engine_code_has_exactly_one_kind_of_sentence():
     edit = set(tx._EDIT_REFUSALS)
     link = set(tx._LINK_REFUSALS)
     import_only = set(tx._REFUSED_IMPORT)
-    groups = (edit, link, set(tx.NOT_OFFERED), import_only)
+    # Codes no front end offers: each gets the one plain sentence.
+    not_offered = {"follow", "fixed", "link_candidate", "title_type", "title_not_used",
+                   "source_type", "source_not_used", "field", "status_unknown"}
+    groups = (edit, link, not_offered, import_only)
     for code in importer.ISSUE_CODES:
         assert sum(code in group for group in groups) == 1, code
     assert set().union(*groups) == set(importer.ISSUE_CODES)
 
     # An Import refused for a reason no edit cures, or with no known code.
-    for code in (*sorted(tx.NOT_OFFERED), "internal", None, "a-code-from-later"):
+    for code in (*sorted(not_offered), "internal", None, "a-code-from-later"):
         assert tx.refused_import_text(code) == (
             "The import was refused. Nothing was changed. Read the lists again.")
         assert tx.import_refusal_needs_read(code) is True
-    for code in (*sorted(tx.NOT_OFFERED), ti.NO_ROW, None, "a-code-from-later"):
+    for code in (*sorted(not_offered), ti.NO_ROW, None, "a-code-from-later"):
         assert tx.edit_refusal_text(code) == "That change cannot be made to this row."
     # One code of each group.
     assert tx.import_refusal_needs_read("title_taken") is False
@@ -1029,12 +1034,12 @@ def test_every_dialog_text_keeps_the_text_rules():
     assert "held back" in risk and "Notifications" in risk and "command line" in risk
     some = {"selected": 2, "auto_download": 1, "needs_choice": 3, "rows": 9}
     every = [
-        tx.IMPORT_LABEL, tx.IMPORT_NAME, tx.IMPORT_TITLE, tx.START_TEXT, tx.READING_HINT,
-        tx.FILTER_PENDING, tx.BULK_UNDONE_TEXT, tx.MOVED_TEXT, tx.LINK_NOTE,
+        tx.START_TEXT, tx.READING_HINT,
+        tx.BULK_UNDONE_TEXT, tx.MOVED_TEXT, tx.LINK_NOTE,
         tx.DISCARD_TEXT, risk, tx.CONFIRM_NOTHING_SENT, tx.IMPORTING_TEXT,
         tx.NOT_STARTED_TEXT, tx.EMPTY_TEXT, tx.NO_SOURCE_NOTE, tx.RESULT_NOTHING_SENT,
-        tx.CHOOSER_TITLE, tx.NO_SOURCES_TEXT, tx.OFFLINE_TEXT, tx.NO_RESULTS_TEXT,
-        tx.STOPPED_TEXT, tx.BLOCKED_OTHER,
+        tx.NO_SOURCES_TEXT, tx.OFFLINE_TEXT,
+        tx.STOPPED_TEXT,
         *(tx.reading_text(p, s) for p in PROVIDERS for s in ("account", "list")),
         tx.showing_text(3, 9), tx.hidden_text(some),
         *(tx.bulk_text(4, r, on) for r in (0, 1, 3) for on in (True, False)),
@@ -1054,7 +1059,6 @@ def test_every_dialog_text_keeps_the_text_rules():
         tx.added_line("Read Along", "reading", 40), tx.added_line("Gone", "plan", None),
         tx.auto_result_line("Read Along", "40"), tx.ahead_text(2), tx.more_line(5),
         tx.search_progress(3, 9, 12, 1, 4),
-        tx.result_line({"title": "Read Along", "source": "mangadex.org", "url": SOURCE}),
         *(words for words, _c, _d in tx.SORT_CHOICES),
         *tx.SHOW_WORDS.values(), *tx.STATUS_WORDS.values(),
     ]
@@ -1071,6 +1075,47 @@ def test_every_dialog_text_keeps_the_text_rules():
     assert tx.search_progress(3, 9, 12, 1) == "3 of 9 sources · 12 results · 1 failed"
     assert tx.capped(range(203)) == list(range(200)) + ["and 3 more"]
     assert set(tx.SHOW_WORDS) == set(SHOWS) and set(tx.STATUS_WORDS) == set(STATUSES)
+
+
+def big_library(root, n=ROWS):
+    """A library and lists giving ``n`` rows of every kind: in the
+    library, skipped, dropped, novels, needing a choice, suggested links,
+    merged rows whose lists disagree, pairs of new rows sharing a title,
+    and new reading rows (some at progress 0)."""
+    manga, items = [], []
+    for i in range(n):
+        media_id = 100_000 + i
+        kind = i % 50
+        if kind == 0:
+            manga.append({"title": f"Linked {i}", "sources": [],
+                          "trackers": {"anilist": {"id": media_id}}})
+            items.append(item(ANILIST, media_id, titles=(f"Linked {i}",)))
+        elif kind == 1:
+            items.append(item(ANILIST, media_id, "HIATUS", titles=(f"Odd {i}",)))
+        elif kind == 2:
+            items.append(item(ANILIST, media_id, "DROPPED", 10, titles=(f"Gone {i}",)))
+        elif kind == 3:
+            items.append(item(ANILIST, media_id, "CURRENT", 4, fmt="NOVEL",
+                              titles=(f"Novel {i}",)))
+        elif kind == 4:
+            manga += [{"title": f"Pair {i}", "sources": []},
+                      {"title": f"pair-{i}", "sources": []}]
+            items.append(item(ANILIST, media_id, titles=(f"Pair {i}",)))
+        elif kind == 5:
+            manga.append({"title": f"Match {i}", "sources": []})
+            items.append(item(ANILIST, media_id, "CURRENT", 7, titles=(f"Match {i}!",)))
+        elif kind == 6:
+            items.append(item(ANILIST, media_id, "CURRENT", 9, titles=(f"Both {i}",),
+                              mal_id=media_id, updated_at=200))
+            items.append(item(MAL, media_id, "dropped", 9, titles=(f"Both {i}",),
+                              updated_at=100))
+        elif i % 200 in (7, 8):
+            items.append(item(ANILIST, media_id, "CURRENT", 3, titles=(f"Twin {i // 200}",)))
+        else:
+            items.append(item(ANILIST, media_id, "CURRENT", i % 30,
+                              titles=(f"Series {i:04d}",)))
+    lib = Library(root, manga)
+    return lib, fetched(*items)
 
 
 def test_import_of_2000_rows_is_measured(home, tmp_path, monkeypatch, capsys):

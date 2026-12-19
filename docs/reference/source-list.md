@@ -4,8 +4,8 @@
 
 | | |
 |---|---|
-| Sources (one scraper each) | 246 |
-| Domains, with other domains of the same source | 311 |
+| Sources (one scraper each) | 245 |
+| Domains, with other domains of the same source | 312 |
 | Included in search | 149 |
 | In the default selection | 5 |
 | Adult content | 26 |
@@ -17,9 +17,9 @@
 ## Adult sources
 
 ::: warning Adult content
-26 sources serve adult content. They are marked **Yes** in the **Adult** column below. MeManga does not hide or filter them.
+26 sources serve adult content. They are marked **Yes** in the **Adult** column below. MeManga does not filter their search results.
 
-- **Desktop app:** the default selection includes none of them. The **Sources** page does not mark adult sources, so check this list before you turn a source on.
+- **Desktop app:** the default selection includes none of them. The **Sources** page lists adult sources separately, under **Show adult sources**, and marks those included in search with **18+**.
 - **Command line:** while [`sources.disabled`](./config#sources-disabled) is missing, `memanga search` asks the default selection and the sources in your library. A saved list turns off only the sources on it, so an empty list asks every source that is included in search, and that includes `bluesolo.org`, `dynasty-scans.com`, `e-hentai.org`, `furyosociety.com`, `hentai20.io`, `hentaifox.com`, `hentairead.com`, `imhentai.xxx`, `inmanga.com`, `inventariooculto.com`, `lelscanfr.com`, `mahoushoujobu.com`, `mangahome.com`, `mangarw.com`, `mangavault.lat`, `manytoon.com`, `nhentai.net`, `noranofansub.com`, `punkrecordz.com`, `rakuentranslations.com`, `rawkuma.net`, `rawuwu.net`, `yuri-online.com`. Use `memanga search --source DOMAIN` to ask one source only.
 :::
 
@@ -63,7 +63,7 @@ These 5 sources are the default search selection. The first time the desktop app
 | weebcentral.com | — | browser | — | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | General library |
 | mangakatana.com | — | browser | — | — | Included in search | — | — | General library |
 | asurascans.com | asuracomic.net (not searched: alias, [issue 177](https://github.com/meellm/MeManga/issues/177)), asuratoon.com (not searched: alias, [issue 177](https://github.com/meellm/MeManga/issues/177)) | api | — | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | Manhwa specialist |
-| comix.to | — | browser | — | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | General library |
+| comix.to | comix.li, comix.st, comix.ws | browser | — | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | General library |
 | comick.io | comick.dev | api | — | — | Included in search | Search, chapters, pages | Search, chapters | General library |
 | mangahub.io | — | browser | — | — | Included in search | Chapters, pages | Search, chapters, pages, image | MangaHub network |
 | mangahere.cc | — | http | — | — | Included in search | Chapters, pages | Search, chapters, pages, image | General library |
@@ -207,11 +207,10 @@ These 5 sources are the default search selection. The first time the desktop app
 
 ## Sources left out of search
 
-18 sources. Series you already follow from them are still checked, and you can add a series by its address.
+17 sources. Series you already follow from them are still checked, and you can add a series by its address.
 
 | Source | Other domains | Engine | Language | Adult | Search | Parser tests | Live probe | Notes |
 |---|---|---|---|---|---|---|---|---|
-| bato.to | batoto.to | http | — | — | Not searched (unreliable) | — | — | Community uploads |
 | flamecomics.xyz | — | browser | — | — | Not searched (needs-js) | — | — | Manhwa translations |
 | hivetoons.org | hivetoon.com | browser | — | — | Not searched (needs-js) | — | — | Void Scans network |
 | kagane.org | kagane.to | browser | — | — | Not searched (challenge), [issue 182](https://github.com/meellm/MeManga/issues/182) | — | — | General library |

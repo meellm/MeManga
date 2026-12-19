@@ -1,5 +1,5 @@
 """
-Comix.to scraper.
+Comix scraper.
 
 Comix is a React SPA backed by protected JSON endpoints. The public pages
 render the data after the frontend initializes, so this scraper follows the
@@ -19,16 +19,26 @@ import re
 import time
 from pathlib import Path
 from typing import List, Optional
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from .base import Chapter, Manga, _identifies_as_image
 from .playwright_base import PlaywrightScraper, step_timeout_ms
 
 logger = logging.getLogger(__name__)
 
+# Comix left comix.to in December 2026. Its notice on that domain names
+# these as the official ones; they serve the same site.
+_LIVE_HOSTS = ("comix.li", "comix.st", "comix.ws")
+_RETIRED_HOSTS = ("comix.to",)
+
+
+def _host(url: str) -> str:
+    host = (urlsplit(url).hostname or "").lower()
+    return host[4:] if host.startswith("www.") else host
+
 
 class ComixSourceError(RuntimeError):
-    """comix.to did not deliver a complete chapter list or page list."""
+    """Comix did not deliver a complete chapter list or page list."""
 
 
 _CHAPTER_ROW = 'a.mchap-row__primary, a[href*="/chapter-"]'
@@ -193,10 +203,10 @@ def _scramble_reason(headers) -> Optional[str]:
 
 
 class ComixScraper(PlaywrightScraper):
-    """Scraper for Comix.to."""
+    """Scraper for Comix."""
 
     name = "comix"
-    base_url = "https://comix.to"
+    base_url = "https://comix.li"
 
     # Comix lists 20 chapter rows per page. Reading stops at the site's
     # reported total; this bound only guards against a list that never
@@ -218,6 +228,21 @@ class ComixScraper(PlaywrightScraper):
     _LIST_GAP_MS = (2500, 5000)
     # How long one reader page may take to load once scrolled to.
     _PAGE_LOAD_MS = 15000
+
+    def _root(self, url: str) -> str:
+        """The site address for ``url``: its own host when that is a
+        current domain of the site, else ``base_url``."""
+        host = _host(url)
+        return f"https://{host}" if host in _LIVE_HOSTS else self.base_url
+
+    def _live(self, url: str) -> str:
+        """``url`` on a current domain. An address on a retired domain
+        moves to ``base_url``; any other address is returned as it is."""
+        if _host(url) not in _RETIRED_HOSTS:
+            return url
+        parts = urlsplit(url)
+        return urlunsplit(("https", urlsplit(self.base_url).netloc,
+                           parts.path, parts.query, parts.fragment))
 
     def _new_page(self):
         """A new page on the shared browser context, with stealth applied."""
@@ -253,7 +278,8 @@ class ComixScraper(PlaywrightScraper):
 
             img = link.find("img")
             if img and not entry["cover_url"]:
-                entry["cover_url"] = img.get("data-src") or img.get("src")
+                cover = img.get("data-src") or img.get("src")
+                entry["cover_url"] = urljoin(self.base_url, cover) if cover else None
                 if not entry["title"]:
                     entry["title"] = img.get("alt", "")
 
@@ -287,8 +313,10 @@ class ComixScraper(PlaywrightScraper):
         """Search for manga by title."""
         return self._run_serialized(self._search_in_thread, query, timeout=90)
 
-    def _parse_chapters_html(self, html: str) -> List[Chapter]:
-        """Parse rendered chapter-list HTML."""
+    def _parse_chapters_html(self, html: str,
+                             root: Optional[str] = None) -> List[Chapter]:
+        """Parse rendered chapter-list HTML. Relative links are joined to
+        ``root``, the domain the list was read from."""
         from bs4 import BeautifulSoup
 
         soup = BeautifulSoup(html, "html.parser")
@@ -300,7 +328,8 @@ class ComixScraper(PlaywrightScraper):
             if not href or "chapter-" not in href:
                 continue
 
-            url = href if href.startswith("http") else urljoin(self.base_url, href)
+            url = (href if href.startswith("http")
+                   else urljoin(root or self.base_url, href))
             if url in seen:
                 continue
             seen.add(url)
@@ -345,6 +374,7 @@ class ComixScraper(PlaywrightScraper):
         reloads included, waits its turn on ``pacer``.
         """
         batch, new = [], []
+        root = self._root(url)
         for _ in range(self._LIST_ATTEMPTS):
             pacer.wait(page)
             page.goto(url, wait_until="domcontentloaded",
@@ -354,7 +384,7 @@ class ComixScraper(PlaywrightScraper):
                 html = page.content()
                 if total is None:
                     total = self._reported_total(html)
-                batch = self._parse_chapters_html(html)
+                batch = self._parse_chapters_html(html, root)
                 new = [c for c in batch if c.url not in seen]
                 if total is not None:
                     expected = min(self._ROWS_PER_PAGE, total - len(seen))
@@ -374,25 +404,27 @@ class ComixScraper(PlaywrightScraper):
         return batch, new, total, False
 
     @staticmethod
-    def _site_pass(page) -> Optional[str]:
-        """The site check's pass cookie in the page's context, if any."""
-        for cookie in page.context.cookies():
+    def _site_pass(page, root: str) -> Optional[str]:
+        """The site check's pass cookie for the domain ``root``, if any.
+        A pass for another domain of the site does not count."""
+        for cookie in page.context.cookies(root):
             if cookie.get("name") == _SITE_CHECK_COOKIE:
                 return cookie.get("value")
         return None
 
     def _pass_site_check(self, page, manga_url: str) -> None:
-        """Open the site's check as a page and wait until it sets a new
-        pass cookie. The check runs on its own in a browser; it is not
-        solved here. Raises ``ComixSourceError`` if no pass arrives in
-        time.
+        """Open the site's check as a page, on the series' own domain,
+        and wait until it sets a new pass cookie. The check runs on its
+        own in a browser; it is not solved here. Raises
+        ``ComixSourceError`` if no pass arrives in time.
         """
-        before = self._site_pass(page)
-        logger.info("Opening comix.to's site check for the chapter list...")
-        page.goto(f"{self.base_url}{_SITE_CHECK_PATH}",
+        root = self._root(manga_url)
+        before = self._site_pass(page, root)
+        logger.info("Opening Comix's site check for the chapter list...")
+        page.goto(f"{root}{_SITE_CHECK_PATH}",
                   wait_until="domcontentloaded", timeout=step_timeout_ms(45000))
         for _ in range(self._SITE_CHECK_POLLS):
-            current = self._site_pass(page)
+            current = self._site_pass(page, root)
             if current and current != before:
                 return
             page.wait_for_timeout(step_timeout_ms(self._SITE_CHECK_POLL_MS))
@@ -434,6 +466,7 @@ class ComixScraper(PlaywrightScraper):
         list when the title's own data says it has no chapters; otherwise
         it is an error saying what was seen.
         """
+        manga_url = self._live(manga_url)
         cap_setting = os.environ.get("MEMANGA_COMIX_MAX_CHAPTER_PAGES", "").strip()
         cap = int(cap_setting) if cap_setting else None
         limit = cap if cap else self._MAX_CHAPTER_PAGES
@@ -522,6 +555,7 @@ class ComixScraper(PlaywrightScraper):
         a host the reader switched to is the one recorded. A slot whose
         image never loads fails the whole chapter.
         """
+        chapter_url = self._live(chapter_url)
         page = self._new_page()
         try:
             page.goto(chapter_url, wait_until="domcontentloaded",

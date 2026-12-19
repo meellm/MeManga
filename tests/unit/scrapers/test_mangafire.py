@@ -78,6 +78,7 @@ class TestMangaFireGetChapters:
         assert scraper._extract_id_from_url("https://mangafire.to/manga/demo.abc") == "abc"
         assert scraper._extract_id_from_url("https://mangafire.to/title/abc-demo") == "abc"
         assert scraper._extract_id_from_url("https://mangafire.to/read/demo.abc/en/chapter-1") == "abc"
+        assert scraper._extract_id_from_url("https://mangafire.to/api/v2/titles/abc/chapters") == "abc"
 
     def test_parses_api_chapter_list_and_deduplicates_numbers(self):
         from memanga.scrapers.mangafire import MangaFireScraper
@@ -85,13 +86,13 @@ class TestMangaFireGetChapters:
         scraper = MangaFireScraper()
         scraper.session = _Session([
             _Response(payload={
-                "items": [
-                    {"id": 102, "number": 2, "name": "", "createdAt": 20},
-                    {"id": 202, "number": 2, "name": "", "createdAt": 10},
-                    {"id": 101, "number": 1, "name": "Start", "createdAt": 5},
-                    {"id": 115, "number": 1.5, "name": "", "createdAt": 7},
+                "data": [
+                    {"id": "c102x", "number": 2, "name": None, "created_at": 20},
+                    {"id": "c202x", "number": 2, "name": None, "created_at": 10},
+                    {"id": "c101x", "number": 1, "name": "Start", "created_at": 5},
+                    {"id": "c115x", "number": 1.5, "name": None, "created_at": 7},
                 ],
-                "meta": {"hasNext": False},
+                "meta": {"has_more": False},
             }),
         ])
 
@@ -100,7 +101,7 @@ class TestMangaFireGetChapters:
         assert [ch.number for ch in chapters] == ["1", "1.5", "2"]
         assert chapters[0].title == "Start"
         assert chapters[1].title == "Chapter 1.5"
-        assert chapters[2].url == "https://mangafire.to/api/chapters/102"
+        assert chapters[2].url == "https://mangafire.to/api/v2/chapters/c102x"
 
     def test_follows_api_chapter_pagination(self):
         from memanga.scrapers.mangafire import MangaFireScraper
@@ -108,18 +109,24 @@ class TestMangaFireGetChapters:
         scraper = MangaFireScraper()
         scraper.session = _Session([
             _Response(payload={
-                "items": [{"id": 101, "number": 1, "name": ""}],
-                "meta": {"hasNext": True},
+                "data": [{"id": "c101", "number": 1, "name": None}],
+                "meta": {"has_more": True},
             }),
             _Response(payload={
-                "items": [{"id": 202, "number": 2, "name": ""}],
-                "meta": {"hasNext": False},
+                "data": [{"id": "c202", "number": 2, "name": None}],
+                "meta": {"has_more": False},
             }),
         ])
 
         chapters = scraper.get_chapters("https://mangafire.to/title/abc-demo")
 
         assert scraper.session.calls == 2
+        assert [u.split("&vrf=")[0] for u in scraper.session.urls] == [
+            "https://mangafire.to/api/v2/titles/abc/chapters"
+            "?language=en&limit=100&page=1",
+            "https://mangafire.to/api/v2/titles/abc/chapters"
+            "?language=en&limit=100&page=2",
+        ]
         assert [ch.number for ch in chapters] == ["1", "2"]
 
     def test_cloudflare_ajax_error_raises_instead_of_empty_list(self):
@@ -136,7 +143,7 @@ class TestMangaFireGetChapters:
 
         message = str(exc.value)
         assert "HTTP 503" in message
-        assert "/api/titles/abc/chapters" in message
+        assert "/api/v2/titles/abc/chapters" in message
         assert scraper.session.calls == 3
 
     def test_request_errors_raise_instead_of_empty_list(self):
@@ -164,18 +171,51 @@ class TestMangaFireGetPages:
         scraper.session = _Session([
             _Response(payload={
                 "data": {
-                    "pages": [
-                        {"url": "https://cdn.example/001.jpg"},
+                    "pages": {"items": [
+                        {"url": "https://cdn.example/001.jpg",
+                         "width": 728, "height": 1092},
                         {"url": "https://cdn.example/002.jpg", "offset": 3},
-                    ],
+                    ]},
+                    "prev": None,
+                    "next": None,
                 },
             }),
         ])
 
-        pages = scraper.get_pages("https://mangafire.to/api/chapters/123")
+        pages = scraper.get_pages("https://mangafire.to/api/v2/chapters/nepxzy")
 
         assert pages == ["https://cdn.example/001.jpg", "https://cdn.example/002.jpg"]
         assert scraper._current_offsets == {"https://cdn.example/002.jpg": 3}
+        assert scraper.session.urls[0].startswith(
+            "https://mangafire.to/api/v2/chapters/nepxzy?vrf=")
+
+    def test_get_pages_accepts_a_plain_page_list(self):
+        from memanga.scrapers.mangafire import MangaFireScraper
+
+        scraper = MangaFireScraper()
+        scraper.session = _Session([
+            _Response(payload={
+                "data": {"pages": [{"url": "https://cdn.example/001.jpg"}]},
+            }),
+        ])
+
+        pages = scraper.get_pages("https://mangafire.to/api/v2/chapters/nepxzy")
+
+        assert pages == ["https://cdn.example/001.jpg"]
+
+    def test_saved_link_of_the_removed_interface_is_explained(self):
+        """An /api/chapters/<number> link names neither the series nor
+        the chapter number, so it cannot be mapped to the new interface."""
+        from memanga.scrapers.mangafire import MangaFireError, MangaFireScraper
+
+        scraper = MangaFireScraper()
+        scraper.session = _Session([])
+
+        with pytest.raises(MangaFireError, match="old interface") as exc:
+            scraper.get_pages("https://mangafire.to/api/chapters/123")
+
+        assert "check the series again" in str(exc.value)
+        assert scraper.session.calls == 0
 
     def test_get_pages_resolves_saved_old_reader_url(self):
         from memanga.scrapers.mangafire import MangaFireScraper
@@ -183,24 +223,28 @@ class TestMangaFireGetPages:
         scraper = MangaFireScraper()
         scraper.session = _Session([
             _Response(payload={
-                "items": [
-                    {"id": 100, "number": 1, "name": ""},
-                    {"id": 200, "number": 2, "name": ""},
+                "data": [
+                    {"id": "c100", "number": 1, "name": None},
+                    {"id": "c200", "number": 2, "name": None},
                 ],
-                "meta": {"hasNext": False},
+                "meta": {"has_more": False},
             }),
             _Response(payload={
-                "data": {"pages": [{"url": "https://cdn.example/002.jpg"}]},
+                "data": {"pages": {"items": [
+                    {"url": "https://cdn.example/002.jpg"},
+                ]}},
             }),
         ])
 
         pages = scraper.get_pages("https://mangafire.to/read/demo.abc/en/chapter-2")
 
         assert pages == ["https://cdn.example/002.jpg"]
+        assert scraper.session.urls[1].startswith(
+            "https://mangafire.to/api/v2/chapters/c200?vrf=")
 
 
 class TestMangaFireSearch:
-    """Issue #74: search must use GET /api/titles?keyword=... - the old
+    """Issue #74: search must use GET /api/v2/titles?keyword=... - the old
     browser-driven homepage search scraped `/manga/` result links that
     the browse page no longer renders, so it always found 0 results.
     """
@@ -211,7 +255,7 @@ class TestMangaFireSearch:
         scraper = MangaFireScraper()
         scraper.session = _Session([
             _Response(payload={
-                "items": [
+                "data": [
                     {
                         "title": "One Piece",
                         "url": "/title/dkw-one-piece",
@@ -230,7 +274,7 @@ class TestMangaFireSearch:
                     {"title": "Skipped, no URL"},
                     "not-a-dict",
                 ],
-                "meta": {"total": 4},
+                "meta": {"page": 1, "limit": 30, "has_more": False},
             }),
         ])
 
@@ -250,7 +294,7 @@ class TestMangaFireSearch:
         scraper = MangaFireScraper()
         scraper.session = _Session([
             _Response(payload={
-                "items": [
+                "data": [
                     {"title": f"Manga {i}", "url": f"/title/h{i}-manga-{i}"}
                     for i in range(20)
                 ],
@@ -282,121 +326,159 @@ class TestMangaFireSearch:
             scraper.search("one piece")
 
 
-# Tokens the signing scheme gives for these canonical requests, so a
-# change to its tables, keys, seeds or encoding fails loudly here.
-_SEARCH_TOKEN = "8sK3xtqdFZfetBhus6bRApNr5zMeEWBTZw"
-_CHAPTERS_TOKEN = (
-    "8sK3xtqdFds7XfqT-1YDqH36A9zjenscWl3AfdeVpDbD6pwmhDtBEKbAFS8YeLzIjA"
-)
-_PAGES_TOKEN = "8vPRXa1JjvVTxq_RmQ"
+# Known answers of the signing scheme, worked out with the site's public
+# key, so a change to the key, the period or the encoding fails loudly.
+_NOW = 1797600000
+_SEARCH_TARGET = "/api/v2/titles?keyword=one+piece"
+_SEARCH_TOKEN = "utl.1s7q8.IUj5gF_Dt5P6jkIR"
+_CHAPTERS_TARGET = "/api/v2/titles/dkw/chapters?language=en&limit=100&page=1"
+_CHAPTERS_TOKEN = "utl.1s7q8.TaBwKWx7Rzl1-eIu"
+_PAGES_TARGET = "/api/v2/chapters/nepxzy"
+_PAGES_TOKEN = "utl.1s7q8.Dtu6KubhcDqkYMQD"
+
+
+@pytest.fixture
+def frozen_clock(monkeypatch):
+    """Sign every request at ``_NOW``, so a test cannot straddle the
+    edge of a 10-minute token period."""
+    from memanga.scrapers import mangafire as mf
+
+    monkeypatch.setattr(mf, "time", types.SimpleNamespace(time=lambda: _NOW))
+    return _NOW
+
+
+def _sent_target_and_token(url):
+    """Split a sent URL into the path and query before ``vrf``, and the
+    token."""
+    head, token = url.rsplit("vrf=", 1)
+    return head[len("https://mangafire.to"):-1], token
 
 
 class TestMangaFireRequestSigning:
     """Issue #142: MangaFire's JSON API answers tokenless calls with HTTP
     403 {"message": "Missing token."}. Every API call carries a `vrf`
-    parameter signed over that exact path + params, computed locally
-    instead of asked of a page in a browser.
+    parameter: an HMAC over the current 10-minute period and the path
+    and query exactly as sent, computed locally instead of asked of a
+    page in a browser.
     """
 
-    @pytest.mark.parametrize("api_path, params, token", [
-        ("/titles", [("keyword", "one piece")], _SEARCH_TOKEN),
-        ("/titles/dkw/chapters",
-         [("language", "en"), ("limit", "100"), ("page", "1")],
-         _CHAPTERS_TOKEN),
-        ("/chapters/123", [], _PAGES_TOKEN),
+    @pytest.mark.parametrize("now, target, token", [
+        (1797600000, _SEARCH_TARGET, _SEARCH_TOKEN),
+        (1797600599, _SEARCH_TARGET, _SEARCH_TOKEN),
+        (1797600600, _SEARCH_TARGET, "utl.1s7q9.7aPhSYcWBigB3_Nj"),
+        (1797600000, _CHAPTERS_TARGET, _CHAPTERS_TOKEN),
+        (1797600000, _PAGES_TARGET, _PAGES_TOKEN),
     ])
-    def test_known_tokens(self, api_path, params, token):
+    def test_known_tokens(self, now, target, token):
         from memanga.scrapers.mangafire import sign_api_request
 
-        assert sign_api_request(api_path, params) == token
+        assert sign_api_request(target, now=now) == token
 
-    def test_canonical_request_sorts_keys_and_numbers_array_keys(self):
-        from memanga.scrapers.mangafire import _canonical_api_request
-
-        assert _canonical_api_request("/titles", [
-            ("page", "1"), ("languages[]", "en"), ("keyword", "one piece"),
-            ("languages[]", "fr"), ("genres[]", "action"),
-        ]) == ("/titles?genres[0]=action&keyword=one piece"
-               "&languages[0]=en&languages[1]=fr&page=1")
-        assert _canonical_api_request("/chapters/123", []) == "/chapters/123"
-
-    def test_param_order_does_not_change_the_token(self):
+    def test_token_changes_at_the_edge_of_a_ten_minute_period(self):
         from memanga.scrapers.mangafire import sign_api_request
 
-        assert (sign_api_request("/titles", [("page", "2"), ("keyword", "x")])
-                == sign_api_request("/titles", [("keyword", "x"), ("page", "2")]))
+        last = sign_api_request(_SEARCH_TARGET, now=1797600599)
+        assert last == sign_api_request(_SEARCH_TARGET, now=1797600000)
+        assert last != sign_api_request(_SEARCH_TARGET, now=1797600600)
 
-    def test_search_sends_the_trimmed_keyword_signed_decoded(self):
+    def test_search_sends_the_trimmed_keyword_signed_as_sent(
+            self, frozen_clock):
         """A keyword with a stray space is refused by the site, and the
-        signature covers the decoded keyword, not its URL encoding."""
-        from memanga.scrapers.mangafire import MangaFireScraper
+        signature covers the path and query exactly as sent."""
+        from memanga.scrapers.mangafire import MangaFireScraper, sign_api_request
 
         scraper = MangaFireScraper()
-        scraper.session = _Session([_Response(payload={"items": []})])
+        scraper.session = _Session([_Response(payload={"data": []})])
 
         scraper.search("  one piece ")
 
         assert scraper.session.urls == [
-            f"https://mangafire.to/api/titles?keyword=one+piece&vrf={_SEARCH_TOKEN}",
+            f"https://mangafire.to{_SEARCH_TARGET}&vrf={_SEARCH_TOKEN}",
         ]
+        target, token = _sent_target_and_token(scraper.session.urls[0])
+        assert token == sign_api_request(target, now=_NOW)
 
-    def test_chapter_list_signs_language_limit_and_page(self):
+    def test_keyword_is_signed_as_encoded(self, frozen_clock):
+        from urllib.parse import urlencode
+
+        from memanga.scrapers.mangafire import MangaFireScraper, sign_api_request
+
+        keyword = "JoJo's 進撃 (2)"
+        scraper = MangaFireScraper()
+        scraper.session = _Session([_Response(payload={"data": []})])
+
+        scraper.search(keyword)
+
+        expected = f"/api/v2/titles?{urlencode({'keyword': keyword})}"
+        assert "%27" in expected and "+" in expected
+        target, token = _sent_target_and_token(scraper.session.urls[0])
+        assert target == expected
+        assert token == sign_api_request(expected, now=_NOW)
+
+    def test_chapter_list_signs_language_limit_and_page(self, frozen_clock):
         from memanga.scrapers.mangafire import MangaFireScraper
 
         scraper = MangaFireScraper()
         scraper.session = _Session([
             _Response(payload={
-                "items": [{"id": 101, "number": 1, "name": ""}],
-                "meta": {"hasNext": False},
+                "data": [{"id": "c101", "number": 1, "name": None}],
+                "meta": {"has_more": False},
             }),
         ])
 
         scraper.get_chapters("https://mangafire.to/title/dkw-one-piece")
 
-        # Exactly the signed params plus the token: a mismatch between
-        # what was signed and what was sent is what MangaFire rejects.
+        # Exactly the signed path and query plus the token: a mismatch
+        # between what was signed and what was sent is what MangaFire
+        # rejects.
         assert scraper.session.urls == [
-            "https://mangafire.to/api/titles/dkw/chapters"
-            f"?language=en&limit=100&page=1&vrf={_CHAPTERS_TOKEN}",
+            f"https://mangafire.to{_CHAPTERS_TARGET}&vrf={_CHAPTERS_TOKEN}",
         ]
 
-    def test_stale_token_on_a_saved_url_is_replaced_not_signed_over(self):
+    def test_params_are_sent_and_signed_in_the_given_order(
+            self, frozen_clock):
+        from memanga.scrapers.mangafire import MangaFireScraper, sign_api_request
+
+        url = MangaFireScraper()._signed_api_url(
+            "/api/v2/titles", [("page", "2"), ("keyword", "a b")])
+
+        target = "/api/v2/titles?page=2&keyword=a+b"
+        assert url == (f"https://mangafire.to{target}"
+                       f"&vrf={sign_api_request(target, now=_NOW)}")
+
+    def test_stale_token_on_a_saved_url_is_replaced_not_signed_over(
+            self, frozen_clock):
         """A vrf carried on a saved URL must not become part of the
-        plaintext - the token covers the request's *other* params."""
+        signed text - the token covers the request's *other* params."""
         from memanga.scrapers.mangafire import MangaFireScraper
 
         scraper = MangaFireScraper()
         scraper.session = _Session([
-            _Response(payload={"data": {"pages": [{"url": "https://cdn/1.jpg"}]}}),
+            _Response(payload={"data": {"pages": {"items": [
+                {"url": "https://cdn/1.jpg"}]}}}),
         ])
 
-        scraper.get_pages("https://mangafire.to/api/chapters/123?vrf=EXPIRED")
+        scraper.get_pages(f"https://mangafire.to{_PAGES_TARGET}?vrf=EXPIRED")
 
         assert scraper.session.urls == [
-            f"https://mangafire.to/api/chapters/123?vrf={_PAGES_TOKEN}",
+            f"https://mangafire.to{_PAGES_TARGET}?vrf={_PAGES_TOKEN}",
         ]
 
-    def test_url_carries_the_params_in_signed_order(self):
-        from memanga.scrapers.mangafire import (
-            MangaFireScraper, sign_api_request,
-        )
-
-        url = MangaFireScraper()._signed_api_url(
-            "/titles", [("page", "2"), ("keyword", "a b")])
-
-        token = sign_api_request("/titles", [("keyword", "a b"), ("page", "2")])
-        assert url == f"https://mangafire.to/api/titles?keyword=a+b&page=2&vrf={token}"
-
-    def test_rejected_signature_is_a_token_error_and_not_retried(self):
-        """The token is a pure function of the request: re-signing would
-        send the same one, so a rejection is reported at once."""
+    @pytest.mark.parametrize("payload", [
+        {"message": "Invalid token.", "code": "invalid_token"},
+        {"message": "Missing token.", "code": "missing_token"},
+        {"message": "Invalid token."},
+    ])
+    def test_rejected_token_is_a_token_error_and_not_retried(self, payload):
+        """Signing again in the same period would send the same token,
+        so a rejection is reported at once."""
         from memanga.scrapers.mangafire import (
             MangaFireChallengeError, MangaFireScraper, MangaFireTokenError,
         )
 
         scraper = MangaFireScraper()
         scraper.session = _Session([
-            _Response(status_code=403, payload={"message": "Invalid token."}),
+            _Response(status_code=403, payload=payload),
         ])
 
         with pytest.raises(MangaFireTokenError) as exc:
@@ -405,8 +487,29 @@ class TestMangaFireRequestSigning:
         message = str(exc.value)
         assert "HTTP 403" in message
         assert "rejected the request's vrf signature" in message
-        assert "Invalid token." in message
+        assert payload["message"] in message
         assert not isinstance(exc.value, MangaFireChallengeError)
+        assert scraper.session.calls == 1
+
+    def test_expired_token_points_at_the_clock_and_is_not_retried(self):
+        """The server accepts a clock about ten minutes off, so an expired
+        token means a wrong clock; signing again would not help."""
+        from memanga.scrapers.mangafire import MangaFireScraper, MangaFireTokenError
+
+        scraper = MangaFireScraper()
+        scraper.session = _Session([
+            _Response(status_code=403, payload={
+                "message": "Token expired.", "code": "token_expired"}),
+        ])
+
+        with pytest.raises(MangaFireTokenError) as exc:
+            scraper.search("one piece")
+
+        message = str(exc.value)
+        assert "HTTP 403" in message
+        assert "refused as expired" in message
+        assert "date and time" in message
+        assert "signing scheme" not in message
         assert scraper.session.calls == 1
 
     @pytest.mark.parametrize("response, kind", [
@@ -475,6 +578,155 @@ class TestMangaFireRequestSigning:
 
 
 # ─────────────────────────────────────────────────────────────────────
+# Encrypted answers: 12-byte nonce, AES-256-GCM ciphertext and its 16-byte
+# tag, over a raw deflate stream of the JSON text.
+# ─────────────────────────────────────────────────────────────────────
+
+_TEST_KEY = bytes(range(32))
+_TEST_NONCE = bytes(range(100, 112))
+# Made with a GCM library from the plaintext below; not from the site.
+_TEST_BODY = bytes.fromhex(
+    "6465666768696a6b6c6d6e6f0597136cbbd94698e18764ef93f1348fb5eb426e"
+    "e03bfe160435ab42da4ccb12bc0d76f08f46b790f4052edeeb1a1a332f3cb063"
+    "02790670296028b7ac701b23a93657dbbf7101595c73e4aebfaa8d7b4f06ebd2"
+    "5a21107e03b85d4174b6c92ded66bd8ce216437d25c564a473a88156032fe7cc"
+    "1fc758d5"
+)
+_TEST_JSON = {
+    "data": [{"id": "abc12", "number": 1, "name": None},
+             {"id": "abc13", "number": 1.5, "name": "Extra"}],
+    "meta": {"page": 1, "limit": 100, "has_more": False},
+}
+
+
+def _deflate_raw(data):
+    import zlib
+
+    compressor = zlib.compressobj(9, zlib.DEFLATED, -15)
+    return compressor.compress(data) + compressor.flush()
+
+
+def _encrypt(plain, key=_TEST_KEY, nonce=_TEST_NONCE):
+    """Counter-mode encryption with the module's own block cipher (pinned
+    by the FIPS 197 and known-body tests), plus a dummy tag."""
+    from memanga.scrapers import mangafire as mf
+
+    round_keys = mf._aes256_round_keys(key)
+    out = bytearray()
+    for i in range(0, len(plain), 16):
+        stream = mf._aes256_encrypt_block(
+            round_keys, nonce + (i // 16 + 2).to_bytes(4, "big"))
+        out += bytes(a ^ b for a, b in zip(plain[i:i + 16], stream))
+    return nonce + bytes(out) + bytes(16)
+
+
+def _encoded(body):
+    return _Response(content=body,
+                     headers={"x-enc": "1",
+                              "content-type": "application/octet-stream"},
+                     json_error=ValueError("binary body"))
+
+
+class TestMangaFireEncodedAnswers:
+    def test_block_cipher_matches_fips_197(self):
+        """FIPS 197, Appendix C.3 (AES-256)."""
+        from memanga.scrapers.mangafire import (
+            _aes256_encrypt_block, _aes256_round_keys,
+        )
+
+        out = _aes256_encrypt_block(
+            _aes256_round_keys(bytes(range(32))),
+            bytes.fromhex("00112233445566778899aabbccddeeff"))
+
+        assert out.hex() == "8ea2b7ca516745bfeafc49904b496089"
+
+    def test_known_body_decodes(self):
+        from memanga.scrapers.mangafire import decode_api_body
+
+        assert decode_api_body(_TEST_BODY, key=_TEST_KEY) == _TEST_JSON
+
+    def test_encoded_chapter_list_end_to_end(self, monkeypatch):
+        from memanga.scrapers import mangafire as mf
+
+        monkeypatch.setattr(mf, "_DATA_KEY", _TEST_KEY)
+        scraper = mf.MangaFireScraper()
+        scraper.session = _Session([_encoded(_TEST_BODY)])
+
+        chapters = scraper.get_chapters("https://mangafire.to/title/abc-demo")
+
+        assert [(c.number, c.title, c.url) for c in chapters] == [
+            ("1", "Chapter 1", "https://mangafire.to/api/v2/chapters/abc12"),
+            ("1.5", "Extra", "https://mangafire.to/api/v2/chapters/abc13"),
+        ]
+
+    def test_answer_without_the_header_is_plain_json(self, monkeypatch):
+        from memanga.scrapers import mangafire as mf
+
+        def _never(*_args, **_kwargs):
+            raise AssertionError("a plain answer must not be decrypted")
+
+        monkeypatch.setattr(mf, "decode_api_body", _never)
+        scraper = mf.MangaFireScraper()
+        scraper.session = _Session([_Response(payload=_TEST_JSON)])
+
+        chapters = scraper.get_chapters("https://mangafire.to/title/abc-demo")
+
+        assert [c.number for c in chapters] == ["1", "1.5"]
+
+    @pytest.mark.parametrize("make_body", [
+        pytest.param(lambda: bytes(27), id="shorter-than-nonce-and-tag"),
+        # Bit 0 of the first deflate byte marks the final block; flipped,
+        # the stream promises another block that never comes.
+        pytest.param(lambda: _TEST_BODY[:12] + bytes([_TEST_BODY[12] ^ 1])
+                     + _TEST_BODY[13:], id="flipped-ciphertext-byte"),
+        pytest.param(lambda: _encrypt(_deflate_raw(b"<html>no json</html>")),
+                     id="deflated-text-that-is-not-json"),
+    ])
+    def test_undecodable_body_is_an_error_not_data(self, monkeypatch,
+                                                   make_body):
+        from memanga.scrapers import mangafire as mf
+
+        monkeypatch.setattr(mf, "_DATA_KEY", _TEST_KEY)
+        scraper = mf.MangaFireScraper()
+        scraper.session = _Session([_encoded(make_body())])
+
+        with pytest.raises(mf.MangaFireError,
+                           match="could not be decoded") as exc:
+            scraper.get_chapters("https://mangafire.to/title/abc-demo")
+
+        assert "its encoding may have changed" in str(exc.value)
+        assert exc.value.__cause__ is not None
+        assert scraper.session.calls == 1
+
+    def test_output_above_the_cap_is_refused(self, monkeypatch):
+        from memanga.scrapers import mangafire as mf
+
+        monkeypatch.setattr(mf, "_MAX_DECODED_BYTES", 16)
+
+        with pytest.raises(ValueError, match="larger than 16 bytes"):
+            mf.decode_api_body(_TEST_BODY, key=_TEST_KEY)
+
+    def test_cross_check_with_a_gcm_library(self):
+        aead = pytest.importorskip(
+            "cryptography.hazmat.primitives.ciphers.aead")
+        import json
+        import random
+
+        from memanga.scrapers.mangafire import decode_api_body
+
+        rng = random.Random(7)
+        for size in (1, 15, 16, 17, 300):
+            value = {"data": [{"id": f"x{i}", "number": rng.random()}
+                              for i in range(size)]}
+            key = bytes(rng.randrange(256) for _ in range(32))
+            nonce = bytes(rng.randrange(256) for _ in range(12))
+            plain = _deflate_raw(json.dumps(value).encode())
+            body = nonce + aead.AESGCM(key).encrypt(nonce, plain, None)
+
+            assert decode_api_body(body, key=key) == value
+
+
+# ─────────────────────────────────────────────────────────────────────
 # Shared request policy: MangaFire's API and image calls go through
 # BaseScraper._request (per-source pacing, transient retries that honor
 # Retry-After, permanent errors not retried) instead of a bare session.
@@ -507,7 +759,7 @@ class TestMangaFireRequestPolicy:
             self, request_sleeps):
         scraper = self._scraper([
             _rate_limited("7"),
-            _Response(payload={"items": []}),
+            _Response(payload={"data": []}),
         ])
 
         assert scraper.search("one piece") == []
@@ -521,7 +773,7 @@ class TestMangaFireRequestPolicy:
     def test_api_server_error_is_retried(self):
         scraper = self._scraper([
             _Response(status_code=503, payload={}),
-            _Response(payload={"items": []}),
+            _Response(payload={"data": []}),
         ])
 
         assert scraper.search("one piece") == []
@@ -570,7 +822,7 @@ class TestMangaFireRequestPolicy:
         from memanga.scrapers import base
         from memanga.scrapers.mangafire import MangaFireScraper
 
-        scraper = self._scraper([_Response(payload={"items": []})])
+        scraper = self._scraper([_Response(payload={"data": []})])
         # Another instance of this source has just sent a request.
         base._request_spacing(MangaFireScraper).last = time.time()
 
@@ -588,7 +840,7 @@ class TestMangaFireRequestPolicy:
         # Each copy keeps its own session (#254); page offsets are shared.
         assert copy.session is not scraper.session
         assert copy._current_offsets is scraper._current_offsets
-        scraper.session = _Session([_Response(payload={"items": []})])
+        scraper.session = _Session([_Response(payload={"data": []})])
         copy.session = _Session([_Response(content=_png_bytes())])
 
         scraper.search("one piece")   # the source's clock is now "just used"
@@ -702,12 +954,12 @@ class TestMangaFireDownloadImage:
 
 def _chapter_page(first_id, count, has_next, number_start=None):
     number_start = first_id if number_start is None else number_start
-    page = {"items": [
-        {"id": first_id + i, "number": number_start + i, "name": ""}
+    page = {"data": [
+        {"id": f"c{first_id + i}", "number": number_start + i, "name": None}
         for i in range(count)
     ]}
     if has_next is not ...:
-        page["meta"] = {"hasNext": has_next}
+        page["meta"] = {"has_more": has_next}
     return _Response(payload=page)
 
 
@@ -762,7 +1014,7 @@ class TestMangaFireChapterPagination:
 
         scraper = self._scraper([
             _chapter_page(1, 3, True),
-            _Response(payload={"items": [], "meta": {"hasNext": True}}),
+            _Response(payload={"data": [], "meta": {"has_more": True}}),
             _chapter_page(4, 3, False),
         ])
 
@@ -797,7 +1049,7 @@ class TestMangaFireChapterPagination:
     def test_empty_final_page_is_a_legitimate_end(self):
         scraper = self._scraper([
             _chapter_page(1, 2, True),
-            _Response(payload={"items": [], "meta": {"hasNext": False}}),
+            _Response(payload={"data": [], "meta": {"has_more": False}}),
         ])
 
         assert [c.number for c in scraper.get_chapters(self.URL)] == ["1", "2"]
@@ -808,12 +1060,13 @@ class TestMangaFireChapterPagination:
         pages = []
         for p in range(12):
             start = 1200 - p * 100
-            items = [{"id": 10_000 + start - i, "number": start - i, "name": ""}
+            items = [{"id": f"c{10_000 + start - i}", "number": start - i,
+                      "name": None}
                      for i in range(100)]
             pages.append(_Response(payload={
-                "items": items, "meta": {"hasNext": p < 11}}))
-        pages[1]._payload["items"].append(
-            {"id": 99_999, "number": 1001, "name": ""})
+                "data": items, "meta": {"has_more": p < 11}}))
+        pages[1]._payload["data"].append(
+            {"id": "c99999", "number": 1001, "name": None})
         scraper = self._scraper(pages)
 
         chapters = scraper.get_chapters(self.URL)
@@ -1050,9 +1303,9 @@ class TestMangaFirePageOffsets:
 
         scraper = MangaFireScraper()
         scraper.session = _Session([
-            _Response(payload={"data": {"pages": entries}}),
+            _Response(payload={"data": {"pages": {"items": entries}}}),
         ])
-        urls = scraper.get_pages("https://mangafire.to/api/chapters/123")
+        urls = scraper.get_pages("https://mangafire.to/api/v2/chapters/nepxzy")
         return urls, scraper._current_offsets
 
     def test_live_shape_without_offsets_is_not_scrambled(self):

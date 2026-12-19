@@ -4,7 +4,9 @@ Network and browser work is stubbed: SMTP login, crontab and Playwright
 are replaced with fakes so the suite stays offline and deterministic.
 """
 
+import errno
 import json
+import os
 import sys
 import types
 from pathlib import Path
@@ -274,6 +276,27 @@ class TestLocalPathChecks:
         result = doctor.check_download_dir(config)
         assert result.status == doctor.FAIL
         assert "Permission denied" in result.message
+
+    def test_probe_leaves_nothing_behind(self, tmp_path):
+        assert doctor._probe_writable(tmp_path) is None
+        assert list(tmp_path.iterdir()) == []
+
+    def test_probe_of_a_folder_that_refuses_files_stops_at_once(
+            self, tmp_path, monkeypatch):
+        """A refused file is never retried (old Pythons on Windows tried
+        again almost without end, so doctor hung)."""
+        creates = []
+
+        def refuse(path, flags, *args, **kwargs):
+            creates.append(path)
+            raise PermissionError(errno.EACCES, "Permission denied", path)
+
+        with monkeypatch.context() as m:
+            m.setattr(os, "open", refuse)
+            error = doctor._probe_writable(tmp_path)
+        assert error == "Permission denied"
+        assert len(creates) == 1
+        assert list(tmp_path.iterdir()) == []
 
 
 class TestEmailAndKeyring:
@@ -561,6 +584,21 @@ class TestScheduler:
         assert result.status == doctor.OK
         assert calls[0][:2] == ["schtasks", "/query"]
 
+    def test_windows_task_query_decodes_with_the_console_page(
+            self, config, monkeypatch):
+        """A localized schtasks message must never fail to decode."""
+        monkeypatch.setattr(doctor, "console_output_kwargs",
+                            lambda: {"encoding": "cp857", "errors": "replace"})
+        seen = []
+
+        def runner(argv, **kwargs):
+            seen.append(kwargs)
+            return _run_result(1)
+        doctor.check_scheduler(config, runner=runner, system="Windows")
+        assert seen[0]["encoding"] == "cp857"
+        assert seen[0]["errors"] == "replace"
+        assert seen[0]["text"] is True
+
 
 class TestSources:
     def test_no_cache_skips(self, config, state):
@@ -734,7 +772,7 @@ class TestAbout:
     """Settings → About summary (#343): an allowlist with no paths,
     names or error text, safe to paste into a bug report."""
 
-    BASICS_KEYS = {"version", "install_mode", "frozen", "python", "os",
+    BASICS_KEYS = {"version", "build", "install_mode", "frozen", "python", "os",
                    "machine", "qt", "playwright"}
 
     def _info(self, **overrides):
@@ -770,6 +808,61 @@ class TestAbout:
         basics = doctor.about_basics()
         assert basics["frozen"] is True
         assert basics["install_mode"] == "frozen"
+
+    def _frozen(self, monkeypatch, tmp_path, content=None):
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+        monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+        if content is not None:
+            (tmp_path / doctor.BUILD_INFO_FILE).write_text(content, encoding="utf-8")
+
+    def test_a_source_run_has_no_build(self, monkeypatch, tmp_path):
+        monkeypatch.delattr(sys, "frozen", raising=False)
+        monkeypatch.setattr(sys, "_MEIPASS", str(tmp_path), raising=False)
+        (tmp_path / doctor.BUILD_INFO_FILE).write_text(
+            '{"commit": "c9c75aa1b2c3", "built": "2026-12-11"}', encoding="utf-8")
+        assert doctor.build_info() == {}
+        assert doctor.about_basics()["build"] is None
+        assert "Build" not in dict(doctor.about_rows(doctor.about_basics()))
+
+    def test_a_packaged_build_names_its_commit_and_date(self, monkeypatch, tmp_path):
+        self._frozen(monkeypatch, tmp_path,
+                     '{"commit": "c9c75aa1b2c3", "built": "2026-12-11"}')
+        assert doctor.build_info() == {"commit": "c9c75aa1b2c3", "built": "2026-12-11"}
+        assert doctor.about_basics()["build"] == "c9c75aa1b2c3 · 2026-12-11"
+
+    def test_a_build_without_a_commit_shows_its_date(self, monkeypatch, tmp_path):
+        self._frozen(monkeypatch, tmp_path, '{"built": "2026-12-11"}')
+        assert doctor.about_basics()["build"] == "2026-12-11"
+
+    @pytest.mark.parametrize("content", [
+        None,  # no file
+        "{not json",
+        "[1, 2]",
+        '{"commit": "/home/alice/repo", "built": "yesterday"}',
+        '{"commit": 42, "built": null}',
+    ])
+    def test_a_missing_or_broken_build_file_gives_nothing(self, monkeypatch, tmp_path,
+                                                          content):
+        self._frozen(monkeypatch, tmp_path, content)
+        assert doctor.build_info() == {}
+        assert doctor.about_basics()["build"] is None
+
+    def test_a_frozen_run_without_its_folder_gives_nothing(self, monkeypatch):
+        monkeypatch.setattr(sys, "frozen", True, raising=False)
+        monkeypatch.delattr(sys, "_MEIPASS", raising=False)
+        assert doctor.build_info() == {}
+
+    def test_the_build_row_follows_the_version(self):
+        info = self._info(build="c9c75aa1b2c3 · 2026-12-11")
+        rows = doctor.about_rows(info)
+        assert [label for label, _value in rows[:3]] == ["MeManga", "Build", "Install"]
+        assert rows[1] == ("Build", "c9c75aa1b2c3 · 2026-12-11")
+        assert doctor.format_about(info).splitlines()[:3] == [
+            "MeManga: 1.2.3",
+            "Build: c9c75aa1b2c3 · 2026-12-11",
+            "Install: packaged app",
+        ]
+        assert "Build" not in dict(doctor.about_rows(self._info(build=None)))
 
     def test_checks_drop_paths_and_error_text(self, monkeypatch):
         monkeypatch.setattr(doctor, "_keyring_backend", lambda: dict(
@@ -852,6 +945,66 @@ class TestAbout:
         assert rows["Install"] == "source checkout"
         assert rows["Frozen"] == "no"
 
+    FAKE = "memanga_about_fake_package"
+
+    def _no_metadata(self, monkeypatch):
+        from importlib import metadata
+
+        def missing(name):
+            raise metadata.PackageNotFoundError(name)
+        monkeypatch.setattr(metadata, "version", missing)
+
+    def _fake_package(self, monkeypatch, repo_version=None, dunder=None):
+        """A package without metadata; each version is set when given."""
+        package = types.ModuleType(self.FAKE)
+        if dunder is not None:
+            package.__version__ = dunder
+        monkeypatch.setitem(sys.modules, self.FAKE, package)
+        if repo_version is not None:
+            module = types.ModuleType(f"{self.FAKE}._repo_version")
+            module.version = repo_version
+            monkeypatch.setitem(sys.modules, f"{self.FAKE}._repo_version", module)
+
+    def test_the_metadata_version_comes_first(self, monkeypatch):
+        import importlib
+        from importlib import metadata
+        monkeypatch.setattr(metadata, "version", lambda name: "9.9.9")
+
+        def no_import(name, *args):
+            raise AssertionError(f"imported {name}")
+        monkeypatch.setattr(importlib, "import_module", no_import)
+        assert doctor._package_version("playwright") == "9.9.9"
+
+    def test_a_package_without_metadata_names_its_own_version(self, monkeypatch):
+        # A packaged build carries Playwright without its dist-info.
+        self._no_metadata(monkeypatch)
+        self._fake_package(monkeypatch, repo_version="1.2.3", dunder="0.0.1")
+        assert doctor._package_version(self.FAKE) == "1.2.3"
+
+    def test_the_dunder_version_is_the_last_resort(self, monkeypatch):
+        self._no_metadata(monkeypatch)
+        self._fake_package(monkeypatch, dunder="4.5.6")
+        assert doctor._package_version(self.FAKE) == "4.5.6"
+
+    @pytest.mark.parametrize("repo_version, dunder", [
+        (None, None),
+        (123, None),
+        ("", ""),
+        (None, ("1", "0")),
+    ])
+    def test_no_usable_version_is_none(self, monkeypatch, repo_version, dunder):
+        self._no_metadata(monkeypatch)
+        self._fake_package(monkeypatch, repo_version=repo_version, dunder=dunder)
+        assert doctor._package_version(self.FAKE) is None
+
+    def test_an_absent_package_is_not_installed(self, monkeypatch):
+        self._no_metadata(monkeypatch)
+        monkeypatch.delitem(sys.modules, self.FAKE, raising=False)
+        assert doctor._package_version(self.FAKE) is None
+        rows = dict(doctor.about_rows(self._info(
+            playwright=doctor._package_version(self.FAKE))))
+        assert rows["Playwright"] == "not installed"
+
     def test_format_redacts_as_a_safety_net(self):
         home = str(Path.home())
         text = doctor.format_about(self._info(os=f"{home}/odd", machine="me@example.com"))
@@ -930,6 +1083,15 @@ class TestTrackers:
         result = self._check(config, state, keyring)
         assert result.status == doctor.WARNING
         assert "expires in 5 days" in result.message
+
+    def test_sign_in_expiring_in_one_day_says_day(self, config, state):
+        import time
+        keyring = self._Keyring()
+        self._connect(state, keyring, expires_at=int(time.time()) + 1 * 86400 + 60)
+        result = self._check(config, state, keyring)
+        assert result.status == doctor.WARNING
+        assert "expires in 1 day;" in result.message
+        assert "1 days" not in result.message
 
     def test_an_unreadable_token_store_warns_without_detail(self, config, state):
         keyring = self._Keyring()

@@ -260,7 +260,7 @@ In Bash, MeManga can complete its commands when you press Tab. To turn it
 on in the current Bash session:
 
 ```sh
-source <(memanga completion bash)
+eval "$(memanga completion bash)"
 ```
 
 To keep it, add that line to your `~/.bashrc`. Bash reads that file when

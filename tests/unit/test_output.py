@@ -326,6 +326,33 @@ class TestConfigureLogging:
         assert handlers[0].maxBytes == output.LOG_FILE_MAX_BYTES
         assert handlers[0].backupCount == output.LOG_FILE_BACKUPS
 
+    def test_a_log_stream_gets_redacted_records_at_info(self, tmp_path, capsys):
+        path = tmp_path / "runtime.log"
+        output.configure_logging(logging.WARNING, timestamps=False)
+        with open(path, "w", encoding="utf-8") as stream:
+            output.add_log_stream(stream)
+            logging.getLogger("memanga.x").info("progress password=hunter2")
+            logging.getLogger("memanga.x").debug("detail")
+            output.reset_logging()
+            # The file is the caller's: the handler is gone, not the file.
+            assert not stream.closed
+            logging.getLogger("memanga.x").error("after the reset")
+        text = path.read_text(encoding="utf-8")
+        assert "INFO memanga.x: progress" in text
+        assert "hunter2" not in text
+        assert "detail" not in text and "after the reset" not in text
+        # The terminal keeps its own level.
+        assert "progress" not in capsys.readouterr().err
+
+    def test_a_log_stream_follows_a_more_verbose_level(self, tmp_path):
+        root = logging.getLogger()
+        before = root.level
+        output.configure_logging(logging.DEBUG)
+        with open(tmp_path / "runtime.log", "w", encoding="utf-8") as stream:
+            assert output.add_log_stream(stream).level == logging.DEBUG
+            output.reset_logging()
+        assert root.level == before
+
     def test_unopenable_log_file_keeps_previous_setup(self, tmp_path, capsys):
         output.configure_logging(logging.WARNING, timestamps=False)
         blocker = tmp_path / "file"
@@ -490,6 +517,22 @@ class TestUtf8Streams:
         tty, utf8 = _Stream(tty=True, encoding="cp1252"), _Stream(encoding="UTF8")
         monkeypatch.setattr(sys, "stdout", tty)
         monkeypatch.setattr(sys, "stderr", utf8)
-        output.ensure_utf8_streams()
+        with monkeypatch.context() as m:
+            m.setattr(os, "name", "posix")
+            output.ensure_utf8_streams()
         assert tty.reconfigured is None
         assert utf8.reconfigured is None
+
+    def test_windows_legacy_terminal_replaces_what_it_cannot_encode(
+            self, monkeypatch):
+        """NUL is a terminal to isatty() on Windows and keeps a legacy
+        code page: discarded output must not fail the command."""
+        legacy = _Stream(tty=True, encoding="cp1254")
+        console = _Stream(tty=True, encoding="utf-8")
+        monkeypatch.setattr(sys, "stdout", legacy)
+        monkeypatch.setattr(sys, "stderr", console)
+        with monkeypatch.context() as m:
+            m.setattr(os, "name", "nt")
+            output.ensure_utf8_streams()
+        assert legacy.reconfigured == {"errors": "replace"}
+        assert console.reconfigured is None

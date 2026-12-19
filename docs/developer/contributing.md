@@ -97,7 +97,14 @@ are missing, follow its instructions for your system.
 - The tests in `tests/` run, except those marked `live` or `health`. Those
   use real sites; a marker expression given with `-m`, such as `-m live`,
   selects them. See [Write a scraper](./scrapers#live-probe).
-- Qt runs on its offscreen platform, so no window opens.
+- Qt runs on its offscreen platform by default, so no window opens. CI
+  always runs the tests that way. The one test of a real window, the
+  reader's fullscreen in `tests/qml/test_reader_fullscreen.py`, skips
+  itself on the offscreen platform, so it runs only when you start the
+  tests on a desktop platform yourself.
+- The tests in `tests/qml`, which load the QML files in a Qt Quick engine,
+  are collected but skipped unless `MEMANGA_QML_TESTS=1` is set. CI sets
+  it.
 - The ten slowest tests are listed after the run.
 
 While you work, run the tests of the area you change, then the wider set
@@ -113,6 +120,9 @@ python -m pytest tests/unit --ignore=tests/unit/gui
 
 # Everything the default run includes, in parallel
 python -m pytest -n auto
+
+# The QML engine tests
+MEMANGA_QML_TESTS=1 python -m pytest tests/qml
 ```
 
 The other markers, `integration`, `slow`, `network` and `gui`, only label
@@ -148,13 +158,22 @@ The workflows in `.github/workflows/` run on GitHub:
 
 - **lint:** Ruff with only the rules for code that cannot run: syntax
   errors, invalid comparisons and statements, undefined names.
+- **qmllint:** every QML file must pass `pyside6-qmllint` without a
+  warning, with the backend types from `packaging/qmltypes`, and
+  `pyside6-lupdate` must be able to read every QML string.
 - **package:** builds the sdist and wheel, checks their metadata, installs
   the wheel over `requirements/cli.txt` and runs `memanga --help`.
-- **tests:** the whole default run, on Linux with Python 3.12, in four
+- **tests:** the whole default run, on Linux with Python 3.12, in five
   shards: `core` (`tests/unit` without `tests/unit/gui`, and
-  `tests/scrapers`), `gui-pages`, `gui` and `integration`.
+  `tests/scrapers`), `gui` (`tests/unit/gui` without
+  `tests/unit/gui/quick`), `quick` (`tests/unit/gui/quick`), `qml`
+  (`tests/qml`, with the QML engine) and `integration`.
 - **core tests:** `tests/unit` without `tests/unit/gui`, on Python 3.10 and
   3.13 on Linux and on Python 3.12 on Windows and on Intel macOS.
+- **qml tests:** `tests/qml` on Windows and Intel macOS (`qml-compat`), and
+  on Linux with the newest PySide6 (`qml-newest-qt`). That version is
+  pinned in the workflow as `NEWEST_PYSIDE6` and raised by hand at each
+  release; the other jobs use the locked one.
 
 ## Local quality checks
 
