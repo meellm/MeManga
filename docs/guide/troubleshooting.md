@@ -152,6 +152,10 @@ Look in runtime.log in the config folder instead; see Log files below.
 
 :::
 
+## Known limits
+
+Windows: while a screen reader or another accessibility tool is running, memory use grows with use; restarting MeManga frees it.
+
 ## Log files
 
 All of these are in the config folder.
