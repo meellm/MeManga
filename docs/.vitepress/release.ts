@@ -3,7 +3,7 @@
 // Update this file when a new release is published.
 export const release = {
   tag: 'v1.0.0',
-  published: '2026-12-16',
+  published: '2026-12-19',
   url: 'https://github.com/meellm/MeManga/releases/tag/v1.0.0',
   assets: [
     { platform: 'Windows (x64), installer', file: 'MeManga-windows-x64-setup.exe' },

@@ -12,9 +12,9 @@ without saving** drops them. **Reset to defaults** asks before it resets,
 and keeps your library, your download folder, your accounts and your blocked
 groups.
 
-![The General settings with theme cards, delivery mode, download folder, output format, concurrent downloads and file naming](/media/settings-general.png)
+![The General settings with theme cards, the title bar switch, download format, download directory, concurrent downloads and file naming](/media/settings-general-1.0.0.png)
 
-<small>The General settings in the development version. The download folder is a sample value, not the default. [File names](#file-names) explains the `{date}` chip.</small>
+<small>The General settings. Desktop app v1.0.0. The download folder and the CBZ format are sample values, not the defaults. [File names](#file-names) explains `{date}`.</small>
 
 ## Theme
 
