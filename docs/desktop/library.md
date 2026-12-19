@@ -21,9 +21,9 @@ There are two ways to add a series to your library.
   with that pick filled in. To give the address yourself, choose **Paste a
   link** and paste the address of the series page on a supported source.
 
-![The Library with tracked series, their reading status and new-chapter counts](/media/app-library.png)
+![The Library with the Resume reading card, the New chapters card and six sample series with their status and new-chapter counts](/media/app-library-1.0.0.png)
 
-<small>The Library. Desktop app v0.6.0. Series titles and artwork on this page belong to their owners and appear only to demonstrate the app. See [Using sources responsibly](../reference/sources#using-sources-responsibly).</small>
+<small>The Library with sample series. Desktop app v1.0.0.</small>
 
 With **Paste a link**, the add dialog asks for:
 
@@ -74,9 +74,9 @@ To download more than one chapter:
   is ticked, as it is at first. If downloading one again fails, the copy
   you had is kept.
 
-![A series page with its source, status, mode, reader layout, download buttons, trackers and chapter list](/media/app-detail.png)
+![A series page with its status, reading progress, source, mode, reader layout, trackers and chapter list](/media/app-detail-1.0.0.png)
 
-<small>A series page with its controls and chapter list. Desktop app v0.6.0.</small>
+<small>The page of a sample series. Desktop app v1.0.0.</small>
 
 ## Chapters you read elsewhere
 

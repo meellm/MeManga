@@ -6,7 +6,7 @@ All notable changes are recorded here. Format loosely follows
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-16
+## [1.0.0] - 2026-12-19
 
 ### Added
 - The desktop app has a new interface. The main pages are tabs in the
@@ -234,6 +234,15 @@ All notable changes are recorded here. Format loosely follows
 
 ### Known issues
 - Windows: while a screen reader or another accessibility tool is running, memory use grows with use; restarting MeManga frees it.
+- Email: messages are sent without a `Date` or `Message-ID` header and
+  without a text part, so a mail provider may file them as spam.
+- Comix: the chapter list of a long series can take several minutes to
+  load. `memanga search` waits for it when it counts chapters;
+  `--no-chips` skips the counts.
+- MyAnimeList: on the command line, a sign-in with a code that is no
+  longer valid may end with the technical message `(invalid_request)`.
+  Nothing is changed; start the sign-in again.
+- Tooltips appear at once instead of after a short delay.
 
 ## [0.6.0] - 2026-12-07
 
