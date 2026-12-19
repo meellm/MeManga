@@ -62,8 +62,8 @@ T.AbstractButton {
             text: root.count
             visible: root.count !== ""
             font: Theme.sans(13)
-            color: root.selected ? root.pal.bg : root.flat ? root.pal.ink2 : root.pal.ink3
-            opacity: root.flat ? 0.65 : root.selected ? 0.7 : 1
+            color: root.selected ? root.pal.bg : root.pal.ink3
+            opacity: !root.selected ? 1 : root.flat ? 0.65 : 0.7
             Accessible.ignored: true
         }
     }

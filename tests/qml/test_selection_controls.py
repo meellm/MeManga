@@ -547,14 +547,43 @@ def test_flat_chip_text_weights_colours_and_count_opacity(quick_window, make_ite
     assert text.property("font").weight() == QFont.Weight.Normal
     assert text.property("font").pixelSize() == 13
     assert _hex(text.property("color")) == INK2
-    assert _hex(count.property("color")) == INK2
-    assert count.property("opacity") == pytest.approx(0.65)
+    assert _hex(count.property("color")) == INK3
+    assert count.property("opacity") == pytest.approx(1)
     assert count.property("font").pixelSize() == 13
     chip.setProperty("selected", True)
     assert text.property("font").weight() == QFont.Weight.DemiBold
     assert _hex(text.property("color")) == BG
     assert _hex(count.property("color")) == BG
     assert count.property("opacity") == pytest.approx(0.65)
+    assert_quiet(quick_window)
+
+
+def _contrast(a, b):
+    """The WCAG 2.2 contrast ratio of two (red, green, blue) colours, 0 to 1."""
+    def luminance(rgb):
+        r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in rgb)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    low, high = sorted((luminance(a), luminance(b)))
+    return (high + 0.05) / (low + 0.05)
+
+
+@pytest.mark.parametrize("dark", ["true", "false"])
+def test_flat_chip_count_is_readable_at_rest_and_hovered(quick_window, make_item, named_items,
+                                                         assert_quiet, dark):
+    chip = _make(make_item, """import MeManga.Theme
+    Chip {
+        text: "Reading"; count: "12"; flat: true
+        pal: Scheme { dark: """ + dark + """ }
+        property color restFill: pal.bg
+        property color hoveredFill: pal.sunk
+    }""")
+    count = _one(named_items, chip, "chipCount")
+    ink, opacity = count.property("color").getRgbF()[:3], count.property("opacity")
+    for name in ("restFill", "hoveredFill"):
+        behind = chip.property(name).getRgbF()[:3]
+        shown = [opacity * i + (1 - opacity) * b for i, b in zip(ink, behind)]
+        assert _contrast(shown, behind) >= 4.5, name
     assert_quiet(quick_window)
 
 
