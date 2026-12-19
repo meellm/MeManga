@@ -231,6 +231,9 @@ All notable changes are recorded here. Format loosely follows
 - `crash.log` masks personal details the way the other logs do, and an
   error that ends a background thread is written there.
 
+### Known issues
+- Windows: while a screen reader or another accessibility tool is running, memory use grows with use; restarting MeManga frees it.
+
 ## [0.6.0] - 2026-12-07
 
 ### Added
