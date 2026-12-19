@@ -220,6 +220,7 @@ All notable changes are recorded here. Format loosely follows
 - `runtime.log` keeps the lines written by a second start of the
   desktop app that was refused because the app is already running.
   The running app used to write over them.
+- The counts beside the filter chips are easier to read in the light theme.
 
 ### Security
 - The reader reads at most a fixed number of bytes from each file inside a
