@@ -46,7 +46,7 @@ body:
       description: >-
         The desktop app shows it in the window title. On the command line,
         run `memanga --version`. With Docker, give the image tag.
-      placeholder: "1.0.0"
+      placeholder: "1.0.1"
     validations:
       required: true
   - type: input

@@ -33,7 +33,7 @@ HEADER = (
 # The latest published release and the keys its code reads. A published
 # release does not change; update both when a new release is published,
 # together with docs/.vitepress/release.ts.
-RELEASE_TAG = "v1.0.0"
+RELEASE_TAG = "v1.0.1"
 RELEASE_KEYS = frozenset({
     "schema_version",
     "manga",

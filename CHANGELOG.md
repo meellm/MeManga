@@ -6,6 +6,22 @@ All notable changes are recorded here. Format loosely follows
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-21
+
+### Changed
+- MangaFire needs the browser components. The first time a run uses
+  MangaFire, and again when the site replaces its keys, MeManga starts its
+  own Firefox for a moment to read them, so that request takes a little
+  longer. If the components are not installed, run `memanga setup`, or
+  install them from **Settings → Advanced** in the desktop app. The Docker
+  image includes them.
+
+### Fixed
+- MangaFire works again. The site now replaces its keys about once a day,
+  and searches, chapter lists and downloads from mangafire.to failed with
+  "HTTP 403" ("This page is out of date. Reload it."). A series saved from
+  MangaFire needs no change.
+
 ## [1.0.0] - 2026-12-19
 
 ### Added
@@ -1604,7 +1620,8 @@ The oldest tagged and published release is v0.2.0, so this changelog
 starts there. Earlier work, including the untagged version 0.1.0, is in
 the git history.
 
-[Unreleased]: https://github.com/meellm/MeManga/compare/v1.0.0...main
+[Unreleased]: https://github.com/meellm/MeManga/compare/v1.0.1...main
+[1.0.1]: https://github.com/meellm/MeManga/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/meellm/MeManga/compare/v0.6.0...v1.0.0
 [0.6.0]: https://github.com/meellm/MeManga/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/meellm/MeManga/compare/v0.4.4...v0.5.0
