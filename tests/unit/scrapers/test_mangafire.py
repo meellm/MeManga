@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.util
+import sys
 import time
 import types
+from pathlib import Path
 
 import pytest
 import requests
@@ -763,6 +766,20 @@ def _retired():
         "code": "key_retired"})
 
 
+@pytest.fixture(scope="module")
+def is_source_error():
+    """The live health probe's rule for errors that count against the
+    source; its helpers are not in a package, so load them by path."""
+    path = (Path(__file__).resolve().parents[2]
+            / "scrapers" / "live" / "_helpers.py")
+    spec = importlib.util.spec_from_file_location(
+        "memanga_live_helpers_mangafire", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module.is_source_error
+
+
 class TestMangaFireSiteKeys:
     def _new_keys(self):
         from memanga.scrapers.mangafire import SiteKeys
@@ -906,7 +923,9 @@ class TestMangaFireSiteKeys:
         ({"sign": "00" * 32}, "signing scheme has changed"),
     ])
     def test_unusable_keys_are_a_token_error(
-            self, monkeypatch, site_keys, changes, match):
+            self, monkeypatch, site_keys, is_source_error, changes, match):
+        """The site changed, so the health probe must count it as a
+        source error."""
         from memanga.scrapers import mangafire as mf
 
         monkeypatch.setattr(mf, "_run_key_script",
@@ -915,6 +934,27 @@ class TestMangaFireSiteKeys:
         with pytest.raises(mf.MangaFireTokenError, match=match) as exc:
             mf.read_site_keys(_KEY_SCRIPT)
         assert "current signing keys" in str(exc.value)
+        assert is_source_error(exc.value)
+
+    def test_browser_failure_is_kept_as_the_cause(
+            self, monkeypatch, is_source_error):
+        """A crashed browser is not the site's fault, so the health probe
+        must not count it as a source error."""
+        from playwright.sync_api import Error as PlaywrightError
+
+        from memanga.scrapers import mangafire as mf
+
+        failure = PlaywrightError("Browser closed\nCall log: ...")
+
+        def crash(script_url):
+            raise failure
+
+        monkeypatch.setattr(mf, "_run_key_script", crash)
+
+        with pytest.raises(mf.MangaFireTokenError, match="Browser closed$") as exc:
+            mf.read_site_keys(_KEY_SCRIPT)
+        assert exc.value.__cause__ is failure
+        assert not is_source_error(exc.value)
 
     def test_missing_browser_keeps_its_own_explanation(self, monkeypatch):
         from memanga.first_run import BrowserSetupError

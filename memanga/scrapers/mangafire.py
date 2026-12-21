@@ -341,20 +341,25 @@ def read_site_keys(script_url: str) -> SiteKeys:
     """Read the keys the site's script at ``script_url`` works with.
 
     Raises ``BrowserSetupError`` when the browser is not installed and
-    ``MangaFireTokenError`` for any other failure.
+    ``MangaFireTokenError`` for any other failure. A failure of the
+    browser is kept as the error's cause; keys that turn out unusable are
+    a change on the site, so that error has none.
     """
+    message = (f"Could not read MangaFire's current signing keys from "
+               f"{script_url}")
     try:
-        return _check_site_keys(_key_worker.call(
-            "mangafire", _KEY_READ_TIMEOUT_S, _run_key_script, script_url))
+        found = _key_worker.call(
+            "mangafire", _KEY_READ_TIMEOUT_S, _run_key_script, script_url)
     except BrowserSetupError:
         raise
     except Exception as e:
         # Playwright appends a multi-line call log to its messages.
         detail = (str(e).strip() or type(e).__name__).splitlines()[0]
-        raise MangaFireTokenError(
-            f"Could not read MangaFire's current signing keys from "
-            f"{script_url}: {detail}"
-        ) from e
+        raise MangaFireTokenError(f"{message}: {detail}") from e
+    try:
+        return _check_site_keys(found)
+    except ValueError as e:
+        raise MangaFireTokenError(f"{message}: {e}") from None
 
 
 class SiteKeyCache:
