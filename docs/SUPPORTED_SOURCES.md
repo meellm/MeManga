@@ -12,7 +12,7 @@ The [documentation site](https://meellm.github.io/MeManga/reference/sources) exp
 | mangadex.org | api.mangadex.org (Included in search) | api | en | No | Included in search | Fan-translation library | Search, chapters, pages, image | Search, chapters, pages |
 | mangapill.com | — | http | — | No | Included in search | General library | Search, chapters, pages, image | Search, chapters, pages |
 | mangapark.cc | — | http | en | No | Included in search | General library | Search, chapters, pages, image | Search, chapters, pages |
-| mangafire.to | — | http | — | No | Included in search | General library | Search, chapters, pages, image | Search, chapters, pages |
+| mangafire.to | — | browser | — | No | Included in search | General library | Search, chapters, pages, image | Search, chapters, pages |
 | mangabuddy.com | — | browser | — | No | Included in search | General library | — | Search, chapters, pages |
 | weebcentral.com | — | browser | — | No | Included in search | General library | Search, chapters, pages, image | Search, chapters, pages |
 | mangakatana.com | — | browser | — | No | Included in search | General library | — | — |

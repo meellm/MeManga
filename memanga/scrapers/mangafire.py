@@ -540,6 +540,9 @@ class MangaFireScraper(BaseScraper):
 
     name = "mangafire"
     base_url = BASE_URL
+    # Reads the site's signing keys in a headless browser (read_site_keys);
+    # everything else is plain HTTP.
+    engine = "browser"
 
     # Supported languages
     LANGUAGES = ['en', 'es', 'es-la', 'fr', 'ja', 'pt', 'pt-br']

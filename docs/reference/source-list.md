@@ -58,7 +58,7 @@ These 5 sources are the default search selection. The first time the desktop app
 | mangadex.org | api.mangadex.org | api | en | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | Fan-translation library |
 | mangapill.com | — | http | — | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | General library |
 | mangapark.cc | — | http | en | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | General library |
-| mangafire.to | — | http | — | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | General library |
+| mangafire.to | — | browser | — | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | General library |
 | mangabuddy.com | — | browser | — | — | Included in search | Search, chapters, pages | — | General library |
 | weebcentral.com | — | browser | — | — | Included in search | Search, chapters, pages | Search, chapters, pages, image | General library |
 | mangakatana.com | — | browser | — | — | Included in search | — | — | General library |

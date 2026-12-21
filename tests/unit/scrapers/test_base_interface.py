@@ -297,7 +297,8 @@ class TestMangaFireSearchUsesJsonApi:
         scraper.search("x")
 
         assert called["n"] == 0, "search must stay browser-free"
-        assert mf.MangaFireScraper.engine == "http"
+        # Reading the keys does need one, and the metadata says so.
+        assert mf.MangaFireScraper.engine == "browser"
         assert scraper.session.urls == [
             "https://mangafire.to/api/v2/titles?keyword=x"
             f"&vrf={mf.sign_api_request('/api/v2/titles?keyword=x', site_keys)}",
