@@ -198,8 +198,9 @@ class TestBrowserCleanup:
 
     def test_exit_cleanup_reaches_scraper_hooks_silently(self, monkeypatch,
                                                          capsys):
-        # MangaFire signs its API calls without a browser, so a run that
-        # imported it still has only the Playwright browsers to close.
+        # MangaFire closes its browser as soon as it has read the site's
+        # signing keys, so a run that imported it still has only the
+        # Playwright browsers to close.
         import memanga.scrapers.mangafire  # noqa: F401
         from memanga.scrapers.playwright_base import PlaywrightScraper
 

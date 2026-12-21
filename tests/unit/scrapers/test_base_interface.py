@@ -198,7 +198,7 @@ class TestMangaFireSearchUsesJsonApi:
     results. search() must hit GET /api/titles?keyword=... instead.
 
     Issue #142 added a `vrf` token to that call. It is computed locally,
-    so the whole search is one plain JSON request, never scraped HTML
+    so the search itself is one plain JSON request, never scraped HTML
     and never a browser. The site later moved the API to /api/v2 with a
     time-based token over the path and query exactly as sent.
     """
@@ -224,7 +224,17 @@ class TestMangaFireSearchUsesJsonApi:
             self.urls.append(url)
             return TestMangaFireSearchUsesJsonApi._FakeResponse(self._payload)
 
-    def test_search_hits_titles_api_with_encoded_keyword(self, monkeypatch):
+    @pytest.fixture(autouse=True)
+    def site_keys(self, monkeypatch):
+        """Known signing keys, so no test reads them from the site."""
+        from memanga.scrapers import mangafire as mf
+
+        keys = mf.SiteKeys("abc", bytes(32), bytes(32))
+        monkeypatch.setattr(mf, "_site_keys", mf.SiteKeyCache(keys))
+        return keys
+
+    def test_search_hits_titles_api_with_encoded_keyword(
+            self, monkeypatch, site_keys):
         import types
         from memanga.scrapers import mangafire as mf
 
@@ -245,16 +255,19 @@ class TestMangaFireSearchUsesJsonApi:
 
         # One JSON call, keyword still escaped so the slash can't break
         # out into the path, signed over the path and query as sent.
-        token = mf.sign_api_request("/api/v2/titles?keyword=blue+lock%2F2")
+        token = mf.sign_api_request(
+            "/api/v2/titles?keyword=blue+lock%2F2", site_keys)
         assert scraper.session.urls == [
             "https://mangafire.to/api/v2/titles?keyword=blue+lock%2F2"
             f"&vrf={token}",
         ]
         assert results and results[0].url == "https://mangafire.to/title/abc-blue-lock"
 
-    def test_search_never_starts_a_browser(self, monkeypatch):
-        """Hard guard: signing is local, so search starts no browser and
-        results never come from a rendered page."""
+    def test_search_with_known_keys_starts_no_browser(
+            self, monkeypatch, site_keys):
+        """Hard guard: signing is local, so once the site's keys are known
+        search starts no browser, and results never come from a rendered
+        page."""
         from memanga.scrapers import mangafire as mf
 
         called = {"n": 0}
@@ -287,7 +300,7 @@ class TestMangaFireSearchUsesJsonApi:
         assert mf.MangaFireScraper.engine == "http"
         assert scraper.session.urls == [
             "https://mangafire.to/api/v2/titles?keyword=x"
-            f"&vrf={mf.sign_api_request('/api/v2/titles?keyword=x')}",
+            f"&vrf={mf.sign_api_request('/api/v2/titles?keyword=x', site_keys)}",
         ]
 
 
