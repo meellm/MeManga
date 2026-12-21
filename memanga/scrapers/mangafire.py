@@ -11,12 +11,15 @@ endpoints to an SPA under /title/hid-slug backed by a JSON API:
 Every call carries a time-based ``vrf`` query parameter computed by
 ``sign_api_request`` below; a tokenless call is answered with HTTP 403
 ``{"message": "Missing token."}``. Successful answers are encrypted and
-compressed (``decode_api_body``), so the whole scraper runs on plain HTTP.
+compressed (``decode_api_body``). Both use keys the site replaces with
+every rebuild of its script, about once a day, so they are read from that
+script in a headless browser (``read_site_keys``) once per run and again
+when the site retires them. Everything else runs on plain HTTP.
 
 Image descrambling based on:
 - https://github.com/f4rh4d-4hmed/MangaFire-API
 
-Request signing and answer decoding based on:
+Request signing, answer decoding and reading the keys based on:
 - keiyoushi extensions-source, all/mangafire VrfSigner.kt
 """
 
@@ -26,18 +29,21 @@ import hmac
 import json
 import logging
 import re
+import threading
 import time
 import zlib
 from io import BytesIO
-from typing import List, Optional, Dict, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Tuple
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse
 
+from ..first_run import BrowserSetupError, browser_launch_error
 from ..image_limits import ImageTooLargeError, open_image
 from .base import (
     BaseScraper, Chapter, Manga, BROWSER_USER_AGENT, BROWSER_USER_AGENT_SHORT,
     _identifies_as_image,
 )
+from .playwright_base import BrowserWorker, step_timeout_ms
 
 import requests
 
@@ -57,8 +63,9 @@ class MangaFireError(RuntimeError):
 
 
 class MangaFireTokenError(MangaFireError):
-    """MangaFire refused the request's ``vrf`` token (invalid, missing or
-    expired)."""
+    """MangaFire refused the request's ``vrf`` token (invalid, missing,
+    expired or signed with a retired key), or the keys to sign with could
+    not be read."""
 
 
 class MangaFireChallengeError(MangaFireError):
@@ -166,13 +173,21 @@ class ImageDescrambler:
 # sent, so a token is single-purpose and short-lived. The server accepts
 # the current period and its two neighbours, and refuses anything else
 # with HTTP 403 {"code": "invalid_token" | "missing_token" |
-# "token_expired"}. The scheme carries no session state, so signing needs
-# neither a browser nor cookies. The key is the site's own public client
-# value, the same for every visitor.
-_SIGN_KEY = bytes.fromhex(
-    "094a0f89c9824dc1c39867de5ad376c0173f4f48554d3bed808732de70132e96")
-_DATA_KEY = bytes.fromhex(
-    "b60ceae8b003f9d2e44e28cd96bc90b041c675b05a2062bbad46032ee2783ec7")
+# "token_expired"}. The keys are the site's own public client values, the
+# same for every visitor; once replaced, the old ones are refused with
+# {"code": "key_retired"}. The scheme carries no session state, so signing
+# itself needs neither a browser nor cookies.
+class SiteKeys(NamedTuple):
+    """The values one build of MangaFire's script signs and decodes with."""
+
+    prefix: str
+    """First part of every token."""
+    sign: bytes
+    """HMAC-SHA256 key of the tokens."""
+    data: bytes
+    """AES-256 key of the encrypted answers."""
+
+
 _TOKEN_WINDOW_S = 600
 
 _BASE36_DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -189,8 +204,9 @@ def _base36(number: int) -> str:
             return digits
 
 
-def sign_api_request(target: str, now: Optional[float] = None) -> str:
-    """Return the ``vrf`` token for one API call.
+def sign_api_request(target: str, keys: SiteKeys,
+                     now: Optional[float] = None) -> str:
+    """Return the ``vrf`` token for one API call, signed with ``keys``.
 
     ``target`` is the path with its query exactly as it will be sent,
     without ``vrf`` (``/api/v2/titles?keyword=one+piece``). ``now`` is the
@@ -198,9 +214,176 @@ def sign_api_request(target: str, now: Optional[float] = None) -> str:
     """
     seconds = time.time() if now is None else now
     period = _base36(int(seconds // _TOKEN_WINDOW_S))
-    mac = hmac.new(_SIGN_KEY, f"{period}\n{target}".encode("utf-8"),
+    mac = hmac.new(keys.sign, f"{period}\n{target}".encode("utf-8"),
                    hashlib.sha256).digest()
-    return f"utl.{period}.{base64.urlsafe_b64encode(mac).decode('ascii')[:16]}"
+    return (f"{keys.prefix}.{period}."
+            f"{base64.urlsafe_b64encode(mac).decode('ascii')[:16]}")
+
+
+# ==================== Reading the site's keys ====================
+# The keys sit in an obfuscated script that is generated anew with every
+# build, so its text is no stable place to parse them from. What stays is
+# how the script uses them: it hands both to ``crypto.subtle.importKey``
+# when it loads, and exports the function that signs a request. The page
+# below records the first and calls the second.
+_KEY_SCRIPT_RE = re.compile(
+    r"""https://[^"'\s<>\\]+/polyfill-[^"'\s<>\\/]+\.js""")
+# Signed to learn the token prefix and to check the scheme; never sent.
+_SAMPLE_TARGET = f"{API_PREFIX}/me"
+_KEYS_PAGE = """<!doctype html>
+<script type="module">
+const keys = {};
+const importKey = SubtleCrypto.prototype.importKey;
+SubtleCrypto.prototype.importKey = function (format, key, algorithm) {
+    keys[algorithm.name ?? algorithm] = Array.from(
+        new Uint8Array(key), byte => byte.toString(16).padStart(2, '0')).join('');
+    return importKey.apply(this, arguments);
+};
+try {
+    const site = await import(SCRIPT_URL);
+    let token = null;
+    for (const sign of Object.values(site)) {
+        // The signer takes the request and a function giving its URL.
+        if (typeof sign !== 'function' || sign.length !== 2) continue;
+        try {
+            const signed = await sign(
+                {method: 'get', url: location.origin + SAMPLE_TARGET},
+                request => request.url);
+            token = new URL(signed.url).searchParams.get('vrf');
+        } catch {
+            continue;
+        }
+        if (token) break;
+    }
+    window.siteKeys = {token, sign: keys['HMAC'], data: keys['AES-GCM']};
+} catch (error) {
+    window.siteKeys = {error: String(error)};
+}
+</script>
+"""
+# Budget for one read, browser start included.
+_KEY_READ_TIMEOUT_S = 90.0
+# The browser is started for one read and closed again, so there is
+# nothing to clean up when the program exits.
+_key_worker = BrowserWorker(thread_name_prefix="mangafire-keys")
+
+
+def _run_key_script(script_url: str) -> dict:
+    """Load the site's key script in a browser and return what it used:
+    ``token`` (for ``_SAMPLE_TARGET``), ``sign`` and ``data`` (hex), or
+    ``error``. Runs on ``_key_worker``.
+
+    The script gets an empty page at the site's address. Only files next
+    to it are loaded; anything else it asks for is blocked.
+    """
+    from playwright.sync_api import sync_playwright
+
+    page_url = f"{BASE_URL}/"
+    script_dir = script_url.rsplit('/', 1)[0] + '/'
+    body = (_KEYS_PAGE.replace('SCRIPT_URL', json.dumps(script_url))
+            .replace('SAMPLE_TARGET', json.dumps(_SAMPLE_TARGET)))
+
+    def serve(route):
+        url = route.request.url
+        if url == page_url:
+            route.fulfill(content_type='text/html; charset=utf-8', body=body)
+        elif url.startswith(script_dir):
+            route.continue_()
+        else:
+            route.abort()
+
+    with sync_playwright() as pw:
+        try:
+            browser = pw.firefox.launch(headless=True,
+                                        timeout=step_timeout_ms(60000))
+        except Exception as e:
+            # A missing browser build says how to fix it (#217).
+            setup_error = browser_launch_error(e)
+            if setup_error is not None:
+                raise setup_error from e
+            raise
+        try:
+            page = browser.new_page()
+            page.route('**/*', serve)
+            page.goto(page_url, wait_until='commit',
+                      timeout=step_timeout_ms(30000))
+            return page.wait_for_function(
+                '() => window.siteKeys', timeout=step_timeout_ms(60000),
+            ).json_value()
+        finally:
+            browser.close()
+
+
+def _check_site_keys(found: dict) -> SiteKeys:
+    """Turn ``_run_key_script``'s result into ``SiteKeys``.
+
+    Raises ``ValueError`` unless both keys are complete and
+    ``sign_api_request`` gives the very token the site's script made, so
+    a changed signing scheme is noticed here and not as a refused request.
+    """
+    if found.get('error'):
+        raise ValueError(f"the site's script failed: {found['error']}")
+    token = found.get('token') or ''
+    match = re.fullmatch(r'([\w-]+)\.([0-9a-z]+)\.[\w-]+', token, re.ASCII)
+    if match is None:
+        raise ValueError(f"the site's script made no usable token ({token!r})")
+    keys = SiteKeys(match.group(1), bytes.fromhex(found.get('sign') or ''),
+                    bytes.fromhex(found.get('data') or ''))
+    if len(keys.sign) != 32 or len(keys.data) != 32:
+        raise ValueError("the site's script did not use two 32-byte keys")
+    period_start = int(match.group(2), 36) * _TOKEN_WINDOW_S
+    if sign_api_request(_SAMPLE_TARGET, keys, now=period_start) != token:
+        raise ValueError("the site's signing scheme has changed")
+    return keys
+
+
+def read_site_keys(script_url: str) -> SiteKeys:
+    """Read the keys the site's script at ``script_url`` works with.
+
+    Raises ``BrowserSetupError`` when the browser is not installed and
+    ``MangaFireTokenError`` for any other failure. A failure of the
+    browser is kept as the error's cause; keys that turn out unusable are
+    a change on the site, so that error has none.
+    """
+    message = (f"Could not read MangaFire's current signing keys from "
+               f"{script_url}")
+    try:
+        found = _key_worker.call(
+            "mangafire", _KEY_READ_TIMEOUT_S, _run_key_script, script_url)
+    except BrowserSetupError:
+        raise
+    except Exception as e:
+        # Playwright appends a multi-line call log to its messages.
+        detail = (str(e).strip() or type(e).__name__).splitlines()[0]
+        raise MangaFireTokenError(f"{message}: {detail}") from e
+    try:
+        return _check_site_keys(found)
+    except ValueError as e:
+        raise MangaFireTokenError(f"{message}: {e}") from None
+
+
+class SiteKeyCache:
+    """The keys in use, shared by every scraper of the process.
+
+    Callers that need new keys at the same time wait for one read
+    instead of each starting a browser.
+    """
+
+    def __init__(self, keys: Optional[SiteKeys] = None):
+        self._keys = keys
+        self._lock = threading.Lock()
+
+    def get(self, read: Callable[[], SiteKeys],
+            retired: Optional[SiteKeys] = None) -> SiteKeys:
+        """The current keys; calls ``read`` for them when there are none
+        yet or when they are still the ``retired`` ones."""
+        with self._lock:
+            if self._keys is None or self._keys == retired:
+                self._keys = read()
+            return self._keys
+
+
+_site_keys = SiteKeyCache()
 
 
 # ==================== Answer decoding ====================
@@ -320,13 +503,12 @@ def _inflate_raw(data: bytes) -> bytes:
     return out
 
 
-def decode_api_body(body: bytes, key: Optional[bytes] = None):
+def decode_api_body(body: bytes, key: bytes):
     """Decode an encrypted API answer to its JSON value.
 
-    ``key`` defaults to MangaFire's data key. Raises ``ValueError`` when
-    the body cannot be decoded; undecoded bytes are never returned.
+    ``key`` is ``SiteKeys.data``. Raises ``ValueError`` when the body
+    cannot be decoded; undecoded bytes are never returned.
     """
-    key = _DATA_KEY if key is None else key
     if not isinstance(body, (bytes, bytearray)) \
             or len(body) < _GCM_NONCE_SIZE + _GCM_TAG_SIZE:
         raise ValueError("encrypted answer is too short")
@@ -350,6 +532,7 @@ class MangaFireScraper(BaseScraper):
 
     Features:
     - JSON API access, signed with a time-based VRF token per request
+    - Signing keys read from the site, and read again when it replaces them
     - Encrypted, compressed API answers decoded locally
     - Image descrambling for protected images
     - Multi-language support (en, es, fr, ja, pt, etc.)
@@ -357,6 +540,9 @@ class MangaFireScraper(BaseScraper):
 
     name = "mangafire"
     base_url = BASE_URL
+    # Reads the site's signing keys in a headless browser (read_site_keys);
+    # everything else is plain HTTP.
+    engine = "browser"
 
     # Supported languages
     LANGUAGES = ['en', 'es', 'es-la', 'fr', 'ja', 'pt', 'pt-br']
@@ -426,15 +612,40 @@ class MangaFireScraper(BaseScraper):
         ]
         return parsed.path, params
 
-    def _signed_api_url(self, path: str,
-                        params: List[Tuple[str, str]]) -> str:
+    def _signed_api_url(self, path: str, params: List[Tuple[str, str]],
+                        keys: SiteKeys) -> str:
         """Build the request URL: the path and its params in the given
         order, then ``vrf``. The text signed is byte for byte the text
         sent."""
         query = urlencode(params)
         target = f"{path}?{query}" if query else path
         separator = '&' if query else '?'
-        return f"{self.base_url}{target}{separator}vrf={sign_api_request(target)}"
+        return (f"{self.base_url}{target}{separator}"
+                f"vrf={sign_api_request(target, keys)}")
+
+    def _read_site_keys(self) -> SiteKeys:
+        """Read the site's current keys, from the script its home page
+        names."""
+        url = f"{self.base_url}/"
+        logger.debug("Reading MangaFire's signing keys...")
+        response = self._api_get(url, url)
+        challenge = self._challenge_kind(response, {})
+        if challenge:
+            raise MangaFireChallengeError(
+                f"MangaFire answered {url} with {challenge} "
+                f"(HTTP {response.status_code}) instead of its page"
+            )
+        if response.status_code != 200:
+            raise MangaFireError(
+                f"MangaFire returned HTTP {response.status_code} for {url}")
+        script = _KEY_SCRIPT_RE.search(
+            response.content.decode('utf-8', 'replace'))
+        if script is None:
+            raise MangaFireTokenError(
+                f"Could not read MangaFire's current signing keys: {url} no "
+                f"longer names the script that holds them"
+            )
+        return read_site_keys(script.group())
 
     @staticmethod
     def _challenge_kind(response, payload: dict) -> Optional[str]:
@@ -460,20 +671,30 @@ class MangaFireScraper(BaseScraper):
         """Fetch a MangaFire API endpoint and raise useful scraper errors.
 
         Signs the call with its ``vrf`` token; a tokenless request is
-        answered with HTTP 403 ``{"message": "Missing token."}``. The
-        token depends only on the request and the current 10-minute
+        answered with HTTP 403 ``{"message": "Missing token."}``. A call
+        refused because its key was retired is repeated once with the
+        site's current keys. Any other rejected token is not retried: it
+        depends only on the request, the keys and the current 10-minute
         period, which the server accepts with a margin of one period
-        either way, so a rejected token is not retried: signing again
-        would send the same token. An encrypted answer is decoded first.
-        A rejection, a challenge, an answer that cannot be decoded and
-        any other failure each raise their own error; none of them is
-        ever returned as data.
+        either way, so signing again would send the same token. An
+        encrypted answer is decoded first. A rejection, a challenge, an
+        answer that cannot be decoded and any other failure each raise
+        their own error; none of them is ever returned as data.
         """
         path, params = self._split_api_url(url)
-        response = self._api_get(url, self._signed_api_url(path, params))
-        status = response.status_code
+        keys = _site_keys.get(self._read_site_keys)
+        response = self._api_get(url, self._signed_api_url(path, params, keys))
+        payload, json_error = self._read_payload(response, url, keys)
 
-        payload, json_error = self._read_payload(response, url)
+        if self._key_retired(response, payload):
+            retired = keys
+            keys = _site_keys.get(self._read_site_keys, retired=retired)
+            if keys != retired:
+                response = self._api_get(
+                    url, self._signed_api_url(path, params, keys))
+                payload, json_error = self._read_payload(response, url, keys)
+
+        status = response.status_code
         info = payload if isinstance(payload, dict) else {}
 
         challenge = self._challenge_kind(response, info)
@@ -496,6 +717,12 @@ class MangaFireScraper(BaseScraper):
                     f"as expired; check that this computer's date and time "
                     f"are right)"
                 )
+            if self._key_retired(response, payload):
+                raise MangaFireTokenError(
+                    f"{message} (MangaFire refused the signing key its own "
+                    f"page uses as retired; the site may be in the middle of "
+                    f"an update, so try again in a few minutes)"
+                )
             if status == 403 and (code in ('invalid_token', 'missing_token')
                                   or 'token' in detail.lower()):
                 raise MangaFireTokenError(
@@ -517,7 +744,14 @@ class MangaFireScraper(BaseScraper):
         return payload
 
     @staticmethod
-    def _read_payload(response, url: str):
+    def _key_retired(response, payload) -> bool:
+        """True when a call was refused because the site has replaced the
+        key it was signed with."""
+        return (response.status_code == 403 and isinstance(payload, dict)
+                and str(payload.get('code') or '').lower() == 'key_retired')
+
+    @staticmethod
+    def _read_payload(response, url: str, keys: SiteKeys):
         """The answer's JSON value and, for a plain body that is not
         JSON, the parse error; as ``(payload, json_error)``.
 
@@ -527,7 +761,7 @@ class MangaFireScraper(BaseScraper):
         headers = getattr(response, 'headers', None) or {}
         if str(headers.get('x-enc') or '').strip() == '1':
             try:
-                return decode_api_body(response.content), None
+                return decode_api_body(response.content, keys.data), None
             except (ValueError, zlib.error) as e:
                 raise MangaFireError(
                     f"MangaFire returned a response that could not be "

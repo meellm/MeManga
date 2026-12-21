@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import importlib.util
+import sys
 import time
 import types
+from pathlib import Path
 
 import pytest
 import requests
@@ -67,6 +70,27 @@ def request_sleeps(monkeypatch):
     monkeypatch.setattr(base, "time", types.SimpleNamespace(
         time=time.time, monotonic=time.monotonic, sleep=sleeps.append))
     return sleeps
+
+
+_TEST_KEY = bytes(range(32))
+
+
+@pytest.fixture(autouse=True)
+def site_keys(monkeypatch):
+    """Start every test with known keys, so none reads them from the site.
+
+    The prefix and signing key are ones the site has used and retired;
+    the tokens below were worked out with them.
+    """
+    from memanga.scrapers import mangafire as mf
+
+    keys = mf.SiteKeys(
+        prefix="utl",
+        sign=bytes.fromhex("094a0f89c9824dc1c39867de5ad376c0"
+                           "173f4f48554d3bed808732de70132e96"),
+        data=_TEST_KEY)
+    monkeypatch.setattr(mf, "_site_keys", mf.SiteKeyCache(keys))
+    return keys
 
 
 class TestMangaFireGetChapters:
@@ -326,8 +350,8 @@ class TestMangaFireSearch:
             scraper.search("one piece")
 
 
-# Known answers of the signing scheme, worked out with the site's public
-# key, so a change to the key, the period or the encoding fails loudly.
+# Known answers of the signing scheme for the ``site_keys`` fixture, so a
+# change to the period, the signed text or the encoding fails loudly.
 _NOW = 1797600000
 _SEARCH_TARGET = "/api/v2/titles?keyword=one+piece"
 _SEARCH_TOKEN = "utl.1s7q8.IUj5gF_Dt5P6jkIR"
@@ -358,8 +382,7 @@ class TestMangaFireRequestSigning:
     """Issue #142: MangaFire's JSON API answers tokenless calls with HTTP
     403 {"message": "Missing token."}. Every API call carries a `vrf`
     parameter: an HMAC over the current 10-minute period and the path
-    and query exactly as sent, computed locally instead of asked of a
-    page in a browser.
+    and query exactly as sent, computed locally.
     """
 
     @pytest.mark.parametrize("now, target, token", [
@@ -369,20 +392,20 @@ class TestMangaFireRequestSigning:
         (1797600000, _CHAPTERS_TARGET, _CHAPTERS_TOKEN),
         (1797600000, _PAGES_TARGET, _PAGES_TOKEN),
     ])
-    def test_known_tokens(self, now, target, token):
+    def test_known_tokens(self, site_keys, now, target, token):
         from memanga.scrapers.mangafire import sign_api_request
 
-        assert sign_api_request(target, now=now) == token
+        assert sign_api_request(target, site_keys, now=now) == token
 
-    def test_token_changes_at_the_edge_of_a_ten_minute_period(self):
+    def test_token_changes_at_the_edge_of_a_ten_minute_period(self, site_keys):
         from memanga.scrapers.mangafire import sign_api_request
 
-        last = sign_api_request(_SEARCH_TARGET, now=1797600599)
-        assert last == sign_api_request(_SEARCH_TARGET, now=1797600000)
-        assert last != sign_api_request(_SEARCH_TARGET, now=1797600600)
+        last = sign_api_request(_SEARCH_TARGET, site_keys, now=1797600599)
+        assert last == sign_api_request(_SEARCH_TARGET, site_keys, now=1797600000)
+        assert last != sign_api_request(_SEARCH_TARGET, site_keys, now=1797600600)
 
     def test_search_sends_the_trimmed_keyword_signed_as_sent(
-            self, frozen_clock):
+            self, frozen_clock, site_keys):
         """A keyword with a stray space is refused by the site, and the
         signature covers the path and query exactly as sent."""
         from memanga.scrapers.mangafire import MangaFireScraper, sign_api_request
@@ -396,9 +419,9 @@ class TestMangaFireRequestSigning:
             f"https://mangafire.to{_SEARCH_TARGET}&vrf={_SEARCH_TOKEN}",
         ]
         target, token = _sent_target_and_token(scraper.session.urls[0])
-        assert token == sign_api_request(target, now=_NOW)
+        assert token == sign_api_request(target, site_keys, now=_NOW)
 
-    def test_keyword_is_signed_as_encoded(self, frozen_clock):
+    def test_keyword_is_signed_as_encoded(self, frozen_clock, site_keys):
         from urllib.parse import urlencode
 
         from memanga.scrapers.mangafire import MangaFireScraper, sign_api_request
@@ -413,7 +436,7 @@ class TestMangaFireRequestSigning:
         assert "%27" in expected and "+" in expected
         target, token = _sent_target_and_token(scraper.session.urls[0])
         assert target == expected
-        assert token == sign_api_request(expected, now=_NOW)
+        assert token == sign_api_request(expected, site_keys, now=_NOW)
 
     def test_chapter_list_signs_language_limit_and_page(self, frozen_clock):
         from memanga.scrapers.mangafire import MangaFireScraper
@@ -436,15 +459,15 @@ class TestMangaFireRequestSigning:
         ]
 
     def test_params_are_sent_and_signed_in_the_given_order(
-            self, frozen_clock):
+            self, frozen_clock, site_keys):
         from memanga.scrapers.mangafire import MangaFireScraper, sign_api_request
 
         url = MangaFireScraper()._signed_api_url(
-            "/api/v2/titles", [("page", "2"), ("keyword", "a b")])
+            "/api/v2/titles", [("page", "2"), ("keyword", "a b")], site_keys)
 
         target = "/api/v2/titles?page=2&keyword=a+b"
         assert url == (f"https://mangafire.to{target}"
-                       f"&vrf={sign_api_request(target, now=_NOW)}")
+                       f"&vrf={sign_api_request(target, site_keys, now=_NOW)}")
 
     def test_stale_token_on_a_saved_url_is_replaced_not_signed_over(
             self, frozen_clock):
@@ -582,7 +605,6 @@ class TestMangaFireRequestSigning:
 # tag, over a raw deflate stream of the JSON text.
 # ─────────────────────────────────────────────────────────────────────
 
-_TEST_KEY = bytes(range(32))
 _TEST_NONCE = bytes(range(100, 112))
 # Made with a GCM library from the plaintext below; not from the site.
 _TEST_BODY = bytes.fromhex(
@@ -645,10 +667,9 @@ class TestMangaFireEncodedAnswers:
 
         assert decode_api_body(_TEST_BODY, key=_TEST_KEY) == _TEST_JSON
 
-    def test_encoded_chapter_list_end_to_end(self, monkeypatch):
+    def test_encoded_chapter_list_end_to_end(self):
         from memanga.scrapers import mangafire as mf
 
-        monkeypatch.setattr(mf, "_DATA_KEY", _TEST_KEY)
         scraper = mf.MangaFireScraper()
         scraper.session = _Session([_encoded(_TEST_BODY)])
 
@@ -682,11 +703,9 @@ class TestMangaFireEncodedAnswers:
         pytest.param(lambda: _encrypt(_deflate_raw(b"<html>no json</html>")),
                      id="deflated-text-that-is-not-json"),
     ])
-    def test_undecodable_body_is_an_error_not_data(self, monkeypatch,
-                                                   make_body):
+    def test_undecodable_body_is_an_error_not_data(self, make_body):
         from memanga.scrapers import mangafire as mf
 
-        monkeypatch.setattr(mf, "_DATA_KEY", _TEST_KEY)
         scraper = mf.MangaFireScraper()
         scraper.session = _Session([_encoded(make_body())])
 
@@ -724,6 +743,230 @@ class TestMangaFireEncodedAnswers:
             body = nonce + aead.AESGCM(key).encrypt(nonce, plain, None)
 
             assert decode_api_body(body, key=key) == value
+
+
+# ─────────────────────────────────────────────────────────────────────
+# Signing keys: the site replaces them with every rebuild of its script
+# and refuses the old ones with 403 {"code": "key_retired"}. Reading them
+# runs that script in a browser, so only the live check covers it; these
+# tests stop at ``read_site_keys`` / ``_run_key_script``.
+# ─────────────────────────────────────────────────────────────────────
+
+_KEY_SCRIPT = "https://s.example/build/assets/polyfill-abc_12-X.js"
+_HOME_PAGE = (
+    '<link rel="modulepreload" href="https://s.example/build/assets/main-1.js" />'
+    f'<link rel="modulepreload" as="script" href="{_KEY_SCRIPT}" />'
+    '<script type="module" src="https://s.example/build/assets/main-1.js">'
+    '</script>').encode()
+
+
+def _retired():
+    return _Response(status_code=403, payload={
+        "message": "This page is out of date. Reload it.",
+        "code": "key_retired"})
+
+
+@pytest.fixture(scope="module")
+def is_source_error():
+    """The live health probe's rule for errors that count against the
+    source; its helpers are not in a package, so load them by path."""
+    path = (Path(__file__).resolve().parents[2]
+            / "scrapers" / "live" / "_helpers.py")
+    spec = importlib.util.spec_from_file_location(
+        "memanga_live_helpers_mangafire", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module.is_source_error
+
+
+class TestMangaFireSiteKeys:
+    def _new_keys(self):
+        from memanga.scrapers.mangafire import SiteKeys
+
+        return SiteKeys("new", bytes(32), bytes(range(1, 33)))
+
+    def _record_reads(self, monkeypatch, result):
+        """Replace the browser step; returns the script URLs it got."""
+        from memanga.scrapers import mangafire as mf
+
+        scripts = []
+
+        def read(script_url):
+            scripts.append(script_url)
+            if isinstance(result, Exception):
+                raise result
+            return result
+
+        monkeypatch.setattr(mf, "read_site_keys", read)
+        return scripts
+
+    def _scraper(self, responses):
+        from memanga.scrapers.mangafire import MangaFireScraper
+
+        scraper = MangaFireScraper()
+        scraper.session = _Session(responses)
+        return scraper
+
+    def test_retired_key_is_replaced_and_the_call_repeated(
+            self, monkeypatch, frozen_clock):
+        """The repeated call is signed and its answer decoded with the
+        new keys, and later calls keep using them."""
+        from memanga.scrapers.mangafire import sign_api_request
+
+        new = self._new_keys()
+        scripts = self._record_reads(monkeypatch, new)
+        body = _encrypt(_deflate_raw(b'{"data": []}'), key=new.data)
+        scraper = self._scraper([
+            _retired(), _Response(content=_HOME_PAGE), _encoded(body),
+            _encoded(body),
+        ])
+
+        assert scraper.search("one piece") == []
+        assert scraper.search("one piece") == []
+
+        signed = (f"https://mangafire.to{_SEARCH_TARGET}"
+                  f"&vrf={sign_api_request(_SEARCH_TARGET, new, now=_NOW)}")
+        assert scraper.session.urls == [
+            f"https://mangafire.to{_SEARCH_TARGET}&vrf={_SEARCH_TOKEN}",
+            "https://mangafire.to/", signed, signed,
+        ]
+        assert scripts == [_KEY_SCRIPT]
+
+    @pytest.mark.parametrize("same_keys", [True, False])
+    def test_a_key_that_stays_retired_is_reported_not_looped(
+            self, monkeypatch, site_keys, same_keys):
+        from memanga.scrapers.mangafire import MangaFireTokenError
+
+        self._record_reads(
+            monkeypatch, site_keys if same_keys else self._new_keys())
+        scraper = self._scraper([
+            _retired(), _Response(content=_HOME_PAGE), _retired()])
+
+        with pytest.raises(MangaFireTokenError) as exc:
+            scraper.search("one piece")
+
+        assert "as retired" in str(exc.value)
+        assert "try again in a few minutes" in str(exc.value)
+        # Unchanged keys would only sign the same refused request again.
+        assert scraper.session.calls == (2 if same_keys else 3)
+
+    def test_first_call_reads_the_keys_once_for_all_scrapers(
+            self, monkeypatch):
+        from memanga.scrapers import mangafire as mf
+
+        monkeypatch.setattr(mf, "_site_keys", mf.SiteKeyCache())
+        scripts = self._record_reads(monkeypatch, self._new_keys())
+        first = self._scraper([_Response(content=_HOME_PAGE),
+                               _Response(payload={"data": []})])
+        second = self._scraper([_Response(payload={"data": []})])
+
+        first.search("a")
+        second.search("a")
+
+        assert scripts == [_KEY_SCRIPT]
+
+    def test_a_failed_read_is_tried_again_on_the_next_call(self, monkeypatch):
+        from memanga.scrapers import mangafire as mf
+
+        monkeypatch.setattr(mf, "_site_keys", mf.SiteKeyCache())
+        self._record_reads(monkeypatch, mf.MangaFireTokenError("no keys"))
+        scraper = self._scraper([_Response(content=_HOME_PAGE)] * 2
+                                + [_Response(payload={"data": []})])
+
+        with pytest.raises(mf.MangaFireTokenError, match="no keys"):
+            scraper.search("a")
+        self._record_reads(monkeypatch, self._new_keys())
+
+        assert scraper.search("a") == []
+
+    @pytest.mark.parametrize("home, error, match", [
+        (_Response(content=b"<html></html>"), "MangaFireTokenError",
+         "no longer names the script"),
+        (_Response(content=b"<script>window._cf_chl_opt={}</script>"),
+         "MangaFireChallengeError", "Cloudflare challenge"),
+        (_Response(status_code=404), "MangaFireError", "HTTP 404"),
+    ])
+    def test_home_page_without_the_script_is_explained(
+            self, monkeypatch, home, error, match):
+        from memanga.scrapers import mangafire as mf
+
+        monkeypatch.setattr(mf, "_site_keys", mf.SiteKeyCache())
+        scripts = self._record_reads(monkeypatch, self._new_keys())
+
+        with pytest.raises(mf.MangaFireError, match=match) as exc:
+            self._scraper([home]).search("a")
+
+        assert type(exc.value).__name__ == error
+        assert scripts == []
+
+    def _found(self, keys, **changes):
+        """What the script page reports for ``keys``."""
+        from memanga.scrapers import mangafire as mf
+
+        return {"token": mf.sign_api_request(mf._SAMPLE_TARGET, keys, now=_NOW),
+                "sign": keys.sign.hex(), "data": keys.data.hex(), **changes}
+
+    def test_reported_keys_are_accepted_when_they_reproduce_the_token(
+            self, monkeypatch, site_keys):
+        from memanga.scrapers import mangafire as mf
+
+        monkeypatch.setattr(mf, "_run_key_script",
+                            lambda script_url: self._found(site_keys))
+
+        assert mf.read_site_keys(_KEY_SCRIPT) == site_keys
+
+    @pytest.mark.parametrize("changes, match", [
+        ({"error": "TypeError: x"}, "script failed: TypeError: x"),
+        ({"token": None}, "no usable token"),
+        ({"data": None}, "two 32-byte keys"),
+        ({"sign": "00" * 32}, "signing scheme has changed"),
+    ])
+    def test_unusable_keys_are_a_token_error(
+            self, monkeypatch, site_keys, is_source_error, changes, match):
+        """The site changed, so the health probe must count it as a
+        source error."""
+        from memanga.scrapers import mangafire as mf
+
+        monkeypatch.setattr(mf, "_run_key_script",
+                            lambda script_url: self._found(site_keys, **changes))
+
+        with pytest.raises(mf.MangaFireTokenError, match=match) as exc:
+            mf.read_site_keys(_KEY_SCRIPT)
+        assert "current signing keys" in str(exc.value)
+        assert is_source_error(exc.value)
+
+    def test_browser_failure_is_kept_as_the_cause(
+            self, monkeypatch, is_source_error):
+        """A crashed browser is not the site's fault, so the health probe
+        must not count it as a source error."""
+        from playwright.sync_api import Error as PlaywrightError
+
+        from memanga.scrapers import mangafire as mf
+
+        failure = PlaywrightError("Browser closed\nCall log: ...")
+
+        def crash(script_url):
+            raise failure
+
+        monkeypatch.setattr(mf, "_run_key_script", crash)
+
+        with pytest.raises(mf.MangaFireTokenError, match="Browser closed$") as exc:
+            mf.read_site_keys(_KEY_SCRIPT)
+        assert exc.value.__cause__ is failure
+        assert not is_source_error(exc.value)
+
+    def test_missing_browser_keeps_its_own_explanation(self, monkeypatch):
+        from memanga.first_run import BrowserSetupError
+        from memanga.scrapers import mangafire as mf
+
+        def no_browser(script_url):
+            raise BrowserSetupError("run 'memanga setup' to install it")
+
+        monkeypatch.setattr(mf, "_run_key_script", no_browser)
+
+        with pytest.raises(BrowserSetupError, match="memanga setup"):
+            mf.read_site_keys(_KEY_SCRIPT)
 
 
 # ─────────────────────────────────────────────────────────────────────
