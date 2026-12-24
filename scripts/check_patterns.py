@@ -37,7 +37,8 @@ FIX = {
     "qml-guess": "a Timer or Qt.callLater guesses when something is ready; bind to the property or signal that knows",
     "comment": "say it in a name, a type or a test. Only a comment with a link to something outside this project "
                "stays; one that explains a workaround means the cause is not fixed",
-    "long-file": f"this file is over {LONG} lines; put the new code in its own module and import it",
+    "long-file": f"a new file holds at most {NEW} lines, and one over {LONG} may not grow; "
+                 "put the new code in a module of its own that does one thing",
 }
 
 
@@ -48,7 +49,7 @@ def broad(handler: ast.ExceptHandler) -> bool:
 
 
 MARKS = re.compile(r"#!|#\s*(noqa|type:|pragma|fmt:|ruff:|nosec|-\*-)|//\s*qmllint|SPDX|Copyright")
-QML_TEXT = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|(//[^\n]*|/\*.*?\*/)', re.DOTALL)
+QML_TEXT = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|`(?:\\.|[^`\\])*`|(//[^\n]*|/\*.*?\*/)', re.DOTALL)
 
 
 def comment_lines(text: str, path: str) -> list[tuple[int, str]]:
@@ -104,6 +105,7 @@ def wrong_way(name: str, path: str) -> bool:
 
 
 def count(text: str, path: str) -> dict[str, int]:
+    text = text.removeprefix("\ufeff")
     if path.endswith(".qml"):
         return {"qml-guess": len(re.findall(r"\bTimer\s*\{|\bQt\.callLater\b", text)),
                 "silenced-check": text.count("qmllint disable"), "comment": comments(text, path)}
@@ -114,9 +116,11 @@ def count(text: str, path: str) -> dict[str, int]:
         "broad-except": 0 if tests else sum(isinstance(n, ast.ExceptHandler) and broad(n) for n in nodes),
         "sleep": sum(called(n) in ("time.sleep", "sleep") for n in nodes),
         "silenced-check": sum(bool(re.search(r"#\s*(type:\s*ignore|noqa)", c)) for _, c in comment_lines(text, path)),
-        "skipped-test": sum(called(n) == "pytest.skip" for n in nodes)
-        + sum(getattr(n, "attr", "") in ("skip", "xfail") and ast.unparse(n).startswith("pytest.mark.")
-              for n in nodes),
+        "skipped-test": sum(getattr(n, "attr", "") in ("skip", "xfail") and ast.unparse(n).startswith("pytest.mark.")
+                            for n in nodes)
+        + sum(called(line.value) == "pytest.skip" for n in nodes
+              if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef))
+              for line in n.body if isinstance(line, ast.Expr)),
         "unverified-tls": sum(k.arg == "verify" and getattr(k.value, "value", None) is False
                               for n in nodes if called(n).split(".")[-1] in WEB for k in getattr(n, "keywords", [])),
         "comment": comments(text, path),
@@ -150,7 +154,7 @@ def judge(files: Files, allowed: set[tuple[str, str]] | frozenset = frozenset())
     """
     worse: list[tuple[str, str, int, int]] = []
     total: Counter[str] = Counter()
-    removed = [len((old or "").splitlines()) for old, new in files.values() if new is None]
+    lost = [len((old or "").splitlines()) - len((new or "").splitlines()) for old, new in files.values()]
     for path, (old, new) in files.items():
         if new is None:
             total.subtract(count(old or "", path))
@@ -158,8 +162,8 @@ def judge(files: Files, allowed: set[tuple[str, str]] | frozenset = frozenset())
         now, before = count(new, path), count(old, path) if old is not None else {}
         total.update({rule: now[rule] - before.get(rule, 0) for rule in now if (rule, path) not in allowed})
         for rule, was, size in compare(path, old, new):
-            renamed = rule == "long-file" and old is None and any(size <= gone + SLACK for gone in removed)
-            if not renamed and (rule, path) not in allowed:
+            moved = rule == "long-file" and old is None and any(size <= lines + SLACK for lines in lost)
+            if not moved and (rule, path) not in allowed:
                 worse.append((path, rule, was, size))
     return [f"{path}: {rule} went from {was} to {now}: {FIX[rule]}" for path, rule, was, now in worse
             if rule == "long-file" or total[rule] > 0]
@@ -183,6 +187,12 @@ def at(base: str, path: str) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
+def start(ref: str) -> str:
+    """The commit this work left `ref` at, also while a merge is being committed."""
+    merging = ["MERGE_HEAD"] if (ROOT / git("rev-parse", "--git-path", "MERGE_HEAD").strip()).is_file() else []
+    return git("merge-base", ref, "HEAD", *merging).strip()
+
+
 def changed(base: str, untracked: bool = True) -> Files:
     """Every changed Python and QML file: (text at the base, text now)."""
     kinds = ["*.py", "*.qml"]
@@ -203,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tracked", action="store_true", help="leave out files git does not know yet")
     a = parser.parse_args(argv)
     try:
-        files = changed(git("merge-base", "HEAD", a.base).strip(), untracked=not a.tracked)
+        files = changed(start(a.base), untracked=not a.tracked)
     except subprocess.CalledProcessError as error:
         print(f"Cannot compare with {a.base}: {error.stderr.strip()}")
         return 2

@@ -37,6 +37,7 @@ def patterns():
         ("tests/unit/test_x.py", "@pytest.mark.skip\ndef test_a(): ...\n", "skipped-test"),
         ("tests/unit/test_x.py", "@pytest.mark.xfail(strict=False)\ndef test_a(): ...\n", "skipped-test"),
         ("tests/unit/test_x.py", "pytestmark = pytest.mark.skip\n", "skipped-test"),
+        ("tests/unit/test_x.py", "def test_a():\n    pytest.skip('later')\n", "skipped-test"),
         ("memanga/gui/qml/A.qml", "Item {} /* wait */\n", "comment"),
         ("memanga/gui/qml/A.qml", "Timer { interval: 100 }\n", "qml-guess"),
         ("memanga/gui/qml/A.qml", "Item {\n    // wait\n}\n", "comment"),
@@ -61,7 +62,10 @@ def test_a_new_bad_pattern_is_named_with_its_fix(patterns, path, text, rule):
         ("tests/unit/test_x.py", SWALLOWED),
         ("tests/unit/test_x.py", "@pytest.mark.skipif(os.name != 'nt', reason='x')\ndef test_a(): ...\n"),
         ("memanga/gui/qml/A.qml", "/* Qt loses the size\n   https://bugreports.qt.io/browse/QTBUG-1 */\nItem {}\n"),
+        ("tests/unit/test_x.py", "def test_a():\n    if os.name != 'nt':\n        pytest.skip('Windows only')\n"),
         ("memanga/gui/qml/A.qml", 'Text { text: "a // b /* c */" }\n'),
+        ("memanga/gui/qml/A.qml", "Text { text: `// ${name}` }\n"),
+        (CORE, "\ufeffx = 1\n"),
     ],
 )
 def test_ordinary_code_is_left_alone(patterns, path, text):
@@ -98,6 +102,14 @@ def test_a_long_file_may_be_renamed_but_not_grown_on_the_way(patterns):
     assert patterns.judge({CORE: (old, None), "memanga/other.py": (None, old)}) == []
     (said,) = patterns.judge({CORE: (old, None), "memanga/other.py": (None, old + "y = 2\n" * 31)})
     assert "memanga/other.py: long-file" in said
+
+
+def test_code_may_move_from_a_long_file_into_its_own(patterns):
+    kept, taken = "x = 1\n" * 1600, "y = 2\n" * 970
+    split = {CORE: (kept + taken, kept), "memanga/other.py": (None, taken)}
+    assert patterns.judge(split) == []
+    split["memanga/other.py"] = (None, taken + "z = 3\n" * 31)
+    assert len(patterns.judge(split)) == 1
 
 
 def test_an_exception_needs_a_reason_a_day_and_a_link(patterns):
@@ -143,6 +155,26 @@ def test_a_commit_is_not_held_up_by_a_file_outside_it(patterns, checkout):
     assert patterns.main(["--base", "base", "--tracked"]) == 0
     subprocess.run(["git", "add", "-A"], cwd=checkout, check=True)
     assert patterns.main(["--base", "base", "--tracked"]) == 1
+
+
+def test_merging_the_base_does_not_blame_the_branch_for_it(patterns, checkout):
+    def git(*args):
+        who = ["-c", "user.name=T", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", *who, *args], cwd=checkout, check=True, capture_output=True)
+
+    git("switch", "-qc", "work")
+    (checkout / "memanga/mine.py").write_text("x = 1\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "mine")
+    git("switch", "-q", "main")
+    (checkout / "memanga/theirs.py").write_text(SWALLOWED, encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "theirs")
+    git("switch", "-q", "work")
+    git("merge", "--no-commit", "--no-ff", "main")
+    assert patterns.main(["--base", "main", "--tracked"]) == 0
+    (checkout / "memanga/mine.py").write_text(SWALLOWED, encoding="utf-8")
+    assert patterns.main(["--base", "main", "--tracked"]) == 1
 
 
 def test_fewer_asks_for_an_improvement(patterns, checkout, capsys):
