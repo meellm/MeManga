@@ -66,22 +66,6 @@ jobs:
           python -m pip install --require-hashes --only-binary :all: -r "$RUNNER_TEMP/ruff.txt"
           ruff check --select E9,F63,F7,F82 --target-version py310 --output-format github .
 
-  patterns:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-      - name: No new bad patterns
-        env:
-          BASE: ${{ github.base_ref }}
-        run: python scripts/check_patterns.py --base "origin/$BASE"
-
   qmllint:
     # Every QML file lints without a warning. The backend module's type
     # information is the checked-in packaging/qmltypes copy, which a unit

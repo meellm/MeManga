@@ -61,20 +61,18 @@ def comment_lines(text: str, path: str) -> list[tuple[int, str]]:
     return [(first + n, line) for first, comment in found for n, line in enumerate(comment.splitlines())]
 
 
-def comments(text: str, path: str) -> int:
-    """Comment lines, except notes to tools and blocks that hold a link."""
-    blocks: list[list[str]] = []
-    last = -1
+def comments(text: str, path: str) -> list[int]:
+    """Lines with a comment, except notes to tools and blocks that hold a link."""
+    blocks: list[list[tuple[int, str]]] = []
     for number, line in comment_lines(text, path):
-        if number > last + 1:
+        if not blocks or number > blocks[-1][-1][0] + 1:
             blocks.append([])
-        blocks[-1].append(line)
-        last = number
-    return sum(not MARKS.search(line) for block in blocks for line in block
-               if not re.search("https?://", "".join(block)))
+        blocks[-1].append((number, line))
+    return [number for block in blocks for number, line in block
+            if not MARKS.search(line) and not re.search("https?://", "".join(line for _, line in block))]
 
 
-WEB = ("get", "post", "put", "patch", "delete", "head", "request", "stream", "Session", "Client", "AsyncClient")
+WEB = ("_request", "get", "post", "put", "patch", "delete", "head", "request", "stream", "Session", "Client", "AsyncClient")
 
 
 def called(node: ast.AST) -> str:
@@ -104,40 +102,64 @@ def wrong_way(name: str, path: str) -> bool:
             or name.startswith("PySide6") and area != "gui")
 
 
-def count(text: str, path: str) -> dict[str, int]:
+def swallows(node: ast.AST) -> bool:
+    if isinstance(node, ast.ExceptHandler):
+        return broad(node)
+    return (called(node).split(".")[-1] == "suppress"
+            and any(getattr(a, "id", "") in ("Exception", "BaseException") for a in getattr(node, "args", [])))
+
+
+def unverified(node: ast.AST) -> bool:
+    """`verify=False` in a web request, or `.verify = False` on a session."""
+    if isinstance(node, ast.Assign):
+        return (getattr(node.value, "value", None) is False
+                and any(isinstance(t, ast.Attribute) and t.attr == "verify" for t in node.targets))
+    return (called(node).split(".")[-1] in WEB
+            and any(k.arg == "verify" and getattr(k.value, "value", None) is False for k in getattr(node, "keywords", [])))
+
+
+def find(text: str, path: str) -> dict[str, list[int]]:
+    """The lines on which each pattern stands."""
     text = text.removeprefix("\ufeff")
     if path.endswith(".qml"):
-        return {"qml-guess": len(re.findall(r"\bTimer\s*\{|\bQt\.callLater\b", text)),
-                "silenced-check": text.count("qmllint disable"), "comment": comments(text, path)}
-    tree = ast.parse(text, path)
-    nodes = list(ast.walk(tree))
-    tests = path.startswith("tests/")
-    return {
-        "broad-except": 0 if tests else sum(isinstance(n, ast.ExceptHandler) and broad(n) for n in nodes),
-        "sleep": sum(called(n) in ("time.sleep", "sleep") for n in nodes),
-        "silenced-check": sum(bool(re.search(r"#\s*(type:\s*ignore|noqa)", c)) for _, c in comment_lines(text, path)),
-        "skipped-test": sum(getattr(n, "attr", "") in ("skip", "xfail") and ast.unparse(n).startswith("pytest.mark.")
-                            for n in nodes)
-        + sum(called(line.value) == "pytest.skip" for n in nodes
-              if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef))
-              for line in n.body if isinstance(line, ast.Expr)),
-        "unverified-tls": sum(k.arg == "verify" and getattr(k.value, "value", None) is False
-                              for n in nodes if called(n).split(".")[-1] in WEB for k in getattr(n, "keywords", [])),
+        def at_lines(pattern: str) -> list[int]:
+            return [text.count("\n", 0, m.start()) + 1 for m in re.finditer(pattern, text)]
+
+        return {"qml-guess": at_lines(r"\bTimer\s*\{|\bQt\.callLater\b"),
+                "silenced-check": at_lines("qmllint disable"), "comment": comments(text, path)}
+    nodes = [n for n in ast.walk(ast.parse(text, path)) if hasattr(n, "lineno") or isinstance(n, ast.Module)]
+    bodies = [n.body for n in nodes if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef))]
+    silencer = re.compile(r"#\s*(type:\s*ignore|(ruff:\s*)?noqa)")
+    found = {
+        "broad-except": [] if path.startswith("tests/") else [n.lineno for n in nodes if swallows(n)],
+        "sleep": [n.lineno for n in nodes if called(n) in ("time.sleep", "sleep")],
+        "silenced-check": [number for number, line in comment_lines(text, path) if silencer.search(line)],
+        "skipped-test": [n.lineno for n in nodes if getattr(n, "attr", "") in ("skip", "xfail")
+                         and ast.unparse(n).startswith("pytest.mark.")]
+        + [line.lineno for body in bodies for line in body
+           if isinstance(line, ast.Expr) and called(line.value) == "pytest.skip"],
+        "unverified-tls": [n.lineno for n in nodes if unverified(n)],
         "comment": comments(text, path),
-        "wrong-way-import": sum(wrong_way(name, path) for n in nodes for name in imported(n, path)),
+        "wrong-way-import": [n.lineno for n in nodes for name in imported(n, path) if wrong_way(name, path)],
     }
+    return {rule: sorted(lines) for rule, lines in found.items()}
 
 
-def compare(path: str, old: str | None, new: str) -> list[tuple[str, int, int]]:
-    """Rules this change makes worse, with the counts."""
-    now = count(new, path)
-    before = count(old, path) if old is not None else dict.fromkeys(now, 0)
-    worse = [(rule, before[rule], now[rule]) for rule in now if now[rule] > before[rule]]
+def places(text: str, path: str) -> dict[str, list[tuple[int, str]]]:
+    """Each pattern's lines, with what tells one from another: the line and its two neighbours."""
+    lines = ["", *(line.strip() for line in text.split("\n")), ""]
+    return {rule: [(n, "\n".join(lines[n - 1:n + 2])) for n in found] for rule, found in find(text, path).items()}
+
+
+def too_long(path: str, old: str | None, new: str, lost: list[int]) -> tuple[int, int] | None:
+    """(lines before, lines now) of a file that is new or grew past its limit."""
     size, was = len(new.splitlines()), len((old or "").splitlines())
-    if not path.startswith("tests/"):
-        if old is None and size > NEW or was > LONG and size > was + SLACK:
-            worse.append(("long-file", was, size))
-    return worse
+    if path.startswith("tests/"):
+        return None
+    if old is None:
+        moved = any(size <= lines + SLACK for lines in lost)
+        return (was, size) if size > NEW and not moved else None
+    return (was, size) if size > LONG and size > was + SLACK else None
 
 
 def exceptions(text: str, today: str) -> set[tuple[str, str]]:
@@ -150,30 +172,47 @@ def exceptions(text: str, today: str) -> set[tuple[str, str]]:
 def judge(files: Files, allowed: set[tuple[str, str]] | frozenset = frozenset()) -> list[str]:
     """Complaints about {path: (old text or None, new text or None)}.
 
-    A rule fails only when the whole change adds to it, so moved code is not new.
+    A file is looked at when it holds more of a pattern than before. What disappeared from
+    another file pays for the same lines here, once, so moved code is not new. A swap inside
+    one file passes, and a moved line whose neighbours changed counts as new.
     """
-    worse: list[tuple[str, str, int, int]] = []
-    total: Counter[str] = Counter()
+    held = {path: (places(old or "", path), places(new or "", path)) for path, (old, new) in files.items()}
+    gone: Counter[tuple[str, str]] = Counter()
+    for before, now in held.values():
+        for rule in now:
+            gone += Counter((rule, key) for _, key in before[rule]) - Counter((rule, key) for _, key in now[rule])
+    said = []
+    for path, (before, now) in held.items():
+        for rule, found in now.items():
+            rise = len(found) - len(before[rule])
+            if rise <= 0 or (rule, path) in allowed:
+                continue
+            known = Counter(key for _, key in before[rule])
+            added = []
+            for line, key in found:
+                if known[key]:
+                    known[key] -= 1
+                elif gone[rule, key]:
+                    gone[rule, key] -= 1
+                    rise -= 1
+                else:
+                    added.append(line)
+            if rise > 0:
+                where = f"line{'s' * (len(added) > 1)} {', '.join(map(str, added))}"
+                said.append(f"{path}: {rule} went from {len(before[rule])} to {len(found)} ({where}): {FIX[rule]}")
     lost = [len((old or "").splitlines()) - len((new or "").splitlines()) for old, new in files.values()]
     for path, (old, new) in files.items():
-        if new is None:
-            total.subtract(count(old or "", path))
-            continue
-        now, before = count(new, path), count(old, path) if old is not None else {}
-        total.update({rule: now[rule] - before.get(rule, 0) for rule in now if (rule, path) not in allowed})
-        for rule, was, size in compare(path, old, new):
-            moved = rule == "long-file" and old is None and any(size <= lines + SLACK for lines in lost)
-            if not moved and (rule, path) not in allowed:
-                worse.append((path, rule, was, size))
-    return [f"{path}: {rule} went from {was} to {now}: {FIX[rule]}" for path, rule, was, now in worse
-            if rule == "long-file" or total[rule] > 0]
+        grown = too_long(path, old, new, lost) if new is not None else None
+        if grown and ("long-file", path) not in allowed:
+            said.append(f"{path}: long-file went from {grown[0]} to {grown[1]}: {FIX['long-file']}")
+    return said
 
 
 def totals(files: Files, side: int) -> Counter[str]:
     """How many of each pattern the changed files hold before (0) or after (1)."""
     found: Counter[str] = Counter()
     for path, pair in files.items():
-        found.update(count(pair[side] or "", path))
+        found.update({rule: len(lines) for rule, lines in find(pair[side] or "", path).items()})
     return found
 
 

@@ -451,9 +451,12 @@ def test_lint_installs_ruff_from_its_hashed_wheel(ci):
     assert "ruff check" in run
 
 
-def test_pull_requests_are_compared_with_their_base(ci):
-    job = ci["jobs"]["patterns"]
-    assert job["if"] == "github.event_name == 'pull_request'"
+def test_every_pull_request_is_compared_with_its_base():
+    workflow = _load("patterns.yml")
+    assert _triggers(workflow) == {"pull_request": None}
+    assert workflow["permissions"] == {"contents": "read"}
+    job = workflow["jobs"]["patterns"]
+    assert job["timeout-minutes"] == 5
     checkout, _, check = job["steps"]
     assert checkout["with"]["fetch-depth"] == 0
     assert check["run"] == 'python scripts/check_patterns.py --base "origin/$BASE"'

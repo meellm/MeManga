@@ -29,7 +29,12 @@ def patterns():
         (CORE, "import time\ntime.sleep(1)\n", "sleep"),
         (CORE, "x = 1  # noqa: E501\n", "silenced-check"),
         (CORE, "x = 1  # type: ignore[assignment]\n", "silenced-check"),
+        (CORE, "with contextlib.suppress(Exception):\n    work()\n", "broad-except"),
+        (CORE, "with suppress(OSError, BaseException):\n    work()\n", "broad-except"),
+        (CORE, "# ruff: noqa\nx = 1\n", "silenced-check"),
         (CORE, "requests.get(url, verify=False)\n", "unverified-tls"),
+        (CORE, "self._request(url, verify=False)\n", "unverified-tls"),
+        (CORE, "self.session.verify = False\n", "unverified-tls"),
         (CORE, "from .gui import window\n", "wrong-way-import"),
         (CORE, "from PySide6.QtCore import QObject\n", "wrong-way-import"),
         ("memanga/gui/workers.py", "from ..cli import main\n", "wrong-way-import"),
@@ -58,6 +63,8 @@ def test_a_new_bad_pattern_is_named_with_its_fix(patterns, path, text, rule):
         (CORE, "# https://bugs.python.org/issue1\nx = 1\n"),
         (CORE, "text = '# noqa and # a comment'\n"),
         (CORE, "client.login(user, verify=False)\n"),
+        (CORE, "self.session.verify = True\n"),
+        (CORE, "with contextlib.suppress(OSError):\n    work()\n"),
         ("memanga/gui/workers.py", "from PySide6.QtCore import QObject\nfrom ..state import State\n"),
         ("tests/unit/test_x.py", SWALLOWED),
         ("tests/unit/test_x.py", "@pytest.mark.skipif(os.name != 'nt', reason='x')\ndef test_a(): ...\n"),
@@ -88,6 +95,25 @@ def test_moved_code_is_not_new(patterns):
     moved = {CORE: (SWALLOWED, "x = 1\n"), "memanga/other.py": (None, SWALLOWED)}
     assert patterns.judge(moved) == []
     assert patterns.judge({CORE: (SWALLOWED, None), "memanga/other.py": (None, SWALLOWED)}) == []
+
+
+def test_removed_code_does_not_pay_for_other_code(patterns):
+    source = SWALLOWED.replace("work()", "fetch()")
+    (said,) = patterns.judge({"memanga/old.py": (source, None), CORE: ("x = 1\n", "x = 1\n" + SWALLOWED)})
+    assert said.startswith(f"{CORE}: broad-except went from 0 to 1 (line 4): ")
+
+
+def test_one_removal_pays_for_one_copy(patterns):
+    once = {"memanga/old.py": (SWALLOWED, None), "memanga/a.py": (None, SWALLOWED)}
+    assert patterns.judge(once) == []
+    assert len(patterns.judge({**once, "memanga/b.py": (None, SWALLOWED)})) == 1
+
+
+def test_a_file_may_not_cross_the_limit_unseen(patterns):
+    old = "x = 1\n" * 1378
+    assert patterns.judge({CORE: (old, "x = 1\n" * 1500)}) == []
+    (said,) = patterns.judge({CORE: (old, "x = 1\n" * 1900)})
+    assert "long-file went from 1378 to 1900" in said
 
 
 def test_a_long_file_may_not_grow_much(patterns):
