@@ -1,6 +1,6 @@
 """Bad patterns may shrink but not grow.
 
-    python scripts/check_patterns.py [--base REF] [--fewer]
+    python scripts/check_patterns.py [--base REF] [--fewer] [--tracked]
 
 Compares the files changed since REF (default: origin/main) with what they were
 there. Old code is left alone; a change fails only for what it adds, and code that
@@ -47,28 +47,30 @@ def broad(handler: ast.ExceptHandler) -> bool:
     return wide and not any(isinstance(n, ast.Raise) for n in ast.walk(handler))
 
 
-MARKS = re.compile(r"#!|#\s*(noqa|type:|pragma|fmt:|ruff:|nosec|-\*-)|//\s*qmllint|https?://|SPDX|Copyright")
+MARKS = re.compile(r"#!|#\s*(noqa|type:|pragma|fmt:|ruff:|nosec|-\*-)|//\s*qmllint|SPDX|Copyright")
+QML_TEXT = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|(//[^\n]*|/\*.*?\*/)', re.DOTALL)
 
 
-def comment_lines(text: str) -> list[tuple[int, str]]:
-    """(line, comment) for every Python comment; text inside strings is none."""
-    tokens = tokenize.generate_tokens(io.StringIO(text).readline)
-    return [(t.start[0], t.string) for t in tokens if t.type == tokenize.COMMENT]
+def comment_lines(text: str, path: str) -> list[tuple[int, str]]:
+    """(line, comment) for every line of every comment; text inside strings is none."""
+    if not path.endswith(".qml"):
+        tokens = tokenize.generate_tokens(io.StringIO(text).readline)
+        return [(t.start[0], t.string) for t in tokens if t.type == tokenize.COMMENT]
+    found = [(text.count("\n", 0, m.start()) + 1, m[1]) for m in QML_TEXT.finditer(text) if m[1]]
+    return [(first + n, line) for first, comment in found for n, line in enumerate(comment.splitlines())]
 
 
 def comments(text: str, path: str) -> int:
-    """Comment blocks without a link. Lines that follow each other are one."""
-    if path.endswith(".qml"):
-        lines = [(n, line) for n, line in enumerate(text.splitlines(), 1) if re.search(r"(^|\s)//|^\s*/\*", line)]
-    else:
-        lines = comment_lines(text)
-    blocks: list[tuple[int, str]] = []
-    for number, line in lines:
-        if blocks and blocks[-1][0] == number - 1:
-            blocks[-1] = (number, blocks[-1][1] + line)
-        else:
-            blocks.append((number, line))
-    return sum(not MARKS.search(block) for _, block in blocks)
+    """Comment lines, except notes to tools and blocks that hold a link."""
+    blocks: list[list[str]] = []
+    last = -1
+    for number, line in comment_lines(text, path):
+        if number > last + 1:
+            blocks.append([])
+        blocks[-1].append(line)
+        last = number
+    return sum(not MARKS.search(line) for block in blocks for line in block
+               if not re.search("https?://", "".join(block)))
 
 
 WEB = ("get", "post", "put", "patch", "delete", "head", "request", "stream", "Session", "Client", "AsyncClient")
@@ -105,16 +107,16 @@ def count(text: str, path: str) -> dict[str, int]:
     if path.endswith(".qml"):
         return {"qml-guess": len(re.findall(r"\bTimer\s*\{|\bQt\.callLater\b", text)),
                 "silenced-check": text.count("qmllint disable"), "comment": comments(text, path)}
-    tree = ast.parse(text)
+    tree = ast.parse(text, path)
     nodes = list(ast.walk(tree))
     tests = path.startswith("tests/")
     return {
         "broad-except": 0 if tests else sum(isinstance(n, ast.ExceptHandler) and broad(n) for n in nodes),
         "sleep": sum(called(n) in ("time.sleep", "sleep") for n in nodes),
-        "silenced-check": sum(bool(re.search(r"#\s*(type:\s*ignore|noqa)", c)) for _, c in comment_lines(text)),
+        "silenced-check": sum(bool(re.search(r"#\s*(type:\s*ignore|noqa)", c)) for _, c in comment_lines(text, path)),
         "skipped-test": sum(called(n) == "pytest.skip" for n in nodes)
-        + sum(ast.unparse(d).startswith(("pytest.mark.skip", "pytest.mark.xfail"))
-              for n in nodes for d in getattr(n, "decorator_list", [])),
+        + sum(getattr(n, "attr", "") in ("skip", "xfail") and ast.unparse(n).startswith("pytest.mark.")
+              for n in nodes),
         "unverified-tls": sum(k.arg == "verify" and getattr(k.value, "value", None) is False
                               for n in nodes if called(n).split(".")[-1] in WEB for k in getattr(n, "keywords", [])),
         "comment": comments(text, path),
@@ -181,11 +183,12 @@ def at(base: str, path: str) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
-def changed(base: str) -> Files:
+def changed(base: str, untracked: bool = True) -> Files:
     """Every changed Python and QML file: (text at the base, text now)."""
     kinds = ["*.py", "*.qml"]
     names = git("diff", "-z", "--name-only", "--no-renames", base, "--", *kinds)
-    names += git("ls-files", "-z", "--others", "--exclude-standard", "--", *kinds)
+    if untracked:
+        names += git("ls-files", "-z", "--others", "--exclude-standard", "--", *kinds)
     out: Files = {}
     for path in sorted(set(filter(None, names.split("\0")))):
         file = ROOT / path
@@ -197,9 +200,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Refuse bad patterns that a change adds.")
     parser.add_argument("--base", default="origin/main", help="what to compare with (default: origin/main)")
     parser.add_argument("--fewer", action="store_true", help="the change must also remove some")
+    parser.add_argument("--tracked", action="store_true", help="leave out files git does not know yet")
     a = parser.parse_args(argv)
     try:
-        files = changed(git("merge-base", "HEAD", a.base).strip())
+        files = changed(git("merge-base", "HEAD", a.base).strip(), untracked=not a.tracked)
     except subprocess.CalledProcessError as error:
         print(f"Cannot compare with {a.base}: {error.stderr.strip()}")
         return 2
@@ -208,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
         said = judge(files, allowed)
         before, after = totals(files, 0), totals(files, 1)
     except SyntaxError as error:
-        print(f"Cannot read a changed file: {error}")
+        print(f"Cannot read {error.filename}, line {error.lineno}: {error.msg}")
         return 1
     if a.fewer and not said and not any(after[rule] < before[rule] for rule in before):
         said = ["this change removes none of the patterns it was meant to reduce"]

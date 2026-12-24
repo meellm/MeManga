@@ -35,6 +35,9 @@ def patterns():
         ("memanga/gui/workers.py", "from ..cli import main\n", "wrong-way-import"),
         (CORE, "# Add one.\nx = 1\n", "comment"),
         ("tests/unit/test_x.py", "@pytest.mark.skip\ndef test_a(): ...\n", "skipped-test"),
+        ("tests/unit/test_x.py", "@pytest.mark.xfail(strict=False)\ndef test_a(): ...\n", "skipped-test"),
+        ("tests/unit/test_x.py", "pytestmark = pytest.mark.skip\n", "skipped-test"),
+        ("memanga/gui/qml/A.qml", "Item {} /* wait */\n", "comment"),
         ("memanga/gui/qml/A.qml", "Timer { interval: 100 }\n", "qml-guess"),
         ("memanga/gui/qml/A.qml", "Item {\n    // wait\n}\n", "comment"),
         ("memanga/new.py", "x = 1\n" * 801, "long-file"),
@@ -56,6 +59,9 @@ def test_a_new_bad_pattern_is_named_with_its_fix(patterns, path, text, rule):
         (CORE, "client.login(user, verify=False)\n"),
         ("memanga/gui/workers.py", "from PySide6.QtCore import QObject\nfrom ..state import State\n"),
         ("tests/unit/test_x.py", SWALLOWED),
+        ("tests/unit/test_x.py", "@pytest.mark.skipif(os.name != 'nt', reason='x')\ndef test_a(): ...\n"),
+        ("memanga/gui/qml/A.qml", "/* Qt loses the size\n   https://bugreports.qt.io/browse/QTBUG-1 */\nItem {}\n"),
+        ("memanga/gui/qml/A.qml", 'Text { text: "a // b /* c */" }\n'),
     ],
 )
 def test_ordinary_code_is_left_alone(patterns, path, text):
@@ -65,6 +71,13 @@ def test_ordinary_code_is_left_alone(patterns, path, text):
 def test_old_patterns_stay_until_someone_removes_them(patterns):
     assert patterns.judge({CORE: (SWALLOWED, SWALLOWED + "x = 1\n")}) == []
     assert patterns.judge({CORE: (SWALLOWED, SWALLOWED * 2)}) != []
+
+
+@pytest.mark.parametrize(("path", "mark"), [(CORE, "#"), ("memanga/gui/qml/A.qml", "//")])
+def test_a_comment_beside_an_old_one_is_new(patterns, path, mark):
+    old = f"{mark} an old note\n"
+    (said,) = patterns.judge({path: (old, f"{mark} HACK\n{old}")})
+    assert "comment went from 1 to 2" in said
 
 
 def test_moved_code_is_not_new(patterns):
@@ -124,6 +137,14 @@ def test_the_command_reads_committed_changed_and_new_files(patterns, checkout, c
     assert "memanga/new.py: sleep went from 0 to 1" in capsys.readouterr().out
 
 
+def test_a_commit_is_not_held_up_by_a_file_outside_it(patterns, checkout):
+    (checkout / "memanga/scratch.py").write_text(SWALLOWED, encoding="utf-8")
+    assert patterns.main(["--base", "base"]) == 1
+    assert patterns.main(["--base", "base", "--tracked"]) == 0
+    subprocess.run(["git", "add", "-A"], cwd=checkout, check=True)
+    assert patterns.main(["--base", "base", "--tracked"]) == 1
+
+
 def test_fewer_asks_for_an_improvement(patterns, checkout, capsys):
     (checkout / "memanga/new.py").write_text("x = 1\n", encoding="utf-8")
     assert patterns.main(["--base", "base", "--fewer"]) == 1
@@ -140,4 +161,4 @@ def test_an_unknown_base_is_not_a_pass(patterns, checkout, capsys):
 def test_a_file_that_does_not_parse_is_not_a_pass(patterns, checkout, capsys):
     (checkout / CORE).write_text("def (\n", encoding="utf-8")
     assert patterns.main(["--base", "base"]) == 1
-    assert "Cannot read a changed file" in capsys.readouterr().out
+    assert f"Cannot read {CORE}, line 1" in capsys.readouterr().out

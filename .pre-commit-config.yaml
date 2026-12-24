@@ -50,7 +50,7 @@ repos:
         files: ^(memanga/.*\.pyi?|pyproject\.toml)$
       - id: check-patterns
         name: no new bad patterns
-        entry: python scripts/check_patterns.py
+        entry: python scripts/check_patterns.py --tracked
         language: system
         pass_filenames: false
         types_or: [python, qml]
