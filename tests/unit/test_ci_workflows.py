@@ -451,6 +451,15 @@ def test_lint_installs_ruff_from_its_hashed_wheel(ci):
     assert "ruff check" in run
 
 
+def test_pull_requests_are_compared_with_their_base(ci):
+    job = ci["jobs"]["patterns"]
+    assert job["if"] == "github.event_name == 'pull_request'"
+    checkout, _, check = job["steps"]
+    assert checkout["with"]["fetch-depth"] == 0
+    assert check["run"] == 'python scripts/check_patterns.py --base "origin/$BASE"'
+    assert check["env"] == {"BASE": "${{ github.base_ref }}"}
+
+
 def test_package_job_builds_checks_and_starts_the_wheel(ci):
     runs = "\n".join(_runs(ci["jobs"]["package"]))
     for command in ('"build==', "pyproject-build --outdir dist .",
