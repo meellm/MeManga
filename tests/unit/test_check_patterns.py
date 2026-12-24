@@ -80,6 +80,13 @@ def test_a_long_file_may_not_grow_much(patterns):
     assert "long-file went from 1600 to 1631" in said
 
 
+def test_a_long_file_may_be_renamed_but_not_grown_on_the_way(patterns):
+    old = "x = 1\n" * 1600
+    assert patterns.judge({CORE: (old, None), "memanga/other.py": (None, old)}) == []
+    (said,) = patterns.judge({CORE: (old, None), "memanga/other.py": (None, old + "y = 2\n" * 31)})
+    assert "memanga/other.py: long-file" in said
+
+
 def test_an_exception_needs_a_reason_a_day_and_a_link(patterns):
     head = "rule\tpath\treason\tlast day\tapproved at\n"
     link = "https://github.com/meellm/MeManga/pull/1"

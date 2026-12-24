@@ -148,13 +148,17 @@ def judge(files: Files, allowed: set[tuple[str, str]] | frozenset = frozenset())
     """
     worse: list[tuple[str, str, int, int]] = []
     total: Counter[str] = Counter()
+    removed = [len((old or "").splitlines()) for old, new in files.values() if new is None]
     for path, (old, new) in files.items():
         if new is None:
             total.subtract(count(old or "", path))
             continue
         now, before = count(new, path), count(old, path) if old is not None else {}
         total.update({rule: now[rule] - before.get(rule, 0) for rule in now if (rule, path) not in allowed})
-        worse += [(path, *row) for row in compare(path, old, new) if (row[0], path) not in allowed]
+        for rule, was, size in compare(path, old, new):
+            renamed = rule == "long-file" and old is None and any(size <= gone + SLACK for gone in removed)
+            if not renamed and (rule, path) not in allowed:
+                worse.append((path, rule, was, size))
     return [f"{path}: {rule} went from {was} to {now}: {FIX[rule]}" for path, rule, was, now in worse
             if rule == "long-file" or total[rule] > 0]
 
