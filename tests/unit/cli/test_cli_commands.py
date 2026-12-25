@@ -7568,7 +7568,7 @@ class TestCheckModes:
         self._stdin(monkeypatch, False)
         assert run_cli("check", "Alpha", "--from", "3", "--download") == 0
         assert calls["check_kwargs"] == [
-            dict(from_chapter=3.0, force_suspicious=False)]
+            dict(from_chapter=3.0, force_suspicious=False, report={})]
 
     @pytest.mark.parametrize("flags, message", [
         (["--from", "20", "--to", "10"], "--to 10 is below --from 20"),
