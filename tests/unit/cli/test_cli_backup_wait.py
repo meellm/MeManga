@@ -77,6 +77,28 @@ def test_a_backup_whose_wait_is_over_is_not_waiting(check):
     assert "only on" not in said and "not used yet" not in said
 
 
+def test_chapters_found_on_different_days_name_the_first_and_the_last_day(check):
+    check(unreachable, listing("1"))
+    begun = datetime.now() - timedelta(days=1)
+    seen_first(begun)
+    said = check(unreachable, listing("1", "2"))
+    first, last = begun + timedelta(days=2), datetime.now() + timedelta(days=2)
+    assert f"2 new chapter(s) only on {BACKUP}; used from {first:%Y-%m-%d %H:%M}, the last from {last:%Y-%m-%d}" in said
+
+
+def test_a_dry_run_names_no_day_for_a_wait_it_does_not_start(check):
+    said = check(unreachable, listing("1", "2"), "--dry-run")
+    assert f"2 new chapter(s) only on {BACKUP}; --dry-run does not start the wait of 2 of them" in said
+    assert "used from" not in said
+
+
+def test_a_dry_run_still_names_the_day_of_a_wait_that_runs(check):
+    assert "the last from" not in check(unreachable, listing("1"))
+    said = check(unreachable, listing("1", "2"), "--dry-run")
+    assert "used from" in said and "the last from" not in said
+    assert "does not start the wait of 1 of them" in said
+
+
 def test_part_of_a_day_waits_the_whole_day(check):
     check(unreachable, listing("1"), delay=1.5)
     seen_first(datetime.now() - timedelta(days=1, hours=13))

@@ -18,7 +18,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional
 
 from rich.console import Console
@@ -1774,10 +1774,16 @@ def _check_summary_line(dry_run, checked, new, downloaded, failed,
 
 def _waiting_line(waiting, main_source: str) -> str:
     """Which chapters only a backup has, and from when `check` takes them."""
-    ready = waiting["ready"]
-    when = f"from {ready:%Y-%m-%d %H:%M}" if ready > datetime.now() else "at the next check"
-    return (f"{waiting['count']} new chapter(s) only on {', '.join(waiting['sources'])}; "
-            f"used {when} unless {main_source} gets them first")
+    line = f"{waiting['count']} new chapter(s) only on {', '.join(waiting['sources'])}"
+    ready, last = waiting["ready"], waiting["last"]
+    if ready:
+        when = f"from {ready:%Y-%m-%d %H:%M}" if ready > datetime.now() else "at the next check"
+        if last - ready > timedelta(minutes=1):
+            when += f", the last from {last:%Y-%m-%d %H:%M},"
+        line += f"; used {when} unless {main_source} gets them first"
+    if waiting["unstarted"]:
+        line += f"; --dry-run does not start the wait of {waiting['unstarted']} of them"
+    return line
 
 
 def _warn_deferred(count: int, hosts) -> None:
