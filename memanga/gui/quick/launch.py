@@ -429,7 +429,7 @@ def tell_last_save_failure(services: runtime.Services, warn=None) -> str:
 
             warn = QMessageBox.warning
         warn(None, "MeManga", text)
-    except Exception:
+    except (ImportError, RuntimeError):
         logger.exception("The failed last save could not be told")
         return ""
     return text
@@ -461,9 +461,8 @@ class DrawWatch(QObject):
         logger.error("The window cannot draw (%s): %s", getattr(error, "name", error), message)
         try:
             mark_started(self._settings)
-        except Exception:
-            logger.exception("The title bar's start marker could not be cleared")
-        self._quit(1)
+        finally:
+            self._quit(1)
 
 
 def log_qt_message(kind, context, text) -> None:
@@ -555,10 +554,12 @@ def _run(qapp, config, state, explicit_config_dir) -> int | None:
         # exists. The frame stops following it first.
         flow = services.close_flow
         close_services(services, state_left_unsaved=bool(flow and flow.state_left_unsaved))
-        tell_last_save_failure(services)
-        _dispose(engine)
-        del engine
-        runtime.uninstall()
+        try:
+            tell_last_save_failure(services)
+        finally:
+            _dispose(engine)
+            del engine
+            runtime.uninstall()
     return None if draw_watch.failed else code
 
 
