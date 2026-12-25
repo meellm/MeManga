@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 logger = logging.getLogger(__name__)
-MISTAKES = (LookupError, TypeError, AttributeError, NameError)
+MISTAKES = (KeyError, IndexError, TypeError, AttributeError, NameError)
 
 
 class SourceFailed(Exception):

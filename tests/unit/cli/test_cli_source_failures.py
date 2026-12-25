@@ -11,8 +11,10 @@ import requests
 
 from memanga import cli
 from memanga.config import Config
+from memanga.scrapers import UnsupportedSourceError
 from memanga.scrapers.base import current_request_scope
 from memanga.scrapers.failure import SourceFailed, asking
+from memanga.scrapers.mangadex import removed_group_ids
 from memanga.state import StateError
 
 URL = "https://mangadex.org/title/a/x"
@@ -42,6 +44,7 @@ def test_any_failure_of_a_source_is_one_error_with_its_cause(caplog):
 @pytest.mark.parametrize(("error", "level"), [
     (requests.ConnectionError("no network"), logging.DEBUG),
     (RuntimeError("the site says no"), logging.DEBUG),
+    (UnsupportedSourceError("example.org"), logging.DEBUG),
     (AttributeError("the page changed"), logging.INFO),
     (KeyError("chapters"), logging.INFO),
     (TypeError("a bug"), logging.INFO),
@@ -111,6 +114,17 @@ def test_a_mistake_in_our_own_setup_is_not_blamed_on_the_source(monkeypatch, con
     monkeypatch.setattr(cli, "_configure_mangadex", raising(TypeError("a mistake")))
     with pytest.raises(TypeError):
         cli._primary_chapters({"source": "mangadex.org", "url": URL})
+
+
+@pytest.mark.parametrize("value", [5, "a-group", {"a-group": 1}, None])
+def test_a_wrong_list_of_blocked_groups_is_ignored(config, value):
+    config.set("mangadex.removed_group_ids", value)
+    assert removed_group_ids(config) == removed_group_ids()
+
+
+def test_only_the_wrong_entries_of_a_list_are_ignored(config):
+    config.set("mangadex.removed_group_ids", ["a-group", 5, ["b-group"]])
+    assert removed_group_ids(config) == removed_group_ids() | {"a-group"}
 
 
 def test_a_retry_goes_on_after_a_listing_it_cannot_read(listing):
