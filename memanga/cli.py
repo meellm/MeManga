@@ -3786,7 +3786,8 @@ def _primary_chapters(src, with_refusal=False):
         try:
             with asking(src["source"]):
                 scraper = get_scraper(src["source"])
-                _configure_mangadex(scraper, state)
+            _configure_mangadex(scraper, state)
+            with asking(src["source"]):
                 # Reading the entries stays inside the guard: a listing whose
                 # entries are not Chapter objects (some scrapers return dicts)
                 # counts as failed, so retry still reaches the backup sources.

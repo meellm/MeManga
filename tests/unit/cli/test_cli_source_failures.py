@@ -39,6 +39,20 @@ def test_any_failure_of_a_source_is_one_error_with_its_cause(caplog):
     assert caplog.records[0].exc_info[1] is broken
 
 
+@pytest.mark.parametrize(("error", "level"), [
+    (requests.ConnectionError("no network"), logging.DEBUG),
+    (RuntimeError("the site says no"), logging.DEBUG),
+    (AttributeError("the page changed"), logging.INFO),
+    (KeyError("chapters"), logging.INFO),
+    (TypeError("a bug"), logging.INFO),
+])
+def test_a_scraper_that_trips_is_logged_louder_than_a_site_that_fails(caplog, error, level):
+    caplog.set_level(logging.DEBUG, "memanga.scrapers.failure")
+    with pytest.raises(SourceFailed), asking("example.org"):
+        raise error
+    assert [record.levelno for record in caplog.records] == [level]
+
+
 def test_an_interrupt_is_not_a_failed_source():
     with pytest.raises(KeyboardInterrupt), asking("example.org"):
         raise KeyboardInterrupt
@@ -90,6 +104,13 @@ def listing(monkeypatch, config):
 @pytest.mark.parametrize("error", FAILURES)
 def test_a_retry_goes_on_without_a_source_that_fails(listing, error):
     assert listing(raising(error)) == ({}, None)
+
+
+def test_a_mistake_in_our_own_setup_is_not_blamed_on_the_source(monkeypatch, config):
+    source(monkeypatch, get_chapters=lambda url: [])
+    monkeypatch.setattr(cli, "_configure_mangadex", raising(TypeError("a mistake")))
+    with pytest.raises(TypeError):
+        cli._primary_chapters({"source": "mangadex.org", "url": URL})
 
 
 def test_a_retry_goes_on_after_a_listing_it_cannot_read(listing):

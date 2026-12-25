@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 
 logger = logging.getLogger(__name__)
+MISTAKES = (LookupError, TypeError, AttributeError, NameError)
 
 
 class SourceFailed(Exception):
@@ -20,9 +21,14 @@ class SourceFailed(Exception):
 
 @contextmanager
 def asking(source: str) -> Iterator[None]:
-    """Turn any error inside the block into SourceFailed; its traceback goes to the debug log."""
+    """Turn any error inside the block into SourceFailed and log its traceback.
+
+    A scraper that trips over a page, or has a bug, is logged as INFO, so `-v` and a log
+    file show it. A failure of the site itself is only DEBUG.
+    """
     try:
         yield
     except Exception as error:
-        logger.debug("%s failed", source, exc_info=True)
+        level = logging.INFO if isinstance(error, MISTAKES) else logging.DEBUG
+        logger.log(level, "%s failed", source, exc_info=True)
         raise SourceFailed(f"{source}: {error}") from error
