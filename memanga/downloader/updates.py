@@ -388,7 +388,6 @@ def check_for_updates(
     
     # Process backup chapters
     now = datetime.now()
-    delay = timedelta(days=min(fallback_delay_days, LONGEST_DELAY_DAYS))
     waiting: List[Tuple[datetime, str]] = []
     for ch_num, (ch, backup_source, backup_url) in backup_chapters.items():
         # Skip if we're already downloading from primary
@@ -396,7 +395,7 @@ def check_for_updates(
             continue
         
         pending = state.get_pending_backup(title, ch_num)
-        
+        delay = timedelta(days=math.ceil(min(fallback_delay_days, LONGEST_DELAY_DAYS)))
         first_seen = datetime.fromisoformat(pending["first_seen"]) if pending else now
         if pending:
             if now - first_seen >= delay:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import types
 from datetime import datetime, timedelta
@@ -13,7 +14,6 @@ from memanga import cli
 from memanga.config import Config
 from memanga.downloader import updates
 from memanga.scrapers.base import Chapter
-from memanga.state import State
 
 MAIN, BACKUP = "mangadex.org", "mangapill.com"
 
@@ -56,12 +56,18 @@ def test_chapters_only_on_a_backup_are_named_with_their_day(check):
     assert "2 chapter(s) on a backup source are not used yet" in said
 
 
-def test_the_day_does_not_move_with_later_checks(check, isolated_home):
+def seen_first(when):
+    path = Config().config_dir / "state.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    for pending in saved["manga"]["One"]["pending_backup"].values():
+        pending["first_seen"] = when.isoformat()
+    path.write_text(json.dumps(saved), encoding="utf-8")
+
+
+def test_the_day_does_not_move_with_later_checks(check):
     check(listing("1"), listing("1", "2"))
-    state = State(config_dir=Config().config_dir)
     begun = datetime.now() - timedelta(days=1)
-    state.get_pending_backup("One", "2")["first_seen"] = begun.isoformat()
-    state.save()
+    seen_first(begun)
     assert f"used from {begun + timedelta(days=2):%Y-%m-%d %H:%M}" in check(listing("1"), listing("1", "2"))
 
 
@@ -69,6 +75,18 @@ def test_a_backup_whose_wait_is_over_is_not_waiting(check):
     check(unreachable, listing("1"), delay=0)
     said = check(unreachable, listing("1"), "--dry-run", delay=0)
     assert "only on" not in said and "not used yet" not in said
+
+
+def test_part_of_a_day_waits_the_whole_day(check):
+    check(unreachable, listing("1"), delay=1.5)
+    seen_first(datetime.now() - timedelta(days=1, hours=13))
+    assert "only on" in check(unreachable, listing("1"), delay=1.5)
+    seen_first(datetime.now() - timedelta(days=2))
+    assert "only on" not in check(unreachable, listing("1"), delay=1.5)
+
+
+def test_a_wrong_delay_does_not_stop_a_check_without_backup_chapters(check):
+    assert "No new chapters" in check(listing(), listing(), delay="soon")
 
 
 def test_without_a_delay_the_backup_is_used_at_the_next_check(check):
