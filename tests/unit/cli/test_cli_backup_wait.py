@@ -15,7 +15,7 @@ from memanga.config import Config
 from memanga.downloader import updates
 from memanga.scrapers.base import Chapter
 
-MAIN, BACKUP = "mangadex.org", "mangapill.com"
+MAIN, BACKUP, SECOND = "mangadex.org", "mangapill.com", "weebcentral.com"
 
 
 def listing(*numbers):
@@ -30,12 +30,13 @@ def unreachable(url):
 def check(monkeypatch, config, capsys):
     """Runs `memanga check` on one series and returns what it printed, in one line."""
     sources = [{"source": MAIN, "url": "https://mangadex.org/title/a/x"},
-               {"source": BACKUP, "url": "https://mangapill.com/manga/1/x"}]
+               {"source": BACKUP, "url": "https://mangapill.com/manga/1/x"},
+               {"source": SECOND, "url": "https://weebcentral.com/series/1/x"}]
 
-    def run(main, backup, *flags, delay=2):
-        config.set("manga", [{"title": "One", "mode": "manual", "sources": sources, "fallback_delay_days": delay}])
+    def run(main, backup, *flags, delay=2, second=None):
+        config.set("manga", [{"title": "One", "mode": "manual", "sources": sources[:3 if second else 2], "fallback_delay_days": delay}])
         config.save()
-        answers = {MAIN: main, BACKUP: backup}
+        answers = {MAIN: main, BACKUP: backup, SECOND: second}
         monkeypatch.setattr(updates, "get_scraper", lambda name: types.SimpleNamespace(get_chapters=answers[name]))
         monkeypatch.setattr(sys, "argv", ["memanga", "check", *flags])
         try:
@@ -98,6 +99,12 @@ def test_a_dry_run_still_names_the_day_of_a_wait_that_runs(check):
     assert f"1 new chapter(s) only on {BACKUP}; used from" in said and "the last from" not in said
     assert f"1 new chapter(s) only on {BACKUP}; a check without --dry-run starts" in said
     assert "2 chapter(s) on a backup source are not used yet" in said
+
+
+def test_chapters_on_two_backups_are_counted_once_and_name_both(check):
+    said = check(unreachable, listing("1", "2"), second=listing("2", "3"))
+    assert f"3 new chapter(s) only on {BACKUP}, {SECOND}; used from" in said
+    assert "3 chapter(s) on a backup source are not used yet" in said
 
 
 def test_part_of_a_day_waits_the_whole_day(check):
