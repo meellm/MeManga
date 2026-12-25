@@ -88,15 +88,16 @@ def test_chapters_found_on_different_days_name_the_first_and_the_last_day(check)
 
 def test_a_dry_run_names_no_day_for_a_wait_it_does_not_start(check):
     said = check(unreachable, listing("1", "2"), "--dry-run")
-    assert f"2 new chapter(s) only on {BACKUP}; --dry-run does not start the wait of 2 of them" in said
+    assert f"2 new chapter(s) only on {BACKUP}; a check without --dry-run starts their wait of 2 day(s)" in said
     assert "used from" not in said
 
 
 def test_a_dry_run_still_names_the_day_of_a_wait_that_runs(check):
     assert "the last from" not in check(unreachable, listing("1"))
     said = check(unreachable, listing("1", "2"), "--dry-run")
-    assert "used from" in said and "the last from" not in said
-    assert "does not start the wait of 1 of them" in said
+    assert f"1 new chapter(s) only on {BACKUP}; used from" in said and "the last from" not in said
+    assert f"1 new chapter(s) only on {BACKUP}; a check without --dry-run starts" in said
+    assert "2 chapter(s) on a backup source are not used yet" in said
 
 
 def test_part_of_a_day_waits_the_whole_day(check):

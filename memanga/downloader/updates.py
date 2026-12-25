@@ -109,10 +109,9 @@ def check_for_updates(
             batch record withheld by this call, or None), ``forced``
             (chapters included only because of ``force_suspicious``),
             ``waiting`` (chapters seen only on a backup whose delay has not
-            passed: their ``count``, the ``sources``, the datetimes
-            ``ready`` and ``last`` when the first and the last of them can
-            be used, and ``unstarted``, how many a dry run saw first, so
-            that their delay has not begun; else None) and
+            passed: ``days`` is that delay and ``chapters`` has for each
+            its source and the datetime it can be used, or None when a dry
+            run saw it first and began no delay; else None) and
             ``sources``: one ``{"source", "ok", "error"}`` per source tried,
             in order, also when every source failed and this raises. A
             source that answered without any chapter is not ok.
@@ -390,7 +389,7 @@ def check_for_updates(
     
     # Process backup chapters
     now = datetime.now()
-    waiting: List[Tuple[Optional[datetime], str]] = []
+    waiting: List[Tuple[str, Optional[datetime]]] = []
     for ch_num, (ch, backup_source, backup_url) in backup_chapters.items():
         # Skip if we're already downloading from primary
         if ch_num in primary_chapters:
@@ -410,16 +409,9 @@ def check_for_updates(
         elif not dry_run:
             # First time seeing this on backup, start waiting
             state.set_pending_backup(title, ch_num, backup_source, ch.url)
-        waiting.append((first_seen + delay if pending or not dry_run else None, backup_source))
+        waiting.append((backup_source, first_seen + delay if pending or not dry_run else None))
     if waiting:
-        days = [ready for ready, _ in waiting if ready]
-        report["waiting"] = {
-            "count": len(waiting),
-            "sources": sorted({source for _, source in waiting}),
-            "ready": min(days, default=None),
-            "last": max(days, default=None),
-            "unstarted": len(waiting) - len(days),
-        }
+        report["waiting"] = {"days": delay.days, "chapters": waiting}
 
     new_sorted = sorted(chapters_to_download)
     if return_all:

@@ -1772,18 +1772,21 @@ def _check_summary_line(dry_run, checked, new, downloaded, failed,
     return line
 
 
-def _waiting_line(waiting, main_source: str) -> str:
+def _waiting_lines(waiting, main_source: str) -> List[str]:
     """Which chapters only a backup has, and from when `check` takes them."""
-    line = f"{waiting['count']} new chapter(s) only on {', '.join(waiting['sources'])}"
-    ready, last = waiting["ready"], waiting["last"]
-    if ready:
-        when = f"from {ready:%Y-%m-%d %H:%M}" if ready > datetime.now() else "at the next check"
-        if last - ready > timedelta(minutes=1):
+    def found(chapters):
+        return f"{len(chapters)} new chapter(s) only on {', '.join(sorted({source for source, _ in chapters}))}; "
+
+    lines = []
+    if started := [one for one in waiting["chapters"] if one[1]]:
+        first, last = min(ready for _, ready in started), max(ready for _, ready in started)
+        when = f"from {first:%Y-%m-%d %H:%M}" if first > datetime.now() else "at the next check"
+        if last - first > timedelta(minutes=1):
             when += f", the last from {last:%Y-%m-%d %H:%M},"
-        line += f"; used {when} unless {main_source} gets them first"
-    if waiting["unstarted"]:
-        line += f"; --dry-run does not start the wait of {waiting['unstarted']} of them"
-    return line
+        lines.append(f"{found(started)}used {when} unless {main_source} gets them first")
+    if unstarted := [one for one in waiting["chapters"] if not one[1]]:
+        lines.append(f"{found(unstarted)}a check without --dry-run starts their wait of {waiting['days']} day(s)")
+    return lines
 
 
 def _warn_deferred(count: int, hosts) -> None:
@@ -2029,9 +2032,10 @@ def cmd_check(args):
                 )
 
             if waiting := report.get("waiting"):
-                total_waiting += waiting["count"]
+                total_waiting += len(waiting["chapters"])
                 main_source = _get_sources_from_manga(manga)[0]["source"]
-                console.print(f"  [yellow]└─ {_esc(_waiting_line(waiting, main_source))}[/yellow]")
+                for line in _waiting_lines(waiting, main_source):
+                    console.print(f"  [yellow]└─ {_esc(line)}[/yellow]")
 
             if not new_chapters:
                 if not suspicious and not waiting:
