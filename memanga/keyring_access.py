@@ -105,10 +105,15 @@ def call(
             raise KeyringUnanswered("an earlier keyring call has not ended")
         jobs = _state["jobs"]
         if jobs is None:
-            jobs = _state["jobs"] = queue.SimpleQueue()
-            threading.Thread(
+            jobs = queue.SimpleQueue()
+            thread = threading.Thread(
                 target=_serve, args=(jobs,), name=THREAD_NAME, daemon=True
-            ).start()
+            )
+            try:
+                thread.start()
+            except RuntimeError as refused:
+                raise KeyringFailed("no thread for the keyring") from refused
+            _state["jobs"] = jobs
         jobs.put(job)
     if not job.done.wait(seconds):
         with _lock:

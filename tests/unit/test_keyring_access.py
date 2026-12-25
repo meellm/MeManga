@@ -148,6 +148,20 @@ def test_an_exit_on_the_keyring_thread_is_not_a_keyring_error(gated):
         keyring_access.get_password("memanga", "app_password", wait=30)
 
 
+def test_a_thread_that_cannot_start_fails_this_call_only(gated, monkeypatch):
+    gated.gated = False
+    monkeypatch.setitem(keyring_access._state, "jobs", None)
+
+    def refuse(self):
+        raise RuntimeError("can't start new thread")
+    with monkeypatch.context() as patch:
+        patch.setattr(threading.Thread, "start", refuse)
+        with pytest.raises(keyring_access.KeyringFailed) as raised:
+            keyring_access.get_password("memanga", "app_password", wait=30)
+        assert raised.value.locked is False
+    assert keyring_access.set_password("memanga", "app_password", "pw", wait=5) == "pw"
+
+
 def test_the_keyring_thread_never_holds_the_process(gated):
     gated.gated = False
     keyring_access.get_password("memanga", "app_password", wait=30)
