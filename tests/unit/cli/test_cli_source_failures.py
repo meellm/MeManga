@@ -78,8 +78,11 @@ def listing(monkeypatch, config):
 
     def ask(get_chapters):
         source(monkeypatch, get_chapters=get_chapters)
-        monkeypatch.setattr(cli, "_configure_mangadex", lambda scraper, state: None)
-        return cli._primary_chapters({"source": "mangadex.org", "url": URL}, with_refusal=True)
+        configured = []
+        monkeypatch.setattr(cli, "_configure_mangadex", lambda scraper, state: configured.append(scraper))
+        found = cli._primary_chapters({"source": "mangadex.org", "url": URL}, with_refusal=True)
+        assert len(configured) == 1
+        return found
 
     return ask
 
