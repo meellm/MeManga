@@ -51,7 +51,7 @@ from .persist import SaveError
 from .process_lock import (LOCK_FILENAME, ConfigDirBusy, ConfigDirLock,
                            ConfigDirLockError)
 from .chapters import ChapterWithSource, chapter_order_key, chapter_sort_key, chapter_value
-from .state import State
+from .state import State, StateError
 from .downloader import DEFAULT_FALLBACK_DELAY_DAYS, DEFAULT_PAGE_RETRIES, check_for_updates, download_chapter, get_supported_sources, DownloaderError, restart_browsers, _find_chapter_on_backup, _get_sources_from_manga, _configure_mangadex
 from .downloader.errors import SourceUnavailableError
 from .downloader.sources import manga_has_source
@@ -59,6 +59,7 @@ from .trackers.model import PROVIDERS, manga_bindings
 from .scrapers import UnsupportedSourceError, get_scraper
 from .scrapers.catalog import source_catalog, source_coverage
 from .search import compute_search_sources, probe_chapter_counts, sweep
+from .source_failure import SourceFailed, asking
 from .email_settings import (EmailSettings, kindle_scope, manga_sends_to_kindle,
                              proposed_kindle_scope)
 from .emailer import (TEST_DELIVERY_NOTE, EmailError, email_size_limit,
@@ -788,12 +789,12 @@ def cmd_add(args):
     # Try to fetch cover URL from the manga page
     if source_ok:
         try:
-            scraper = get_scraper(source)
-            cover_url = scraper.get_cover_url(url)
-            if cover_url:
-                manga_entry["cover_url"] = cover_url
-        except Exception:
-            pass
+            with asking(source):
+                cover_url = get_scraper(source).get_cover_url(url)
+        except SourceFailed:
+            cover_url = None
+        if cover_url:
+            manga_entry["cover_url"] = cover_url
 
     manga_list = config.get("manga", [])
 
@@ -3788,15 +3789,17 @@ def _primary_chapters(src, with_refusal=False):
     chapters = {}
     with request_scope() as scope:
         try:
-            scraper = get_scraper(src["source"])
+            with asking(src["source"]):
+                scraper = get_scraper(src["source"])
             _configure_mangadex(scraper, state)
-            # Reading the entries stays inside the guard: a listing whose
-            # entries are not Chapter objects (some scrapers return dicts)
-            # counts as failed, so retry still reaches the backup sources.
-            for ch in scraper.get_chapters(src["url"]):
-                # The first listing of a number wins, as before.
-                chapters.setdefault(ch.number, ch)
-        except Exception:
+            with asking(src["source"]):
+                # Reading the entries stays inside the guard: a listing whose
+                # entries are not Chapter objects (some scrapers return dicts)
+                # counts as failed, so retry still reaches the backup sources.
+                for ch in scraper.get_chapters(src["url"]):
+                    # The first listing of a number wins, as before.
+                    chapters.setdefault(ch.number, ch)
+        except SourceFailed:
             chapters = {}
             refusal = scope.refusals[-1] if scope.refusals else None
         else:
@@ -4590,7 +4593,7 @@ def _flush_state_on_interrupt():
         return
     try:
         state.flush()
-    except Exception as e:
+    except (OSError, StateError) as e:
         _diagnostic(logging.WARNING,
                     f"[yellow]Could not save state: {_esc(e)}[/yellow]",
                     "Could not save state: %s", e)
