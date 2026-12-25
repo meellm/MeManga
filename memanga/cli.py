@@ -1546,9 +1546,11 @@ def cmd_update(args):
             left, wanted = (config.download_dir / _sanitize_filename(name) for name in (old_title, title))
             _diagnostic(
                 logging.WARNING,
-                f"[yellow]Could not move the downloaded files to the new name: {_esc(e)}[/yellow]\n"
-                f"[dim]They are still in {_esc(left)}; the reader looks in {_esc(wanted)}.[/dim]",
-                "Could not move the downloaded files from %s to %s: %s", left, wanted, e)
+                f"[yellow]Could not move all downloaded files to the new name: {_esc(e)}[/yellow]\n"
+                f"[dim]Files not moved are still in {_esc(left)}; the reader looks in {_esc(wanted)}.\n"
+                "To try again, rename the series back and then to the new name.[/dim]",
+                "Could not move all downloaded files from %s to %s: %s. "
+                "To try again, rename the series back and then to the new name.", left, wanted, e)
         changes.append(f"Title → {title}")
 
     if not changes:
