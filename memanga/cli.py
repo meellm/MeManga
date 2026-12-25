@@ -18,7 +18,7 @@ import threading
 from contextlib import contextmanager
 from pathlib import Path
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional
 
 from rich.console import Console
@@ -1730,7 +1730,7 @@ def _process_chapter(pipeline: ChapterPipeline, manga, chapter):
 
 def _check_summary_line(dry_run, checked, new, downloaded, failed,
                         errored, unconfirmed, undelivered=0, manual=0,
-                        deferred=0) -> str:
+                        deferred=0, waiting=0) -> str:
     """The single plain-text summary of a `check` run (issue #226).
 
     When something is left to do it ends with ``; next: <action>``
@@ -1741,6 +1741,7 @@ def _check_summary_line(dry_run, checked, new, downloaded, failed,
     (#341); they are not part of ``new``. ``deferred`` counts chapters
     left for a later run because their source asked us to wait; they are
     neither downloaded nor failed, and appear only when there are some.
+    ``waiting`` counts chapters only a backup has, before its delay ends.
     """
     if dry_run:
         line = f"Dry run: {new} chapter(s) available for download"
@@ -1757,6 +1758,8 @@ def _check_summary_line(dry_run, checked, new, downloaded, failed,
     line += f"; checked {checked} manga, {errored} could not be checked"
     if manual:
         line += f", {manual} chapter(s) of manual-mode manga not downloaded"
+    if waiting:
+        line += f", {waiting} chapter(s) on a backup source are not used yet"
     if unconfirmed:
         line += (f", {unconfirmed} chapter(s) need confirmation"
                  "; next: rerun with --download")
@@ -1767,6 +1770,23 @@ def _check_summary_line(dry_run, checked, new, downloaded, failed,
     elif deferred:
         line += "; next: run the same command again later"
     return line
+
+
+def _waiting_lines(waiting, main_source: str) -> List[str]:
+    """Which chapters only a backup has, and from when `check` takes them."""
+    def found(chapters):
+        return f"{len(chapters)} new chapter(s) only on {', '.join(sorted({source for source, _ in chapters}))}; "
+
+    lines = []
+    if started := [one for one in waiting["chapters"] if one[1]]:
+        first, last = min(ready for _, ready in started), max(ready for _, ready in started)
+        when = f"from {first:%Y-%m-%d %H:%M}" if first > datetime.now() else "at the next check"
+        if last - first > timedelta(minutes=1):
+            when += f", the last from {last:%Y-%m-%d %H:%M},"
+        lines.append(f"{found(started)}used {when} unless {main_source} gets them first")
+    if unstarted := [one for one in waiting["chapters"] if not one[1]]:
+        lines.append(f"{found(unstarted)}a check without --dry-run starts their wait of {waiting['days']} day(s)")
+    return lines
 
 
 def _warn_deferred(count: int, hosts) -> None:
@@ -1897,6 +1917,7 @@ def cmd_check(args):
     # Chapters left for a later run because their source asked us to wait,
     # and the hosts that asked.
     total_deferred = 0
+    total_waiting = 0
     deferred_hosts = set()
     # Manga checked, and those whose check itself errored (#239).
     total_checked = 0
@@ -1960,8 +1981,9 @@ def cmd_check(args):
             if to_chapter is not None:
                 check_kwargs.update(to_chapter=to_chapter)
             report = {}
+            check_kwargs.update(report=report)
             if dry_run:
-                check_kwargs.update(dry_run=True, report=report)
+                check_kwargs.update(dry_run=True)
             new_chapters = check_for_updates(manga, state, **check_kwargs)
 
             # A batch that doesn't fit this manga's history was withheld
@@ -2009,8 +2031,14 @@ def cmd_check(args):
                     "accept it.", title, report["forced"],
                 )
 
+            if waiting := report.get("waiting"):
+                total_waiting += len(waiting["chapters"])
+                main_source = _get_sources_from_manga(manga)[0]["source"]
+                for line in _waiting_lines(waiting, main_source):
+                    console.print(f"  [yellow]└─ {_esc(line)}[/yellow]")
+
             if not new_chapters:
-                if not suspicious:
+                if not suspicious and not waiting:
                     console.print("  [dim]└─ No new chapters[/dim]")
                 continue
 
@@ -2113,12 +2141,12 @@ def cmd_check(args):
         console.print(_check_summary_line(
             dry_run, total_checked, total_new, total_downloaded,
             total_failed, total_errored, total_unconfirmed,
-            total_undelivered, total_manual, total_deferred,
+            total_undelivered, total_manual, total_deferred, total_waiting,
         ), markup=False)
     else:
         console.print()
         if total_new == 0:
-            if not total_manual:
+            if not total_manual and not total_waiting:
                 console.print("[dim]No new chapters found.[/dim]")
         elif dry_run:
             console.print(f"[yellow]Dry run: {total_new} chapter(s) available for download[/yellow]")

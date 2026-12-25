@@ -911,7 +911,7 @@ class TestCliForceSuspicious:
 
         monkeypatch.setattr(
             cli, "check_for_updates",
-            lambda manga, state, from_chapter=None, force_suspicious=False: [],
+            lambda manga, state, from_chapter=None, force_suspicious=False, report=None: [],
         )
         cli.cmd_check(self._check_args(dry_run=False))
 

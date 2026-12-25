@@ -2,7 +2,7 @@
 
 import logging
 import math
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..chapters import Chapter, ChapterWithSource, chapter_value
@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 
 # Default days to wait before falling back to backup source
 DEFAULT_FALLBACK_DELAY_DAYS = 2
+LONGEST_DELAY_DAYS = 36500
 
 # What ``report["sources"]`` says of a source that answered without chapters.
 NO_CHAPTERS = "No chapters returned"
@@ -106,7 +107,11 @@ def check_for_updates(
             caller can describe it without reading persisted state (which a
             dry run leaves untouched). Keys: ``withheld`` (the suspicious
             batch record withheld by this call, or None), ``forced``
-            (chapters included only because of ``force_suspicious``) and
+            (chapters included only because of ``force_suspicious``),
+            ``waiting`` (chapters seen only on a backup whose delay has not
+            passed: ``days`` is that delay and ``chapters`` has for each
+            its source and the datetime it can be used, or None when a dry
+            run saw it first and began no delay; else None) and
             ``sources``: one ``{"source", "ok", "error"}`` per source tried,
             in order, also when every source failed and this raises. A
             source that answered without any chapter is not ok.
@@ -132,6 +137,7 @@ def check_for_updates(
         report = {}
     report["withheld"] = None
     report["forced"] = 0
+    report["waiting"] = None
     outcomes: List[Dict[str, Any]] = []
     report["sources"] = outcomes
     fallback_delay_days = manga.get("fallback_delay_days", DEFAULT_FALLBACK_DELAY_DAYS)
@@ -383,28 +389,29 @@ def check_for_updates(
     
     # Process backup chapters
     now = datetime.now()
+    waiting: List[Tuple[str, Optional[datetime]]] = []
     for ch_num, (ch, backup_source, backup_url) in backup_chapters.items():
         # Skip if we're already downloading from primary
         if ch_num in primary_chapters:
             continue
         
         pending = state.get_pending_backup(title, ch_num)
-        
+        delay = timedelta(days=math.ceil(min(fallback_delay_days, LONGEST_DELAY_DAYS)))
+        first_seen = datetime.fromisoformat(pending["first_seen"]) if pending else now
         if pending:
-            # Check if fallback delay has passed
-            first_seen = datetime.fromisoformat(pending["first_seen"])
-            days_waiting = (now - first_seen).days
-            
-            if days_waiting >= fallback_delay_days:
+            if now - first_seen >= delay:
                 # Delay passed, download from backup
                 chapters_to_download.append(
                     ChapterWithSource(ch, backup_source, backup_url, is_backup=True)
                 )
                 # Note: We'll clear pending_backup after successful download
-            # else: still waiting, do nothing
+                continue
         elif not dry_run:
             # First time seeing this on backup, start waiting
             state.set_pending_backup(title, ch_num, backup_source, ch.url)
+        waiting.append((backup_source, first_seen + delay if pending or not dry_run else None))
+    if waiting:
+        report["waiting"] = {"days": delay.days, "chapters": waiting}
 
     new_sorted = sorted(chapters_to_download)
     if return_all:
