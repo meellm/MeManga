@@ -683,8 +683,9 @@ class Config:
     def _write_pending(self):
         """The save_later worker: wait until due, save, and go on while
         newer requests wait. Ends when nothing is unsaved, or after a
-        failed write unless a new request arrived during it (no retry
-        loop: every further try needs a request, a save or a flush).
+        failed write; a request that arrived during it gets a new worker
+        (no retry loop: every further try needs a request, a save or a
+        flush).
         When due while a save in flight already covers every request, it
         waits for that save (each one notifies when it ends) instead of
         writing the same requests again."""
@@ -709,23 +710,33 @@ class Config:
                     pending.wait(self._due - now)
                 attempt = self._requested
                 self._due = None
+            saved = False
             try:
                 self.save()
-            except Exception as error:
+                saved = True
+            except (ConfigError, OSError, UnicodeError, yaml.YAMLError) as error:
                 # Values stay out of the log: the config holds secrets.
                 logger.error(
                     "Could not save the settings (%s); they are kept and "
                     "saved again on the next change or on exit",
                     type(error).__name__)
-                with pending:
-                    self._failures += 1
-                    retry = self._requested > attempt and self._due is not None
-                    if not retry:
-                        self._writer = None
-                        self._due = None
-                    pending.notify_all()
-                    if not retry:
-                        return
+            finally:
+                # Also for an error nobody expected, which ends this thread:
+                # a writer left registered would block every later save.
+                if not saved:
+                    self._writer_failed(attempt)
+            if not saved:
+                return
+
+    def _writer_failed(self, attempt: int) -> None:
+        with self._pending:
+            self._failures += 1
+            self._writer = None
+            if self._requested > attempt and self._due is not None:
+                self._start_writer()
+            else:
+                self._due = None
+            self._pending.notify_all()
 
     def update_manga(self, title, mutator):
         """Atomically mutate the manga entry with the given title.
@@ -986,12 +997,10 @@ def stored_app_password(cfg: Config, *, prompt: bool = True,
                                                wait=wait, prompt=prompt)
         if password:
             return password, False
-    except keyring_access.KeyringUnanswered:
-        logger.debug("The keyring did not answer; trying the config file")
-        unread = True
-    except Exception as error:
-        # A dismissed unlock prompt: one may be saved all the same.
-        unread = keyring_access.says_locked(error)
+    except keyring_access.KeyringFailed as error:
+        logger.debug("No password from the keyring (%s); trying the config file",
+                     error)
+        unread = error.locked
     stored = cfg.get("email.app_password", "")
     return stored, unread and not stored
 
@@ -1039,19 +1048,16 @@ def store_in_keyring(password: str, *, wait: Optional[float] = None) -> str:
     back there.
     """
     try:
-        # A backend that discards secrets does not raise; it is read back.
         kept = keyring_access.set_password(_KEYRING_SERVICE, _KEYRING_KEY,
                                            password, wait=wait)
-        if kept != password:
-            raise RuntimeError("keyring did not keep the password")
-        return KEYRING_KEPT
-    except Exception as e:
-        # The type only: a backend's message is not worth the risk.
-        logger.debug("Keyring unavailable (%s); using the config file",
-                     type(e).__name__)
-        locked = (isinstance(e, keyring_access.KeyringUnanswered)
-                  or keyring_access.says_locked(e))
-        return KEYRING_LOCKED if locked else KEYRING_UNUSABLE
+    except keyring_access.KeyringFailed as error:
+        logger.debug("Keyring unavailable (%s); using the config file", error)
+        return KEYRING_LOCKED if error.locked else KEYRING_UNUSABLE
+    # A backend that discards secrets does not raise; it is read back.
+    if kept != password:
+        logger.debug("The keyring did not keep the password; using the config file")
+        return KEYRING_UNUSABLE
+    return KEYRING_KEPT
 
 
 def record_app_password(cfg: Config, password: str, kept: bool) -> str:

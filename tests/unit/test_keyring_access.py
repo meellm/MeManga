@@ -115,22 +115,37 @@ def test_a_write_in_time_is_read_back_and_kept(gated):
     assert gated.values == {}
 
 
-def test_a_keyring_error_reaches_the_caller_unchanged(gated):
+class BackendsOwnError(Exception):
+    """Like pywin32's or D-Bus's: no type of the keyring package."""
+
+
+@pytest.mark.parametrize("error, locked", [
+    (KeyringLocked("pw in the text"), True),  # a dismissed unlock prompt
+    (RuntimeError("pw in the text"), False),
+    (BackendsOwnError("pw in the text"), False),
+])
+def test_every_keyring_error_becomes_one_type_without_its_text(gated, error, locked):
     gated.gated = False
-    gated.error = KeyringLocked("Failed to unlock the collection!")
-    with pytest.raises(KeyringLocked) as raised:
+    gated.error = error
+    with pytest.raises(keyring_access.KeyringFailed) as raised:
         keyring_access.get_password("memanga", "app_password", wait=30)
-    assert raised.value is gated.error
+    assert raised.value.__cause__ is error
+    assert raised.value.locked is locked
+    assert str(raised.value) == type(error).__name__
     # An error is an answer: the next call goes through.
     gated.error = None
     assert keyring_access.get_password("memanga", "app_password", wait=30) is None
 
 
-def test_a_locked_keyring_error_is_told_apart():
-    # A dismissed unlock prompt: a password may be saved all the same.
-    assert keyring_access.says_locked(KeyringLocked("x")) is True
-    assert keyring_access.says_locked(RuntimeError("x")) is False
-    assert keyring_access.says_locked(keyring_access.KeyringUnanswered("x")) is False
+def test_an_unanswered_keyring_may_hold_a_password():
+    assert keyring_access.KeyringUnanswered("x").locked is True
+
+
+def test_an_exit_on_the_keyring_thread_is_not_a_keyring_error(gated):
+    gated.gated = False
+    gated.error = SystemExit(3)
+    with pytest.raises(SystemExit):
+        keyring_access.get_password("memanga", "app_password", wait=30)
 
 
 def test_the_keyring_thread_never_holds_the_process(gated):
