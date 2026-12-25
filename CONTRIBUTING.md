@@ -81,13 +81,16 @@ With the dev environment active, from the repository root:
 ruff check .
 ruff format --check .
 mypy
+python scripts/check_patterns.py   # what your change adds, compared with origin/main
 pre-commit install          # once per clone
 pre-commit run --all-files
 ```
 
 Keep the dev environment active when committing: the local mypy hook uses
 its Python. Formatting and type checking cover a gradually expanding set
-of files; see [Local quality checks](https://meellm.github.io/MeManga/developer/contributing#local-quality-checks).
+of files; `check_patterns.py` leaves old code alone and names each bad pattern
+a change adds, with the way to fix it. CI runs the same command. An exception
+needs a line in `scripts/pattern_exceptions.tsv`. See [Local quality checks](https://meellm.github.io/MeManga/developer/contributing#local-quality-checks).
 
 ## Adding a scraper
 

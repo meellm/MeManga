@@ -147,6 +147,7 @@ The workflows in `.github/workflows/` run on GitHub:
 |---|---|---|
 | CI (`ci.yml`) | Pushes and pull requests to `main`; by hand; from the release workflow | See below |
 | Source docs (`source-docs.yml`) | Pushes and pull requests to `main`; by hand | `--check` of `source_docs`, `cli_docs` and `config_docs` (see [Generated files](#generated-files)) |
+| Patterns (`patterns.yml`) | Every pull request | `python scripts/check_patterns.py` against the base branch (see [Local quality checks](#local-quality-checks)) |
 | Dependency locks (`dependency-locks.yml`) | Pushes and pull requests to `main`; by hand | `python scripts/lock_dependencies.py --check` |
 | Dependency audit (`dependency-audit.yml`) | Changes to `requirements/`, `pyproject.toml` or the audit settings on `main` and its pull requests; weekly; by hand; from the Docker Image workflow | Known vulnerabilities in the pinned packages; it reports only and never fails the run |
 | Documentation site (`docs.yml`) | Pushes to `main` that change `docs/`, a file the site shows or the workflow itself ([full list](https://github.com/meellm/MeManga/blob/main/.github/workflows/docs.yml)) | Builds and publishes this site |
@@ -184,6 +185,7 @@ active, run these from the repository root:
 ruff check .
 ruff format --check .
 mypy
+python scripts/check_patterns.py
 ```
 
 `ruff check .` uses the same lint rules as CI. Formatting and type checking
@@ -193,6 +195,13 @@ the type-checking scope. Markdown is excluded from Ruff. To format another
 path, remove its exclusion and commit the changes from `ruff format PATH`
 separately. To type-check more code, extend the mypy scope and fix the
 reported errors.
+
+`check_patterns.py` compares your change with `origin/main` and names each bad
+pattern it adds, the line, and the way to fix it: a swallowed error, a fixed
+sleep, a silenced check, a comment without a link, a file that grows too long.
+Old code and code that only moved pass. An exception goes in
+`scripts/pattern_exceptions.tsv` with a reason, its last day and a link to
+where a maintainer agreed. For another base, add `--base REF`.
 
 Install the commit hooks once per clone, then run them by hand when needed:
 
