@@ -58,8 +58,8 @@ from .downloader.sources import manga_has_source
 from .trackers.model import PROVIDERS, manga_bindings
 from .scrapers import UnsupportedSourceError, get_scraper
 from .scrapers.catalog import source_catalog, source_coverage
-from .scrapers.failure import SourceFailed, asking
 from .search import compute_search_sources, probe_chapter_counts, sweep
+from .source_failure import SourceFailed, asking
 from .email_settings import (EmailSettings, kindle_scope, manga_sends_to_kindle,
                              proposed_kindle_scope)
 from .emailer import (TEST_DELIVERY_NOTE, EmailError, email_size_limit,

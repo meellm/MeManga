@@ -13,8 +13,8 @@ from memanga import cli
 from memanga.config import Config
 from memanga.scrapers import UnsupportedSourceError
 from memanga.scrapers.base import current_request_scope
-from memanga.scrapers.failure import SourceFailed, asking
 from memanga.scrapers.mangadex import removed_group_ids
+from memanga.source_failure import SourceFailed, asking
 from memanga.state import StateError
 
 URL = "https://mangadex.org/title/a/x"
@@ -33,7 +33,7 @@ def source(monkeypatch, **calls):
 
 
 def test_any_failure_of_a_source_is_one_error_with_its_cause(caplog):
-    caplog.set_level(logging.DEBUG, "memanga.scrapers.failure")
+    caplog.set_level(logging.DEBUG, "memanga.source_failure")
     broken = KeyError("chapters")
     with pytest.raises(SourceFailed, match="example.org") as seen, asking("example.org"):
         raise broken
@@ -50,7 +50,7 @@ def test_any_failure_of_a_source_is_one_error_with_its_cause(caplog):
     (TypeError("a bug"), logging.INFO),
 ])
 def test_a_scraper_that_trips_is_logged_louder_than_a_site_that_fails(caplog, error, level):
-    caplog.set_level(logging.DEBUG, "memanga.scrapers.failure")
+    caplog.set_level(logging.DEBUG, "memanga.source_failure")
     with pytest.raises(SourceFailed), asking("example.org"):
         raise error
     assert [record.levelno for record in caplog.records] == [level]

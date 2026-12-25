@@ -78,8 +78,7 @@ REMOVED_GROUP_IDS = frozenset()
 def removed_group_ids(config=None) -> set:
     """Built-in removal requests plus any the user has configured.
 
-    A value that is not a list, and an entry that is not text, is ignored; reading
-    the config file already warned about it.
+    A value that is not a list, and an entry that is not text, is ignored.
     """
     configured = config.get("mangadex.removed_group_ids", []) if config else []
     listed = configured if isinstance(configured, (list, tuple, set)) else []
