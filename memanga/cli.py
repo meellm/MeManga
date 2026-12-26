@@ -1602,7 +1602,7 @@ class _ConsoleChapterReporter(ChapterReporter):
 
     def saved(self, outcome):
         path = outcome.path
-        name = f"{path.parent.name}/{path.name}/" if path.is_dir() else path.name
+        name = f"{path.parent.name}/{path.name}/" if os.path.isdir(path) else path.name
         label = _esc(name)
         src = " from backup" if outcome.from_backup else ""
         if outcome.status is ChapterStatus.PARTIAL:
@@ -4099,7 +4099,7 @@ def _send_item(manga, chapter: str, record, known) -> _SendItem:
         record_title, info = record
         recorded = str(info.get("path") or "")
         path = Path(recorded) if recorded else None
-        if path is None or not path.is_file():
+        if path is None or not os.path.isfile(path):
             problem = f"The saved file is no longer there: {recorded or '(unknown)'}"
         else:
             problem = kindle_file_error(path)

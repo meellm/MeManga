@@ -1057,6 +1057,24 @@ class TestUndeliveredChapters:
         assert record["path"] == str(pdf)
         assert "no longer there" in record["error"]
 
+    def test_redeliver_from_storage_that_does_not_answer_can_be_tried_again(
+            self, state, tmp_path, pdf, monkeypatch):
+        pipeline = self._failed_delivery(state, tmp_path, pdf)
+        sent, real_stat = [], os.stat
+        pipeline.send = lambda **kwargs: sent.append(kwargs)
+
+        def stat(path, *args, **kwargs):
+            if str(path) == str(pdf):
+                raise OSError(errno.EIO, "Input/output error")
+            return real_stat(path, *args, **kwargs)
+
+        with monkeypatch.context() as lost:
+            lost.setattr(os, "stat", stat)
+            assert pipeline.redeliver(TITLE, "71") is DeliveryStatus.FAILED
+        assert sent == []
+        assert state.failures.get_undelivered(TITLE)["71"]["path"] == str(pdf)
+        assert pipeline.redeliver(TITLE, "71") is DeliveryStatus.SENT
+
     def test_redeliver_without_email_delivery_changes_nothing(
             self, state, tmp_path, pdf):
         self._failed_delivery(state, tmp_path, pdf)

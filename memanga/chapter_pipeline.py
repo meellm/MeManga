@@ -13,6 +13,7 @@ Progress goes to a :class:`ChapterReporter` while a chapter is processed
 the final result comes back as a :class:`ChapterOutcome`.
 """
 
+import os
 import threading
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -452,7 +453,7 @@ class ChapterPipeline:
         recorded = str(record.get("path") or "")
         path = Path(recorded)
         parts = None
-        if not recorded or not path.is_file():
+        if not recorded or not os.path.isfile(path):
             error = FileNotFoundError(
                 f"The saved file is no longer there: {recorded or '(unknown)'}")
             self.reporter.email_failed(error)

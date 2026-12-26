@@ -6,6 +6,7 @@ Each subcommand is exercised at least once. Network-touching paths
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -1035,6 +1036,27 @@ class TestCheckCommand:
 
         rc = run_cli("check", "--download", *argv)
         return rc, sent, before[0], capsys.readouterr().err
+
+    def test_storage_error_after_saving_does_not_skip_the_series(
+            self, run_cli, config, monkeypatch, tmp_path, capsys):
+        from memanga import cli
+        real_stat = os.stat
+
+        def stat(path, *args, **kwargs):
+            if str(path) == str(tmp_path / "71.pdf"):
+                raise OSError(errno.EIO, "Input/output error")
+            return real_stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "stat", stat)
+
+        rc, sent, _, after = self._kindle_check(
+            run_cli, config, monkeypatch, tmp_path, capsys, "pdf")
+
+        assert rc == 0
+        assert sent == ["71.pdf", "72.pdf"]
+        assert "Input/output error" not in after
+        assert cli.state.is_chapter_downloaded("Vinland Saga", "71")
+        assert cli.state.is_chapter_downloaded("Vinland Saga", "72")
 
     @pytest.mark.parametrize("fmt", ["cbz", "zip", "jpg"])
     def test_kindle_unsupported_format_warns_once_before_download(
