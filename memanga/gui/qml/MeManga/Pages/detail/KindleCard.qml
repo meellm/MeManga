@@ -70,7 +70,7 @@ Card {
         tone: "ink3"
         font: Theme.sans(12.5)
         wrapMode: Text.Wrap
-        text: qsTr("Each download is emailed as EPUB.")
+        text: root.vm.kindle.note
     }
 
     LinkButton {

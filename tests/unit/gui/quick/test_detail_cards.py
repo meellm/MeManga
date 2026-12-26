@@ -204,13 +204,42 @@ def _kindle_on(controller):
     controller.config.set("email.kindle_email", "kindle-reader")
 
 
+@pytest.mark.parametrize("fmt, note", [
+    ("pdf", "Each download is emailed as PDF."),
+    ("epub", "Each download is emailed as EPUB."),
+    ("cbz", "CBZ files can't be sent to Kindle; only PDF and EPUB can."),
+    ("jpg", "Image folders (JPG) can't be sent to Kindle; only PDF and EPUB can."),
+])
+def test_kindle_note_says_what_happens_to_a_download(make_vm, controller, fmt, note):
+    _kindle_on(controller)
+    controller.config.set("delivery.output_format", fmt)
+    vm = make_vm()
+    assert vm.property("kindle")["note"] == note
+    vm.setKindle(False)
+    assert vm.property("kindle")["note"] == "Downloads are saved, not emailed."
+
+
+def test_kindle_note_follows_the_format(make_vm, controller):
+    _kindle_on(controller)
+    controller.config.set("delivery.output_format", "pdf")
+    vm = make_vm()
+    controller.config.set("delivery.output_format", "epub")
+    vm.refresh()
+    assert vm.property("kindle")["note"] == "Each download is emailed as EPUB."
+
+
+def _kindle_choice(vm):
+    kindle = vm.property("kindle")
+    return kindle["available"], kindle["on"]
+
+
 def test_set_kindle(make_vm, controller):
     _kindle_on(controller)
     vm = make_vm()
-    assert vm.property("kindle") == {"available": True, "on": True}
+    assert _kindle_choice(vm) == (True, True)
     vm.setKindle(False)
     assert _entry(controller, "Berserk")["send_to_kindle"] is False
-    assert vm.property("kindle") == {"available": True, "on": False}
+    assert _kindle_choice(vm) == (True, False)
     vm.setKindle(True)
     assert _entry(controller, "Berserk")["send_to_kindle"] is True
     assert controller.toasts.shown == [("Kindle delivery disabled", "warning"),
@@ -219,7 +248,7 @@ def test_set_kindle(make_vm, controller):
 
 def test_set_kindle_without_delivery_is_ignored(make_vm, controller):
     vm = make_vm()
-    assert vm.property("kindle") == {"available": False, "on": False}
+    assert _kindle_choice(vm) == (False, False)
     vm.setKindle(True)
     assert "send_to_kindle" not in _entry(controller, "Berserk")
     assert controller.toasts.shown == []

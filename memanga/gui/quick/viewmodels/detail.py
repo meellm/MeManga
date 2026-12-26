@@ -27,6 +27,7 @@ from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
 from ....email_settings import kindle_scope, manga_sends_to_kindle
+from ....emailer import kindle_format_error
 from ... import tracker_texts
 from ...tracker_detail import is_auto, progress_facts
 from ..core import device_files, strings
@@ -62,7 +63,7 @@ def _empty(key: str) -> dict:
             "readLabel": detail_facts.READ_START, "status": "", "statusPills": [],
             "progress": detail_facts.progress(0, 0, 0), "facts": [],
             "sources": detail_facts.sources({}, lambda _domain: {}, datetime.now()),
-            "mode": "", "modeHint": "", "kindle": {"available": False, "on": False},
+            "mode": "", "modeHint": "", "kindle": {"available": False, "on": False, "note": ""},
             "layout": "", "checking": False}
 
 
@@ -77,11 +78,18 @@ def stored_layout(manga: dict, config: Any) -> str:
 
 
 def kindle_state(manga: dict, config: Any) -> dict:
-    """Whether Kindle delivery is set up, and whether this series takes
-    part in it."""
+    """Whether Kindle delivery is set up, whether this series takes part
+    in it, and what that means for its downloads."""
     available = config.delivery_mode == "email" and bool(config.email_enabled)
-    return {"available": available,
-            "on": available and manga_sends_to_kindle(manga, kindle_scope(config))}
+    on = available and manga_sends_to_kindle(manga, kindle_scope(config))
+    return {"available": available, "on": on, "note": kindle_note(on, config.output_format)}
+
+
+def kindle_note(on: bool, output_format: str) -> str:
+    if not on:
+        return "Downloads are saved, not emailed."
+    return (kindle_format_error(output_format)
+            or f"Each download is emailed as {output_format.upper()}.")
 
 
 def _value(name: str) -> Callable[[Any], Any]:

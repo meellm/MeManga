@@ -163,7 +163,9 @@ def test_kindle_toggle(page, quick_window, series, find, assert_quiet):
     assert (toggle.property("width"), toggle.property("height")) == (36, 22)
     assert toggle.property("enabled") is True
     assert toggle.property("checked") is True
-    assert find(page, "kindleNote").property("visible") is True
+    note = find(page, "kindleNote")
+    assert note.property("visible") is True
+    assert note.property("text") == series.vm.property("kindle")["note"]
     config = series.controller.config
     _click(quick_window, toggle)
     assert config.entry("Berserk")["send_to_kindle"] is False
