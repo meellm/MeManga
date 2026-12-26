@@ -134,7 +134,7 @@ def _configure_ca_bundle(bundle_dir: str) -> str | None:
         try:
             import certifi
             ca_bundle = certifi.where()
-        except Exception:
+        except (ImportError, OSError):
             return None
     os.environ['SSL_CERT_FILE'] = ca_bundle
     os.environ['REQUESTS_CA_BUNDLE'] = ca_bundle
@@ -163,6 +163,7 @@ def _configure_logging() -> None:
 
 
 CRASH_TEXT_FAILED = "{name}: the error text could not be made safe to write."
+_TEXT_ERRORS = (AttributeError, ImportError, MemoryError, RuntimeError, TypeError, ValueError)
 
 
 def _crash_text(exc_type, exc, tb, thread_name: str = "") -> str:
@@ -170,7 +171,9 @@ def _crash_text(exc_type, exc, tb, thread_name: str = "") -> str:
 
     Secrets, passwords in URLs and the home folder are masked
     (``memanga.output.redact_diagnostic``). When that fails, only the
-    error's type is returned, never the raw text."""
+    error's type is returned, never the raw text: an error can carry data
+    of a wrong type that breaks its own traceback, and it can come from
+    a lack of memory or stack that stops the masking too."""
     try:
         import traceback
 
@@ -180,27 +183,26 @@ def _crash_text(exc_type, exc, tb, thread_name: str = "") -> str:
         if thread_name:
             text = f"Thread: {thread_name}\n{text}"
         return redact_diagnostic(text, limit=None)
-    except Exception:
+    except _TEXT_ERRORS:
         return CRASH_TEXT_FAILED.format(name=getattr(exc_type, "__name__", "Error"))
 
 
 def _record_crash(log_path, exc_type, exc, tb, thread_name: str = "") -> None:
     """Append an uncaught error to ``log_path`` and print it to stderr,
-    masked. Never raises: the file and stderr are tried on their own."""
+    masked. A log that cannot be written does not stop the print, and a
+    stderr that is missing (the release build) or closed is no error."""
     from datetime import datetime
 
     text = _crash_text(exc_type, exc, tb, thread_name)
     try:
         with open(log_path, "a", encoding="utf-8", errors="backslashreplace") as f:
             f.write(f"\n{'=' * 70}\n{datetime.now().isoformat()}\n{text}\n")
-    except Exception:
+    except OSError:
         pass
-    # Still also print to stderr: caught by the dev build's console,
-    # ignored in the release build.
     try:
         if sys.stderr is not None:
             sys.stderr.write(text + "\n")
-    except Exception:
+    except (OSError, RuntimeError, ValueError):
         pass
 
 
@@ -283,7 +285,8 @@ def _verify_playwright() -> int:
 
     All progress goes through ``print`` so a windowed build writes it
     to ``runtime.log`` via the repaired streams; the exit code is the
-    machine-readable verdict either way.
+    machine-readable verdict either way. An error ends the process with 1
+    here: one that got out would stop a windowed build at a message box.
     """
     import subprocess
     import traceback
@@ -330,9 +333,9 @@ def _verify_playwright() -> int:
         print(f"[Verify] PASS: driver started, {names} launched, pages loaded",
               flush=True)
         return 0
-    except Exception:
+    except Exception as error:
         print(f"[Verify] FAIL:\n{traceback.format_exc()}", flush=True)
-        return 1
+        raise SystemExit(1) from error
 
 
 if getattr(sys, 'frozen', False):

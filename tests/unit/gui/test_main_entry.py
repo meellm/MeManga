@@ -218,6 +218,21 @@ def test_playwright_verifier_uses_absolute_required_browsers_import():
     assert "from . import _REQUIRED_BROWSERS" not in verifier
 
 
+def test_a_failing_playwright_self_test_exits_with_1_and_the_reason(monkeypatch, capsys):
+    driver = pytest.importorskip("playwright._impl._driver")
+
+    def broken():
+        raise Exception("driver is gone")
+
+    monkeypatch.setattr(driver, "compute_driver_executable", broken)
+    with pytest.raises(SystemExit) as end:
+        _entry_helpers()["_verify_playwright"]()
+    assert end.value.code == 1
+    out = capsys.readouterr().out
+    assert "[Verify] FAIL:\nTraceback" in out
+    assert "Exception: driver is gone" in out
+
+
 def _verify_qml_block(src: str) -> str:
     start = src.index('if "--verify-qml" in sys.argv:')
     return src[start:src.index("\n\n", start)]
@@ -788,6 +803,39 @@ class TestCrashLog:
         err = capsys.readouterr().err
         assert secret not in err and secret not in entry
         assert err == line + "\n"
+
+    def test_an_error_that_breaks_its_own_traceback_writes_only_its_type(
+            self, tmp_path, capsys, secrets):
+        def fail():
+            error = NameError(f"boom {self.SECRET}")
+            error.name = []
+            raise error
+
+        log = tmp_path / "crash.log"
+        self._record(log, self._caught(fail))
+        [entry] = self._entries(log)
+        line = "NameError: the error text could not be made safe to write.\n"
+        assert entry.split("\n", 1)[1] == line
+        assert capsys.readouterr().err == line
+
+    def test_an_unwritable_log_still_prints(self, tmp_path, capsys):
+        def fail():
+            raise RuntimeError("shown anyway")
+
+        self._record(tmp_path, self._caught(fail))
+        assert "RuntimeError: shown anyway" in capsys.readouterr().err
+
+    def test_a_closed_stderr_does_not_raise(self, tmp_path, monkeypatch):
+        closed = open(tmp_path / "stderr", "w")
+        closed.close()
+        monkeypatch.setattr(sys, "stderr", closed)
+
+        def fail():
+            raise RuntimeError("only in the log")
+
+        log = tmp_path / "crash.log"
+        self._record(log, self._caught(fail))
+        assert "only in the log" in log.read_text(encoding="utf-8")
 
     def test_each_crash_is_one_entry(self, tmp_path, capsys):
         from datetime import datetime
