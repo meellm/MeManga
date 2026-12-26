@@ -104,7 +104,7 @@ class KindleSettings(QObject):
         self._testing = ""
         self._result = ("", "ink3")
         self._override = ""
-        self._stored = "none"  # kindle.stored_state: "saved", "none" or "unread"
+        self._stored = ""  # kindle.stored_state, "" until the first answer
         self._tab_values: dict = {}
         self._values = self._compute()
         settings.changed.connect(self._refresh)
@@ -177,6 +177,15 @@ class KindleSettings(QObject):
     testing = Property(str, _value("testing"), notify=changed)
     loginLabel = Property(str, _value("loginLabel"), notify=changed)
     sendLabel = Property(str, _value("sendLabel"), notify=changed)
+
+    @property
+    def password_missing(self) -> bool:
+        """Whether nothing could sign in to send a chapter: known only once
+        the saved password was looked for, and not while a typed one is on
+        its way to the keyring. Reads no keyring."""
+        return (self._stored == "none" and not self._override
+                and self._storing is None and self._store_next is None
+                and not kindle.in_config_file(self._config()))
 
     # ── actions ─────────────────────────────────────────────────────
 
@@ -320,6 +329,7 @@ class KindleSettings(QObject):
             self._store_next = password
             return
         self._storing = password
+        self._refresh()
         store = self._store
 
         def work() -> str:
@@ -353,6 +363,7 @@ class KindleSettings(QObject):
             logger.error("The app password could not be saved (%s)", type(error).__name__)
             controller.toast(kindle.NOT_STORED.format(summarize_error(error)), "error",
                              duration=NOTICE_MS)
+            self._refresh()
             return
         self._stored = "saved"
         self._refresh()
@@ -402,6 +413,7 @@ class KindleSettings(QObject):
             "kindleOn": email,
             "modeHint": "" if email else LOCAL_HINT,
             "passwordHint": password_hint,
+            "passwordMissing": self.password_missing,
             "testText": self._result[0],
             "testTone": self._result[1],
             "testing": self._testing,

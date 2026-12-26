@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 import pytest
+from PySide6.QtCore import QObject, Signal
 
 from memanga.gui import tracker_texts
 from memanga.gui.quick.viewmodels import detail_facts as df
@@ -238,128 +239,50 @@ NO_SENDER = ("There is no address to send from, so downloads are saved, not emai
 EMAILED = "Each download is emailed as PDF."
 
 
-def test_kindle_note_says_that_no_password_is_saved(make_vm, controller, event_bus, nav,
-                                                    memory_keyring):
+class KindleTab(QObject):
+    """The settings tab's answer about the app password, and its signal."""
+
+    changed = Signal()
+
+    def __init__(self, missing):
+        super().__init__()
+        self.password_missing = missing
+
+    def say(self, missing):
+        self.password_missing = missing
+        self.changed.emit()
+
+
+def test_kindle_note_follows_what_the_settings_know_of_the_password(make_vm, controller):
     email_on(controller.config)
     vm = make_vm()
-    event_bus.poll()
+    assert _note(vm) == EMAILED
+    tab = KindleTab(missing=True)
+    vm.set_kindle_tab(tab)
     assert _note(vm) == NO_PASSWORD
-    nav.leave("settings")
-    memory_keyring.values[("memanga", "app_password")] = "keyring-pw"
-    nav.open("Berserk")
-    event_bus.poll()
+    tab.say(False)
     assert _note(vm) == EMAILED
+    seen = _count_changes(vm)
+    tab.say(False)
+    assert seen == []
+    vm.close()
+    tab.say(True)
+    assert (_note(vm), seen) == (EMAILED, [])
 
 
-def test_kindle_note_never_reads_the_keyring_on_the_interface_thread(
-        make_vm, controller, event_bus, keyring_reads):
-    email_on(controller.config)
-    controller.worker.inline = False
-    vm = make_vm()
-    assert keyring_reads == []
-    assert _note(vm) == EMAILED
-    for job in controller.worker.jobs_submitted:
-        job()
-    event_bus.poll()
-    assert len(keyring_reads) == 1
-    assert _note(vm) == EMAILED
-
-
-def test_kindle_note_keeps_its_promise_while_the_keyring_is_locked(
-        make_vm, controller, event_bus, monkeypatch):
-    import keyring
-    from keyring.errors import KeyringLocked
-
-    def locked(*args):
-        raise KeyringLocked("Failed to unlock the collection!")
-    monkeypatch.setattr(keyring, "get_password", locked)
-    email_on(controller.config)
-    vm = make_vm()
-    event_bus.poll()
-    assert _note(vm) == EMAILED
-
-
-def test_kindle_note_stays_when_the_keyring_locks_afterwards(
-        make_vm, controller, event_bus, nav, monkeypatch):
-    import keyring
-    from keyring.errors import KeyringLocked
-
-    def locked(*args):
-        raise KeyringLocked("Failed to unlock the collection!")
-    email_on(controller.config)
-    vm = make_vm()
-    event_bus.poll()
-    monkeypatch.setattr(keyring, "get_password", locked)
-    nav.leave()
-    nav.open("Berserk")
-    event_bus.poll()
-    assert _note(vm) == NO_PASSWORD
-
-
-def test_a_keyring_that_may_ask_is_not_read_for_the_card(
-        make_vm, controller, event_bus, nav, keyring_reads, monkeypatch):
-    from memanga import keyring_access
-
-    monkeypatch.setattr(keyring_access, "may_ask", lambda: True)
-    email_on(controller.config)
-    vm = make_vm()
-    event_bus.poll()
-    assert (keyring_reads, _note(vm)) == ([], EMAILED)
-    controller.config.set("email.app_password", "")
-    vm._no_password = True
-    vm.reload()
-    event_bus.poll()
-    assert (keyring_reads, _note(vm)) == ([], NO_PASSWORD)
-
-
-def test_kindle_note_says_that_no_sender_is_set(make_vm, controller, event_bus):
+def test_kindle_note_says_that_no_sender_is_set(make_vm, controller):
     _kindle_on(controller)
     controller.config.set("email.sender_email", " ")
-    vm = make_vm()
-    event_bus.poll()
-    assert _note(vm) == NO_SENDER
+    assert _note(make_vm()) == NO_SENDER
 
 
-def test_a_replaced_library_is_looked_at_for_a_password_again(make_vm, controller, event_bus):
-    _kindle_on(controller)
+def test_the_series_page_reads_no_keyring(make_vm, controller, event_bus, nav, keyring_reads):
+    email_on(controller.config)
     vm = make_vm()
-    event_bus.poll()
-    controller.config.set("email.app_password", "")
+    vm.set_kindle_tab(KindleTab(missing=True))
     vm.reload()
-    event_bus.poll()
-    assert _note(vm) == NO_PASSWORD
-
-
-def test_only_the_latest_password_look_counts(make_vm, controller, event_bus, nav):
-    email_on(controller.config)
-    controller.worker.inline = False
-    vm = make_vm()
-    for job in controller.worker.jobs_submitted:
-        job()
-    controller.worker.jobs_submitted.clear()
-    controller.config.set("email.app_password", "file-pw")
-    nav.leave("settings")
-    nav.open("Berserk")
-    seen = _count_changes(vm)
-    event_bus.poll()
-    assert (_note(vm), seen) == (EMAILED, [])
-
-
-def test_a_password_look_answered_after_the_close_changes_nothing(make_vm, controller, event_bus):
-    email_on(controller.config)
-    controller.worker.inline = False
-    vm = make_vm()
-    seen = _count_changes(vm)
-    vm.close()
-    for job in controller.worker.jobs_submitted:
-        job()
-    event_bus.poll()
-    assert (_note(vm), seen) == (EMAILED, [])
-
-
-def test_no_password_is_looked_for_without_email_delivery(make_vm, controller, event_bus,
-                                                          keyring_reads):
-    make_vm()
+    nav.leave()
+    nav.open("Claymore")
     event_bus.poll()
     assert keyring_reads == []
 

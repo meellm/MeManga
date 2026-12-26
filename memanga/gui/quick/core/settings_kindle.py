@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Any, Callable
 
-from .... import keyring_access
 from ....config import AppPasswordError, app_password_override, stored_app_password
 from ....email_settings import proposed_kindle_scope
 from ....emailer import EmailAuthError, EmailTimeoutError
@@ -219,15 +218,6 @@ def stored_state(config: Any,
     if password:
         return "saved"
     return "unread" if unread else "none"
-
-
-def silent_state(config: Any) -> str:
-    """:func:`stored_state` for a page that must never open a dialog:
-    "unread" when only a keyring that may ask could tell."""
-    if (not in_config_file(config) and not override_name()
-            and keyring_access.may_ask()):
-        return "unread"
-    return stored_state(config)
 
 
 class PasswordProblem(Exception):

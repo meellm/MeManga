@@ -4,7 +4,6 @@ wait, once; a read that must not prompt never reaches a locked collection."""
 
 from __future__ import annotations
 
-import importlib
 import sys
 import threading
 import time
@@ -309,30 +308,3 @@ def test_other_backends_are_not_checked(monkeypatch):
     _secret_service(monkeypatch, locked=True)
     monkeypatch.setitem(sys.modules, "secretstorage", None)
     assert keyring_access._would_prompt() is False
-
-
-@pytest.mark.parametrize("module, name, asks", [
-    ("macOS", "Keyring", True),
-    ("kwallet", "DBusKeyring", True),
-    ("kwallet", "DBusKeyringKWallet4", True),
-    ("libsecret", "Keyring", True),
-    ("Windows", "WinVaultKeyring", False),
-    ("SecretService", "Keyring", False),
-    ("fail", "Keyring", False),
-])
-def test_which_keyrings_may_ask_on_a_read(monkeypatch, module, name, asks):
-    from keyring.backends import chainer
-
-    kind = getattr(importlib.import_module(f"keyring.backends.{module}"), name)
-    active = object.__new__(kind)
-    monkeypatch.setattr(keyring, "get_keyring", lambda: active)
-    assert keyring_access.may_ask() is asks
-
-    class Chain:
-        backends = [active]
-
-    monkeypatch.setattr(chainer, "ChainerBackend", Chain)
-    monkeypatch.setattr(keyring, "get_keyring", Chain)
-    assert keyring_access.may_ask() is asks
-    Chain.backends = []
-    assert keyring_access.may_ask() is False

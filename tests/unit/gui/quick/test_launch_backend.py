@@ -7,6 +7,8 @@ import pytest
 from memanga.gui.quick import launch
 from memanga.gui.quick.core.toasts import Toasts
 
+from .conftest import email_on
+
 FIELDS = ("events", "worker", "network", "trackers", "tasks", "controller")
 
 
@@ -230,6 +232,23 @@ def test_build_services_gives_a_detail_view_model(qapp, config, state, qsettings
         services.library.close()
         services.detail.close()
         services.controller.shutdown()
+
+
+def test_the_series_page_learns_of_a_missing_password_from_the_settings(
+        qtbot, config, state, qsettings, no_threads):
+    email_on(config).set("manga", [{"title": "Alpha", "send_to_kindle": True}])
+    services = launch.build_services(config, state, qsettings, backend=True)
+    try:
+        services.nav.openDetail("Alpha")
+        assert services.detail.property("kindle")["note"].startswith("Each download is emailed")
+
+        def told():
+            services.controller.events.poll()
+            return "no usable app password" in services.detail.property("kindle")["note"]
+
+        qtbot.waitUntil(told, timeout=10_000)
+    finally:
+        launch.close_services(services)
 
 
 def test_build_services_gives_a_reader_view_model(qapp, config, state, qsettings, no_threads):
