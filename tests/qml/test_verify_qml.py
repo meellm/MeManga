@@ -208,7 +208,7 @@ def test_a_failed_clean_up_step_fails_the_check_and_the_others_still_run(
     from memanga.gui.quick import launch, runtime
 
     real = launch.build_services
-    folders, closed = [], []
+    folders, closed, told_before_reader = [], [], []
 
     def services_that_close_badly(config, state, settings=None, **kwargs):
         folders.append(Path(settings.fileName()).parent)
@@ -217,6 +217,7 @@ def test_a_failed_clean_up_step_fails_the_check_and_the_others_still_run(
 
         def reader_fails():
             closed.append("reader")
+            told_before_reader.append(capsys.readouterr().out)
             close_reader()
             raise KeyError("reader")
 
@@ -232,9 +233,11 @@ def test_a_failed_clean_up_step_fails_the_check_and_the_others_still_run(
     with pytest.raises(SystemExit) as end:
         launch.verify()
     assert end.value.code == 1
-    out = capsys.readouterr().out
-    assert "[Verify] FAIL: clean-up failed:" in out
-    assert "ValueError: shell" in out and "KeyError: 'reader'" in out
+    assert "[Verify] clean-up failed:" in told_before_reader[0]
+    assert "ValueError: shell" in told_before_reader[0]
+    lines, last = _last_line(capsys)
+    assert "KeyError: 'reader'" in lines
+    assert last == "[Verify] FAIL: the clean-up failed"
     assert closed == ["shell", "reader"]
     assert not folders[0].exists()
     with pytest.raises(RuntimeError):

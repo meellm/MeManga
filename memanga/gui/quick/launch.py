@@ -874,11 +874,16 @@ def verify(*, deadline_seconds: float = VERIFY_DEADLINE_S, exit_process=os._exit
 
 
 def _run_all(steps: list[Callable[[], object]]) -> None:
-    """Run every step in order, also after one that fails. The last failure
-    is raised, with the earlier ones as its context."""
+    """Run every step in order, also after one that fails. Each failure is
+    printed at once, since a later step may hang; the last one is raised."""
+    import traceback
+
     if steps:
         try:
             steps[0]()
+        except Exception:
+            _say(f"clean-up failed:\n{traceback.format_exc()}")
+            raise
         finally:
             _run_all(steps[1:])
 
@@ -889,8 +894,6 @@ def _verify_cleanup(services, installed: bool, engine, probe=None) -> None:
     end the process with 1. The controls of ``probe`` go before the engine:
     deleted with it, they would outlive its Theme singleton and read a null
     palette."""
-    import traceback
-
     def close_windows() -> None:
         for root in engine.rootObjects():
             root.close()
@@ -915,5 +918,5 @@ def _verify_cleanup(services, installed: bool, engine, probe=None) -> None:
     try:
         _run_all(steps)
     except Exception as error:
-        _say(f"FAIL: clean-up failed:\n{traceback.format_exc()}")
+        _say("FAIL: the clean-up failed")
         raise SystemExit(1) from error
