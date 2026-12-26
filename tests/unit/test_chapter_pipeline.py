@@ -10,10 +10,12 @@ from dataclasses import replace
 
 import pytest
 
+from memanga import emailer
 from memanga.chapter_pipeline import (ChapterPipeline, ChapterReporter,
                                       ChapterStatus, DeliveryStatus,
                                       PipelineOptions, manga_auto_downloads,
                                       manga_sends_to_kindle)
+from memanga.config import AppPasswordUnread
 from memanga.downloader import ChapterWithSource, DownloaderError
 from memanga.email_settings import EmailSettings
 from memanga.emailer import EmailError, EmailPartError
@@ -423,32 +425,38 @@ class TestDelivery:
             str(pdf), "SMTP down", 1)
 
     def test_attachment_preparation_error_is_a_failed_delivery(
-            self, state, tmp_path, pdf):
-        # Splitting a large PDF needs a temp folder; an OSError there is
-        # not an EmailError but must not fail the saved chapter.
+            self, state, tmp_path, pdf, monkeypatch):
+        def full_disk(path, max_size):
+            raise OSError("No space left on device")
+
+        monkeypatch.setattr(emailer, "split_pdf", full_disk)
         state.add_failed_chapter(TITLE, "71", "primary.test", "timeout")
         downloads = _Downloads({("primary.test", False): pdf})
         pipeline = _pipeline(state, tmp_path, downloads,
-                             sent=OSError("No space left on device"),
                              delivery_mode="email", email=EMAIL,
                              delete_after_send=True)
+        pipeline.send = emailer.send_to_kindle
+        pipeline.app_password = lambda: "app password"
 
         outcome = pipeline.process(SINGLE, _primary())
 
+        problem = ("Could not prepare chapter.pdf for sending: "
+                   "No space left on device")
         assert outcome.status is ChapterStatus.COMPLETE
         assert outcome.saved
         assert outcome.delivery is DeliveryStatus.FAILED
         assert pdf.exists()
         assert pipeline.reporter.events[-2:] == [
-            ("email_sending",), ("email_failed", "No space left on device"),
+            ("email_sending",), ("email_failed", problem),
         ]
         assert state.is_chapter_downloaded(TITLE, "71")
         assert state.get_failed_chapters(TITLE) == {}
+        assert state.failures.get_undelivered(TITLE)["71"]["error"] == problem
 
     def test_app_password_error_is_a_failed_delivery(
             self, state, tmp_path, pdf):
         def no_keyring():
-            raise RuntimeError("keyring locked")
+            raise AppPasswordUnread("keyring locked")
 
         downloads = _Downloads({("primary.test", False): pdf})
         pipeline = _pipeline(state, tmp_path, downloads, sent=[],

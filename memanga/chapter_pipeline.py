@@ -20,13 +20,14 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .chapters import ChapterWithSource
+from .config import AppPasswordUnread
 from .downloader import (DEFAULT_PAGE_RETRIES, DownloaderError,
                          _find_chapter_on_backup, _get_sources_from_manga,
                          download_chapter)
 from .downloader.errors import SourceUnavailableError
 from .email_settings import EmailSettings, manga_sends_to_kindle
-from .emailer import (EmailPartError, kindle_file_error, kindle_format_error,
-                      send_to_kindle)
+from .emailer import (EmailError, EmailPartError, kindle_file_error,
+                      kindle_format_error, send_to_kindle)
 
 
 class ChapterStatus(Enum):
@@ -166,8 +167,8 @@ class ChapterReporter:
         """Sending worked but the local copy could not be deleted."""
 
     def email_failed(self, error: Exception):
-        """Sending failed with ``error`` (usually an ``EmailError``, but
-        any delivery problem lands here); the chapter still counts as
+        """Sending failed with ``error`` (an ``EmailError``, or an
+        ``AppPasswordUnread``); the chapter still counts as
         saved, its file stays on disk and it is recorded as undelivered
         so it can be sent again."""
 
@@ -541,9 +542,7 @@ class ChapterPipeline:
             return DeliveryStatus.SKIPPED_FORMAT, None, False, None
         self.reporter.email_sending(path)
         # The chapter is already saved, so no delivery problem may undo
-        # that: besides EmailError, preparing the attachment (reading or
-        # splitting the PDF into a temp folder) or reading the password
-        # can raise anything. Cancellation still propagates.
+        # that. Cancellation still propagates.
         try:
             self.send(
                 pdf_path=path,
@@ -559,9 +558,7 @@ class ChapterPipeline:
                 on_part_sent=lambda part, total: self.reporter.email_part_sent(
                     path, part, total),
             )
-        except InterruptedError:
-            raise
-        except Exception as error:
+        except (EmailError, AppPasswordUnread) as error:
             self.reporter.email_failed(error)
             parts = error.progress if isinstance(error, EmailPartError) else None
             return (DeliveryStatus.FAILED, str(error) or type(error).__name__,
