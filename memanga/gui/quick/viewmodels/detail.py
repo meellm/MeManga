@@ -30,7 +30,7 @@ from ....email_settings import kindle_scope, manga_sends_to_kindle
 from ....emailer import kindle_format_error
 from ... import tracker_texts
 from ...tracker_detail import is_auto, progress_facts
-from ..core import device_files, strings
+from ..core import device_files, settings_kindle, strings
 from ..core.entries import write_entry
 from ..core.guard import guarded
 from ..core.reload import GONE_TEXT, handled_by_reload
@@ -55,6 +55,8 @@ NOTHING_TO_READ = "Nothing downloaded yet. Download a chapter to start reading."
 CHECKING = "Checking for updates..."
 MODE_CHOICES = ({"value": "auto", "label": "Auto"}, {"value": "manual", "label": "Manual"})
 PRIMARY_RESTORED = "Primary source restored."
+NOT_EMAILED = ("There is no {}, so downloads are saved, not emailed. "
+               "Set it in Settings → Kindle & email.")
 
 
 def _empty(key: str) -> dict:
@@ -77,17 +79,28 @@ def stored_layout(manga: dict, config: Any) -> str:
     return "double" if config.get("gui.reader_dual_page", False) else "continuous"
 
 
-def kindle_state(manga: dict, config: Any) -> dict:
+def kindle_state(manga: dict, config: Any, *, no_password: bool = False) -> dict:
     """Whether Kindle delivery is set up, whether this series takes part
-    in it, and what that means for its downloads."""
+    in it, and what that means for its downloads. ``no_password``: a look
+    found no app password to send with."""
     available = config.delivery_mode == "email" and bool(config.email_enabled)
     on = available and manga_sends_to_kindle(manga, kindle_scope(config))
-    return {"available": available, "on": on, "note": kindle_note(on, config.output_format)}
+    missing = "" if has_sender(config) else "address to send from"
+    if not missing and no_password:
+        missing = "usable app password"
+    return {"available": available, "on": on,
+            "note": kindle_note(on, config.output_format, missing)}
 
 
-def kindle_note(on: bool, output_format: str) -> str:
+def has_sender(config: Any) -> bool:
+    return bool(str(config.get("email.sender_email") or "").strip())
+
+
+def kindle_note(on: bool, output_format: str, missing: str) -> str:
     if not on:
         return "Downloads are saved, not emailed."
+    if missing:
+        return NOT_EMAILED.format(missing)
     return (kindle_format_error(output_format)
             or f"Each download is emailed as {output_format.upper()}.")
 
@@ -126,6 +139,9 @@ class DetailViewModel(QObject):
         # and the number of the look whose answer is awaited.
         self._device: tuple[str, Any] = ("", None)
         self._device_serial = 0
+        tasks = getattr(controller, "tasks", None)
+        self._password_look = tasks.scope() if tasks is not None else None
+        self._no_password = False
         self._values = _empty("")
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
@@ -153,6 +169,7 @@ class DetailViewModel(QObject):
                 self.refresh()
                 self._follow_chapters()
                 self._look_on_device()
+                self._look_for_password()
 
     # ── what QML reads ──────────────────────────────────────────────
 
@@ -387,6 +404,7 @@ class DetailViewModel(QObject):
             # visit when another page is shown).
             if self._nav is None or self._nav.page == PAGE:
                 self._look_on_device()
+                self._look_for_password()
             return
         current = self._nav is not None and self._nav.page == PAGE
         self._key = self._left = ""
@@ -408,6 +426,8 @@ class DetailViewModel(QObject):
         """Stop following the bus, the auto-check and the page changes."""
         self._closed = True
         self._device_serial += 1  # an answer still on its way is dropped
+        if self._password_look is not None:
+            self._password_look.reset()
         self._refresh_timer.stop()
         self._chapters.close()
         controller = self._controller
@@ -495,7 +515,8 @@ class DetailViewModel(QObject):
                 "modeHint": (tracker_texts.mode_hint(progress_facts(manga, state))
                              if is_auto(manga)
                              else detail_facts.manual_hint(self._reads_online())),
-                "kindle": kindle_state(manga, config), "layout": stored_layout(manga, config),
+                "kindle": kindle_state(manga, config, no_password=self._no_password),
+                "layout": stored_layout(manga, config),
                 "checking": self._checking}
 
     def _about_this_series(self, data: Any) -> bool:
@@ -520,6 +541,7 @@ class DetailViewModel(QObject):
         self._follow_chapters()
         self._watch_links(self._key)
         self._look_on_device()
+        self._look_for_password()
 
     @guarded
     def _look_on_device(self) -> None:
@@ -551,6 +573,25 @@ class DetailViewModel(QObject):
             self.refresh()
         except Exception:
             logger.exception("Series page refresh failed")
+
+    @guarded
+    def _look_for_password(self) -> None:
+        """Ask on a worker whether there is an app password to send with
+        (the keyring can be slow), without opening a keyring prompt. The
+        last answer stays until the next one."""
+        look = self._password_look
+        if look is None or self._closed or self._entry() is None:
+            return
+        look.reset()
+        config = self._controller.config
+        if config.email_enabled and has_sender(config):
+            look.run(lambda: settings_kindle.stored_state(config), self._on_password)
+
+    @guarded
+    def _on_password(self, state: str) -> None:
+        if self._no_password != (state == "none"):
+            self._no_password = not self._no_password
+            self.refresh()
 
     @guarded
     def _watch_links(self, key: str) -> None:

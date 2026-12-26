@@ -14,7 +14,7 @@ from memanga.gui.quick.viewmodels.detail import DetailViewModel
 from memanga.gui.tracker_detail import progress_facts
 from memanga.state_stores.library import LibraryStore
 
-from .conftest import FakeNav
+from .conftest import FakeNav, email_on
 
 NOW = datetime(2026, 12, 8, 15, 30)
 LIBRARY = [
@@ -200,8 +200,7 @@ def test_set_mode_failing_save(make_vm, controller, monkeypatch):
 
 # 22
 def _kindle_on(controller):
-    controller.config.set("delivery.mode", "email")
-    controller.config.set("email.kindle_email", "kindle-reader")
+    email_on(controller.config).set("email.app_password", "file-pw")
 
 
 @pytest.mark.parametrize("fmt, note", [
@@ -226,6 +225,73 @@ def test_kindle_note_follows_the_format(make_vm, controller):
     controller.config.set("delivery.output_format", "epub")
     vm.refresh()
     assert vm.property("kindle")["note"] == "Each download is emailed as EPUB."
+
+
+def _note(vm):
+    return vm.property("kindle")["note"]
+
+
+NO_PASSWORD = ("There is no usable app password, so downloads are saved, not emailed. "
+               "Set it in Settings → Kindle & email.")
+NO_SENDER = ("There is no address to send from, so downloads are saved, not emailed. "
+             "Set it in Settings → Kindle & email.")
+EMAILED = "Each download is emailed as PDF."
+
+
+def test_kindle_note_says_that_no_password_is_saved(make_vm, controller, event_bus, nav,
+                                                    memory_keyring):
+    email_on(controller.config)
+    vm = make_vm()
+    event_bus.poll()
+    assert _note(vm) == NO_PASSWORD
+    nav.leave("settings")
+    memory_keyring.values[("memanga", "app_password")] = "keyring-pw"
+    nav.open("Berserk")
+    event_bus.poll()
+    assert _note(vm) == EMAILED
+
+
+def test_kindle_note_never_reads_the_keyring_on_the_interface_thread(
+        make_vm, controller, event_bus, keyring_reads):
+    email_on(controller.config)
+    controller.worker.inline = False
+    vm = make_vm()
+    assert keyring_reads == []
+    assert _note(vm) == EMAILED
+    for job in controller.worker.jobs_submitted:
+        job()
+    event_bus.poll()
+    assert len(keyring_reads) == 1
+    assert _note(vm) == EMAILED
+
+
+def test_kindle_note_keeps_its_promise_while_the_keyring_is_locked(
+        make_vm, controller, event_bus, monkeypatch):
+    import keyring
+    from keyring.errors import KeyringLocked
+
+    def locked(*args):
+        raise KeyringLocked("Failed to unlock the collection!")
+    monkeypatch.setattr(keyring, "get_password", locked)
+    email_on(controller.config)
+    vm = make_vm()
+    event_bus.poll()
+    assert _note(vm) == EMAILED
+
+
+def test_kindle_note_says_that_no_sender_is_set(make_vm, controller, event_bus):
+    _kindle_on(controller)
+    controller.config.set("email.sender_email", " ")
+    vm = make_vm()
+    event_bus.poll()
+    assert _note(vm) == NO_SENDER
+
+
+def test_no_password_is_looked_for_without_email_delivery(make_vm, controller, event_bus,
+                                                          keyring_reads):
+    make_vm()
+    event_bus.poll()
+    assert keyring_reads == []
 
 
 def _kindle_choice(vm):
