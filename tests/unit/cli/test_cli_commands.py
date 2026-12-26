@@ -6,6 +6,7 @@ Each subcommand is exercised at least once. Network-touching paths
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -1035,6 +1036,27 @@ class TestCheckCommand:
 
         rc = run_cli("check", "--download", *argv)
         return rc, sent, before[0], capsys.readouterr().err
+
+    def test_storage_error_after_saving_does_not_skip_the_series(
+            self, run_cli, config, monkeypatch, tmp_path, capsys):
+        from memanga import cli
+        real_stat = os.stat
+
+        def stat(path, *args, **kwargs):
+            if str(path) == str(tmp_path / "71.pdf"):
+                raise OSError(errno.EIO, "Input/output error")
+            return real_stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "stat", stat)
+
+        rc, sent, _, after = self._kindle_check(
+            run_cli, config, monkeypatch, tmp_path, capsys, "pdf")
+
+        assert rc == 0
+        assert sent == ["71.pdf", "72.pdf"]
+        assert "Input/output error" not in after
+        assert cli.state.is_chapter_downloaded("Vinland Saga", "71")
+        assert cli.state.is_chapter_downloaded("Vinland Saga", "72")
 
     @pytest.mark.parametrize("fmt", ["cbz", "zip", "jpg"])
     def test_kindle_unsupported_format_warns_once_before_download(
@@ -5650,6 +5672,41 @@ class TestSendChapters:
 
         assert sent == [path]
         assert _disk_state().failures.get_all_undelivered() == {}
+
+    @pytest.mark.parametrize("error, expected", [
+        (OSError(errno.EIO, "Input/output error"),
+         "can't be read now: {path} (Input/output error)"),
+        (PermissionError(errno.EACCES, "Permission denied"),
+         "can't be read now: {path} (Permission denied)"),
+        (FileNotFoundError(errno.ENOENT, "No such file"),
+         "no longer there: {path}"),
+    ])
+    def test_waiting_chapter_says_why_its_file_cannot_be_sent(
+            self, run_cli, cli_state, email, saved, sends, monkeypatch, capsys,
+            error, expected):
+        path = saved("3")
+        cli_state.failures.add_undelivered("Berserk", "3", str(path), "SMTP down")
+        real_stat = os.stat
+
+        def stat(target, *args, **kwargs):
+            if str(target) == str(path):
+                raise error
+            return real_stat(target, *args, **kwargs)
+
+        with monkeypatch.context() as lost:
+            lost.setattr(os, "stat", stat)
+            assert run_cli("send", "Berserk", "3", "--dry-run") != 0
+            preview = capsys.readouterr().out
+            assert run_cli("send", "Berserk", "3") != 0
+        said = capsys.readouterr()
+        assert expected.partition(":")[0] in preview
+        assert "0/1 chapter(s) would be sent" in preview
+        assert expected.format(path=path) in said.out + said.err
+        assert sends[0] == []
+        assert run_cli("send", "Berserk", "3", "--dry-run") == 0
+        assert "1/1 chapter(s) would be sent" in capsys.readouterr().out
+        assert run_cli("send", "Berserk", "3") == 0
+        assert sends[0] == [path]
 
     def test_pending_chapter_failure_counts_the_attempt(
             self, run_cli, email, cli_state, sends, tmp_path):
