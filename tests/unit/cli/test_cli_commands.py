@@ -5695,10 +5695,16 @@ class TestSendChapters:
 
         with monkeypatch.context() as lost:
             lost.setattr(os, "stat", stat)
+            assert run_cli("send", "Berserk", "3", "--dry-run") != 0
+            preview = capsys.readouterr().out
             assert run_cli("send", "Berserk", "3") != 0
         said = capsys.readouterr()
+        assert expected.partition(":")[0] in preview
+        assert "0/1 chapter(s) would be sent" in preview
         assert expected.format(path=path) in said.out + said.err
         assert sends[0] == []
+        assert run_cli("send", "Berserk", "3", "--dry-run") == 0
+        assert "1/1 chapter(s) would be sent" in capsys.readouterr().out
         assert run_cli("send", "Berserk", "3") == 0
         assert sends[0] == [path]
 
