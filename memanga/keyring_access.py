@@ -28,6 +28,12 @@ logger = logging.getLogger(__name__)
 WAIT_S = 120.0
 THREAD_NAME = "memanga-keyring"
 _SECRET_SERVICE = "keyring.backends.SecretService.Keyring"
+_MAY_ASK = (
+    "keyring.backends.macOS.Keyring",
+    "keyring.backends.kwallet.DBusKeyring",
+    "keyring.backends.kwallet.DBusKeyringKWallet4",
+    "keyring.backends.libsecret.Keyring",
+)
 
 
 class KeyringFailed(Exception):
@@ -243,21 +249,33 @@ def _says_missing(error: BaseException) -> bool:
     return isinstance(error, NoKeyringError)
 
 
-def _would_prompt() -> bool:
-    """Whether reading would open a Secret Service prompt: its collection
-    is locked or missing. Only that backend is checked (first in a chain);
-    a check that fails says no, and the read stays bounded."""
+def may_ask() -> bool:
+    """Whether a read could open a dialog that ``prompt=False`` does not
+    prevent: Keychain and KWallet do not tell beforehand."""
+    return _name(_first_backend()) in _MAY_ASK
+
+
+def _name(backend: Any) -> str:
+    return f"{type(backend).__module__}.{type(backend).__qualname__}"
+
+
+def _first_backend() -> Any:
+    """The keyring that is asked first, or None for an empty chain."""
     import keyring
     from keyring.backends.chainer import ChainerBackend
 
     backend = keyring.get_keyring()
     if isinstance(backend, ChainerBackend):
-        chained = list(backend.backends)
-        if not chained:
-            return False
-        backend = chained[0]
-    kind = type(backend)
-    if f"{kind.__module__}.{kind.__qualname__}" != _SECRET_SERVICE:
+        return next(iter(backend.backends), None)
+    return backend
+
+
+def _would_prompt() -> bool:
+    """Whether reading would open a Secret Service prompt: its collection
+    is locked or missing. Only that backend is checked (first in a chain);
+    a check that fails says no, and the read stays bounded."""
+    backend = _first_backend()
+    if _name(backend) != _SECRET_SERVICE:
         return False
     try:
         import secretstorage

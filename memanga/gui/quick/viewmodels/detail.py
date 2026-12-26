@@ -577,19 +577,19 @@ class DetailViewModel(QObject):
     @guarded
     def _look_for_password(self) -> None:
         """Ask on a worker whether there is an app password to send with
-        (the keyring can be slow), without opening a keyring prompt. The
-        last answer stays until the next one."""
+        (the keyring can be slow), without opening a keyring dialog. The
+        last answer stays until the next one that knows."""
         look = self._password_look
         if look is None or self._closed or self._entry() is None:
             return
         look.reset()
         config = self._controller.config
         if config.email_enabled and has_sender(config):
-            look.run(lambda: settings_kindle.stored_state(config), self._on_password)
+            look.run(lambda: settings_kindle.silent_state(config), self._on_password)
 
     @guarded
     def _on_password(self, state: str) -> None:
-        if self._no_password != (state == "none"):
+        if state != "unread" and self._no_password != (state == "none"):
             self._no_password = not self._no_password
             self.refresh()
 

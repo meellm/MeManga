@@ -279,6 +279,34 @@ def test_kindle_note_keeps_its_promise_while_the_keyring_is_locked(
     assert _note(vm) == EMAILED
 
 
+def test_kindle_note_stays_when_the_keyring_locks_afterwards(
+        make_vm, controller, event_bus, nav, monkeypatch):
+    import keyring
+    from keyring.errors import KeyringLocked
+
+    def locked(*args):
+        raise KeyringLocked("Failed to unlock the collection!")
+    email_on(controller.config)
+    vm = make_vm()
+    event_bus.poll()
+    monkeypatch.setattr(keyring, "get_password", locked)
+    nav.leave()
+    nav.open("Berserk")
+    event_bus.poll()
+    assert _note(vm) == NO_PASSWORD
+
+
+def test_a_keyring_that_may_ask_is_not_read_for_the_card(
+        make_vm, controller, event_bus, nav, keyring_reads, monkeypatch):
+    from memanga import keyring_access
+
+    monkeypatch.setattr(keyring_access, "may_ask", lambda: True)
+    email_on(controller.config)
+    vm = make_vm()
+    event_bus.poll()
+    assert (keyring_reads, _note(vm)) == ([], EMAILED)
+
+
 def test_kindle_note_says_that_no_sender_is_set(make_vm, controller, event_bus):
     _kindle_on(controller)
     controller.config.set("email.sender_email", " ")
