@@ -182,9 +182,6 @@ def _own_name(name: str) -> bool:
     return _OWN_NAME.fullmatch(name) is not None
 
 
-BROKEN_IMAGE = (OSError, SyntaxError, ValueError, RuntimeError, MemoryError)
-
-
 def _showable(path: Path) -> tuple[Path, int, int]:
     """The page at ``path`` as a file the reader can show, and its size.
     Pages stay as the source sent them; only one Qt cannot read (an AVIF
@@ -202,7 +199,7 @@ def _showable(path: Path) -> tuple[Path, int, int]:
             jpeg.write_bytes(data)
             if jpeg != path:
                 path.unlink(missing_ok=True)
-        except BROKEN_IMAGE as error:
+        except OSError as error:
             logger.warning("Page %s cannot be shown: %s", path.name, error)
             return path, 0, 0
         return jpeg, width, height

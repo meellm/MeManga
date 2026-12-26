@@ -21,6 +21,7 @@ from PIL import Image
 from memanga.downloader.errors import DownloaderError, SourceUnavailableError
 from memanga.gui.quick.seams import read_online as ro
 from memanga.gui.quick.seams.read_online import SourceReadOnline
+from memanga.scrapers.base import is_image_file
 from quick_fakes import FakeReadOnline
 
 # The seam's run id in these tests: an open's folder is "<RUN>-<token>".
@@ -28,6 +29,8 @@ RUN = "0123456789abcdef"
 ENTRY = {"number": "12.5", "url": "https://source.test/12.5", "source": "source.test"}
 MANGA = {"title": "Berserk", "sources": [{"url": "https://primary.test/b",
                                          "source": "primary.test"}]}
+
+HEIC = b"\0\0\0\x18ftypheic" + b"x" * 200
 
 
 def _now(ms, fn):
@@ -508,18 +511,12 @@ def test_a_page_nothing_can_read_is_given_without_a_size(tmp_path):
     assert page.read_bytes() == b"not an image"
 
 
-@pytest.mark.parametrize("error", [SyntaxError, ValueError, RuntimeError, MemoryError])
-def test_a_page_the_decoder_gives_up_on_is_given_without_a_size(tmp_path, monkeypatch, error):
-    from memanga.downloader.formats import images
-
-    def refuse(path):
-        raise error("Failed to decode image")
-
-    monkeypatch.setattr(images, "_image_to_jpeg_bytes", refuse)
-    page = tmp_path / "page_000.avif"
-    page.write_bytes(b"a broken page")
+def test_a_page_of_a_format_without_a_decoder_is_given_without_a_size(tmp_path):
+    page = tmp_path / "page_000.heic"
+    page.write_bytes(HEIC)
+    assert is_image_file(page)
     assert ro._showable(page) == (page, 0, 0)
-    assert page.read_bytes() == b"a broken page"
+    assert page.read_bytes() == HEIC
 
 
 def test_the_fake_gives_pages_and_breaks_off(tmp_path):
