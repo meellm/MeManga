@@ -56,8 +56,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Ruff
@@ -74,8 +74,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -104,8 +104,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Build sdist and wheel
@@ -177,8 +177,8 @@ jobs:
             dist: worksteal
             paths: tests/integration
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -196,7 +196,7 @@ jobs:
       - name: Restore the Qt system packages
         if: runner.os == 'Linux'
         id: qt-debs
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ~/qt-debs
           key: ${{ steps.qt-debs-key.outputs.key }}
@@ -254,7 +254,7 @@ jobs:
         # Saved right after the install, so a failed test run still keeps
         # them; a concurrent job saving the same key first only warns.
         if: runner.os == 'Linux' && steps.qt-debs.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ~/qt-debs
           key: ${{ steps.qt-debs-key.outputs.key }}
@@ -339,8 +339,8 @@ jobs:
           - os: windows-latest
             python: "3.12"
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
           cache: pip
@@ -358,7 +358,7 @@ jobs:
       - name: Restore the Qt system packages
         if: runner.os == 'Linux'
         id: qt-debs
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ~/qt-debs
           key: ${{ steps.qt-debs-key.outputs.key }}
@@ -416,7 +416,7 @@ jobs:
         # Saved right after the install, so a failed test run still keeps
         # them; a concurrent job saving the same key first only warns.
         if: runner.os == 'Linux' && steps.qt-debs.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ~/qt-debs
           key: ${{ steps.qt-debs-key.outputs.key }}
@@ -438,8 +438,8 @@ jobs:
     runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -466,8 +466,8 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       QT_QUICK_BACKEND: software
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -499,8 +499,8 @@ jobs:
       QT_QPA_PLATFORM: offscreen
       QT_QUICK_BACKEND: software
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: pip
@@ -518,7 +518,7 @@ jobs:
       - name: Restore the Qt system packages
         if: runner.os == 'Linux'
         id: qt-debs
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: ~/qt-debs
           key: ${{ steps.qt-debs-key.outputs.key }}
@@ -576,7 +576,7 @@ jobs:
         # Saved right after the install, so a failed test run still keeps
         # them; a concurrent job saving the same key first only warns.
         if: runner.os == 'Linux' && steps.qt-debs.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: ~/qt-debs
           key: ${{ steps.qt-debs-key.outputs.key }}
