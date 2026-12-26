@@ -1008,9 +1008,29 @@ class TestAppPasswordStorage:
         assert store_in_keyring("secret-pw") == "kept"
         assert keyring_store == {("memanga", "app_password"): "secret-pw"}
 
-    def test_store_in_keyring_says_unusable(self, broken_keyring):
+    @pytest.fixture
+    def no_keyring(self, monkeypatch):
+        import keyring
+        from keyring.errors import NoKeyringError
+
+        def missing(*args):
+            raise NoKeyringError("No recommended backend was available.")
+        monkeypatch.setattr(keyring, "set_password", missing)
+        monkeypatch.setattr(keyring, "get_password", missing)
+
+    @pytest.fixture
+    def discarding_keyring(self, monkeypatch):
+        import keyring
+        monkeypatch.setattr(keyring, "set_password", lambda s, u, p: None)
+        monkeypatch.setattr(keyring, "get_password", lambda s, u: None)
+
+    def test_store_in_keyring_says_unusable(self, no_keyring):
         from memanga.config import store_in_keyring
         assert store_in_keyring("secret-pw") == "unusable"
+
+    def test_store_in_keyring_says_failed(self, broken_keyring):
+        from memanga.config import store_in_keyring
+        assert store_in_keyring("secret-pw") == "failed"
 
     def test_a_discarding_keyring_is_unusable(self, monkeypatch):
         import keyring
@@ -1113,11 +1133,41 @@ class TestAppPasswordStorage:
             set_app_password(config, "")
         assert config.get("email.app_password") == "plain-pw"
 
-    def test_a_password_is_removed_without_a_keyring(self, config, broken_keyring):
+    @pytest.mark.parametrize("keyring_here", ["no_keyring", "discarding_keyring", "keyring_store"])
+    def test_a_password_is_removed(self, config, request, keyring_here):
         from memanga.config import get_app_password, set_app_password
+        request.getfixturevalue(keyring_here)
         config.set("email.app_password", "plain-pw")
-        set_app_password(config, "")
+        assert set_app_password(config, "") == "removed"
+        config.reload()
         assert get_app_password(config) == ""
+
+    def test_a_failing_keyring_keeps_the_newer_password(self, config, keyring_store,
+                                                        monkeypatch):
+        import keyring
+        from keyring.errors import InitError
+        from memanga.config import AppPasswordUnread, get_app_password, set_app_password
+        keyring_store[("memanga", "app_password")] = "old-pw"
+
+        def failing(*args):
+            raise InitError("Failed to connect to the service")
+        with monkeypatch.context() as service_down:
+            service_down.setattr(keyring, "get_password", failing)
+            service_down.setattr(keyring, "set_password", failing)
+            assert set_app_password(config, "new-pw") == "config"
+            with pytest.raises(AppPasswordUnread, match="was not removed"):
+                set_app_password(config, "")
+        config.reload()
+        assert get_app_password(config) == "new-pw"
+
+    def test_a_settings_reset_keeps_the_newer_password(self, config, locked_keyring):
+        from memanga.config import get_app_password, set_app_password
+        from memanga.gui.quick.core import settings_fields
+        set_app_password(config, "new-pw")
+        locked_keyring.unlock()
+        settings_fields.reset(config)
+        config.reload()
+        assert get_app_password(config) == "new-pw"
 
     def test_discarding_keyring_counts_as_unavailable(self, config, monkeypatch):
         import keyring

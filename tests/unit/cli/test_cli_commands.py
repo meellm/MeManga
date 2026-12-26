@@ -1816,6 +1816,22 @@ class TestConfigActions:
         assert "was not removed" in captured.err
         assert "updated" not in captured.out
 
+    def test_removing_a_password_without_a_keyring_says_nothing_of_plain_text(
+            self, run_cli, monkeypatch, capsys, config):
+        import keyring
+        from keyring.errors import NoKeyringError
+
+        def missing(*args):
+            raise NoKeyringError("No recommended backend was available.")
+        monkeypatch.setattr(keyring, "get_password", missing)
+        monkeypatch.setattr(keyring, "set_password", missing)
+        config.set("email.app_password", "plain-pw")
+        config.save()
+        monkeypatch.setattr(sys, "stdin", io.StringIO("\n"))
+        assert run_cli("config", "set", "email.app_password", "-") == 0
+        assert config.get("email.app_password") == ""
+        assert "plain text" not in capsys.readouterr().err
+
     def test_wizard_goes_on_when_the_password_was_not_removed(
             self, run_cli, monkeypatch, capsys, config, locked_keyring, tty):
         assert self._run_wizard_setting_password(run_cli, monkeypatch, "") == 0

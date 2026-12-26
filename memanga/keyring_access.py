@@ -33,11 +33,15 @@ _SECRET_SERVICE = "keyring.backends.SecretService.Keyring"
 class KeyringFailed(Exception):
     """The keyring is missing or its backend raised, whatever type that was
     (each backend has its own). ``locked``: a password may be saved all the
-    same. The message never holds the backend's own words."""
+    same. ``missing``: this machine has no keyring, so none can be. The
+    message never holds the backend's own words."""
 
-    def __init__(self, message: str, *, locked: bool = False) -> None:
+    def __init__(
+        self, message: str, *, locked: bool = False, missing: bool = False
+    ) -> None:
         super().__init__(message)
         self.locked = locked
+        self.missing = missing
 
 
 class KeyringUnanswered(KeyringFailed):
@@ -125,7 +129,11 @@ def call(
                 raise KeyringUnanswered(f"the keyring did not answer in {seconds:g} s")
     error = job.error
     if isinstance(error, Exception) and not isinstance(error, KeyringFailed):
-        raise KeyringFailed(type(error).__name__, locked=_says_locked(error)) from error
+        raise KeyringFailed(
+            type(error).__name__,
+            locked=_says_locked(error),
+            missing=_says_missing(error),
+        ) from error
     if error is not None:
         raise error
     return job.value
@@ -222,6 +230,17 @@ def _says_locked(error: BaseException) -> bool:
     except ImportError:
         return False
     return isinstance(error, KeyringLocked)
+
+
+def _says_missing(error: BaseException) -> bool:
+    """Whether ``error`` says that there is no keyring, not that it failed."""
+    if isinstance(error, ImportError):
+        return True
+    try:
+        from keyring.errors import NoKeyringError
+    except ImportError:
+        return False
+    return isinstance(error, NoKeyringError)
 
 
 def _would_prompt() -> bool:

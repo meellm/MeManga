@@ -12,7 +12,7 @@ import types
 import keyring
 import pytest
 from keyring.backend import KeyringBackend
-from keyring.errors import KeyringLocked
+from keyring.errors import InitError, KeyringLocked, NoKeyringError
 
 from memanga import keyring_access
 
@@ -119,18 +119,22 @@ class BackendsOwnError(Exception):
     """Like pywin32's or D-Bus's: no type of the keyring package."""
 
 
-@pytest.mark.parametrize("error, locked", [
-    (KeyringLocked("pw in the text"), True),  # a dismissed unlock prompt
-    (RuntimeError("pw in the text"), False),
-    (BackendsOwnError("pw in the text"), False),
+@pytest.mark.parametrize("error, locked, missing", [
+    (KeyringLocked("pw in the text"), True, False),  # a dismissed unlock prompt
+    (NoKeyringError("pw in the text"), False, True),
+    (ImportError("pw in the text"), False, True),
+    (InitError("pw in the text"), False, False),
+    (RuntimeError("pw in the text"), False, False),
+    (BackendsOwnError("pw in the text"), False, False),
 ])
-def test_every_keyring_error_becomes_one_type_without_its_text(gated, error, locked):
+def test_every_keyring_error_becomes_one_type_without_its_text(gated, error, locked, missing):
     gated.gated = False
     gated.error = error
     with pytest.raises(keyring_access.KeyringFailed) as raised:
         keyring_access.get_password("memanga", "app_password", wait=30)
     assert raised.value.__cause__ is error
     assert raised.value.locked is locked
+    assert raised.value.missing is missing
     assert str(raised.value) == type(error).__name__
     # An error is an answer: the next call goes through.
     gated.error = None
