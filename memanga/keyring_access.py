@@ -30,9 +30,22 @@ THREAD_NAME = "memanga-keyring"
 _SECRET_SERVICE = "keyring.backends.SecretService.Keyring"
 
 
-class KeyringUnanswered(Exception):
+class KeyringFailed(Exception):
+    """The keyring is missing or its backend raised, whatever type that was
+    (each backend has its own). ``locked``: a password may be saved all the
+    same. The message never holds the backend's own words."""
+
+    def __init__(self, message: str, *, locked: bool = False) -> None:
+        super().__init__(message)
+        self.locked = locked
+
+
+class KeyringUnanswered(KeyringFailed):
     """The keyring did not answer in time, an earlier call is still waiting
     for it, or reading it would open a prompt nobody asked for."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, locked=True)
 
 
 class _Job:
@@ -75,10 +88,14 @@ def reset() -> None:
             _state["jobs"] = _state["running"] = None
 
 
-def call(fn: Callable[[], Any], *, wait: float | None = None,
-         undo: Callable[[], Any] | None = None) -> Any:
-    """``fn()`` on the keyring thread: its value, or its exception
-    unchanged. Raises KeyringUnanswered after ``wait`` seconds, or at once
+def call(
+    fn: Callable[[], Any],
+    *,
+    wait: float | None = None,
+    undo: Callable[[], Any] | None = None,
+) -> Any:
+    """``fn()`` on the keyring thread: its value, or KeyringFailed from
+    its exception. Raises KeyringUnanswered after ``wait`` seconds, or at once
     while an earlier call is unanswered. ``undo`` runs on that thread if
     ``fn`` ends without an exception after its caller stopped waiting."""
     seconds = _state["wait"] if wait is None else wait
@@ -88,9 +105,15 @@ def call(fn: Callable[[], Any], *, wait: float | None = None,
             raise KeyringUnanswered("an earlier keyring call has not ended")
         jobs = _state["jobs"]
         if jobs is None:
-            jobs = _state["jobs"] = queue.SimpleQueue()
-            threading.Thread(target=_serve, args=(jobs,), name=THREAD_NAME,
-                             daemon=True).start()
+            jobs = queue.SimpleQueue()
+            thread = threading.Thread(
+                target=_serve, args=(jobs,), name=THREAD_NAME, daemon=True
+            )
+            try:
+                thread.start()
+            except RuntimeError as refused:
+                raise KeyringFailed("no thread for the keyring") from refused
+            _state["jobs"] = jobs
         jobs.put(job)
     if not job.done.wait(seconds):
         with _lock:
@@ -100,8 +123,11 @@ def call(fn: Callable[[], Any], *, wait: float | None = None,
                     _state["stuck"] = job
                     _settled.clear()
                 raise KeyringUnanswered(f"the keyring did not answer in {seconds:g} s")
-    if job.error is not None:
-        raise job.error
+    error = job.error
+    if isinstance(error, Exception) and not isinstance(error, KeyringFailed):
+        raise KeyringFailed(type(error).__name__, locked=_says_locked(error)) from error
+    if error is not None:
+        raise error
     return job.value
 
 
@@ -128,8 +154,10 @@ def _serve(jobs: queue.SimpleQueue) -> None:
                 try:
                     job.undo()
                 except Exception as error:
-                    logger.debug("Taking back a late keyring write failed (%s)",
-                                 type(error).__name__)
+                    logger.debug(
+                        "Taking back a late keyring write failed (%s)",
+                        type(error).__name__,
+                    )
             with _lock:
                 if _state["stuck"] is job:
                     _state["stuck"] = None
@@ -138,42 +166,55 @@ def _serve(jobs: queue.SimpleQueue) -> None:
             return  # reset() gave the next calls a new thread
 
 
-def get_password(service: str, key: str, *, wait: float | None = None,
-                 prompt: bool = True) -> str | None:
+def get_password(
+    service: str, key: str, *, wait: float | None = None, prompt: bool = True
+) -> str | None:
     """The stored secret, or None. With ``prompt=False`` a keyring that
     would ask the user first raises KeyringUnanswered without reading."""
+
     def read() -> str | None:
         import keyring
+
         if not prompt and _would_prompt():
             raise KeyringUnanswered("the keyring is locked")
         return keyring.get_password(service, key)
+
     return call(read, wait=wait)
 
 
-def set_password(service: str, key: str, value: str, *, wait: float | None = None) -> Any:
+def set_password(
+    service: str, key: str, value: str, *, wait: float | None = None
+) -> Any:
     """Store a secret and return what the keyring gives back for it (a
     backend that discards secrets does not raise). A write that lands after
     its caller stopped waiting is deleted again."""
+
     def write() -> Any:
         import keyring
+
         keyring.set_password(service, key, value)
         return keyring.get_password(service, key)
 
     def take_back() -> None:
         import keyring
+
         keyring.delete_password(service, key)
+
     return call(write, wait=wait, undo=take_back)
 
 
 def delete_password(service: str, key: str, *, wait: float | None = None) -> None:
-    """Remove a stored secret (the keyring's error when there is none)."""
+    """Remove a stored secret (KeyringFailed when there is none)."""
+
     def delete() -> None:
         import keyring
+
         keyring.delete_password(service, key)
+
     call(delete, wait=wait)
 
 
-def says_locked(error: BaseException) -> bool:
+def _says_locked(error: BaseException) -> bool:
     """Whether ``error`` is the keyring refusing because it is locked
     (the user dismissed its unlock prompt, or access was denied)."""
     try:
@@ -189,6 +230,7 @@ def _would_prompt() -> bool:
     a check that fails says no, and the read stays bounded."""
     import keyring
     from keyring.backends.chainer import ChainerBackend
+
     backend = keyring.get_keyring()
     if isinstance(backend, ChainerBackend):
         chained = list(backend.backends)
@@ -209,8 +251,11 @@ def _would_prompt() -> bool:
         return False
     try:
         path = getattr(backend, "preferred_collection", None)
-        collection = (secretstorage.Collection(connection, path) if path
-                      else secretstorage.Collection(connection))
+        collection = (
+            secretstorage.Collection(connection, path)
+            if path
+            else secretstorage.Collection(connection)
+        )
         return bool(collection.is_locked())
     except ItemNotFoundException:
         return True

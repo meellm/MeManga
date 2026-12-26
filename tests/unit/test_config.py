@@ -349,7 +349,7 @@ class TestSaveLater:
             config.set("test.second", "second-value")
             config.save_later()  # during the write that will fail
             release.set()
-            # No flush, no new request: the same worker tries again.
+            # No flush, no new request: it is tried again.
             _wait_for(lambda: not config.save_pending
                       and config._writer is None)
         assert config._failures == 1
@@ -555,6 +555,31 @@ class TestSaveLater:
         assert len(writes.calls) == 3
         assert uncaught == []
         assert _on_disk(config, "test.secret") == "s3cret-value"
+
+    @pytest.mark.parametrize("asked_meanwhile", [False, True])
+    def test_an_unforeseen_error_is_shown_and_does_not_stop_later_saves(
+            self, config, delay, monkeypatch, asked_meanwhile):
+        delay(0.01)
+        shown, real = [], config.save
+        monkeypatch.setattr(threading, "excepthook",
+                            lambda args: shown.append(args.exc_type))
+
+        def broken_once():
+            monkeypatch.setattr(config, "save", real)
+            if asked_meanwhile:
+                config.set("test.second", "two")
+                config.save_later()
+            raise ZeroDivisionError
+
+        monkeypatch.setattr(config, "save", broken_once)
+        config.set("test.first", "one")
+        config.save_later()
+        _wait_for(lambda: shown and config._writer is None)
+        assert shown == [ZeroDivisionError]
+        assert config._failures == 1
+        assert config.save_pending is not asked_meanwhile
+        assert config.flush_pending() is True
+        assert _on_disk(config, "test.first") == "one"
 
     def test_a_request_after_a_failure_tries_again(
             self, config, writes, delay):
