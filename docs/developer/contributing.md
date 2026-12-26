@@ -153,7 +153,7 @@ The workflows in `.github/workflows/` run on GitHub:
 | Documentation site (`docs.yml`) | Pushes to `main` that change `docs/`, a file the site shows or the workflow itself ([full list](https://github.com/meellm/MeManga/blob/main/.github/workflows/docs.yml)) | Builds and publishes this site |
 | Scraper health (`scraper-health.yml`) | Weekly; by hand | The live probes; never on pushes or pull requests |
 | Build & Release, Docker Image | Version tags; the image also by hand | Release builds and the Docker image |
-| Re-run unstarted jobs (`rerun-unstarted.yml`) | After a failed Build & Release or CI run | Re-runs the failed jobs, up to the 12th attempt, when none of them got a runner |
+| Re-run unstarted jobs (`rerun-unstarted.yml`) | After a failed Build & Release, CI or Desktop build run | Re-runs the failed jobs, up to the 12th attempt, when none of them got a runner |
 
 **The CI workflow:**
 

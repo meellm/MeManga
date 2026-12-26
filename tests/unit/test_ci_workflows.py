@@ -308,9 +308,11 @@ def rerun():
     return _load("rerun-unstarted.yml")
 
 
-def test_rerun_follows_failed_release_and_ci_runs_up_to_attempt_12(rerun, ci, release):
+def test_rerun_follows_failed_release_ci_and_desktop_runs_up_to_attempt_12(
+        rerun, ci, release, desktop):
     assert _triggers(rerun) == {"workflow_run": {
-        "workflows": [release["name"], ci["name"]], "types": ["completed"]}}
+        "workflows": [release["name"], ci["name"], desktop["name"]],
+        "types": ["completed"]}}
     (job,) = rerun["jobs"].values()
     condition = " ".join(job["if"].split())
     for part in ("github.event.workflow_run.conclusion == 'failure'",
