@@ -136,10 +136,6 @@ class FakeReadOnline:
     def enabled(self) -> bool:
         return self.on
 
-    def set_enabled(self, on: bool) -> BaseException | None:
-        self.on = bool(on)
-        return None
-
     def can_read(self, manga: dict, entry: dict) -> bool:
         entry = entry if isinstance(entry, dict) else {}
         return self.on and self.up and bool(entry.get("url") or entry.get("source_url"))

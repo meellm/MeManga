@@ -18,7 +18,7 @@ def _now(ms, fn):
     fn()
 
 
-def _inline(fn, done, failed):
+def _inline(fn, done, failed, **_options):
     try:
         result = fn()
     except Exception as error:  # noqa: BLE001
