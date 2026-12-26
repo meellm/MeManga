@@ -10,6 +10,7 @@ Covers:
 
 from __future__ import annotations
 
+import errno
 import io
 import logging
 from pathlib import Path
@@ -839,6 +840,20 @@ class TestSplitDelivery:
 
         assert str(exc_info.value) == (
             f"Could not prepare ch{suffix} for sending: denied")
+        smtp.login.assert_not_called()
+
+    def test_storage_that_does_not_answer_is_an_email_error(
+            self, good_cfg, tiny_pdf, monkeypatch):
+        from memanga.emailer import EmailError
+
+        def lost(self, **kwargs):
+            raise OSError(errno.EIO, "Input/output error")
+
+        monkeypatch.setattr(Path, "exists", lost)
+        smtp = _make_smtp_mock()
+        with pytest.raises(EmailError, match="Input/output error"):
+            _send_split(good_cfg, tiny_pdf, smtp)
+
         smtp.login.assert_not_called()
 
     def test_file_gone_after_the_split_is_an_email_error(

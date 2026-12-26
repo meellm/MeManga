@@ -6,6 +6,8 @@ records each outcome leaves behind are checked as written.
 
 from __future__ import annotations
 
+import errno
+import os
 from dataclasses import replace
 
 import pytest
@@ -452,6 +454,31 @@ class TestDelivery:
         assert state.is_chapter_downloaded(TITLE, "71")
         assert state.get_failed_chapters(TITLE) == {}
         assert state.failures.get_undelivered(TITLE)["71"]["error"] == problem
+
+    def test_storage_lost_after_saving_is_a_failed_delivery(
+            self, state, tmp_path, pdf, monkeypatch):
+        real_stat, lost = os.stat, []
+
+        def stat(path, *args, **kwargs):
+            if lost and str(path) == str(pdf):
+                raise OSError(errno.EIO, "Input/output error")
+            return real_stat(path, *args, **kwargs)
+
+        monkeypatch.setattr(os, "stat", stat)
+        downloads = _Downloads({("primary.test", False): pdf})
+        pipeline = _pipeline(state, tmp_path, downloads,
+                             delivery_mode="email", email=EMAIL)
+        pipeline.send = emailer.send_to_kindle
+        pipeline.app_password = lambda: "app password"
+        monkeypatch.setattr(pipeline.reporter, "saved",
+                            lambda outcome: lost.append(True))
+
+        outcome = pipeline.process(SINGLE, _primary())
+
+        assert outcome.saved
+        assert outcome.delivery is DeliveryStatus.FAILED
+        assert state.is_chapter_downloaded(TITLE, "71")
+        assert "71" in state.failures.get_undelivered(TITLE)
 
     def test_app_password_error_is_a_failed_delivery(
             self, state, tmp_path, pdf):

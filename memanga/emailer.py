@@ -8,6 +8,7 @@ limit (email.max_email_mb, 25MB by default).
 import hashlib
 import io
 import logging
+import os
 import shutil
 import smtplib
 import ssl
@@ -146,7 +147,7 @@ def kindle_format_error(output_format: str) -> Optional[str]:
 def kindle_file_error(path: Path) -> Optional[str]:
     """None when the saved chapter at ``path`` can be sent to Kindle,
     else why not. Image formats save a folder of pages (#340)."""
-    if path.is_dir():
+    if os.path.isdir(path):
         return _kindle_reason("Image folders")
     return kindle_format_error(path.suffix)
 
@@ -352,7 +353,9 @@ def send_to_kindle(
         EmailError: If anything else fails: reading or splitting the
             file, sending it, or ``on_part_sent``
     """
-    if not pdf_path.exists():
+    with _preparing(pdf_path):
+        found = pdf_path.exists()
+    if not found:
         raise EmailError(f"File not found: {pdf_path}")
 
     unsupported = kindle_file_error(pdf_path)
