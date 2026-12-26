@@ -917,6 +917,10 @@ class AppPasswordUnread(AppPasswordError):
 APP_PASSWORD_UNREAD = (
     "The app password could not be read: the system keyring is locked or "
     "did not answer. Unlock it and send again.")
+APP_PASSWORD_NOT_REMOVED = (
+    "The app password was not removed: the system keyring is locked or "
+    "cannot be reached, and may still hold it. Unlock or start the keyring "
+    "and try again.")
 
 
 def app_password_override(environ=None):
@@ -978,6 +982,10 @@ def stored_app_password(cfg: Config, *, prompt: bool = True,
     """``(password, unread)``: the app password as :func:`get_app_password`
     finds it, and whether a saved one may exist that could not be read.
 
+    A password in the config file is newer than one in the keyring: a save
+    the keyring keeps clears it there, and only a save the keyring refused
+    writes it. The keyring may still hold the one from before.
+
     ``unread`` is True only when the keyring did not answer within
     ``wait`` seconds (see :mod:`memanga.keyring_access`), or refused
     because it is locked, and the config file holds no password. With
@@ -991,6 +999,9 @@ def stored_app_password(cfg: Config, *, prompt: bool = True,
         return "", False
     if override:
         return override[1], False
+    stored = cfg.get("email.app_password", "")
+    if str(stored or "").strip():
+        return stored, False
     unread = False
     try:
         password = keyring_access.get_password(_KEYRING_SERVICE, _KEYRING_KEY,
@@ -998,16 +1009,14 @@ def stored_app_password(cfg: Config, *, prompt: bool = True,
         if password:
             return password, False
     except keyring_access.KeyringFailed as error:
-        logger.debug("No password from the keyring (%s); trying the config file",
-                     error)
+        logger.debug("No password from the keyring (%s)", error)
         unread = error.locked
-    stored = cfg.get("email.app_password", "")
-    return stored, unread and not stored
+    return "", unread
 
 
 def get_app_password(cfg: Config) -> str:
     """Get the app password: $MEMANGA_SMTP_PASSWORD or the file named by
-    $MEMANGA_SMTP_PASSWORD_FILE, else the keyring, else the config file.
+    $MEMANGA_SMTP_PASSWORD_FILE, else the config file, else the keyring.
 
     Never raises. When an override is set but unusable, the problem is
     logged and "" is returned: a stored password is not used in its
@@ -1033,15 +1042,16 @@ def delivery_app_password(cfg: Config, *, wait: Optional[float] = None) -> str:
     return password
 
 
-KEYRING_KEPT, KEYRING_LOCKED, KEYRING_UNUSABLE = "kept", "locked", "unusable"
+KEYRING_KEPT, KEYRING_LOCKED, KEYRING_FAILED, KEYRING_UNUSABLE = (
+    "kept", "locked", "failed", "unusable")
 
 
 def store_in_keyring(password: str, *, wait: Optional[float] = None) -> str:
     """Put the app password in the system keyring and say how that went:
     "kept"; "locked" when the keyring did not answer within ``wait``
-    seconds or refused because it is locked; "unusable" for a keyring
-    that is missing, fails or discards what it is given. Never raises and
-    touches no config.
+    seconds or refused because it is locked; "failed" for any other error
+    of a keyring that is there; "unusable" when there is none or it
+    discards what it is given. Never raises and touches no config.
 
     May wait for the keyring (the default wait of memanga.keyring_access):
     not for the GUI thread. A write that lands after the wait is taken
@@ -1052,7 +1062,9 @@ def store_in_keyring(password: str, *, wait: Optional[float] = None) -> str:
                                            password, wait=wait)
     except keyring_access.KeyringFailed as error:
         logger.debug("Keyring unavailable (%s); using the config file", error)
-        return KEYRING_LOCKED if error.locked else KEYRING_UNUSABLE
+        if error.locked:
+            return KEYRING_LOCKED
+        return KEYRING_UNUSABLE if error.missing else KEYRING_FAILED
     # A backend that discards secrets does not raise; it is read back.
     if kept != password:
         logger.debug("The keyring did not keep the password; using the config file")
@@ -1078,14 +1090,20 @@ def record_app_password(cfg: Config, password: str, kept: bool) -> str:
 def set_app_password(cfg: Config, password: str) -> str:
     """Store the app password in the keyring, falling back to the config
     file. Saves config. Returns where it went: "keyring" or "config".
-
     A "config" result means the password is now in plain text in
     ``cfg.config_path``; callers tell the user (see
     :func:`plaintext_password_notice`). A keyring that does not answer in
     time counts as unusable.
+
+    An empty password removes the stored one and returns "removed". Raises
+    AppPasswordUnread, with nothing changed, when a keyring that is locked
+    or fails may still hold one.
     """
-    return record_app_password(
-        cfg, password, store_in_keyring(password) == KEYRING_KEPT)
+    outcome = store_in_keyring(password)
+    if not password and outcome in (KEYRING_LOCKED, KEYRING_FAILED):
+        raise AppPasswordUnread(APP_PASSWORD_NOT_REMOVED)
+    where = record_app_password(cfg, password, outcome == KEYRING_KEPT)
+    return where if password else "removed"
 
 
 def plaintext_password_notice(cfg: Config) -> str:

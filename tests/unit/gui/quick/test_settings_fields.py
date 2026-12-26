@@ -213,6 +213,15 @@ def test_reset_keeps_the_download_folder_and_its_first_run_answer():
     assert config.get("gui.max_concurrent_downloads") == 2
 
 
+def test_reset_keeps_a_password_in_the_config_file():
+    config = Config()
+    config.set("email.app_password", "file-pw")
+    config.set("email.smtp_port", 25)
+    sf.reset(config)
+    assert config.get("email.app_password") == "file-pw"
+    assert config.get("email.smtp_port") == 587
+
+
 def test_reset_without_a_folder_or_an_answer_takes_the_defaults():
     config = Config()
     del config.data["delivery"]["download_dir"]

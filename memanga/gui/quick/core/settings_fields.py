@@ -22,7 +22,7 @@ PROBE_HOSTS = "gui.network_check_hosts"
 # Kept by a reset when set: the download folder is a place, not a
 # preference (resetting it would hide every downloaded chapter), and the
 # first-run question about it is not asked again.
-RESET_KEEPS = (FOLDER_KEY, CONFIRMED_KEY)
+RESET_KEEPS = (FOLDER_KEY, CONFIRMED_KEY, "email.app_password")
 
 
 @dataclass(frozen=True)
@@ -201,7 +201,8 @@ def write(config: Any, values: dict, fields: dict[str, Field] | None = None) -> 
 
 def reset(config: Any) -> bool:
     """Put the preference sections back to their defaults, keep the
-    blocked groups, the download folder and its first-run answer, save.
+    blocked groups, the download folder, its first-run answer and an app
+    password in the config file, save.
     On a failed save every section is put back and the error is raised
     on. True when the user's own connection-check hosts were cleared."""
     defaults = config._default_config()
