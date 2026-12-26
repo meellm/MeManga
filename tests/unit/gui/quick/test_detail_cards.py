@@ -305,6 +305,11 @@ def test_a_keyring_that_may_ask_is_not_read_for_the_card(
     vm = make_vm()
     event_bus.poll()
     assert (keyring_reads, _note(vm)) == ([], EMAILED)
+    controller.config.set("email.app_password", "")
+    vm._no_password = True
+    vm.reload()
+    event_bus.poll()
+    assert (keyring_reads, _note(vm)) == ([], NO_PASSWORD)
 
 
 def test_kindle_note_says_that_no_sender_is_set(make_vm, controller, event_bus):
