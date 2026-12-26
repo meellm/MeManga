@@ -864,7 +864,7 @@ class TestUnansweredKeyring:
         assert stored_app_password(config) == ("config-pw", False)
         assert get_app_password(config) == "config-pw"
         assert time.monotonic() - started < 5
-        assert len(silent_keyring.calls) == 1  # the second read did not ask again
+        assert silent_keyring.calls == []  # it is the newer copy, so no prompt either
 
     def test_a_read_with_nothing_else_is_unread(self, config, silent_keyring):
         from memanga.config import get_app_password, stored_app_password
@@ -1065,6 +1065,59 @@ class TestAppPasswordStorage:
         config.reload()
         assert config.get("email.app_password") == "secret-pw"
         assert get_app_password(config) == "secret-pw"
+
+    @pytest.fixture
+    def locked_keyring(self, keyring_store, monkeypatch):
+        """A keyring with an older password in it, locked until ``unlock()``."""
+        import keyring
+        from keyring.errors import KeyringLocked
+        opened = keyring.get_password, keyring.set_password
+        keyring_store[("memanga", "app_password")] = "old-pw"
+
+        def locked(*args):
+            raise KeyringLocked("Failed to unlock the collection!")
+
+        def unlock():
+            monkeypatch.setattr(keyring, "get_password", opened[0])
+            monkeypatch.setattr(keyring, "set_password", opened[1])
+        monkeypatch.setattr(keyring, "get_password", locked)
+        monkeypatch.setattr(keyring, "set_password", locked)
+        return SimpleNamespace(unlock=unlock, values=keyring_store)
+
+    def test_a_newer_password_wins_once_the_keyring_opens(self, config, locked_keyring):
+        from memanga.config import delivery_app_password, set_app_password
+        assert set_app_password(config, "new-pw") == "config"
+        assert delivery_app_password(config) == "new-pw"
+        locked_keyring.unlock()
+        assert delivery_app_password(config) == "new-pw"
+
+    def test_the_next_save_replaces_the_old_keyring_entry(self, config, locked_keyring):
+        from memanga.config import get_app_password, set_app_password
+        set_app_password(config, "new-pw")
+        locked_keyring.unlock()
+        assert set_app_password(config, "newest-pw") == "keyring"
+        assert get_app_password(config) == "newest-pw"
+        assert list(locked_keyring.values.values()) == ["newest-pw"]
+
+    @pytest.mark.parametrize("blank", ["", "  ", None])
+    def test_a_blank_config_value_is_no_password(self, config, keyring_store, blank):
+        from memanga.config import get_app_password
+        keyring_store[("memanga", "app_password")] = "keyring-pw"
+        config.set("email.app_password", blank)
+        assert get_app_password(config) == "keyring-pw"
+
+    def test_a_password_in_a_locked_keyring_is_not_called_removed(self, config, locked_keyring):
+        from memanga.config import AppPasswordUnread, set_app_password
+        config.set("email.app_password", "plain-pw")
+        with pytest.raises(AppPasswordUnread, match="was not removed"):
+            set_app_password(config, "")
+        assert config.get("email.app_password") == "plain-pw"
+
+    def test_a_password_is_removed_without_a_keyring(self, config, broken_keyring):
+        from memanga.config import get_app_password, set_app_password
+        config.set("email.app_password", "plain-pw")
+        set_app_password(config, "")
+        assert get_app_password(config) == ""
 
     def test_discarding_keyring_counts_as_unavailable(self, config, monkeypatch):
         import keyring

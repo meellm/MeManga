@@ -1798,6 +1798,31 @@ class TestConfigActions:
         assert "wizard-pw" not in captured.out + captured.err
         assert keyring_store == {("memanga", "app_password"): "wizard-pw"}
 
+    @pytest.fixture
+    def locked_keyring(self, monkeypatch):
+        import keyring
+        from keyring.errors import KeyringLocked
+
+        def locked(*args):
+            raise KeyringLocked("Failed to unlock the collection!")
+        monkeypatch.setattr(keyring, "get_password", locked)
+        monkeypatch.setattr(keyring, "set_password", locked)
+
+    def test_removing_a_password_from_a_locked_keyring_fails(
+            self, run_cli, monkeypatch, capsys, locked_keyring):
+        monkeypatch.setattr(sys, "stdin", io.StringIO("\n"))
+        assert run_cli("config", "set", "email.app_password", "-") == 1
+        captured = capsys.readouterr()
+        assert "was not removed" in captured.err
+        assert "updated" not in captured.out
+
+    def test_wizard_goes_on_when_the_password_was_not_removed(
+            self, run_cli, monkeypatch, capsys, config, locked_keyring, tty):
+        assert self._run_wizard_setting_password(run_cli, monkeypatch, "") == 0
+        captured = capsys.readouterr()
+        assert "was not removed" in " ".join((captured.out + captured.err).split())
+        assert config.get("delivery.mode") == "email"
+
     def _run_wizard_email(self, run_cli, monkeypatch, scope_answer=None):
         """Drive the `config` wizard to email mode; record the prompts.
         ``scope_answer`` None takes the proposed default."""

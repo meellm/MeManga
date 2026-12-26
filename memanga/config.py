@@ -917,6 +917,9 @@ class AppPasswordUnread(AppPasswordError):
 APP_PASSWORD_UNREAD = (
     "The app password could not be read: the system keyring is locked or "
     "did not answer. Unlock it and send again.")
+APP_PASSWORD_NOT_REMOVED = (
+    "The app password was not removed: the system keyring is locked or did "
+    "not answer. Unlock it and try again.")
 
 
 def app_password_override(environ=None):
@@ -978,6 +981,10 @@ def stored_app_password(cfg: Config, *, prompt: bool = True,
     """``(password, unread)``: the app password as :func:`get_app_password`
     finds it, and whether a saved one may exist that could not be read.
 
+    A password in the config file is newer than one in the keyring: a save
+    the keyring keeps clears it there, and only a save the keyring refused
+    writes it. The keyring may still hold the one from before.
+
     ``unread`` is True only when the keyring did not answer within
     ``wait`` seconds (see :mod:`memanga.keyring_access`), or refused
     because it is locked, and the config file holds no password. With
@@ -991,6 +998,9 @@ def stored_app_password(cfg: Config, *, prompt: bool = True,
         return "", False
     if override:
         return override[1], False
+    stored = cfg.get("email.app_password", "")
+    if str(stored or "").strip():
+        return stored, False
     unread = False
     try:
         password = keyring_access.get_password(_KEYRING_SERVICE, _KEYRING_KEY,
@@ -998,16 +1008,14 @@ def stored_app_password(cfg: Config, *, prompt: bool = True,
         if password:
             return password, False
     except keyring_access.KeyringFailed as error:
-        logger.debug("No password from the keyring (%s); trying the config file",
-                     error)
+        logger.debug("No password from the keyring (%s)", error)
         unread = error.locked
-    stored = cfg.get("email.app_password", "")
-    return stored, unread and not stored
+    return "", unread
 
 
 def get_app_password(cfg: Config) -> str:
     """Get the app password: $MEMANGA_SMTP_PASSWORD or the file named by
-    $MEMANGA_SMTP_PASSWORD_FILE, else the keyring, else the config file.
+    $MEMANGA_SMTP_PASSWORD_FILE, else the config file, else the keyring.
 
     Never raises. When an override is set but unusable, the problem is
     logged and "" is returned: a stored password is not used in its
@@ -1083,9 +1091,14 @@ def set_app_password(cfg: Config, password: str) -> str:
     ``cfg.config_path``; callers tell the user (see
     :func:`plaintext_password_notice`). A keyring that does not answer in
     time counts as unusable.
+
+    An empty password removes the stored one. Raises AppPasswordUnread,
+    with nothing changed, when a locked keyring may still hold one.
     """
-    return record_app_password(
-        cfg, password, store_in_keyring(password) == KEYRING_KEPT)
+    outcome = store_in_keyring(password)
+    if not password and outcome == KEYRING_LOCKED:
+        raise AppPasswordUnread(APP_PASSWORD_NOT_REMOVED)
+    return record_app_password(cfg, password, outcome == KEYRING_KEPT)
 
 
 def plaintext_password_notice(cfg: Config) -> str:

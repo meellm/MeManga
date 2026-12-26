@@ -36,7 +36,8 @@ from .backup import (
     validate_backup,
     validate_backup_contents,
 )
-from .config import (CONFIG_DIR_ENV, CONFIG_KEYS, AppPasswordError, Config,
+from .config import (CONFIG_DIR_ENV, CONFIG_KEYS, AppPasswordError,
+                     AppPasswordUnread, Config,
                      ConfigError, UnknownConfigKey, app_password_override,
                      config_key_spec, config_problems, default_config_dir,
                      default_root_moved, delivery_app_password,
@@ -2405,7 +2406,10 @@ def _config_set(args):
         secret = _read_secret(args)
         if secret is None:
             return EXIT_ERROR
-        stored = set_app_password(config, secret)
+        try:
+            stored = set_app_password(config, secret)
+        except AppPasswordUnread as e:
+            return _config_error(str(e))
         console.print(f"[green]{_esc(args.key)} updated[/green]")
         _report_app_password_storage(stored)
         return
@@ -2699,7 +2703,10 @@ def cmd_config(args):
 
         if Confirm.ask("Update app password?"):
             app_password = Prompt.ask("App password", password=True)
-            _report_app_password_storage(set_app_password(config, app_password))
+            try:
+                _report_app_password_storage(set_app_password(config, app_password))
+            except AppPasswordUnread as e:
+                console.print(f"[red]{_esc(str(e))}[/red]")
 
         library_size = len(config.get("manga", []) or [])
         console.print("\n[bold]Send to Kindle[/bold]")

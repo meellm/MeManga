@@ -227,7 +227,8 @@ KEYS: Dict[str, KeyDoc] = {
         "The password for the mail server, usually an app password. Leave "
         "it empty here: MeManga keeps the password in the system keyring "
         "and only writes it into this file, as plain text, when there is no "
-        "usable keyring. `MEMANGA_SMTP_PASSWORD`, or "
+        "usable keyring. A password in this file is used before one in the "
+        "keyring. `MEMANGA_SMTP_PASSWORD`, or "
         "`MEMANGA_SMTP_PASSWORD_FILE` naming a file that holds the password, "
         "is used instead when set.",
         desktop="Settings → Kindle & email",
