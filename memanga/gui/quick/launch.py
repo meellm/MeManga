@@ -712,9 +712,9 @@ def verify(*, deadline_seconds: float = VERIFY_DEADLINE_S, exit_process=os._exit
     """Start-up self-test of the Qt Quick interface in this build
     (``--verify-qml``): the QML files, this platform's window chrome
     backend, the fonts, the Qt modules and the image providers are
-    present and load. Returns 0 (pass) or 1 (fail)
-    and never raises. Uses throw-away settings; the user's settings are
-    neither read nor written.
+    present and load. Returns 0 (pass) or 1 (fail); an
+    error is printed and ends the process with 1. Uses throw-away settings;
+    the user's settings are neither read nor written.
 
     Each phase is printed as it starts. A run still going after
     ``deadline_seconds`` prints the phase it is stuck in and every
@@ -851,38 +851,45 @@ def verify(*, deadline_seconds: float = VERIFY_DEADLINE_S, exit_process=os._exit
         deadline.enter("clean-up")
         _say(f"PASS: QML interface loaded ({len(FONT_FILES)} fonts, {count} QML files)")
         return 0
-    except Exception:
+    except Exception as error:
         _say(f"FAIL:\n{traceback.format_exc()}")
-        return 1
+        raise SystemExit(1) from error
     finally:
-        _verify_cleanup(services, installed, engine, probe)
-        probe = None
-        if settings is not None:
-            settings.sync()
-        # The settings object goes before its folder.
-        services = settings = None
-        temp.cleanup()
-        QQuickWindow.setTextRenderType(render_type)
-        if graphics_set:
-            QQuickWindow.setSceneGraphBackend(scene_backend)
-            QQuickWindow.setGraphicsApi(graphics_api)
-        if scene_info is None:
-            os.environ.pop("QSG_INFO", None)
-        deadline.stop()
+        try:
+            _verify_cleanup(services, installed, engine, probe)
+        finally:
+            probe = None
+            if settings is not None:
+                settings.sync()
+            # The settings object goes before its folder.
+            services = settings = None
+            temp.cleanup()
+            QQuickWindow.setTextRenderType(render_type)
+            if graphics_set:
+                QQuickWindow.setSceneGraphBackend(scene_backend)
+                QQuickWindow.setGraphicsApi(graphics_api)
+            if scene_info is None:
+                os.environ.pop("QSG_INFO", None)
+            deadline.stop()
+
+
+def _run_all(steps: list[Callable[[], object]]) -> None:
+    """Run every step in order, also after one that fails. The last failure
+    is raised, with the earlier ones as its context."""
+    if steps:
+        try:
+            steps[0]()
+        finally:
+            _run_all(steps[1:])
 
 
 def _verify_cleanup(services, installed: bool, engine, probe=None) -> None:
     """Undo what :func:`verify` set up, in the order :func:`run` uses. Each
-    step runs even when an earlier one failed; failures are printed. The
-    controls of ``probe`` go before the engine: deleted with it, they
-    would outlive its Theme singleton and read a null palette."""
+    step runs even when an earlier one failed; the failures are printed and
+    end the process with 1. The controls of ``probe`` go before the engine:
+    deleted with it, they would outlive its Theme singleton and read a null
+    palette."""
     import traceback
-
-    def step(action) -> None:
-        try:
-            action()
-        except Exception:
-            _say(f"clean-up failed:\n{traceback.format_exc()}")
 
     def close_windows() -> None:
         for root in engine.rootObjects():
@@ -892,27 +899,21 @@ def _verify_cleanup(services, installed: bool, engine, probe=None) -> None:
         probe.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
+    steps: list[Callable[[], object]] = []
     if services is not None:
-        step(services.shell.close)
-        step(services.library.close)
-        step(services.search.close)
-        step(services.downloads.close)
-        step(services.scraper_updates.close)
-        step(services.sources.close)
-        step(services.add_manga.close)
-        step(services.edit_series.close)
-        step(services.remove_series.close)
-        step(services.detail.close)
-        step(services.reader.close)
-        step(services.notifications.close)
-        step(services.error_details.close)
-        step(services.first_run.close)
-        step(services.browser_install.close)
-        step(services.settings_page.close)
+        steps += [part.close for part in (
+            services.shell, services.library, services.search, services.downloads,
+            services.scraper_updates, services.sources, services.add_manga, services.edit_series,
+            services.remove_series, services.detail, services.reader, services.notifications,
+            services.error_details, services.first_run, services.browser_install, services.settings_page)]
     if probe is not None:
-        step(delete_probe)
+        steps.append(delete_probe)
     if engine is not None:
-        step(close_windows)
-        step(lambda: _dispose(engine))
+        steps += [close_windows, partial(_dispose, engine)]
     if installed:
-        runtime.uninstall()
+        steps.append(runtime.uninstall)
+    try:
+        _run_all(steps)
+    except Exception as error:
+        _say(f"FAIL: clean-up failed:\n{traceback.format_exc()}")
+        raise SystemExit(1) from error
