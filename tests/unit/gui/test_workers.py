@@ -3008,21 +3008,24 @@ class TestSharedChapterPipeline:
 
     def test_kindle_preparation_error_still_completes(
             self, worker, event_bus, state, monkeypatch, tmp_path):
-        # Not an EmailError (e.g. no temp folder for splitting the PDF):
-        # still a failed delivery, never a failed chapter.
+        from memanga import emailer
         pdf = tmp_path / "ch71.pdf"
         pdf.write_bytes(b"%PDF")
 
-        def fake_send(**kwargs):
+        def full_disk(path, max_size):
             raise OSError("No space left on device")
+
+        monkeypatch.setattr(emailer, "split_pdf", full_disk)
 
         events = self._run(
             worker, event_bus, state, monkeypatch,
-            lambda manga, chapter, *a, **k: pdf, fake_send,
-            kindle_cfg=self._KINDLE, delete_after_send=True)
+            lambda manga, chapter, *a, **k: pdf, emailer.send_to_kindle,
+            kindle_cfg=self._KINDLE, delete_after_send=True,
+            app_password=lambda: "app password")
 
         assert self._names(events)[-2:] == ["kindle_error", "download_complete"]
-        assert events[-2][1]["error"] == "No space left on device"
+        assert events[-2][1]["error"] == (
+            "Could not prepare ch71.pdf for sending: No space left on device")
         assert "download_error" not in self._names(events)
         assert pdf.exists()
         assert state.is_chapter_downloaded("Vinland Saga", "71")

@@ -8,6 +8,7 @@ limit (email.max_email_mb, 25MB by default).
 import hashlib
 import io
 import logging
+import os
 import shutil
 import smtplib
 import ssl
@@ -113,6 +114,10 @@ RAW_ATTACHMENT_PERCENT = 72
 _MB = 1024 * 1024
 EMAIL_ATTACHMENT_LIMIT = DEFAULT_EMAIL_SIZE_MB * _MB
 MAX_ATTACHMENT_SIZE = 18 * _MB  # 72% of 25MB raw (~24.6MB after base64)
+_PDF_ERRORS = (pikepdf.PdfError, pikepdf.PasswordError,
+               pikepdf.DataDecodingError, pikepdf.ForeignObjectError,
+               getattr(pikepdf, "PikepdfError", pikepdf.PdfError),
+               RuntimeError, ValueError, MemoryError)
 # split_pdf writes the parts to a temp folder with this name prefix.
 SPLIT_DIR_PREFIX = "memanga_split_"
 
@@ -142,7 +147,7 @@ def kindle_format_error(output_format: str) -> Optional[str]:
 def kindle_file_error(path: Path) -> Optional[str]:
     """None when the saved chapter at ``path`` can be sent to Kindle,
     else why not. Image formats save a folder of pages (#340)."""
-    if path.is_dir():
+    if os.path.isdir(path):
         return _kindle_reason("Image folders")
     return kindle_format_error(path.suffix)
 
@@ -246,6 +251,51 @@ def _write_parts(pdf, pdf_path: Path, temp_dir: Path, total_pages: int,
     return parts
 
 
+@contextmanager
+def _preparing(path: Path) -> Iterator[None]:
+    """Report a file that can't be read or split as an EmailError."""
+    try:
+        yield
+    except (OSError, *_PDF_ERRORS) as e:
+        raise EmailError(f"Could not prepare {path.name} for sending: "
+                         f"{str(e) or type(e).__name__}") from e
+
+
+def _attachments(pdf_path: Path, raw_limit: int,
+                 email_limit: int) -> List[Path]:
+    """The files to send for ``pdf_path``: itself, or the parts of a PDF
+    over ``raw_limit``, which the caller removes."""
+    suffix = pdf_path.suffix.lower()
+    if suffix == ".epub":
+        file_size = pdf_path.stat().st_size
+        if file_size > raw_limit:
+            fmt = suffix.lstrip('.').upper()
+            raise EmailError(
+                f"{fmt} file is {_format_mb(file_size)}, exceeding MeManga's "
+                f"{_format_mb(raw_limit)} safe raw attachment limit. "
+                f"Email attachments are base64 encoded, so the raw file must "
+                f"stay below this limit to fit under the "
+                f"{_format_mb(email_limit)} encoded email cap. "
+                f"{fmt} files cannot be split. Use PDF format instead "
+                f"(set in 'memanga config')."
+            )
+        return [pdf_path]
+
+    parts = split_pdf(pdf_path, max_size=raw_limit)
+    try:
+        _check_part_sizes(parts, raw_limit, email_limit)
+    except BaseException:
+        _remove_split_parts(pdf_path, parts)
+        raise
+    if len(parts) > 1:
+        logger.info(
+            "Split into %d parts (exceeded %s safe raw attachment limit; "
+            "encoded email cap is %s)",
+            len(parts), _format_mb(raw_limit), _format_mb(email_limit),
+        )
+    return parts
+
+
 def send_to_kindle(
     pdf_path: Path,
     kindle_email: str,
@@ -300,9 +350,12 @@ def send_to_kindle(
     
     Raises:
         EmailPartError: If a part of a split PDF was not sent
-        EmailError: If sending fails otherwise
+        EmailError: If anything else fails: reading or splitting the
+            file, sending it, or ``on_part_sent``
     """
-    if not pdf_path.exists():
+    with _preparing(pdf_path):
+        found = pdf_path.exists()
+    if not found:
         raise EmailError(f"File not found: {pdf_path}")
 
     unsupported = kindle_file_error(pdf_path)
@@ -317,47 +370,13 @@ def send_to_kindle(
     # Issue #226: never let the password reach a log line.
     register_secret(app_password)
     
-    # Check file type - only split PDFs, send EPUBs as-is
-    suffix = pdf_path.suffix.lower()
-    is_single_file = suffix == '.epub'
     email_limit = email_size_limit(max_email_mb)
     raw_limit = raw_attachment_limit(email_limit)
+    with _preparing(pdf_path):
+        parts = _attachments(pdf_path, raw_limit, email_limit)
 
-    if is_single_file:
-        # EPUB: check size (cannot be split)
-        file_size = pdf_path.stat().st_size
-        if file_size > raw_limit:
-            fmt = suffix.lstrip('.').upper()
-            raise EmailError(
-                f"{fmt} file is {_format_mb(file_size)}, exceeding MeManga's "
-                f"{_format_mb(raw_limit)} safe raw attachment limit. "
-                f"Email attachments are base64 encoded, so the raw file must "
-                f"stay below this limit to fit under the "
-                f"{_format_mb(email_limit)} encoded email cap. "
-                f"{fmt} files cannot be split. Use PDF format instead "
-                f"(set in 'memanga config')."
-            )
-        parts = [pdf_path]
-        is_split = False
-    else:
-        # PDF: check if needs splitting
-        parts = split_pdf(pdf_path, max_size=raw_limit)
-        is_split = len(parts) > 1
-        try:
-            _check_part_sizes(parts, raw_limit, email_limit)
-        except BaseException:
-            _remove_split_parts(pdf_path, parts)
-            raise
-        
-        if is_split:
-            logger.info(
-                "Split into %d parts (exceeded %s safe raw attachment limit; "
-                "encoded email cap is %s)",
-                len(parts), _format_mb(raw_limit), _format_mb(email_limit),
-            )
-    
     try:
-        if is_split:
+        if len(parts) > 1:
             _send_parts(
                 pdf_path, parts, subject or pdf_path.stem, progress,
                 on_part_sent, kindle_email=kindle_email,
@@ -485,8 +504,9 @@ def _send_parts(
 ) -> None:
     """Send the parts of a split PDF not yet accepted, over one session."""
     total = len(parts)
-    progress = _split_progress(pdf_path, total, kindle_email, earlier,
-                               part_limit)
+    with _preparing(pdf_path):
+        progress = _split_progress(pdf_path, total, kindle_email, earlier,
+                                   part_limit)
     accepted = progress["accepted"]
     pending = [n for n in range(1, total + 1) if n not in accepted]
     if accepted:
@@ -522,7 +542,9 @@ def _send_parts(
     except Exception as e:
         if failed is None:
             # Raised by on_part_sent, not by sending.
-            raise
+            if isinstance(e, EmailError):
+                raise
+            raise EmailError(str(e) or type(e).__name__) from e
         detail = str(e) if isinstance(e, EmailError) else f"Failed to send email: {e}"
         progress["accepted"] = sorted(accepted)
         raise EmailPartError(failed, total, progress, detail) from e
@@ -587,10 +609,9 @@ def _send_single_email(
     smtp_tls: Optional[str] = None,
 ) -> bool:
     """Send a single file (PDF or EPUB) via email."""
-    msg = _kindle_message(pdf_path, kindle_email, sender_email, subject)
-    
-    # Send
     try:
+        with _preparing(pdf_path):
+            msg = _kindle_message(pdf_path, kindle_email, sender_email, subject)
         with smtp_session(sender_email, smtp_server, smtp_port, app_password,
                           timeout=timeout, smtp_tls=smtp_tls) as server:
             server.send_message(msg)

@@ -10,6 +10,7 @@ Covers:
 
 from __future__ import annotations
 
+import errno
 import io
 import logging
 from pathlib import Path
@@ -758,6 +759,137 @@ class TestSplitDelivery:
         monkeypatch.setattr(emailer, "_write_parts", broken)
         with pytest.raises(OSError, match="No space left"):
             emailer.split_pdf(three_part_pdf)  # max_size=6000, see fixture
+        assert list(split_tmp.iterdir()) == []
+
+    @pytest.mark.parametrize("error", [
+        OSError("No space left on device"),
+        RuntimeError("/Count is wrong after flattening pages tree"),
+        ValueError("page is not usable"),
+        MemoryError(),
+    ])
+    def test_split_that_fails_is_an_email_error(
+            self, good_cfg, three_part_pdf, split_tmp, monkeypatch, error):
+        from memanga import emailer
+
+        def broken(pdf, pdf_path, temp_dir, *args):
+            (temp_dir / "ch.01.pdf").write_bytes(b"%PDF")
+            raise error
+
+        monkeypatch.setattr(emailer, "_write_parts", broken)
+        smtp = _make_smtp_mock()
+        with pytest.raises(emailer.EmailError) as exc_info:
+            _send_split(good_cfg, three_part_pdf, smtp)
+
+        assert type(exc_info.value) is emailer.EmailError
+        assert str(exc_info.value) == (
+            "Could not prepare ch.pdf for sending: "
+            + (str(error) or "MemoryError"))
+        assert exc_info.value.__cause__ is error
+        smtp.send_message.assert_not_called()
+        assert list(split_tmp.iterdir()) == []
+
+    @pytest.mark.parametrize("name", [
+        "PdfError", "PasswordError", "DataDecodingError", "ForeignObjectError"])
+    def test_every_pdf_library_error_is_an_email_error(
+            self, good_cfg, three_part_pdf, monkeypatch, name):
+        import pikepdf
+        from memanga import emailer
+        error = getattr(pikepdf, name)("bad file")
+        monkeypatch.setattr(emailer, "split_pdf", MagicMock(side_effect=error))
+
+        with pytest.raises(emailer.EmailError, match="bad file") as exc_info:
+            _send_split(good_cfg, three_part_pdf, _make_smtp_mock())
+
+        assert exc_info.value.__cause__ is error
+
+    @pytest.mark.parametrize("damage", ["not a pdf", "page tree", "password"])
+    def test_damaged_large_pdf_is_an_email_error(
+            self, good_cfg, three_part_pdf, split_tmp, damage):
+        import pikepdf
+        from memanga.emailer import EmailError
+        if damage == "not a pdf":
+            three_part_pdf.write_bytes(b"x" * 9000)
+        elif damage == "page tree":
+            data = three_part_pdf.read_bytes()
+            assert b"/Kids" in data
+            three_part_pdf.write_bytes(data.replace(b"/Kids", b"/Kidz"))
+        else:
+            with pikepdf.open(three_part_pdf, allow_overwriting_input=True) as pdf:
+                pdf.save(three_part_pdf, encryption=pikepdf.Encryption(
+                    owner="owner", user="user"))
+        smtp = _make_smtp_mock()
+
+        with pytest.raises(EmailError, match="Could not prepare ch.pdf"):
+            _send_split(good_cfg, three_part_pdf, smtp)
+
+        smtp.send_message.assert_not_called()
+        assert three_part_pdf.exists()
+        assert list(split_tmp.iterdir()) == []
+
+    @pytest.mark.parametrize("suffix", [".pdf", ".epub"])
+    def test_unreadable_file_is_not_a_connection_error(
+            self, good_cfg, tiny_pdf, monkeypatch, suffix):
+        from memanga import emailer
+        path = tiny_pdf.rename(tiny_pdf.with_suffix(suffix))
+        monkeypatch.setattr(emailer, "_kindle_message",
+                            MagicMock(side_effect=PermissionError("denied")))
+        smtp = _make_smtp_mock()
+
+        with pytest.raises(emailer.EmailError) as exc_info:
+            _send_split(good_cfg, path, smtp)
+
+        assert str(exc_info.value) == (
+            f"Could not prepare ch{suffix} for sending: denied")
+        smtp.login.assert_not_called()
+
+    def test_storage_that_does_not_answer_is_an_email_error(
+            self, good_cfg, tiny_pdf, monkeypatch):
+        from memanga.emailer import EmailError
+
+        def lost(self, **kwargs):
+            raise OSError(errno.EIO, "Input/output error")
+
+        monkeypatch.setattr(Path, "exists", lost)
+        smtp = _make_smtp_mock()
+        with pytest.raises(EmailError, match="Input/output error"):
+            _send_split(good_cfg, tiny_pdf, smtp)
+
+        smtp.login.assert_not_called()
+
+    def test_file_gone_after_the_split_is_an_email_error(
+            self, good_cfg, three_part_pdf, split_tmp, monkeypatch):
+        from memanga import emailer
+        split = emailer.split_pdf
+
+        def split_and_lose(pdf_path, max_size=None):
+            parts = split(pdf_path, max_size=max_size)
+            pdf_path.unlink()
+            return parts
+
+        monkeypatch.setattr(emailer, "split_pdf", split_and_lose)
+        smtp = _make_smtp_mock()
+        with pytest.raises(emailer.EmailError, match="Could not prepare ch.pdf"):
+            _send_split(good_cfg, three_part_pdf, smtp)
+
+        smtp.send_message.assert_not_called()
+        assert list(split_tmp.iterdir()) == []
+
+    @pytest.mark.parametrize("raised, expected", [
+        (RuntimeError("window closed"), "EmailError"),
+        (OSError("broken pipe"), "EmailConnectionError"),
+    ])
+    def test_failing_progress_callback_is_an_email_error(
+            self, good_cfg, three_part_pdf, split_tmp, raised, expected):
+        from memanga.emailer import EmailError
+        smtp = _make_smtp_mock()
+
+        with pytest.raises(EmailError, match=str(raised)) as exc_info:
+            _send_split(good_cfg, three_part_pdf, smtp,
+                        on_part_sent=MagicMock(side_effect=raised))
+
+        assert type(exc_info.value).__name__ == expected
+        assert exc_info.value.__cause__ is raised
+        assert _subjects(smtp) == ["ch.01"]
         assert list(split_tmp.iterdir()) == []
 
     def test_parts_outside_a_split_folder_are_never_removed(self, good_cfg,

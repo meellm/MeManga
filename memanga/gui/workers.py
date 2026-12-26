@@ -943,8 +943,8 @@ class BackgroundWorker:
         the chapter to Kindle; None keeps it local. ``delete_after_send``
         removes the local file once it has been sent. ``app_password``,
         when given, is called on the download thread when the chapter is
-        sent and replaces ``kindle_cfg.app_password``; what it raises is
-        that chapter's Kindle error.
+        sent and replaces ``kindle_cfg.app_password``; the
+        ``AppPasswordUnread`` it raises is that chapter's Kindle error.
 
         ``state`` receives the chapter's records (downloaded, partial,
         failed) before the matching event is published.
