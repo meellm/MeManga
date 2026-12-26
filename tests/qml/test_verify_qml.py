@@ -176,7 +176,69 @@ def test_a_stuck_phase_is_reported_and_ends_the_run(qapp, capsys, monkeypatch):
         raise RuntimeError("the engine never returned")
 
     monkeypatch.setattr(launch, "build_engine", stuck)
-    assert launch.verify(deadline_seconds=0.2, exit_process=exit_process) == 1
+    with pytest.raises(SystemExit) as end:
+        launch.verify(deadline_seconds=0.2, exit_process=exit_process)
+    assert end.value.code == 1
     out = capsys.readouterr().out
     assert codes == [1]
     assert "[Verify] FAIL: no result after 0 s; stuck in phase 'engine'." in out
+
+
+def test_an_error_is_told_in_full_and_ends_the_process_with_1(qapp, capsys, monkeypatch):
+    from memanga.gui.quick import launch, runtime
+
+    def broken():
+        raise Exception("no engine here")
+
+    monkeypatch.setattr(launch, "build_engine", broken)
+    with pytest.raises(SystemExit) as end:
+        launch.verify()
+    assert end.value.code == 1
+    lines, last = _last_line(capsys)
+    assert "[Verify] FAIL:" in lines
+    assert last == "Exception: no engine here"
+    with pytest.raises(RuntimeError):
+        runtime.services()
+
+
+def test_a_failed_clean_up_step_fails_the_check_and_the_others_still_run(
+        qapp, capsys, monkeypatch):
+    from pathlib import Path
+
+    from memanga.gui.quick import launch, runtime
+
+    real = launch.build_services
+    folders, closed, told_before_reader = [], [], []
+
+    def services_that_close_badly(config, state, settings=None, **kwargs):
+        folders.append(Path(settings.fileName()).parent)
+        services = real(config, state, settings=settings, **kwargs)
+        close_reader, close_shell = services.reader.close, services.shell.close
+
+        def reader_fails():
+            closed.append("reader")
+            told_before_reader.append(capsys.readouterr().out)
+            close_reader()
+            raise KeyError("reader")
+
+        def shell_fails():
+            closed.append("shell")
+            close_shell()
+            raise ValueError("shell")
+
+        services.reader.close, services.shell.close = reader_fails, shell_fails
+        return services
+
+    monkeypatch.setattr(launch, "build_services", services_that_close_badly)
+    with pytest.raises(SystemExit) as end:
+        launch.verify()
+    assert end.value.code == 1
+    assert "[Verify] clean-up failed:" in told_before_reader[0]
+    assert "ValueError: shell" in told_before_reader[0]
+    lines, last = _last_line(capsys)
+    assert "KeyError: 'reader'" in lines
+    assert last == "[Verify] FAIL: the clean-up failed"
+    assert closed == ["shell", "reader"]
+    assert not folders[0].exists()
+    with pytest.raises(RuntimeError):
+        runtime.services()
