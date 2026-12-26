@@ -162,18 +162,22 @@ def _configure_logging() -> None:
     _ensure_runtime_log(_config_dir())
 
 
-CRASH_TEXT_FAILED = "{name}: the error text could not be made safe to write."
-_TEXT_ERRORS = (AttributeError, ImportError, MemoryError, RuntimeError, TypeError, ValueError)
+class CrashTextFailed(Exception):
+    """An error's text could not be made safe; says which error it was."""
+
+    def __init__(self, exc_type):
+        name = getattr(exc_type, "__name__", "Error")
+        super().__init__(f"{name}: the error text could not be made safe to write.")
 
 
 def _crash_text(exc_type, exc, tb, thread_name: str = "") -> str:
     """The traceback of an uncaught error, masked like the logs.
 
     Secrets, passwords in URLs and the home folder are masked
-    (``memanga.output.redact_diagnostic``). When that fails, only the
-    error's type is returned, never the raw text: an error can carry data
-    of a wrong type that breaks its own traceback, and it can come from
-    a lack of memory or stack that stops the masking too."""
+    (``memanga.output.redact_diagnostic``). Raises :class:`CrashTextFailed`
+    when that fails, whatever the reason: writing a traceback can run code
+    of the failing object, which can raise anything (Python 3.12 asks it
+    for the attribute a ``NameError`` misses)."""
     try:
         import traceback
 
@@ -183,17 +187,22 @@ def _crash_text(exc_type, exc, tb, thread_name: str = "") -> str:
         if thread_name:
             text = f"Thread: {thread_name}\n{text}"
         return redact_diagnostic(text, limit=None)
-    except _TEXT_ERRORS:
-        return CRASH_TEXT_FAILED.format(name=getattr(exc_type, "__name__", "Error"))
+    except Exception as failure:
+        raise CrashTextFailed(exc_type) from failure
 
 
 def _record_crash(log_path, exc_type, exc, tb, thread_name: str = "") -> None:
     """Append an uncaught error to ``log_path`` and print it to stderr,
-    masked. A log that cannot be written does not stop the print, and a
-    stderr that is missing (the release build) or closed is no error."""
+    masked, or only its type when it cannot be masked: Python would print
+    the raw text if this raised. A log that cannot be written does not
+    stop the print, and a stderr that is missing (the release build) or
+    closed is no error."""
     from datetime import datetime
 
-    text = _crash_text(exc_type, exc, tb, thread_name)
+    try:
+        text = _crash_text(exc_type, exc, tb, thread_name)
+    except CrashTextFailed as failed:
+        text = str(failed)
     try:
         with open(log_path, "a", encoding="utf-8", errors="backslashreplace") as f:
             f.write(f"\n{'=' * 70}\n{datetime.now().isoformat()}\n{text}\n")

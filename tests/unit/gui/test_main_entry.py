@@ -780,12 +780,13 @@ class TestCrashLog:
             assert "hunter2" not in shown and "abc123" not in shown
             assert home_file not in shown
 
+    @pytest.mark.parametrize("failure", [RuntimeError, KeyError, type("Odd", (Exception,), {})])
     def test_a_failing_mask_writes_only_the_error_type(
-            self, tmp_path, capsys, monkeypatch, secrets):
+            self, tmp_path, capsys, monkeypatch, secrets, failure):
         import memanga.output
 
         def broken(*args, **kwargs):
-            raise RuntimeError("mask failed")
+            raise failure("mask failed")
 
         monkeypatch.setattr(memanga.output, "redact_diagnostic", broken)
         secret = self.SECRET
@@ -817,6 +818,25 @@ class TestCrashLog:
         line = "NameError: the error text could not be made safe to write.\n"
         assert entry.split("\n", 1)[1] == line
         assert capsys.readouterr().err == line
+
+    def test_an_object_that_fails_while_its_error_is_written_leaks_nothing(
+            self, tmp_path, capsys, secrets):
+        class Account:
+            @property
+            def token(self):
+                raise KeyError("no token")
+
+            def sign_in(self):
+                try:
+                    raise ValueError(TestCrashLog.SECRET)
+                except ValueError:
+                    raise NameError("name 'token' is not defined", name="token")
+
+        log = tmp_path / "crash.log"
+        self._record(log, self._caught(Account().sign_in))
+        for shown in (log.read_text(encoding="utf-8"), capsys.readouterr().err):
+            assert "NameError: " in shown
+            assert self.SECRET not in shown
 
     def test_an_unwritable_log_still_prints(self, tmp_path, capsys):
         def fail():
