@@ -68,7 +68,7 @@ from .emailer import (TEST_DELIVERY_NOTE, EmailError, email_size_limit,
                       smtp_timeout, smtp_tls_mode)
 from .chapter_pipeline import (ChapterPipeline, ChapterReporter, ChapterStatus,
                                DeliveryStatus, PipelineOptions,
-                               manga_auto_downloads)
+                               manga_auto_downloads, saved_file_problem)
 from .output import (LOG_FILE_NAME, LOG_LEVEL_ENV, RICH_MARKUP,
                      configure_logging, ensure_utf8_streams,
                      invalid_log_level_env, is_plain_console,
@@ -4099,9 +4099,8 @@ def _send_item(manga, chapter: str, record, known) -> _SendItem:
         record_title, info = record
         recorded = str(info.get("path") or "")
         path = Path(recorded) if recorded else None
-        if path is None or not os.path.isfile(path):
-            problem = f"The saved file is no longer there: {recorded or '(unknown)'}"
-        else:
+        problem = saved_file_problem(recorded)
+        if path is not None and problem is None:
             problem = kindle_file_error(path)
         return _SendItem(chapter, path, problem, record_title)
 

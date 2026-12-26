@@ -14,6 +14,7 @@ the final result comes back as a :class:`ChapterOutcome`.
 """
 
 import os
+import stat
 import threading
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -179,6 +180,19 @@ class ChapterReporter:
 
 def _no_app_password() -> Optional[str]:
     return None
+
+
+def saved_file_problem(recorded: str) -> Optional[str]:
+    """Why the saved chapter file ``recorded`` can't be sent now, or None:
+    it is gone, or its drive does not answer."""
+    try:
+        if recorded and stat.S_ISREG(os.stat(recorded).st_mode):
+            return None
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError as error:
+        return f"The saved file can't be read now: {recorded} ({error.strerror})"
+    return f"The saved file is no longer there: {recorded or '(unknown)'}"
 
 
 def _size_mb(path: Optional[Path]) -> float:
@@ -453,11 +467,10 @@ class ChapterPipeline:
         recorded = str(record.get("path") or "")
         path = Path(recorded)
         parts = None
-        if not recorded or not os.path.isfile(path):
-            error = FileNotFoundError(
-                f"The saved file is no longer there: {recorded or '(unknown)'}")
-            self.reporter.email_failed(error)
-            status, delivery_error = DeliveryStatus.FAILED, str(error)
+        problem = saved_file_problem(recorded)
+        if problem is not None:
+            self.reporter.email_failed(EmailError(problem))
+            status, delivery_error = DeliveryStatus.FAILED, problem
         else:
             status, delivery_error, deleted, parts = self._deliver(
                 path, manga, progress=record.get("parts"))

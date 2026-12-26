@@ -1072,7 +1072,10 @@ class TestUndeliveredChapters:
             lost.setattr(os, "stat", stat)
             assert pipeline.redeliver(TITLE, "71") is DeliveryStatus.FAILED
         assert sent == []
-        assert state.failures.get_undelivered(TITLE)["71"]["path"] == str(pdf)
+        record = state.failures.get_undelivered(TITLE)["71"]
+        assert record["path"] == str(pdf)
+        assert record["error"] == (
+            f"The saved file can't be read now: {pdf} (Input/output error)")
         assert pipeline.redeliver(TITLE, "71") is DeliveryStatus.SENT
 
     def test_redeliver_without_email_delivery_changes_nothing(

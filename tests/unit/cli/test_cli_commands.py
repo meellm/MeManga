@@ -5673,6 +5673,35 @@ class TestSendChapters:
         assert sent == [path]
         assert _disk_state().failures.get_all_undelivered() == {}
 
+    @pytest.mark.parametrize("error, expected", [
+        (OSError(errno.EIO, "Input/output error"),
+         "can't be read now: {path} (Input/output error)"),
+        (PermissionError(errno.EACCES, "Permission denied"),
+         "can't be read now: {path} (Permission denied)"),
+        (FileNotFoundError(errno.ENOENT, "No such file"),
+         "no longer there: {path}"),
+    ])
+    def test_waiting_chapter_says_why_its_file_cannot_be_sent(
+            self, run_cli, cli_state, email, saved, sends, monkeypatch, capsys,
+            error, expected):
+        path = saved("3")
+        cli_state.failures.add_undelivered("Berserk", "3", str(path), "SMTP down")
+        real_stat = os.stat
+
+        def stat(target, *args, **kwargs):
+            if str(target) == str(path):
+                raise error
+            return real_stat(target, *args, **kwargs)
+
+        with monkeypatch.context() as lost:
+            lost.setattr(os, "stat", stat)
+            assert run_cli("send", "Berserk", "3") != 0
+        said = capsys.readouterr()
+        assert expected.format(path=path) in said.out + said.err
+        assert sends[0] == []
+        assert run_cli("send", "Berserk", "3") == 0
+        assert sends[0] == [path]
+
     def test_pending_chapter_failure_counts_the_attempt(
             self, run_cli, email, cli_state, sends, tmp_path):
         sent, fail = sends
