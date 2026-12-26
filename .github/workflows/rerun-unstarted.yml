@@ -5,7 +5,7 @@ name: Re-run unstarted jobs
 # which fails the whole run (https://github.com/actions/runner-images/issues/15291).
 # The arm64 desktop build of a release needs one of them.
 #
-# When a Build & Release or CI run of this repository fails and every job
+# When a run of a workflow named below fails in this repository and every job
 # that did not pass is such a job (cancelled, no runner, no steps), this
 # re-runs the failed jobs of that same run, and the jobs that need them,
 # after a pause. A re-run uses the run's own commit and workflow files, so
@@ -17,7 +17,7 @@ name: Re-run unstarted jobs
 
 on:
   workflow_run:
-    workflows: ["Build & Release", "CI"]
+    workflows: ["Build & Release", "CI", "Desktop build"]
     types: [completed]
 
 permissions:
