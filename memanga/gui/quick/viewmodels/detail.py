@@ -578,7 +578,8 @@ class DetailViewModel(QObject):
             logger.exception("Series page refresh failed")
 
     def _kindle_tab_changed(self) -> None:
-        if not self._closed and self._no_password != self._password_missing():
+        shown = self._nav is None or self._nav.page == PAGE
+        if shown and not self._closed and self._no_password != self._password_missing():
             self.refresh()
 
     def _password_missing(self) -> bool:

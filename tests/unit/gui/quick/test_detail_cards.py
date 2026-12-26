@@ -270,6 +270,19 @@ def test_kindle_note_follows_what_the_settings_know_of_the_password(make_vm, con
     assert (_note(vm), seen) == (EMAILED, [])
 
 
+def test_a_password_saved_while_another_page_is_open_is_told_on_return(make_vm, controller, nav):
+    email_on(controller.config)
+    vm = make_vm()
+    tab = KindleTab(missing=True)
+    vm.set_kindle_tab(tab)
+    nav.leave("settings")
+    seen = _count_changes(vm)
+    tab.say(False)
+    assert seen == []
+    nav.open("Berserk")
+    assert _note(vm) == EMAILED
+
+
 def test_kindle_note_says_that_no_sender_is_set(make_vm, controller):
     _kindle_on(controller)
     controller.config.set("email.sender_email", " ")
