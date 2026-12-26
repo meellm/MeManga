@@ -287,6 +287,43 @@ def test_kindle_note_says_that_no_sender_is_set(make_vm, controller, event_bus):
     assert _note(vm) == NO_SENDER
 
 
+def test_a_replaced_library_is_looked_at_for_a_password_again(make_vm, controller, event_bus):
+    _kindle_on(controller)
+    vm = make_vm()
+    event_bus.poll()
+    controller.config.set("email.app_password", "")
+    vm.reload()
+    event_bus.poll()
+    assert _note(vm) == NO_PASSWORD
+
+
+def test_only_the_latest_password_look_counts(make_vm, controller, event_bus, nav):
+    email_on(controller.config)
+    controller.worker.inline = False
+    vm = make_vm()
+    for job in controller.worker.jobs_submitted:
+        job()
+    controller.worker.jobs_submitted.clear()
+    controller.config.set("email.app_password", "file-pw")
+    nav.leave("settings")
+    nav.open("Berserk")
+    seen = _count_changes(vm)
+    event_bus.poll()
+    assert (_note(vm), seen) == (EMAILED, [])
+
+
+def test_a_password_look_answered_after_the_close_changes_nothing(make_vm, controller, event_bus):
+    email_on(controller.config)
+    controller.worker.inline = False
+    vm = make_vm()
+    seen = _count_changes(vm)
+    vm.close()
+    for job in controller.worker.jobs_submitted:
+        job()
+    event_bus.poll()
+    assert (_note(vm), seen) == (EMAILED, [])
+
+
 def test_no_password_is_looked_for_without_email_delivery(make_vm, controller, event_bus,
                                                           keyring_reads):
     make_vm()
