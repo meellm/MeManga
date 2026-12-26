@@ -21,6 +21,7 @@ from PIL import Image
 from memanga.downloader.errors import DownloaderError, SourceUnavailableError
 from memanga.gui.quick.seams import read_online as ro
 from memanga.gui.quick.seams.read_online import SourceReadOnline
+from memanga.scrapers.base import is_image_file
 from quick_fakes import FakeReadOnline
 
 # The seam's run id in these tests: an open's folder is "<RUN>-<token>".
@@ -29,12 +30,14 @@ ENTRY = {"number": "12.5", "url": "https://source.test/12.5", "source": "source.
 MANGA = {"title": "Berserk", "sources": [{"url": "https://primary.test/b",
                                          "source": "primary.test"}]}
 
+HEIC = b"\0\0\0\x18ftypheic" + b"x" * 200
+
 
 def _now(ms, fn):
     fn()
 
 
-def _inline(fn, done, failed):
+def _inline(fn, done, failed, **_options):
     try:
         result = fn()
     except Exception as error:  # noqa: BLE001
@@ -139,25 +142,10 @@ def _open(seam, entry=ENTRY, progress=None):
 # ── the setting ─────────────────────────────────────────────────────
 
 
-def test_the_setting_is_on_by_default_and_written(seam, controller, event_bus):
-    published = []
-    event_bus.subscribe(ro.EVENT, published.append)
+def test_the_setting_is_on_by_default(seam, controller):
     assert seam.enabled() is True
-    assert seam.set_enabled(False) is None
-    assert controller.config.get(ro.SETTING) is False
+    controller.config.set(ro.SETTING, False)
     assert seam.enabled() is False
-    event_bus.poll()
-    assert published == [{"on": False}]
-
-
-def test_a_failed_save_leaves_the_setting(seam, controller, monkeypatch):
-    def fail():
-        raise OSError("disk full")
-
-    monkeypatch.setattr(controller.config, "save", fail)
-    error = seam.set_enabled(False)
-    assert isinstance(error, OSError)
-    assert seam.enabled() is True
 
 
 def test_reading_online_needs_the_setting_the_network_and_an_address(seam, controller):
@@ -311,7 +299,7 @@ def test_offline_answers_without_fetching(seam, controller, root, fetch):
 def test_a_cancel_stops_the_fetch_and_nothing_answers(seam, root, fetch):
     _ready(seam)
     later = []
-    seam._run = lambda fn, done, failed: later.append(lambda: _inline(fn, done, failed))
+    seam._run = lambda fn, done, failed, **_options: later.append(lambda: _inline(fn, done, failed))
     token, answers = _open(seam)
     seam.cancel(token)
     later[0]()
@@ -339,10 +327,8 @@ def _through_the_task_runner(controller, root, fetch, clock, event_bus, inline=T
     (SourceUnavailableError("busy", host="img.source.test", retry_after=60), False),
     (RuntimeError("HTTP 500"), True),
 ])
-def test_a_failure_is_logged_once(controller, root, fetch, clock, event_bus, caplog, error,
+def test_only_a_fault_of_the_code_is_logged_with_its_traceback(controller, root, fetch, clock, event_bus, caplog, error,
                                   traceback):
-    # The network or the source failing is one line; a fault of the code
-    # keeps its traceback. The task runner logs nothing more.
     seam, _worker = _through_the_task_runner(controller, root, fetch, clock, event_bus)
     fetch.error = error
     with caplog.at_level(logging.WARNING, logger="memanga.gui.quick"):
@@ -350,9 +336,9 @@ def test_a_failure_is_logged_once(controller, root, fetch, clock, event_bus, cap
         event_bus.poll()
     assert [answer[:2] for answer in answers] == [("failed", token)]
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
-    assert [r.getMessage().split(":")[0] for r in warnings] == [
-        "Could not open chapter 12.5 online"]
-    assert bool(warnings[0].exc_info) is traceback
+    assert [r.getMessage() for r in warnings if not r.exc_info] == [
+        f"Could not open chapter 12.5 online: {error}"]
+    assert [r.exc_info[1] for r in warnings if r.exc_info] == ([error] if traceback else [])
 
 
 def test_a_cancel_logs_no_warning(controller, root, fetch, clock, event_bus, caplog):
@@ -381,7 +367,7 @@ def test_the_fetch_publishes_its_pages_on_the_bus(seam, event_bus):
 
 def test_progress_of_a_running_open_follows_the_clock(seam, event_bus, clock):
     seen = []
-    seam._run = lambda fn, done, failed: None  # still fetching
+    seam._run = lambda fn, done, failed, **_options: None  # still fetching
     token, _answers = _open(seam, progress=lambda t, current, total: seen.append(current))
     for now, current in ((0.0, 1), (0.05, 2), (0.15, 3), (0.2, 4), (0.3, 5)):
         clock.now = now
@@ -462,6 +448,13 @@ def test_a_failure_after_a_page_keeps_the_pages(bg, root, fetch, runner):
     assert not folder.exists()
 
 
+def test_a_fault_of_the_code_after_a_page_keeps_the_pages(seam, root, fetch):
+    fetch.error, fetch.saved = KeyError("a fault"), 2
+    token, told = _open_paged(seam)
+    assert told[:2] == _arrivals(0, 1) and [what[0] for what in told[2:]] == ["ended"]
+    assert _pages(_folder(root, token)) == PAGES[:2]
+
+
 def test_a_failure_after_a_page_without_ended_is_a_failed_open(seam, root, fetch):
     fetch.error, fetch.saved = OSError("connection reset"), 2
     token, told = _open_paged(seam, ended=False)
@@ -516,6 +509,14 @@ def test_a_page_nothing_can_read_is_given_without_a_size(tmp_path):
     page.write_bytes(b"not an image")
     assert ro._showable(page) == (page, 0, 0)
     assert page.read_bytes() == b"not an image"
+
+
+def test_a_page_of_a_format_without_a_decoder_is_given_without_a_size(tmp_path):
+    page = tmp_path / "page_000.heic"
+    page.write_bytes(HEIC)
+    assert is_image_file(page)
+    assert ro._showable(page) == (page, 0, 0)
+    assert page.read_bytes() == HEIC
 
 
 def test_the_fake_gives_pages_and_breaks_off(tmp_path):
@@ -575,7 +576,7 @@ def test_clear_cache_keeps_held_and_arriving_folders(seam, root):
     _token, answers = _open(seam)
     held = answers[0][2]
     later = []
-    seam._run = lambda fn, done, failed: later.append(fn)
+    seam._run = lambda fn, done, failed, **_options: later.append(fn)
     fetching, _answers = _open(seam)
     arriving = _folder(root, fetching)
     arriving.mkdir()
@@ -614,7 +615,7 @@ class Runner:
         self.refuse = 0
         self._ids = itertools.count(1)
 
-    def __call__(self, fn, done, failed):
+    def __call__(self, fn, done, failed, **_options):
         if self.refuse:
             self.refuse -= 1
             return 0
@@ -929,7 +930,7 @@ class Threads:
         self._lock = threading.Lock()
         self._ids = itertools.count(1)
 
-    def __call__(self, fn, done, failed):
+    def __call__(self, fn, done, failed, **_options):
         def body():
             try:
                 value = fn()
@@ -1414,29 +1415,6 @@ def test_no_network_check_is_asked_when_the_checks_are_off(seam, fetch, controll
     fetch.missing = {0}
     _open(seam)
     assert _rechecks(controller) == before
-
-
-class _FailingConfig:
-    """A config whose every read fails."""
-
-    config_dir = None
-
-    def get(self, key, default=None):
-        raise OSError("config unreadable")
-
-
-@pytest.mark.parametrize("config", [SimpleNamespace(config_dir=None), _FailingConfig()],
-                         ids=["without-get", "failing-get"])
-def test_a_config_that_cannot_say_leaves_the_network_check_on(tmp_path, fetch, config):
-    asked = []
-    network = SimpleNamespace(is_online=True, force_recheck=lambda: asked.append(True))
-    controller = SimpleNamespace(config=config, network=network)
-    seam = SourceReadOnline(controller, root=tmp_path / "online", defer=_now, run=_inline,
-                            fetch=fetch, run_id=RUN)
-    fetch.missing = {0}
-    token, answers = _open(seam)
-    assert asked == [True]
-    assert answers[0][:2] == ("failed", token)
 
 
 def test_a_network_check_that_cannot_be_asked_leaves_the_fetch_going(seam, fetch,

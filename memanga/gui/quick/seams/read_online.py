@@ -35,7 +35,6 @@ from ..core.cache_paths import namespace
 logger = logging.getLogger("memanga.gui.quick")
 
 SETTING = "reader.read_online"
-EVENT = "read_online_changed"
 # Published from the fetch's thread; forwarded on the GUI thread.
 PROGRESS_EVENT = "read_online_progress"
 PROGRESS_MS = 100
@@ -77,8 +76,15 @@ Progress = Callable[[int, int, int], None]
 Page = Callable[[int, int, int, Path, int, int], None]
 # ended(token, text)
 Ended = Callable[[int, str], None]
-# run(fn, done(result), failed(error)): background work, answers on the GUI thread
-Run = Callable[[Callable[[], Any], Callable[[Any], None], Callable[[BaseException], None]], Any]
+
+
+class Run(Protocol):
+    """Background work as ``Tasks.run`` does it: ``done`` or ``failed``
+    answers on the GUI thread."""
+
+    def __call__(self, fn: Callable[[], Any], done: Callable[[Any], None],
+                 failed: Callable[[BaseException], None], *,
+                 expected: tuple[type[BaseException], ...] = ()) -> Any: ...
 
 
 class ReadOnline(Protocol):
@@ -96,8 +102,6 @@ class ReadOnline(Protocol):
     ``stop_all`` stops every open when the app closes."""
 
     def enabled(self) -> bool: ...
-
-    def set_enabled(self, on: bool) -> BaseException | None: ...
 
     def can_read(self, manga: dict, entry: dict) -> bool: ...
 
@@ -145,24 +149,6 @@ class _Setting:
         value = config.get(SETTING, True) if config is not None else True
         return value if isinstance(value, bool) else True
 
-    def set_enabled(self, on: bool) -> BaseException | None:
-        """Store the setting; a failed save leaves the old value."""
-        on = bool(on)
-        config = getattr(self._controller, "config", None)
-        if config is None:
-            return None
-        old = config.get(SETTING)
-        config.set(SETTING, on)
-        try:
-            config.save()
-        except Exception as error:  # noqa: BLE001 (the caller says it)
-            config.set(SETTING, old if isinstance(old, bool) else True)
-            return error
-        events = getattr(self._controller, "events", None)
-        if events is not None:
-            events.publish(EVENT, {"on": on})
-        return None
-
     def online(self) -> bool:
         network = getattr(self._controller, "network", None)
         return network is None or bool(network.is_online)
@@ -176,19 +162,6 @@ class _Setting:
         entry = entry if isinstance(entry, dict) else {}
         return str(entry.get("source") or "") or _primary(manga if isinstance(manga, dict)
                                                            else {})
-
-
-def _network_check_on(config: Any) -> bool:
-    """Whether the app's network check runs: ``gui.network_check``, on by
-    default and read as the app reads it. A config that cannot say (no
-    ``get``, or one that fails) leaves it on."""
-    get = getattr(config, "get", None)
-    if not callable(get):
-        return True
-    try:
-        return bool(get("gui.network_check", True))
-    except Exception:  # noqa: BLE001 (the default stands)
-        return True
 
 
 def _download_chapter(*args: Any, **kwargs: Any) -> Any:
@@ -212,7 +185,8 @@ def _own_name(name: str) -> bool:
 def _showable(path: Path) -> tuple[Path, int, int]:
     """The page at ``path`` as a file the reader can show, and its size.
     Pages stay as the source sent them; only one Qt cannot read (an AVIF
-    page without Qt's plugin) becomes a JPEG beside its place."""
+    page without Qt's plugin) becomes a JPEG beside its place, and one
+    nothing can read stays as it is, without a size."""
     from ..reader.page_files import page_file_size
 
     size = page_file_size(path)
@@ -225,7 +199,7 @@ def _showable(path: Path) -> tuple[Path, int, int]:
             jpeg.write_bytes(data)
             if jpeg != path:
                 path.unlink(missing_ok=True)
-        except Exception as error:  # noqa: BLE001 (the page stays as it is)
+        except OSError as error:
             logger.warning("Page %s cannot be shown: %s", path.name, error)
             return path, 0, 0
         return jpeg, width, height
@@ -584,11 +558,15 @@ class SourceReadOnline(_Setting):
         # fails, so a lost connection is noticed in seconds.
         recheck = getattr(getattr(self._controller, "network", None), "force_recheck", None)
         config = getattr(self._controller, "config", None)
-        if recheck is not None and (config is None or not _network_check_on(config)):
+        if recheck is not None and (config is None
+                                    or not config.get("gui.network_check", True)):
             recheck = None
         asked: list[bool] = []
+        kept = False
 
-        def job() -> Path | _Broken:
+        def job() -> Path:
+            nonlocal kept
+
             def pages(current: int, total: int) -> None:
                 # More pages done than saved: one failed. Nothing may escape
                 # here: the engine does not guard this callback.
@@ -596,7 +574,7 @@ class SourceReadOnline(_Setting):
                     asked.append(True)
                     try:
                         recheck()
-                    except Exception:  # noqa: BLE001 (the fetch goes on)
+                    except RuntimeError:
                         logger.debug("The network check could not be asked", exc_info=True)
                 if events is not None:
                     events.publish(PROGRESS_EVENT, {"token": token, "current": int(current),
@@ -610,8 +588,6 @@ class SourceReadOnline(_Setting):
                 if events is not None:
                     events.publish(PAGE_EVENT, data)
 
-            # A failure is answered, not raised: the task runner would log
-            # each one with its traceback, a cancel too. ``broke`` reports.
             try:
                 result = fetch(manga, chapter, folder, state=None, progress_callback=pages,
                                cancel_event=stop, post_processing=None, allow_partial=False,
@@ -620,7 +596,7 @@ class SourceReadOnline(_Setting):
                                page_attempts=PAGE_ATTEMPTS)
                 if result is None or not Path(result).is_dir():
                     raise OSError("no pages were written")
-            except Exception as error:  # noqa: BLE001 (answered to broke)
+            except Exception as error:
                 # Pages a reader may be showing stay, for ``ended``; when the
                 # network went, ``cut`` (or ``over``) decides. The stop is
                 # read before ``lost``: ``cut`` sets ``lost`` first.
@@ -630,7 +606,7 @@ class SourceReadOnline(_Setting):
                 if not kept:
                     # Its own folder, here: the token owns it until it answers.
                     shutil.rmtree(folder, ignore_errors=True)
-                return _Broken(error, kept)
+                raise
             return folder
 
         def cut() -> None:
@@ -672,37 +648,33 @@ class SourceReadOnline(_Setting):
                 self._delete_later([folder.name])
             return True
 
-        def fetched(result: Any) -> None:
+        def give_arrived() -> None:
+            """The answer may overtake page events: every page comes first."""
+            for data in arrived:
+                self._on_page(data)
+
+        def fetched(_result: Any) -> None:
             if over():
                 return
-            broken = isinstance(result, _Broken)
-            if not broken or result.kept:
-                # The answer may overtake page events: every page comes first.
-                for data in arrived:
-                    self._on_page(data)
-            if broken:
-                broke(result.error, result.kept)
-            elif self._finish(token, folder):
+            give_arrived()
+            if self._finish(token, folder):
                 done(token, folder)
             else:
                 self.release(folder)
 
-        def broke(error: BaseException, kept: bool = False) -> None:
+        def broke(error: BaseException) -> None:
             if over():
                 return
+            if kept:
+                give_arrived()
             if not self._finish(token, folder if kept else None):
                 if kept:
                     self.release(folder)
                 return  # cancelled: nobody waits for it
             if isinstance(error, InterruptedError):
                 return
-            if expected_failure(error):
-                # The network or the source: one line says it.
-                logger.warning("Could not open chapter %s online: %s",
-                               entry.get("number"), error)
-            else:
-                logger.warning("Could not open chapter %s online", entry.get("number"),
-                               exc_info=error)
+            logger.warning("Could not open chapter %s online: %s",
+                           entry.get("number"), error)
             text = failure_text(error, chapter.source)
             if kept and ended is not None:
                 ended(token, text)
@@ -710,7 +682,7 @@ class SourceReadOnline(_Setting):
                 failed(token, text)
 
         self._cuts[token] = cut
-        if not self._submit(job, fetched, broke) and self._finish(token, None):
+        if not self._submit(job, fetched, broke, _fetch_failures()) and self._finish(token, None):
             failed(token, NOT_OPENED)
 
     def _on_offline(self, _data: Any = None) -> None:
@@ -749,40 +721,19 @@ class SourceReadOnline(_Setting):
              data["width"], data["height"])
 
     def _submit(self, fn: Callable[[], Any], done: Callable[[Any], None] = _ignore,
-                failed: Callable[[BaseException], None] = _ignore) -> bool:
-        """Run ``fn`` in the background; whether the runner took it. Only
-        with no runner at all (bare unit use) does it run here."""
-        run = self._run
-        if run is None:
-            tasks = getattr(self._controller, "tasks", None)
-            run = tasks.run if tasks is not None else None
-        if run is None:
-            try:
-                result = fn()
-            except Exception as error:  # noqa: BLE001 (reported through failed)
-                failed(error)
-            else:
-                done(result)
-            return True
-        return run(fn, done, failed) != 0
+                failed: Callable[[BaseException], None] = _ignore,
+                expected: tuple[type[BaseException], ...] = ()) -> bool:
+        """Run ``fn`` in the background; whether the runner took it."""
+        run = self._run if self._run is not None else self._controller.tasks.run
+        return run(fn, done, failed, expected=expected) != 0
 
 
-class _Broken:
-    """A fetch that failed, answered as the job's result; ``kept``: its
-    folder is still there, with the pages it gave."""
-
-    def __init__(self, error: BaseException, kept: bool = False) -> None:
-        self.error = error
-        self.kept = kept
-
-
-def expected_failure(error: BaseException) -> bool:
-    """Whether ``error`` is how a fetch fails on the network or the source
-    (said in one line), not a fault of the code (logged with its
-    traceback). Network errors are OSErrors (requests' among them)."""
+def _fetch_failures() -> tuple[type[BaseException], ...]:
+    """How a fetch fails on the network or the source, and not by a fault of
+    the code. Network errors are OSErrors (requests' among them)."""
     from ....downloader.errors import DownloaderError
 
-    return isinstance(error, (OSError, DownloaderError))
+    return OSError, DownloaderError
 
 
 def failure_text(error: BaseException, source: str) -> str:
