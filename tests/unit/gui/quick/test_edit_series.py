@@ -38,12 +38,13 @@ def renames(monkeypatch):
 
     calls = []
     fail = []
+    left = []
 
     def rename(download_dir, old, new):
         calls.append((str(download_dir), old, new))
         if fail:
             raise OSError("folder busy")
-        return True
+        return left
 
     monkeypatch.setattr(downloader, "rename_manga_downloads", rename)
     return calls, fail
@@ -183,8 +184,9 @@ def test_a_failed_folder_move_keeps_the_rename(controller, renames):
     calls, fail = renames
     fail.append(True)
     _library(controller, {"title": "One Piece", "url": PILL, "source": "mangapill.com"})
-    entry, problem = edit_series.save(controller, "One Piece", _draft(title="Renamed"))
-    assert (entry["title"], problem) == ("Renamed", "")
+    entry, note = edit_series.save(controller, "One Piece", _draft(title="Renamed"))
+    assert entry["title"] == "Renamed"
+    assert "One Piece" in note
     assert len(calls) == 1
 
 

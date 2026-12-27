@@ -1542,10 +1542,18 @@ def cmd_update(args):
         # Migrate state (download history) to new title
         state.rename_manga(old_title, title)
         from .downloader import _sanitize_filename, rename_manga_downloads
+        left, wanted = (config.download_dir / _sanitize_filename(name) for name in (old_title, title))
         try:
-            rename_manga_downloads(config.download_dir, old_title, title)
+            stayed = rename_manga_downloads(config.download_dir, old_title, title)
+            if stayed:
+                names = sorted(entry.name for entry in stayed)
+                _diagnostic(
+                    logging.WARNING,
+                    f"[yellow]Not moved, because the new name is taken in {_esc(wanted)}:[/yellow]\n"
+                    + "".join(f"  {_esc(name)}\n" for name in names)
+                    + f"[dim]They are still in {_esc(left)}. The reader opens the ones in the new folder.[/dim]",
+                    "Not moved from %s, because the new name is taken in %s: %s", left, wanted, ", ".join(names))
         except OSError as e:
-            left, wanted = (config.download_dir / _sanitize_filename(name) for name in (old_title, title))
             _diagnostic(
                 logging.WARNING,
                 f"[yellow]Could not move all downloaded files to the new name: {_esc(e)}[/yellow]\n"

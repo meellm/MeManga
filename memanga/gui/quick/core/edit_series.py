@@ -23,6 +23,9 @@ logger = logging.getLogger("memanga.gui.quick")
 EMPTY_TITLE = "Title cannot be empty"
 WAIT_FOR_DOWNLOADS = "Wait for this series' downloads to finish before renaming it."
 GONE = "This series is no longer in your library."
+STAYED_ONE = "Saved. 1 download stayed in the folder {}, because its new name is taken in {}."
+STAYED = "Saved. {} downloads stayed in the folder {}, because their new names are taken in {}."
+NOT_ALL_MOVED = "Saved, but not every download could be moved. Look in the folder {}."
 
 
 def _address(source: Any) -> str:
@@ -120,16 +123,24 @@ def apply_edit(entry: dict, draft: dict) -> dict:
     return edited
 
 
-def rename_everywhere(controller: Any, old_title: str, new_title: str) -> None:
-    """Move the series' state, then its downloaded files. A failure to
-    move the files is logged and keeps the rename."""
-    from ....downloader import rename_manga_downloads
+def rename_everywhere(controller: Any, old_title: str, new_title: str) -> str:
+    """Move the series' state, then its downloaded files. Returns what to
+    tell the user when files stayed behind; the rename is kept."""
+    from ....downloader import _sanitize_filename, rename_manga_downloads
 
     controller.state.rename_manga(old_title, new_title)
+    old_folder, new_folder = _sanitize_filename(old_title), _sanitize_filename(new_title)
     try:
-        rename_manga_downloads(controller.config.download_dir, old_title, new_title)
+        left = rename_manga_downloads(controller.config.download_dir, old_title, new_title)
     except Exception:
         logger.warning("Could not move the downloads of %r", old_title, exc_info=True)
+        return NOT_ALL_MOVED.format(old_folder)
+    if not left:
+        return ""
+    logger.warning("Not moved, because the new name is taken: %s", ", ".join(map(str, left)))
+    if len(left) == 1:
+        return STAYED_ONE.format(old_folder, new_folder)
+    return STAYED.format(len(left), old_folder, new_folder)
 
 
 def _put_back(config: Any, old: list) -> None:
@@ -141,8 +152,9 @@ def _put_back(config: Any, old: list) -> None:
 
 
 def save(controller: Any, old_title: str, draft: dict) -> tuple[dict | None, str]:
-    """Save ``draft`` over the series ``old_title``: ``(new entry, "")``,
-    or ``(None, problem)`` with nothing changed. A new primary address
+    """Save ``draft`` over the series ``old_title``: ``(new entry, note)``,
+    or ``(None, problem)`` with nothing changed. The note says which
+    downloads a rename left behind, or is empty. A new primary address
     clears the series' pending-backup records."""
     from ... import tracker_texts
     from ....downloader.sources import manga_has_source
@@ -174,9 +186,10 @@ def save(controller: Any, old_title: str, draft: dict) -> tuple[dict | None, str
         logger.warning("Could not save the edit of %r", old_title, exc_info=error)
         config.set("manga", old)
         return None, f"Could not save your library: {summarize_error(error)}"
+    note = ""
     if edited["title"] != old_title:
         try:
-            rename_everywhere(controller, old_title, edited["title"])
+            note = rename_everywhere(controller, old_title, edited["title"])
         except Exception as error:
             logger.warning("Could not rename %r", old_title, exc_info=error)
             _put_back(config, old)
@@ -187,4 +200,4 @@ def save(controller: Any, old_title: str, draft: dict) -> tuple[dict | None, str
             state.clear_all_pending_backups(edited["title"])
         except Exception:
             logger.exception("Could not clear the backup waits of %r", edited["title"])
-    return edited, ""
+    return edited, note

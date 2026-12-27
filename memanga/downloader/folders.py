@@ -13,7 +13,7 @@ from .naming import (DEFAULT_NAMING_TEMPLATE, _chapter_base_name,
 _CHAPTER_FILE_SUFFIXES = (".pdf", ".epub", ".cbz", ".zip")
 
 
-def rename_manga_downloads(download_dir, old_title: str, new_title: str) -> bool:
+def rename_manga_downloads(download_dir, old_title: str, new_title: str) -> List[Path]:
     """Move a manga's downloaded files when the manga is renamed.
 
     Downloads live under ``<download_dir>/<sanitized title>/`` and the
@@ -28,23 +28,23 @@ def rename_manga_downloads(download_dir, old_title: str, new_title: str) -> bool
     lookup matches again. Existing files at the destination are left
     untouched rather than overwritten.
 
-    Returns ``True`` if anything was moved, ``False`` if there was nothing
-    to migrate (no prior downloads, or the sanitized title is unchanged).
+    Returns the files and folders left in the old folder because their new
+    name is taken; empty when everything moved or there was nothing to move.
     """
     old_safe = _sanitize_filename(old_title)
     new_safe = _sanitize_filename(new_title)
     if not old_safe or not new_safe or old_safe == new_safe:
-        return False
+        return []
 
     base = Path(download_dir)
     old_dir = base / old_safe
     if not old_dir.is_dir():
-        return False
+        return []
 
     new_dir = base / new_safe
     new_dir.mkdir(parents=True, exist_ok=True)
 
-    moved = False
+    left = []
     for entry in list(old_dir.iterdir()):
         name = entry.name
         # Swap the leading title prefix (e.g. "Old - Chapter 5.cbz" ->
@@ -54,9 +54,10 @@ def rename_manga_downloads(download_dir, old_title: str, new_title: str) -> bool
             name = new_safe + name[len(old_safe):]
         target = new_dir / name
         if target.exists():
+            if not target.samefile(entry):
+                left.append(entry)
             continue
         shutil.move(str(entry), str(target))
-        moved = True
 
     # Drop the old folder if it's now empty; leave it if collisions
     # forced some files to stay behind.
@@ -65,7 +66,7 @@ def rename_manga_downloads(download_dir, old_title: str, new_title: str) -> bool
     except OSError:
         pass
 
-    return moved
+    return left
 
 
 class UnsafeDownloadPathError(Exception):
