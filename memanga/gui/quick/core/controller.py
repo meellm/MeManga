@@ -116,6 +116,7 @@ class AppController(QObject):
         self.closing = False
         self._started = False
         self._shut_down = False
+        self._work_outlived_shutdown = False
         # The save after the window closed failed (``shutdown``): the
         # launcher tells the user.
         self.last_save_failed = False
@@ -577,8 +578,19 @@ class AppController(QObject):
             if self._monotonic() >= deadline:
                 logger.warning("Closing without waiting longer: %d download(s) and "
                                "%d job(s) still running", jobs[0], jobs[1])
+                self._work_outlived_shutdown = True
                 return
             self._sleep(SHUTDOWN_STEP_S)
+
+    def wait_for_jobs(self) -> None:
+        """After ``shutdown``, until no chapter and no counted job is left,
+        however long that takes: they may be saving, and the process ends
+        soon after this. What they changed after the final save is saved."""
+        while sum(self.owned_jobs()):
+            self._sleep(SHUTDOWN_STEP_S)
+        if self._work_outlived_shutdown:
+            self._step("saving the settings of late work", self._save_config)
+            self._step("saving the state of late work", self._save_state)
 
     def _stop_timers(self) -> None:
         """The controller's own timers. Tracker work stops between series;

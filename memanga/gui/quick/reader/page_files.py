@@ -1285,9 +1285,9 @@ def _forget_lane(lane: "PdfRenderLane"):
 
 
 def _stop_lanes_at_exit():
-    """Exit backstop: close every lane still running and wait for it,
-    without limit, as the decode pool's own exit join waits for a
-    render in flight."""
+    """Exit backstop: close every lane still running and wait for it, as
+    the decode pool's own exit join waits for a render in flight. Only the
+    app's limit on its exit (``memanga.gui.exit_limit``) ends that wait."""
     for lane in live_lanes():
         lane.close()
         lane.join(None)
