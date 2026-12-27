@@ -1,8 +1,8 @@
 """The system keyring, with a bound on how long a caller waits for it.
 
 A keyring call can wait for a person: on Linux the Secret Service opens a
-prompt to unlock the default collection (or to create one when there is
-none) and waits for its answer without a time limit; Keychain on macOS
+prompt to unlock the default collection (or to create one, for a write when
+there is none) and waits for its answer without a time limit; Keychain on macOS
 shows an access dialog. Every call here runs on one daemon thread,
 ``memanga-keyring``, and its caller waits at most a set time
 (:data:`WAIT_S` unless :func:`set_default_wait` changed it). A call still
@@ -178,12 +178,19 @@ def get_password(
     service: str, key: str, *, wait: float | None = None, prompt: bool = True
 ) -> str | None:
     """The stored secret, or None. With ``prompt=False`` a keyring that
-    would ask the user first raises KeyringUnanswered without reading."""
+    would ask the user first raises KeyringUnanswered without reading. A
+    Secret Service without a collection holds nothing and is not read:
+    reading it would ask the user to create one."""
 
     def read() -> str | None:
         import keyring
 
-        if not prompt and _would_prompt():
+        backends = _backends()
+        store = _store_of(backends[0]) if backends else "ready"
+        if store == "missing":
+            found = (other.get_password(service, key) for other in backends[1:])
+            return next((secret for secret in found if secret is not None), None)
+        if store == "locked" and not prompt:
             raise KeyringUnanswered("the keyring is locked")
         return keyring.get_password(service, key)
 
@@ -243,31 +250,32 @@ def _says_missing(error: BaseException) -> bool:
     return isinstance(error, NoKeyringError)
 
 
-def _would_prompt() -> bool:
-    """Whether reading would open a Secret Service prompt: its collection
-    is locked or missing. Only that backend is checked (first in a chain);
-    a check that fails says no, and the read stays bounded."""
+def _backends() -> list[Any]:
+    """The keyring in use; of a chain, the keyrings it asks in turn."""
     import keyring
     from keyring.backends.chainer import ChainerBackend
 
     backend = keyring.get_keyring()
-    if isinstance(backend, ChainerBackend):
-        chained = list(backend.backends)
-        if not chained:
-            return False
-        backend = chained[0]
+    return list(backend.backends) if isinstance(backend, ChainerBackend) else [backend]
+
+
+def _store_of(backend: Any) -> str:
+    """The state of a Secret Service's collection: "locked" or "missing"
+    when reading it would open a prompt to unlock or to create one, else
+    "ready". Other keyrings, and a check that fails, are "ready": the
+    read stays bounded."""
     kind = type(backend)
     if f"{kind.__module__}.{kind.__qualname__}" != _SECRET_SERVICE:
-        return False
+        return "ready"
     try:
         import secretstorage
         from secretstorage.exceptions import ItemNotFoundException
     except ImportError:
-        return False
+        return "ready"
     try:
         connection = secretstorage.dbus_init()
     except Exception:
-        return False
+        return "ready"
     try:
         path = getattr(backend, "preferred_collection", None)
         collection = (
@@ -275,10 +283,10 @@ def _would_prompt() -> bool:
             if path
             else secretstorage.Collection(connection)
         )
-        return bool(collection.is_locked())
+        return "locked" if collection.is_locked() else "ready"
     except ItemNotFoundException:
-        return True
+        return "missing"
     except Exception:
-        return False
+        return "ready"
     finally:
         connection.close()
