@@ -140,7 +140,6 @@ class DetailViewModel(QObject):
         self._device: tuple[str, Any] = ("", None)
         self._device_serial = 0
         self._kindle_tab: Callable[[], Any] | None = None
-        self._no_password = False
         self._values = _empty("")
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setSingleShot(True)
@@ -506,7 +505,6 @@ class DetailViewModel(QObject):
             last_check=state.get("last_check"), next_due=self._next_due(), now=now,
             online=self._reads_online())
         config = controller.config
-        self._no_password = self._password_missing()
         return {"key": self._key, "found": True, "title": title,
                 "author": str(manga.get("author") or ""),
                 "coverUrl": str(manga.get("cover_url") or ""),
@@ -519,7 +517,7 @@ class DetailViewModel(QObject):
                 "modeHint": (tracker_texts.mode_hint(progress_facts(manga, state))
                              if is_auto(manga)
                              else detail_facts.manual_hint(self._reads_online())),
-                "kindle": kindle_state(manga, config, no_password=self._no_password),
+                "kindle": kindle_state(manga, config, no_password=self._password_missing()),
                 "layout": stored_layout(manga, config),
                 "checking": self._checking}
 
@@ -578,8 +576,7 @@ class DetailViewModel(QObject):
             logger.exception("Series page refresh failed")
 
     def _kindle_tab_changed(self) -> None:
-        shown = self._nav is None or self._nav.page == PAGE
-        if shown and not self._closed and self._no_password != self._password_missing():
+        if not self._closed and (self._nav is None or self._nav.page == PAGE):
             self.refresh()
 
     def _password_missing(self) -> bool:
