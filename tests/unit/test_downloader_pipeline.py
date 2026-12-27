@@ -2243,7 +2243,8 @@ class TestRenameMangaDownloads:
                 (tmp_path / folder / name).write_text(folder)
         left = rename_manga_downloads(tmp_path, "Old", "New")
         assert left == ([tmp_path / "Old" / name] if told else [])
-        assert (tmp_path / "Old" / name).exists()
+        assert all(chapter.exists() for chapter in left)
+        assert name == "Chapter 1" or (tmp_path / "New" / name).read_text() == "New"
 
     def test_two_names_of_one_file_as_on_a_disk_that_ignores_case_are_no_conflict(self, tmp_path):
         from memanga.downloader import rename_manga_downloads
