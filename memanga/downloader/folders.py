@@ -72,7 +72,7 @@ def rename_manga_downloads(download_dir, old_title: str, new_title: str) -> List
 def _is_chapter(entry: Path) -> bool:
     """Whether ``entry`` of a manga's folder is a chapter, and not a file the
     system keeps there, such as .DS_Store or Thumbs.db."""
-    return not entry.name.startswith(".") and (
+    return not entry.name.startswith("._") and (
         entry.is_dir() or entry.suffix.lower() in _CHAPTER_FILE_SUFFIXES)
 
 

@@ -2232,7 +2232,7 @@ class TestRenameMangaDownloads:
 
     @pytest.mark.parametrize("name, told", [
         (".DS_Store", False), ("Thumbs.db", False), ("._Chapter 1.cbz", False),
-        ("Chapter 1.PDF", True), ("Chapter 1", True)])
+        ("Chapter 1.PDF", True), ("Chapter 1", True), (".hack - Chapter 1.cbz", True)])
     def test_only_chapters_count_as_left_behind(self, tmp_path, name, told):
         from memanga.downloader import rename_manga_downloads
         for folder in ("Old", "New"):
