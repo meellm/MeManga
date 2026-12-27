@@ -18,6 +18,9 @@ from memanga import keyring_access
 
 WAIT_S = 0.5  # a bound, not a sleep: only an unanswered call waits it out
 
+SESSION = "/org/freedesktop/secrets/collection/session"
+LOGIN = "/org/freedesktop/secrets/collection/login"
+
 
 class GatedKeyring(KeyringBackend):
     """Each call is recorded in ``calls``; while ``gated``, get and set wait
@@ -203,12 +206,36 @@ def test_a_read_that_may_prompt_reads_a_locked_keyring(gated, monkeypatch):
     assert keyring_access.get_password("memanga", "app_password", wait=30) == "kept"
 
 
+@pytest.fixture
+def library_reads(monkeypatch):
+    """The reads that reach the keyring library, which answers "asked"."""
+    reads = []
+    monkeypatch.setattr(keyring, "get_password",
+                        lambda service, key: reads.append((service, key)) or "asked")
+    return reads
+
+
 @pytest.mark.parametrize("prompt", [True, False])
-def test_a_keyring_without_a_collection_holds_nothing_and_is_not_read(gated, monkeypatch, prompt):
-    gated.gated = False
-    monkeypatch.setattr(keyring_access, "_store_of", lambda backend: "missing")
+def test_a_service_that_holds_nothing_yet_is_not_read(monkeypatch, library_reads, prompt):
+    _secret_service(monkeypatch, missing=True)
     assert keyring_access.get_password("memanga", "app_password", wait=30, prompt=prompt) is None
-    assert gated.calls == []
+    assert library_reads == []
+
+
+@pytest.mark.parametrize(("collections", "preferred"), [
+    ((), None),
+    ((SESSION, LOGIN), None),
+    ((LOGIN,), None),
+    (None, None),
+    ((SESSION, LOGIN), "/org/freedesktop/secrets/collection/gone"),
+], ids=["closed database", "other collection", "no session", "listing fails", "preferred gone"])
+def test_a_password_that_may_be_elsewhere_is_unread_not_none(monkeypatch, library_reads,
+                                                             collections, preferred):
+    _secret_service(monkeypatch, missing=True, collections=collections, preferred=preferred)
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        keyring_access.get_password("memanga", "app_password", wait=30, prompt=False)
+    assert library_reads == []
+    assert keyring_access.get_password("memanga", "app_password", wait=30) == "asked"
 
 
 def test_the_next_keyring_of_a_chain_is_read_when_the_first_has_no_collection(monkeypatch):
@@ -225,10 +252,10 @@ def test_the_next_keyring_of_a_chain_is_read_when_the_first_has_no_collection(mo
     assert seen.closed == 1
 
 
-def test_an_empty_chain_is_read_as_before(monkeypatch):
+def test_an_empty_chain_is_read_as_before(monkeypatch, library_reads):
     _secret_service(monkeypatch, chained="empty")
-    monkeypatch.setattr(keyring, "get_password", lambda service, key: None)
-    assert keyring_access.get_password("memanga", "app_password", wait=30, prompt=False) is None
+    assert keyring_access.get_password("memanga", "app_password", wait=30,
+                                       prompt=False) == "asked"
 
 
 # ── the Secret Service check, with stand-ins for secretstorage ─────────
@@ -239,7 +266,7 @@ class ItemNotFoundException(Exception):
 
 
 def _secret_service(monkeypatch, *, locked=False, missing=False, no_bus=False, broken=False,
-                    preferred=None, chained=None):
+                    preferred=None, chained=None, collections=(SESSION,)):
     """Make the active backend look like keyring's Secret Service backend
     (or a chain starting with it) over a stand-in secretstorage."""
     seen = SimpleRecord()
@@ -264,10 +291,17 @@ def _secret_service(monkeypatch, *, locked=False, missing=False, no_bus=False, b
         def is_locked(self):
             return locked
 
+    def get_all_collections(connection):
+        if collections is None:
+            raise RuntimeError("the service went away")
+        for path in collections:
+            yield types.SimpleNamespace(collection_path=path)
+
     exceptions = types.ModuleType("secretstorage.exceptions")
     exceptions.ItemNotFoundException = ItemNotFoundException
     module = types.ModuleType("secretstorage")
     module.dbus_init, module.Collection, module.exceptions = dbus_init, Collection, exceptions
+    module.get_all_collections = get_all_collections
     monkeypatch.setitem(sys.modules, "secretstorage", module)
     monkeypatch.setitem(sys.modules, "secretstorage.exceptions", exceptions)
 

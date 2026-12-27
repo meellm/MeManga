@@ -31,7 +31,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import yaml
 
 from . import __version__
-from .config import AppPasswordError, app_password_override, get_app_password
+from .config import (AppPasswordError, app_password_override, get_app_password,
+                     stored_app_password)
 from .cron import WINDOWS_TASK_NAME, console_output_kwargs, is_managed_line
 from .email_settings import EmailSettings
 from .emailer import EmailAuthError, kindle_format_error, smtp_login
@@ -339,6 +340,10 @@ def check_download_dir(config, state=None) -> CheckResult:
     )
 
 
+PASSWORD_UNREAD = ("The app password could not be read: the system keyring is locked or "
+                   "did not answer. Unlock it and run this check again.")
+
+
 def check_email(config, state=None) -> CheckResult:
     mode = config.delivery_mode
     if mode != "email":
@@ -354,13 +359,14 @@ def check_email(config, state=None) -> CheckResult:
                            {"delivery_mode": mode})
 
     email = EmailSettings.from_config(config, resolve_password=False)
+    password, unread = stored_app_password(config, prompt=False)
     details = {
         "delivery_mode": mode,
         "kindle_email_set": bool(email.kindle_email),
         "sender_email_set": bool(email.sender_email),
         "smtp_server": email.smtp_server,
         "smtp_port": email.smtp_port,
-        "app_password_set": bool(get_app_password(config)),
+        "app_password_set": None if unread else bool(password),
         "output_format": config.output_format,
     }
     missing = [
@@ -368,12 +374,21 @@ def check_email(config, state=None) -> CheckResult:
             ("Kindle email", "kindle_email_set"),
             ("sender email", "sender_email_set"),
             ("app password", "app_password_set"),
-        ) if not details[key]
+        ) if details[key] is False
     ]
     if missing:
-        return CheckResult("email", FAIL, "Email delivery is missing: " + ", ".join(missing), details)
+        problem = "Email delivery is missing: " + ", ".join(missing)
+        if unread:
+            problem += ". " + PASSWORD_UNREAD
+        return CheckResult("email", FAIL, problem, details)
     # Issue #362: chapters in this format are saved but never sent.
     unsupported = kindle_format_error(config.output_format)
+    if unread:
+        problem = PASSWORD_UNREAD
+        if unsupported:
+            problem += (f" Chapters won't be sent: {unsupported} Set "
+                        "delivery.output_format to pdf or epub.")
+        return CheckResult("email", WARNING, problem, details)
     if unsupported:
         return CheckResult("email", WARNING,
                            "Email delivery is configured, but chapters won't be "

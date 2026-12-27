@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 WAIT_S = 120.0
 THREAD_NAME = "memanga-keyring"
 _SECRET_SERVICE = "keyring.backends.SecretService.Keyring"
+_SESSION_COLLECTION = "/org/freedesktop/secrets/collection/session"
 
 
 class KeyringFailed(Exception):
@@ -179,8 +180,8 @@ def get_password(
 ) -> str | None:
     """The stored secret, or None. With ``prompt=False`` a keyring that
     would ask the user first raises KeyringUnanswered without reading. A
-    Secret Service without a collection holds nothing and is not read:
-    reading it would ask the user to create one."""
+    Secret Service that holds no collection yet is not read: reading it
+    would ask the user to create one."""
 
     def read() -> str | None:
         import keyring
@@ -260,10 +261,12 @@ def _backends() -> list[Any]:
 
 
 def _store_of(backend: Any) -> str:
-    """The state of a Secret Service's collection: "locked" or "missing"
-    when reading it would open a prompt to unlock or to create one, else
-    "ready". Other keyrings, and a check that fails, are "ready": the
-    read stays bounded."""
+    """The state of a Secret Service's collection. "missing": the service
+    holds none but the session's own, so nothing can be saved. "locked":
+    reading it would open a prompt, also when the collection is gone but
+    a password may be in another one or in a closed database (KeePassXC
+    lists nothing then). "ready" otherwise, for other keyrings too, and
+    when the service cannot be asked: the read stays bounded."""
     kind = type(backend)
     if f"{kind.__module__}.{kind.__qualname__}" != _SECRET_SERVICE:
         return "ready"
@@ -276,17 +279,22 @@ def _store_of(backend: Any) -> str:
         connection = secretstorage.dbus_init()
     except Exception:
         return "ready"
+    unsure = "ready"
     try:
         path = getattr(backend, "preferred_collection", None)
-        collection = (
-            secretstorage.Collection(connection, path)
-            if path
-            else secretstorage.Collection(connection)
-        )
-        return "locked" if collection.is_locked() else "ready"
-    except ItemNotFoundException:
-        return "missing"
+        try:
+            collection = (
+                secretstorage.Collection(connection, path)
+                if path
+                else secretstorage.Collection(connection)
+            )
+            return "locked" if collection.is_locked() else "ready"
+        except ItemNotFoundException:
+            unsure = "locked"
+            found = secretstorage.get_all_collections(connection)
+            paths = [each.collection_path for each in found]
+            return "missing" if paths == [_SESSION_COLLECTION] else "locked"
     except Exception:
-        return "ready"
+        return unsure
     finally:
         connection.close()

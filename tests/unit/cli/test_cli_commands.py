@@ -2151,6 +2151,26 @@ class TestConfigActions:
         # Issue #366: the default picks STARTTLS for port 587.
         assert "auto (STARTTLS on port 587)" in out
 
+    @pytest.mark.parametrize("password, unread, shown", [
+        ("made-up", False, "set"),
+        ("", False, "not set"),
+        ("", True, "could not be read (keyring locked or not answering)"),
+    ])
+    def test_email_shows_what_is_known_of_the_password(self, run_cli, monkeypatch, capsys,
+                                                       password, unread, shown):
+        from memanga import cli
+        asked = []
+
+        def stored(cfg, *, prompt=True):
+            asked.append(prompt)
+            return password, unread
+
+        monkeypatch.setattr(cli, "stored_app_password", stored)
+        assert run_cli("config", "email") == 0
+        rows = [" ".join(line.split()) for line in capsys.readouterr().out.splitlines()]
+        assert f"App password {shown}" in rows
+        assert asked == [False]
+
     @pytest.mark.parametrize("port, tls, shown", [
         (465, "auto", "auto (implicit TLS on port 465)"),
         (2465, "implicit", "implicit TLS"),

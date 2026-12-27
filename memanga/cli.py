@@ -42,7 +42,8 @@ from .config import (CONFIG_DIR_ENV, CONFIG_KEYS, AppPasswordError,
                      config_key_spec, config_problems, default_config_dir,
                      default_root_moved, delivery_app_password,
                      explicit_config_dir, get_app_password, parse_config_value,
-                     plaintext_password_notice, saved_group_ids, set_app_password)
+                     plaintext_password_notice, saved_group_ids, set_app_password,
+                     stored_app_password)
 from .cron import (CONTAINER_SCHEDULING_TEXT, ScheduleStatus, install_schedule,
                    parse_schedule_time, remove_schedule, running_in_container,
                    schedule_status, scheduled_checks_supported,
@@ -2519,8 +2520,11 @@ def _config_edit(args):
 
 
 def _config_email(args):
+    assert config is not None
     settings = EmailSettings.from_config(config, resolve_password=False)
-    password_set = bool(get_app_password(config))
+    password, unread = stored_app_password(config, prompt=False)
+    password_row = ("[yellow]could not be read (keyring locked or not answering)[/yellow]"
+                    if unread else "set" if password else "[red]not set[/red]")
     table = _table(title="Email delivery", box=box.SIMPLE, show_header=False)
     table.add_column(style="dim", width=18)
     table.add_column(style="white")
@@ -2538,7 +2542,7 @@ def _config_email(args):
     table.add_row("Email size limit",
                   f"{email_limit / 2**20:g} MB (files up to "
                   f"{raw_attachment_limit(email_limit) / 2**20:.1f} MB)")
-    table.add_row("App password", "set" if password_set else "[red]not set[/red]")
+    table.add_row("App password", password_row)
     console.print(table)
     if getattr(args, "send_test", False):
         return _send_test_document()
