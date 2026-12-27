@@ -106,6 +106,20 @@ def wait_for(check, timeout=10):
         time.sleep(0.02)
 
 
+REQUEST_JOBS = (ts.STATUS, ts.VERIFY, ts.COMMIT, ts.DISCONNECT, ts.SYNC_PREVIEW, ts.SYNC_APPLY,
+                ts.IMPORT_FETCH, ts.IMPORT_APPLY, ts.LINK, ts.UNLINK, ts.SEARCH)
+UNDER_WAY = (ts.STEP_READING, ts.STEP_CHECKING, ts.STEP_SAVING)
+
+
+def wait_for_job_end(svc, found):
+    """After the results ``found``: a job sends its last one, then the bus
+    event for it, and only then ends. A test that goes on in between misses
+    the event, or its next request is refused as busy. A refusal comes from
+    no job, and the one it names may be held by the test."""
+    if found[-1].step not in UNDER_WAY and found[-1].code != ts.BUSY:
+        wait_for(lambda: svc._running not in REQUEST_JOBS)
+
+
 class Provider(Remote):
     """The list fakes, plus the identity requests and the token
     endpoint. ``who`` answers the identity request; gates hold the
@@ -263,6 +277,8 @@ class Home:
             self.pump()
             found += self.svc.take(rid)
             if any(r.step in steps or r.step == ts.STEP_FAILED for r in found):
+                wait_for_job_end(self.svc, found)
+                self.pump()
                 return found
             assert time.monotonic() < deadline, f"no {steps} for request {rid}"
             time.sleep(0.02)

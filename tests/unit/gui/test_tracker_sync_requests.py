@@ -45,6 +45,7 @@ from test_trackers_sync import (
     update_body,
 )
 
+from .test_tracker_accounts import wait_for_job_end
 from .test_tracker_service import _guards  # noqa: F401  (autouse fixture)
 
 S4_PREVIEW = {"read", "failed", "fetched_at", "pull", "push", "held", "notes"}
@@ -187,6 +188,8 @@ class Home:
             self.pump()
             found += self.svc.take(rid)
             if any(r.step in steps or r.step in last for r in found):
+                wait_for_job_end(self.svc, found)
+                self.pump()
                 return found
             assert time.monotonic() < deadline, f"no {steps} for request {rid}"
             time.sleep(0.02)
@@ -275,7 +278,6 @@ def test_the_read_runs_on_the_tracker_thread_and_stores_nothing(pulled):
     [push] = data["push"]
     assert (push["key"], push["needs_pull"], push["needs_push"]) == (
         ["push", "Pulled", MAL], True, False)
-    pulled.idle()  # the bus event follows the result
     assert [d for t, d in pulled.events if t == ts.EVENT_REQUEST] == [{"request": rid}]
     assert {t for t, _d in pulled.events} == {ts.EVENT_REQUEST}
     assert pulled.files() == before
