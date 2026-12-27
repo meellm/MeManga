@@ -234,7 +234,7 @@ class KeyringLook:
     def __init__(self) -> None:
         self._over = threading.Event()
         self._over.set()
-        self._stopped = False
+        self._gave_up = False
 
     def begin(self) -> None:
         self._over.clear()
@@ -242,16 +242,16 @@ class KeyringLook:
     def end(self) -> None:
         self._over.set()
 
-    def stop_waiting(self) -> None:
-        self._stopped = True
-
     def wait(self) -> None:
-        """Until the keyring has answered the look, at most LOOK_WAIT_S.
-        Not for the GUI thread."""
+        """Until the keyring has answered the look, at most LOOK_WAIT_S and
+        only once that long. Not for the GUI thread."""
+        if self._gave_up:
+            return
         until = time.monotonic() + LOOK_WAIT_S
-        while not self._stopped and time.monotonic() < until:
+        while time.monotonic() < until:
             if self._over.wait(LOOK_STEP_S) and keyring_access.settled(LOOK_STEP_S):
                 return
+        self._gave_up = True
 
 
 class PasswordProblem(Exception):

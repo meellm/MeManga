@@ -697,25 +697,20 @@ def test_a_mail_test_during_a_slow_look_uses_the_saved_password(qapp, slow_first
     found.vm.close()
 
 
-def test_closing_ends_the_wait_for_a_slow_look(qapp, slow_first_answer):
-    found = _choose_kindle_while_the_look_waits(qapp, slow_first_answer)
-    found.vm.set("app_password", SECRET)
-    assert found.vm.save() is True
-    saving = _start_on_threads(found)
-    found.vm.close()
-    saving[0].join(3)
-    assert not saving[0].is_alive()
-    assert found.stores[-1][0] == SECRET
-
-
-def test_a_keyring_that_never_answers_is_not_waited_for_forever(monkeypatch):
+def test_a_keyring_that_never_answers_is_waited_for_once(monkeypatch):
     monkeypatch.setattr(kindle, "LOOK_WAIT_S", 0.3)
     look = kindle.KeyringLook()
     look.begin()
-    waiting = threading.Thread(target=look.wait, daemon=True)
-    waiting.start()
-    waiting.join(5)
-    assert not waiting.is_alive()
+
+    def waited():
+        waiting = threading.Thread(target=look.wait, daemon=True)
+        waiting.start()
+        waiting.join(5)
+        return not waiting.is_alive()
+
+    assert waited()
+    monkeypatch.setattr(kindle, "LOOK_WAIT_S", 60.0)
+    assert waited()
 
 
 @pytest.mark.parametrize("looked", [True, False])

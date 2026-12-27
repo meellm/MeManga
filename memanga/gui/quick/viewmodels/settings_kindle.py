@@ -129,7 +129,6 @@ class KindleSettings(QObject):
         """Drop a running test's answer. A typed password still on its way to
         the keyring is stored now: the window is gone, so this may wait for
         the keyring (bounded)."""
-        self._look.stop_waiting()
         if self._scope is not None:
             self._scope.reset()
         password = self._store_next if self._store_next is not None else self._storing
