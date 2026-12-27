@@ -81,8 +81,8 @@ run for up to 10 minutes; after that, MeManga tries to stop it together
 with the processes it started, and counts it as a failure. Its output is
 kept only to explain a failure.
 
-What happens when it fails, with **Mark download failed if the command
-exits with an error** (`delivery.post_processing.fail_on_error`):
+What happens when it fails, with **Mark the download failed if the
+command exits with an error** (`delivery.post_processing.fail_on_error`):
 
 | Setting | Result |
 |---|---|

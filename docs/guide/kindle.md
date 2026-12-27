@@ -118,7 +118,7 @@ There is nothing to do by hand.
 
 ### Which series are sent
 
-Each series has a **Send to Kindle after download** switch on its page.
+Each series has a **Send to Kindle** switch on its page.
 
 **Send to Kindle for** in **Settings → Kindle & email** also decides what
 happens to series you have not set either way:
@@ -190,9 +190,9 @@ the command line, keep the setting they started with.
 Switching does not delete anything:
 
 - The email settings and the saved app password stay as they are.
-- Each series keeps its **Send to Kindle after download** switch, and the
-  Send to Kindle choice stays too. They apply again when you choose **Email
-  (send to Kindle)** later.
+- Each series keeps its **Send to Kindle** switch, and your **Send to Kindle
+  for** choice stays too. They apply again when you set **Deliver
+  chapters** to **Send to Kindle** later.
 - Chapters that were not sent stay listed.
   While delivery is local they are not sent again: trying to send one with
   `memanga send --pending`, `memanga send "TITLE" CHAPTER` or the desktop

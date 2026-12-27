@@ -90,8 +90,8 @@ and it never sends anything to a tracker.
 | Dropped | Plan to read, with auto-download off |
 
 - **New series** are added without a source, in manual mode. Nothing is
-  downloaded, checked or emailed. Their progress on the tracker shows as
-  **Read to chapter N**; no file is claimed.
+  downloaded, checked or emailed. The **Trackers** card on the series' page
+  shows their chapter on the tracker; no chapter is shown as downloaded.
 - **A source** can be chosen in a row's editor (the pencil button): **Find a
   source** searches for it, or paste the address of the series on a supported
   source and choose **Use address**. **Remove source** takes it away again.
@@ -120,10 +120,11 @@ other options.
 
 ## Series without a source
 
-A series without a source shows **No source** on its page. **Choose
-source…** there runs one search per press, or takes the address of the
-series on a supported source. Choosing a source does not change the mode
-and does not start a check.
+A series without a source shows **No source** in the **Sources** card
+on its page. Choose **Change** there to open **Edit series**. Then paste the
+address of the series on a supported source, or use **Find a source…** to
+search for one, and choose **Save changes**. Choosing a source does not
+change the mode and does not start a check.
 
 When you switch such a series to **Auto** in the app, MeManga first records
 that only chapters after the tracker's progress are new. With no progress
