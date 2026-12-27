@@ -718,10 +718,12 @@ def test_a_keyring_that_never_answers_is_not_waited_for_forever(monkeypatch):
     assert not waiting.is_alive()
 
 
-def test_nothing_waits_once_the_look_is_over():
+@pytest.mark.parametrize("looked", [True, False])
+def test_nothing_waits_without_a_running_look(looked):
     look = kindle.KeyringLook()
-    look.begin()
-    look.end()
+    if looked:
+        look.begin()
+        look.end()
     waiting = threading.Thread(target=look.wait, daemon=True)
     waiting.start()
     waiting.join(5)
