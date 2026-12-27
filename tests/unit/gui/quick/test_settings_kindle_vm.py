@@ -637,12 +637,13 @@ def _start_on_threads(found):
     return threads
 
 
-def _choose_kindle_while_the_look_waits(qapp, slow):
+def _choose_kindle_while_the_look_waits(qapp, slow, *, given_up=True):
     found = _make(qapp, fake_read=False, mode="local")
     found.vm.set("delivery_mode", "email")
     look = _start_on_threads(found)
     assert slow.asked.wait(10)
-    look[0].join(10)
+    if given_up:
+        look[0].join(10)
     return found
 
 
@@ -663,6 +664,22 @@ def test_a_password_saved_during_a_slow_look_goes_to_the_keyring(qapp, slow_firs
     assert outcomes == ["kept"]
     assert found.records == [(SECRET, True)]
     assert found.k.passwordHint == vm_kindle.STORED_HINT
+    found.vm.close()
+
+
+def test_a_password_saved_while_the_look_still_runs_waits_for_it(qapp, slow_first_answer):
+    from memanga import keyring_access
+
+    keyring_access.set_default_wait(20)
+    found = _choose_kindle_while_the_look_waits(qapp, slow_first_answer, given_up=False)
+    found.vm.set("app_password", SECRET)
+    assert found.vm.save() is True
+    saving = _start_on_threads(found)
+    saving[0].join(0.5)
+    assert found.stores == []
+    slow_first_answer.answer.set()
+    saving[0].join(10)
+    assert [password for password, _ in found.stores] == [SECRET]
     found.vm.close()
 
 

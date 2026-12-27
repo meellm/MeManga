@@ -225,8 +225,7 @@ class KindleSettings(QObject):
                 look.end()
 
         look.begin()
-        if not self._scope.run(work, self._stored_read):
-            look.end()
+        self._scope.run(work, self._stored_read)
 
     def _stored_read(self, state: Any) -> None:
         # A save that stored a typed password meanwhile stays "saved".
