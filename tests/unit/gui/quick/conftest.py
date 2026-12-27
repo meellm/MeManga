@@ -49,7 +49,8 @@ class FakeToasts:
 
 class FakeWorker:
     """``submit_task`` runs the job at once while ``inline`` (else keeps it
-    in ``jobs_submitted``) and returns a token, or None once ``stopped``.
+    in ``jobs_submitted``) and returns a token, or None once ``stopped``;
+    ``submit_waiting`` does the same and counts in ``waiting``.
     ``owned_jobs()`` pops the next tuple of ``jobs``; the last one repeats.
     ``stop_downloads`` and ``shutdown`` are recorded in ``calls``;
     ``check_updates`` in ``checks``; ``fetch_cover`` in ``covers``;
@@ -94,6 +95,12 @@ class FakeWorker:
         self.actions = []
         self.cancelled = ([], [])
         self.concurrency = []
+        self.waiting = 0
+
+    def submit_waiting(self, fn):
+        token = self.submit_task(fn)
+        self.waiting += token is not None
+        return token
 
     def submit_task(self, fn):
         if self.stopped:

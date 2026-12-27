@@ -5,8 +5,9 @@ themselves live in the settings draft; this view-model follows it.
 
 The app password is never published: tests read the typed one through
 ``settings.secret`` and the saved one in the background. A typed one is
-stored in the background after a save, one at a time; until that has
-ended the tab holds it and tests use it. No log line, toast or
+stored in the background after a save, one at a time, and may wait there
+for the person to answer the keyring's window; until that has ended the
+tab holds it and tests use it. No log line, toast or
 notification carries it.
 
 Lifetime: the settings view-model is the parent and is held weakly; the
@@ -24,7 +25,8 @@ from typing import Any, Callable
 from PySide6.QtCore import Property, QObject, Signal, Slot
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
-from ....config import (KEYRING_KEPT, KEYRING_LOCKED, app_password_override,
+from .... import keyring_access
+from ....config import (KEYRING_FAILED, KEYRING_KEPT, KEYRING_LOCKED, app_password_override,
                         record_app_password, store_in_keyring, stored_app_password)
 from ....emailer import TEST_DELIVERY_NOTE, send_test_document, smtp_login
 from ....output import register_secret
@@ -55,6 +57,8 @@ FILE_HINT = ("An app password from your mail provider, not your account password
 UNREAD_HINT = ("An app password from your mail provider, not your account password. A saved one "
                "could not be read because the system keyring is locked or did not answer; "
                "unlock it, or type the password here.")
+SAVING_HINT = ("Saving the app password. If the system asks about its keyring, answer that "
+               "window to finish.")
 RUNNING = {"login": "Signing in…", "send": "Sending the test PDF…"}
 RUNNING_WITH = {"login": "Signing in with the password from {}…",
                 "send": "Sending the test PDF with the password from {}…"}
@@ -85,7 +89,7 @@ class KindleSettings(QObject):
                  send: Callable[..., Any] = send_test_document,
                  override_of: Callable[[], Any] = app_password_override,
                  stored_of: Callable[..., tuple[str, bool]] = stored_app_password,
-                 store: Callable[[str], str] = store_in_keyring,
+                 store: Callable[..., str] = store_in_keyring,
                  record: Callable[[Any, str, bool], str] = record_app_password,
                  parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -333,19 +337,23 @@ class KindleSettings(QObject):
         return ""
 
     def _store_typed(self, password: str) -> None:
+        """Store it in the background, with time for the person to answer the
+        keyring's window. An earlier call still unanswered would refuse it at
+        once, so that one's end comes first. Stored on the GUI thread instead,
+        it gets the short default wait only."""
         if self._storing is not None:
             # One at a time, in the order saved: the newer one replaces it.
             self._store_next = password
             return
         self._storing = password
         self._refresh()
-        store, look = self._store, self._look
+        store = self._store
 
         def work() -> str:
-            look.wait()
-            return store(password)
+            keyring_access.settled(kindle.SAVE_WAIT_S)
+            return store(password, wait=kindle.SAVE_WAIT_S)
 
-        started = (self._scope.run(work, self._store_done, self._store_failed)
+        started = (self._scope.run(work, self._store_done, self._store_failed, waits=True)
                    if self._scope is not None else 0)
         if not started:
             # No background worker, or it has stopped: at once, as before.
@@ -381,7 +389,7 @@ class KindleSettings(QObject):
             logger.warning("The app password is stored in plain text in the config file")
             controller.toast(
                 kindle.plaintext_notice(getattr(config, "config_path", ""),
-                                        locked=answer == KEYRING_LOCKED),
+                                        locked=answer in (KEYRING_LOCKED, KEYRING_FAILED)),
                 "warning", duration=NOTICE_MS)
 
     def _drafted(self) -> dict:
@@ -411,7 +419,9 @@ class KindleSettings(QObject):
         # Where a password in the config file is, also after a restart:
         # the warning toast is gone by then.
         config_path = str(getattr(config, "config_path", "") or "")
-        if self._override:
+        if self._storing is not None:
+            password_hint = SAVING_HINT
+        elif self._override:
             password_hint = OVERRIDE_HINT.format(self._override)
         elif config_path and kindle.in_config_file(config):
             password_hint = FILE_HINT.format(config_path)

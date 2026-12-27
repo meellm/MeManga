@@ -553,6 +553,25 @@ class BackgroundWorker:
         """
         return self._submit_writer(fn)
 
+    def submit_waiting(self, fn):
+        """Run ``fn`` on a daemon thread of its own; returns the thread, or
+        None when refused (after the stop, or no thread can start).
+
+        Only for work that waits for a person, such as an answer to a
+        system window, and writes no state or config itself. It is not
+        counted in :meth:`owned_jobs` and is not on a pool, so neither
+        closing nor the exit of Python waits for it.
+        """
+        with self._lock:
+            if self._shutdown:
+                return None
+            thread = threading.Thread(target=fn, name="memanga-waiting", daemon=True)
+            try:
+                thread.start()
+            except RuntimeError:
+                return None
+        return thread
+
     def _submit_writer(self, fn, *args, listing=False):
         """Run ``fn(*args)`` on the shared pool as a job that may write
         state or config; returns its future, or None when refused.
