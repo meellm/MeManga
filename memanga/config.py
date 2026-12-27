@@ -1367,7 +1367,7 @@ def _fill_defaults(data, defaults) -> None:
                 data[key] = value
 
 
-_GROUP_ID = re.compile(r"\b[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}\b", re.IGNORECASE)
+_GROUP_ID = re.compile(r"[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}", re.IGNORECASE)
 
 
 def saved_group_ids(config) -> list:
