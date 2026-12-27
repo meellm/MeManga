@@ -1,6 +1,7 @@
 """Background work with results delivered on the GUI thread.
 
-``Tasks.run(fn, done, failed)`` runs ``fn`` on the worker pool; its result
+``Tasks.run(fn, done, failed)`` runs ``fn`` on the worker pool (with
+``waits=True`` on a thread of its own that closing does not wait for); its result
 (or exception) comes back through the event bus, and ``done`` (or
 ``failed``) runs on the GUI thread when the bus is polled. Cancelling only
 drops the callbacks; the work itself runs to its end.
@@ -37,12 +38,14 @@ class Tasks:
         events.subscribe(EVENT, self._handler)
 
     def run(self, fn: Callable[[], Any], done: Done, failed: Failed | None = None, *,
-            expected: tuple[type[BaseException], ...] = ()) -> int:
+            expected: tuple[type[BaseException], ...] = (), waits: bool = False) -> int:
         """Run ``fn`` in the background. Returns its id, or 0 when the worker
         refused it (stopped, or none): then no callback ever runs.
 
         ``expected``: exception classes the caller handles as an answer (a
-        file that is not a backup); they are logged without a traceback."""
+        file that is not a backup); they are logged without a traceback.
+        ``waits``: ``fn`` waits for a person and writes nothing itself
+        (:meth:`BackgroundWorker.submit_waiting`)."""
         if self._worker is None:
             return 0
         task_id = next(self._ids)
@@ -64,9 +67,10 @@ class Tasks:
             else:
                 events.publish(EVENT, {"id": task_id, "ok": True, "value": value})
 
-        # Stored first: a worker may run the job before submit_task returns.
+        # Stored first: a worker may run the job before its submit returns.
         self._callbacks[task_id] = (done, failed)
-        if self._worker.submit_task(job) is None:
+        submit = self._worker.submit_waiting if waits else self._worker.submit_task
+        if submit(job) is None:
             self._callbacks.pop(task_id, None)
             return 0
         return task_id
@@ -109,7 +113,7 @@ class TaskScope:
         self._ids: set[int] = set()
 
     def run(self, fn: Callable[[], Any], done: Done, failed: Failed | None = None, *,
-            expected: tuple[type[BaseException], ...] = ()) -> int:
+            expected: tuple[type[BaseException], ...] = (), waits: bool = False) -> int:
         holder: dict[str, int] = {}
 
         def finish(callback: Callable | None) -> Callable[[Any], None]:
@@ -119,7 +123,8 @@ class TaskScope:
                     callback(arg)
             return call
 
-        task_id = self._tasks.run(fn, finish(done), finish(failed), expected=expected)
+        task_id = self._tasks.run(fn, finish(done), finish(failed), expected=expected,
+                                  waits=waits)
         if task_id:
             holder["id"] = task_id
             self._ids.add(task_id)

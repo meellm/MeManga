@@ -1,6 +1,6 @@
 """Child process of test_keyring_exit.py (not a test module).
 
-Usage: python keyring_exit_child.py <config folder>
+Usage: python keyring_exit_child.py <config folder> [save]
 
 Builds the Kindle & email tab's view model over a real background worker
 and task runner, with a keyring whose calls never answer (a locked Secret
@@ -11,6 +11,12 @@ returns from main. Output lines:
 
 - "hint <text>": the password hint once the read answered;
 - "no answer": the read did not answer within ANSWER_S.
+
+With ``save`` nothing is read: a typed password is saved, and the tab is
+closed while the keyring has not answered that write. Output lines:
+
+- "hint <text>": the password hint while the save runs;
+- "in the config file <True or False>": after the close, read from disk.
 
 The process must then end by itself. A pool thread still waiting for the
 keyring is joined at interpreter exit and holds the process forever: the
@@ -38,23 +44,26 @@ from PySide6.QtCore import QObject, Signal  # noqa: E402
 from memanga.config import Config  # noqa: E402
 from memanga.gui.events import EventBus  # noqa: E402
 from memanga.gui.quick.core.tasks import EVENT, Tasks  # noqa: E402
-from memanga.gui.quick.viewmodels.settings_kindle import KindleSettings  # noqa: E402
+from memanga.gui.quick.viewmodels.settings_kindle import KindleSettings, kindle  # noqa: E402
 from memanga.gui.workers import BackgroundWorker  # noqa: E402
 
 # Far above the app's wait for the keyring; only a read nothing bounds
 # runs into it.
 ANSWER_S = 10.0
+PASSWORD = "made-up-pass"
 
 
 class SilentKeyring(KeyringBackend):
     """Every call waits for an answer that never comes."""
 
     priority = 1
+    asked = threading.Event()
 
     def get_password(self, service, username):
         threading.Event().wait()
 
     def set_password(self, service, username, password):
+        self.asked.set()
         threading.Event().wait()
 
     def delete_password(self, service, username):
@@ -79,9 +88,11 @@ class Draft(QObject):
 
     changed = Signal()
     fieldFocusRequested = Signal(str)
+    mode = "email"
+    notice = None
 
     def draft(self) -> dict:
-        return {"delivery_mode": "email"}
+        return {"delivery_mode": self.mode}
 
     def secret(self, key: str) -> str:
         return ""
@@ -90,7 +101,7 @@ class Draft(QObject):
         pass
 
     def add_notice(self, notice) -> None:
-        pass
+        self.notice = notice
 
 
 def _bound_as_the_app_does() -> None:
@@ -110,14 +121,26 @@ def main() -> None:
     tasks = Tasks(bus, worker)
     controller = SimpleNamespace(config=Config(sys.argv[1]), tasks=tasks)
     draft = Draft()
+    saves = sys.argv[2:] == ["save"]
+    if saves:
+        draft.mode = "local"
     tab = KindleSettings(draft, controller)
     tab.attach()
-    if bus.answered.wait(ANSWER_S):
+    if saves:
+        kindle.write_password(controller.config, PASSWORD)
+        draft.notice(controller.config)
+        if not SilentKeyring.asked.wait(ANSWER_S):
+            print("the keyring was not asked", flush=True)
+        print("hint " + tab.property("passwordHint"), flush=True)
+    elif bus.answered.wait(ANSWER_S):
         bus.poll()
         print("hint " + tab.property("passwordHint"), flush=True)
     else:
         print("no answer", flush=True)
     tab.close()
+    if saves:
+        kept = Config(sys.argv[1]).get("email.app_password") == PASSWORD
+        print(f"in the config file {kept}", flush=True)
     tasks.close()
     worker.shutdown()
 

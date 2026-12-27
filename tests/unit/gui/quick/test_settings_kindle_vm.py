@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import weakref
 from types import SimpleNamespace
 
@@ -74,6 +75,9 @@ class Worker:
         self.jobs.append(job)
         return job
 
+    def submit_waiting(self, job):
+        return self.submit_task(job)
+
     def set_max_concurrent_downloads(self, value):
         self.limits.append(value)
 
@@ -117,6 +121,7 @@ def _make(qapp, *, override=None, stored="", unread=False, fake_read=True, in_fi
     Storing a typed password is a fake: ``answer.store`` is what the
     keyring did, ``answer.record_error`` what recording it raises;
     recording writes the config's plain-text copy as the real one does.
+    ``waits`` holds the wait each store was given.
     ``in_file``: a password already in the config file (a restart).
     ``mode``: the saved delivery mode at the start."""
     from memanga.gui.quick.core.nav import Nav
@@ -132,15 +137,16 @@ def _make(qapp, *, override=None, stored="", unread=False, fake_read=True, in_fi
     if in_file:
         controller.config.set("email.app_password", in_file)
     mail = Mail()
-    reads, stores, records = [], [], []
+    reads, stores, records, waits = [], [], [], []
     answer = SimpleNamespace(store="kept", record_error=None)
 
     def stored_of(config, **kwargs):
         reads.append((config, kwargs))
         return stored, unread
 
-    def store(password):
+    def store(password, wait=None):
         stores.append((password, threading.current_thread()))
+        waits.append(wait)
         return answer.store
 
     def record(config, password, kept):
@@ -165,7 +171,7 @@ def _make(qapp, *, override=None, stored="", unread=False, fake_read=True, in_fi
     return SimpleNamespace(vm=vm, k=vm.kindle, config=controller.config, toasts=toasts,
                            notifier=controller.notifier, mail=mail, focus=focus,
                            finish=finish, reads=reads, worker=worker, events=events,
-                           stores=stores, records=records, answer=answer)
+                           stores=stores, records=records, answer=answer, waits=waits)
 
 
 def _run_on_a_thread(found, jobs=None):
@@ -315,7 +321,7 @@ def test_a_save_after_an_unread_keyring_shows_the_saved_hint(qapp):
     found.finish()
     found.vm.set("app_password", SECRET)
     assert found.vm.save() is True
-    assert found.k.passwordHint == vm_kindle.UNREAD_HINT  # still on its way
+    assert found.k.passwordHint == vm_kindle.SAVING_HINT
     found.finish()
     assert found.k.passwordHint == vm_kindle.STORED_HINT
     found.vm.close()
@@ -652,7 +658,12 @@ def test_a_password_saved_during_a_slow_look_goes_to_the_keyring(qapp, slow_firs
 
     found = _choose_kindle_while_the_look_waits(qapp, slow_first_answer)
     outcomes = []
-    found.k._store = lambda password: outcomes.append(store_in_keyring(password)) or outcomes[-1]
+
+    def store(password, **kwargs):
+        outcomes.append(store_in_keyring(password, **kwargs))
+        return outcomes[-1]
+
+    found.k._store = store
     found.vm.set("app_password", SECRET)
     assert found.vm.save() is True
     saving = _start_on_threads(found)
@@ -669,18 +680,76 @@ def test_a_password_saved_during_a_slow_look_goes_to_the_keyring(qapp, slow_firs
 
 def test_a_password_saved_while_the_look_still_runs_waits_for_it(qapp, slow_first_answer):
     from memanga import keyring_access
+    from memanga.config import store_in_keyring
 
     keyring_access.set_default_wait(20)
     found = _choose_kindle_while_the_look_waits(qapp, slow_first_answer, given_up=False)
+    found.k._store = store_in_keyring
     found.vm.set("app_password", SECRET)
     assert found.vm.save() is True
     saving = _start_on_threads(found)
     saving[0].join(0.5)
-    assert found.stores == []
+    assert saving[0].is_alive()
+    assert not found.config.get("email.app_password")
     slow_first_answer.answer.set()
     saving[0].join(10)
-    assert [password for password, _ in found.stores] == [SECRET]
+    found.events.deliver()
+    assert found.records == [(SECRET, True)]
+    assert slow_first_answer.keyring.get_password("memanga", "app_password") == SECRET
     found.vm.close()
+
+
+def _save_over_the_real_store(qapp, slow):
+    """A password saved while the keyring's window is open: the store is
+    the real one, past the short wait of the other calls."""
+    from memanga.config import store_in_keyring
+
+    found = _make(qapp)
+    found.finish()
+    found.k._store = store_in_keyring
+    found.vm.set("app_password", SECRET)
+    assert found.vm.save() is True
+    saving = _start_on_threads(found)
+    assert slow.asked.wait(10)
+    saving[0].join(0.5)
+    return found, saving[0]
+
+
+def test_a_save_outlasts_the_short_wait_of_other_calls(qapp, slow_first_answer):
+    found, saving = _save_over_the_real_store(qapp, slow_first_answer)
+    found.events.deliver()
+    assert saving.is_alive()
+    assert found.records == []
+    assert not found.config.get("email.app_password")
+    assert found.k.passwordHint == vm_kindle.SAVING_HINT
+    slow_first_answer.answer.set()
+    saving.join(10)
+    found.events.deliver()
+    assert found.records == [(SECRET, True)]
+    assert found.toasts == [("Settings saved", "success", None)]
+    assert found.k.passwordHint == vm_kindle.STORED_HINT
+    found.vm.close()
+
+
+def test_a_save_nobody_answers_goes_to_the_config_file(qapp, slow_first_answer, monkeypatch):
+    monkeypatch.setattr(kindle, "SAVE_WAIT_S", 0.3)
+    found, saving = _save_over_the_real_store(qapp, slow_first_answer)
+    saving.join(10)
+    found.events.deliver()
+    assert found.records == [(SECRET, False)]
+    assert found.toasts[-1] == (kindle.plaintext_notice(found.config.config_path, locked=True),
+                                "warning", 10_000)
+    found.vm.close()
+
+
+def test_closing_during_a_save_waits_only_the_short_time(qapp, slow_first_answer):
+    found, saving = _save_over_the_real_store(qapp, slow_first_answer)
+    started = time.monotonic()
+    found.vm.close()
+    assert time.monotonic() - started < 5
+    assert saving.is_alive()
+    assert found.records == [(SECRET, False)]
+    assert found.config.get("email.app_password") == SECRET
 
 
 def test_a_mail_test_during_a_slow_look_uses_the_saved_password(qapp, slow_first_answer):
@@ -760,21 +829,41 @@ def test_save_returns_before_the_password_is_stored(made):
     assert made.toasts == [("Settings saved", "success", None)]
     thread = _run_on_a_thread(made)
     assert made.stores == [(SECRET, thread)]
+    assert made.waits == [kindle.SAVE_WAIT_S]
     assert thread is not threading.main_thread()
     assert made.records == [(SECRET, True)]
     assert made.k.passwordHint == vm_kindle.STORED_HINT
     assert made.toasts == [("Settings saved", "success", None)]
 
 
-def test_a_locked_keyring_gets_its_own_notice(made):
-    made.answer.store = "locked"
+@pytest.mark.parametrize(("store", "locked"), [
+    ("locked", True), ("failed", True), ("unusable", False)])
+def test_the_notice_tells_a_refusing_keyring_from_none(made, store, locked):
+    # A cancelled window of a keyring without a store comes back as "failed".
+    made.answer.store = store
     made.vm.set("app_password", SECRET)
     assert made.vm.save() is True
     made.finish()
     assert made.records == [(SECRET, False)]
-    assert made.toasts[-1] == (kindle.plaintext_notice(made.config.config_path, locked=True),
+    assert made.toasts[-1] == (kindle.plaintext_notice(made.config.config_path, locked=locked),
                                "warning", 10_000)
     assert all(SECRET not in toast[0] for toast in made.toasts)
+
+
+@pytest.mark.parametrize("given", [
+    {}, {"stored": "old"}, {"in_file": "file-pw"}, {"override": (SMTP_PASSWORD_ENV, "pw")}])
+def test_the_hint_names_the_window_only_while_a_save_runs(qapp, given):
+    found = _make(qapp, **given)
+    found.finish()
+    found.vm.set("app_password", SECRET)
+    assert found.k.passwordHint != vm_kindle.SAVING_HINT
+    assert found.vm.save() is True
+    assert found.k.passwordHint == vm_kindle.SAVING_HINT
+    found.finish()
+    assert found.k.passwordHint == (
+        vm_kindle.OVERRIDE_HINT.format(SMTP_PASSWORD_ENV) if "override" in given
+        else vm_kindle.STORED_HINT)
+    found.vm.close()
 
 
 def test_a_failed_record_says_so(made, caplog):
@@ -878,6 +967,7 @@ def test_close_stores_a_password_still_pending(qapp):
     assert len(found.worker.jobs) == 1
     found.vm.close()
     assert found.stores == [(SECRET, threading.current_thread())]
+    assert found.waits == [None]
     assert found.records == [(SECRET, True)]
     # The job dropped by the close records nothing a second time.
     _run_on_a_thread(found)
@@ -887,10 +977,11 @@ def test_close_stores_a_password_still_pending(qapp):
 def test_a_stopped_worker_stores_inside_the_save(qapp):
     found = _make(qapp)
     found.finish()
-    found.worker.submit_task = lambda job: None
+    found.worker.submit_waiting = lambda job: None
     found.vm.set("app_password", SECRET)
     assert found.vm.save() is True
     assert found.stores == [(SECRET, threading.current_thread())]
+    assert found.waits == [None]
     assert found.records == [(SECRET, True)]
     assert found.k.passwordHint == vm_kindle.STORED_HINT
     found.vm.close()
