@@ -18,8 +18,9 @@ repeated calls for a source share its session. It never gives one
 instance to two threads (scraper state and sessions are not guaranteed
 thread-safe); code that hands a scraper's work to threads of its own
 gives each a ``BaseScraper.worker_copy()``, as chapter page downloads
-do. Request spacing is shared by the whole class in every thread (see
-``base.BaseScraper._rate_lock``).
+do. ``forget_scraper()`` drops the instance of a thread whose download
+was cancelled with a call still running. Request spacing is shared by the
+whole class in every thread (see ``base.BaseScraper._rate_lock``).
 """
 
 import sys
@@ -806,6 +807,14 @@ def get_scraper(source: str) -> BaseScraper:
     if scraper is None:
         scraper = instances[cls] = cls()
     return scraper
+
+
+def forget_scraper(scraper: BaseScraper) -> None:
+    """Drop this thread's cached instance if it is ``scraper``: a call left
+    running may still use it, so the next one gets a session of its own."""
+    instances = getattr(_instances, "by_class", {})
+    if instances.get(type(scraper)) is scraper:
+        del instances[type(scraper)]
 
 
 def clear_scraper_cache() -> None:

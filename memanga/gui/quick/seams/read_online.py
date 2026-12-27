@@ -611,8 +611,8 @@ class SourceReadOnline(_Setting):
 
         def cut() -> None:
             """The network went: the fetch is told to stop and its reader is
-            answered now. The job ends later (a request already sent runs
-            to its timeout); ``over`` then settles the folder."""
+            answered now. The job ends a moment later; ``over`` then
+            settles the folder."""
             lost.set()  # before the stop: the job leaves the folder alone
             stop.set()
             kept = ended is not None and bool(arrived)

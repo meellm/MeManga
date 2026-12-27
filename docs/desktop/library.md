@@ -188,9 +188,9 @@ Closing MeManga while chapters are downloading or waiting asks first.
 **Keep downloading** is the default. **Stop and close** drops the waiting
 list: it is not kept for the next start, so use **Download all** again
 later. Chapters already saved stay saved, and a chapter being saved is
-finished and recorded first. MeManga closes when the running downloads have
-ended. That can take a while, because a request already sent to a site
-cannot be interrupted.
+finished and recorded first. A download that is still fetching pages stops
+at once. If MeManga is also looking up chapters, closing can take a while,
+because that cannot be interrupted.
 
 ## Notifications
 

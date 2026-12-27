@@ -2,6 +2,7 @@
 run the post-processing hook."""
 
 import logging
+import shutil
 import tempfile
 import threading
 import time
@@ -12,13 +13,15 @@ from typing import Any, Dict, Literal, Optional
 
 from ..chapters import Chapter, ChapterWithSource
 from ..image_limits import ImageTooLargeError
-from ..scrapers import UnsupportedSourceError, get_scraper
+from ..scrapers import UnsupportedSourceError, forget_scraper, get_scraper
 from ..scrapers.base import (MAX_RETRY_AFTER, BaseScraper, is_image_file,
                              request_scope, source_refusal, wait_seconds_text)
 from ..state import State
+from . import leave
 from .errors import DownloaderError, SourceUnavailableError
 from .formats import (_build_comicinfo_xml, _images_to_cbz, _images_to_epub,
                       _images_to_folder, _images_to_pdf, _manga_language)
+from .leave import WORK_PREFIX
 from .naming import (DEFAULT_NAMING_TEMPLATE, _chapter_base_name,
                      _format_chapter_number, _get_extension,
                      _sanitize_filename)
@@ -28,9 +31,6 @@ from .sources import _configure_mangadex, _get_sources_from_manga
 logger = logging.getLogger(__name__)
 
 OutputFormat = Literal["pdf", "epub", "cbz", "zip", "jpg", "png", "webp"]
-
-# The name prefix of a download's temporary folder in a caller's work root.
-WORK_PREFIX = "dl-"
 
 # Default number of times a failed page download is retried
 DEFAULT_PAGE_RETRIES = 3
@@ -107,7 +107,9 @@ def download_chapter(
         state: State manager (for clearing pending backup after download)
         progress_callback: Optional callable(current, total) for progress updates
         cancel_event: Optional threading.Event — when set, raises
-            InterruptedError before/during page fetching to abort the download.
+            InterruptedError before/during page fetching to abort the download,
+            without waiting for requests already sent (``leave``). Without
+            one, every scraper call is made directly.
         max_retries: Number of retry passes over failed pages (with
             exponential back-off), each one more request per page. 0 to
             disable. A page the source refused for good (an HTTP status
@@ -179,6 +181,7 @@ def download_chapter(
 
     def _check_cancel():
         if cancel_event is not None and cancel_event.is_set():
+            forget_scraper(scraper)
             raise InterruptedError("Download cancelled")
 
     def _wait(seconds):
@@ -204,6 +207,30 @@ def download_chapter(
         raise DownloaderError(f"Unsupported source: {e}") from e
     _configure_mangadex(scraper, state, config_dir=config_dir)
 
+    calls_root = None
+
+    def _ask(fn, *args):
+        """``fn(*args)`` of the scraper; a cancel does not wait for it."""
+        if cancel_event is None:
+            return fn(*args)
+        with leave.call(lambda _folder: fn(*args), cancel_event,
+                        root=calls_root) as (answer, _folder):
+            return answer
+
+    def _save_image(source, url, img_path) -> bool:
+        """Whether ``source`` saved an image as ``img_path``. With a cancel
+        event it arrives in a folder of its own and is moved from there."""
+        if cancel_event is None:
+            return source.download_image(url, img_path) and is_image_file(img_path)
+        with leave.call(
+                lambda folder: source.download_image(url, folder / img_path.name),
+                cancel_event, root=calls_root) as (answer, folder):
+            arrived = folder / img_path.name
+            if not answer or not is_image_file(arrived):
+                return False
+            shutil.move(arrived, img_path)
+            return True
+
     # Bail before kicking off any expensive work if already cancelled.
     _check_cancel()
 
@@ -217,6 +244,7 @@ def download_chapter(
             try:
                 Path(work_root).mkdir(parents=True, exist_ok=True)
                 workspace = tempfile.TemporaryDirectory(dir=work_root, prefix=WORK_PREFIX)
+                calls_root = Path(work_root)
             except OSError as e:
                 # An unusable work folder does not stop the download.
                 logger.warning("Work folder %s not usable (%s); using the temp folder",
@@ -230,7 +258,7 @@ def download_chapter(
         # reported as a failed chapter (that would start backup recovery).
         try:
             with request_scope(cancel=cancel_event) as listing:
-                page_urls = scraper.get_pages(chapter.url)
+                page_urls = _ask(scraper.get_pages, chapter.url)
         except Exception as e:
             # Also catches an InterruptedError the scope raised, or a
             # scraper's own handler that swallowed it.
@@ -275,15 +303,14 @@ def download_chapter(
             # failed page that goes through retry/partial handling (#229).
             # A page over the pixel limit raises ImageTooLargeError (#386).
             #
-            # The scope is opened here, on the thread that fetches, so the
-            # attempt cap, the cancel event and the record of how its
-            # requests ended belong to this page alone.
+            # The scope is opened here, for each page, so the attempt cap,
+            # the cancel event and the record of how its requests ended
+            # belong to this page alone.
             with request_scope(cancel=cancel_event,
                                max_attempts=attempts) as scope:
                 try:
-                    saved = (_page_scraper().download_image(url, img_path)
-                             and is_image_file(img_path))
-                except ImageTooLargeError:
+                    saved = _save_image(_page_scraper(), url, img_path)
+                except (ImageTooLargeError, OSError):
                     Path(img_path).unlink(missing_ok=True)
                     raise
             # Most download_image overrides return False on any exception,
@@ -381,6 +408,10 @@ def download_chapter(
                         refused.add(idx)
                 except ImageTooLargeError as e:
                     _refuse_page(idx, e)
+                except InterruptedError:
+                    if cancel_event is not None and cancel_event.is_set():
+                        cancelled = True
+                        break
                 except Exception:
                     # Per-page failure — silent; retry loop below decides
                     # whether to give up. Old code printed a warning but
@@ -395,21 +426,21 @@ def download_chapter(
                     break
         finally:
             # cancel_futures only ditches futures that haven't started yet.
-            # Wait for the in-flight ones (each bounded by the scraper's
-            # request timeout): they write into temp_path, which is removed
-            # when this block exits (or by the caller, for page_dir), and a
-            # worker still writing then would make the cleanup fail
-            # (Windows) or recreate the folder and leave it behind (issue
-            # #246).
+            # Wait for the in-flight ones, which a cancel ends at once: they
+            # are the only writers in temp_path, which is removed when this
+            # block exits (or by the caller, for page_dir), and one still
+            # writing then would make the cleanup fail (issue #246). After a
+            # cancel a call left behind may still use its copy's session.
             executor.shutdown(wait=True, cancel_futures=True)
-            for own in worker_copies:
+            left = cancel_event is not None and cancel_event.is_set()
+            for own in [] if left else worker_copies:
                 try:
                     own.session.close()
                 except Exception:
                     pass
 
         if cancelled:
-            raise InterruptedError("Download cancelled")
+            _check_cancel()
 
         # Retry individually any pages that failed the first pass.
         # Issue #26: silent partial failures used to produce a tiny
@@ -520,7 +551,7 @@ def download_chapter(
                         manga_url = sources[0]["url"] if sources else ""
                     if manga_url:
                         with request_scope(cancel=cancel_event):
-                            cover_url = scraper.get_cover_url(manga_url)
+                            cover_url = _ask(scraper.get_cover_url, manga_url)
                 except Exception:
                     pass
             if cover_url:

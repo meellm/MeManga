@@ -247,8 +247,10 @@ waits for it within its own time limit.
 **Cancelling a download** (desktop app). Each queued download has a
 `threading.Event`. `download_chapter` checks it before it starts, while
 pages are fetched and before it retries them. Page fetches that have not
-started are dropped; those already running finish. The download then ends
-with `InterruptedError`, nothing is recorded, and the temporary folder is
+started are dropped. Those already running are left behind on daemon threads
+(`memanga/downloader/leave.py`), because a request that was sent cannot be
+interrupted: each writes only into a folder of its own and removes it. The
+download then ends at once with `InterruptedError`, nothing is recorded, and the temporary folder is
 removed. Pausing stops the queue from starting new downloads; running ones
 go on.
 

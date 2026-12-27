@@ -326,6 +326,23 @@ class TestScraperInstanceCache:
         assert seen[0] is not mine
         assert get_scraper("site.example") is mine
 
+    def test_forget_scraper_drops_only_that_instance(self, fake_registry):
+        from memanga.scrapers import forget_scraper, get_scraper
+        site, other = get_scraper("site.example"), get_scraper("other.example")
+        forget_scraper(fake_registry["Site"]())
+        assert get_scraper("site.example") is site
+        forget_scraper(site)
+        assert get_scraper("site.example") is not site
+        assert get_scraper("other.example") is other
+
+    def test_forget_scraper_leaves_other_threads_alone(self, fake_registry):
+        from memanga.scrapers import forget_scraper, get_scraper
+        mine = get_scraper("site.example")
+        other = threading.Thread(target=forget_scraper, args=(mine,))
+        other.start()
+        other.join(timeout=10)
+        assert get_scraper("site.example") is mine
+
     def test_clear_scraper_cache_gives_fresh_instances(self, fake_registry):
         from memanga.scrapers import clear_scraper_cache, get_scraper
         before = get_scraper("site.example")

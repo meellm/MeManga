@@ -11,7 +11,7 @@ from typing import Optional
 from concurrent.futures import ThreadPoolExecutor, wait
 import threading
 from ..first_run import browser_launch_error
-from .base import BaseScraper
+from .base import BaseScraper, _raise_if_cancelled, current_request_scope
 
 logger = logging.getLogger(__name__)
 
@@ -151,15 +151,19 @@ class BrowserWorker:
         """Run ``fn(*args, **kwargs)`` on the worker and return its result.
 
         Raises whatever ``fn`` raises, or ``BrowserTimeoutError`` when the
-        budget runs out.
+        budget runs out. A caller cancelled while it waited for its turn
+        starts nothing and raises ``InterruptedError``.
         """
+        scope = current_request_scope()
         operation = _operation_name(fn)
         queued_at = time.monotonic()
         with self._lock:
+            _raise_if_cancelled(scope)
             started = time.monotonic()
             deadline = started + timeout
             lock_wait = started - queued_at
             self._wait_for_abandoned(source, operation, timeout, deadline)
+            _raise_if_cancelled(scope)
             task = {"source": source, "operation": operation,
                     "timeout": timeout, "deadline": deadline}
             self._started = True
