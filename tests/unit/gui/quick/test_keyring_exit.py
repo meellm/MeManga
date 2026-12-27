@@ -1,8 +1,8 @@
 """A keyring that never answers neither hangs the app at exit nor leaves
 the password hint unanswered.
 
-At launch the Kindle & email tab reads whether an app password is saved,
-on the background worker's pool. A keyring read that waits for a prompt
+At launch with Kindle delivery on, the Kindle & email tab reads whether
+an app password is saved, on the background worker's pool. A keyring read that waits for a prompt
 nobody answers (a locked Secret Service collection) kept that pool thread
 forever, and Python joins pool threads at exit: the process never ended
 after its window closed. The child process (keyring_exit_child.py) runs

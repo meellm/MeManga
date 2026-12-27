@@ -5,8 +5,8 @@ Usage: python keyring_exit_child.py <config folder>
 Builds the Kindle & email tab's view model over a real background worker
 and task runner, with a keyring whose calls never answer (a locked Secret
 Service collection whose unlock prompt nobody answers). The tab's attach
-starts the saved password's read the way the app does at launch; the
-child waits for its answer, closes the tab, shuts the worker down and
+starts the saved password's read the way the app does at launch with
+Kindle delivery on; the child waits for its answer, closes the tab, shuts the worker down and
 returns from main. Output lines:
 
 - "hint <text>": the password hint once the read answered;
@@ -81,7 +81,7 @@ class Draft(QObject):
     fieldFocusRequested = Signal(str)
 
     def draft(self) -> dict:
-        return {}
+        return {"delivery_mode": "email"}
 
     def secret(self, key: str) -> str:
         return ""

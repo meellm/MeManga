@@ -110,13 +110,15 @@ class Mail:
         return "MeManga test document"
 
 
-def _make(qapp, *, override=None, stored="", unread=False, fake_read=True, in_file=""):
+def _make(qapp, *, override=None, stored="", unread=False, fake_read=True, in_file="",
+          mode="email"):
     """The page over fakes. ``fake_read=False``: the saved password is
     read through the real keyring gateway (a test replaces the keyring).
     Storing a typed password is a fake: ``answer.store`` is what the
     keyring did, ``answer.record_error`` what recording it raises;
     recording writes the config's plain-text copy as the real one does.
-    ``in_file``: a password already in the config file (a restart)."""
+    ``in_file``: a password already in the config file (a restart).
+    ``mode``: the saved delivery mode at the start."""
     from memanga.gui.quick.core.nav import Nav
     from quick_fakes import FakePickers
     from memanga.gui.quick.viewmodels.settings import SettingsViewModel
@@ -126,6 +128,7 @@ def _make(qapp, *, override=None, stored="", unread=False, fake_read=True, in_fi
     controller = SimpleNamespace(
         config=MailConfig(), worker=worker, tasks=Tasks(events, worker), notifier=Notifier(),
         toast=lambda text, kind="info", duration=None: toasts.append((text, kind, duration)))
+    controller.config.set("delivery.mode", mode)
     if in_file:
         controller.config.set("email.app_password", in_file)
     mail = Mail()
@@ -201,6 +204,14 @@ def made(qapp):
     found.vm.close()
 
 
+@pytest.fixture
+def saves_to_disk(qapp):
+    """The page of someone who does not send to Kindle."""
+    found = _make(qapp, mode="local")
+    yield found
+    found.vm.close()
+
+
 def _fill(made, **extra):
     values = {"delivery_mode": "email", "kindle_email": "me@kindle.com",
               "sender_email": "me@mail.example", "smtp_server": "smtp.mail.example",
@@ -211,7 +222,8 @@ def _fill(made, **extra):
 
 
 # 12
-def test_local_delivery_hides_the_rest(made):
+def test_local_delivery_hides_the_rest(saves_to_disk):
+    made = saves_to_disk
     assert {"value": "kindle", "label": "Kindle & email"} in made.vm.tabs
     assert (made.k.kindleOn, made.k.modeHint) == (False, vm_kindle.LOCAL_HINT)
     assert [c["value"] for c in made.k.modeChoices] == ["local", "email"]
@@ -248,6 +260,31 @@ def test_password_hints(qapp):
     env_unread.finish()
     assert env_unread.k.passwordHint.startswith(f"{SMTP_PASSWORD_ENV} is set")
     env_unread.vm.close()
+
+
+def test_local_delivery_never_asks_the_keyring(qapp):
+    found = _make(qapp, stored="kept", mode="local")
+    found.vm.set("smtp_timeout", "20")
+    assert found.vm.save() is True
+    found.finish()
+    assert found.reads == []
+    assert found.k.password_missing is False
+    found.vm.close()
+
+
+def test_choosing_send_to_kindle_asks_the_keyring_once(qapp):
+    found = _make(qapp, stored="kept", mode="local")
+    found.vm.set("delivery_mode", "email")
+    assert found.reads == []
+    found.finish()
+    assert found.reads == [(found.config, {"prompt": False})]
+    assert found.k.passwordHint == vm_kindle.STORED_HINT
+    found.vm.set("delivery_mode", "local")
+    found.vm.set("delivery_mode", "email")
+    found.finish()
+    assert len(found.reads) == 1
+    assert found.k.passwordHint == vm_kindle.STORED_HINT
+    found.vm.close()
 
 
 def test_an_unread_keyring_is_named_when_a_test_needs_the_password(qapp):
@@ -501,7 +538,8 @@ def test_a_late_answer_after_close_is_dropped(qapp):
 
 
 # 24
-def test_the_format_note_of_the_general_tab_follows_the_drafted_mode(made):
+def test_the_format_note_of_the_general_tab_follows_the_drafted_mode(saves_to_disk):
+    made = saves_to_disk
     made.vm.set("output_format", "cbz")
     assert made.vm.general.formatNote == ""
     made.vm.set("delivery_mode", "email")
@@ -510,7 +548,8 @@ def test_the_format_note_of_the_general_tab_follows_the_drafted_mode(made):
     assert made.vm.general.formatNote == ""
 
 
-def test_save_writes_the_tab_and_the_scope_only_for_email(made):
+def test_save_writes_the_tab_and_the_scope_only_for_email(saves_to_disk):
+    made = saves_to_disk
     made.vm.set("kindle_scope", "all")
     made.vm.set("kindle_email", " me@kindle.com ")
     assert made.vm.save() is True
@@ -567,6 +606,123 @@ def test_a_test_click_reads_no_keyring(qapp, keyring_reads, no_variable, action,
     assert found.mail.calls[0][1][index] == "keyring-pw"
     assert found.k.testText == text
     found.vm.close()
+
+
+@pytest.fixture
+def slow_first_answer(memory_keyring, monkeypatch, no_variable):
+    """A keyring whose first answer takes longer than a caller waits.
+    ``answer`` lets it answer."""
+    from memanga import keyring_access
+
+    asked, answer = threading.Event(), threading.Event()
+    read = memory_keyring.get_password
+
+    def slow(service, name):
+        asked.set()
+        assert answer.wait(20)
+        return read(service, name)
+
+    monkeypatch.setattr(memory_keyring, "get_password", slow)
+    keyring_access.set_default_wait(0.1)
+    yield SimpleNamespace(asked=asked, answer=answer, keyring=memory_keyring)
+    answer.set()
+    assert keyring_access.settled(10)
+
+
+def _start_on_threads(found):
+    jobs, found.worker.jobs = found.worker.jobs, []
+    threads = [threading.Thread(target=job) for job in jobs]
+    for thread in threads:
+        thread.start()
+    return threads
+
+
+def _choose_kindle_while_the_look_waits(qapp, slow, *, given_up=True):
+    found = _make(qapp, fake_read=False, mode="local")
+    found.vm.set("delivery_mode", "email")
+    look = _start_on_threads(found)
+    assert slow.asked.wait(10)
+    if given_up:
+        look[0].join(10)
+    return found
+
+
+def test_a_password_saved_during_a_slow_look_goes_to_the_keyring(qapp, slow_first_answer):
+    from memanga.config import store_in_keyring
+
+    found = _choose_kindle_while_the_look_waits(qapp, slow_first_answer)
+    outcomes = []
+    found.k._store = lambda password: outcomes.append(store_in_keyring(password)) or outcomes[-1]
+    found.vm.set("app_password", SECRET)
+    assert found.vm.save() is True
+    saving = _start_on_threads(found)
+    saving[0].join(0.5)
+    assert outcomes == []
+    slow_first_answer.answer.set()
+    saving[0].join(10)
+    found.events.deliver()
+    assert outcomes == ["kept"]
+    assert found.records == [(SECRET, True)]
+    assert found.k.passwordHint == vm_kindle.STORED_HINT
+    found.vm.close()
+
+
+def test_a_password_saved_while_the_look_still_runs_waits_for_it(qapp, slow_first_answer):
+    from memanga import keyring_access
+
+    keyring_access.set_default_wait(20)
+    found = _choose_kindle_while_the_look_waits(qapp, slow_first_answer, given_up=False)
+    found.vm.set("app_password", SECRET)
+    assert found.vm.save() is True
+    saving = _start_on_threads(found)
+    saving[0].join(0.5)
+    assert found.stores == []
+    slow_first_answer.answer.set()
+    saving[0].join(10)
+    assert [password for password, _ in found.stores] == [SECRET]
+    found.vm.close()
+
+
+def test_a_mail_test_during_a_slow_look_uses_the_saved_password(qapp, slow_first_answer):
+    slow_first_answer.keyring.set_password("memanga", "app_password", "keyring-pw")
+    found = _choose_kindle_while_the_look_waits(qapp, slow_first_answer)
+    _fill(found, app_password="")
+    found.k.checkLogin()
+    testing = _start_on_threads(found)
+    slow_first_answer.answer.set()
+    testing[0].join(10)
+    found.events.deliver()
+    assert found.mail.calls[0][1][3] == "keyring-pw"
+    assert found.k.testText == "Signed in"
+    found.vm.close()
+
+
+def test_a_keyring_that_never_answers_is_waited_for_once(monkeypatch):
+    monkeypatch.setattr(kindle, "LOOK_WAIT_S", 0.3)
+    look = kindle.KeyringLook()
+    look.begin()
+
+    def waited():
+        waiting = threading.Thread(target=look.wait, daemon=True)
+        waiting.start()
+        waiting.join(5)
+        return not waiting.is_alive()
+
+    assert waited()
+    monkeypatch.setattr(kindle, "LOOK_WAIT_S", 60.0)
+    assert waited()
+
+
+@pytest.mark.parametrize("looked", [True, False])
+def test_nothing_waits_without_a_running_look(looked):
+    look = kindle.KeyringLook()
+    if looked:
+        look.begin()
+        look.end()
+    waiting = threading.Thread(target=look.wait, daemon=True)
+    waiting.start()
+    waiting.join(5)
+    assert not waiting.is_alive()
 
 
 @pytest.mark.parametrize("action", ["checkLogin", "sendTest"])
