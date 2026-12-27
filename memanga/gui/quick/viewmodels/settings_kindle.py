@@ -105,15 +105,15 @@ class KindleSettings(QObject):
         self._result = ("", "ink3")
         self._override = ""
         self._stored = ""  # kindle.stored_state, "" until the first answer
+        self._attached = self._asked = False
         self._tab_values: dict = {}
         self._values = self._compute()
         settings.changed.connect(self._refresh)
 
     def attach(self) -> None:
         """Build the tab: its fields join the draft, the save hands a typed
-        password over. The password hint reads the environment
-        here and the stored password in the background (a keyring can be
-        slow to answer), without opening a keyring prompt."""
+        password over. The password hint reads the environment here, and
+        the stored password once Send to Kindle is chosen."""
         settings = self._settings()
         if settings is None:
             return
@@ -121,7 +121,7 @@ class KindleSettings(QObject):
         self._override = kindle.override_name(self._override_of)
         settings.register_tab(kindle.TAB)
         settings.add_notice(self._notice)
-        self._read_stored()
+        self._attached = True
         self._refresh()
 
     def close(self) -> None:
@@ -208,9 +208,12 @@ class KindleSettings(QObject):
         return getattr(self._controller, "config", None)
 
     def _read_stored(self) -> None:
+        """Look for the saved password once, in the background (a keyring
+        can be slow to answer) and without opening a keyring prompt."""
         config = self._config()
-        if config is None or self._scope is None:
+        if self._asked or config is None or self._scope is None:
             return
+        self._asked = True
         stored_of = self._stored_of
 
         def work() -> str:
@@ -386,6 +389,8 @@ class KindleSettings(QObject):
             # A shown result is about other values now; a running text stays.
             if not self._testing:
                 self._result = ("", "ink3")
+        if self._attached and kindle.emailing(drafted):
+            self._read_stored()
         values = self._compute()
         if values != self._values:
             self._values = values
