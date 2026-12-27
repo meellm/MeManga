@@ -193,6 +193,13 @@ def test_reset_replaces_the_sections_and_keeps_the_blocked_groups():
 
 
 # 10
+@pytest.mark.parametrize("damaged, kept", [(42, []), ("a-group", ["a-group"])])
+def test_reset_works_over_a_damaged_list_of_blocked_groups(config, damaged, kept):
+    config.set(sf.BLOCKED_GROUPS, damaged)
+    sf.reset(config)
+    assert config.get(sf.BLOCKED_GROUPS) == kept
+
+
 def test_reset_reports_cleared_probe_hosts():
     config = Config()
     config.set("gui.network_check_hosts", ["1.1.1.1"])

@@ -1442,6 +1442,8 @@ class TestConfigKeys:
         ("cron.time", 450),  # unquoted 7:30 in YAML 1.1
         ("partial_chapters.threshold_percent", 101),
         ("mangadex.removed_group_ids", "abc"),
+        ("mangadex.removed_group_ids", ["Group Name"]),
+        ("mangadex.removed_group_ids", ["0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", 5]),
         # Issue #337
         ("gui.network_check", "off"),
         ("gui.mangadex_cover_fallback", 0),

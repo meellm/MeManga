@@ -394,7 +394,7 @@ Download MangaDex chapters as smaller, compressed images.
 
 MangaDex scanlation groups whose chapters are skipped, by group ID. Resetting the settings to their defaults keeps this list.
 
-- **Type:** list
+- **Type:** list of group IDs
 - **Default:** empty list
 - **Change it:** `memanga config --mangadex-remove-group GROUP_ID`.
 

@@ -8,6 +8,7 @@ import os
 import sys
 import threading
 import time
+import uuid
 import yaml
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
@@ -1194,7 +1195,8 @@ CONFIG_KEYS = {
     "reader.read_online": {"kind": "bool"},
     "mangadex.data_saver": {"kind": "bool"},
     "mangadex.removed_group_ids": {
-        "kind": "list", "read_only": "memanga config --mangadex-remove-group"},
+        "kind": "list", "items": "group_id",
+        "read_only": "memanga config --mangadex-remove-group"},
     "partial_chapters.enabled": {"kind": "bool"},
     "partial_chapters.threshold_percent": {"kind": "float", "min": 0, "max": 100},
     # "format" names a check in _FORMAT_CHECKS; an empty value always passes.
@@ -1363,6 +1365,22 @@ def _fill_defaults(data, defaults) -> None:
                 data[key] = value
 
 
+def saved_group_ids(config) -> list:
+    """The MangaDex groups the user blocked, as saved: one ID written without
+    a list counts as one entry, any other wrong value as none."""
+    saved = config.get("mangadex.removed_group_ids")
+    if isinstance(saved, str) and saved.strip():
+        return [saved]
+    return list(saved) if isinstance(saved, (list, tuple, set)) else []
+
+
+def _is_group_id(item):
+    try:
+        return isinstance(item, str) and bool(uuid.UUID(item.strip()))
+    except ValueError:
+        return False
+
+
 def config_value_problem(key, value):
     """Why the stored ``value`` is not valid for ``key``, or None.
 
@@ -1392,6 +1410,10 @@ def config_value_problem(key, value):
             for item in value:
                 if parse_host_port(item) is None:
                     return "expected host:port entries"
+        if spec.get("items") == "group_id":
+            for item in value:
+                if not _is_group_id(item):
+                    return f"expected group IDs, not {str(item)[:40]!r}"
         return None
     if not isinstance(value, str):
         return "expected text"

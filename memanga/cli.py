@@ -42,7 +42,7 @@ from .config import (CONFIG_DIR_ENV, CONFIG_KEYS, AppPasswordError,
                      config_key_spec, config_problems, default_config_dir,
                      default_root_moved, delivery_app_password,
                      explicit_config_dir, get_app_password, parse_config_value,
-                     plaintext_password_notice, set_app_password)
+                     plaintext_password_notice, saved_group_ids, set_app_password)
 from .cron import (CONTAINER_SCHEDULING_TEXT, ScheduleStatus, install_schedule,
                    parse_schedule_time, remove_schedule, running_in_container,
                    schedule_status, scheduled_checks_supported,
@@ -2635,7 +2635,7 @@ def cmd_config(args):
         if mangadex_quality is not None:
             config.set("mangadex.data_saver", mangadex_quality == "data-saver")
         if remove_group is not None:
-            groups = list(config.get("mangadex.removed_group_ids", []) or [])
+            groups = saved_group_ids(config)
             if remove_group not in groups:
                 groups.append(remove_group)
             config.set("mangadex.removed_group_ids", groups)

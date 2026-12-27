@@ -11,6 +11,7 @@ import copy
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
+from ....config import saved_group_ids
 from .download_location import CONFIRMED_KEY, FOLDER_KEY
 
 KINDS = ("bool", "str", "int", "choice")
@@ -206,7 +207,7 @@ def reset(config: Any) -> bool:
     On a failed save every section is put back and the error is raised
     on. True when the user's own connection-check hosts were cleared."""
     defaults = config._default_config()
-    blocked = list(config.get(BLOCKED_GROUPS, []) or [])
+    blocked = saved_group_ids(config)
     kept = {key: config.get(key) for key in RESET_KEEPS}
     had_hosts = bool(config.get(PROBE_HOSTS, []))
     old = {section: copy.deepcopy(config.get(section)) for section in RESET_SECTIONS}
