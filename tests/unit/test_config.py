@@ -1471,6 +1471,11 @@ class TestConfigKeys:
         from memanga.config import config_value_problem
         assert config_value_problem("gui.network_check_hosts", value) is None
 
+    def test_blocked_groups_accepted(self):
+        from memanga.config import config_value_problem
+        groups = ["0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", " 1E1F2A3B-4C5D-4E6F-8A9B-0C1D2E3F4A5B "]
+        assert config_value_problem("mangadex.removed_group_ids", groups) is None
+
     @pytest.mark.parametrize("key,text,expected", [
         ("gui.network_check", "false", False),
         ("gui.mangadex_cover_fallback", "off", False),
