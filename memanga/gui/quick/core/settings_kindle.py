@@ -36,6 +36,7 @@ TIMEOUT_LOW, TIMEOUT_HIGH, DEFAULT_TIMEOUT = 1, 600, 60
 SIZE_LOW, SIZE_HIGH, DEFAULT_SIZE = 10, 50, 25
 LOOK_WAIT_S = 10.0
 LOOK_STEP_S = 0.2
+SAVE_WAIT_S = keyring_access.WAIT_S
 
 NO_SERVER = "Enter the mail server."
 BAD_PORT = "Enter a port from 1 to 65535."
@@ -226,10 +227,10 @@ def stored_state(config: Any,
 
 
 class KeyringLook:
-    """The look for a saved password (:func:`stored_state`) as the calls
-    after it see it. While a slow keyring has not answered the look it
-    refuses every other call, and a password it refuses is written to the
-    config file; so :meth:`wait` comes before storing or reading one."""
+    """The look for a saved password (:func:`stored_state`) as the two mail
+    tests see it. While a slow keyring has not answered the look it refuses
+    every other call; so :meth:`wait` comes before reading the password for
+    a test."""
 
     def __init__(self) -> None:
         self._over = threading.Event()
@@ -323,8 +324,9 @@ def result_text(error: BaseException | None, action: str) -> tuple[str, str]:
 
 def plaintext_notice(config_path: Any, locked: bool = False) -> str:
     """The notice when a saved password went to the config file; with
-    ``locked`` the keyring was locked or did not answer. Names the file,
-    not its directory: the full path is in the password field's hint."""
+    ``locked`` there is a keyring, but it was locked, its window was
+    cancelled or it did not answer. Names the file, not its directory: the
+    full path is in the password field's hint."""
     name = PurePath(str(config_path or "")).name or "config.yaml"
     return (PLAINTEXT_LOCKED if locked else PLAINTEXT).format(name)
 

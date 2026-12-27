@@ -55,6 +55,8 @@ class Worker:
         self.jobs.append(job)
         return job
 
+    submit_waiting = submit_task
+
     def set_max_concurrent_downloads(self, value):
         pass
 

@@ -3627,6 +3627,37 @@ class TestWriterJobs:
         assert worker.submit_task(lambda: 42).result(timeout=2) == 42
         assert _wait(lambda: worker.owned_jobs() == (0, 0))
 
+    def test_a_job_that_waits_for_a_person_is_not_counted(self, worker):
+        entered, gate = threading.Event(), threading.Event()
+
+        def _asks():
+            entered.set()
+            gate.wait(5.0)
+
+        thread = worker.submit_waiting(_asks)
+        try:
+            assert entered.wait(5.0)
+            assert worker.owned_jobs() == (0, 0)
+            assert thread.daemon is True
+        finally:
+            gate.set()
+        thread.join(5.0)
+        assert not thread.is_alive()
+
+    @pytest.mark.parametrize("stop", ["stop_downloads", "shutdown"])
+    def test_a_job_that_waits_is_refused_after_the_stop(self, worker, stop):
+        ran = []
+        getattr(worker, stop)()
+        assert worker.submit_waiting(lambda: ran.append(1)) is None
+        assert ran == []
+
+    def test_a_job_that_waits_is_refused_without_a_thread(self, worker, monkeypatch):
+        def _refuse(self):
+            raise RuntimeError("can't start new thread")
+
+        monkeypatch.setattr(threading.Thread, "start", _refuse)
+        assert worker.submit_waiting(lambda: None) is None
+
     def test_a_queued_job_never_runs_after_the_stop(self, worker):
         gate, started = threading.Event(), threading.Semaphore(0)
 

@@ -213,6 +213,57 @@ def test_round_trip_on_a_real_worker(qtbot, event_bus):
         worker.shutdown()
 
 
+def test_a_task_that_waits_for_a_person_is_delivered_and_holds_no_close(qtbot, event_bus):
+    from memanga.gui.workers import BackgroundWorker
+
+    worker = BackgroundWorker(event_bus)
+    entered, answer = threading.Event(), threading.Event()
+
+    def asks():
+        entered.set()
+        assert answer.wait(10)
+        return threading.current_thread()
+
+    try:
+        tasks = Tasks(event_bus, worker)
+        seen = []
+        assert tasks.run(asks, seen.append, waits=True) > 0
+        assert entered.wait(5)
+        assert worker.owned_jobs() == (0, 0)
+        assert tasks.pending() == 1
+        answer.set()
+        qtbot.waitUntil(lambda: event_bus.poll() >= 0 and bool(seen), timeout=5000)
+        assert seen[0].daemon is True
+        assert not seen[0].name.startswith("memanga-worker")
+    finally:
+        answer.set()
+        worker.shutdown()
+
+
+def test_a_scope_passes_waits_through_and_can_drop_the_answer(event_bus):
+    tasks, worker = _held(event_bus)
+    scope = tasks.scope()
+    seen = []
+    assert scope.run(lambda: 1, seen.append) > 0
+    assert worker.waiting == 0
+    assert scope.run(lambda: 2, seen.append, waits=True) > 0
+    assert worker.waiting == 1
+    scope.reset()
+    _run_all(worker)
+    event_bus.poll()
+    assert seen == []
+
+
+def test_a_stopped_worker_refuses_a_task_that_waits(event_bus):
+    from memanga.gui.workers import BackgroundWorker
+
+    worker = BackgroundWorker(event_bus)
+    worker.shutdown()
+    tasks = Tasks(event_bus, worker)
+    assert tasks.run(lambda: 1, lambda _v: None, waits=True) == 0
+    assert tasks.pending() == 0
+
+
 def test_close_stops_delivery(event_bus):
     tasks, worker = _held(event_bus)
     seen = []
