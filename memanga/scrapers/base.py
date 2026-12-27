@@ -396,8 +396,9 @@ def request_scope(cancel=None, max_attempts=None):
     records how each call ended, and its waits (backoff, Retry-After,
     ``_request`` spacing) end with ``InterruptedError`` once ``cancel`` is
     set; no new request is sent after that. A request already sent still
-    runs until it answers or times out. A nested scope that gives no
-    ``cancel`` or ``max_attempts`` keeps the enclosing one's; it records
+    runs until it answers or times out, but a cancelled chapter download
+    does not wait for it (``downloader.leave``). A nested scope that gives
+    no ``cancel`` or ``max_attempts`` keeps the enclosing one's; it records
     into its own lists. The enclosing scope (or none) is restored on exit,
     so a pooled thread carries nothing into its next task. Outside any
     scope nothing changes.
@@ -409,9 +410,20 @@ def request_scope(cancel=None, max_attempts=None):
         if max_attempts is None:
             max_attempts = outer.max_attempts
     scope = RequestScope(cancel, max_attempts)
+    with in_request_scope(scope):
+        yield scope
+
+
+@contextmanager
+def in_request_scope(scope: Optional[RequestScope]):
+    """Put this thread into ``scope``, which another thread may have
+    opened: its waits end on that scope's cancel, and what its requests
+    ended with is recorded there. The scope before (or none) is restored
+    on exit."""
+    outer = current_request_scope()
     _scope_state.scope = scope
     try:
-        yield scope
+        yield
     finally:
         _scope_state.scope = outer
 

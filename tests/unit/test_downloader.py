@@ -686,14 +686,15 @@ class TestDownloadChapterWorkRoot:
         seen = []
 
         def get_pages(url):
-            seen.extend(root.iterdir())  # the download's folder exists now
+            seen.extend(root.iterdir())  # the download's folder and this call's
             cancel.set()
             raise RuntimeError("stopped")
         patch_get_scraper.get_pages = get_pages
         with pytest.raises(InterruptedError):
             download_chapter(self.MANGA, self._chapter(), tmp_path / "out", "cbz", None,
                              cancel_event=cancel, work_root=root)
-        assert len(seen) == 1 and seen[0].name.startswith("dl-")
+        assert len(seen) == 2
+        assert all(folder.name.startswith("dl-") for folder in seen)
         assert list(root.iterdir()) == []
 
     def test_without_a_work_root_the_system_temp_folder_is_used(self, tmp_path,
@@ -735,11 +736,10 @@ class TestDownloadChapterWorkRoot:
 
 
 class TestDownloadChapterCancel:
-    def test_cancel_waits_for_started_page_workers(self, tmp_path,
-                                                   patch_get_scraper):
-        """Issue #246: page workers already running when the user cancels
-        finish before the temp directory is removed, so none writes into
-        a deleted (or re-created) folder."""
+    def test_a_page_written_after_the_cancel_leaves_no_folder(
+            self, tmp_path, patch_get_scraper):
+        """Issue #246: page fetches still running when the user cancels are
+        not waited for, and none leaves a folder it wrote into behind."""
         import threading
         from PIL import Image
         from memanga.downloader import download_chapter
@@ -755,7 +755,8 @@ class TestDownloadChapterCancel:
             with lock:
                 started.append(url)
             if not url.endswith("/0.jpg"):
-                gate.wait(5)
+                gate.wait(10)
+            Path(path).parent.mkdir(parents=True, exist_ok=True)
             Image.new("RGB", (20, 30), "white").save(path)
             with lock:
                 finished.append(url)
@@ -764,7 +765,6 @@ class TestDownloadChapterCancel:
 
         def on_progress(done, total):
             cancel.set()
-            threading.Timer(0.3, gate.set).start()
 
         scraper.download_image = download_image
         manga = {"title": "Bleach", "url": "https://mock.test/m",
@@ -779,10 +779,12 @@ class TestDownloadChapterCancel:
                 download_chapter(manga, chapter, tmp_path / "out", "cbz",
                                  None, progress_callback=on_progress,
                                  cancel_event=cancel, max_retries=0)
-            with lock:
-                assert sorted(finished) == sorted(started)
-            # Every page was written before the temp folder was removed,
-            # and the folder was not re-created by a late worker.
+            assert not gate.is_set()
+            gate.set()
+            for thread in threading.enumerate():
+                if thread.name == "scraper-call":
+                    thread.join(10)
+            assert sorted(finished) == sorted(started)
             assert written
             assert not any(p.parent.exists() for p in written)
         finally:

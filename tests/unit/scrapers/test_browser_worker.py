@@ -180,6 +180,58 @@ class TestTimeout:
         assert worker.call("weebcentral", LONG, lambda: "ok") == "ok"
         assert never == []
 
+    @pytest.mark.parametrize("busy_with", ["a live call", "an abandoned task"])
+    def test_a_caller_cancelled_while_it_waits_starts_nothing(
+            self, worker, gates, busy_with):
+        from memanga.scrapers.base import request_scope
+
+        gate, cancel, waiting = gates(), threading.Event(), threading.Event()
+        started, ran, ended = gates(), [], []
+
+        def _get_pages_in_thread():
+            started.set()
+            return gate.wait(LONG)
+
+        def left():
+            with request_scope(cancel=cancel):
+                waiting.set()
+                try:
+                    worker.call("weebcentral", LONG, ran.append, "left")
+                except InterruptedError as error:
+                    ended.append(error)
+
+        callers = [threading.Thread(target=left) for _ in range(2)]
+        if busy_with == "a live call":
+            callers.insert(0, threading.Thread(
+                target=worker.call,
+                args=("weebcentral", LONG, _get_pages_in_thread)))
+            callers[0].start()
+            assert started.wait(LONG)
+        else:
+            _abandon_one(worker, gate)
+        for caller in callers[-2:]:
+            caller.start()
+        assert waiting.wait(LONG)
+        cancel.set()
+        gate.set()
+        for caller in callers:
+            caller.join(LONG)
+
+        assert len(ended) == 2
+        assert ran == []
+        assert worker.call("weebcentral", LONG, lambda: "ok") == "ok"
+
+    def test_a_cancelled_caller_does_not_wait_for_an_abandoned_task(
+            self, worker, gates):
+        from memanga.scrapers.base import request_scope
+
+        cancel, ran = threading.Event(), []
+        _abandon_one(worker, gates())
+        cancel.set()
+        with request_scope(cancel=cancel), pytest.raises(InterruptedError):
+            worker.call("weebcentral", SHORT, ran.append, "left")
+        assert ran == []
+
     def test_repeated_timeouts_keep_at_most_one_abandoned_task(
             self, worker, gates):
         first, second = gates(), gates()

@@ -3868,7 +3868,8 @@ class TestCloseTexts:
         text = close_downloads_text(counts)
         assert text.startswith(start + "\n\n")
         assert "the waiting list is not kept" in text
-        assert "a request already sent to a site cannot be interrupted" in text
+        assert "looking up chapters, that cannot be interrupted" in text
+        assert "request already sent" not in text
         assert text.endswith("To get the rest later, use Download all again.")
 
     @pytest.mark.parametrize("downloads, other, lines", [

@@ -223,8 +223,8 @@ _CLOSE_EXPLANATION = (
     "\n\nIf you close now, the downloads stop and the waiting list is not "
     "kept: nothing in it is downloaded later by itself. Chapters already "
     "saved stay saved. A chapter that is being saved right now is finished "
-    "and recorded first. MeManga stays open until that is done: a request "
-    "already sent to a site cannot be interrupted, so this can take a "
+    "and recorded first. MeManga stays open until that is done. If it is "
+    "also looking up chapters, that cannot be interrupted and can take a "
     "while.\n\nTo get the rest later, use Download all again.")
 
 
