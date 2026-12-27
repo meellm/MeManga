@@ -43,3 +43,23 @@ def test_the_window_is_cleaned_up_whatever_the_last_message_does(monkeypatch, qa
     assert disposed == [1]
     with pytest.raises(RuntimeError):
         runtime.services()
+
+
+def test_the_run_waits_for_late_jobs_after_everything_else(monkeypatch, qapp, config, state):
+    order = []
+    dispose = launch._dispose
+    monkeypatch.setattr(launch, "tell_last_save_failure", lambda services: order.append("told"))
+    monkeypatch.setattr(launch, "_dispose", lambda engine: (order.append("disposed"), dispose(engine)))
+    monkeypatch.setattr(launch.AppController, "wait_for_jobs", lambda self: order.append("waited"))
+    monkeypatch.setattr(launch, "start_work_folder", lambda services: None)
+    monkeypatch.setattr(launch, "build_engine", bare_window)
+    assert launch._run(SimpleNamespace(exec=lambda: 4), config, state, None) == 4
+    assert order == ["told", "disposed", "waited"]
+
+
+def test_a_window_that_does_not_load_waits_for_its_jobs_too(monkeypatch, qapp, config, state):
+    waited = []
+    monkeypatch.setattr(launch.AppController, "wait_for_jobs", lambda self: waited.append(1))
+    monkeypatch.setattr(launch, "build_engine", lambda: (QQmlApplicationEngine(), ["broken"]))
+    assert launch._run(SimpleNamespace(), config, state, None) is None
+    assert waited == [1]

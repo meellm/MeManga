@@ -577,13 +577,15 @@ def launch_gui(config=None, state=None, explicit_config_dir=None):
         QMessageBox.critical(None, "MeManga", problem)
         sys.exit(1)
 
+    from .exit_limit import limit_exit
     from .quick.launch import run
     code = run(qapp, config, state, explicit_config_dir)
     if code is None:
         # The window did not load; run() logged why and released what it
         # started.
         QMessageBox.critical(None, "MeManga", _window_problem(config_dir))
-        sys.exit(1)
+        code = 1
+    limit_exit(code)
     sys.exit(code)
 
 

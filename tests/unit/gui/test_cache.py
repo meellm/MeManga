@@ -361,6 +361,31 @@ class TestDiskAccounting:
         cover_cache.save_to_disk(url, b"z" * 1000)
         assert cover_cache._disk_bytes == 1000 == cover_cache.disk_usage()
 
+    @pytest.mark.parametrize("step", ["write", "replace"])
+    def test_a_save_that_fails_halfway_keeps_the_old_cover(self, cover_cache, monkeypatch, step):
+        import os
+        from pathlib import Path
+
+        url = "https://covers.test/same.jpg"
+        cover_cache.save_to_disk(url, b"old cover")
+        write_bytes = Path.write_bytes
+
+        def disk_full(path, data):
+            write_bytes(path, data[:3])
+            raise OSError("disk full")
+
+        def in_use(source, target):
+            raise PermissionError("the cover is being read")
+
+        if step == "write":
+            monkeypatch.setattr(Path, "write_bytes", disk_full)
+        else:
+            monkeypatch.setattr(os, "replace", in_use)
+        cover_cache.save_to_disk(url, b"new cover")
+        cover = cover_cache._disk_path(url)
+        assert cover.read_bytes() == b"old cover"
+        assert list(cover.parent.iterdir()) == [cover]
+
     def test_oldest_go_first_until_back_under(self, cover_cache):
         cover_cache._max_disk_bytes = 10 * self.MB
         files = [self._put(cover_cache, f"n{i}", 3 * self.MB, age=500 - 100 * i)[1]

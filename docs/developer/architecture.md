@@ -261,7 +261,10 @@ go on.
 - The desktop app saves changed state every 5 seconds and when the window
   closes. On closing, it first saves the reader position, then the state,
   and then shuts the pools down without waiting. Downloads still in its own
-  queue are not started; work a pool has already started is not stopped.
+  queue are not started. Chapters being saved and jobs that may write are
+  waited for. Anything else a pool has started, such as a search, a cover or
+  a page in a browser, gets two seconds once the app has ended; then the
+  process ends without it (`memanga/gui/exit_limit.py`).
 - The command line saves state after every chapter (`_process_chapter`):
   the pipeline first downloads the chapter, sends it if Kindle delivery is
   on and records it in memory, and only then is `state.json` written. If

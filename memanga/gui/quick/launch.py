@@ -409,6 +409,12 @@ def close_services(services: runtime.Services, state_left_unsaved: bool = False)
     services.controller.shutdown()
 
 
+def wait_for_jobs(services: runtime.Services) -> None:
+    """The last step of a run: the process may end soon after it."""
+    if services.controller is not None:
+        services.controller.wait_for_jobs()
+
+
 def tell_last_save_failure(services: runtime.Services, warn=None) -> str:
     """When the save after the window closed failed, the widget's message
     in a message box (``warn(parent, title, text)``; QMessageBox.warning
@@ -482,7 +488,7 @@ def run(qapp, config, state, explicit_config_dir=None) -> int | None:
     loaded (the caller then says the window could not open).
     ``explicit_config_dir`` (``--config-dir``) is kept for the scheduled
     check the Advanced settings install. Qt's messages go to the log until
-    it returns.
+    it returns. No job that may write is left then.
     """
     before = qInstallMessageHandler(log_qt_message)
     try:
@@ -518,6 +524,7 @@ def _run(qapp, config, state, explicit_config_dir) -> int | None:
         _dispose(engine)
         del engine
         runtime.uninstall()
+        wait_for_jobs(services)
         return None
     # Windows: hidden by the compositor until its first frame, so the
     # empty window is never seen white; nothing elsewhere. The window
@@ -561,6 +568,7 @@ def _run(qapp, config, state, explicit_config_dir) -> int | None:
             _dispose(engine)
             del engine
             runtime.uninstall()
+    wait_for_jobs(services)
     return None if draw_watch.failed else code
 
 

@@ -142,6 +142,32 @@ def test_shutdown_gives_up_after_the_wait(qapp, config, state, event_bus, calls,
     assert calls[-3:] == ["trackers.shutdown", "worker.shutdown", "network.stop"]
 
 
+def test_the_wait_for_jobs_has_no_limit(qapp, config, state, event_bus, calls):
+    sleeps = []
+    made = _build(config, state, event_bus, calls, sleep=sleeps.append,
+                  monotonic=Clock(controller_mod.SHUTDOWN_WAIT_S * 2))
+    made.worker.jobs = [(1, 0)]
+    made.shutdown()
+    made.worker.jobs = [(1, 0)] * 500 + [(0, 1)] * 500 + [(0, 0)]
+    made.wait_for_jobs()
+    assert sleeps == [controller_mod.SHUTDOWN_STEP_S] * 1000
+
+
+@pytest.mark.parametrize("outlived", [True, False])
+def test_what_late_work_changed_is_saved(qapp, config, state, event_bus, calls, monkeypatch, outlived):
+    made = _build(config, state, event_bus, calls, sleep=lambda _s: None,
+                  monotonic=Clock(controller_mod.SHUTDOWN_WAIT_S * 2))
+    made.worker.jobs = [(0, int(outlived))]
+    made.shutdown()
+    made.worker.jobs = [(0, 0)]
+    state.mark_chapter_read("Late", "7")
+    config_saves = []
+    monkeypatch.setattr(config, "flush_pending", lambda: config_saves.append(1) or True)
+    made.wait_for_jobs()
+    assert type(state)(state.config_dir).is_chapter_read("Late", "7") is outlived
+    assert bool(config_saves) is outlived
+
+
 def test_shutdown_twice_does_nothing_more(controller, calls):
     controller.shutdown()
     before = list(calls)
