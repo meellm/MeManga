@@ -299,6 +299,19 @@ class TestLocalPathChecks:
         assert list(tmp_path.iterdir()) == []
 
 
+def _saved(monkeypatch, password, *, unread=False):
+    """The saved app password as the checks find it; returns the
+    ``prompt`` of each look."""
+    asked = []
+
+    def stored(cfg, *, prompt=True):
+        asked.append(prompt)
+        return password, unread
+
+    monkeypatch.setattr(doctor, "stored_app_password", stored)
+    return asked
+
+
 class TestEmailAndKeyring:
     def test_email_skipped_in_local_mode(self, config):
         assert doctor.check_email(config).status == doctor.SKIP
@@ -307,7 +320,7 @@ class TestEmailAndKeyring:
         config.set("delivery.mode", "email")
         config.set("email.kindle_email", "me@kindle.com")
         config.set("email.sender_email", "me@gmail.com")
-        monkeypatch.setattr(doctor, "get_app_password", lambda cfg: "")
+        _saved(monkeypatch, "")
         result = doctor.check_email(config)
         assert result.status == doctor.FAIL
         assert "app password" in result.message
@@ -317,7 +330,7 @@ class TestEmailAndKeyring:
         config.set("delivery.mode", "email")
         config.set("email.kindle_email", "me@kindle.com")
         config.set("email.sender_email", "me@gmail.com")
-        monkeypatch.setattr(doctor, "get_app_password", lambda cfg: "secret-pw")
+        _saved(monkeypatch, "secret-pw")
         result = doctor.check_email(config)
         assert result.status == doctor.OK
         assert "secret-pw" not in repr(result.to_dict())
@@ -334,13 +347,39 @@ class TestEmailAndKeyring:
         config.set("delivery.output_format", fmt)
         config.set("email.kindle_email", "me@kindle.com")
         config.set("email.sender_email", "me@gmail.com")
-        monkeypatch.setattr(doctor, "get_app_password", lambda cfg: "secret-pw")
+        _saved(monkeypatch, "secret-pw")
         result = doctor.check_email(config)
         assert result.status == status
         assert result.details["output_format"] == fmt
         if status == doctor.WARNING:
             assert "can't be sent to Kindle" in result.message
             assert "pdf or epub" in result.message
+
+    def _unread(self, config, monkeypatch, **values):
+        for key, value in {"delivery.mode": "email", "email.kindle_email": "reader@example.com",
+                           "email.sender_email": "sender@example.com", **values}.items():
+            config.set(key, value)
+        asked = _saved(monkeypatch, "", unread=True)
+        result = doctor.check_email(config)
+        assert asked == [False]
+        assert result.details["app_password_set"] is None
+        return result
+
+    def test_a_password_that_could_not_be_read_is_a_warning(self, config, monkeypatch):
+        result = self._unread(config, monkeypatch)
+        assert (result.status, result.message) == (doctor.WARNING, doctor.PASSWORD_UNREAD)
+
+    def test_an_unread_password_is_not_among_what_is_missing(self, config, monkeypatch):
+        result = self._unread(config, monkeypatch, **{"email.kindle_email": ""})
+        assert result.status == doctor.FAIL
+        assert result.message == ("Email delivery is missing: Kindle email. "
+                                  + doctor.PASSWORD_UNREAD)
+
+    def test_an_unread_password_and_a_refused_format_are_both_told(self, config, monkeypatch):
+        result = self._unread(config, monkeypatch, **{"delivery.output_format": "cbz"})
+        assert result.status == doctor.WARNING
+        assert result.message.startswith(doctor.PASSWORD_UNREAD + " Chapters won't be sent: CBZ")
+        assert "is configured" not in result.message
 
     def test_local_mode_ignores_output_format(self, config):
         config.set("delivery.output_format", "cbz")

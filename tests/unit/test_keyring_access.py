@@ -18,6 +18,9 @@ from memanga import keyring_access
 
 WAIT_S = 0.5  # a bound, not a sleep: only an unanswered call waits it out
 
+SESSION = "/org/freedesktop/secrets/collection/session"
+LOGIN = "/org/freedesktop/secrets/collection/login"
+
 
 class GatedKeyring(KeyringBackend):
     """Each call is recorded in ``calls``; while ``gated``, get and set wait
@@ -184,27 +187,75 @@ def test_the_default_wait_is_set_and_reset(gated):
 
 def test_a_read_that_must_not_prompt_stops_before_a_locked_keyring(gated, monkeypatch):
     gated.gated = False
-    monkeypatch.setattr(keyring_access, "_would_prompt", lambda: True)
+    monkeypatch.setattr(keyring_access, "_store_of", lambda backend: "locked")
     with pytest.raises(keyring_access.KeyringUnanswered):
         keyring_access.get_password("memanga", "app_password", wait=30, prompt=False)
     assert gated.calls == []
     # Not stuck: it never waited.
     assert keyring_access.settled(0)
-    monkeypatch.setattr(keyring_access, "_would_prompt", lambda: False)
+    monkeypatch.setattr(keyring_access, "_store_of", lambda backend: "ready")
     gated.values[("memanga", "app_password")] = "kept"
     assert keyring_access.get_password("memanga", "app_password", wait=30,
                                        prompt=False) == "kept"
 
 
-def test_a_read_that_may_prompt_does_not_check(gated, monkeypatch):
+def test_a_read_that_may_prompt_reads_a_locked_keyring(gated, monkeypatch):
     gated.gated = False
+    gated.values[("memanga", "app_password")] = "kept"
+    monkeypatch.setattr(keyring_access, "_store_of", lambda backend: "locked")
+    assert keyring_access.get_password("memanga", "app_password", wait=30) == "kept"
 
-    def checked():
-        raise AssertionError("checked")
 
-    monkeypatch.setattr(keyring_access, "_would_prompt", checked)
-    assert keyring_access.get_password("memanga", "app_password", wait=30) is None
-    assert gated.calls == ["get"]
+@pytest.fixture
+def library_reads(monkeypatch):
+    """The reads that reach the keyring library, which answers "asked"."""
+    reads = []
+    monkeypatch.setattr(keyring, "get_password",
+                        lambda service, key: reads.append((service, key)) or "asked")
+    return reads
+
+
+@pytest.mark.parametrize("prompt", [True, False])
+def test_a_service_that_holds_nothing_yet_is_not_read(monkeypatch, library_reads, prompt):
+    _secret_service(monkeypatch, missing=True)
+    assert keyring_access.get_password("memanga", "app_password", wait=30, prompt=prompt) is None
+    assert library_reads == []
+
+
+@pytest.mark.parametrize(("collections", "preferred"), [
+    ((), None),
+    ((SESSION, LOGIN), None),
+    ((LOGIN,), None),
+    (None, None),
+    ((SESSION, LOGIN), "/org/freedesktop/secrets/collection/gone"),
+], ids=["closed database", "other collection", "no session", "listing fails", "preferred gone"])
+def test_a_password_that_may_be_elsewhere_is_unread_not_none(monkeypatch, library_reads,
+                                                             collections, preferred):
+    _secret_service(monkeypatch, missing=True, collections=collections, preferred=preferred)
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        keyring_access.get_password("memanga", "app_password", wait=30, prompt=False)
+    assert library_reads == []
+    assert keyring_access.get_password("memanga", "app_password", wait=30) == "asked"
+
+
+def test_the_next_keyring_of_a_chain_is_read_when_the_first_has_no_collection(monkeypatch):
+    class Holds:
+        def __init__(self, secret):
+            self.secret = secret
+
+        def get_password(self, service, key):
+            return self.secret
+
+    seen = _secret_service(monkeypatch, missing=True,
+                           chained=[Holds(None), Holds("kept"), Holds("later")])
+    assert keyring_access.get_password("memanga", "app_password", wait=30) == "kept"
+    assert seen.closed == 1
+
+
+def test_an_empty_chain_is_read_as_before(monkeypatch, library_reads):
+    _secret_service(monkeypatch, chained="empty")
+    assert keyring_access.get_password("memanga", "app_password", wait=30,
+                                       prompt=False) == "asked"
 
 
 # ── the Secret Service check, with stand-ins for secretstorage ─────────
@@ -215,7 +266,7 @@ class ItemNotFoundException(Exception):
 
 
 def _secret_service(monkeypatch, *, locked=False, missing=False, no_bus=False, broken=False,
-                    preferred=None, chained=None):
+                    preferred=None, chained=None, collections=(SESSION,)):
     """Make the active backend look like keyring's Secret Service backend
     (or a chain starting with it) over a stand-in secretstorage."""
     seen = SimpleRecord()
@@ -240,10 +291,17 @@ def _secret_service(monkeypatch, *, locked=False, missing=False, no_bus=False, b
         def is_locked(self):
             return locked
 
+    def get_all_collections(connection):
+        if collections is None:
+            raise RuntimeError("the service went away")
+        for path in collections:
+            yield types.SimpleNamespace(collection_path=path)
+
     exceptions = types.ModuleType("secretstorage.exceptions")
     exceptions.ItemNotFoundException = ItemNotFoundException
     module = types.ModuleType("secretstorage")
     module.dbus_init, module.Collection, module.exceptions = dbus_init, Collection, exceptions
+    module.get_all_collections = get_all_collections
     monkeypatch.setitem(sys.modules, "secretstorage", module)
     monkeypatch.setitem(sys.modules, "secretstorage.exceptions", exceptions)
 
@@ -270,41 +328,43 @@ class SimpleRecord:
         self.paths = []
 
 
+def _first_store():
+    return keyring_access._store_of(keyring_access._backends()[0])
+
+
 def test_an_unlocked_collection_needs_no_prompt(monkeypatch):
     seen = _secret_service(monkeypatch)
-    assert keyring_access._would_prompt() is False
+    assert _first_store() == "ready"
     assert (seen.paths, seen.closed) == (["/org/freedesktop/secrets/aliases/default"], 1)
 
 
 @pytest.mark.parametrize("state", ["locked", "missing"])
-def test_a_locked_or_missing_collection_would_prompt(monkeypatch, state):
+def test_a_locked_and_a_missing_collection_are_told_apart(monkeypatch, state):
     seen = _secret_service(monkeypatch, **{state: True})
-    assert keyring_access._would_prompt() is True
+    assert _first_store() == state
     assert seen.closed == 1
 
 
 @pytest.mark.parametrize("state", ["no_bus", "broken"])
 def test_a_check_that_fails_lets_the_bounded_read_go_on(monkeypatch, state):
     _secret_service(monkeypatch, **{state: True})
-    assert keyring_access._would_prompt() is False
+    assert _first_store() == "ready"
 
 
 def test_the_preferred_collection_is_the_one_checked(monkeypatch):
     seen = _secret_service(monkeypatch, locked=True, preferred="/org/freedesktop/secrets/c/x")
-    assert keyring_access._would_prompt() is True
+    assert _first_store() == "locked"
     assert seen.paths == ["/org/freedesktop/secrets/c/x"]
 
 
 def test_a_chain_is_judged_by_its_first_backend(monkeypatch):
     _secret_service(monkeypatch, locked=True, chained=[object()])
-    assert keyring_access._would_prompt() is True
-    _secret_service(monkeypatch, locked=True, chained="empty")
-    assert keyring_access._would_prompt() is False
+    assert _first_store() == "locked"
 
 
 def test_other_backends_are_not_checked(monkeypatch):
     # The in-memory keyring of the tests, then one without secretstorage.
-    assert keyring_access._would_prompt() is False
+    assert _first_store() == "ready"
     _secret_service(monkeypatch, locked=True)
     monkeypatch.setitem(sys.modules, "secretstorage", None)
-    assert keyring_access._would_prompt() is False
+    assert _first_store() == "ready"
