@@ -12,8 +12,6 @@ background after the save."""
 
 from __future__ import annotations
 
-import threading
-import time
 from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Any, Callable
@@ -34,9 +32,7 @@ DEFAULT_SERVER = "smtp.gmail.com"
 PORT_LOW, PORT_HIGH, DEFAULT_PORT = 1, 65535, 587
 TIMEOUT_LOW, TIMEOUT_HIGH, DEFAULT_TIMEOUT = 1, 600, 60
 SIZE_LOW, SIZE_HIGH, DEFAULT_SIZE = 10, 50, 25
-LOOK_WAIT_S = 10.0
-LOOK_STEP_S = 0.2
-SAVE_WAIT_S = keyring_access.WAIT_S
+ANSWER_WAIT_S = keyring_access.WAIT_S
 
 NO_SERVER = "Enter the mail server."
 BAD_PORT = "Enter a port from 1 to 65535."
@@ -226,47 +222,22 @@ def stored_state(config: Any,
     return "unread" if unread else "none"
 
 
-class KeyringLook:
-    """The look for a saved password (:func:`stored_state`) as the two mail
-    tests see it. While a slow keyring has not answered the look it refuses
-    every other call; so :meth:`wait` comes before reading the password for
-    a test."""
-
-    def __init__(self) -> None:
-        self._over = threading.Event()
-        self._over.set()
-        self._gave_up = False
-
-    def begin(self) -> None:
-        self._over.clear()
-
-    def end(self) -> None:
-        self._over.set()
-
-    def wait(self) -> None:
-        """Until the keyring has answered the look, at most LOOK_WAIT_S and
-        only once that long. Not for the GUI thread."""
-        if self._gave_up:
-            return
-        until = time.monotonic() + LOOK_WAIT_S
-        while time.monotonic() < until:
-            if self._over.wait(LOOK_STEP_S) and keyring_access.settled(LOOK_STEP_S):
-                return
-        self._gave_up = True
-
-
 class PasswordProblem(Exception):
     """A test has no app password to use; str() is the text for the tab."""
 
 
 def read_stored(config: Any,
                 stored_of: Callable[..., tuple[str, bool]] = stored_app_password) -> str:
-    """The saved app password for a test. May open the keyring's prompt
-    and wait for it (bounded): never on the GUI thread. Raises
+    """The saved app password for a test. May open the keyring's prompt and
+    wait for the person to answer it, up to ANSWER_WAIT_S, after an earlier
+    call still unanswered has ended (at most as long again): never on the
+    GUI thread. One in the config file is used at once. Raises
     PasswordProblem with UNREAD_PASSWORD when a saved one could not be
     read, with NEED_PASSWORD when there is none. ``stored_of`` gives
     ``(password, unread)`` (:func:`memanga.config.stored_app_password`)."""
-    stored, unread = stored_of(config)
+    if not in_config_file(config):
+        keyring_access.settled(ANSWER_WAIT_S)
+    stored, unread = stored_of(config, wait=ANSWER_WAIT_S)
     if stored:
         return str(stored)
     raise PasswordProblem(UNREAD_PASSWORD if unread else NEED_PASSWORD)

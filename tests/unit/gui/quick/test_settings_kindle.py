@@ -275,8 +275,25 @@ def test_read_stored():
     assert problem(("", False)) == kindle.NEED_PASSWORD
     # A password the config file still holds is used: nothing is missing.
     assert kindle.read_stored(config, stored_of(("from-file", False))) == "from-file"
-    # The test button's read may open the keyring's prompt (bounded).
-    assert seen == [(config, {})] * 4
+    # The test button's read may open the keyring's window: time to answer it.
+    assert seen == [(config, {"wait": kindle.ANSWER_WAIT_S})] * 4
+
+
+def test_a_password_in_the_config_file_does_not_wait_for_an_unanswered_window(monkeypatch):
+    from memanga import keyring_access
+
+    waited = []
+    monkeypatch.setattr(keyring_access, "settled", waited.append)
+    config = KindleConfig()
+
+    def stored_of(cfg, **kwargs):
+        return "kept", False
+
+    kindle.read_stored(config, stored_of)
+    assert waited == [kindle.ANSWER_WAIT_S]
+    config.set("email.app_password", SECRET)
+    kindle.read_stored(config, stored_of)
+    assert waited == [kindle.ANSWER_WAIT_S]
 
 
 def test_a_dismissed_unlock_prompt_is_unread(monkeypatch):

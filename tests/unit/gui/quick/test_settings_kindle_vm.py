@@ -65,18 +65,23 @@ class Events:
 
 
 class Worker:
-    """Jobs wait until run; the concurrency the General tab sets."""
+    """Jobs wait until run; the concurrency the General tab sets.
+    ``submitted``: where each job went, the pool or a waiting thread."""
 
     def __init__(self):
         self.jobs = []
+        self.submitted = []
         self.limits = []
 
     def submit_task(self, job):
+        self.submitted.append("pool")
         self.jobs.append(job)
         return job
 
     def submit_waiting(self, job):
-        return self.submit_task(job)
+        self.submitted.append("waiting")
+        self.jobs.append(job)
+        return job
 
     def set_max_concurrent_downloads(self, value):
         self.limits.append(value)
@@ -300,15 +305,15 @@ def test_an_unread_keyring_is_named_when_a_test_needs_the_password(qapp):
     found.k.checkLogin()
     # The saved password is read in the background, not on the click.
     assert len(found.worker.jobs) == 1
-    assert found.k.testText == "Signing in…"
+    assert found.k.testText == vm_kindle.READING
     assert found.reads == [(found.config, {"prompt": False})]  # the hint's read only
     found.finish()
     assert (found.k.testText, found.k.testTone, found.k.testing) == (
         kindle.UNREAD_PASSWORD, "red", "")
     assert found.focus == ["app_password"]
     assert (found.toasts, found.notifier.errors, found.mail.calls) == ([], [], [])
-    # The button's read may prompt (the user asked for it); it is bounded.
-    assert found.reads[-1] == (found.config, {})
+    # The button's read may prompt (the user asked for it) and has time for the answer.
+    assert found.reads[-1] == (found.config, {"wait": kindle.ANSWER_WAIT_S})
     found.vm.set("app_password", SECRET)
     found.k.checkLogin()
     found.finish()
@@ -609,6 +614,8 @@ def test_a_test_click_reads_no_keyring(qapp, keyring_reads, no_variable, action,
     thread = _run_on_a_thread(found)
     assert keyring_reads[before:] == [thread]
     assert thread is not threading.main_thread()
+    _run_on_a_thread(found)
+    assert len(keyring_reads) == before + 1
     assert found.mail.calls[0][1][index] == "keyring-pw"
     assert found.k.testText == text
     found.vm.close()
@@ -732,7 +739,7 @@ def test_a_save_outlasts_the_short_wait_of_other_calls(qapp, slow_first_answer):
 
 
 def test_a_save_nobody_answers_goes_to_the_config_file(qapp, slow_first_answer, monkeypatch):
-    monkeypatch.setattr(kindle, "SAVE_WAIT_S", 0.3)
+    monkeypatch.setattr(kindle, "ANSWER_WAIT_S", 0.3)
     found, saving = _save_over_the_real_store(qapp, slow_first_answer)
     saving.join(10)
     found.events.deliver()
@@ -757,41 +764,129 @@ def test_a_mail_test_during_a_slow_look_uses_the_saved_password(qapp, slow_first
     found = _choose_kindle_while_the_look_waits(qapp, slow_first_answer)
     _fill(found, app_password="")
     found.k.checkLogin()
-    testing = _start_on_threads(found)
+    reading = _start_on_threads(found)
     slow_first_answer.answer.set()
-    testing[0].join(10)
+    reading[0].join(10)
     found.events.deliver()
+    _run_on_a_thread(found)
     assert found.mail.calls[0][1][3] == "keyring-pw"
     assert found.k.testText == "Signed in"
     found.vm.close()
 
 
-def test_a_keyring_that_never_answers_is_waited_for_once(monkeypatch):
-    monkeypatch.setattr(kindle, "LOOK_WAIT_S", 0.3)
-    look = kindle.KeyringLook()
-    look.begin()
-
-    def waited():
-        waiting = threading.Thread(target=look.wait, daemon=True)
-        waiting.start()
-        waiting.join(5)
-        return not waiting.is_alive()
-
-    assert waited()
-    monkeypatch.setattr(kindle, "LOOK_WAIT_S", 60.0)
-    assert waited()
+def _click_with_the_window_open(qapp, slow, action="checkLogin"):
+    """A mail test with a saved password in a locked keyring: its own read
+    opened the window, and the short wait of other calls is over."""
+    slow.keyring.set_password("memanga", "app_password", "keyring-pw")
+    found = _make(qapp, fake_read=False, mode="local")
+    _fill(found, app_password="", delivery_mode="local")
+    getattr(found.k, action)()
+    reading = _start_on_threads(found)
+    assert slow.asked.wait(10)
+    reading[0].join(0.5)
+    found.events.deliver()
+    return found, reading[0]
 
 
-@pytest.mark.parametrize("looked", [True, False])
-def test_nothing_waits_without_a_running_look(looked):
-    look = kindle.KeyringLook()
-    if looked:
-        look.begin()
-        look.end()
-    waiting = threading.Thread(target=look.wait, daemon=True)
-    waiting.start()
-    waiting.join(5)
-    assert not waiting.is_alive()
+@pytest.mark.parametrize(("action", "running", "index", "result"), [
+    ("checkLogin", "Signing in…", 3, "Signed in"),
+    ("sendTest", "Sending the test PDF…", 4, "Test PDF accepted; check your Kindle"),
+])
+def test_a_mail_test_goes_on_once_the_window_is_answered(qapp, slow_first_answer, action,
+                                                         running, index, result):
+    found, reading = _click_with_the_window_open(qapp, slow_first_answer, action)
+    assert reading.is_alive()
+    assert found.worker.submitted == ["waiting"]
+    assert (found.k.testText, found.k.testTone) == (vm_kindle.READING, "ink3")
+    label = found.k.loginLabel if action == "checkLogin" else found.k.sendLabel
+    assert label == ("Signing in…" if action == "checkLogin" else "Sending…")
+    getattr(found.k, action)()
+    assert found.worker.jobs == []
+    slow_first_answer.answer.set()
+    reading.join(10)
+    found.events.deliver()
+    assert found.worker.submitted == ["waiting", "pool"]
+    assert (found.k.testText, found.mail.calls) == (running, [])
+    _run_on_a_thread(found)
+    assert found.mail.calls[0][1][index] == "keyring-pw"
+    assert (found.k.testText, found.k.testing) == (result, "")
+    assert found.k.passwordHint == vm_kindle.STORED_HINT
+    found.vm.close()
+
+
+def test_a_mail_test_nobody_answers_says_the_password_could_not_be_read(
+        qapp, slow_first_answer, monkeypatch):
+    monkeypatch.setattr(kindle, "ANSWER_WAIT_S", 0.3)
+    found, reading = _click_with_the_window_open(qapp, slow_first_answer)
+    reading.join(10)
+    found.events.deliver()
+    assert (found.k.testText, found.k.testTone, found.k.testing) == (
+        kindle.UNREAD_PASSWORD, "red", "")
+    assert found.focus == ["app_password"]
+    assert (found.toasts, found.mail.calls, found.worker.jobs) == ([], [], [])
+    found.vm.close()
+
+
+def test_an_answer_after_closing_starts_no_sign_in(qapp, slow_first_answer):
+    found, reading = _click_with_the_window_open(qapp, slow_first_answer)
+    started = time.monotonic()
+    found.vm.close()
+    assert time.monotonic() - started < 5
+    assert reading.is_alive()
+    slow_first_answer.answer.set()
+    reading.join(10)
+    found.events.deliver()
+    assert (found.worker.jobs, found.mail.calls, found.toasts) == ([], [], [])
+
+
+@pytest.mark.parametrize("refused", ["submit_waiting", "submit_task"])
+def test_a_stopped_worker_ends_the_test_quietly(qapp, refused):
+    found = _make(qapp, stored="kept")
+    found.finish()
+    _fill(found, app_password="")
+    setattr(found.worker, refused, lambda job: None)
+    found.k.checkLogin()
+    found.finish()
+    assert (found.k.testing, found.k.testText, found.k.loginLabel) == ("", "", "Check login")
+    assert (found.toasts, found.mail.calls) == ([], [])
+    found.vm.close()
+
+
+def test_a_password_saved_while_a_mail_test_reads_is_kept_for_the_next(qapp, slow_first_answer):
+    from memanga.config import store_in_keyring
+
+    found, reading = _click_with_the_window_open(qapp, slow_first_answer)
+    found.k._store = store_in_keyring
+    found.vm.set("app_password", SECRET)
+    assert found.vm.save() is True
+    saving = _start_on_threads(found)
+    saving[0].join(0.5)
+    assert saving[0].is_alive()
+    assert not found.config.get("email.app_password")
+    slow_first_answer.answer.set()
+    reading.join(10)
+    saving[0].join(10)
+    found.events.deliver()
+    _run_on_a_thread(found)
+    assert found.mail.calls[0][1][3] == "keyring-pw"
+    assert slow_first_answer.keyring.get_password("memanga", "app_password") == SECRET
+    assert found.records == [(SECRET, True)]
+    assert found.k.passwordHint == vm_kindle.STORED_HINT
+    found.vm.close()
+
+
+def test_a_read_that_worked_corrects_the_unread_hint(qapp):
+    found = _make(qapp, stored="kept")
+    found.finish()
+    found.k._stored = "unread"
+    _fill(found, app_password="")
+    assert found.k.passwordHint == vm_kindle.UNREAD_HINT
+    found.k.checkLogin()
+    found.finish()
+    assert found.k.passwordHint == vm_kindle.STORED_HINT
+    found.finish()
+    assert found.k.testText == "Signed in"
+    found.vm.close()
 
 
 @pytest.mark.parametrize("action", ["checkLogin", "sendTest"])
@@ -829,7 +924,7 @@ def test_save_returns_before_the_password_is_stored(made):
     assert made.toasts == [("Settings saved", "success", None)]
     thread = _run_on_a_thread(made)
     assert made.stores == [(SECRET, thread)]
-    assert made.waits == [kindle.SAVE_WAIT_S]
+    assert made.waits == [kindle.ANSWER_WAIT_S]
     assert thread is not threading.main_thread()
     assert made.records == [(SECRET, True)]
     assert made.k.passwordHint == vm_kindle.STORED_HINT
