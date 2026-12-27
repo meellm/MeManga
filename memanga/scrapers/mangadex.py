@@ -82,8 +82,7 @@ def removed_group_ids(config=None) -> set:
     An entry that is not text is ignored.
     """
     listed = saved_group_ids(config) if config else []
-    return set(REMOVED_GROUP_IDS) | {
-        group.strip().lower() for group in listed if isinstance(group, str)}
+    return set(REMOVED_GROUP_IDS) | {group for group in listed if isinstance(group, str)}
 
 
 class MangaDexScraper(BaseScraper):

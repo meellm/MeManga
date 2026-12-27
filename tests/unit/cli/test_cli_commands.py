@@ -1451,6 +1451,9 @@ class TestConfigCommand:
         (True, []),
         (None, []),
         ({"a": 1}, []),
+        ({"1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b": None, "2e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b": "A name"},
+         ["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", "2e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"]),
+        ({"A name": "1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"}, ["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"]),
         ("1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", ["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"]),
         (["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", 5], ["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", 5]),
     ])

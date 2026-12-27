@@ -193,7 +193,11 @@ def test_reset_replaces_the_sections_and_keeps_the_blocked_groups():
 
 
 # 10
-@pytest.mark.parametrize("damaged, kept", [(42, []), ("a-group", ["a-group"])])
+@pytest.mark.parametrize("damaged, kept", [
+    (42, []),
+    ("1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", ["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"]),
+    ({"1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b": "A name"}, ["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"]),
+])
 def test_reset_works_over_a_damaged_list_of_blocked_groups(config, damaged, kept):
     config.set(sf.BLOCKED_GROUPS, damaged)
     sf.reset(config)

@@ -1337,7 +1337,8 @@ def config_problems(data) -> List[str]:
     """Every problem with the known keys in ``data``, as ``key: reason``.
 
     Unset keys and keys outside CONFIG_KEYS are not problems. The text
-    never contains a value, which may be a secret (issue #293).
+    never contains a value, which may be a secret (issue #293); only wrong
+    entries among the blocked groups are named.
     """
     problems = config_section_problems(data)
     for key in CONFIG_KEYS:
@@ -1366,19 +1367,26 @@ def _fill_defaults(data, defaults) -> None:
 
 
 def saved_group_ids(config) -> list:
-    """The MangaDex groups the user blocked, as saved: one ID written without
-    a list counts as one entry, any other wrong value as none."""
+    """The MangaDex groups the user blocked, each ID in MangaDex's own form.
+
+    A wrong entry stays as typed. One ID written without a list counts as
+    one entry, and a mapping as the IDs among its keys and values.
+    """
     saved = config.get("mangadex.removed_group_ids")
-    if isinstance(saved, str) and saved.strip():
-        return [saved]
-    return list(saved) if isinstance(saved, (list, tuple, set)) else []
+    if isinstance(saved, dict):
+        saved = [part for pair in saved.items() for part in pair if _group_id(part)]
+    elif isinstance(saved, str) and saved.strip():
+        saved = [saved]
+    elif not isinstance(saved, (list, tuple, set)):
+        return []
+    return [_group_id(entry) or entry for entry in saved]
 
 
-def _is_group_id(item):
+def _group_id(entry):
     try:
-        return isinstance(item, str) and bool(uuid.UUID(item.strip()))
+        return str(uuid.UUID(entry.strip())) if isinstance(entry, str) else None
     except ValueError:
-        return False
+        return None
 
 
 def config_value_problem(key, value):
@@ -1411,9 +1419,9 @@ def config_value_problem(key, value):
                 if parse_host_port(item) is None:
                     return "expected host:port entries"
         if spec.get("items") == "group_id":
-            for item in value:
-                if not _is_group_id(item):
-                    return f"expected group IDs, not {str(item)[:40]!r}"
+            wrong = [repr(str(item)[:40]) for item in value if not _group_id(item)]
+            if wrong:
+                return "expected group IDs, not " + ", ".join(wrong)
         return None
     if not isinstance(value, str):
         return "expected text"
