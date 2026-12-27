@@ -635,6 +635,52 @@ def test_a_failed_record_says_so(made, caplog):
     assert SECRET not in caplog.text
 
 
+def _missing_after(found):
+    """``password_missing`` and how often ``changed`` told of a new value."""
+    seen = []
+    found.k.changed.connect(lambda: seen.append(found.k.password_missing))
+    return seen
+
+
+@pytest.mark.parametrize("given, missing", [
+    ({}, True),
+    ({"stored": "old"}, False),
+    ({"unread": True}, False),
+    ({"override": ("MEMANGA_SMTP_PASSWORD", "pw")}, False),
+    ({"in_file": "file-pw"}, False),
+])
+def test_a_missing_password_is_told_once_the_look_has_ended(qapp, given, missing):
+    found = _make(qapp, **given)
+    seen = _missing_after(found)
+    assert found.k.password_missing is False
+    found.finish()
+    assert found.k.password_missing is missing
+    assert (True in seen) is missing
+    found.vm.close()
+
+
+@pytest.mark.parametrize("store", ["kept", "unusable"])
+def test_a_password_on_its_way_is_not_missing(made, store):
+    assert made.k.password_missing is True
+    seen = _missing_after(made)
+    made.answer.store = store
+    made.vm.set("app_password", SECRET)
+    assert made.vm.save() is True
+    assert (made.k.password_missing, seen[-1]) == (False, False)
+    made.finish()
+    assert made.k.password_missing is False
+    assert True not in seen[seen.index(False):]
+
+
+def test_a_password_that_could_not_be_recorded_is_missing_again(made):
+    made.answer.record_error = OSError("disk full")
+    made.vm.set("app_password", SECRET)
+    assert made.vm.save() is True
+    seen = _missing_after(made)
+    made.finish()
+    assert (made.k.password_missing, seen[-1:]) == (True, [True])
+
+
 def test_a_test_right_after_save_uses_the_new_password(qapp):
     found = _make(qapp, stored="old")
     found.finish()

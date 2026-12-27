@@ -274,6 +274,7 @@ def build_services(config, state, settings=None, *, backend: bool = False,
               "read_online": services.seams.read_online})
     # The dot on the title bar's "Settings" tab.
     services.settings_page.dirtyChanged.connect(services.shell.set_settings_dirty)
+    services.detail.set_kindle_tab(services.settings_page.kindle)
     services.tracker_accounts = TrackersViewModel(
         services.controller, services.dialogs, services.settings_page,
         matches=services.seams.tracker_matches)

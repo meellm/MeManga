@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 
 import pytest
+from PySide6.QtCore import QObject, Signal
 
 from memanga.gui import tracker_texts
 from memanga.gui.quick.viewmodels import detail_facts as df
@@ -14,7 +15,7 @@ from memanga.gui.quick.viewmodels.detail import DetailViewModel
 from memanga.gui.tracker_detail import progress_facts
 from memanga.state_stores.library import LibraryStore
 
-from .conftest import FakeNav
+from .conftest import FakeNav, email_on
 
 NOW = datetime(2026, 12, 8, 15, 30)
 LIBRARY = [
@@ -200,8 +201,7 @@ def test_set_mode_failing_save(make_vm, controller, monkeypatch):
 
 # 22
 def _kindle_on(controller):
-    controller.config.set("delivery.mode", "email")
-    controller.config.set("email.kindle_email", "kindle-reader")
+    email_on(controller.config).set("email.app_password", "file-pw")
 
 
 @pytest.mark.parametrize("fmt, note", [
@@ -226,6 +226,78 @@ def test_kindle_note_follows_the_format(make_vm, controller):
     controller.config.set("delivery.output_format", "epub")
     vm.refresh()
     assert vm.property("kindle")["note"] == "Each download is emailed as EPUB."
+
+
+def _note(vm):
+    return vm.property("kindle")["note"]
+
+
+NO_PASSWORD = ("There is no usable app password, so downloads are saved, not emailed. "
+               "Set it in Settings → Kindle & email.")
+NO_SENDER = ("There is no address to send from, so downloads are saved, not emailed. "
+             "Set it in Settings → Kindle & email.")
+EMAILED = "Each download is emailed as PDF."
+
+
+class KindleTab(QObject):
+    """The settings tab's answer about the app password, and its signal."""
+
+    changed = Signal()
+
+    def __init__(self, missing):
+        super().__init__()
+        self.password_missing = missing
+
+    def say(self, missing):
+        self.password_missing = missing
+        self.changed.emit()
+
+
+def test_kindle_note_follows_what_the_settings_know_of_the_password(make_vm, controller):
+    email_on(controller.config)
+    vm = make_vm()
+    assert _note(vm) == EMAILED
+    tab = KindleTab(missing=True)
+    vm.set_kindle_tab(tab)
+    assert _note(vm) == NO_PASSWORD
+    tab.say(False)
+    assert _note(vm) == EMAILED
+    seen = _count_changes(vm)
+    tab.say(False)
+    assert seen == []
+    vm.close()
+    tab.say(True)
+    assert (_note(vm), seen) == (EMAILED, [])
+
+
+def test_a_password_saved_while_another_page_is_open_is_told_on_return(make_vm, controller, nav):
+    email_on(controller.config)
+    vm = make_vm()
+    tab = KindleTab(missing=True)
+    vm.set_kindle_tab(tab)
+    nav.leave("settings")
+    seen = _count_changes(vm)
+    tab.say(False)
+    assert seen == []
+    nav.open("Berserk")
+    assert _note(vm) == EMAILED
+
+
+def test_kindle_note_says_that_no_sender_is_set(make_vm, controller):
+    _kindle_on(controller)
+    controller.config.set("email.sender_email", " ")
+    assert _note(make_vm()) == NO_SENDER
+
+
+def test_the_series_page_reads_no_keyring(make_vm, controller, event_bus, nav, keyring_reads):
+    email_on(controller.config)
+    vm = make_vm()
+    vm.set_kindle_tab(KindleTab(missing=True))
+    vm.reload()
+    nav.leave()
+    nav.open("Claymore")
+    event_bus.poll()
+    assert keyring_reads == []
 
 
 def _kindle_choice(vm):
