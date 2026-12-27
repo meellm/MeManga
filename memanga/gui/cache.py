@@ -65,6 +65,18 @@ def _pixel_ratio() -> float:
     return max(1.0, min(_MAX_PIXEL_RATIO, ratio))
 
 
+def _write_whole(path: Path, data: bytes) -> None:
+    """``path`` gets all of ``data`` or stays as it was, also when the
+    process ends halfway. The part file is a cover file like any other to
+    the disk limit, so one left behind is removed in time."""
+    part = path.with_name(path.name + ".part")
+    try:
+        part.write_bytes(data)
+        os.replace(part, path)
+    finally:
+        part.unlink(missing_ok=True)
+
+
 class CoverCache:
     """Caches manga cover images on disk and in memory as QPixmap."""
 
@@ -180,7 +192,7 @@ class CoverCache:
         disk_path = self._disk_path(url)
         try:
             previous = disk_path.stat().st_size if disk_path.exists() else 0
-            disk_path.write_bytes(image_bytes)
+            _write_whole(disk_path, image_bytes)
             with self._disk_lock:
                 if self._disk_bytes is not None:
                     self._disk_bytes += len(image_bytes) - previous

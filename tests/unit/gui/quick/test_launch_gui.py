@@ -70,6 +70,7 @@ def test_the_window_exit_code_is_the_process_exit_code(cfg_dir, steps, fake_qt, 
     answer["code"] = code
     assert _launch() == code
     assert fake_qt["critical"] == []
+    assert fake_qt["exit_limit"] == [code]
 
 
 def test_a_window_that_cannot_open_is_said_once_and_exits_1(cfg_dir, steps, fake_qt):
@@ -77,6 +78,7 @@ def test_a_window_that_cannot_open_is_said_once_and_exits_1(cfg_dir, steps, fake
     answer["code"] = None
     assert _launch() == 1
     assert fake_qt["critical"] == [gui._window_problem(cfg_dir)]
+    assert fake_qt["exit_limit"] == [1]
     assert order[-1] == "qt quick"
 
 

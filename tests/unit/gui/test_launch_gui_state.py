@@ -4,7 +4,9 @@ Qt entry points are replaced with fakes so the test never opens a window
 or enters the event loop. The fakes forward every other class attribute to
 the real Qt class: pytest-qt calls QApplication.instance() around every
 test, and runs while these patches are in place. The Qt Quick start is
-faked; ``windows`` records the config and state it got.
+faked; ``windows`` records the config and state it got. The limit on the
+process's exit is faked too (``exit_limit`` records its code): the real one
+would end a slow test run with the window's exit code.
 """
 
 from __future__ import annotations
@@ -33,10 +35,11 @@ def _forwarding(real):
 def fake_qt(qapp, monkeypatch):
     import PySide6.QtWidgets
     import memanga.gui as gui
+    import memanga.gui.exit_limit as exit_limit
     import memanga.gui.quick.launch as quick_launch
 
     calls = {"critical": [], "warning": [], "windows": [], "explicit": [],
-             "startup": [], "runtime_log": []}
+             "startup": [], "runtime_log": [], "exit_limit": []}
     real_app = PySide6.QtWidgets.QApplication
 
     class FakeApplication(metaclass=_forwarding(real_app)):
@@ -77,6 +80,7 @@ def fake_qt(qapp, monkeypatch):
     monkeypatch.setattr(PySide6.QtWidgets, "QApplication", FakeApplication)
     monkeypatch.setattr(PySide6.QtWidgets, "QMessageBox", FakeMessageBox)
     monkeypatch.setattr(quick_launch, "run", run_quick)
+    monkeypatch.setattr(exit_limit, "limit_exit", calls["exit_limit"].append)
     monkeypatch.setattr(gui, "_set_windows_app_user_model_id", lambda: None)
     monkeypatch.setattr(gui, "_load_app_icon", lambda: None)
     return calls
@@ -93,7 +97,7 @@ def test_broken_config_shows_error_instead_of_crashing(cfg_dir, fake_qt):
     (cfg_dir / "config.yaml").write_text("manga: [unclosed\n", encoding="utf-8")
     assert _launch() == 1
     assert "config file" in fake_qt["critical"][0]
-    assert fake_qt["windows"] == []
+    assert fake_qt["windows"] == [] == fake_qt["exit_limit"]
     assert (cfg_dir / "config.yaml").read_text(encoding="utf-8") == "manga: [unclosed\n"
 
 
@@ -109,6 +113,7 @@ def test_healthy_files_show_no_dialog(cfg_dir, fake_qt):
     assert _launch() == 0
     assert fake_qt["critical"] == [] and fake_qt["warning"] == []
     assert len(fake_qt["windows"]) == 1
+    assert fake_qt["exit_limit"] == [0]
 
 
 def test_desktop_file_name_is_set_before_the_application(cfg_dir, fake_qt):
