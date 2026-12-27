@@ -116,7 +116,7 @@ def test_a_mistake_in_our_own_setup_is_not_blamed_on_the_source(monkeypatch, con
         cli._primary_chapters({"source": "mangadex.org", "url": URL})
 
 
-@pytest.mark.parametrize("value", [5, " ", {"a-group": 1}, None])
+@pytest.mark.parametrize("value", [5, "a-group", {"a-group": 1}, None])
 def test_a_wrong_list_of_blocked_groups_is_ignored(config, value):
     config.set("mangadex.removed_group_ids", value)
     assert removed_group_ids(config) == removed_group_ids()

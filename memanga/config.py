@@ -5,6 +5,7 @@ Configuration management for MeManga
 import logging
 import math
 import os
+import re
 import sys
 import threading
 import time
@@ -1366,19 +1367,18 @@ def _fill_defaults(data, defaults) -> None:
                 data[key] = value
 
 
+_GROUP_ID = re.compile(r"\b[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}\b", re.IGNORECASE)
+
+
 def saved_group_ids(config) -> list:
     """The MangaDex groups the user blocked, each ID in MangaDex's own form.
 
-    A wrong entry stays as typed. One ID written without a list counts as
-    one entry, and a mapping as the IDs among its keys and values.
+    A wrong entry of a list stays as typed. Any other value counts as the
+    IDs found anywhere in it.
     """
     saved = config.get("mangadex.removed_group_ids")
-    if isinstance(saved, dict):
-        saved = [part for pair in saved.items() for part in pair if _group_id(part)]
-    elif isinstance(saved, str) and saved.strip():
-        saved = [saved]
-    elif not isinstance(saved, (list, tuple, set)):
-        return []
+    if not isinstance(saved, list):
+        saved = _GROUP_ID.findall(str(saved))
     return [_group_id(entry) or entry for entry in saved]
 
 
