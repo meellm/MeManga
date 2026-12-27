@@ -608,6 +608,109 @@ def test_a_test_click_reads_no_keyring(qapp, keyring_reads, no_variable, action,
     found.vm.close()
 
 
+@pytest.fixture
+def slow_first_answer(memory_keyring, monkeypatch, no_variable):
+    """A keyring whose first answer takes longer than a caller waits.
+    ``answer`` lets it answer."""
+    from memanga import keyring_access
+
+    asked, answer = threading.Event(), threading.Event()
+    read = memory_keyring.get_password
+
+    def slow(service, name):
+        asked.set()
+        assert answer.wait(20)
+        return read(service, name)
+
+    monkeypatch.setattr(memory_keyring, "get_password", slow)
+    keyring_access.set_default_wait(0.1)
+    yield SimpleNamespace(asked=asked, answer=answer, keyring=memory_keyring)
+    answer.set()
+    assert keyring_access.settled(10)
+
+
+def _start_on_threads(found):
+    jobs, found.worker.jobs = found.worker.jobs, []
+    threads = [threading.Thread(target=job) for job in jobs]
+    for thread in threads:
+        thread.start()
+    return threads
+
+
+def _choose_kindle_while_the_look_waits(qapp, slow):
+    found = _make(qapp, fake_read=False, mode="local")
+    found.vm.set("delivery_mode", "email")
+    look = _start_on_threads(found)
+    assert slow.asked.wait(10)
+    look[0].join(10)
+    return found
+
+
+def test_a_password_saved_during_a_slow_look_goes_to_the_keyring(qapp, slow_first_answer):
+    from memanga.config import store_in_keyring
+
+    found = _choose_kindle_while_the_look_waits(qapp, slow_first_answer)
+    outcomes = []
+    found.k._store = lambda password: outcomes.append(store_in_keyring(password)) or outcomes[-1]
+    found.vm.set("app_password", SECRET)
+    assert found.vm.save() is True
+    saving = _start_on_threads(found)
+    saving[0].join(0.5)
+    assert outcomes == []
+    slow_first_answer.answer.set()
+    saving[0].join(10)
+    found.events.deliver()
+    assert outcomes == ["kept"]
+    assert found.records == [(SECRET, True)]
+    assert found.k.passwordHint == vm_kindle.STORED_HINT
+    found.vm.close()
+
+
+def test_a_mail_test_during_a_slow_look_uses_the_saved_password(qapp, slow_first_answer):
+    slow_first_answer.keyring.set_password("memanga", "app_password", "keyring-pw")
+    found = _choose_kindle_while_the_look_waits(qapp, slow_first_answer)
+    _fill(found, app_password="")
+    found.k.checkLogin()
+    testing = _start_on_threads(found)
+    slow_first_answer.answer.set()
+    testing[0].join(10)
+    found.events.deliver()
+    assert found.mail.calls[0][1][3] == "keyring-pw"
+    assert found.k.testText == "Signed in"
+    found.vm.close()
+
+
+def test_closing_ends_the_wait_for_a_slow_look(qapp, slow_first_answer):
+    found = _choose_kindle_while_the_look_waits(qapp, slow_first_answer)
+    found.vm.set("app_password", SECRET)
+    assert found.vm.save() is True
+    saving = _start_on_threads(found)
+    found.vm.close()
+    saving[0].join(3)
+    assert not saving[0].is_alive()
+    assert found.stores[-1][0] == SECRET
+
+
+def test_a_keyring_that_never_answers_is_not_waited_for_forever(monkeypatch):
+    monkeypatch.setattr(kindle, "LOOK_WAIT_S", 0.3)
+    look = kindle.KeyringLook()
+    look.begin()
+    waiting = threading.Thread(target=look.wait, daemon=True)
+    waiting.start()
+    waiting.join(5)
+    assert not waiting.is_alive()
+
+
+def test_nothing_waits_once_the_look_is_over():
+    look = kindle.KeyringLook()
+    look.begin()
+    look.end()
+    waiting = threading.Thread(target=look.wait, daemon=True)
+    waiting.start()
+    waiting.join(5)
+    assert not waiting.is_alive()
+
+
 @pytest.mark.parametrize("action", ["checkLogin", "sendTest"])
 def test_a_dismissed_prompt_names_the_keyring_and_fails_nothing(qapp, monkeypatch, caplog,
                                                                 no_variable, action):

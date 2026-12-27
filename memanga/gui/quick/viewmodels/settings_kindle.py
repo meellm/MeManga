@@ -106,6 +106,7 @@ class KindleSettings(QObject):
         self._override = ""
         self._stored = ""  # kindle.stored_state, "" until the first answer
         self._attached = self._asked = False
+        self._look = kindle.KeyringLook()
         self._tab_values: dict = {}
         self._values = self._compute()
         settings.changed.connect(self._refresh)
@@ -128,6 +129,7 @@ class KindleSettings(QObject):
         """Drop a running test's answer. A typed password still on its way to
         the keyring is stored now: the window is gone, so this may wait for
         the keyring (bounded)."""
+        self._look.stop_waiting()
         if self._scope is not None:
             self._scope.reset()
         password = self._store_next if self._store_next is not None else self._storing
@@ -214,12 +216,17 @@ class KindleSettings(QObject):
         if self._asked or config is None or self._scope is None:
             return
         self._asked = True
-        stored_of = self._stored_of
+        stored_of, look = self._stored_of, self._look
 
         def work() -> str:
-            return kindle.stored_state(config, stored_of)
+            try:
+                return kindle.stored_state(config, stored_of)
+            finally:
+                look.end()
 
-        self._scope.run(work, self._stored_read)
+        look.begin()
+        if not self._scope.run(work, self._stored_read):
+            look.end()
 
     def _stored_read(self, state: Any) -> None:
         # A save that stored a typed password meanwhile stays "saved".
@@ -247,12 +254,13 @@ class KindleSettings(QObject):
         if not inputs.stored:
             register_secret(inputs.password)
         login, send = self._login, self._send
-        config, stored_of = self._config(), self._stored_of
+        config, stored_of, look = self._config(), self._stored_of, self._look
 
         def password() -> str:
             # On the worker: the saved one may wait for the keyring.
             if not inputs.stored:
                 return inputs.password
+            look.wait()
             found = kindle.read_stored(config, stored_of)
             register_secret(found)
             return found
@@ -333,9 +341,10 @@ class KindleSettings(QObject):
             return
         self._storing = password
         self._refresh()
-        store = self._store
+        store, look = self._store, self._look
 
         def work() -> str:
+            look.wait()
             return store(password)
 
         started = (self._scope.run(work, self._store_done, self._store_failed)

@@ -12,10 +12,13 @@ background after the save."""
 
 from __future__ import annotations
 
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Any, Callable
 
+from .... import keyring_access
 from ....config import AppPasswordError, app_password_override, stored_app_password
 from ....email_settings import proposed_kindle_scope
 from ....emailer import EmailAuthError, EmailTimeoutError
@@ -31,6 +34,8 @@ DEFAULT_SERVER = "smtp.gmail.com"
 PORT_LOW, PORT_HIGH, DEFAULT_PORT = 1, 65535, 587
 TIMEOUT_LOW, TIMEOUT_HIGH, DEFAULT_TIMEOUT = 1, 600, 60
 SIZE_LOW, SIZE_HIGH, DEFAULT_SIZE = 10, 50, 25
+LOOK_WAIT_S = 10.0
+LOOK_STEP_S = 0.2
 
 NO_SERVER = "Enter the mail server."
 BAD_PORT = "Enter a port from 1 to 65535."
@@ -218,6 +223,35 @@ def stored_state(config: Any,
     if password:
         return "saved"
     return "unread" if unread else "none"
+
+
+class KeyringLook:
+    """The look for a saved password (:func:`stored_state`) as the calls
+    after it see it. While a slow keyring has not answered the look it
+    refuses every other call, and a password it refuses is written to the
+    config file; so :meth:`wait` comes before storing or reading one."""
+
+    def __init__(self) -> None:
+        self._over = threading.Event()
+        self._over.set()
+        self._stopped = False
+
+    def begin(self) -> None:
+        self._over.clear()
+
+    def end(self) -> None:
+        self._over.set()
+
+    def stop_waiting(self) -> None:
+        self._stopped = True
+
+    def wait(self) -> None:
+        """Until the keyring has answered the look, at most LOOK_WAIT_S.
+        Not for the GUI thread."""
+        until = time.monotonic() + LOOK_WAIT_S
+        while not self._stopped and time.monotonic() < until:
+            if self._over.wait(LOOK_STEP_S) and keyring_access.settled(LOOK_STEP_S):
+                return
 
 
 class PasswordProblem(Exception):
