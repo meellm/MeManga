@@ -69,14 +69,16 @@ def late_job(folder: str) -> None:
     worker = BackgroundWorker(events)
     controller = controller_mod.AppController(config=Config(folder), state=state, events=events, worker=worker,
                                               network=None, trackers=None, toasts=None)
-    shut_down = threading.Event()
+    started, shut_down = threading.Event(), threading.Event()
 
     def job() -> None:
+        started.set()
         shut_down.wait()
         threading.Event().wait(SHORT_S * 4)
         state.mark_chapter_read("Late", "7")
 
     worker.submit_task(job)
+    started.wait()
     controller_mod.SHUTDOWN_WAIT_S = SHORT_S
     controller.shutdown()
     shut_down.set()
