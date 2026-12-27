@@ -2230,6 +2230,21 @@ class TestRenameMangaDownloads:
         assert (new_dir / "New - Chapter 1.cbz").read_text() == "keep-me"
         assert (old_dir / "Old - Chapter 1.cbz").read_text() == "new-source"
 
+    @pytest.mark.parametrize("name, told", [
+        (".DS_Store", False), ("Thumbs.db", False), ("._Chapter 1.cbz", False),
+        ("Chapter 1.PDF", True), ("Chapter 1", True)])
+    def test_only_chapters_count_as_left_behind(self, tmp_path, name, told):
+        from memanga.downloader import rename_manga_downloads
+        for folder in ("Old", "New"):
+            (tmp_path / folder).mkdir()
+            if name == "Chapter 1":
+                (tmp_path / folder / name).mkdir()
+            else:
+                (tmp_path / folder / name).write_text(folder)
+        left = rename_manga_downloads(tmp_path, "Old", "New")
+        assert left == ([tmp_path / "Old" / name] if told else [])
+        assert (tmp_path / "Old" / name).exists()
+
     def test_two_names_of_one_file_as_on_a_disk_that_ignores_case_are_no_conflict(self, tmp_path):
         from memanga.downloader import rename_manga_downloads
         old = tmp_path / "Old" / "Old - Chapter 1.cbz"

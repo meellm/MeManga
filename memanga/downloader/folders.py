@@ -28,8 +28,8 @@ def rename_manga_downloads(download_dir, old_title: str, new_title: str) -> List
     lookup matches again. Existing files at the destination are left
     untouched rather than overwritten.
 
-    Returns the files and folders left in the old folder because their new
-    name is taken; empty when everything moved or there was nothing to move.
+    Returns the chapters left in the old folder because their new name is
+    taken; empty when all of them moved or there was nothing to move.
     """
     old_safe = _sanitize_filename(old_title)
     new_safe = _sanitize_filename(new_title)
@@ -54,7 +54,7 @@ def rename_manga_downloads(download_dir, old_title: str, new_title: str) -> List
             name = new_safe + name[len(old_safe):]
         target = new_dir / name
         if target.exists():
-            if not target.samefile(entry):
+            if _is_chapter(entry) and not target.samefile(entry):
                 left.append(entry)
             continue
         shutil.move(str(entry), str(target))
@@ -67,6 +67,13 @@ def rename_manga_downloads(download_dir, old_title: str, new_title: str) -> List
         pass
 
     return left
+
+
+def _is_chapter(entry: Path) -> bool:
+    """Whether ``entry`` of a manga's folder is a chapter, and not a file the
+    system keeps there, such as .DS_Store or Thumbs.db."""
+    return not entry.name.startswith(".") and (
+        entry.is_dir() or entry.suffix.lower() in _CHAPTER_FILE_SUFFIXES)
 
 
 class UnsafeDownloadPathError(Exception):
