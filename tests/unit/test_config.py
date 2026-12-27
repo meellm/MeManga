@@ -1442,6 +1442,8 @@ class TestConfigKeys:
         ("cron.time", 450),  # unquoted 7:30 in YAML 1.1
         ("partial_chapters.threshold_percent", 101),
         ("mangadex.removed_group_ids", "abc"),
+        ("mangadex.removed_group_ids", ["Group Name"]),
+        ("mangadex.removed_group_ids", ["0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", 5]),
         # Issue #337
         ("gui.network_check", "off"),
         ("gui.mangadex_cover_fallback", 0),
@@ -1468,6 +1470,17 @@ class TestConfigKeys:
     def test_network_check_hosts_accepted(self, value):
         from memanga.config import config_value_problem
         assert config_value_problem("gui.network_check_hosts", value) is None
+
+    def test_every_wrong_blocked_group_is_named(self):
+        from memanga.config import config_value_problem
+        groups = ["Group Name", "0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", 5]
+        problem = config_value_problem("mangadex.removed_group_ids", groups)
+        assert problem == "expected group IDs, not 'Group Name', '5'"
+
+    def test_blocked_groups_accepted(self):
+        from memanga.config import config_value_problem
+        groups = ["0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", " 1E1F2A3B-4C5D-4E6F-8A9B-0C1D2E3F4A5B "]
+        assert config_value_problem("mangadex.removed_group_ids", groups) is None
 
     @pytest.mark.parametrize("key,text,expected", [
         ("gui.network_check", "false", False),

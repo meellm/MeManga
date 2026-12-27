@@ -645,6 +645,8 @@ def _kind_text(key: str, default) -> str:
     if kind == "list":
         if spec.get("items") == "host_port":
             return "list of `host:port` entries"
+        if spec.get("items") == "group_id":
+            return "list of group IDs"
         return "list"
     if spec.get("format"):
         return _FORMAT_KINDS[spec["format"]]

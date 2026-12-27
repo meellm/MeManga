@@ -1446,6 +1446,29 @@ class TestConfigCommand:
         assert run_cli("config", "--mangadex-quality", "original") == 0
         assert config.get("mangadex.data_saver") is False
 
+    @pytest.mark.parametrize("damaged, kept", [
+        (42, []),
+        (True, []),
+        (None, []),
+        ({"a": 1}, []),
+        ({"1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b": None, "2e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b": "A name"},
+         ["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", "2e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"]),
+        ({"A name": ["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", "2e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"]},
+         ["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", "2e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"]),
+        ("1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b, 2e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b",
+         ["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", "2e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"]),
+        ({"A name": "1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b\n2e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b\n"},
+         ["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", "2e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"]),
+        ("1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", ["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"]),
+        (["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", 5], ["1e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b", 5]),
+    ])
+    def test_a_group_is_blocked_over_a_damaged_list(self, run_cli, config, damaged, kept):
+        group = "0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b"
+        config.set("mangadex.removed_group_ids", damaged)
+        config.save()
+        assert run_cli("config", "--mangadex-remove-group", group) == 0
+        assert config.get("mangadex.removed_group_ids") == [*kept, group]
+
     def test_mangadex_remove_group_rejects_non_uuid(self, run_cli, config):
         assert run_cli("config", "--mangadex-remove-group", "Group Name") != 0
         assert config.get("mangadex.removed_group_ids") == []

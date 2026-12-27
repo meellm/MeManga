@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 import requests
 from memanga import __version__
+from ..config import saved_group_ids
 from .base import (BaseScraper, Chapter, Manga, _pause, _raise_if_cancelled, _retry,
                    _spacing_turn, current_request_scope)
 
@@ -78,10 +79,9 @@ REMOVED_GROUP_IDS = frozenset()
 def removed_group_ids(config=None) -> set:
     """Built-in removal requests plus any the user has configured.
 
-    A value that is not a list, and an entry that is not text, is ignored.
+    An entry that is not text is ignored.
     """
-    configured = config.get("mangadex.removed_group_ids", []) if config else []
-    listed = configured if isinstance(configured, (list, tuple, set)) else []
+    listed = saved_group_ids(config) if config else []
     return set(REMOVED_GROUP_IDS) | {group for group in listed if isinstance(group, str)}
 
 

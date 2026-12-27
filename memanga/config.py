@@ -5,9 +5,11 @@ Configuration management for MeManga
 import logging
 import math
 import os
+import re
 import sys
 import threading
 import time
+import uuid
 import yaml
 from contextlib import contextmanager
 from dataclasses import dataclass, field, fields
@@ -1194,7 +1196,8 @@ CONFIG_KEYS = {
     "reader.read_online": {"kind": "bool"},
     "mangadex.data_saver": {"kind": "bool"},
     "mangadex.removed_group_ids": {
-        "kind": "list", "read_only": "memanga config --mangadex-remove-group"},
+        "kind": "list", "items": "group_id",
+        "read_only": "memanga config --mangadex-remove-group"},
     "partial_chapters.enabled": {"kind": "bool"},
     "partial_chapters.threshold_percent": {"kind": "float", "min": 0, "max": 100},
     # "format" names a check in _FORMAT_CHECKS; an empty value always passes.
@@ -1335,7 +1338,8 @@ def config_problems(data) -> List[str]:
     """Every problem with the known keys in ``data``, as ``key: reason``.
 
     Unset keys and keys outside CONFIG_KEYS are not problems. The text
-    never contains a value, which may be a secret (issue #293).
+    never contains a value, which may be a secret (issue #293); only wrong
+    entries among the blocked groups are named.
     """
     problems = config_section_problems(data)
     for key in CONFIG_KEYS:
@@ -1361,6 +1365,28 @@ def _fill_defaults(data, defaults) -> None:
                 _fill_defaults(data[key], value)
             else:
                 data[key] = value
+
+
+_GROUP_ID = re.compile(r"[0-9a-f]{8}(?:-?[0-9a-f]{4}){3}-?[0-9a-f]{12}", re.IGNORECASE)
+
+
+def saved_group_ids(config) -> list:
+    """The MangaDex groups the user blocked, each ID in MangaDex's own form.
+
+    A wrong entry of a list stays as typed. Any other value counts as the
+    IDs found anywhere in it.
+    """
+    saved = config.get("mangadex.removed_group_ids")
+    if not isinstance(saved, list):
+        saved = _GROUP_ID.findall(str(saved))
+    return [_group_id(entry) or entry for entry in saved]
+
+
+def _group_id(entry):
+    try:
+        return str(uuid.UUID(entry.strip())) if isinstance(entry, str) else None
+    except ValueError:
+        return None
 
 
 def config_value_problem(key, value):
@@ -1392,6 +1418,10 @@ def config_value_problem(key, value):
             for item in value:
                 if parse_host_port(item) is None:
                     return "expected host:port entries"
+        if spec.get("items") == "group_id":
+            wrong = [repr(str(item)[:40]) for item in value if not _group_id(item)]
+            if wrong:
+                return "expected group IDs, not " + ", ".join(wrong)
         return None
     if not isinstance(value, str):
         return "expected text"
