@@ -211,6 +211,11 @@ keyring is available depends on your system and how it is set up.
 If no keyring can be used, the password is saved as plain text in
 `config.yaml`. Keep that file private. MeManga tells you when this happens.
 
+When you save the password, your system may ask you to create or unlock its
+keyring. Answer that window and the password goes into the keyring. If you
+cancel it, close MeManga or do not answer within two minutes, the password is
+saved as plain text in `config.yaml` instead.
+
 You can supply the password from outside instead, which suits servers and
 containers. Set one of these environment variables, not both:
 
