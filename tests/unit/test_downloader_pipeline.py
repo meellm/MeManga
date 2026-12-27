@@ -13,6 +13,7 @@ exists. Covers:
 
 from __future__ import annotations
 
+import os
 import io
 import sys
 import types
@@ -2183,7 +2184,7 @@ class TestRenameMangaDownloads:
         (old_dir / "Old Title - Chapter 1.cbz").write_text("a")
         (old_dir / "Old Title - Chapter 2.cbz").write_text("b")
 
-        assert rename_manga_downloads(tmp_path, "Old Title", "New Title") is True
+        assert rename_manga_downloads(tmp_path, "Old Title", "New Title") == []
 
         new_dir = tmp_path / "New Title"
         assert not old_dir.exists()
@@ -2197,12 +2198,12 @@ class TestRenameMangaDownloads:
         (old_dir / "Chapter 1").mkdir(parents=True)
         (old_dir / "Chapter 1" / "001.jpg").write_text("img")
 
-        assert rename_manga_downloads(tmp_path, "Old", "New") is True
+        assert rename_manga_downloads(tmp_path, "Old", "New") == []
         assert (tmp_path / "New" / "Chapter 1" / "001.jpg").read_text() == "img"
 
-    def test_no_downloads_returns_false(self, tmp_path):
+    def test_without_downloads_nothing_stays_behind(self, tmp_path):
         from memanga.downloader import rename_manga_downloads
-        assert rename_manga_downloads(tmp_path, "Missing", "New") is False
+        assert rename_manga_downloads(tmp_path, "Missing", "New") == []
 
     def test_unchanged_sanitized_title_is_noop(self, tmp_path):
         # The sanitizer strips characters like ':' — titles that collapse
@@ -2210,7 +2211,7 @@ class TestRenameMangaDownloads:
         from memanga.downloader import rename_manga_downloads
         d = tmp_path / "Title"
         d.mkdir()
-        assert rename_manga_downloads(tmp_path, "Title", "Title:") is False
+        assert rename_manga_downloads(tmp_path, "Title", "Title:") == []
         assert d.exists()
 
     def test_does_not_clobber_existing_destination(self, tmp_path):
@@ -2222,12 +2223,39 @@ class TestRenameMangaDownloads:
         new_dir.mkdir()
         (new_dir / "New - Chapter 1.cbz").write_text("keep-me")
 
-        rename_manga_downloads(tmp_path, "Old", "New")
+        assert rename_manga_downloads(tmp_path, "Old", "New") == [old_dir / "Old - Chapter 1.cbz"]
 
         # Existing destination file is preserved; the colliding source is
         # left behind in the old folder rather than overwritten.
         assert (new_dir / "New - Chapter 1.cbz").read_text() == "keep-me"
         assert (old_dir / "Old - Chapter 1.cbz").read_text() == "new-source"
+
+    @pytest.mark.parametrize("name, told", [
+        (".DS_Store", False), ("Thumbs.db", False), ("._Chapter 1.cbz", False),
+        ("Chapter 1.PDF", True), ("Chapter 1", True), (".hack - Chapter 1.cbz", True)])
+    def test_only_chapters_count_as_left_behind(self, tmp_path, name, told):
+        from memanga.downloader import rename_manga_downloads
+        for folder in ("Old", "New"):
+            (tmp_path / folder).mkdir()
+            if name == "Chapter 1":
+                (tmp_path / folder / name).mkdir()
+            else:
+                (tmp_path / folder / name).write_text(folder)
+        left = rename_manga_downloads(tmp_path, "Old", "New")
+        assert left == ([tmp_path / "Old" / name] if told else [])
+        assert all(chapter.exists() for chapter in left)
+        assert name == "Chapter 1" or (tmp_path / "New" / name).read_text() == "New"
+
+    def test_two_names_of_one_file_as_on_a_disk_that_ignores_case_are_no_conflict(self, tmp_path):
+        from memanga.downloader import rename_manga_downloads
+        old = tmp_path / "Old" / "Old - Chapter 1.cbz"
+        new = tmp_path / "New" / "New - Chapter 1.cbz"
+        old.parent.mkdir()
+        new.parent.mkdir()
+        old.write_text("one")
+        os.link(old, new)
+        assert rename_manga_downloads(tmp_path, "Old", "New") == []
+        assert new.read_text() == "one"
 
     def test_merges_into_existing_new_folder(self, tmp_path):
         from memanga.downloader import rename_manga_downloads
@@ -2238,7 +2266,7 @@ class TestRenameMangaDownloads:
         new_dir.mkdir()
         (new_dir / "New - Chapter 1.cbz").write_text("one")
 
-        assert rename_manga_downloads(tmp_path, "Old", "New") is True
+        assert rename_manga_downloads(tmp_path, "Old", "New") == []
         assert (new_dir / "New - Chapter 1.cbz").read_text() == "one"
         assert (new_dir / "New - Chapter 2.cbz").read_text() == "two"
         assert not old_dir.exists()

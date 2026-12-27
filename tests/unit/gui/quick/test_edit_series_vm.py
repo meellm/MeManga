@@ -53,7 +53,7 @@ def renames(monkeypatch):
 
     calls = []
     monkeypatch.setattr(downloader, "rename_manga_downloads",
-                        lambda folder, old, new: calls.append((old, new)) or True)
+                        lambda folder, old, new: calls.append((old, new)) or [])
     return calls
 
 
@@ -277,6 +277,25 @@ def test_a_rename_moves_the_series_page(vm, controller, nav, renames):
     assert (nav.page, nav.mangaKey) == ("detail", "One Piece (2023)")
     assert renames == [("One Piece", "One Piece (2023)")]
     assert _entry(controller, "One Piece") is None
+
+
+@pytest.mark.parametrize("names, said", [
+    (["One Piece - Chapter 1.cbz"], "1 download stayed in the folder One Piece"),
+    (["One Piece - Chapter 1.cbz", "Chapter 2"], "2 downloads stayed in the folder One Piece"),
+])
+def test_downloads_that_stay_behind_are_told(vm, controller, monkeypatch, tmp_path, names, said):
+    import memanga.downloader as downloader
+
+    monkeypatch.setattr(downloader, "rename_manga_downloads",
+                        lambda folder, old, new: [tmp_path / name for name in names])
+    _library(controller, dict(ONE_PIECE))
+    vm.open("One Piece")
+    vm.setTitle("Renamed")
+    vm.setTitle("Renamed: Again")
+    assert vm.save() is True
+    text, kind = controller.toasts.shown[-1]
+    assert said in text and "taken in Renamed Again" in text
+    assert kind == "warning"
 
 
 def test_a_rename_elsewhere_leaves_the_page(vm, controller, nav):

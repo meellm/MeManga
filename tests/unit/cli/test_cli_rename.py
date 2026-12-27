@@ -55,6 +55,20 @@ def test_files_that_stay_behind_are_reported(run_cli, downloads, capsys):
     assert (downloads / "Old Name" / "Old Name - Chapter 1.cbz").is_file()
 
 
+def test_a_file_whose_new_name_is_taken_is_named(run_cli, downloads, capsys):
+    (downloads / "Old Name" / "Old Name - Chapter 2.cbz").write_bytes(b"more")
+    taken = downloads / "New Name" / "New Name - Chapter 1.cbz"
+    taken.parent.mkdir()
+    taken.write_bytes(b"another file")
+    assert run_cli("edit", "Old Name", "--title", "New Name") == 0
+    shown = " ".join(capsys.readouterr().err.split())
+    assert "Old Name - Chapter 1.cbz" in shown and "Chapter 2" not in shown
+    assert str(downloads / "Old Name") in shown and str(downloads / "New Name") in shown
+    assert taken.read_bytes() == b"another file"
+    assert (downloads / "Old Name" / "Old Name - Chapter 1.cbz").read_bytes() == b"pages"
+    assert (downloads / "New Name" / "New Name - Chapter 2.cbz").read_bytes() == b"more"
+
+
 def test_the_series_keeps_its_new_name(run_cli, downloads, isolated_home):
     (downloads / "New Name").write_text("a file where the folder should go")
     run_cli("edit", "Old Name", "--title", "New Name")

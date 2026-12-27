@@ -264,9 +264,9 @@ class EditSeriesViewModel(QObject):
         old_title = self._key
         before = self._entry(old_title) or {}
         had_source = bool(edit_series.draft_of(before)["primary"])
-        entry, problem = edit_series.save(controller, old_title, dict(self._draft))
+        entry, said = edit_series.save(controller, old_title, dict(self._draft))
         if entry is None:
-            self._save_error = problem
+            self._save_error = said
             self._announce()
             return False
         new_title = entry["title"]
@@ -280,7 +280,7 @@ class EditSeriesViewModel(QObject):
         self._finder.cancel(OWNER)
         if self.is_open:
             self._dialogs.accept(self._serial)
-        self._toast(entry, had_source)
+        self._toast(entry, had_source, said)
         return True
 
     def _look_up_cover(self, before: dict, entry: dict) -> None:
@@ -298,8 +298,11 @@ class EditSeriesViewModel(QObject):
                 else entry.get("source")) or ""
         cover_lookup.look_up(self._controller, new["title"], url, str(host))
 
-    def _toast(self, entry: dict, had_source: bool) -> None:
+    def _toast(self, entry: dict, had_source: bool, note: str) -> None:
         controller = self._controller
+        if note:
+            controller.toast(note, "warning")
+            return
         if not had_source and edit_series.draft_of(entry)["primary"]:
             text = tracker_texts.source_set_text(progress_facts(entry, controller.state))
         else:
