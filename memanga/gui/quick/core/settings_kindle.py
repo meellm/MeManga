@@ -12,7 +12,7 @@ background after the save."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import PurePath
 from typing import Any, Callable
 
@@ -195,6 +195,21 @@ class TestInputs:
     override: str  # the variable the password came from, or ""
     # Use the saved password (read in the background); ``password`` is "".
     stored: bool = False
+
+
+def same_test(tested: TestInputs, now: TestInputs | None, action: str) -> bool:
+    """Whether a test started ``now`` would use what ``tested`` used. Signing
+    in does not use the Kindle address; None: nothing could be tested now.
+    ``now.stored``: nothing was typed since, so the saved password counts."""
+    if now is None:
+        return False
+    if now.stored:
+        if not tested.stored:
+            return False
+        now = replace(now, password=tested.password)
+    if action == "login":
+        now = replace(now, kindle=tested.kindle)
+    return replace(now, stored=tested.stored) == tested
 
 
 def override_name(override_of: Callable[[], Any] = app_password_override) -> str:

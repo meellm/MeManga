@@ -462,6 +462,9 @@ def test_changing_a_value_clears_the_result_but_not_a_running_text(made):
     made.vm.set("smtp_server", "smtp.other.example")
     assert made.k.testText == "Signing in…"
     made.finish()
+    assert made.k.testText == OUTDATED
+    made.k.checkLogin()
+    made.finish()
     assert made.k.testText == "Signed in"
     made.vm.set("smtp_timeout", "20")
     assert (made.k.testText, made.k.testTone) == ("", "ink3")
@@ -470,6 +473,100 @@ def test_changing_a_value_clears_the_result_but_not_a_running_text(made):
     made.finish()
     made.vm.set("data_saver", True)
     assert made.k.testText == "Signed in"
+
+
+OUTDATED = "The settings changed during the test. Test again to check the new ones."
+
+
+@pytest.mark.parametrize("error", [None, EmailAuthError("535 no")])
+@pytest.mark.parametrize(("key", "value"), [
+    ("sender_email", "other@mail.example"), ("smtp_port", "587"), ("smtp_port", "no number"),
+    ("smtp_tls", "starttls"), ("app_password", "another password"), ("app_password", ""),
+    ("kindle_email", "other@kindle.com")])
+def test_a_result_is_not_shown_beside_values_it_is_not_about(made, key, value, error):
+    _fill(made)
+    made.mail.error = error
+    made.k.sendTest()
+    made.vm.set(key, value)
+    made.finish()
+    assert (made.k.testText, made.k.testTone, made.k.testing) == (OUTDATED, "ink3", "")
+    assert made.toasts == [(OUTDATED, "info", None)]
+    assert [entry[0] for entry in made.notifier.errors] == [
+        "Email test failed" if error else "Test PDF accepted by the mail server"]
+    made.vm.set("smtp_timeout", "20")
+    assert made.k.testText == ""
+
+
+@pytest.mark.parametrize("stored", ["", "saved before"])
+def test_a_result_stays_true_through_a_save_and_a_change_undone(qapp, stored):
+    found = _make(qapp, stored=stored)
+    found.finish()
+    _fill(found, app_password="" if stored else SECRET)
+    found.k.checkLogin()
+    found.vm.set("smtp_port", "587")
+    found.vm.set("smtp_port", "465")
+    found.vm.set("kindle_email", "other@kindle.com")
+    assert found.vm.save() is True
+    assert found.vm.secret("app_password") == ""
+    found.finish()
+    found.finish()
+    assert (found.k.testText, found.k.testTone) == ("Signed in", "accent")
+    found.vm.close()
+
+
+@pytest.mark.parametrize("action", ["checkLogin", "sendTest"])
+@pytest.mark.parametrize(("typed", "outdated"), [("", False), ("a newer one", True)])
+def test_a_save_that_ends_during_a_test_changes_nothing(made, action, typed, outdated):
+    _fill(made)
+    assert made.vm.save() is True
+    store_job = made.worker.jobs.pop()
+    getattr(made.k, action)()
+    test_job = made.worker.jobs.pop()
+    _run_on_a_thread(made, [store_job])
+    assert made.records == [(SECRET, True)]
+    made.vm.set("app_password", typed)
+    _run_on_a_thread(made, [test_job])
+    assert (made.k.testText == OUTDATED) is outdated
+    assert (made.k.testTone == "accent") is not outdated
+
+
+def test_another_password_saved_during_a_test_makes_its_result_outdated(qapp):
+    found = _make(qapp, stored="saved before")
+    found.finish()
+    _fill(found, app_password="")
+    found.k.checkLogin()
+    found.vm.set("app_password", "a newer one")
+    assert found.vm.save() is True
+    found.finish()
+    found.finish()
+    assert found.k.testText == OUTDATED
+    found.vm.close()
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_no_password_is_kept_after_a_test_or_the_page_ends(qapp, closed):
+    found = _make(qapp)
+    found.finish()
+    _fill(found)
+    found.k.checkLogin()
+    assert found.vm.save() is True
+    assert SECRET in repr(vars(found.k))
+    if closed:
+        found.vm.close()
+    else:
+        found.finish()
+        found.finish()
+        assert found.k.testText == "Signed in"
+    assert SECRET not in repr(vars(found.k))
+    found.vm.close()
+
+
+def test_a_password_typed_while_a_missing_one_is_looked_for(made):
+    _fill(made, app_password="")
+    made.k.checkLogin()
+    made.vm.set("app_password", SECRET)
+    made.finish()
+    assert (made.k.testText, made.k.testTone, made.focus) == (OUTDATED, "ink3", [])
 
 
 # 22
