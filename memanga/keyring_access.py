@@ -28,6 +28,11 @@ logger = logging.getLogger(__name__)
 WAIT_S = 120.0
 THREAD_NAME = "memanga-keyring"
 _SECRET_SERVICE = "keyring.backends.SecretService.Keyring"
+_ASK_UNTOLD = (
+    "keyring.backends.macOS",
+    "keyring.backends.kwallet",
+    "keyring.backends.libsecret",
+)
 _SESSION_COLLECTION = "/org/freedesktop/secrets/collection/session"
 
 
@@ -188,8 +193,7 @@ def get_password(
     """The stored secret, or None. With ``prompt=False`` a keyring that
     would ask the user first raises KeyringUnanswered without reading. A
     Secret Service that holds no collection yet is not read: reading it
-    would ask the user to create one. :func:`refused` tells how the last
-    read that could prompt ended."""
+    would ask the user to create one."""
 
     def read() -> str | None:
         import keyring
@@ -198,22 +202,30 @@ def get_password(
         if store == "missing":
             found = (other.get_password(service, key) for other in _backends()[1:])
             return next((secret for secret in found if secret is not None), None)
-        if store == "locked" and not prompt:
-            raise KeyringUnanswered("the keyring is locked")
-        return keyring.get_password(service, key)
+        if not prompt and _would_ask(store):
+            raise KeyringUnanswered("the keyring would ask first")
+        secret = keyring.get_password(service, key)
+        if store != "ready":
+            _state["refused"] = False
+        return secret
 
-    if not prompt:
+    try:
         return call(read, wait=wait)
-    _state["refused"] = True
-    secret = call(read, wait=wait)
-    _state["refused"] = False
-    return secret
+    except KeyringFailed:
+        if prompt:
+            _state["refused"] = True
+        raise
 
 
 def refused() -> bool:
-    """Whether the last read that could prompt gave no answer. Work the user
-    did not start then reads with ``prompt=False``."""
+    """Whether the user refused, or did not answer, the last question a call
+    could open. Work the user did not start then uses ``prompt=False``. It
+    ends when a keyring that asks is read, not when an open one is."""
     return _state["refused"]
+
+
+def _would_ask(store: str) -> bool:
+    return store in ("locked", "missing") or (store == "unsure" and refused())
 
 
 def set_password(
@@ -232,7 +244,7 @@ def set_password(
     def write() -> Any:
         import keyring
 
-        if not prompt and _first_store() != "ready":
+        if not prompt and _would_ask(_first_store()):
             raise KeyringUnanswered("the keyring would ask first")
         keyring.set_password(service, key, value)
         return keyring.get_password(service, key)
@@ -242,7 +254,12 @@ def set_password(
 
         keyring.delete_password(service, key)
 
-    return call(write, wait=wait, undo=take_back)
+    try:
+        return call(write, wait=wait, undo=take_back)
+    except KeyringFailed as error:
+        if prompt and error.locked:
+            _state["refused"] = True
+        raise
 
 
 def delete_password(
@@ -260,11 +277,16 @@ def delete_password(
             for other in _backends()[1:]:
                 other.delete_password(service, key)
             return
-        if store == "locked" and not prompt:
-            raise KeyringUnanswered("the keyring is locked")
+        if not prompt and _would_ask(store):
+            raise KeyringUnanswered("the keyring would ask first")
         keyring.delete_password(service, key)
 
-    call(delete, wait=wait)
+    try:
+        call(delete, wait=wait)
+    except KeyringFailed as error:
+        if prompt and error.locked:
+            _state["refused"] = True
+        raise
 
 
 def _says_locked(error: BaseException) -> bool:
@@ -308,9 +330,13 @@ def _store_of(backend: Any) -> str:
     holds none but the session's own, so nothing can be saved. "locked":
     reading it would open a prompt, also when the collection is gone but
     a password may be in another one or in a closed database (KeePassXC
-    lists nothing then). "ready" otherwise, for other keyrings too, and
-    when the service cannot be asked: the read stays bounded."""
+    lists nothing then). "unsure" for a keyring that asks by itself and
+    cannot tell beforehand (Keychain, KWallet, libsecret). "ready"
+    otherwise, also when the service cannot be asked: the read stays
+    bounded."""
     kind = type(backend)
+    if kind.__module__.startswith(_ASK_UNTOLD):
+        return "unsure"
     if f"{kind.__module__}.{kind.__qualname__}" != _SECRET_SERVICE:
         return "ready"
     try:
