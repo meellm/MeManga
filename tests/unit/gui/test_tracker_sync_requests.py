@@ -780,11 +780,60 @@ def test_a_failed_apply_is_told_as_unfinished_also_after_its_dialog_closed(
     pulled.assert_threads()
 
 
+def test_a_read_with_nothing_to_do_is_kept(home):
+    h = home(series("Planned", {ANILIST: 30001}), series("Unlisted", {ANILIST: 30002}))
+    h.fake.add(ANILIST, 30001, "PLANNING", 0)
+    config = h.files()["config.yaml"]
+    h.read()
+    h.idle()
+    stored = State(config_dir=h.root).trackers
+    snap = stored.get_snapshot("Planned", ANILIST)
+    assert (snap["remote_progress"], snap["remote_status"]) == (0, "PLANNING")
+    assert stored.get_snapshot("Unlisted", ANILIST) is None
+    [data] = h.finished()
+    assert (data["reason"], data["pairs"], data["raised"], data["error"]) == ("sync", [], 0, None)
+    assert set(data["summary"]) == set(PROVIDERS)
+    assert ts.notices(data, set()) == ([], None)
+    assert h.files()["config.yaml"] == config
+    assert h.fake.writes() == []
+    h.assert_threads()
+
+
+def test_a_read_that_cannot_be_saved_is_kept_for_the_next_save(home, monkeypatch, caplog):
+    h = home(series("Planned", {ANILIST: 30001}))
+    h.fake.add(ANILIST, 30001, "PLANNING", 0)
+
+    def full(*args, **kwargs):
+        raise OSError("sentinel-disk-words")
+    monkeypatch.setattr(h.state, "save", full)
+    _rid, data = h.read()
+    h.idle()
+    assert data["read"] == [ANILIST]
+    assert h.svc._active is None and len(h.finished()) == 1
+    assert "Tracker read not saved (OSError)" in caplog.text
+    assert "sentinel-disk-words" not in caplog.text
+    monkeypatch.undo()
+    h.state.flush()
+    stored = State(config_dir=h.root).trackers
+    assert stored.record_state("Planned", ANILIST, 30001) == "snapshot"
+
+
+def test_a_read_with_something_to_do_is_not_kept_before_apply(home):
+    h = home(series("Planned", {ANILIST: 30001}), series("Ahead", {ANILIST: 30003}))
+    h.upto("Ahead", 5)
+    h.fake.add(ANILIST, 30001, "PLANNING", 0)
+    h.fake.add(ANILIST, 30003, "CURRENT", 1)
+    before = h.files()
+    rid, _data = h.read()
+    h.svc.cancel(rid)
+    h.idle()
+    assert h.files() == before and h.finished() == []
+
+
 def test_an_empty_a_failed_and_a_broken_read_release_the_request(home, monkeypatch):
     h = home(series("Level", {ANILIST: 30003}))
     h.upto("Level", 5)
     h.fake.add(ANILIST, 30003, "CURRENT", 5)
-    before = h.files()
 
     # Nothing to send or raise: the read is the request's last result.
     rid = h.svc.sync_preview()
@@ -794,6 +843,9 @@ def test_an_empty_a_failed_and_a_broken_read_release_the_request(home, monkeypat
     assert data["pull"] == data["push"] == data["held"] == []
     h.idle()
     assert h.svc._active is None and h.svc.take(rid) == []
+    assert len(h.finished()) == 1
+    h.events.clear()
+    before = h.files()
 
     # No tracker answered: also the last result, with its note code.
     h.fake.script(ANILIST, "viewer", requests.ConnectionError("offline"))

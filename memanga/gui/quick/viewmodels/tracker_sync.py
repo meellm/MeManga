@@ -246,7 +246,6 @@ class TrackerSyncFlow(QObject):
         self._notes = [TT.note_line(note, backoff_until=self._backoff(note.get("provider")))
                        for note in data.get("notes") or [] if isinstance(note, dict)]
         if not data.get("read") or not (pull or push or held):
-            # Nothing to apply; the request has ended and stored nothing.
             self._end()
             self._status = TT.EMPTY_READ if data.get("read") else TT.NOTHING_READ
             self._go("sync_empty")
