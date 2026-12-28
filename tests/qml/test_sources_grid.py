@@ -432,6 +432,30 @@ def test_end_shows_the_foot_of_the_page_and_home_its_top(qtbot, page, sourcing, 
     assert_quiet(quick_window)
 
 
+@pytest.mark.parametrize("query, count", [("mangadex", 1), ("src00", 10)])
+@pytest.mark.parametrize("key, foot", [("End", True), ("PageDown", True),
+                                       ("Home", False), ("PageUp", False)])
+def test_a_page_key_never_moves_the_page_the_other_way(qtbot, page, sourcing, quick_window, find,
+                                                       assert_quiet, query, count, key, foot):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    _resize(qtbot, quick_window, 1100, 420)
+    grid = find(page, "sourcesGrid")
+    scroller = find(page, "pageScroller")
+    qtbot.waitUntil(lambda: grid.property("height") < 420, timeout=2000)
+    sourcing.vm.setQuery(query)
+    _wait_count(qtbot, grid, sourcing, count)
+    grid.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    for _ in range(3):
+        _key(quick_window, getattr(Qt.Key, f"Key_{key}"))
+    end = scroller.property("maxContentY") if foot else 0
+    qtbot.waitUntil(lambda: scroller.property("contentY") == pytest.approx(end, abs=1),
+                    timeout=2000)
+    assert grid.property("currentIndex") == (count - 1 if foot else 0)
+    assert_quiet(quick_window)
+
+
 def test_space_shows_the_tile_the_wheel_moved_away(qtbot, page, sourcing, quick_window, find,
                                                    assert_quiet):
     from PySide6.QtCore import Qt

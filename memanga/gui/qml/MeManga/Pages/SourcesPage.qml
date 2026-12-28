@@ -201,12 +201,16 @@ Item {
                 if (count > 0)
                     positionViewAtIndex(Math.max(0, currentIndex), GridView.Contain)
             }
-            function moveTo(index) {
-                const target = Math.max(0, Math.min(count - 1, index))
-                currentIndex = target
-                if (target === 0)
+            function moveBack(index) {
+                currentIndex = Math.max(0, index)
+                if (index <= 0)
                     scroller.scrollToTop()
-                else if (target === count - 1)
+                else
+                    showCurrent()
+            }
+            function moveOn(index) {
+                currentIndex = Math.min(count - 1, index)
+                if (index >= count - 1)
                     scroller.scrollBy(scroller.maxContentY)
                 else
                     showCurrent()
@@ -238,15 +242,15 @@ Item {
             Keys.onEnterPressed: root.flipCurrent()
             Keys.onPressed: event => {
                 const page = columns * Math.max(1, Math.floor(height * Metrics.pageStepFactor / cellHeight))
-                const target = {
-                    [Qt.Key_Home]: 0,
-                    [Qt.Key_End]: count - 1,
-                    [Qt.Key_PageUp]: currentIndex - page,
-                    [Qt.Key_PageDown]: currentIndex + page
+                const move = {
+                    [Qt.Key_Home]: () => moveBack(0),
+                    [Qt.Key_End]: () => moveOn(count - 1),
+                    [Qt.Key_PageUp]: () => moveBack(currentIndex - page),
+                    [Qt.Key_PageDown]: () => moveOn(currentIndex + page)
                 }[event.key]
-                if (!ownsKeys || count === 0 || target === undefined)
+                if (!ownsKeys || count === 0 || !move)
                     return
-                moveTo(target)
+                move()
                 event.accepted = true
             }
             // The current tile stays in view while the grid has the keys.
