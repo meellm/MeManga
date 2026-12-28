@@ -708,6 +708,16 @@ def test_nothing_read_is_said_in_words(world, total):
     assert made.flow.card["line"] == "No chapters read · Planning"
 
 
+def test_a_read_prologue_is_not_called_nothing_read(world):
+    made = world(setup=lambda s: (snap(s, "anilist", "CURRENT", 0),
+                                  s.mark_chapter_read(TITLE, "0.5")))
+    row = rows(made)["anilist"]
+    assert row["sub"] == "Linked · chapter 0 synced"
+    assert "AniList: Reading · chapter 0 · read from" in row["description"]
+    made.flow.open("anilist")
+    assert made.flow.card["line"] == "Chapter 0 · Reading"
+
+
 def test_the_card_without_a_record_and_damaged(world):
     made = world(setup=lambda s: (snap(s, "mal", "reading", 5), _damage(s, "mal")))
     made.flow.open("anilist")

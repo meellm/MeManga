@@ -78,8 +78,8 @@ def row_sub(view: Any) -> str:
         return "Linked · needs a new sign-in"
     sync = view.sync
     if sync == "up_to_date":
-        return (f"Linked · chapter {view.progress} synced" if view.progress
-                else "Linked · synced, no chapters read")
+        return ("Linked · synced, no chapters read" if TT.none_read(view)
+                else f"Linked · chapter {view.progress} synced")
     if sync == "ahead":
         return f"Linked · chapter {view.here} not sent yet"
     if sync == "behind":
