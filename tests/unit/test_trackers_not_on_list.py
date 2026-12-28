@@ -171,6 +171,14 @@ def test_unlinking_drops_the_note_of_that_series_only(make_lib):
     assert row(lib) == NOT_READ
 
 
+def test_a_link_changed_and_changed_back_starts_as_not_read(make_lib):
+    lib = make_lib(one(ANILIST))
+    synced(lib)
+    for media_id in (30009, 30001):
+        importer.link(lib.config, lib.state, "A", ANILIST, media_id, replace=True)
+        assert row(lib) == NOT_READ
+
+
 def test_a_sync_drops_the_note_of_a_series_no_longer_linked(make_lib):
     lib = make_lib(one(ANILIST), series("B", {ANILIST: 30002}))
     synced(lib)
@@ -215,3 +223,12 @@ def test_any_stored_snapshot_drops_the_note(make_lib):
     remote = RemoteEntry(ANILIST, MID[ANILIST], "CURRENT", 1, None, False, None, None)
     lib.state.trackers.set_snapshot("A", ANILIST, snapshot_record(remote, FETCHED))
     assert noted(lib) is None
+
+
+def test_the_same_note_again_changes_nothing(make_lib):
+    lib = make_lib(one(ANILIST))
+    note(lib, LATER)
+    ids = {MID[ANILIST]}
+    assert lib.state.trackers.set_not_on_list(ANILIST, ids, ids, LATER) is False
+    assert lib.state.trackers.set_not_on_list(ANILIST, set(), set(), LATER) is True
+    assert lib.state.trackers.set_not_on_list(ANILIST, set(), set(), LATER) is False

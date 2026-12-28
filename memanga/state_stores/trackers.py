@@ -303,13 +303,13 @@ class TrackerStore(StateDomain):
             )
 
     def set_not_on_list(
-        self, provider: str, missing: Iterable[int], linked: Iterable[int], when: str
+        self, provider: str, missing: Iterable[int], keep: Iterable[int], when: str
     ) -> bool:
         """Note that a whole read of the list at ``when`` (an ISO time with
         a zone) did not hold the series ``missing``. What was noted for a
-        series not in ``linked`` is dropped. Returns False (and stores
-        nothing) when ``provider`` is not connected. Marks the state
-        dirty."""
+        series not in ``keep`` is dropped. Returns whether that changed
+        anything, and then marks the state dirty; an account that is not
+        connected stores nothing."""
         check_provider(provider)
         if _iso(when) is None:
             raise ValueError("when must be an ISO time with a zone")
@@ -317,9 +317,11 @@ class TrackerStore(StateDomain):
             block = _accounts(data).get(provider)
             if not _is_account(block):
                 return False
-            keep = {str(media_id) for media_id in linked}
-            noted = {k: v for k, v in _absences(block).items() if k in keep}
+            kept = {str(media_id) for media_id in keep}
+            noted = {k: v for k, v in _absences(block).items() if k in kept}
             noted.update((str(media_id), when) for media_id in missing)
+            if noted == block.get(NOT_ON_LIST_KEY, {}):
+                return False
             if noted:
                 block[NOT_ON_LIST_KEY] = noted
             else:

@@ -2257,6 +2257,7 @@ def link(
             target = _entry_of(new_manga, title)
             assert target is not None
             set_binding(target, provider, media_id)
+            state.trackers.clear_not_on_list(provider, media_id)
             record = _raw_snapshot(state, title, provider)
             if record is not None and (
                 not isinstance(record, dict) or record.get("media_id") != media_id

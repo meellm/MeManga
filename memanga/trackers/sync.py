@@ -1881,26 +1881,29 @@ class SyncResult:
     drained: DrainResult
 
 
-def _note_not_on_list(
-    library: Dict[str, Dict[str, Any]], store: Any, plan: SyncPlan
-) -> None:
-    """Note the linked series the plan's read did not find on a list, on
-    the connection that was read."""
+def note_not_on_list(config: Any, state: Any, plan: SyncPlan) -> bool:
+    """Note the linked series the plan's read did not find on a list, and
+    drop the note of those it found, on the connection that was read.
+    Returns whether a note changed; the state is not saved here."""
+    library = _library(config)
+    changed = False
     for provider, connection in plan.connections.items():
-        block = store.get_account(provider)
-        if block is None or block.get("connection_id") != connection:
+        if not _same_connection(state, provider, connection):
             continue
         links = {t: manga_bindings(e).get(provider) for t, e in library.items()}
+        missing: Set[int] = set()
+        found: Set[int] = set()
+        for (title, name), entry in plan.entries.items():
+            media_id = links.get(title)
+            if name != provider or media_id is None:
+                continue
+            if media_id == plan.links.get((title, name)):
+                (missing if entry is None else found).add(media_id)
         linked = {media_id for media_id in links.values() if media_id is not None}
-        missing = {
-            links[title]
-            for (title, name), entry in plan.entries.items()
-            if name == provider
-            and entry is None
-            and links.get(title) is not None
-            and links[title] == plan.links.get((title, name))
-        }
-        store.set_not_on_list(provider, missing, linked, _iso(plan.fetched_at))
+        changed |= state.trackers.set_not_on_list(
+            provider, missing, linked - found, _iso(plan.fetched_at)
+        )
+    return changed
 
 
 def apply(
@@ -1965,7 +1968,7 @@ def apply(
         store.set_snapshot(
             title, provider, snapshot_record(entry, _iso(plan.fetched_at))
         )
-    _note_not_on_list(library, store, plan)
+    note_not_on_list(config, state, plan)
     pulled: List[SyncRow] = []
     if pull:
         for row in plan.pull:
