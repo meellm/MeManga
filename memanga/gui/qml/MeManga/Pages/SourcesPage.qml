@@ -21,40 +21,6 @@ Item {
     readonly property Item initialFocusItem: null
     readonly property SourcesViewModel vm: App.sources
 
-    // The grid's header: the page's top padding and SourcesTop.
-    component PageTop: Column {
-        id: pageTop
-
-        required property Scheme pal
-        required property SourcesViewModel vm
-        readonly property TextField filterField: top.filterField
-        readonly property SourcesTop sourcesTop: top
-
-        signal gridEntered()
-
-        objectName: "pageColumn"
-
-        Item {
-            width: 1
-            height: Metrics.pagePadTop
-        }
-
-        Item {
-            width: 1
-            height: 22
-        }
-
-        SourcesTop {
-            id: top
-
-            objectName: "sourcesTop"
-            width: pageTop.width
-            pal: pageTop.pal
-            vm: pageTop.vm
-            onGridEntered: pageTop.gridEntered()
-        }
-    }
-
     // The reason a control or a text field took the focus; other items
     // have none (undefined). Untyped: the focus item may be any of them.
     function focusReasonOf(item) {
@@ -270,25 +236,16 @@ Item {
             Keys.onReturnPressed: root.flipCurrent()
             Keys.onEnterPressed: root.flipCurrent()
             Keys.onPressed: event => {
-                if (!ownsKeys || count === 0)
-                    return
                 const page = columns * Math.max(1, Math.floor(height * Metrics.pageStepFactor / cellHeight))
-                switch (event.key) {
-                case Qt.Key_PageDown:
-                    moveTo(currentIndex + page)
-                    break
-                case Qt.Key_PageUp:
-                    moveTo(currentIndex - page)
-                    break
-                case Qt.Key_Home:
-                    moveTo(0)
-                    break
-                case Qt.Key_End:
-                    moveTo(count - 1)
-                    break
-                default:
+                const target = {
+                    [Qt.Key_Home]: 0,
+                    [Qt.Key_End]: count - 1,
+                    [Qt.Key_PageUp]: currentIndex - page,
+                    [Qt.Key_PageDown]: currentIndex + page
+                }[event.key]
+                if (!ownsKeys || count === 0 || target === undefined)
                     return
-                }
+                moveTo(target)
                 event.accepted = true
             }
             // The current tile stays in view while the grid has the keys.
@@ -311,7 +268,7 @@ Item {
                 pal: root.pal
             }
 
-            header: PageTop {
+            header: SourcesPageTop {
                 width: grid.pageWidth
                 pal: root.pal
                 vm: root.vm
