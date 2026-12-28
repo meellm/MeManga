@@ -184,6 +184,19 @@ def test_threshold_marks_earlier_chapters_read_elsewhere(controller, new):
     assert "external_threshold" not in controller.config.get("manga")[0]
 
 
+def test_a_labelled_chapter_read_elsewhere_is_left_out(new):
+    check = {"results": [{"manga": {"title": TITLE, "external_threshold": "3"},
+                          "chapters": _chapters("2 Part 1", "2.5", "3", "Chapter 4")}]}
+    new.leave_out_read_elsewhere(check)
+    assert [c.number for c in check["results"][0]["chapters"]] == ["3", "Chapter 4"]
+
+
+def test_the_readers_own_lookup_keeps_its_chapters(new):
+    result = {"manga": {"title": TITLE, "external_threshold": "3"}, "chapters": _chapters("1", "3")}
+    new.leave_out_read_elsewhere({"request_id": "r1", "results": [result]})
+    assert [c.number for c in result["chapters"]] == ["1", "3"]
+
+
 def test_threshold_last_chapter_is_a_whole_number_when_it_is_one(controller, new):
     _library(controller, external_threshold="47")
     manga = controller.config.get("manga")[0]

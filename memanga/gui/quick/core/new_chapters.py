@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from ....chapters import format_chapter_value
+from ....chapters import chapter_sort_key, chapter_value, format_chapter_value
 
 
 class NewChapters:
@@ -79,6 +79,18 @@ class NewChapters:
             state.decrement_new_chapters(title)
         elif not failed:
             state.clear_new_chapters(title)
+
+    @staticmethod
+    def leave_out_read_elsewhere(check) -> None:
+        """Take the chapters below the "I'm on chapter N" a series was added
+        with out of a library check's results. A download asked for by hand
+        and the reader's own lookups keep them."""
+        if check.get("queue_all") or check.get("request_id") is not None:
+            return
+        for result in check.get("results", []):
+            stated = chapter_value(result["manga"].get("external_threshold"))
+            if stated is not None:
+                result["chapters"] = [c for c in result["chapters"] if chapter_sort_key(c.number) >= stated]
 
     def resolve_external_threshold(self, manga, threshold_raw, all_chapters) -> bool:
         """Walk cached chapters and mark anything below the user's stated
