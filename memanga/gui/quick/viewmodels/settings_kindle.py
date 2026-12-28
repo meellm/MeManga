@@ -70,9 +70,10 @@ RUNNING_WITH = {"login": "Signing in with the password from {}…",
 LOGIN, LOGGING_IN = "Check login", "Signing in…"
 SEND, SENDING = "Send test PDF", "Sending…"
 DETAILS = " (details in Notifications)"
+OUTDATED = "The settings changed during the test. Test again to check the new ones."
 ACCEPTED = "Test PDF accepted by the mail server"
 TEST_FAILED = "Email test failed"
-TONES = {"success": "accent", "error": "red"}
+TONES = {"success": "accent", "error": "red", "info": "ink3"}
 NOTICE_MS = 10_000  # the settings page's long toast
 
 
@@ -111,6 +112,8 @@ class KindleSettings(QObject):
         tasks = getattr(controller, "tasks", None)
         self._scope = tasks.scope() if tasks is not None else None
         self._testing = ""
+        self._tested: kindle.TestInputs | None = None
+        self._saved_meanwhile = ""
         self._result = ("", "ink3")
         self._override = ""
         self._stored = ""  # kindle.stored_state, "" until the first answer
@@ -140,7 +143,8 @@ class KindleSettings(QObject):
         if self._scope is not None:
             self._scope.reset()
         password = self._store_next if self._store_next is not None else self._storing
-        self._storing = self._store_next = None
+        self._storing = self._store_next = self._tested = None
+        self._saved_meanwhile = ""
         kindle.take_typed()
         if password is None:
             return
@@ -236,25 +240,41 @@ class KindleSettings(QObject):
         settings, scope = self._settings(), self._scope
         if self._testing or settings is None or scope is None:
             return
-        typed = settings.secret("app_password")
-        if not typed.strip():
-            # Saved a moment ago and still on its way to the keyring.
-            typed = self._store_next or self._storing or ""
-        inputs, problem, key = kindle.test_inputs(
-            settings.draft(), typed, need_kindle=action == "send",
-            override_of=self._override_of)
+        self._saved_meanwhile = ""
+        inputs, problem, key = self._inputs(settings, action)
         if inputs is None:
             self._result = (problem, "red")
             self._refresh()
             if key:
                 settings.fieldFocusRequested.emit(key)
             return
-        self._testing = action
+        self._testing, self._tested = action, inputs
         if inputs.stored:
             self._read_for_test(scope, action, inputs)
         else:
             register_secret(inputs.password)
             self._run_test(scope, action, inputs)
+
+    def _inputs(self, settings: Any, action: str) -> tuple[kindle.TestInputs | None, str, str]:
+        """What a test started now would use (:func:`kindle.test_inputs`). A
+        save empties the password field; what it saved still counts."""
+        typed = settings.secret("app_password")
+        if not typed.strip():
+            # Saved a moment ago and still on its way to the keyring.
+            typed = self._store_next or self._storing or self._saved_meanwhile
+        return kindle.test_inputs(settings.draft(), typed, need_kindle=action == "send",
+                                  override_of=self._override_of)
+
+    def _outdated(self, action: str) -> bool:
+        """Whether the test that just ended was about other values than the
+        present ones."""
+        settings, tested = self._settings(), self._tested
+        self._tested = None
+        if settings is None or tested is None:
+            return False
+        now = self._inputs(settings, action)[0]
+        self._saved_meanwhile = ""
+        return not kindle.same_test(tested, now, action)
 
     def _read_for_test(self, scope: TaskScope, action: str,
                        inputs: kindle.TestInputs) -> None:
@@ -270,7 +290,8 @@ class KindleSettings(QObject):
 
         def go_on(password: str) -> None:
             self._stored = "saved"
-            self._run_test(scope, action, dataclasses.replace(inputs, password=password))
+            self._tested = dataclasses.replace(inputs, password=password)
+            self._run_test(scope, action, self._tested)
 
         self._result = (READING, "ink3")
         self._refresh()
@@ -300,7 +321,7 @@ class KindleSettings(QObject):
 
     def _not_started(self) -> None:
         """The background worker has stopped: no answer will come."""
-        self._testing = ""
+        self._testing, self._tested, self._saved_meanwhile = "", None, ""
         self._result = ("", "ink3")
         self._refresh()
 
@@ -318,19 +339,16 @@ class KindleSettings(QObject):
 
     def _finish(self, action: str, error: BaseException | None) -> None:
         self._testing = ""
+        outdated = self._outdated(action)
         if isinstance(error, kindle.PasswordProblem):
             # No saved password to test with: said under the buttons only.
-            self._result = (str(error), "red")
-            self._tab_values = self._drafted()
-            self._refresh()
+            self._show_ended(*((OUTDATED, "ink3") if outdated else (str(error), "red")))
             settings = self._settings()
-            if settings is not None:
+            if settings is not None and not outdated:
                 settings.fieldFocusRequested.emit("app_password")
             return
-        text, kind = kindle.result_text(error, action)
-        self._result = (text, TONES[kind])
-        self._tab_values = self._drafted()
-        self._refresh()
+        text, kind = (OUTDATED, "info") if outdated else kindle.result_text(error, action)
+        self._show_ended(text, TONES[kind])
         controller = self._controller
         notifier = getattr(controller, "notifier", None)
         if error is None:
@@ -340,9 +358,15 @@ class KindleSettings(QObject):
             return
         # The type only: the server's reply is in the notification.
         logger.warning("The email test failed (%s)", type(error).__name__)
-        controller.toast(text + DETAILS, kind)
+        controller.toast(text if outdated else text + DETAILS, kind)
         if notifier is not None:
             notifier.error(TEST_FAILED, error)
+
+    def _show_ended(self, text: str, tone: str) -> None:
+        """The text under the buttons once a test has ended, until a value changes."""
+        self._result = (text, tone)
+        self._tab_values = self._drafted()
+        self._refresh()
 
     def _notice(self, config: Any) -> str:
         """After a save: a typed password starts its way to the keyring.
@@ -357,6 +381,8 @@ class KindleSettings(QObject):
         keyring's window. An earlier call still unanswered would refuse it at
         once, so that one's end comes first. Stored on the GUI thread instead,
         it gets the short default wait only."""
+        if self._testing:
+            self._saved_meanwhile = password
         if self._storing is not None:
             # One at a time, in the order saved: the newer one replaces it.
             self._store_next = password
