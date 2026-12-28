@@ -20,6 +20,7 @@ from memanga.gui.quick.reader.layout import Anchor
 from memanga.gui.quick.reader.online import READS_ONLINE, OnlineReading
 from memanga.gui.quick.reader.position import Saved
 from memanga.gui.quick.reader.session import FAILED, OPEN, OPENING, ReaderSession
+from memanga.gui.quick.seams.read_online import OFFLINE
 from quick_fakes import FakeReadOnline
 from memanga.gui.quick.viewmodels import reader_online, reader_values
 from memanga.gui.quick.viewmodels.reader_values import ONLINE_RETRY, values
@@ -95,14 +96,36 @@ def test_the_opening_notice_counts_the_pages_as_they_arrive(make_session, online
     assert session.state == OPEN and len(session.pages) == 3
 
 
-@pytest.mark.parametrize("on, up", [(False, True), (True, False)])
-def test_setting_off_or_offline_ends_not_downloaded(make_session, online, quick_open, on, up):
-    online.seam.on, online.seam.up = on, up
+@pytest.mark.parametrize("up", [True, False])
+def test_with_the_setting_off_it_ends_not_downloaded(make_session, online, quick_open, up):
+    online.seam.on, online.seam.up = False, up
     session = _session(make_session, online)
     session.open(ONLINE_MANGA, TITLE, "4", entering=False)
     assert session.state == FAILED and session.online is False
     assert session.failure.startswith("Could not load chapter 4 images.")
     assert online.seam.opens == []
+
+
+def test_offline_it_says_so_until_the_network_is_back(make_session, online, quick_open):
+    online.seam.up = False
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    assert (session.state, session.failure) == (FAILED, OFFLINE)
+    assert session.retry() is True
+    assert (session.state, session.failure) == (FAILED, OFFLINE)
+    assert values(session)["messageText"] == f"{OFFLINE}\n\n{ONLINE_RETRY}"
+    online.seam.up = True
+    assert session.retry() is True
+    assert session.state == OPEN and len(session.pages) == 3
+
+
+def test_offline_a_chapter_without_an_address_ends_not_downloaded(make_session, state, online,
+                                                                  quick_open):
+    state.set_available_chapters(TITLE, [{"number": "4", "title": "", "source": "", "url": ""}])
+    online.seam.up = False
+    session = _session(make_session, online)
+    session.open(ONLINE_MANGA, TITLE, "4", entering=False)
+    assert session.failure.startswith("Could not load chapter 4 images.")
 
 
 def test_a_saved_copy_wins(make_session, library, online, quick_open):

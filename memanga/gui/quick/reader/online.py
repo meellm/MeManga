@@ -55,6 +55,12 @@ class OnlineReading:
             return None
         return listed_entries(state, series).get(str(chapter))
 
+    def offered(self, manga: dict | None, entry: dict | None) -> bool:
+        """Whether the seam is the one to answer for the chapter, with its
+        pages or with why there are none (the network is down)."""
+        return (self._seam is not None and manga is not None and entry is not None
+                and bool(self._seam.offered(manga, entry)))
+
     def can_read(self, manga: dict | None, entry: dict | None) -> bool:
         return (self._seam is not None and manga is not None and entry is not None
                 and bool(self._seam.can_read(manga, entry)))

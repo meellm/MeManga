@@ -37,7 +37,8 @@ removal queue.
 
 A chapter file that is there but gives no page says it may be damaged
 (``unreadable_text``); one that is not there says it may not have been
-downloaded (``missing_text``). R (``retry``) opens a chapter that failed
+downloaded (``missing_text``); one that would read online says that the
+network is down while it is. R (``retry``) opens a chapter that failed
 to open again, and an open chapter on disk with a failed page whose file
 changed since it was indexed (``chapter_signature``), at its place.
 """
@@ -268,10 +269,11 @@ class ReaderSession(QObject):
                     and controller.state.is_chapter_downloaded(self._series, str(chapter)))
 
     def _open_online(self, manga: dict) -> bool:
-        """Ask the seam for the chapter when it can be read online: the
-        session is opening until its first page (or a refusal) arrives."""
+        """Ask the seam for the chapter when it reads online: the session is
+        opening until its first page, or a refusal, arrives (offline: that
+        the network is down)."""
         entry = self._online.entry(self._controller.state, self._series, self.chapter)
-        if not self._online.can_read(manga, entry):
+        if not self._online.offered(manga, entry):
             return False
         self.online = True
         self.online_source = self._online.source(manga, entry)

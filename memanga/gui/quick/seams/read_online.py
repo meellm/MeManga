@@ -103,6 +103,8 @@ class ReadOnline(Protocol):
 
     def enabled(self) -> bool: ...
 
+    def offered(self, manga: dict, entry: dict) -> bool: ...
+
     def can_read(self, manga: dict, entry: dict) -> bool: ...
 
     def source_of(self, manga: dict, entry: dict) -> str: ...
@@ -153,10 +155,15 @@ class _Setting:
         network = getattr(self._controller, "network", None)
         return network is None or bool(network.is_online)
 
-    def can_read(self, manga: dict, entry: dict) -> bool:
+    def offered(self, manga: dict, entry: dict) -> bool:
+        """Whether the chapter reads online while the network is up; opened
+        without it, it answers ``OFFLINE``."""
         entry = entry if isinstance(entry, dict) else {}
         address = str(entry.get("url") or entry.get("source_url") or "").strip()
-        return bool(address) and self.enabled() and self.online()
+        return bool(address) and self.enabled()
+
+    def can_read(self, manga: dict, entry: dict) -> bool:
+        return self.offered(manga, entry) and self.online()
 
     def source_of(self, manga: dict, entry: dict) -> str:
         entry = entry if isinstance(entry, dict) else {}
