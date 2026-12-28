@@ -388,6 +388,22 @@ def test_chapters_read_elsewhere_are_not_new(controller, config, state, threshol
     assert found == ([f"Found {new} new chapters"] if new else [])
 
 
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+def test_a_check_begun_before_the_first_one_ended_counts_the_same(controller, config, state, mode):
+    entry = {"title": "M", "mode": mode, "source": "mock.test", "url": "u",
+             "external_threshold": "3"}
+    config.set("manga", [entry])
+    listed = [_chapter(n) for n in range(1, 6)]
+    asked = []
+    controller.worker.download_chapter = lambda **job: asked.append(job["chapter"].number)
+    for _ in range(2):
+        controller.on_check_complete({
+            "results": [{"manga": entry, "chapters": list(listed), "all_chapters": listed}],
+            "errors": []})
+        assert state.get_new_chapters("M") == 3
+    assert {"1", "2"}.isdisjoint(asked)
+
+
 def test_auto_mode_leaves_what_was_read_elsewhere(controller, config, state):
     entry = {"title": "M", "mode": "auto", "source": "mock.test", "url": "u",
              "external_threshold": "3"}
