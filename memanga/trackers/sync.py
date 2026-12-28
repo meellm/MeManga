@@ -1881,6 +1881,28 @@ class SyncResult:
     drained: DrainResult
 
 
+def _note_not_on_list(
+    library: Dict[str, Dict[str, Any]], store: Any, plan: SyncPlan
+) -> None:
+    """Note the linked series the plan's read did not find on a list, on
+    the connection that was read."""
+    for provider, connection in plan.connections.items():
+        block = store.get_account(provider)
+        if block is None or block.get("connection_id") != connection:
+            continue
+        links = {t: manga_bindings(e).get(provider) for t, e in library.items()}
+        linked = {media_id for media_id in links.values() if media_id is not None}
+        missing = {
+            links[title]
+            for (title, name), entry in plan.entries.items()
+            if name == provider
+            and entry is None
+            and links.get(title) is not None
+            and links[title] == plan.links.get((title, name))
+        }
+        store.set_not_on_list(provider, missing, linked, _iso(plan.fetched_at))
+
+
 def apply(
     config: Any,
     state: Any,
@@ -1908,7 +1930,8 @@ def apply(
     stop leaves the series not yet started ``waiting``, with no attempt
     counted.
 
-    The fetched entries are stored; with ``pull``, the progress here is
+    The fetched entries are stored, and which linked series are not on
+    the list; with ``pull``, the progress here is
     raised (``read_elsewhere_upto``, which marks the cached chapter
     list read elsewhere: never downloads, mode, sources, status or the
     last chapter); with ``push``, the push rows are marked (``after the
@@ -1942,6 +1965,7 @@ def apply(
         store.set_snapshot(
             title, provider, snapshot_record(entry, _iso(plan.fetched_at))
         )
+    _note_not_on_list(library, store, plan)
     pulled: List[SyncRow] = []
     if pull:
         for row in plan.pull:
