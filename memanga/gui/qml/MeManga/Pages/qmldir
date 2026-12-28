@@ -51,6 +51,7 @@ HistoryHeader 1.0 downloading/HistoryHeader.qml
 HistoryList 1.0 downloading/HistoryList.qml
 HistoryRow 1.0 downloading/HistoryRow.qml
 SourcesTop 1.0 sources/SourcesTop.qml
+SourcesPageTop 1.0 sources/SourcesPageTop.qml
 ActiveSourcesCard 1.0 sources/ActiveSourcesCard.qml
 ActiveSourceRow 1.0 sources/ActiveSourceRow.qml
 ActiveSourceMenu 1.0 sources/ActiveSourceMenu.qml

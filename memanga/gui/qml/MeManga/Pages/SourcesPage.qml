@@ -21,40 +21,6 @@ Item {
     readonly property Item initialFocusItem: null
     readonly property SourcesViewModel vm: App.sources
 
-    // The grid's header: the page's top padding and SourcesTop.
-    component PageTop: Column {
-        id: pageTop
-
-        required property Scheme pal
-        required property SourcesViewModel vm
-        readonly property TextField filterField: top.filterField
-        readonly property SourcesTop sourcesTop: top
-
-        signal gridEntered()
-
-        objectName: "pageColumn"
-
-        Item {
-            width: 1
-            height: Metrics.pagePadTop
-        }
-
-        Item {
-            width: 1
-            height: 22
-        }
-
-        SourcesTop {
-            id: top
-
-            objectName: "sourcesTop"
-            width: pageTop.width
-            pal: pageTop.pal
-            vm: pageTop.vm
-            onGridEntered: pageTop.gridEntered()
-        }
-    }
-
     // The reason a control or a text field took the focus; other items
     // have none (undefined). Untyped: the focus item may be any of them.
     function focusReasonOf(item) {
@@ -82,6 +48,7 @@ Item {
     // Flips the current tile's switch (Space and Enter in the grid).
     function flipCurrent() {
         const tile = grid.currentTile
+        grid.showCurrent()
         if (tile && tile.canToggle)
             root.vm.setOn(tile.domain, !tile.on)
     }
@@ -230,6 +197,25 @@ Item {
             readonly property var pageTop: headerItem
             readonly property HeaderAnchor keepsHeaderStill: HeaderAnchor { view: grid }
 
+            function showCurrent() {
+                if (count > 0)
+                    positionViewAtIndex(Math.max(0, currentIndex), GridView.Contain)
+            }
+            function moveBack(index) {
+                currentIndex = Math.max(0, index)
+                if (index <= 0)
+                    scroller.scrollToTop()
+                else
+                    showCurrent()
+            }
+            function moveOn(index) {
+                currentIndex = Math.min(count - 1, index)
+                if (index >= count - 1)
+                    scroller.scrollBy(scroller.maxContentY)
+                else
+                    showCurrent()
+            }
+
             objectName: "sourcesGrid"
             // One cell gap wider than the page: the last column's gap falls
             // outside it.
@@ -254,14 +240,27 @@ Item {
             Keys.onSpacePressed: root.flipCurrent()
             Keys.onReturnPressed: root.flipCurrent()
             Keys.onEnterPressed: root.flipCurrent()
+            Keys.onPressed: event => {
+                const page = columns * Math.max(1, Math.floor(height * Metrics.pageStepFactor / cellHeight))
+                const move = {
+                    [Qt.Key_Home]: () => moveBack(0),
+                    [Qt.Key_End]: () => moveOn(count - 1),
+                    [Qt.Key_PageUp]: () => moveBack(currentIndex - page),
+                    [Qt.Key_PageDown]: () => moveOn(currentIndex + page)
+                }[event.key]
+                if (!ownsKeys || count === 0 || !move)
+                    return
+                move()
+                event.accepted = true
+            }
             // The current tile stays in view while the grid has the keys.
             onCurrentIndexChanged: {
                 if (ownsKeys)
-                    positionViewAtIndex(currentIndex, GridView.Contain)
+                    showCurrent()
             }
             onOwnsKeysChanged: {
-                if (ownsKeys && count > 0)
-                    positionViewAtIndex(Math.max(0, currentIndex), GridView.Contain)
+                if (ownsKeys)
+                    showCurrent()
             }
 
             // At the page's edge, not the centred grid's. The anchors
@@ -274,7 +273,7 @@ Item {
                 pal: root.pal
             }
 
-            header: PageTop {
+            header: SourcesPageTop {
                 width: grid.pageWidth
                 pal: root.pal
                 vm: root.vm
