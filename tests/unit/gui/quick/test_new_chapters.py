@@ -81,6 +81,30 @@ def test_a_download_read_elsewhere_leaves_the_badge(controller, mode, left):
     assert controller.state.get_new_chapters(TITLE) == left
 
 
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+@pytest.mark.parametrize("asked, badge, found, during, after", [
+    ({}, 3, ["1", "5", "6", "7"], 3, 0),
+    ({}, 0, ["1", "5", "6"], 2, 0),
+    ({}, 9, ["5", "6"], 9, 7),
+    ({"retry_failed": True}, 3, ["1"], 3, 3),
+    ({"retry_failed": True}, 3, ["5"], 3, 2),
+], ids=["all", "all, never checked", "a range", "retry one read elsewhere", "retry a new one"])
+def test_a_download_asked_for_counts_only_what_was_not_read_elsewhere(
+        controller, mode, asked, badge, found, during, after):
+    _library(controller, mode)
+    manga = controller.config.get("manga")[0]
+    controller.state.mark_external_chapter(TITLE, "1")
+    controller.state.set_new_chapters(TITLE, badge)
+    controller._handle_check_complete({"queue_all": True, **asked, "results": [
+        {"manga": manga, "chapters": _chapters(*found), "all_chapters": []}]})
+    assert controller.state.get_new_chapters(TITLE) == during
+    controller.new_chapters.register_new_chapter_batch(TITLE, [f"{TITLE}:{n}" for n in found])
+    for number in found:
+        controller.batches.on_download_complete(
+            {"title": TITLE, "chapter": number, "task_id": f"{TITLE}:{number}"})
+    assert controller.state.get_new_chapters(TITLE) == after
+
+
 # ── register and settle ─────────────────────────────────────────────
 
 def test_auto_batch_clears_the_badge_when_all_members_saved(controller, new):

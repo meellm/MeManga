@@ -57,6 +57,7 @@ class NewChapters:
             return
 
         state = self._state_of()
+        counted = not state.is_external_chapter(title, (task_id or "").removeprefix(f"{title}:"))
         batch = self._new_chapter_batches.get(title)
         if batch:
             if not task_id or task_id not in batch["pending"]:
@@ -64,7 +65,7 @@ class NewChapters:
             batch["pending"].remove(task_id)
             if failed:
                 batch["failed"].add(task_id)
-            else:
+            elif counted:
                 state.decrement_new_chapters(title)
             if batch["pending"]:
                 return
@@ -74,7 +75,7 @@ class NewChapters:
                 state.clear_new_chapters(title)
             return
 
-        if state.is_external_chapter(title, (task_id or "").removeprefix(f"{title}:")):
+        if not counted:
             return
 
         # Non-batch fallback: manual downloads are one-offs; auto paths
@@ -92,14 +93,31 @@ class NewChapters:
         if check.get("queue_all") or check.get("request_id") is not None:
             return
         for result in check.get("results", []):
-            manga = result["manga"]
-            marked = set(self._state_of().get_external_chapters(manga.get("title", "")))
-            stated = chapter_value(manga.get("external_threshold"))
-            result["chapters"] = [
-                c for c in result["chapters"]
-                if str(c.number) not in marked
-                and (stated is None or chapter_sort_key(c.number) >= stated)
-            ]
+            result["chapters"] = self._not_read_elsewhere(result["manga"], result["chapters"])
+
+    def _not_read_elsewhere(self, manga, chapters) -> list:
+        marked = set(self._state_of().get_external_chapters(manga.get("title", "")))
+        stated = chapter_value(manga.get("external_threshold"))
+        return [
+            c for c in chapters
+            if str(c.number) not in marked
+            and (stated is None or chapter_sort_key(c.number) >= stated)
+        ]
+
+    def count_found(self, manga, chapters, check) -> None:
+        """Set the badge to the ``chapters`` a check found. A download asked
+        for by hand finds what it will fetch: it never lowers the badge (each
+        saved chapter does), and only raises it for chapters not read
+        elsewhere. "Retry failed" leaves it alone."""
+        state, title = self._state_of(), manga.get("title", "")
+        count = len(chapters)
+        if check.get("queue_all"):
+            if check.get("retry_failed"):
+                return
+            count = max(len(self._not_read_elsewhere(manga, chapters)),
+                        state.get_new_chapters(title))
+        if count > 0:
+            state.set_new_chapters(title, count)
 
     def resolve_external_threshold(self, manga, threshold_raw, all_chapters) -> bool:
         """Walk cached chapters and mark anything below the user's stated
