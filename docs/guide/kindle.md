@@ -216,6 +216,9 @@ keyring. Answer that window and the password goes into the keyring. If you
 cancel it, close MeManga or do not answer within two minutes, the password is
 saved as plain text in `config.yaml` instead.
 
+**Check login** and **Send test PDF** use the saved password. When the
+keyring is locked, they too wait up to two minutes for you to unlock it.
+
 You can supply the password from outside instead, which suits servers and
 containers. Set one of these environment variables, not both:
 

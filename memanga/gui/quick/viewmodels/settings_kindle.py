@@ -4,7 +4,8 @@ PDF) run in the background with the values as typed. The values
 themselves live in the settings draft; this view-model follows it.
 
 The app password is never published: tests read the typed one through
-``settings.secret`` and the saved one in the background. A typed one is
+``settings.secret`` and the saved one in the background, before they start:
+the read may wait for the person to answer the keyring's window. A typed one is
 stored in the background after a save, one at a time, and may wait there
 for the person to answer the keyring's window; until that has ended the
 tab holds it and tests use it. No log line, toast or
@@ -18,6 +19,7 @@ and stores a password still on its way.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import weakref
 from typing import Any, Callable
@@ -33,6 +35,7 @@ from ....output import register_secret
 from ..core import settings_kindle as kindle
 from ..core.errors import summarize_error
 from ..core.guard import guarded
+from ..core.tasks import TaskScope
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -59,6 +62,8 @@ UNREAD_HINT = ("An app password from your mail provider, not your account passwo
                "unlock it, or type the password here.")
 SAVING_HINT = ("Saving the app password. If the system asks about its keyring, answer that "
                "window to finish.")
+READING = ("Reading the saved app password. If the system asks about its keyring, answer that "
+           "window to go on.")
 RUNNING = {"login": "Signing in…", "send": "Sending the test PDF…"}
 RUNNING_WITH = {"login": "Signing in with the password from {}…",
                 "send": "Sending the test PDF with the password from {}…"}
@@ -110,7 +115,6 @@ class KindleSettings(QObject):
         self._override = ""
         self._stored = ""  # kindle.stored_state, "" until the first answer
         self._attached = self._asked = False
-        self._look = kindle.KeyringLook()
         self._tab_values: dict = {}
         self._values = self._compute()
         settings.changed.connect(self._refresh)
@@ -219,26 +223,18 @@ class KindleSettings(QObject):
         if self._asked or config is None or self._scope is None:
             return
         self._asked = True
-        stored_of, look = self._stored_of, self._look
-
-        def work() -> str:
-            try:
-                return kindle.stored_state(config, stored_of)
-            finally:
-                look.end()
-
-        look.begin()
-        self._scope.run(work, self._stored_read)
+        stored_of = self._stored_of
+        self._scope.run(lambda: kindle.stored_state(config, stored_of), self._stored_read)
 
     def _stored_read(self, state: Any) -> None:
-        # A save that stored a typed password meanwhile stays "saved".
+        # "saved" since then, by a save or a mail test's own read, stays.
         if self._stored != "saved":
             self._stored = str(state)
         self._refresh()
 
     def _start(self, action: str) -> None:
-        settings = self._settings()
-        if self._testing or settings is None or self._scope is None:
+        settings, scope = self._settings(), self._scope
+        if self._testing or settings is None or scope is None:
             return
         typed = settings.secret("app_password")
         if not typed.strip():
@@ -253,40 +249,60 @@ class KindleSettings(QObject):
             if key:
                 settings.fieldFocusRequested.emit(key)
             return
-        if not inputs.stored:
+        self._testing = action
+        if inputs.stored:
+            self._read_for_test(scope, action, inputs)
+        else:
             register_secret(inputs.password)
-        login, send = self._login, self._send
-        config, stored_of, look = self._config(), self._stored_of, self._look
+            self._run_test(scope, action, inputs)
 
-        def password() -> str:
-            # On the worker: the saved one may wait for the keyring.
-            if not inputs.stored:
-                return inputs.password
-            look.wait()
+    def _read_for_test(self, scope: TaskScope, action: str,
+                       inputs: kindle.TestInputs) -> None:
+        """Read the saved password first, with time for the person to answer
+        the keyring's window; the test goes on with it, unless the tab was
+        closed meanwhile."""
+        config, stored_of = self._config(), self._stored_of
+
+        def work() -> str:
             found = kindle.read_stored(config, stored_of)
             register_secret(found)
             return found
 
+        def go_on(password: str) -> None:
+            self._stored = "saved"
+            self._run_test(scope, action, dataclasses.replace(inputs, password=password))
+
+        self._result = (READING, "ink3")
+        self._refresh()
+        failed = self._login_failed if action == "login" else self._send_failed
+        if not scope.run(work, go_on, failed, expected=(kindle.PasswordProblem,), waits=True):
+            self._not_started()
+
+    def _run_test(self, scope: TaskScope, action: str, inputs: kindle.TestInputs) -> None:
+        """Sign in or send on the pool, which closing the app waits for."""
+        login, send = self._login, self._send
         if action == "login":
             def work() -> Any:
-                secret = password()
-                return login(inputs.sender, inputs.server, inputs.port, secret,
+                return login(inputs.sender, inputs.server, inputs.port, inputs.password,
                              timeout=inputs.timeout, smtp_tls=inputs.tls)
+            done, failed = self._login_done, self._login_failed
         else:
             def work() -> Any:
-                secret = password()
                 return send(inputs.kindle, inputs.sender, inputs.server, inputs.port,
-                            secret, timeout=inputs.timeout, smtp_tls=inputs.tls)
-        self._testing = action
+                            inputs.password, timeout=inputs.timeout, smtp_tls=inputs.tls)
+            done, failed = self._send_done, self._send_failed
         running = (RUNNING_WITH[action].format(inputs.override) if inputs.override
                    else RUNNING[action])
         self._result = (running, "ink3")
         self._refresh()
-        expected = (kindle.PasswordProblem,)
-        if action == "login":
-            self._scope.run(work, self._login_done, self._login_failed, expected=expected)
-        else:
-            self._scope.run(work, self._send_done, self._send_failed, expected=expected)
+        if not scope.run(work, done, failed):
+            self._not_started()
+
+    def _not_started(self) -> None:
+        """The background worker has stopped: no answer will come."""
+        self._testing = ""
+        self._result = ("", "ink3")
+        self._refresh()
 
     def _login_done(self, _value: Any) -> None:
         self._finish("login", None)
@@ -350,8 +366,8 @@ class KindleSettings(QObject):
         store = self._store
 
         def work() -> str:
-            keyring_access.settled(kindle.SAVE_WAIT_S)
-            return store(password, wait=kindle.SAVE_WAIT_S)
+            keyring_access.settled(kindle.ANSWER_WAIT_S)
+            return store(password, wait=kindle.ANSWER_WAIT_S)
 
         started = (self._scope.run(work, self._store_done, self._store_failed, waits=True)
                    if self._scope is not None else 0)
