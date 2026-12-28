@@ -108,7 +108,7 @@ A series' page lists its chapters. Each row shows where the chapter stands:
 | Unread · on this device | On disk. **Read** opens it in the reader. |
 | Reading · page N of M | The chapter you are reading, with the page you were on. |
 | Read · on this device | You finished it in the reader. |
-| Read elsewhere | Marked as already read when you added the series. |
+| Read elsewhere | Marked as read when adding the series, importing a tracker list or syncing with a tracker. If saved locally, says **Read elsewhere · on this device**. |
 | Partial · N of M pages missing | Downloaded with some pages missing. **Retry** downloads it again. |
 | Download failed | The last download failed. **Retry** downloads it again. |
 
