@@ -280,6 +280,10 @@ def test_a_keyring_that_asks_by_itself_is_left_alone_after_a_refusal(monkeypatch
             silent()
     assert questions == ["k", "k"]
     assert (read(True), read(False)) == ("kept", "kept")
+    answers += [KeyringLocked("denied")]
+    with pytest.raises(keyring_access.KeyringFailed):
+        read(False)
+    assert keyring_access.refused(), "it asked although it was only to look"
 
 
 @pytest.mark.parametrize("change", [

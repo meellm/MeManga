@@ -194,8 +194,10 @@ def get_password(
     would ask the user first raises KeyringUnanswered without reading. A
     Secret Service that holds no collection yet is not read: reading it
     would ask the user to create one."""
+    asks = prompt
 
     def read() -> str | None:
+        nonlocal asks
         import keyring
 
         store = _first_store()
@@ -204,6 +206,7 @@ def get_password(
             return next((secret for secret in found if secret is not None), None)
         if not prompt and _would_ask(store):
             raise KeyringUnanswered("the keyring would ask first")
+        asks = prompt or store == "unsure"
         secret = keyring.get_password(service, key)
         if store != "ready":
             _state["refused"] = False
@@ -211,8 +214,8 @@ def get_password(
 
     try:
         return call(read, wait=wait)
-    except KeyringFailed:
-        if prompt:
+    except KeyringFailed as error:
+        if prompt or (asks and error.locked):
             _state["refused"] = True
         raise
 
