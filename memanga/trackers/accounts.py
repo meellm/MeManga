@@ -51,6 +51,7 @@ from .model import (
 )
 from .tokens import (
     TOKEN_FILE_NAME,
+    left_in_keyring_notice,
     Tokens,
     TokenStore,
     TokenStoreError,
@@ -327,7 +328,9 @@ def commit_connect(
     warnings: List[str] = []
     if plan.kind == SWITCH and plan._block is not None:
         try:
-            store.delete(provider, plan._block["connection_id"])
+            old = plan._block["connection_id"]
+            if not store.delete(provider, old, recorded=plan._block.get("token_store")):
+                warnings.append(left_in_keyring_notice(provider, old))
         except (TokenStoreError, ValueError):
             warnings.append(
                 f"The previous {label} sign-in could not be removed from the keyring."
@@ -379,13 +382,15 @@ class DisconnectResult:
     """``connected``: there was a connection. ``snapshots``: series whose
     sync details were dropped; ``pending`` how many of them had a queued
     update. ``links``: series linked to the provider; ``links_removed``
-    says whether they were unlinked."""
+    says whether they were unlinked. ``warnings``: what the user should
+    know, such as a sign-in that may still be in the keyring."""
 
     connected: bool
     snapshots: int
     links: int
     links_removed: bool
     pending: int = 0
+    warnings: Tuple[str, ...] = ()
 
 
 def disconnect(
@@ -405,17 +410,22 @@ def disconnect(
     granted at the provider until the user revokes it there.
 
     Raises DisconnectFailed, having changed nothing else, when the tokens
-    could not be removed; running it again finishes the job.
+    could not be removed; running it again finishes the job. A keyring
+    that cannot be opened does not stop it: ``warnings`` then says that the
+    sign-in may still be in there.
     """
     check_provider(provider)
     label = PROVIDER_LABELS[provider]
     store = token_store if token_store is not None else TokenStore(state.config_dir)
     block = state.trackers.get_account(provider)
+    warnings: List[str] = []
     if block is not None:
         try:
             connection_id = block.get("connection_id")
-            if valid_connection_id(connection_id):
-                store.delete(provider, connection_id)
+            if valid_connection_id(connection_id) and not store.delete(
+                provider, connection_id, recorded=block.get("token_store")
+            ):
+                warnings.append(left_in_keyring_notice(provider, connection_id))
             store.prune(provider)
         except TokenStoreError:
             raise DisconnectFailed(
@@ -440,7 +450,12 @@ def disconnect(
             config.update_manga(title, unlink)
         config.save()
     return DisconnectResult(
-        block is not None, snapshots, len(titles), forget_links, pending
+        block is not None,
+        snapshots,
+        len(titles),
+        forget_links,
+        pending,
+        tuple(warnings),
     )
 
 

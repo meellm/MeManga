@@ -368,7 +368,12 @@ def test_disconnect_asks_first(qapp):
     close(made)
 
 
-def test_a_save_that_outlives_its_dialog_ends_in_a_toast(qapp):
+@pytest.mark.parametrize("left, toast", [
+    (False, ("AniList disconnected.", "success")),
+    (True, ("AniList disconnected, but its old sign-in may still be in the system keyring. "
+            "To revoke access, remove MeManga in your AniList account settings.", "warning")),
+])
+def test_a_save_that_outlives_its_dialog_ends_in_a_toast(qapp, left, toast):
     made = make(qapp, blocks={"anilist": connected()})
     made.vm.disconnectAccount("anilist")
     made.flow.disconnect()
@@ -383,9 +388,10 @@ def test_a_save_that_outlives_its_dialog_ends_in_a_toast(qapp):
     assert (row["connectLabel"], row["disconnectShown"]) == ("", False)
     made.accounts.blocks.pop("anilist")
     made.events.publish(TS.EVENT_ACCOUNTS_CHANGED,
-                        {"provider": "anilist", "change": "disconnected"})
+                        {"provider": "anilist", "change": "disconnected",
+                         "sign_in_left": left})
     made.deliver()
-    assert made.toasts[-1] == ("AniList disconnected.", "success")
+    assert made.toasts[-1] == toast
     assert rows(made)["anilist"]["state"] == "off"
     close(made)
 

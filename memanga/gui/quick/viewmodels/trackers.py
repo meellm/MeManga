@@ -350,6 +350,8 @@ class TrackersViewModel(QObject):
             self._pending.discard(provider)
             if data.get("change") == "failed":
                 self._toast(TT.failed_save_toast(data), "error")
+            elif data.get("sign_in_left"):
+                self._toast(TT.sign_in_left_toast(provider), "warning")
             else:
                 self._toast(TT.changed_toast(provider, data.get("change")), "success")
         self.refresh()

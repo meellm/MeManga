@@ -580,6 +580,8 @@ def _disconnect(args) -> int:
         )
         if result.pending:
             cli.console.print(f"Dropped {_plural(result.pending, 'queued update')}.")
+        for warning in result.warnings:
+            _warn(warning)
         cli.console.print(
             f"To revoke access, remove MeManga in your {label} account settings."
         )

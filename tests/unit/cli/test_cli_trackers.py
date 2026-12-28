@@ -480,6 +480,27 @@ def test_disconnect_removes_the_sign_in_and_keeps_links(run_cli, cfg_dir, net, k
     assert Config(cfg_dir).get("manga")[0]["trackers"] == {"anilist": {"id": 9}}
 
 
+def test_disconnect_says_when_the_sign_in_may_be_left(run_cli, cfg_dir, net, keyring,
+                                                      tmp_path, capsys, monkeypatch):
+    set_client(run_cli)
+    assert connect_anilist(run_cli, net, tmp_path) == 0
+    cid = state_data(cfg_dir)["trackers"]["anilist"]["connection_id"]
+    capsys.readouterr()
+
+    def closed(service, key):
+        raise RuntimeError("backend detail")
+    monkeypatch.setattr(keyring, "get_password", closed)
+    monkeypatch.setattr(keyring, "delete_password", closed)
+    assert run_cli("tracker", "disconnect", "anilist", "--yes") == 0
+    got = capsys.readouterr()
+    said = " ".join((got.out + got.err).split())
+    assert "Disconnected from AniList." in said
+    assert "The old AniList sign-in may still be in the system keyring" in said
+    assert f"tracker:anilist:{cid[:8]}." in said
+    assert cid not in said and "backend detail" not in said
+    assert "To revoke access" in got.out
+
+
 def test_disconnect_forget_links(run_cli, cfg_dir, net, tmp_path, capsys):
     set_client(run_cli)
     assert connect_anilist(run_cli, net, tmp_path) == 0

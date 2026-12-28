@@ -134,6 +134,19 @@ def plaintext_token_notice(path: Path) -> str:
     )
 
 
+def left_in_keyring_notice(provider: str, connection_id: str) -> str:
+    """What to tell the user after :meth:`TokenStore.delete` returned
+    False. The start of the connection id names the entries: the id is
+    forgotten with the connection."""
+    entries = f"tracker:{provider}:{_check_connection(connection_id)[:8]}"
+    return (
+        f"The old {PROVIDER_LABELS[provider]} sign-in may still be in the system "
+        "keyring, which could not be opened. MeManga no longer uses it. To delete "
+        f'it, unlock the keyring and delete the "{KEYRING_SERVICE}" entries for '
+        f"{entries}."
+    )
+
+
 class _Unkept(Exception):
     """The keyring did not give back what was written."""
 
@@ -514,10 +527,15 @@ class TokenStore:
 
     # ── Removing ───────────────────────────────────────────────────────
 
-    def delete(self, provider: str, connection_id: str) -> None:
+    def delete(
+        self, provider: str, connection_id: str, *, recorded: Optional[str] = None
+    ) -> bool:
         """Remove the connection's tokens from the file and the keyring.
         Other connections are not touched. Raises TokenStoreError when a
-        token is still readable afterwards."""
+        token is still readable afterwards. Returns False when one may
+        still be in the keyring: ``recorded`` (see :meth:`location`) says
+        it was put there, and the keyring could not be read afterwards;
+        tell the user with :func:`left_in_keyring_notice`."""
         check_provider(provider)
         _check_connection(connection_id)
         with self._lock:
@@ -528,7 +546,10 @@ class TokenStore:
                 if connections[connection_id].get("provider") == provider:
                     del connections[connection_id]
                     self._write_file(connections, provider)
-            self._keyring_delete(provider, connection_id, verify=True, asks=not in_file)
+            gone = self._keyring_delete(
+                provider, connection_id, verify=True, asks=not in_file
+            )
+            return gone or in_file or recorded != KEYRING
 
     def prune(self, provider: str, keep: Optional[str] = None) -> int:
         """Remove the provider's records in the token file under any
@@ -564,11 +585,15 @@ class TokenStore:
 
     def _keyring_delete(
         self, provider: str, connection_id: str, *, verify: bool, asks: bool = True
-    ):
+    ) -> bool:
+        """Remove both entries. With ``verify`` each is read back: raises
+        TokenStoreError when one is still there, and returns whether every
+        read worked."""
         try:
             backend = self._backend(asks=asks)
         except Exception:
-            return
+            return False
+        gone = True
         for kind in (ACCESS, REFRESH):
             key = key_name(provider, connection_id, kind)
             _delete_quietly(backend, key)
@@ -576,8 +601,9 @@ class TokenStore:
                 continue
             try:
                 left = backend.get_password(KEYRING_SERVICE, key)
-            except Exception:
-                # Unreadable now is unreadable later too.
+            except Exception as e:
+                logger.debug("Keyring read-back failed (%s)", type(e).__name__)
+                gone = False
                 continue
             if left is not None:
                 raise TokenStoreError(
@@ -585,6 +611,7 @@ class TokenStore:
                     "from the system keyring",
                     provider=provider,
                 )
+        return gone
 
 
 def _delete_quietly(backend: Any, key: str) -> None:
