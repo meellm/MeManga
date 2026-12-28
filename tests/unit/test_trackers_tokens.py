@@ -430,6 +430,21 @@ def test_due_token_is_refreshed_and_stored_before_it_is_returned(tmp_path):
     assert refresh.calls == [OLD.refresh]
 
 
+@pytest.mark.parametrize("cleared", [True, False])
+def test_a_refresh_that_moves_to_the_file_remembers_what_it_left(tmp_path, cleared):
+    store, keyring = make_store(tmp_path)
+    store.save(MAL, CID_A, OLD)
+    keyring.fail_set = "all"
+
+    def refresh(_token, _budget):
+        keyring.fail_get = not cleared
+        return Grant(NEW, 3600)
+    assert refreshing(store, refresh, expires_at=1.0).access_token() == NEW.access
+    assert store.location(MAL, CID_A) == tokens.FILE
+    keyring.fail_get = True
+    assert store.delete(MAL, CID_A, recorded=tokens.FILE) is cleared
+
+
 def test_grant_without_refresh_token_keeps_the_current_one(tmp_path):
     store, _ = make_store(tmp_path)
     store.save(MAL, CID_A, OLD)

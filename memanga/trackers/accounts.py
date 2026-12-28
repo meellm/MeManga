@@ -297,7 +297,12 @@ def commit_connect(
     if plan.kind == SAME:
         assert plan._block is not None
         connection_id = plan._block["connection_id"]
-        location = store.save(provider, connection_id, verified.tokens)
+        location = store.save(
+            provider,
+            connection_id,
+            verified.tokens,
+            recorded=plan._block.get("token_store"),
+        )
         state.trackers.connect_account(
             provider, account.id, account.name, token_store=location, **details
         )

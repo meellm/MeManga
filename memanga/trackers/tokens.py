@@ -58,6 +58,7 @@ FILE = "file"
 
 ACCESS = "access"
 REFRESH = "refresh"
+LEFT_IN_KEYRING = "left_in_keyring"
 
 MAX_TOKEN_LENGTH = 8192
 # A token file larger than this is not one MeManga wrote.
@@ -396,7 +397,14 @@ class TokenStore:
 
     # ── Writing ────────────────────────────────────────────────────────
 
-    def save(self, provider: str, connection_id: str, tokens: Tokens) -> str:
+    def save(
+        self,
+        provider: str,
+        connection_id: str,
+        tokens: Tokens,
+        *,
+        recorded: Optional[str] = None,
+    ) -> str:
         """Store the connection's tokens, replacing its previous ones, and
         return ``KEYRING`` or ``FILE``.
 
@@ -407,6 +415,10 @@ class TokenStore:
         read back is kept (after a refresh the previous refresh token
         may no longer be accepted), so the stored sign-in may no longer
         work and connecting again may be needed.
+
+        ``recorded`` is where the previous tokens were stored. When that
+        is ``KEYRING``, the new ones went to the file and the old entries
+        could not be removed, the file remembers it for :meth:`delete`.
         """
         check_provider(provider)
         _check_connection(connection_id)
@@ -418,11 +430,19 @@ class TokenStore:
             in_file = data is not None and connection_id in data["connections"]
             if not in_file and self._keyring_save(provider, connection_id, tokens):
                 return KEYRING
-            self._write_record(data, provider, connection_id, tokens)
+            left = recorded == KEYRING
+            if data is not None and in_file:
+                left = LEFT_IN_KEYRING in data["connections"][connection_id]
+            self._write_record(data, provider, connection_id, tokens, left)
             if not in_file:
                 # The file wins on reading; the keyring entries only
                 # stay usable if the file is lost.
-                self._keyring_delete(provider, connection_id, verify=False)
+                try:
+                    gone = self._keyring_delete(provider, connection_id, verify=left)
+                except TokenStoreError:
+                    gone = False
+                if left and gone:
+                    self._write_record(data, provider, connection_id, tokens, False)
             return FILE
 
     def _keyring_save(self, provider: str, connection_id: str, tokens: Tokens) -> bool:
@@ -496,11 +516,14 @@ class TokenStore:
         provider: str,
         connection_id: str,
         tokens: Tokens,
+        left: bool,
     ) -> None:
         connections = dict(data["connections"]) if data is not None else {}
         record: Dict[str, Any] = {"provider": provider, ACCESS: tokens.access}
         if tokens.refresh is not None:
             record[REFRESH] = tokens.refresh
+        if left:
+            record[LEFT_IN_KEYRING] = True
         connections[connection_id] = record
         self._write_file(connections, provider)
 
@@ -533,23 +556,26 @@ class TokenStore:
         """Remove the connection's tokens from the file and the keyring.
         Other connections are not touched. Raises TokenStoreError when a
         token is still readable afterwards. Returns False when one may
-        still be in the keyring: ``recorded`` (see :meth:`location`) says
-        it was put there, and the keyring could not be read afterwards;
-        tell the user with :func:`left_in_keyring_notice`."""
+        still be in the keyring: ``recorded`` (see :meth:`location`) or the
+        file (see :meth:`save`) says it was put there, and the keyring
+        could not be read afterwards; tell the user with
+        :func:`left_in_keyring_notice`."""
         check_provider(provider)
         _check_connection(connection_id)
         with self._lock:
             data = self._read_file()
             in_file = data is not None and connection_id in data["connections"]
+            expected = recorded == KEYRING and not in_file
             if data is not None and in_file:
                 connections = dict(data["connections"])
+                expected = LEFT_IN_KEYRING in connections[connection_id]
                 if connections[connection_id].get("provider") == provider:
                     del connections[connection_id]
                     self._write_file(connections, provider)
             gone = self._keyring_delete(
-                provider, connection_id, verify=True, asks=not in_file
+                provider, connection_id, verify=True, asks=expected or not in_file
             )
-            return gone or in_file or recorded != KEYRING
+            return gone or not expected
 
     def prune(self, provider: str, keep: Optional[str] = None) -> int:
         """Remove the provider's records in the token file under any
@@ -826,7 +852,9 @@ class RefreshingTokens:
                 provider=self.provider,
             )
             try:
-                location = self._store.save(self.provider, self.connection_id, new)
+                location = self._store.save(
+                    self.provider, self.connection_id, new, recorded=KEYRING
+                )
                 kept = self._store.load(self.provider, self.connection_id)
             except TokenStoreError:
                 raise unsaved from None
