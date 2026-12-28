@@ -41,13 +41,8 @@ def _new_chapters(count: int) -> str:
     return f"{count} new {'chapter' if count == 1 else 'chapters'}"
 
 
-def _counts(title: str, state) -> tuple[int, int]:
-    """(read, total) chapters."""
-    return int(state.get_read_count(title)), int(state.get_available_chapter_count(title))
-
-
 def _meta(manga: dict, state) -> str:
-    read, total = _counts(_title(manga), state)
+    read, total = state.get_read_counts(_title(manga))
     source = primary_source(manga)
     if total == 0:
         return source
@@ -98,7 +93,7 @@ def hero(manga_list, state) -> dict | None:
         manga = candidates[0]
         title = _title(manga)
         chapter = _last_chapter(title, state)
-        read, total = _counts(title, state)
+        read, total = state.get_read_counts(title)
         position = _position(title, chapter, state)
         if position is not None:
             page, pages = position
@@ -116,9 +111,13 @@ def hero(manga_list, state) -> dict | None:
             newest, newest_created = manga, created
     if newest is None:
         return None
-    _read, total = _counts(_title(newest), state)
-    line = f"Not started{SEP}{_chapters(total)}" if total > 0 else "Not started"
-    return _hero_map(newest, state, EYEBROW_NEW, line, 0.0, BUTTON_START, "")
+    read, total = state.get_read_counts(_title(newest))
+    if read > 0:
+        line = f"{_chapters(read)} read"
+    else:
+        line = f"Not started{SEP}{_chapters(total)}" if total > 0 else "Not started"
+    progress = min(1.0, read / total) if total > 0 else 0.0
+    return _hero_map(newest, state, EYEBROW_NEW, line, progress, BUTTON_START, "")
 
 
 def _hero_map(manga: dict, state, eyebrow: str, line: str, progress: float,
@@ -133,7 +132,7 @@ def resume_target(manga: dict, state, chapter: str = "",
                   read_online: Any = None) -> tuple[str, str]:
     """Where resuming ``chapter`` goes: ("reader", chapter) when it is on
     disk or can be read online (``read_online``, the seam), else ("detail",
-    ""). Without a chapter (a series not started): the lowest downloaded
+    ""). Without a chapter (no reading position): the lowest downloaded
     chapter; else, read online, the first unread listed chapter (the first
     listed when all are read); else the series page."""
     title = _title(manga)
@@ -154,7 +153,9 @@ def resume_target(manga: dict, state, chapter: str = "",
     if downloaded:
         return "reader", min(downloaded, key=chapter_order_key)
     if listed:
-        read = {str(c) for c in state.get_read_chapters(title) or []}
+        read = {str(c) for chapters in (state.get_read_chapters(title),
+                                        state.get_external_chapters(title))
+                for c in chapters or []}
         numbers = sorted(listed, key=chapter_order_key)
         first = next((num for num in numbers if num not in read), numbers[0])
         if online(first):

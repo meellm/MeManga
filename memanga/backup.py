@@ -24,7 +24,7 @@ from datetime import datetime
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from .chapters import chapter_order_key
-from .trackers.mapping import MAX_PROGRESS, valid_progress
+from .trackers.mapping import MAX_PROGRESS, covered, mark_read_elsewhere, valid_progress
 from .trackers.model import LINKS_KEY, binding_problem, bindings_value, parse_bindings
 
 EXPORT_VERSION = 1
@@ -506,6 +506,7 @@ def merge_manga_state(local: Dict[str, Any], imported: Dict[str, Any]) -> Dict[s
             if v is not None]
     if upto:
         merged["read_elsewhere_upto"] = max(upto)
+        mark_read_elsewhere(merged, covered(local) | covered(imported))
 
     if "last_chapter" in imported or "last_chapter" in local:
         merged["last_chapter"] = _max_chapter(

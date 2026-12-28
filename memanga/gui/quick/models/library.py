@@ -44,6 +44,8 @@ def a11y_name(title: str, status_text: str, read: int, total: int, new: int) -> 
     name = f"{title}, {status_text}"
     if total > 0:
         name += f", read {read} of {total} chapters"
+    elif read > 0:
+        name += f", read {read} {'chapter' if read == 1 else 'chapters'}"
     if new > 0:
         name += f", {new} new"
     return name
@@ -60,9 +62,11 @@ def primary_source(manga: dict) -> str:
 
 
 def read_text(read: int, total: int) -> str:
-    """The list row's read column: "3/12 read"; "" when the total is
-    unknown."""
-    return f"{read}/{total} read" if total > 0 else ""
+    """The list row's read column: "3/12 read", or "3 read" when the total
+    is unknown; "" when nothing is known."""
+    if total > 0:
+        return f"{read}/{total} read"
+    return f"{read} read" if read > 0 else ""
 
 
 def _last_read(value) -> str | None:
@@ -80,8 +84,7 @@ def build_row(manga: dict, state) -> tuple:
     status = strings.status_key(manga.get("status"))
     label = strings.status_label(status)
     new = int(state.get_new_chapters(title))
-    read = int(state.get_read_count(title))
-    total = int(state.get_available_chapter_count(title))
+    read, total = state.get_read_counts(title)
     last = _last_read((state.get_reading_progress(title) or {}).get("last_chapter"))
     has_progress = total > 0
     progress = min(1.0, read / total) if has_progress else 0.0

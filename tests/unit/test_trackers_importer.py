@@ -591,6 +591,18 @@ def test_source_free_row(make_lib):
     assert state.library.get_progress("No Source Yet") == 12
 
 
+def test_a_removed_series_imported_again_has_its_listed_chapters_marked(make_lib):
+    lib = make_lib()
+    lib.state.set_available_chapters("Kept", [{"number": str(n)} for n in range(1, 21)])
+    lib.state.save()
+    apply(plan_for(lib, item(ANILIST, 61, "CURRENT", 12, titles=("Kept",))), lib)
+    _config, state = lib.reload()
+    assert state.get_read_counts("Kept") == (12, 20)
+    assert state.get_external_chapters("Kept") == [str(n) for n in range(1, 13)]
+    assert state.get_read_chapters("Kept") == [] and state.get_downloaded_chapters("Kept") == []
+    assert no_pending(state.get_manga_state("Kept"))
+
+
 def test_linking_changes_only_the_links_and_the_snapshot(matched):
     lib, plan = matched
     lib.state.set_last_chapter("Match Me", "12")

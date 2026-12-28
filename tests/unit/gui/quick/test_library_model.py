@@ -84,6 +84,30 @@ def test_build_row_fills_every_role(state):
     }
 
 
+def test_build_row_counts_chapters_read_elsewhere(state):
+    title = "Imported"
+    state.set_available_chapters(title, _chapters(*range(1, 21)))
+    state.library.raise_read_elsewhere_upto(title, 12)
+    state.set_new_chapters(title, 8)
+
+    row = _row({"title": title, "status": "reading"}, state)
+
+    assert (row["readText"], row["badge"]) == ("12/20 read", "8")
+    assert row["progress"] == pytest.approx(12 / 20)
+    assert row["a11yName"] == "Imported, Reading, read 12 of 20 chapters, 8 new"
+
+
+@pytest.mark.parametrize("upto, text, spoken", [
+    (12, "12 read", "Imported, Reading, read 12 chapters"),
+    (1, "1 read", "Imported, Reading, read 1 chapter"),
+    (0, "", "Imported, Reading"),
+])
+def test_build_row_read_elsewhere_without_a_list(state, upto, text, spoken):
+    state.library.raise_read_elsewhere_upto("Imported", upto)
+    row = _row({"title": "Imported", "status": "reading"}, state)
+    assert (row["readText"], row["a11yName"], row["hasProgress"]) == (text, spoken, False)
+
+
 def test_build_row_without_state(state):
     row = _row({"title": "Bare"}, state)
     assert row == {
@@ -238,4 +262,5 @@ def test_continue_chapter_role(state, status, chapter):
 def test_read_text(state):
     assert read_text(3, 12) == "3/12 read"
     assert read_text(0, 12) == "0/12 read"
-    assert read_text(3, 0) == ""
+    assert read_text(3, 0) == "3 read"
+    assert read_text(0, 0) == ""

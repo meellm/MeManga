@@ -121,16 +121,18 @@ class ReadingStore(StateDomain):
             return True
 
     def unmark_read(self, manga_title: str, chapter) -> None:
-        """Remove `chapter` from the per-manga read set (no-op if absent)."""
+        """Make `chapter` unread: remove it from the per-manga read set and
+        from the chapters read elsewhere (no-op if in neither). The
+        progress a tracker reported stays."""
         with self._backend._locked() as data:
             entry = data.get("manga", {}).get(manga_title)
             if not entry:
                 return
-            read_list = entry.get("read_chapters", [])
             ch = str(chapter)
-            if ch in read_list:
-                read_list.remove(ch)
-                self._backend._mark_dirty()
+            for key in ("read_chapters", "external_chapters"):
+                if ch in (entry.get(key) or []):
+                    entry[key].remove(ch)
+                    self._backend._mark_dirty()
 
     def is_read(self, manga_title: str, chapter) -> bool:
         """Whether `chapter` is in the per-manga read set."""
@@ -139,15 +141,3 @@ class ReadingStore(StateDomain):
     def get_read(self, manga_title: str) -> List[str]:
         """Chapters in the per-manga read set (a copy)."""
         return self._backend._entry_value(manga_title, "read_chapters", []) or []
-
-    def get_read_count(self, manga_title: str) -> int:
-        """Number of chapters read, without snapshotting the read list.
-
-        The Library page calls this per manga on every refresh (grid
-        cards + the header's read total), so it counts under the lock
-        instead of paying get_read()'s deep copy each time.
-        """
-        with self._backend._locked() as data:
-            return len(
-                data.get("manga", {}).get(manga_title, {}).get("read_chapters", []) or []
-            )

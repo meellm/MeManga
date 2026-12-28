@@ -1109,8 +1109,9 @@ def cmd_read(args):
     Writes the same per-chapter read set the desktop reader and the
     Library/Detail pages use. Marking read also clears the chapter's
     saved in-chapter position, as finishing it in the reader does;
-    unread only drops it from the read set. Files, download history
-    and the "continue reading" chapter are never changed.
+    unread only drops it from the read set and from the chapters read
+    elsewhere. Files, download history and the "continue reading"
+    chapter are never changed.
 
     Every CHAPTER is checked before anything is written, so one bad
     argument leaves the state untouched.
@@ -1128,6 +1129,8 @@ def cmd_read(args):
 
     title = found["title"]
     read_set = state.get_read_chapters(title)
+    if not mark_read:
+        read_set += state.get_external_chapters(title)
     downloaded = state.get_downloaded_chapters(title)
 
     if args.all:
@@ -1138,7 +1141,7 @@ def cmd_read(args):
                 console.print(f"[dim]No downloaded chapters of {_esc(title)} to mark read.[/dim]")
                 return None
         else:
-            chapters = sorted(read_set, key=chapter_sort_key)
+            chapters = sorted(dict.fromkeys(read_set), key=chapter_sort_key)
             if not chapters:
                 console.print(f"[dim]No chapters of {_esc(title)} are marked read.[/dim]")
                 return None

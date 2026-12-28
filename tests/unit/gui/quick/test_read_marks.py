@@ -5,6 +5,8 @@ menu marks one chapter or all up to it, or one unread again."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from memanga.gui.quick.core import read_marks
@@ -84,6 +86,42 @@ def test_nothing_unread_does_nothing(make_vm, controller, trackers, event_bus, e
     event_bus.poll()
     assert events == []
     assert make_vm(0, title="Claymore").property("canMarkAllRead") is False
+
+
+def test_chapters_read_elsewhere_are_left_alone(make_vm, controller, trackers, event_bus, events):
+    vm = make_vm(3)
+    for n in ("1", "2", "3"):
+        controller.state.mark_external_chapter(TITLE, n)
+    vm.refresh()
+    assert (vm.property("canMarkAllRead"), vm.property("unreadText")) == (False, "0 unread")
+    vm.markAllRead()
+    vm.act("3", "markPrevious")
+    controller.undo.flush()
+    event_bus.poll()
+    assert _read(controller, 3) == []
+    assert (controller.toasts.shown, trackers.finished, events) == ([], [], [])
+
+
+@pytest.mark.parametrize("mark", [lambda vm: vm.markAllRead(),
+                                  lambda vm: vm.act("5", "markPrevious")],
+                         ids=["all", "previous"])
+def test_only_unread_chapters_are_marked_and_told(make_vm, controller, trackers, mark):
+    vm = make_vm(5)
+    for n in ("1", "2"):
+        controller.state.mark_external_chapter(TITLE, n)
+    controller.state.mark_chapter_read(TITLE, "3")
+    vm.refresh()
+
+    mark(vm)
+    controller.toasts.act()
+    assert controller.toasts.shown[-1] == ("2 chapters are unread again.", "info")
+    assert _read(controller, 5) == ["3"]
+    assert controller.state.get_external_chapters(TITLE) == ["1", "2"]
+
+    mark(vm)
+    controller.toasts.leave()
+    assert _read(controller, 5) == ["3", "4", "5"]
+    assert trackers.finished == [(TITLE, ["4", "5"])]
 
 
 def test_undo_unmarks_exactly_the_newly_marked(make_vm, controller, trackers):
@@ -188,6 +226,85 @@ def test_the_menu_marks_a_chapter_unread_and_undo_marks_it_again(
     assert trackers.finished == []  # neither way
     event_bus.poll()
     assert [e["chapters"] for e in events] == [[], ["2"]]
+
+
+def _check(controller, count):
+    entry = next(m for m in controller.config.get("manga") if m["title"] == TITLE)
+    listed = [SimpleNamespace(number=str(n), url=f"https://example.test/{n}")
+              for n in range(1, count + 1)]
+    controller.on_check_complete({
+        "results": [{"manga": entry, "chapters": [], "all_chapters": listed}], "errors": []})
+
+
+@pytest.mark.parametrize("on_disk", [True, False], ids=["on disk", "not on disk"])
+def test_a_chapter_read_elsewhere_is_marked_unread_and_stays_so(make_vm, controller, trackers,
+                                                                on_disk):
+    state = controller.state
+    state.library.raise_read_elsewhere_upto(TITLE, 4)
+    if on_disk:
+        state.add_downloaded_chapter(TITLE, "3")
+    vm = make_vm(10)
+
+    def seen():
+        vm.refresh()
+        return (vm.model.byKey("3")["mark"], vm.property("unreadText"),
+                int(next(c["count"] for c in vm.property("chips") if c["key"] == "unread")),
+                state.get_read_counts(TITLE))
+
+    assert seen() == ("read", "6 unread", 6, (4, 10))
+    labels = {item["id"]: item["label"] for item in vm.menuFor("3")}
+    assert labels["markUnread"] == "Mark as unread" and "markRead" not in labels
+
+    vm.act("3", "markUnread")
+
+    assert controller.toasts.shown == [("Chapter 3 marked unread", "success")]
+    assert seen() == ("unread", "7 unread", 7, (3, 10))
+    controller.toasts.leave()
+    _check(controller, 10)
+    assert seen() == ("unread", "7 unread", 7, (3, 10))
+    assert trackers.finished == []
+
+
+@pytest.mark.parametrize("here, elsewhere", [
+    (["1", "2"], ["4"]), (["1"], ["2", "4"]), (["1", "2"], ["2", "4"])],
+    ids=["here", "elsewhere", "both"])
+def test_undo_puts_a_chapter_back_in_the_lists_it_was_in(
+        make_vm, controller, trackers, event_bus, events, here, elsewhere):
+    state = controller.state
+    for n in here:
+        state.mark_chapter_read(TITLE, n)
+    for n in elsewhere:
+        state.mark_external_chapter(TITLE, n)
+    vm = make_vm(5)
+
+    vm.act("2", "markUnread")
+    assert vm.model.byKey("2")["mark"] == "unread"
+    controller.toasts.act()
+
+    assert (state.get_read_chapters(TITLE), state.get_external_chapters(TITLE)) == (
+        here, elsewhere)
+    assert vm.model.byKey("2")["mark"] == "read"
+    assert controller.toasts.shown[-1] == ("1 chapter is read again.", "info")
+    controller.undo.flush()
+    event_bus.poll()
+    assert [e["chapters"] for e in events] == [[], ["2"]]
+    assert trackers.finished == []
+
+
+def test_marking_one_read_elsewhere_as_read_does_nothing(make_vm, controller, trackers):
+    controller.state.mark_external_chapter(TITLE, "1")
+    make_vm(2).act("1", "markRead")
+    assert controller.toasts.shown == []
+    assert controller.state.get_read_chapters(TITLE) == []
+
+
+def test_undo_of_one_marked_read_leaves_those_read_elsewhere(make_vm, controller, trackers):
+    controller.state.mark_external_chapter(TITLE, "1")
+    vm = make_vm(3)
+    vm.act("2", "markRead")
+    controller.toasts.act()
+    assert _read(controller, 3) == []
+    assert controller.state.get_external_chapters(TITLE) == ["1"]
 
 
 def test_a_chapter_marked_unread_meanwhile_is_not_told_to_the_trackers(make_vm, controller,

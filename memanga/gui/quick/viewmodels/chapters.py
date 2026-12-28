@@ -239,13 +239,13 @@ class ChaptersViewModel(QObject):
     @Slot()
     @guarded
     def markAllRead(self) -> None:
-        """Mark every listed chapter read (not only the shown rows), with
-        Undo; nothing when all are read."""
+        """Mark every unread chapter of the list read (not only the shown
+        rows), with Undo; nothing when all are read, here or elsewhere."""
         ctx = self._ctx
         if ctx is None or not self._title or self._controller is None:
             return
-        unread = [num for num in ctx["merged"] if num not in ctx["read"]]
-        read_marks.offer_mark_all(self._controller, self._title, unread, self.refresh,
+        read_marks.offer_mark_all(self._controller, self._title,
+                                  chapter_rows.unread(ctx, ctx["merged"]), self.refresh,
                                   whole_list=True)
 
     @Slot()
@@ -366,15 +366,22 @@ class ChaptersViewModel(QObject):
         return network is None or bool(network.is_online)
 
     def _mark_read(self, num: str) -> None:
-        read_marks.offer_mark_all(self._controller, self._title, [num], self.refresh)
+        ctx = self._ctx
+        if ctx is not None:
+            read_marks.offer_mark_all(self._controller, self._title,
+                                      chapter_rows.unread(ctx, [num]), self.refresh)
 
     def _mark_unread(self, num: str) -> None:
         read_marks.offer_unmark(self._controller, self._title, [num], self.refresh)
 
     def _mark_previous(self, num: str) -> None:
-        """Every chapter up to and including ``num``."""
+        """Every unread chapter up to and including ``num``."""
+        ctx = self._ctx
+        if ctx is None:
+            return
         read_marks.offer_mark_all(self._controller, self._title,
-                                  chapter_rows.up_to(self._ctx, num), self.refresh)
+                                  chapter_rows.unread(ctx, chapter_rows.up_to(ctx, num)),
+                                  self.refresh)
 
     def _sending(self) -> set | None:
         """Kindle resends running."""

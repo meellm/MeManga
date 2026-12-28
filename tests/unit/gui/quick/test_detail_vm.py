@@ -104,6 +104,19 @@ def test_activation_reads_the_key_and_announces_once(make_vm, controller, nav):
     assert seen == [1]
 
 
+def test_the_top_counts_chapters_read_elsewhere(make_vm, controller, nav):
+    state = controller.state
+    state.library.raise_read_elsewhere_upto("Berserk", 12)
+    vm = make_vm()
+    nav.open("Berserk")
+    assert vm.property("progress")["a11y"] == "12 chapters read"
+
+    state.set_available_chapters("Berserk", [{"number": str(n)} for n in range(1, 21)])
+    vm.refresh()
+    assert vm.property("progress")["a11y"] == "12 of 20 chapters read, 60 percent"
+    assert vm.property("facts")[0]["value"] == "8 unread"
+
+
 def test_built_on_the_page_reads_the_key(controller, nav):
     controller.config.set("manga", [dict(m) for m in LIBRARY])
     nav.page, nav.mangaKey = "detail", "Claymore"

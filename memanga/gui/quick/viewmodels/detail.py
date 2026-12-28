@@ -490,8 +490,7 @@ class DetailViewModel(QObject):
         controller = self._controller
         state = controller.state
         title = str(manga.get("title") or "")
-        read = int(state.get_read_count(title))
-        total = int(state.get_available_chapter_count(title))
+        read, total = state.get_read_counts(title)
         new = int(state.get_new_chapters(title))
         status = strings.status_key(manga.get("status"))
         now = self._now()

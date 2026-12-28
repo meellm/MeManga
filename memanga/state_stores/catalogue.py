@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from ..trackers.mapping import covered, mark_read_elsewhere
 from ._base import StateDomain, snapshot
 
 
@@ -18,7 +19,8 @@ class CatalogueStore(StateDomain):
 
         Each entry should contain: number, title, source, source_url, is_backup.
         Used by the Detail page to show every chapter as 'Read' (downloaded) or
-        'Download' (available) without re-scraping.
+        'Download' (available) without re-scraping. Chapters new in the
+        list are marked read elsewhere up to ``read_elsewhere_upto``.
         """
         with self._backend._locked() as data:
             self._backend._ensure_manga_entry(manga_title)
@@ -36,7 +38,9 @@ class CatalogueStore(StateDomain):
                         "group_ids": list(old.get("group_ids", [])),
                         "group_names": list(old.get("group_names", [])),
                     }
+            before = covered(entry)
             entry["available_chapters"] = snapshot(list(chapters))
+            mark_read_elsewhere(entry, before)
             self._backend._mark_dirty()
 
     def get_available(self, manga_title: str) -> List[Dict[str, Any]]:

@@ -3,18 +3,18 @@ refresh, then counts, the shown numbers, one row tuple per chapter (the
 roles of ``models.chapters.ROLES``, in order) and the items of a row's
 menu.
 
-The merging, counting and filter rules are the widget series page's
-(``_chapter_context``, ``_chapter_row_visible``); sorting uses the
-library's chapter order. A chapter that is not on disk opens in the
-reader when it can be read online (the ``read_online`` seam). No Qt and
-no state call per row.
+A chapter is read when it was finished here or marked as read elsewhere,
+on disk or not (:func:`is_read`), and a filter's count is the number of
+rows it shows. Sorting uses the library's chapter order. A chapter that
+is not on disk opens in the reader when it can be read online (the
+``read_online`` seam). No Qt and no state call per row.
 """
 
 from __future__ import annotations
 
 import math
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from ....chapters import chapter_order_key
 from ....output import redact_diagnostic
@@ -95,7 +95,7 @@ def context(manga: dict, state: Any, config: Any, is_pending: Callable[[str], bo
                 unavailable.add(num)
     last = _dict(state.get_reading_progress(title)).get("last_chapter")
     current = "" if last is None else str(last)
-    if current not in downloaded_set or current in read:
+    if current not in downloaded_set or current in read or current in external:
         current = ""
     pending = {num for num in merged
                if (num not in downloaded_set or partials.get(num))
@@ -113,14 +113,19 @@ def context(manga: dict, state: Any, config: Any, is_pending: Callable[[str], bo
             "pending": pending, "has_source": _has_source(manga)}
 
 
+def is_read(ctx: dict, num: str) -> bool:
+    """Whether ``num`` was finished here or read elsewhere."""
+    return num in ctx["read"] or num in ctx["external"]
+
+
+def unread(ctx: dict, nums: Iterable[str]) -> list[str]:
+    """Those of ``nums`` that are not read."""
+    return [num for num in nums if not is_read(ctx, num)]
+
+
 def counts(ctx: dict) -> dict:
-    """The widget's five numbers."""
-    merged = ctx["merged"]
-    total = len(merged)
-    downloaded = len(ctx["downloaded"])
-    return {"all": total, "downloaded": downloaded, "partial": len(ctx["partials"]),
-            "not_downloaded": total - downloaded,
-            "unread": sum(1 for num in merged if num not in ctx["read"])}
+    """How many chapters each filter shows."""
+    return {flt: sum(shown(ctx, flt, num) for num in ctx["merged"]) for flt in FILTERS}
 
 
 def shown(ctx: dict, flt: str, num: str) -> bool:
@@ -133,8 +138,7 @@ def shown(ctx: dict, flt: str, num: str) -> bool:
     if flt == "not_downloaded":
         return not on_disk
     if flt == "unread":
-        # Read elsewhere counts as read unless the file is here.
-        return num not in ctx["read"] and (on_disk or num not in ctx["external"])
+        return not is_read(ctx, num)
     return True
 
 
@@ -215,8 +219,8 @@ def row(ctx: dict, num: str, live: dict, sending: set | None, now: datetime) -> 
     entry = ctx["merged"].get(num) or {"number": num}
     on_disk = num in ctx["downloaded"]
     online = num in (ctx.get("openable") or ())
-    is_read = num in ctx["read"]
-    mark, strong = ("read", False) if is_read else ("unread", True)
+    read = is_read(ctx, num)
+    mark, strong = ("read", False) if read else ("unread", True)
     phase, pct = live.get(num) or ("", 0)
     tone, tip, busy = "ink3", "", ""
     partial = ctx["partials"].get(num) if on_disk else None
@@ -237,14 +241,15 @@ def row(ctx: dict, num: str, live: dict, sending: set | None, now: datetime) -> 
         kind, action, mark, strong = "current", "continue", "unread", True
         position = ctx["position"]
         sub = f"Reading{SEP}page {position[0]} of {position[1]}" if position else "Reading"
-    elif on_disk and is_read:
-        kind, action, sub = "read", "open", f"Read{SEP}on this device"
+    elif on_disk and read:
+        where = "Read" if num in ctx["read"] else "Read elsewhere"
+        kind, action, sub = "read", "open", f"{where}{SEP}on this device"
     elif on_disk:
         kind, action, sub = "unread", "open", f"Unread{SEP}on this device"
     elif num in ctx["external"]:
-        kind, action, sub, mark, strong = "external", "download", "Read elsewhere", "read", False
+        kind, action, sub = "external", "download", "Read elsewhere"
         sub += f"{SEP}{READS_ONLINE}" if online else ""
-    elif is_read:
+    elif read:
         kind, action = "readRemote", "download"
         sub = f"Read{SEP}" + (READS_ONLINE if online else "not on this device")
     else:
@@ -286,9 +291,9 @@ def menu(ctx: dict, values: dict, network_up: bool) -> list[dict]:
     opening = []
     if available and values["canOpen"]:
         opening.append(("open", "Read" if num in ctx["downloaded"] else "Read online", True))
-    marking = [("markUnread", "Mark as unread", True) if num in ctx["read"]
+    marking = [("markUnread", "Mark as unread", True) if is_read(ctx, num)
                else ("markRead", "Mark as read", True)]
-    if any(n != num and n not in ctx["read"] for n in up_to(ctx, num)):
+    if any(n != num for n in unread(ctx, up_to(ctx, num))):
         marking.append(("markPrevious", "Mark previous as read", True))
     fetching = []
     if available and action == "download":

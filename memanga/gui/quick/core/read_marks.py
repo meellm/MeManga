@@ -1,9 +1,9 @@
 """Marking chapters read ("Mark all read" and the chapter menu on the
 series page) or unread again, each with its Undo.
 
-A bookkeeping action: only the read set changes. The reading position,
-saved places and files stay (remove-after-read applies to reading, not
-to this); the trackers hear about the newly read chapters only when the
+A bookkeeping action: only what counts as read changes. The reading
+position, saved places and files stay (remove-after-read applies to
+reading, not to this); the trackers hear about the newly read chapters only when the
 undo offer has ended (the caller's commit), and never about unread ones.
 One ``chapter_read`` event per action. No Qt.
 """
@@ -13,22 +13,28 @@ from __future__ import annotations
 from typing import Any, Callable
 
 
+def _tell(controller: Any, title: str, numbers: list[str]) -> None:
+    """The one event of an action that marked ``numbers`` read (none:
+    unread)."""
+    controller.events.publish("chapter_read", {
+        "title": title, "chapter": numbers[-1] if numbers else "", "chapters": numbers})
+
+
 def mark_all(controller: Any, title: str, numbers: list[str]) -> list[str]:
     """Mark ``numbers`` read; the ones that were not read before."""
     state = controller.state
     newly = [str(n) for n in numbers if state.mark_chapter_read(title, str(n))]
     if newly:
-        controller.events.publish("chapter_read", {"title": title, "chapter": newly[-1],
-                                                   "chapters": newly})
+        _tell(controller, title, newly)
     return newly
 
 
 def unmark(controller: Any, title: str, numbers: list[str]) -> None:
-    """``numbers`` are unread again."""
+    """``numbers`` are unread again, also those read elsewhere."""
     state = controller.state
     for number in numbers:
         state.unmark_chapter_read(title, str(number))
-    controller.events.publish("chapter_read", {"title": title, "chapter": "", "chapters": []})
+    _tell(controller, title, [])
 
 
 def marked_text(newly: list[str], whole_list: bool = False) -> str:
@@ -92,10 +98,14 @@ def offer_mark_all(controller: Any, title: str, numbers: list[str],
 
 def offer_unmark(controller: Any, title: str, numbers: list[str],
                  after: Callable[[], None] | None = None) -> list[str]:
-    """Mark ``numbers`` unread and offer Undo, which marks them read again;
-    the trackers hear of neither. ``after`` as in :func:`offer_mark_all`.
-    Returns the chapters that were read."""
-    were_read = [str(n) for n in numbers if controller.state.is_chapter_read(title, str(n))]
+    """Mark ``numbers`` unread and offer Undo, which marks them read again,
+    here or elsewhere as they were; the trackers hear of neither.
+    ``after`` as in :func:`offer_mark_all`. Returns the chapters that were
+    read."""
+    state = controller.state
+    here = [str(n) for n in numbers if state.is_chapter_read(title, str(n))]
+    elsewhere = [str(n) for n in numbers if state.is_external_chapter(title, str(n))]
+    were_read = [str(n) for n in numbers if str(n) in here or str(n) in elsewhere]
     if not were_read:
         return []
     unmark(controller, title, were_read)
@@ -103,7 +113,11 @@ def offer_unmark(controller: Any, title: str, numbers: list[str],
         after()
 
     def restore() -> str:
-        mark_all(controller, title, were_read)
+        for number in here:
+            state.mark_chapter_read(title, number)
+        for number in elsewhere:
+            state.mark_external_chapter(title, number)
+        _tell(controller, title, were_read)
         if after is not None:
             after()
         return remarked_text(len(were_read))
