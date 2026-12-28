@@ -36,6 +36,7 @@ WRAPPERS = {
     "mark_external_chapter": ("library", "mark_external"),
     "get_external_chapters": ("library", "get_external"),
     "is_external_chapter": ("library", "is_external"),
+    "get_read_counts": ("library", "get_read_counts"),
     "reset_manga_progress": ("library", "reset_progress"),
     "rename_manga": ("library", "rename"),
     "has_manga_history": ("library", "has_history"),
@@ -77,7 +78,6 @@ WRAPPERS = {
     "unmark_chapter_read": ("reading", "unmark_read"),
     "is_chapter_read": ("reading", "is_read"),
     "get_read_chapters": ("reading", "get_read"),
-    "get_read_count": ("reading", "get_read_count"),
     # state.catalogue
     "set_new_chapters": ("catalogue", "set_new_count"),
     "get_new_chapters": ("catalogue", "get_new_count"),
@@ -390,7 +390,7 @@ class TestSchemaCompatibility:
         assert s.backups.get_pending(title, "6")["backup_source"] == "backup.test"
         assert s.backups.get_suspicious_batch(title)["score"] == 3
         assert s.reading.get_position(title, "2")["page_index"] == 7
-        assert s.reading.get_read_count(title) == 2
+        assert s.library.get_read_counts(title) == (3, 5)
         assert s.reading.get_continue_reading()["title"] == title
         assert s.notifications.get_unread_count() == 1
         assert s.searches.get_recent() == ["legacy"]
@@ -834,7 +834,7 @@ class TestGuiFlow:
         assert s.is_external_chapter(t, "0") is True
         assert s.is_chapter_read(t, "1") is True
         assert s.is_chapter_read(t, "2") is False
-        assert s.get_read_count(t) == 1
+        assert s.get_read_counts(t) == (2, 6)
         assert s.get_reader_position(t, "1")["page_index"] == 0
         assert s.get_reader_position(t, "3") is None
         assert s.get_continue_reading()["last_chapter"] == "1"
@@ -861,6 +861,63 @@ class TestGuiFlow:
         s = _reload(s)
         assert s.get_notifications() == []
         assert s.get_recent_searches() == []
+
+
+def _numbers(first, last):
+    return [str(n) for n in range(first, last + 1)]
+
+
+class TestReadCounts:
+    """(read, total): finished here and read elsewhere count alike, and
+    ``total - read`` is the number unread."""
+
+    @pytest.mark.parametrize(("listed", "read", "upto", "downloaded", "expected"), [
+        pytest.param([], [], 12, [], (12, 0), id="imported at 12, no list"),
+        pytest.param([], [], 1, [], (1, 0), id="imported at 1, no list"),
+        pytest.param([], ["12", "13"], 12, [], (13, 0), id="no list, 13 read too"),
+        pytest.param([], [], 0, [], (0, 0), id="never read"),
+        pytest.param(_numbers(1, 5), [], 0, [], (0, 5), id="never read, listed"),
+        pytest.param(_numbers(1, 20), [], 12, [], (12, 20), id="imported at 12, listed"),
+        pytest.param(_numbers(1, 20), _numbers(10, 14), 12, [], (14, 20), id="in both lists"),
+        pytest.param(_numbers(13, 20), [], 12, [], (12, 20), id="only 13 to 20 listed"),
+        pytest.param([*_numbers(1, 20), "10.5", "12.5"], [], 12, [], (13, 22), id="decimals"),
+        pytest.param(_numbers(1, 12), _numbers(1, 3), 0, [], (3, 12), id="read here only"),
+        pytest.param(_numbers(1, 5), [], 0, ["9"], (0, 6), id="on disk, no longer listed"),
+        pytest.param(_numbers(1, 5), _numbers(1, 5), 0, [], (5, 5), id="all read"),
+        pytest.param([], ["Extra"], 12, [], (13, 0), id="a label without a number"),
+    ])
+    def test_both_lists_count(self, state, listed, read, upto, downloaded, expected):
+        state.set_available_chapters("T", [{"number": number} for number in listed])
+        for number in read:
+            state.mark_chapter_read("T", number)
+        for number in downloaded:
+            state.add_downloaded_chapter("T", number)
+        state.library.raise_read_elsewhere_upto("T", upto)
+        state.library.resolve_read_elsewhere("T")
+        state.save()
+        saved = state.state_path.read_bytes()
+
+        assert state.get_read_counts("T") == expected
+
+        assert state._dirty is False
+        state.save()
+        assert state.state_path.read_bytes() == saved
+
+    def test_read_chapters_the_source_dropped_stay_counted(self, state):
+        state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 12)])
+        for number in _numbers(1, 12):
+            state.mark_chapter_read("T", number)
+        state.set_available_chapters("T", [{"number": n} for n in _numbers(13, 20)])
+        assert state.get_read_counts("T") == (12, 20)
+
+    def test_entries_without_a_number_are_skipped(self, state):
+        state.set_available_chapters("T", [{"number": "1"}, {"number": None}, {"number": ""},
+                                           {"title": "No number"}])
+        assert state.get_read_counts("T") == (0, 1)
+
+    def test_an_unknown_series_is_not_created(self, state):
+        assert state.get_read_counts("Never Added") == (0, 0)
+        assert state.has_manga_history("Never Added") is False
 
 
 class TestDownloadBaseline:

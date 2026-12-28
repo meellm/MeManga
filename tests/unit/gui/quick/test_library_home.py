@@ -149,6 +149,23 @@ def test_just_added_texts_for_one_and_no_chapters(state):
     assert home.hero([_sourced("Berserk")], state)["line"] == "Not started"
 
 
+def test_just_added_series_read_elsewhere_is_started(state):
+    akira = [_sourced("Akira")]
+    state.library.raise_read_elsewhere_upto("Akira", 1)
+    assert home.hero(akira, state)["line"] == "1 chapter read"
+    state.library.raise_read_elsewhere_upto("Akira", 12)
+    found = home.hero(akira, state)
+    assert (found["line"], found["progress"]) == ("12 chapters read", 0.0)
+
+    state.set_available_chapters("Akira", _chapters(*range(1, 21)))
+    state.library.resolve_read_elsewhere("Akira")
+    found = home.hero(akira, state)
+    assert (found["eyebrow"], found["line"], found["button"]) == (
+        "Just added", "12 chapters read", "Start reading")
+    assert found["meta"] == "8 unread · mangapill.com"
+    assert found["progress"] == pytest.approx(12 / 20)
+
+
 def test_just_added_ties_go_to_the_last_entry(state):
     library = [_sourced("Akira"), _sourced("Berserk")]
     assert home.hero(library, state)["key"] == "Berserk"
@@ -198,6 +215,18 @@ def test_continue_reads_online_when_it_can(state):
     assert home.resume_target(manga, state, "", seam) == ("detail", "")
     state.add_downloaded_chapter("Akira", "3")
     assert home.resume_target(manga, state, "", seam) == ("reader", "3")
+
+
+def test_start_reading_goes_past_chapters_read_elsewhere(state):
+    from quick_fakes import FakeReadOnline
+
+    manga = _sourced("Akira")
+    state.set_available_chapters("Akira", _chapters(*range(1, 21)))
+    state.library.raise_read_elsewhere_upto("Akira", 12)
+    state.library.resolve_read_elsewhere("Akira")
+    assert home.resume_target(manga, state, "", FakeReadOnline()) == ("reader", "13")
+    state.mark_chapter_read("Akira", "13")
+    assert home.resume_target(manga, state, "", FakeReadOnline()) == ("reader", "14")
 
 
 # 6

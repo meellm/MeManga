@@ -80,8 +80,7 @@ def build_row(manga: dict, state) -> tuple:
     status = strings.status_key(manga.get("status"))
     label = strings.status_label(status)
     new = int(state.get_new_chapters(title))
-    read = int(state.get_read_count(title))
-    total = int(state.get_available_chapter_count(title))
+    read, total = state.get_read_counts(title)
     last = _last_read((state.get_reading_progress(title) or {}).get("last_chapter"))
     has_progress = total > 0
     progress = min(1.0, read / total) if has_progress else 0.0

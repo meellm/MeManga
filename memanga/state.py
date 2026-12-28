@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime
-from typing import List, Optional, Dict, Any, Mapping
+from typing import List, Optional, Dict, Any, Mapping, Tuple
 
 from .config import default_config_dir
 from .perf import timed
@@ -573,6 +573,10 @@ class State:
         """See :meth:`LibraryStore.is_external`."""
         return self.library.is_external(manga_title, chapter)
 
+    def get_read_counts(self, manga_title: str) -> Tuple[int, int]:
+        """See :meth:`LibraryStore.get_read_counts`."""
+        return self.library.get_read_counts(manga_title)
+
     def reset_manga_progress(self, manga_title: str, from_chapter: float = 0) -> None:
         """See :meth:`LibraryStore.reset_progress`."""
         self.library.reset_progress(manga_title, from_chapter)
@@ -759,10 +763,6 @@ class State:
     def get_read_chapters(self, manga_title: str) -> List[str]:
         """See :meth:`ReadingStore.get_read`."""
         return self.reading.get_read(manga_title)
-
-    def get_read_count(self, manga_title: str) -> int:
-        """See :meth:`ReadingStore.get_read_count`."""
-        return self.reading.get_read_count(manga_title)
 
     # ── Available chapters, baseline, badges: state.catalogue ──────────
 

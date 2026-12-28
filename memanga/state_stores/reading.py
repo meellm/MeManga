@@ -139,15 +139,3 @@ class ReadingStore(StateDomain):
     def get_read(self, manga_title: str) -> List[str]:
         """Chapters in the per-manga read set (a copy)."""
         return self._backend._entry_value(manga_title, "read_chapters", []) or []
-
-    def get_read_count(self, manga_title: str) -> int:
-        """Number of chapters read, without snapshotting the read list.
-
-        The Library page calls this per manga on every refresh (grid
-        cards + the header's read total), so it counts under the lock
-        instead of paying get_read()'s deep copy each time.
-        """
-        with self._backend._locked() as data:
-            return len(
-                data.get("manga", {}).get(manga_title, {}).get("read_chapters", []) or []
-            )

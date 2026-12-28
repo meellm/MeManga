@@ -8518,7 +8518,7 @@ class TestReadUnread:
         assert run_cli("read", "One Piece", "3") == 0
         disk = _disk_state()
         assert disk.is_chapter_read("One Piece", "3")
-        assert disk.get_read_count("One Piece") == 1
+        assert disk.get_read_chapters("One Piece") == ["3"]
 
     @pytest.mark.parametrize("argv", [
         ("read", "One Piece"),

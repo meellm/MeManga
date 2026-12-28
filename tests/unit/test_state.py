@@ -297,10 +297,10 @@ class TestReadChapters:
         state.mark_chapter_read("X", "5")
         state.mark_chapter_read("X", "5")
         assert state.get_read_chapters("X") == ["5"]
-        assert state.get_read_count("X") == 1
+        assert state.get_read_counts("X") == (1, 0)
 
-    def test_read_count_unknown_manga_is_zero(self, state):
-        assert state.get_read_count("never") == 0
+    def test_read_counts_unknown_manga_are_zero(self, state):
+        assert state.get_read_counts("never") == (0, 0)
 
     def test_unmark_chapter_read(self, state):
         state.mark_chapter_read("X", "5")

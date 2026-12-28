@@ -84,6 +84,20 @@ def test_build_row_fills_every_role(state):
     }
 
 
+def test_build_row_counts_chapters_read_elsewhere(state):
+    title = "Imported"
+    state.set_available_chapters(title, _chapters(*range(1, 21)))
+    state.library.raise_read_elsewhere_upto(title, 12)
+    state.library.resolve_read_elsewhere(title)
+    state.set_new_chapters(title, 8)
+
+    row = _row({"title": title, "status": "reading"}, state)
+
+    assert (row["readText"], row["badge"]) == ("12/20 read", "8")
+    assert row["progress"] == pytest.approx(12 / 20)
+    assert row["a11yName"] == "Imported, Reading, read 12 of 20 chapters, 8 new"
+
+
 def test_build_row_without_state(state):
     row = _row({"title": "Bare"}, state)
     assert row == {
