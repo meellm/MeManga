@@ -51,7 +51,8 @@ class NewChapters:
     def settle_new_chapter_download(
         self, title: str, task_id: str | None, failed: bool
     ) -> None:
-        """Update new-chapter badges when a queued chapter reaches terminal state."""
+        """Update new-chapter badges when a queued chapter reaches terminal
+        state. One read elsewhere was never counted as new."""
         if not title:
             return
 
@@ -71,6 +72,9 @@ class NewChapters:
             self._new_chapter_batches.pop(title, None)
             if not state.get_new_chapters(title):
                 state.clear_new_chapters(title)
+            return
+
+        if state.is_external_chapter(title, (task_id or "").removeprefix(f"{title}:")):
             return
 
         # Non-batch fallback: manual downloads are one-offs; auto paths

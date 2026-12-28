@@ -69,6 +69,18 @@ def test_auto_batch_cancelled_uses_task_id_title_fallback(controller, sample_man
     assert title not in controller.new_chapters._new_chapter_batches
 
 
+@pytest.mark.parametrize("mode, left", [("manual", 4), ("auto", 0)])
+def test_a_download_read_elsewhere_leaves_the_badge(controller, mode, left):
+    _library(controller, mode)
+    controller.state.set_new_chapters(TITLE, 5)
+    controller.state.mark_external_chapter(TITLE, "1")
+
+    controller.batches.on_download_complete({"title": TITLE, "chapter": "1", "task_id": f"{TITLE}:1"})
+    assert controller.state.get_new_chapters(TITLE) == 5
+    controller.batches.on_download_complete({"title": TITLE, "chapter": "7", "task_id": f"{TITLE}:7"})
+    assert controller.state.get_new_chapters(TITLE) == left
+
+
 # ── register and settle ─────────────────────────────────────────────
 
 def test_auto_batch_clears_the_badge_when_all_members_saved(controller, new):
