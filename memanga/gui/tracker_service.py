@@ -1246,7 +1246,8 @@ class TrackerService:
 
     def _sync_preview_job(self, req: _Request) -> None:
         """The read. It stores nothing but connection upkeep; the plan
-        stays in the request, never in a result."""
+        stays in the request, never in a result. A plan with nothing to
+        apply ends the request, and what was read is kept at once."""
         config, state = self._get_config(), self._get_state()
         try:
             from ..trackers import sync
@@ -1270,10 +1271,46 @@ class TrackerService:
                 return
             req.slot = plan
         if plan.empty or not plan.read:
-            # Nothing to apply: the request ends here, and nothing is stored.
             self._end(req, STEP_PREVIEW, None, data)
+            if plan.read:
+                self._keep_read(req, plan)
         else:
             self._post(req, STEP_PREVIEW, data=data)
+
+    def _finished_sync(self, req: _Request) -> Dict[str, Any]:
+        """The ``tracker_sync_finished`` payload of a Sync now that did
+        nothing yet."""
+        return {
+            "reason": KIND_SYNC,
+            "title": None,
+            "skipped": None,
+            "error": None,
+            "pairs": [],
+            "summary": {},
+            "next_due": None,
+            "request": req.rid,
+            "raised": 0,
+            "stopped": False,
+        }
+
+    def _keep_read(self, req: _Request, plan: Any) -> None:
+        """Store the entries of a read that found nothing to do, as
+        ``memanga tracker sync`` does. When the file cannot be written they
+        stay in memory, and the next save writes them."""
+        from ..state import StateError
+        from ..trackers import sync
+
+        config, state = self._get_config(), self._get_state()
+        try:
+            sync.apply(
+                config, state, plan, pull=False, push=False, **self._engine_kwargs()
+            )
+        except (StateError, OSError) as e:
+            logger.warning("Tracker read not saved (%s)", type(e).__name__)
+        payload = self._finished_sync(req)
+        payload["summary"] = summary(config, state)
+        payload["next_due"] = next_due(config, state)
+        self._events.publish(EVENT_FINISHED, payload)
 
     def _sync_apply_job(self, req: _Request) -> None:
         """Apply what was ticked, if the read is still current. Its stop is
@@ -1302,18 +1339,7 @@ class TrackerService:
                 return
             req.saving = True  # from here a cancel stops, it does not undo
         self._events.publish(EVENT_STARTED, {"reason": KIND_SYNC, "title": None})
-        payload: Dict[str, Any] = {
-            "reason": KIND_SYNC,
-            "title": None,
-            "skipped": None,
-            "error": None,
-            "pairs": [],
-            "summary": {},
-            "next_due": None,
-            "request": req.rid,
-            "raised": 0,
-            "stopped": False,
-        }
+        payload = self._finished_sync(req)
         result = None
         try:
             result = sync.apply(
