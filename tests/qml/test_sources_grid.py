@@ -372,6 +372,88 @@ def test_arrow_keys_and_space_work_in_the_grid(qtbot, page, sourcing, quick_wind
     assert_quiet(quick_window)
 
 
+@pytest.mark.parametrize("keys, index", [
+    (["End"], SHOWN - 1),
+    (["End", "End"], SHOWN - 1),
+    (["End", "Home"], 0),
+    (["PageDown"], None),
+    (["PageDown", "PageUp"], 0),
+    (["PageDown"] * 30, SHOWN - 1),
+    (["PageUp"], 0),
+])
+def test_the_current_tile_goes_with_the_page_keys(qtbot, page, sourcing, quick_window, find,
+                                                  assert_quiet, keys, index):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    grid = find(page, "sourcesGrid")
+    grid.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    for key in keys:
+        _key(quick_window, getattr(Qt.Key, f"Key_{key}"))
+    at = grid.property("currentIndex")
+    assert at == index if index is not None else at > 0 and at % grid.property("columns") == 0
+    current = grid.property("currentItem")
+    _wait_inside_window(qtbot, grid, current)
+    assert current.property("current") is True
+    before = current.property("on")
+    _key(quick_window, Qt.Key.Key_Space)
+    if current.property("canToggle"):
+        _wait_switch(qtbot, sourcing, current, not before)
+        assert current.property("domain") in sourcing.controller.config.values["sources.disabled"]
+    assert grid.property("currentIndex") == at
+    assert _inside_window(current)
+    assert_quiet(quick_window)
+
+
+def test_end_shows_the_foot_of_the_page_and_home_its_top(qtbot, page, quick_window, find,
+                                                         assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    grid = find(page, "sourcesGrid")
+    scroller = find(page, "pageScroller")
+    grid.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_End)
+    qtbot.waitUntil(lambda: scroller.property("contentY")
+                    == pytest.approx(scroller.property("maxContentY"), abs=1), timeout=2000)
+    assert _inside_window(find(page, "supportedShown"))
+    _key(quick_window, Qt.Key.Key_Home)
+    qtbot.waitUntil(lambda: scroller.property("contentY") < 300, timeout=2000)
+    assert _inside_window(grid.property("currentItem"))
+    assert_quiet(quick_window)
+
+
+def test_space_shows_the_tile_the_wheel_moved_away(qtbot, page, sourcing, quick_window, find,
+                                                   assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    grid = find(page, "sourcesGrid")
+    grid.forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    current = grid.property("currentItem")
+    _scroll_to(qtbot, grid, 1500)
+    assert not _inside_window(current)
+    _key(quick_window, Qt.Key.Key_Space)
+    _wait_switch(qtbot, sourcing, current, False)
+    _wait_inside_window(qtbot, grid, current)
+    assert_quiet(quick_window)
+
+
+def test_the_page_keys_only_scroll_while_a_control_has_the_focus(qtbot, page, quick_window,
+                                                                 find, assert_quiet):
+    from PySide6.QtCore import Qt
+
+    _activate(qtbot, quick_window)
+    grid = find(page, "sourcesGrid")
+    scroller = find(page, "pageScroller")
+    find(page, "sourcesLanguage").forceActiveFocus(Qt.FocusReason.TabFocusReason)
+    _key(quick_window, Qt.Key.Key_End)
+    qtbot.waitUntil(lambda: scroller.property("contentY")
+                    == pytest.approx(scroller.property("maxContentY"), abs=1), timeout=2000)
+    assert grid.property("currentIndex") <= 0
+    assert_quiet(quick_window)
+
+
 def test_the_current_tile_is_reported_selected_and_focused(qtbot, page, quick_window, find,
                                                            named_items, assert_quiet):
     from PySide6.QtCore import Qt

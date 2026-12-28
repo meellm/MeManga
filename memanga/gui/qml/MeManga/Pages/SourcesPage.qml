@@ -82,6 +82,7 @@ Item {
     // Flips the current tile's switch (Space and Enter in the grid).
     function flipCurrent() {
         const tile = grid.currentTile
+        grid.showCurrent()
         if (tile && tile.canToggle)
             root.vm.setOn(tile.domain, !tile.on)
     }
@@ -230,6 +231,20 @@ Item {
             readonly property var pageTop: headerItem
             readonly property HeaderAnchor keepsHeaderStill: HeaderAnchor { view: grid }
 
+            function showCurrent() {
+                if (count > 0)
+                    positionViewAtIndex(Math.max(0, currentIndex), GridView.Contain)
+            }
+            function moveTo(index) {
+                const target = Math.max(0, Math.min(count - 1, index))
+                currentIndex = target
+                if (target === 0)
+                    scroller.scrollToTop()
+                else if (target === count - 1)
+                    scroller.scrollBy(scroller.maxContentY)
+                showCurrent()
+            }
+
             objectName: "sourcesGrid"
             // One cell gap wider than the page: the last column's gap falls
             // outside it.
@@ -254,14 +269,36 @@ Item {
             Keys.onSpacePressed: root.flipCurrent()
             Keys.onReturnPressed: root.flipCurrent()
             Keys.onEnterPressed: root.flipCurrent()
+            Keys.onPressed: event => {
+                if (!ownsKeys || count === 0)
+                    return
+                const page = columns * Math.max(1, Math.floor(height * Metrics.pageStepFactor / cellHeight))
+                switch (event.key) {
+                case Qt.Key_PageDown:
+                    moveTo(currentIndex + page)
+                    break
+                case Qt.Key_PageUp:
+                    moveTo(currentIndex - page)
+                    break
+                case Qt.Key_Home:
+                    moveTo(0)
+                    break
+                case Qt.Key_End:
+                    moveTo(count - 1)
+                    break
+                default:
+                    return
+                }
+                event.accepted = true
+            }
             // The current tile stays in view while the grid has the keys.
             onCurrentIndexChanged: {
                 if (ownsKeys)
-                    positionViewAtIndex(currentIndex, GridView.Contain)
+                    showCurrent()
             }
             onOwnsKeysChanged: {
-                if (ownsKeys && count > 0)
-                    positionViewAtIndex(Math.max(0, currentIndex), GridView.Contain)
+                if (ownsKeys)
+                    showCurrent()
             }
 
             // At the page's edge, not the centred grid's. The anchors
