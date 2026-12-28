@@ -3,14 +3,22 @@ name: Re-run unstarted jobs
 # GitHub's hosted macOS runners for Apple silicon are short: a job can wait
 # about 15 minutes and then be cancelled without ever getting a runner,
 # which fails the whole run (https://github.com/actions/runner-images/issues/15291).
-# The arm64 desktop build of a release needs one of them.
+# The arm64 desktop build of a release needs one of them. Other jobs get a
+# runner that freezes: no step ever ends, and the job's time limit cancels it
+# and with it the whole run.
 #
-# When a run of a workflow named below fails in this repository and every job
-# that did not pass is such a job (cancelled, no runner, no steps), this
-# re-runs the failed jobs of that same run, and the jobs that need them,
-# after a pause. A re-run uses the run's own commit and workflow files, so
-# a release continues from the same tag. A job that got a runner and did
-# not pass stops it, and so does the 12th attempt.
+# When a run of a workflow named below ends so in this repository and every
+# job that did not pass is such a job (cancelled, no step completed, and
+# either no runner in a failed run or 29 minutes gone), this re-runs the
+# failed jobs of that same run, and the jobs that need them, after a pause.
+# A re-run uses the run's own commit and workflow files, so a release
+# continues from the same tag. A job that completed a step and did not pass
+# stops it, and so does the 12th attempt.
+#
+# A newer push cancels a pull request's run as well. The 29 minutes, just
+# under the shortest time limit of the jobs that froze, tell the two apart,
+# and a run is left alone once its branch has a newer one of the same event:
+# a re-run would take that one's place.
 #
 # It checks out nothing and runs no code of the repository; its token can
 # only read and re-run workflow runs.
@@ -27,7 +35,8 @@ permissions:
 jobs:
   rerun:
     if: >-
-      github.event.workflow_run.conclusion == 'failure' &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+      github.event.workflow_run.conclusion == 'cancelled') &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.run_attempt < 12
     runs-on: ubuntu-latest
@@ -37,26 +46,32 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RUN_ID: ${{ github.event.workflow_run.id }}
       RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      RUN_EVENT: ${{ github.event.workflow_run.event }}
+      RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
     steps:
-      - name: Check that no failed job got a runner
+      - name: Check that no failed job completed a step
         id: check
         run: |
           jobs="repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100"
           not_passed='.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")'
           failed="$(gh api --paginate "$jobs" --jq "$not_passed | .name")"
+          no_runner='((.runner_id // 0) == 0 and env.RUN_CONCLUSION == "failure")'
+          frozen='((.completed_at | fromdate) - (.started_at | fromdate) >= 29 * 60)'
+          nothing_ran='(.conclusion == "cancelled" and all(.steps[]; .status != "completed"))'
           started="$(gh api --paginate "$jobs" --jq "$not_passed
-            | select(.conclusion != \"cancelled\" or (.runner_id // 0) != 0 or (.steps | length) > 0)
-            | .name")"
+            | select(($nothing_ran and ($no_runner or $frozen)) | not) | .name")"
           if [ -z "$failed" ]; then
             echo "Attempt $RUN_ATTEMPT of run $RUN_ID has no failed job to re-run."
             exit 0
           fi
           if [ -n "$started" ]; then
-            echo "Not re-run: these jobs of attempt $RUN_ATTEMPT got a runner and did not pass:"
+            echo "Not re-run: these jobs of attempt $RUN_ATTEMPT ran, or were stopped early:"
             sed 's/^/  - /' <<< "$started"
             exit 0
           fi
-          echo "Attempt $RUN_ATTEMPT of run $RUN_ID: no failed job got a runner."
+          echo "Attempt $RUN_ATTEMPT of run $RUN_ID: no failed job completed a step."
           sed 's/^/  - /' <<< "$failed"
           echo "rerun=true" >> "$GITHUB_OUTPUT"
 
@@ -64,5 +79,11 @@ jobs:
         if: steps.check.outputs.rerun == 'true'
         run: |
           sleep 600
+          newest="$(gh api --method GET "repos/$GH_REPO/actions/workflows/$WORKFLOW_ID/runs" \
+            -f branch="$RUN_BRANCH" -f event="$RUN_EVENT" -F per_page=1 --jq '.workflow_runs[0].id')"
+          if [ "$newest" != "$RUN_ID" ]; then
+            echo "Not re-run: run $newest of the same branch is newer."
+            exit 0
+          fi
           echo "Starting attempt $((RUN_ATTEMPT + 1)) of run $RUN_ID."
           gh run rerun "$RUN_ID" --failed
