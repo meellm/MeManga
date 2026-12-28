@@ -372,6 +372,64 @@ def test_threshold_is_resolved_and_saved(controller, config, state):
     assert "external_threshold" not in saved
 
 
+@pytest.mark.parametrize("threshold, new", [("3", 3), ("1", 5), ("9", 0), (None, 5), ("soon", 5)])
+def test_chapters_read_elsewhere_are_not_new(controller, config, state, threshold, new):
+    entry = {"title": "M", "mode": "manual", "source": "mock.test", "url": "u"}
+    if threshold is not None:
+        entry["external_threshold"] = threshold
+    config.set("manga", [entry])
+    listed = [_chapter(n) for n in range(1, 6)]
+    controller.on_check_complete({
+        "results": [{"manga": entry, "chapters": list(listed), "all_chapters": listed}],
+        "errors": []})
+    assert state.get_new_chapters("M") == new
+    assert len(state.get_available_chapters("M")) == 5
+    found = [n["message"] for n in state.get("notifications", []) if "new chapter" in n["message"]]
+    assert found == ([f"Found {new} new chapters"] if new else [])
+
+
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+def test_a_check_begun_before_the_first_one_ended_counts_the_same(controller, config, state, mode):
+    entry = {"title": "M", "mode": mode, "source": "mock.test", "url": "u",
+             "external_threshold": "3"}
+    config.set("manga", [entry])
+    listed = [_chapter(n) for n in range(1, 6)]
+    asked = []
+    controller.worker.download_chapter = lambda **job: asked.append(job["chapter"].number)
+    for _ in range(2):
+        controller.on_check_complete({
+            "results": [{"manga": entry, "chapters": list(listed), "all_chapters": listed}],
+            "errors": []})
+        assert state.get_new_chapters("M") == 3
+    assert {"1", "2"}.isdisjoint(asked)
+
+
+def test_auto_mode_leaves_what_was_read_elsewhere(controller, config, state):
+    entry = {"title": "M", "mode": "auto", "source": "mock.test", "url": "u",
+             "external_threshold": "3"}
+    config.set("manga", [entry])
+    listed = [_chapter(n) for n in range(1, 6)]
+    asked = []
+    controller.worker.download_chapter = lambda **job: asked.append(job["chapter"].number)
+    controller.on_check_complete({
+        "results": [{"manga": entry, "chapters": list(listed), "all_chapters": listed}],
+        "errors": []})
+    assert asked == ["3", "4", "5"]
+
+
+def test_an_asked_for_download_keeps_every_chapter(controller, config):
+    entry = {"title": "M", "mode": "manual", "source": "mock.test", "url": "u",
+             "external_threshold": "3"}
+    config.set("manga", [entry])
+    listed = [_chapter(n) for n in range(1, 6)]
+    asked = []
+    controller.worker.download_chapter = lambda **job: asked.append(job["chapter"].number)
+    controller.on_check_complete({
+        "results": [{"manga": entry, "chapters": list(listed), "all_chapters": listed}],
+        "errors": [], "queue_all": True})
+    assert asked == ["1", "2", "3", "4", "5"]
+
+
 # ── the network coming back ─────────────────────────────────────────
 
 class Recorder:

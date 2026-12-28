@@ -244,6 +244,7 @@ class AppController(QObject):
             # A result left over from before the stop: nothing is queued,
             # cached or recorded from it (the next check finds it again).
             return
+        self.new_chapters.leave_out_read_elsewhere(data)
         results = data.get("results", [])
         correlated = data.get("request_id") is not None
         total_new = sum(len(r["chapters"]) for r in results)
