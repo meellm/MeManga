@@ -1,6 +1,6 @@
 """No test reaches the system keyring: each runs on an in-memory one, the
 processes tests start have none, and the app reaches the keyring only
-through the modules that bound or own their calls."""
+through the module that bounds their calls."""
 
 from __future__ import annotations
 
@@ -14,9 +14,8 @@ import keyring
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = ROOT / "memanga"
-# The gateway (app password, bounded), the tracker tokens (their own
-# daemon thread) and the diagnostics (backend name only, no secret).
-KEYRING_USERS = {"keyring_access.py", "trackers/tokens.py", "doctor.py"}
+# The gateway and the diagnostics (backend name only, no secret).
+KEYRING_USERS = {"keyring_access.py", "doctor.py"}
 
 
 def _imported(path: Path) -> set[str]:
@@ -57,7 +56,7 @@ def test_processes_started_by_tests_have_no_keyring():
     assert done.stdout.split() == ["keyring.backends.null.Keyring", "None"]
 
 
-def test_only_the_gateway_the_tokens_and_the_diagnostics_import_keyring():
+def test_only_the_gateway_and_the_diagnostics_import_keyring():
     assert _users("keyring") == KEYRING_USERS
     assert _users("secretstorage") == {"keyring_access.py"}
 

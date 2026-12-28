@@ -1141,7 +1141,8 @@ class TestTrackers:
         keyring.get_password = broken
         result = self._check(config, state, keyring)
         assert result.status == doctor.WARNING
-        assert "token store unavailable" in result.message
+        assert "token store unavailable; make sure that the system keyring is unlocked" in result.message
+        assert "tracker connect" not in result.message
         assert self.TOKEN not in self._text(result)
 
     def _sync_state(self, config, state, keyring, *marks):

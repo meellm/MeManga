@@ -169,7 +169,10 @@ def _status(args) -> int:
             )
         colour = "green" if row.auth_state == accounts.OK else "yellow"
         cli.console.print(f"  [{colour}]{esc(sign_in)}[/{colour}]")
-        if row.auth_state != accounts.OK:
+        if row.auth_state == accounts.UNKNOWN:
+            advice = accounts.CHECK_STORE
+            cli.console.print(f"  [yellow]{advice[0].upper()}{advice[1:]}.[/yellow]")
+        elif row.auth_state != accounts.OK:
             cli.console.print(
                 f"  [yellow]Run `memanga tracker connect {row.provider}` to sign in again.[/yellow]"
             )
@@ -692,8 +695,9 @@ def _plan_payload(plan: importer.Plan) -> dict:
 
 
 def _ask(question: str, default: str = "") -> str:
-    return Prompt.ask(cli._question(cli._esc(question)), default=default,
-                      show_default=False)
+    return Prompt.ask(
+        cli._question(cli._esc(question)), default=default, show_default=False
+    )
 
 
 def _choose_source(plan: importer.Plan, row: importer.Row) -> bool:
