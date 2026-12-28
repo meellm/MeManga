@@ -206,6 +206,31 @@ def test_a_read_that_may_prompt_reads_a_locked_keyring(gated, monkeypatch):
     assert keyring_access.get_password("memanga", "app_password", wait=30) == "kept"
 
 
+def test_a_refused_question_is_remembered_until_one_is_answered(gated, monkeypatch):
+    gated.gated = False
+    monkeypatch.setattr(keyring_access, "_store_of", lambda backend: "locked")
+
+    def ask(prompt):
+        keyring_access.get_password("memanga", "app_password", wait=30, prompt=prompt)
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        ask(False)
+    assert not keyring_access.refused(), "nobody was asked"
+    read = keyring.get_password
+
+    def dismissed(service, key):
+        raise KeyringLocked("Failed to unlock the collection!")
+    monkeypatch.setattr(keyring, "get_password", dismissed)
+    with pytest.raises(keyring_access.KeyringFailed):
+        ask(True)
+    assert keyring_access.refused()
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        ask(False)
+    assert keyring_access.refused()
+    monkeypatch.setattr(keyring, "get_password", read)
+    ask(True)
+    assert not keyring_access.refused()
+
+
 @pytest.mark.parametrize("change", [
     lambda **ask: keyring_access.set_password("memanga", "app_password", "new", wait=30, **ask),
     lambda **ask: keyring_access.delete_password("memanga", "app_password", wait=30, **ask),

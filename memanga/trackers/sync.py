@@ -1185,7 +1185,7 @@ def drain(
         reread=set(reread),
         complete=dict(complete or {}),
         stop=stop,
-        token_store=token_store or TokenStore(state.config_dir),
+        token_store=token_store or TokenStore(state.config_dir, automatic=mode == AUTO),
         transports=transports or {},
         clock=clock,
         monotonic=monotonic,

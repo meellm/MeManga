@@ -64,7 +64,13 @@ class _Job:
 
 _lock = threading.Lock()
 # "jobs": the running thread's queue; "stuck": a job that outlived its wait.
-_state: dict[str, Any] = {"wait": WAIT_S, "jobs": None, "stuck": None, "running": None}
+_state: dict[str, Any] = {
+    "wait": WAIT_S,
+    "jobs": None,
+    "stuck": None,
+    "running": None,
+    "refused": False,
+}
 _settled = threading.Event()  # set while no call is unanswered
 _settled.set()
 
@@ -86,6 +92,7 @@ def reset() -> None:
     with _lock:
         _state["wait"] = WAIT_S
         _state["stuck"] = None
+        _state["refused"] = False
         _settled.set()
         running = _state["running"]
         if running is not None:
@@ -181,7 +188,8 @@ def get_password(
     """The stored secret, or None. With ``prompt=False`` a keyring that
     would ask the user first raises KeyringUnanswered without reading. A
     Secret Service that holds no collection yet is not read: reading it
-    would ask the user to create one."""
+    would ask the user to create one. :func:`refused` tells how the last
+    read that could prompt ended."""
 
     def read() -> str | None:
         import keyring
@@ -194,7 +202,18 @@ def get_password(
             raise KeyringUnanswered("the keyring is locked")
         return keyring.get_password(service, key)
 
-    return call(read, wait=wait)
+    if not prompt:
+        return call(read, wait=wait)
+    _state["refused"] = True
+    secret = call(read, wait=wait)
+    _state["refused"] = False
+    return secret
+
+
+def refused() -> bool:
+    """Whether the last read that could prompt gave no answer. Work the user
+    did not start then reads with ``prompt=False``."""
+    return _state["refused"]
 
 
 def set_password(

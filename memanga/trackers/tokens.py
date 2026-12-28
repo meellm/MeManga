@@ -186,15 +186,20 @@ class TokenStore:
     ``keyring`` is an object with ``get_password``, ``set_password`` and
     ``delete_password`` (service, key); by default the system keyring,
     which asks the user at most until its first failure and not at all
-    for :meth:`location`. Every method touches only the connection it is given.
+    for :meth:`location`. With ``automatic`` (work the user did not start)
+    it does not ask either once the user refused, whoever asked then, until
+    a later question is answered. Every method touches only the connection it is given.
     Thread-safe within the process; the config folder lock keeps other
     processes from writing at the same time.
     """
 
-    def __init__(self, config_dir: Any, *, keyring: Any = None):
+    def __init__(
+        self, config_dir: Any, *, keyring: Any = None, automatic: bool = False
+    ):
         self.config_dir = Path(config_dir)
         self.path = self.config_dir / TOKEN_FILE_NAME
         self._keyring = keyring
+        self._automatic = automatic
         self._lock = _file_lock(self.path)
 
     def __repr__(self) -> str:
@@ -211,7 +216,7 @@ class TokenStore:
         backend = _system_keyring()
         if asks:
             self._keyring = backend
-        else:
+        if not asks or (self._automatic and keyring_access.refused()):
             backend.asks = False
         return backend
 
