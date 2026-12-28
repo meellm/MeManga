@@ -132,7 +132,7 @@ def test_removed_there_after_a_snapshot(make_lib):
 
 @pytest.mark.parametrize(
     "when, absent",
-    [("2026-11-27T10:00:00+00:00", False), (FETCHED, False), (LATER, True)],
+    [("2026-11-27T10:00:00+00:00", False), (FETCHED, True), (LATER, True)],
 )
 def test_the_newer_of_snapshot_and_note_counts(make_lib, when, absent):
     lib = make_lib(one(ANILIST))

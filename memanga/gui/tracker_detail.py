@@ -155,10 +155,11 @@ def _absent_at(
     state: Any, provider: str, media_id: int, fetched_at: Optional[str]
 ) -> Optional[str]:
     """When the series was last found missing on the list, or None when it
-    was not, or when the stored entry was read at that time or later."""
+    was not, or when the stored entry was read later. Storing an entry
+    drops the time, so with the same second the entry is the older one."""
     noted = state.trackers.not_on_list_at(provider, media_id)
     missing, read = _timestamp(noted), _timestamp(fetched_at)
-    if missing is None or (read is not None and read >= missing):
+    if missing is None or (read is not None and read > missing):
         return None
     return noted
 
