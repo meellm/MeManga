@@ -90,6 +90,10 @@ class KindleSettings(QObject):
 
     changed = Signal()
 
+    _testing = ""
+    _tested: kindle.TestInputs | None = None
+    _saved_meanwhile = ""
+
     def __init__(self, settings: Any, controller: Any, *,
                  login: Callable[..., Any] = smtp_login,
                  send: Callable[..., Any] = send_test_document,
@@ -111,9 +115,6 @@ class KindleSettings(QObject):
         self._store_next: str | None = None  # a newer one, saved meanwhile
         tasks = getattr(controller, "tasks", None)
         self._scope = tasks.scope() if tasks is not None else None
-        self._testing = ""
-        self._tested: kindle.TestInputs | None = None
-        self._saved_meanwhile = ""
         self._result = ("", "ink3")
         self._override = ""
         self._stored = ""  # kindle.stored_state, "" until the first answer
@@ -143,8 +144,8 @@ class KindleSettings(QObject):
         if self._scope is not None:
             self._scope.reset()
         password = self._store_next if self._store_next is not None else self._storing
-        self._storing = self._store_next = self._tested = None
-        self._saved_meanwhile = ""
+        self._storing = self._store_next = None
+        self._forget_test()
         kindle.take_typed()
         if password is None:
             return
@@ -240,7 +241,6 @@ class KindleSettings(QObject):
         settings, scope = self._settings(), self._scope
         if self._testing or settings is None or scope is None:
             return
-        self._saved_meanwhile = ""
         inputs, problem, key = self._inputs(settings, action)
         if inputs is None:
             self._result = (problem, "red")
@@ -269,12 +269,14 @@ class KindleSettings(QObject):
         """Whether the test that just ended was about other values than the
         present ones."""
         settings, tested = self._settings(), self._tested
+        return (settings is not None and tested is not None
+                and not kindle.same_test(tested, self._inputs(settings, action)[0], action))
+
+    def _forget_test(self) -> None:
+        """No test runs: nothing it used is kept, a password least of all."""
+        self._testing = ""
         self._tested = None
-        if settings is None or tested is None:
-            return False
-        now = self._inputs(settings, action)[0]
         self._saved_meanwhile = ""
-        return not kindle.same_test(tested, now, action)
 
     def _read_for_test(self, scope: TaskScope, action: str,
                        inputs: kindle.TestInputs) -> None:
@@ -321,7 +323,7 @@ class KindleSettings(QObject):
 
     def _not_started(self) -> None:
         """The background worker has stopped: no answer will come."""
-        self._testing, self._tested, self._saved_meanwhile = "", None, ""
+        self._forget_test()
         self._result = ("", "ink3")
         self._refresh()
 
@@ -338,8 +340,8 @@ class KindleSettings(QObject):
         self._finish("send", error)
 
     def _finish(self, action: str, error: BaseException | None) -> None:
-        self._testing = ""
         outdated = self._outdated(action)
+        self._forget_test()
         if isinstance(error, kindle.PasswordProblem):
             # No saved password to test with: said under the buttons only.
             self._show_ended(*((OUTDATED, "ink3") if outdated else (str(error), "red")))

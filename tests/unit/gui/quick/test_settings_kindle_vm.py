@@ -527,6 +527,24 @@ def test_another_password_saved_during_a_test_makes_its_result_outdated(qapp):
     found.vm.close()
 
 
+@pytest.mark.parametrize("closed", [False, True])
+def test_no_password_is_kept_after_a_test_or_the_page_ends(qapp, closed):
+    found = _make(qapp)
+    found.finish()
+    _fill(found)
+    found.k.checkLogin()
+    assert found.vm.save() is True
+    assert SECRET in repr(vars(found.k))
+    if closed:
+        found.vm.close()
+    else:
+        found.finish()
+        found.finish()
+        assert found.k.testText == "Signed in"
+    assert SECRET not in repr(vars(found.k))
+    found.vm.close()
+
+
 def test_a_password_typed_while_a_missing_one_is_looked_for(made):
     _fill(made, app_password="")
     made.k.checkLogin()
