@@ -325,18 +325,21 @@ def test_a_delete_reaches_the_rest_of_a_chain_when_the_first_has_no_collection(m
 
 
 @pytest.mark.parametrize("prompt", [True, False])
-def test_an_empty_value_asks_for_no_collection(monkeypatch, prompt):
-    kept = {("memanga", "app_password"): "old"}
+@pytest.mark.parametrize("held, written", [("old", [""]), (None, []), ("", [])])
+def test_an_empty_value_asks_for_no_collection(monkeypatch, prompt, held, written):
+    asked, changed = [], []
 
     class Other:
+        def get_password(self, service, key):
+            return held
+
         def set_password(self, service, key, value):
-            kept[service, key] = value
+            changed.append(value)
 
     _secret_service(monkeypatch, missing=True, chained=[Other()])
-    asked = []
     monkeypatch.setattr(keyring, "set_password", lambda *args: asked.append(args))
     assert keyring_access.set_password("memanga", "app_password", "", wait=30, prompt=prompt) == ""
-    assert (asked, kept) == ([], {("memanga", "app_password"): ""})
+    assert (asked, changed) == ([], written)
 
 
 def test_an_empty_value_still_asks_a_locked_collection(monkeypatch):
