@@ -17,8 +17,8 @@ name: Re-run unstarted jobs
 #
 # A newer push cancels a pull request's run as well. The 29 minutes, just
 # under the shortest time limit of the jobs that froze, tell the two apart,
-# and a run is left alone once its pull request has a newer one: a re-run
-# would cancel that.
+# and a run is left alone once its branch has a newer one of the same event:
+# a re-run would take that one's place.
 #
 # It checks out nothing and runs no code of the repository; its token can
 # only read and re-run workflow runs.
@@ -79,13 +79,11 @@ jobs:
         if: steps.check.outputs.rerun == 'true'
         run: |
           sleep 600
-          if [ "$RUN_EVENT" = pull_request ]; then
-            newest="$(gh api --method GET "repos/$GH_REPO/actions/workflows/$WORKFLOW_ID/runs" \
-              -f branch="$RUN_BRANCH" -f event="$RUN_EVENT" -F per_page=1 --jq '.workflow_runs[0].id')"
-            if [ "$newest" != "$RUN_ID" ]; then
-              echo "Not re-run: run $newest of the same pull request is newer."
-              exit 0
-            fi
+          newest="$(gh api --method GET "repos/$GH_REPO/actions/workflows/$WORKFLOW_ID/runs" \
+            -f branch="$RUN_BRANCH" -f event="$RUN_EVENT" -F per_page=1 --jq '.workflow_runs[0].id')"
+          if [ "$newest" != "$RUN_ID" ]; then
+            echo "Not re-run: run $newest of the same branch is newer."
+            exit 0
           fi
           echo "Starting attempt $((RUN_ATTEMPT + 1)) of run $RUN_ID."
           gh run rerun "$RUN_ID" --failed

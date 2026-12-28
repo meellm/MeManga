@@ -358,9 +358,8 @@ def test_a_job_is_called_frozen_only_near_its_time_limit(ci):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="the step runs in bash on Linux")
-@pytest.mark.parametrize(("event", "newest", "again"), [
-    ("pull_request", "7", True), ("pull_request", "8", False), ("push", "8", True)])
-def test_a_replaced_pull_request_run_is_left_alone(rerun, tmp_path, event, newest, again):
+@pytest.mark.parametrize(("newest", "again"), [("7", True), ("8", False)])
+def test_a_run_with_a_newer_one_on_its_branch_is_left_alone(rerun, tmp_path, newest, again):
     (job,) = rerun["jobs"].values()
     script = tmp_path / "step.sh"
     script.write_text("sleep() { :; }\n"
@@ -369,7 +368,7 @@ def test_a_replaced_pull_request_run_is_left_alone(rerun, tmp_path, event, newes
     done = subprocess.run(
         ["bash", "-eo", "pipefail", str(script)], capture_output=True, text=True, check=True,
         env={"PATH": os.environ["PATH"], "RUN_ID": "7", "RUN_ATTEMPT": "1", "NEWEST": newest,
-             "GH_REPO": "o/r", "WORKFLOW_ID": "1", "RUN_BRANCH": "b", "RUN_EVENT": event})
+             "GH_REPO": "o/r", "WORKFLOW_ID": "1", "RUN_BRANCH": "b", "RUN_EVENT": "push"})
     assert ("gh run rerun 7 --failed" in done.stdout) is again
 
 
