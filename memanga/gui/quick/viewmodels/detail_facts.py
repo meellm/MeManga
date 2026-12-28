@@ -47,6 +47,22 @@ def read_label(last_chapter: Any) -> str:
     return f"Resume Ch. {chapter}" if chapter else READ_START
 
 
+def not_readable(state: Any, title: str, last_chapter: Any, *, offline: bool) -> str:
+    """Why reading on opened nothing: the chapter it would open, or, on a
+    series not started, that none is downloaded. The download is offered
+    only for a chapter that the source lists."""
+    chapter = chapter_text(last_chapter)
+    if chapter:
+        missing = f"Chapter {chapter} is not on this device."
+        if offline:
+            return f"You're offline. {missing}"
+        listed = any(isinstance(entry, dict) and chapter_text(entry.get("number")) == chapter
+                     for entry in state.get_available_chapters(title) or [])
+        return f"{missing} Download it to read it." if listed else missing
+    return ("You're offline. Nothing is downloaded yet." if offline
+            else "Nothing downloaded yet. Download a chapter to start reading.")
+
+
 def parse_time(value: Any) -> datetime | None:
     """An ISO time from the state; None when missing or not a time."""
     if isinstance(value, datetime):

@@ -51,7 +51,6 @@ REFRESH_EVENTS = ("check_complete", "check_complete_silent", "download_complete"
                   "kindle_resend_done", "sources_health_updated", "check_error",
                   # The facts and the hint say whether chapters read online.
                   "network_online", "network_offline", "read_online_changed")
-NOTHING_TO_READ = "Nothing downloaded yet. Download a chapter to start reading."
 CHECKING = "Checking for updates..."
 MODE_CHOICES = ({"value": "auto", "label": "Auto"}, {"value": "manual", "label": "Manual"})
 PRIMARY_RESTORED = "Primary source restored."
@@ -221,12 +220,13 @@ class DetailViewModel(QObject):
             return
         state = self._controller.state
         chapter = (state.get_reading_progress(manga["title"]) or {}).get("last_chapter")
-        page, chapter = library_home.resume_target(
+        page, target = library_home.resume_target(
             manga, state, "" if chapter is None else str(chapter), self._read_online)
         if page == "reader" and self._nav is not None:
-            self._nav.openReader(manga["title"], chapter)
+            self._nav.openReader(manga["title"], target)
         else:
-            self._controller.toast(NOTHING_TO_READ, "info")
+            self._controller.toast(detail_facts.not_readable(
+                state, manga["title"], chapter, offline=self._offline()), "info")
 
     @Slot(str)
     @guarded
@@ -356,8 +356,7 @@ class DetailViewModel(QObject):
         if manga is None:
             return
         controller = self._controller
-        network = getattr(controller, "network", None)
-        if network is not None and not network.is_online:
+        if self._offline():
             controller.toast(OFFLINE_TOAST, "warning")
             return
         controller.worker.check_updates([manga], controller.state, controller.config,
@@ -451,6 +450,10 @@ class DetailViewModel(QObject):
     def _subscribe(self, event: str, handler: Callable) -> None:
         self._subscriptions.append((event, handler))
         self._controller.events.subscribe(event, handler)
+
+    def _offline(self) -> bool:
+        network = getattr(self._controller, "network", None)
+        return network is not None and not network.is_online
 
     def _entry(self) -> dict | None:
         """The config entry of the shown series."""
