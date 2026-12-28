@@ -343,11 +343,15 @@ def _online_vm(controller, nav, seam, manual=True):
     ("2", True, "Chapter 2 is not on this device. Download it to read it."),
     ("12.0", False, "You're offline. Chapter 12 is not on this device."),
     ("10.5", True, "Chapter 10.5 is not on this device. Download it to read it."),
+    ("12.0", True, "Chapter 12 is not on this device. Download it to read it."),
+    ("99", True, "Chapter 99 is not on this device."),
     (None, False, "You're offline. Nothing is downloaded yet."),
     (None, True, "Nothing downloaded yet. Download a chapter to start reading."),
 ])
 def test_read_says_which_chapter_is_missing(make_vm, controller, nav, position, online, said):
     controller.network.is_online = online
+    controller.state.set_available_chapters(
+        "Berserk", [{"number": n} for n in ("1", "2", "10.5", "12")])
     if position is not None:
         controller.state.add_downloaded_chapter("Berserk", "1")
         controller.state.set_reading_progress("Berserk", position)

@@ -27,7 +27,7 @@ from ..core.guard import guarded
 from ..core.reload import handled_by_reload
 from ..models.library import (SORT_KEYS, LibraryModel, build_row, filter_and_sort,
                               status_counts)
-from . import library_home
+from . import detail_facts, library_home
 
 QML_IMPORT_NAME = "MeManga.Backend"
 QML_IMPORT_MAJOR_VERSION = 1
@@ -416,15 +416,20 @@ class LibraryViewModel(QObject):
             self._nav.go("downloads")
 
     def _resume(self, key: str, chapter: str) -> None:
+        """The reader at ``chapter``, else the series page and why."""
         manga = self._entry(key)
         if manga is None or self._nav is None:
             return
-        page, chapter = library_home.resume_target(manga, self._controller.state, chapter,
-                                                   self._read_online)
+        state, title = self._controller.state, manga["title"]
+        page, target = library_home.resume_target(manga, state, chapter, self._read_online)
         if page == "reader":
-            self._nav.openReader(manga["title"], chapter)
-        else:
-            self._nav.openDetail(manga["title"])
+            self._nav.openReader(title, target)
+            return
+        network = getattr(self._controller, "network", None)
+        offline = network is not None and not network.is_online
+        self._nav.openDetail(title)
+        self._controller.toast(
+            detail_facts.not_readable(state, title, chapter, offline=offline), "info")
 
     def _active(self) -> bool:
         return self._nav is None or self._nav.page == "library"

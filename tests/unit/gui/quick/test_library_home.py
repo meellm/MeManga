@@ -389,9 +389,15 @@ def test_resume_opens_the_reader_or_the_series(make_vm, controller, nav):
     vm = make_vm([_sourced("Akira")])
     vm.resume()
     assert (nav.page, nav.mangaKey) == ("detail", "Akira")
+    controller.network.is_online = False
+    vm.resume()
+    assert controller.toasts.shown == [
+        ("Chapter 3 is not on this device.", "info"),
+        ("You're offline. Chapter 3 is not on this device.", "info")]
     state.add_downloaded_chapter("Akira", "3")
     vm.resume()
     assert (nav.page, nav.mangaKey, nav.chapter) == ("reader", "Akira", "3")
+    assert len(controller.toasts.shown) == 2
 
 
 def test_start_reading_opens_the_lowest_downloaded_chapter(make_vm, controller, nav):

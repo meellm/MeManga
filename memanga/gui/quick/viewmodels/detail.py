@@ -225,8 +225,8 @@ class DetailViewModel(QObject):
         if page == "reader" and self._nav is not None:
             self._nav.openReader(manga["title"], target)
         else:
-            self._controller.toast(
-                detail_facts.not_readable(chapter, offline=self._offline()), "info")
+            self._controller.toast(detail_facts.not_readable(
+                state, manga["title"], chapter, offline=self._offline()), "info")
 
     @Slot(str)
     @guarded
