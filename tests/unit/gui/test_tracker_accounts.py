@@ -695,14 +695,34 @@ def test_disconnect_removes_tokens_then_state_and_keeps_links(home, monkeypatch)
     results = h.until(rid, ts.STEP_DISCONNECTED)
     assert steps(results) == [ts.STEP_SAVING, ts.STEP_DISCONNECTED]
     assert results[-1].data == {"connected": True, "snapshots": 1, "links": 1,
-                                "links_removed": False, "pending": 1}
+                                "links_removed": False, "pending": 1, "warnings": []}
     order = [e for e in h.log if e[0] in ("keyring", "state")]
     assert order.index(("keyring", "delete")) < order.index(("state", "save"))
     assert State(config_dir=h.root).trackers.get_account("anilist") is None
     assert Config(config_dir=h.root).get("manga")[0]["trackers"] == {"anilist": {"id": 30001}}
     h.idle()
-    assert (ts.EVENT_ACCOUNTS_CHANGED, {"provider": "anilist", "change": "disconnected"}) \
-        in h.events
+    assert (ts.EVENT_ACCOUNTS_CHANGED, {"provider": "anilist", "change": "disconnected",
+                                        "sign_in_left": False}) in h.events
+    h.assert_threads()
+
+
+
+def test_disconnect_with_a_closed_keyring_says_what_may_be_left(home, monkeypatch):
+    h = home("anilist")
+
+    def closed(service, key):
+        raise RuntimeError("backend detail")
+    monkeypatch.setattr(h.vault, "get_password", closed)
+    monkeypatch.setattr(h.vault, "delete_password", closed)
+    data = h.until(h.svc.disconnect("anilist"), ts.STEP_DISCONNECTED)[-1].data
+    [warning] = data["warnings"]
+    assert warning.startswith("The old AniList sign-in may still be in the system keyring")
+    lines = tt.disconnected_lines("anilist", data)
+    assert lines[-2] == warning and lines[-1].startswith("To revoke access")
+    h.idle()
+    assert (ts.EVENT_ACCOUNTS_CHANGED, {"provider": "anilist", "change": "disconnected",
+                                        "sign_in_left": True}) in h.events
+    assert "backend detail" not in repr(h.events)
     h.assert_threads()
 
 

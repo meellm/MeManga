@@ -1226,11 +1226,17 @@ class TrackerService:
                 "links": result.links,
                 "links_removed": result.links_removed,
                 "pending": result.pending,
+                "warnings": list(result.warnings),
             },
         )
         if result.connected:
             self._events.publish(
-                EVENT_ACCOUNTS_CHANGED, {"provider": provider, "change": "disconnected"}
+                EVENT_ACCOUNTS_CHANGED,
+                {
+                    "provider": provider,
+                    "change": "disconnected",
+                    "sign_in_left": bool(result.warnings),
+                },
             )
 
     # ── Sync now ───────────────────────────────────────────────────────

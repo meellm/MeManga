@@ -247,6 +247,11 @@ tracker. A tracker can also change fields by itself.
 computer. The saved sync details are removed from `state.json`. Its backup
 copy, `state.json.bak`, keeps them and the account name until the next save.
 
+If the system keyring is locked or cannot be opened, MeManga still
+disconnects and names the entries that may keep the old sign-in, so you
+can unlock the keyring and delete them. The same applies when connecting
+another account.
+
 Series links stay unless you tick **Also remove the links of N series** in
 the app, or add `--forget-links` on the command line.
 Nothing is sent to the tracker: to revoke MeManga's access, remove it in your

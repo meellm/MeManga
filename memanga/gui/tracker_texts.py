@@ -275,6 +275,7 @@ def disconnected_lines(provider: str, data: Dict[str, Any]) -> List[str]:
     pending = _count(data, "pending")
     if pending:
         lines.append(f"Dropped {plural(pending, 'queued update')}.")
+    lines.extend(str(w) for w in data.get("warnings") or [])
     lines.append(
         f"To revoke access, remove MeManga in your {label(provider)} account settings."
     )
@@ -348,6 +349,16 @@ def changed_toast(provider: Any, change: Any) -> str:
     """After a save the closed dialog could not show: no name."""
     verb = "connected" if change == "connected" else "disconnected"
     return f"{label(provider)} {verb}."
+
+
+def sign_in_left_toast(provider: Any) -> str:
+    """After a disconnect the closed dialog could not show, when the
+    sign-in may still be in the keyring."""
+    name = label(provider)
+    return (
+        f"{name} disconnected, but its old sign-in may still be in the system "
+        f"keyring. To revoke access, remove MeManga in your {name} account settings."
+    )
 
 
 def failed_save_toast(data: Dict[str, Any]) -> str:
