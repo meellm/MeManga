@@ -242,12 +242,19 @@ def set_password(
     """Store a secret and return what the keyring gives back for it (a
     backend that discards secrets does not raise). A write that lands after
     its caller stopped waiting is deleted again. With ``prompt=False`` a
-    keyring that would ask the user first raises KeyringUnanswered."""
+    keyring that would ask the user first raises KeyringUnanswered. An empty
+    value takes the secret away: a Secret Service that holds no collection
+    has none and is not asked to create one for it."""
 
     def write() -> Any:
         import keyring
 
-        if not prompt and _would_ask(_first_store()):
+        store = _first_store()
+        if store == "missing" and not value:
+            for other in _backends()[1:]:
+                other.set_password(service, key, value)
+            return value
+        if not prompt and _would_ask(store):
             raise KeyringUnanswered("the keyring would ask first")
         keyring.set_password(service, key, value)
         return keyring.get_password(service, key)
