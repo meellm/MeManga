@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
+from ..chapters import chapter_sort_key
 from ..trackers.mapping import covered, mark_read_elsewhere
 from ._base import StateDomain, snapshot, without_groups
 
@@ -107,8 +108,20 @@ class CatalogueStore(StateDomain):
             self._backend._mark_dirty()
 
     def get_new_count(self, manga_title: str) -> int:
-        """Get the number of new chapters available."""
-        return self._backend._entry_value(manga_title, "new_chapters_available", 0)
+        """Get the number of new chapters available. The last check counted
+        them, so those of ``hidden_groups`` are taken off here: the new
+        ones are the newest that are neither downloaded nor read elsewhere."""
+        hidden = self._backend.hidden_groups()
+        with self._backend._locked() as data:
+            entry = data.get("manga", {}).get(manga_title) or {}
+            count = entry.get("new_chapters_available", 0)
+            available = entry.get("available_chapters")
+            if count <= 0 or not hidden or not available:
+                return count
+            known = {str(n) for key in ("downloaded", "external_chapters") for n in entry.get(key) or []}
+            left = [c for c in without_groups(available, ()) if str(c["number"]) not in known]
+            left.sort(key=lambda chapter: chapter_sort_key(chapter["number"]))
+            return min(count, len(without_groups(left[-count:], hidden)))
 
     def clear_new_count(self, manga_title: str) -> None:
         """Clear the new chapters badge (e.g. after downloading)."""

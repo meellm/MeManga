@@ -922,6 +922,21 @@ class TestReadCounts:
         state.hidden_groups = lambda: {"a", "b"}
         assert (listed(), state.get_read_counts("T")) == (["4"], (1, 3))
 
+    @pytest.mark.parametrize("blocked, count, expected", [
+        ((), 4, 4), ((8, 10), 4, 2), ((1, 2, 3, 4, 5), 4, 4), (range(1, 11), 4, 0), ((8,), 0, 0),
+        ((10,), 50, 7),
+    ])
+    def test_the_new_chapters_of_a_hidden_group_do_not_count(self, state, blocked, count, expected):
+        state.set_available_chapters("T", [
+            {"number": str(n), "group_ids": ["b"] if n in blocked else ["a"]} for n in range(10, 0, -1)])
+        state.add_downloaded_chapter("T", "6")
+        state.mark_external_chapter("T", "1")
+        state.set_new_chapters("T", count)
+        state.hidden_groups = lambda: {"b"}
+        assert state.get_new_chapters("T") == expected
+        state.hidden_groups = tuple
+        assert state.get_new_chapters("T") == count
+
     def test_a_chapter_marked_unread_is_not_one_of_those_read_elsewhere(self, state):
         state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 20)])
         for number in _numbers(1, 5):
