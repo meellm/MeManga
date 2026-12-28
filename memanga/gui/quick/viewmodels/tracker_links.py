@@ -78,7 +78,8 @@ def row_sub(view: Any) -> str:
         return "Linked · needs a new sign-in"
     sync = view.sync
     if sync == "up_to_date":
-        return f"Linked · chapter {view.progress} synced"
+        return ("Linked · synced, no chapters read" if TT.none_read(view)
+                else f"Linked · chapter {view.progress} synced")
     if sync == "ahead":
         return f"Linked · chapter {view.here} not sent yet"
     if sync == "behind":
@@ -539,10 +540,8 @@ class TrackerLinksFlow(QObject):
         if view.record == "damaged":
             line = DAMAGED
         elif view.record == "snapshot":
-            line = f"Chapter {view.progress}"
-            if view.total:
-                line += f" of {view.total}"
-            line = f"{line} · {TT._tracker_status(view)}"
+            chapter = TT.tracker_chapter(view)
+            line = f"{chapter[0].upper()}{chapter[1:]} · {TT._tracker_status(view)}"
         else:
             line = NOT_READ.format(name)
         parts = []

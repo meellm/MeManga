@@ -189,6 +189,7 @@ def _retry_at():
 @pytest.mark.parametrize("setup, sub", [
     (lambda s: (snap(s, "anilist", "CURRENT", 20),
                 s.library.raise_read_elsewhere_upto(TITLE, 20)), "Linked · chapter 20 synced"),
+    (lambda s: snap(s, "anilist", "PLANNING", 0), "Linked · synced, no chapters read"),
     (lambda s: (snap(s, "anilist", "CURRENT", 20),
                 s.library.raise_read_elsewhere_upto(TITLE, 25)),
      "Linked · chapter 25 not sent yet"),
@@ -696,6 +697,25 @@ def test_the_card_says_when_it_was_synced(world, seconds, words):
     assert card["title"] == TITLE and card["openLabel"] == "Open on AniList"
     assert card["line"] == "Chapter 5 of 12 · Reading"
     assert card["synced"] == f"Last synced {words} · id 30001"
+
+
+@pytest.mark.parametrize("total", [None, 42])
+def test_nothing_read_is_said_in_words(world, total):
+    made = world(setup=lambda s: snap(s, "anilist", "PLANNING", 0, total))
+    assert "AniList: Planning · no chapters read · read from" in \
+        rows(made)["anilist"]["description"]
+    made.flow.open("anilist")
+    assert made.flow.card["line"] == "No chapters read · Planning"
+
+
+def test_a_read_prologue_is_not_called_nothing_read(world):
+    made = world(setup=lambda s: (snap(s, "anilist", "CURRENT", 0),
+                                  s.mark_chapter_read(TITLE, "0.5")))
+    row = rows(made)["anilist"]
+    assert row["sub"] == "Linked · chapter 0 synced"
+    assert "AniList: Reading · chapter 0 · read from" in row["description"]
+    made.flow.open("anilist")
+    assert made.flow.card["line"] == "Chapter 0 · Reading"
 
 
 def test_the_card_without_a_record_and_damaged(world):

@@ -788,6 +788,20 @@ def _tracker_status(view: Any) -> str:
     return words
 
 
+def none_read(view: Any) -> bool:
+    """Whether the tracker's 0 means that nothing is read. Progress here is
+    None then; it is 0 only after a chapter such as 0 or 0.5."""
+    return not view.progress and view.here != 0
+
+
+def tracker_chapter(view: Any) -> str:
+    """How far the tracker's entry is, for the middle of a line."""
+    if none_read(view):
+        return "no chapters read"
+    chapter = f"chapter {view.progress}"
+    return f"{chapter} of {view.total}" if view.total else chapter
+
+
 def pair_line(view: Any) -> str:
     name = label(view.provider)
     if not view.linked:
@@ -798,10 +812,7 @@ def pair_line(view: Any) -> str:
         return f"{name}: linked (id {view.media_id}). The stored details cannot be read."
     if view.record != "snapshot":
         return f"{name}: linked (id {view.media_id}). Not read from {name} yet."
-    chapter = f"chapter {view.progress}"
-    if view.total:
-        chapter += f" of {view.total}"
-    parts = [_tracker_status(view), chapter]
+    parts = [_tracker_status(view), tracker_chapter(view)]
     date = _iso_date(view.fetched_at)
     if date is not None:
         parts.append(f"read from {name} on {date}")
