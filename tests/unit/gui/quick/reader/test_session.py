@@ -245,6 +245,8 @@ def test_a_removed_groups_chapter_fails_without_an_index(make_session, library, 
 
 
 def test_next_and_previous_pass_a_saved_chapter_of_a_removed_group(make_session, library, config, state):
+    for number in ("1", "2", "3"):
+        state.add_downloaded_chapter(TITLE, number)
     state.set_chapter_groups(TITLE, "2", "mangadex.org", [GROUP_A], [])
     session = make_session()
     session.open(MANGA, TITLE, "1", entering=True)
