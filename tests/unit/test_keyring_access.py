@@ -324,6 +324,36 @@ def test_a_delete_reaches_the_rest_of_a_chain_when_the_first_has_no_collection(m
     assert gone == [("memanga", "app_password")]
 
 
+@pytest.mark.parametrize("prompt", [True, False])
+@pytest.mark.parametrize("held, written", [("old", [""]), (None, []), ("", [])])
+def test_an_empty_value_asks_for_no_collection(monkeypatch, prompt, held, written):
+    asked, changed = [], []
+
+    class Other:
+        def get_password(self, service, key):
+            return held
+
+        def set_password(self, service, key, value):
+            changed.append(value)
+
+    _secret_service(monkeypatch, missing=True, chained=[Other()])
+    monkeypatch.setattr(keyring, "set_password", lambda *args: asked.append(args))
+    assert keyring_access.set_password("memanga", "app_password", "", wait=30, prompt=prompt) == ""
+    assert (asked, changed) == ([], written)
+
+
+def test_an_empty_value_still_asks_a_locked_collection(monkeypatch):
+    _secret_service(monkeypatch, locked=True)
+    asked = []
+    monkeypatch.setattr(keyring, "set_password", lambda *args: asked.append(args))
+    monkeypatch.setattr(keyring, "get_password", lambda *args: "")
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        keyring_access.set_password("memanga", "app_password", "", wait=30, prompt=False)
+    assert asked == []
+    keyring_access.set_password("memanga", "app_password", "", wait=30)
+    assert asked == [("memanga", "app_password", "")]
+
+
 @pytest.fixture
 def library_reads(monkeypatch):
     """The reads that reach the keyring library, which answers "asked"."""
