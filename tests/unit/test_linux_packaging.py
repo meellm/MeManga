@@ -956,7 +956,7 @@ def _stand_in(folder, name, text):
     (3, '"$@"; exit $?', False, "3"),
     (0, '"$@"; exit 124', False, "0"),
     (124, "exit 1", False, "did not start"),
-], ids=["runs", "cleanup-fails", "app-ends", "app-closes", "no-display"])
+], ids=["runs", "cleanup-fails", "app-ends", "app-closes", "never-started"])
 def test_the_gates_judge_the_app_by_its_own_exit_status(
         tmp_path, gate, app, app_exit, display, passes, said):
     """xvfb-run reports 5 when it cannot clean up after a good run."""
