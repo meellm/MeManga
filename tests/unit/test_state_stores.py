@@ -924,7 +924,7 @@ class TestReadCounts:
 
     @pytest.mark.parametrize("blocked, count, expected", [
         ((), 4, 4), ((8, 10), 4, 2), ((1, 2, 3, 4, 5), 4, 4), (range(1, 11), 4, 0), ((8,), 0, 0),
-        ((10,), 50, 7),
+        ((10,), 50, 49), ((), 50, 50), ((1, 6), 50, 50),
     ])
     def test_the_new_chapters_of_a_hidden_group_do_not_count(self, state, blocked, count, expected):
         state.set_available_chapters("T", [

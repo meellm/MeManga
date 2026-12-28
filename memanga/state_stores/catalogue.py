@@ -121,7 +121,8 @@ class CatalogueStore(StateDomain):
             known = {str(n) for key in ("downloaded", "external_chapters") for n in entry.get(key) or []}
             left = [c for c in without_groups(available, ()) if str(c["number"]) not in known]
             left.sort(key=lambda chapter: chapter_sort_key(chapter["number"]))
-            return min(count, len(without_groups(left[-count:], hidden)))
+            newest = left[-count:]
+            return count - (len(newest) - len(without_groups(newest, hidden)))
 
     def clear_new_count(self, manga_title: str) -> None:
         """Clear the new chapters badge (e.g. after downloading)."""
