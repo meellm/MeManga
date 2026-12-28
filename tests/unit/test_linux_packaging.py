@@ -652,7 +652,8 @@ def test_debian_11_gate_uses_the_build_base_snapshot_and_depends_only():
     xvfb = code.index("--no-install-recommends xvfb xauth")
     assert install_deb < ldd_gate < xvfb
     assert 'LD_LIBRARY_PATH="$APP/_internal" ldd "$file"' in code
-    assert 'HOME="$home" xvfb-run -a timeout 20 memanga-desktop' in code
+    assert 'HOME="$home" xvfb-run -a sh -c' in code
+    assert "timeout 20 memanga-desktop" in code
     assert '[ "$status" -eq 124 ]' in code
 
 
@@ -929,11 +930,51 @@ def test_debian_13_gate_runs_the_browsers_from_the_installed_app():
     assert install and all("--no-install-recommends" not in line for line in install)
     assert 'runuser -u "$USER_NAME" -- env HOME="$USER_HOME" "$@"' in code
     verify = 'as_user memanga-desktop --verify-playwright 2>&1'
-    launch = "as_user xvfb-run -a timeout 20 memanga-desktop"
+    launch = "as_user xvfb-run -a sh -c"
     assert verify in code and launch in code
+    assert "timeout 20 memanga-desktop" in code
     assert code.index(verify) < code.index(launch)
     assert "grep -q '^\\[Verify\\] PASS'" in code
     assert '[ "$status" -eq 124 ]' in code
+
+
+def _stand_in(folder, name, text):
+    file = folder / name
+    file.write_text("#!/bin/sh\n" + text, encoding="utf-8")
+    file.chmod(0o755)
+
+
+@needs_bash
+@pytest.mark.parametrize("gate, app", [
+    (CHECK_DEB_DEBIAN11, "memanga-desktop"),
+    (CHECK_DEB_DEBIAN13, "memanga-desktop"),
+    (LINUX / "check_flatpak.sh", "flatpak"),
+], ids=["debian11", "debian13", "flatpak"])
+@pytest.mark.parametrize("app_exit, display, passes, said", [
+    (124, '"$@"; exit $?', True, ""),
+    (124, '"$@"; exit 5', True, ""),
+    (3, '"$@"; exit $?', False, "3"),
+    (0, '"$@"; exit 124', False, "0"),
+    (124, "exit 1", False, "did not start"),
+], ids=["runs", "cleanup-fails", "app-ends", "app-closes", "no-display"])
+def test_the_gates_judge_the_app_by_its_own_exit_status(
+        tmp_path, gate, app, app_exit, display, passes, said):
+    """xvfb-run reports 5 when it cannot clean up after a good run."""
+    code = _code(gate)
+    launch = code[code.rindex('report="$('):]
+    launch = launch[:re.search(r'^(\[ "\$status" -eq 124 .*|fi)$', launch, re.MULTILINE).end()]
+    _stand_in(tmp_path, app, f"exit {app_exit}\n")
+    _stand_in(tmp_path, "timeout", 'shift\n"$@"\n')
+    _stand_in(tmp_path, "xvfb-run",
+              'while [ "$1" != sh ]; do shift; done\n' + display + "\n")
+    result = subprocess.run(
+        ["bash", "-c", 'set -euo pipefail\nfail() { echo "$*" >&2; exit 1; }\n'
+         'as_user() { "$@"; }\nwith_session_bus() { "$@"; }\nprint_logs() { :; }\n'
+         f'home="$HOME"\napp_id=io.example.App\n{launch}'],
+        env={"PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "HOME": str(tmp_path)},
+        capture_output=True, text=True)
+    assert (result.returncode == 0) is passes, result.stderr
+    assert said in result.stderr
 
 
 def test_deb_recommends_the_libraries_of_both_browsers():

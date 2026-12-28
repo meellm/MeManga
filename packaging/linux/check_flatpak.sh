@@ -228,10 +228,14 @@ fi
 # The app starts and keeps running (timeout ends it: 124). Its window must
 # open on Xvfb, not on the Wayland desktop of a host that has one: without
 # the Wayland socket, fallback-x11 gives the sandbox the X11 display.
-status=0
+report="$(mktemp)"
+xvfb=0
 with_session_bus xvfb-run -a -s "-ac -screen 0 1280x800x24" \
+  sh -c 'report=$1; shift; "$@"; echo "$?" >"$report"' sh "$report" \
   timeout 20 flatpak run --user --nosocket=wayland --unset-env=WAYLAND_DISPLAY "$app_id" \
-  || status=$?
+  || xvfb=$?
+status="$(cat "$report")"
+[ -n "$status" ] || fail "the app did not start in the Flatpak (xvfb-run exited with $xvfb)"
 if [ "$status" -ne 124 ]; then
   fail "the app did not keep running in the Flatpak (exit $status, expected 124)"
 fi
