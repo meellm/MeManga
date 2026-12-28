@@ -572,6 +572,18 @@ def test_a_reconnect_that_clears_the_old_entries_leaves_nothing_to_tell(folder, 
                                token_store=store).warnings == ()
 
 
+def test_old_entries_a_reconnect_could_not_delete_are_told_later(folder, monkeypatch):
+    root, state, store, keyring = folder
+    connect(state, store, "anilist", Account(1, "a"), OLD)
+    cid = state.trackers.get_account("anilist")["connection_id"]
+    keyring.fail_set = True
+    keyring.stuck.add(f"tracker:anilist:{cid}:access")
+    connect(state, store, "anilist", Account(1, "a"), NEW_TOKENS)
+    _closed(monkeypatch, keyring)
+    assert accounts.disconnect(Config(root), state, "anilist", token_store=store).warnings == (
+        tokens.left_in_keyring_notice("anilist", cid),)
+
+
 def test_old_entries_that_cannot_be_deleted_do_not_stop_a_reconnect(folder):
     root, state, store, keyring = folder
     connect(state, store, "anilist", Account(1, "a"), OLD)
