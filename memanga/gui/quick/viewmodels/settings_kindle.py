@@ -249,6 +249,7 @@ class KindleSettings(QObject):
                 settings.fieldFocusRequested.emit(key)
             return
         self._testing, self._tested = action, inputs
+        self._saved_meanwhile = self._store_next or self._storing or ""
         if inputs.stored:
             self._read_for_test(scope, action, inputs)
         else:

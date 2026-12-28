@@ -514,6 +514,22 @@ def test_a_result_stays_true_through_a_save_and_a_change_undone(qapp, stored):
     found.vm.close()
 
 
+@pytest.mark.parametrize("action", ["checkLogin", "sendTest"])
+@pytest.mark.parametrize(("typed", "outdated"), [("", False), ("a newer one", True)])
+def test_a_save_that_ends_during_a_test_changes_nothing(made, action, typed, outdated):
+    _fill(made)
+    assert made.vm.save() is True
+    store_job = made.worker.jobs.pop()
+    getattr(made.k, action)()
+    test_job = made.worker.jobs.pop()
+    _run_on_a_thread(made, [store_job])
+    assert made.records == [(SECRET, True)]
+    made.vm.set("app_password", typed)
+    _run_on_a_thread(made, [test_job])
+    assert (made.k.testText == OUTDATED) is outdated
+    assert (made.k.testTone == "accent") is not outdated
+
+
 def test_another_password_saved_during_a_test_makes_its_result_outdated(qapp):
     found = _make(qapp, stored="saved before")
     found.finish()
