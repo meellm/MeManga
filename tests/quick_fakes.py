@@ -100,11 +100,12 @@ class FakeLanguages(Languages):
 class FakeReadOnline:
     """Tests: ``folder`` for every open, its pages and then the answer given
     at once (or held in ``pending`` with ``hold``); ``on``, ``up`` and
-    ``source`` answer the questions (an open without ``up``: ``OFFLINE``); records ``opens``, ``cancelled`` and
-    ``released``, and keeps the last open's ``progress`` callback. With
-    ``hold``, ``give_page`` and ``end`` play the last open's pages and its
-    failure after them; ``release_pending`` gives the rest. ``firsts``:
-    each open's ``first``."""
+    ``source`` answer the questions (an open without ``up`` answers
+    ``OFFLINE``); records ``opens``, ``cancelled`` and ``released``, and
+    keeps the last open's ``progress`` callback. With ``hold``,
+    ``give_page`` and ``end`` play the last open's pages and its failure
+    after them; ``release_pending`` gives the rest. ``firsts``: each
+    open's ``first``."""
 
     STUB = False
     available = True
