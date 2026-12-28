@@ -498,7 +498,10 @@ def check_trackers(config, state, token_store=None) -> CheckResult:
         else:
             days = row.days_left
             why = "the sign-in expires in " + ("1 day" if days == 1 else f"{days} days")
-        problems.append(f"{row.label}: {why}; run 'memanga tracker connect {row.provider}'")
+        what = ("unlock the system keyring and check again"
+                if row.auth_state == accounts.UNKNOWN
+                else f"run 'memanga tracker connect {row.provider}'")
+        problems.append(f"{row.label}: {why}; {what}")
     connected = [row.label for row in rows if row.connected]
     if not connected:
         return CheckResult("trackers", SKIP, "No tracker connected", details)

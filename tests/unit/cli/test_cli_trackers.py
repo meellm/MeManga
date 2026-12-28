@@ -420,6 +420,21 @@ def test_status_reports_a_missing_sign_in_without_repairing_it(run_cli, cfg_dir,
     assert "tracker connect anilist" in capsys.readouterr().out
 
 
+def test_status_with_a_locked_keyring_does_not_ask_for_a_new_sign_in(
+        run_cli, cfg_dir, net, keyring, tmp_path, monkeypatch, capsys):
+    set_client(run_cli)
+    assert connect_anilist(run_cli, net, tmp_path) == 0
+
+    def locked(service, key):
+        raise RuntimeError("locked")
+    monkeypatch.setattr(keyring, "get_password", locked)
+    capsys.readouterr()
+    assert run_cli("tracker", "status") == 0
+    out = " ".join(capsys.readouterr().out.split())
+    assert "Unlock the system keyring and check again." in out
+    assert "tracker connect anilist" not in out
+
+
 def test_connect_needs_the_lock_status_does_not(run_cli, cfg_dir, lock_holder, capsys):
     lock_holder.hold(cfg_dir)
     assert run_cli("tracker", "connect", "anilist") == 1

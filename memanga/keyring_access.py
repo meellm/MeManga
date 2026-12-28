@@ -186,10 +186,9 @@ def get_password(
     def read() -> str | None:
         import keyring
 
-        backends = _backends()
-        store = _store_of(backends[0]) if backends else "ready"
+        store = _first_store()
         if store == "missing":
-            found = (other.get_password(service, key) for other in backends[1:])
+            found = (other.get_password(service, key) for other in _backends()[1:])
             return next((secret for secret in found if secret is not None), None)
         if store == "locked" and not prompt:
             raise KeyringUnanswered("the keyring is locked")
@@ -199,15 +198,23 @@ def get_password(
 
 
 def set_password(
-    service: str, key: str, value: str, *, wait: float | None = None
+    service: str,
+    key: str,
+    value: str,
+    *,
+    wait: float | None = None,
+    prompt: bool = True,
 ) -> Any:
     """Store a secret and return what the keyring gives back for it (a
     backend that discards secrets does not raise). A write that lands after
-    its caller stopped waiting is deleted again."""
+    its caller stopped waiting is deleted again. With ``prompt=False`` a
+    keyring that would ask the user first raises KeyringUnanswered."""
 
     def write() -> Any:
         import keyring
 
+        if not prompt and _first_store() != "ready":
+            raise KeyringUnanswered("the keyring would ask first")
         keyring.set_password(service, key, value)
         return keyring.get_password(service, key)
 
@@ -219,12 +226,23 @@ def set_password(
     return call(write, wait=wait, undo=take_back)
 
 
-def delete_password(service: str, key: str, *, wait: float | None = None) -> None:
-    """Remove a stored secret (KeyringFailed when there is none)."""
+def delete_password(
+    service: str, key: str, *, wait: float | None = None, prompt: bool = True
+) -> None:
+    """Remove a stored secret (KeyringFailed when there is none). With
+    ``prompt=False`` a keyring that would ask the user first raises
+    KeyringUnanswered. A Secret Service without a collection is not asked."""
 
     def delete() -> None:
         import keyring
 
+        store = _first_store()
+        if store == "missing":
+            for other in _backends()[1:]:
+                other.delete_password(service, key)
+            return
+        if store == "locked" and not prompt:
+            raise KeyringUnanswered("the keyring is locked")
         keyring.delete_password(service, key)
 
     call(delete, wait=wait)
@@ -258,6 +276,12 @@ def _backends() -> list[Any]:
 
     backend = keyring.get_keyring()
     return list(backend.backends) if isinstance(backend, ChainerBackend) else [backend]
+
+
+def _first_store() -> str:
+    """:func:`_store_of` the keyring that is asked first."""
+    backends = _backends()
+    return _store_of(backends[0]) if backends else "ready"
 
 
 def _store_of(backend: Any) -> str:

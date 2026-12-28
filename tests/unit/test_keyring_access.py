@@ -206,6 +206,44 @@ def test_a_read_that_may_prompt_reads_a_locked_keyring(gated, monkeypatch):
     assert keyring_access.get_password("memanga", "app_password", wait=30) == "kept"
 
 
+@pytest.mark.parametrize("change", [
+    lambda **ask: keyring_access.set_password("memanga", "app_password", "new", wait=30, **ask),
+    lambda **ask: keyring_access.delete_password("memanga", "app_password", wait=30, **ask),
+], ids=["set", "delete"])
+def test_a_change_that_must_not_prompt_stops_before_a_locked_keyring(gated, monkeypatch, change):
+    gated.gated = False
+    gated.values[("memanga", "app_password")] = "kept"
+    monkeypatch.setattr(keyring_access, "_store_of", lambda backend: "locked")
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        change(prompt=False)
+    assert gated.values == {("memanga", "app_password"): "kept"}
+    change()
+    assert gated.values != {("memanga", "app_password"): "kept"}
+
+
+def test_only_a_save_that_may_prompt_reaches_a_service_that_holds_nothing_yet(monkeypatch):
+    _secret_service(monkeypatch, missing=True)
+    calls = []
+    monkeypatch.setattr(keyring, "set_password", lambda *args: calls.append("set"))
+    monkeypatch.setattr(keyring, "get_password", lambda *args: "new")
+    monkeypatch.setattr(keyring, "delete_password", lambda *args: calls.append("delete"))
+    for prompt in (True, False):
+        keyring_access.delete_password("memanga", "app_password", wait=30, prompt=prompt)
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        keyring_access.set_password("memanga", "app_password", "new", wait=30, prompt=False)
+    assert calls == []
+    keyring_access.set_password("memanga", "app_password", "new", wait=30)
+    assert calls == ["set"]
+
+
+def test_a_delete_reaches_the_rest_of_a_chain_when_the_first_has_no_collection(monkeypatch):
+    gone = []
+    other = types.SimpleNamespace(delete_password=lambda *args: gone.append(args))
+    _secret_service(monkeypatch, missing=True, chained=[other])
+    keyring_access.delete_password("memanga", "app_password", wait=30)
+    assert gone == [("memanga", "app_password")]
+
+
 @pytest.fixture
 def library_reads(monkeypatch):
     """The reads that reach the keyring library, which answers "asked"."""

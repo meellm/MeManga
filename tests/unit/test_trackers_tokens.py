@@ -37,6 +37,9 @@ class _SystemKeyringUsed(BaseException):
     """BaseException, so no ``except Exception`` in the code hides it."""
 
 
+_real_system_keyring = tokens._system_keyring
+
+
 @pytest.fixture(autouse=True)
 def _no_system_keyring(monkeypatch):
     def refuse():
@@ -651,3 +654,77 @@ def test_connection_id_check_is_public():
     assert tokens.valid_connection_id(CID_A)
     for bad in ("A" * 32, "a" * 31, None, 7, "planted"):
         assert not tokens.valid_connection_id(bad)
+
+
+class RefusingDesktop:
+    """The keyring gateway over a password store whose window the user
+    always closes. ``store`` is "locked" or "missing"."""
+
+    def __init__(self, store):
+        self.store, self.windows, self.waits = store, 0, set()
+
+    def _open(self, wait, prompt):
+        self.waits.add(wait)
+        if prompt:
+            self.windows += 1
+        raise tokens.keyring_access.KeyringFailed("refused", locked=self.store == "locked")
+
+    def get_password(self, service, key, *, wait=None, prompt=True):
+        return None if self.store == "missing" else self._open(wait, prompt)
+
+    def set_password(self, service, key, value, *, wait=None, prompt=True):
+        self._open(wait, prompt)
+
+    def delete_password(self, service, key, *, wait=None, prompt=True):
+        return None if self.store == "missing" else self._open(wait, prompt)
+
+
+@pytest.fixture(params=["locked", "missing"])
+def desktop(request, monkeypatch):
+    desktop = RefusingDesktop(request.param)
+    monkeypatch.setattr(tokens, "_system_keyring", _real_system_keyring)
+    for name in ("get_password", "set_password", "delete_password"):
+        monkeypatch.setattr(tokens.keyring_access, name, getattr(desktop, name))
+    return desktop
+
+
+@pytest.mark.parametrize("new", [NEW, Tokens(NEW.access)], ids=["both", "access only"])
+def test_a_refused_window_is_the_only_one_of_a_sign_in(tmp_path, desktop, new):
+    store = TokenStore(tmp_path)
+    assert store.save(MAL, CID_B, new) == FILE
+    store.delete(MAL, CID_A)
+    assert desktop.windows == 1
+    assert desktop.waits == {tokens.keyring_access.WAIT_S}
+    assert store.load(MAL, CID_B) == new
+
+
+def test_looking_where_a_sign_in_is_opens_no_window(tmp_path, desktop):
+    store = TokenStore(tmp_path)
+    if desktop.store == "missing":
+        assert store.location(MAL, CID_A, recorded=KEYRING) is None
+        assert store.load(MAL, CID_A) is None
+        assert desktop.windows == 0
+        return
+    for look, windows in ((store.location, 0), (store.load, 1), (store.load, 1)):
+        with pytest.raises(TokenStoreError):
+            look(MAL, CID_A)
+        assert desktop.windows == windows
+
+
+def test_removing_a_sign_in_asks_only_when_the_keyring_may_hold_it(tmp_path, desktop):
+    TokenStore(tmp_path).save(MAL, CID_A, OLD)
+    desktop.windows = 0
+    TokenStore(tmp_path).delete(MAL, CID_A)
+    assert desktop.windows == 0
+    TokenStore(tmp_path).delete(MAL, CID_A)
+    assert desktop.windows == (1 if desktop.store == "locked" else 0)
+
+
+def test_the_system_keyring_keeps_and_removes_a_sign_in(tmp_path, monkeypatch, memory_keyring):
+    monkeypatch.setattr(tokens, "_system_keyring", _real_system_keyring)
+    assert TokenStore(tmp_path).save(MAL, CID_A, OLD) == KEYRING
+    assert set(memory_keyring.values.values()) == {OLD.access, OLD.refresh}
+    assert TokenStore(tmp_path).location(MAL, CID_A) == KEYRING
+    assert TokenStore(tmp_path).load(MAL, CID_A) == OLD
+    TokenStore(tmp_path).delete(MAL, CID_A)
+    assert memory_keyring.values == {}

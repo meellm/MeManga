@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from .. import keyring_access
 from ..output import register_secret
 from ..persist import atomic_write_text
 from .model import PROVIDER_LABELS, AuthRequired, Transient, check_provider
@@ -149,18 +150,43 @@ def _file_lock(path: Path) -> threading.RLock:
         return _file_locks[key]
 
 
-def _system_keyring() -> Any:
-    import keyring
+class _SystemKeyring:
+    """The system keyring through :mod:`memanga.keyring_access`. It asks the
+    user (to unlock or create the password store) until one call fails; the
+    calls after it that would ask fail at once, so a refused window is not
+    followed by the next."""
 
-    return keyring
+    def __init__(self) -> None:
+        self.asks = True
+
+    def _call(self, fn: Callable[..., Any], *args: str) -> Any:
+        try:
+            return fn(*args, wait=keyring_access.WAIT_S, prompt=self.asks)
+        except keyring_access.KeyringFailed:
+            self.asks = False
+            raise
+
+    def get_password(self, service: str, key: str) -> Optional[str]:
+        return self._call(keyring_access.get_password, service, key)
+
+    def set_password(self, service: str, key: str, value: str) -> None:
+        self._call(keyring_access.set_password, service, key, value)
+
+    def delete_password(self, service: str, key: str) -> None:
+        self._call(keyring_access.delete_password, service, key)
+
+
+def _system_keyring() -> Any:
+    return _SystemKeyring()
 
 
 class TokenStore:
     """The tokens of the connections of one config folder.
 
     ``keyring`` is an object with ``get_password``, ``set_password`` and
-    ``delete_password`` (service, key); by default the ``keyring``
-    package. Every method touches only the connection it is given.
+    ``delete_password`` (service, key); by default the system keyring,
+    which asks the user at most until its first failure and not at all
+    for :meth:`location`. Every method touches only the connection it is given.
     Thread-safe within the process; the config folder lock keeps other
     processes from writing at the same time.
     """
@@ -179,8 +205,15 @@ class TokenStore:
         """Identifies the config folder, for sharing refresh state."""
         return os.path.normcase(os.path.abspath(self.config_dir))
 
-    def _backend(self) -> Any:
-        return self._keyring if self._keyring is not None else _system_keyring()
+    def _backend(self, *, asks: bool = True) -> Any:
+        if self._keyring is not None:
+            return self._keyring
+        backend = _system_keyring()
+        if asks:
+            self._keyring = backend
+        else:
+            backend.asks = False
+        return backend
 
     # ── Reading ────────────────────────────────────────────────────────
 
@@ -217,7 +250,8 @@ class TokenStore:
         Read-only: unlike :meth:`load` it never changes the token file,
         not even a mode that is too open (that is only reported in the
         log), so a read-only command can call it without the config
-        folder lock. Raises :class:`TokenStoreError` when the keyring or
+        folder lock, and it never makes the system ask the user for the
+        password store. Raises :class:`TokenStoreError` when the keyring or
         the file cannot be read.
 
         ``recorded`` is where the account block says the tokens were
@@ -235,28 +269,37 @@ class TokenStore:
             if data is not None and _record_tokens(data, provider, connection_id):
                 return FILE
             if (
-                self._keyring_load_unless_file(provider, connection_id, recorded)
+                self._keyring_load_unless_file(
+                    provider, connection_id, recorded, asks=False
+                )
                 is not None
             ):
                 return KEYRING
             return None
 
     def _keyring_load_unless_file(
-        self, provider: str, connection_id: str, recorded: Optional[str]
+        self,
+        provider: str,
+        connection_id: str,
+        recorded: Optional[str],
+        *,
+        asks: bool = True,
     ) -> Optional[Tokens]:
         """:meth:`_keyring_load`, or None when the keyring cannot be read
         and ``recorded`` is ``FILE`` (see :meth:`location`)."""
         try:
-            return self._keyring_load(provider, connection_id)
+            return self._keyring_load(provider, connection_id, asks=asks)
         except TokenStoreError:
             if recorded == FILE:
                 return None
             raise
 
-    def _keyring_load(self, provider: str, connection_id: str) -> Optional[Tokens]:
+    def _keyring_load(
+        self, provider: str, connection_id: str, *, asks: bool
+    ) -> Optional[Tokens]:
         label = PROVIDER_LABELS[provider]
         try:
-            backend = self._backend()
+            backend = self._backend(asks=asks)
             access = backend.get_password(
                 KEYRING_SERVICE, key_name(provider, connection_id, ACCESS)
             )
@@ -474,12 +517,13 @@ class TokenStore:
         _check_connection(connection_id)
         with self._lock:
             data = self._read_file()
-            if data is not None and connection_id in data["connections"]:
+            in_file = data is not None and connection_id in data["connections"]
+            if data is not None and in_file:
                 connections = dict(data["connections"])
                 if connections[connection_id].get("provider") == provider:
                     del connections[connection_id]
                     self._write_file(connections, provider)
-            self._keyring_delete(provider, connection_id, verify=True)
+            self._keyring_delete(provider, connection_id, verify=True, asks=not in_file)
 
     def prune(self, provider: str, keep: Optional[str] = None) -> int:
         """Remove the provider's records in the token file under any
@@ -513,9 +557,11 @@ class TokenStore:
             self._write_file(connections, provider)
             return len(stale)
 
-    def _keyring_delete(self, provider: str, connection_id: str, *, verify: bool):
+    def _keyring_delete(
+        self, provider: str, connection_id: str, *, verify: bool, asks: bool = True
+    ):
         try:
-            backend = self._backend()
+            backend = self._backend(asks=asks)
         except Exception:
             return
         for kind in (ACCESS, REFRESH):
