@@ -171,16 +171,21 @@ def dispose_engine():
 
 
 @pytest.fixture
-def second_engine(quick_window, dispose_engine):
+def second_engine(qtbot, quick_window, dispose_engine):
     """Loads Main.qml in one more engine, which stays alive. Qt keeps one type
     per QML file for the process, so from then on a cast to such a type
-    (``item as SourceTile``) gives null in the first window."""
+    (``item as SourceTile``) gives null in the first window. The first window ends up active again,
+    with the focus where it was."""
     from memanga.gui.quick import launch
 
     def load():
         engine, _warnings = launch.build_engine()
-        engine.rootObjects()[0].hide()
+        other = engine.rootObjects()[0]
         dispose_engine(engine)
+        qtbot.waitUntil(other.isActive, timeout=2000)
+        other.hide()
+        quick_window.window.requestActivate()
+        qtbot.waitUntil(quick_window.window.isActive, timeout=2000)
     return load
 
 

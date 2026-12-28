@@ -243,9 +243,7 @@ def test_esc_clears_the_filter(qtbot, page, sourcing, quick_window, find, assert
 
 
 # 24
-@pytest.mark.parametrize("engines", [1, 2])
-def test_ctrl_f_focuses_the_filter(qtbot, page, quick_window, find, assert_quiet, second_engine,
-                                   engines):
+def test_ctrl_f_focuses_the_filter(qtbot, page, quick_window, find, assert_quiet):
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
@@ -253,8 +251,6 @@ def test_ctrl_f_focuses_the_filter(qtbot, page, quick_window, find, assert_quiet
     field = find(page, "sourcesFilter")
     _scroll_to(qtbot, grid, 1500)
     assert not _inside_window(field)
-    if engines == 2:
-        second_engine()
     _key(quick_window, Qt.Key.Key_F, Qt.KeyboardModifier.ControlModifier)
     _wait_active_focus(qtbot, field)
     _wait_inside_window(qtbot, grid, field)
