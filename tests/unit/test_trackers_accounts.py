@@ -72,22 +72,28 @@ class MemoryKeyring:
         self.log = log if log is not None else []
         self.fail_set = False
         self.fail_get = False
+        self.closed = False
         self.stuck = set()  # keys whose delete does nothing
 
+    def _check(self, call):
+        self.log.append(call)
+        if self.closed:
+            raise RuntimeError("closed")
+
     def get_password(self, service, key):
-        self.log.append(("get", key))
+        self._check(("get", key))
         if self.fail_get:
             raise RuntimeError("backend detail")
         return self.values.get((service, key))
 
     def set_password(self, service, key, value):
-        self.log.append(("set", key))
+        self._check(("set", key))
         if self.fail_set:
             raise RuntimeError("backend detail")
         self.values[(service, key)] = value
 
     def delete_password(self, service, key):
-        self.log.append(("delete", key))
+        self._check(("delete", key))
         if key in self.stuck:
             raise RuntimeError("cannot delete")
         if (service, key) not in self.values:
@@ -524,23 +530,12 @@ def test_a_lost_token_file_is_no_reason_to_warn(folder):
                                token_store=store).warnings == ()
 
 
-def _closed(monkeypatch, keyring):
-    """The keyring refuses everything until the returned function opens it."""
-    def refuse(*_args):
-        raise RuntimeError("closed")
-    shut = monkeypatch.context()
-    patch = shut.__enter__()
-    for name in ("get_password", "set_password", "delete_password"):
-        patch.setattr(keyring, name, refuse)
-    return lambda: shut.__exit__(None, None, None)
-
-
 @pytest.mark.parametrize("then", ["closed", "open", "switched"])
-def test_a_sign_in_left_by_a_reconnect_is_not_forgotten(folder, monkeypatch, then):
+def test_a_sign_in_left_by_a_reconnect_is_not_forgotten(folder, then):
     root, state, store, keyring = folder
     connect(state, store, "anilist", Account(1, "a"), OLD)
     cid = state.trackers.get_account("anilist")["connection_id"]
-    reopen = _closed(monkeypatch, keyring)
+    keyring.closed = True
     for _already_in_file in (False, True):
         result, _plan = connect(state, store, "anilist", Account(1, "a"), NEW_TOKENS)
         assert (result.kind, result.token_store) == (SAME, FILE)
@@ -549,37 +544,34 @@ def test_a_sign_in_left_by_a_reconnect_is_not_forgotten(folder, monkeypatch, the
     if then == "switched":
         result, _plan = connect(state, store, "anilist", Account(2, "b"), NEW_TOKENS)
         assert result.warnings == (tokens.left_in_keyring_notice("anilist", cid),)
-        reopen()
         return
-    if then == "open":
-        reopen()
+    keyring.closed = then == "closed"
     result = accounts.disconnect(Config(root), state, "anilist", token_store=store)
     if then == "open":
         assert result.warnings == () and keyring.values == {}
     else:
         assert result.warnings == (tokens.left_in_keyring_notice("anilist", cid),)
-        reopen()
 
 
-def test_a_reconnect_that_clears_the_old_entries_leaves_nothing_to_tell(folder, monkeypatch):
+def test_a_reconnect_that_clears_the_old_entries_leaves_nothing_to_tell(folder):
     root, state, store, keyring = folder
     connect(state, store, "anilist", Account(1, "a"), OLD)
     keyring.fail_set = True
     result, _plan = connect(state, store, "anilist", Account(1, "a"), NEW_TOKENS)
     assert result.token_store == FILE and keyring.values == {}
-    _closed(monkeypatch, keyring)
+    keyring.closed = True
     assert accounts.disconnect(Config(root), state, "anilist",
                                token_store=store).warnings == ()
 
 
-def test_old_entries_a_reconnect_could_not_delete_are_told_later(folder, monkeypatch):
+def test_old_entries_a_reconnect_could_not_delete_are_told_later(folder):
     root, state, store, keyring = folder
     connect(state, store, "anilist", Account(1, "a"), OLD)
     cid = state.trackers.get_account("anilist")["connection_id"]
     keyring.fail_set = True
     keyring.stuck.add(f"tracker:anilist:{cid}:access")
     connect(state, store, "anilist", Account(1, "a"), NEW_TOKENS)
-    _closed(monkeypatch, keyring)
+    keyring.closed = True
     assert accounts.disconnect(Config(root), state, "anilist", token_store=store).warnings == (
         tokens.left_in_keyring_notice("anilist", cid),)
 
