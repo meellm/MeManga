@@ -203,26 +203,29 @@ class LibraryStore(StateDomain):
 
         A chapter is read when it was finished here or marked as read
         elsewhere. ``read_elsewhere_upto`` N stands for N chapters, listed
-        or not, plus the read ones past N. ``total`` is the read chapters
-        and the unread ones (listed or downloaded), so ``total - read`` is
-        always the number unread, also when the source no longer lists what
-        was read; it is 0 while there is no chapter list.
+        or not, less the unread ones up to N, plus the read ones past N.
+        ``total`` is the read chapters and the unread ones (listed or
+        downloaded), so ``total - read`` is always the number unread, also
+        when the source no longer lists what was read; it is 0 while there
+        is no chapter list.
         """
         with self._backend._locked() as data:
             entry = data.get("manga", {}).get(manga_title) or {}
             done = {str(label) for key in ("read_chapters", "external_chapters")
                     for label in entry.get(key) or []}
+            listed = {str(chapter["number"]) for chapter in entry.get("available_chapters") or []
+                      if isinstance(chapter, dict) and chapter.get("number") not in (None, "")}
+            if listed:
+                listed.update(str(label) for label in entry.get("downloaded") or [])
+            unread = listed - done
             read = len(done)
             upto = valid_progress(entry.get("read_elsewhere_upto"))
             if upto:
-                values = map(_label_value, done)
-                read = max(read, upto + sum(1 for v in values if v is None or v > upto))
-            listed = {str(chapter["number"]) for chapter in entry.get("available_chapters") or []
-                      if isinstance(chapter, dict) and chapter.get("number") not in (None, "")}
-            if not listed:
-                return read, 0
-            listed.update(str(label) for label in entry.get("downloaded") or [])
-            return read, read + len(listed - done)
+                past = sum(1 for v in map(_label_value, done) if v is None or v > upto)
+                skipped = sum(1 for v in map(_label_value, unread)
+                              if v is not None and 0 <= v <= upto)
+                read = max(read, upto - skipped + past)
+            return read, read + len(unread) if listed else 0
 
     def ensure_download_baseline(self, manga_title: str) -> Optional[str]:
         """Record where automatic downloads of a series start, from the

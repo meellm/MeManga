@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import random
 from contextlib import contextmanager
 
 import pytest
@@ -902,6 +903,55 @@ class TestReadCounts:
         assert state._dirty is False
         state.save()
         assert state.state_path.read_bytes() == saved
+
+    def test_a_chapter_marked_unread_is_not_one_of_those_read_elsewhere(self, state):
+        state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 20)])
+        for number in _numbers(1, 5):
+            state.mark_chapter_read("T", number)
+        state.library.raise_read_elsewhere_upto("T", 12)
+        assert state.get_read_counts("T") == (12, 20)
+        state.unmark_chapter_read("T", "3")
+        assert state.get_read_counts("T") == (11, 20)
+
+    @pytest.mark.parametrize(("listed", "on_disk", "expected"), [
+        pytest.param(["3", *_numbers(13, 20)], [], (11, 20), id="3 is unread, the rest dropped"),
+        pytest.param(_numbers(13, 20), ["1", "2"], (10, 20), id="1 and 2 unread on disk"),
+        pytest.param(["-1", "Extra", *_numbers(13, 20)], [], (12, 22), id="not of the first 12"),
+    ])
+    def test_the_unread_ones_are_taken_off_what_was_read_elsewhere(
+            self, state, listed, on_disk, expected):
+        state.set("manga", {"T": {"available_chapters": [{"number": n} for n in listed],
+                                  "downloaded": on_disk, "read_elsewhere_upto": 12}})
+        assert state.get_read_counts("T") == expected
+
+    def test_total_less_read_is_the_unread_rows_of_any_mix(self, state, config):
+        """1,000 random entries, marked as the app marks them or not. While
+        every chapter up to the progress has a row, read is exact too."""
+        pytest.importorskip("PySide6")
+        from memanga.gui.quick.viewmodels import chapter_rows
+
+        whole = _numbers(1, 25)
+        labels = [*whole, "0", "-1", "2.5", "10.5", "12.5", "10 Part 2", "Extra"]
+        for seed in range(1000):
+            rng = random.Random(seed)
+
+            def some(rng=rng):
+                return rng.sample(labels, rng.randint(0, len(labels)))
+            listed = list(dict.fromkeys([*rng.choice([[], whole]), *some(), "1"]))
+            entry = {"available_chapters": [{"number": n} for n in listed], "downloaded": some(),
+                     "read_chapters": some(), "external_chapters": some(),
+                     "read_elsewhere_upto": rng.randint(0, 25)}
+            state.set("manga", {"T": entry})
+            if rng.random() < 0.5:
+                state.library.resolve_read_elsewhere("T")
+
+            read, total = state.get_read_counts("T")
+
+            rows = chapter_rows.context({"title": "T"}, state, config, lambda _id: False)
+            assert total - read == chapter_rows.counts(rows)["unread"], (seed, entry)
+            assert read >= len(rows["read"] | rows["external"]), (seed, entry)
+            if set(whole) <= set(listed):
+                assert read == len(rows["read"] | rows["external"]), (seed, entry)
 
     def test_read_chapters_the_source_dropped_stay_counted(self, state):
         state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 12)])
