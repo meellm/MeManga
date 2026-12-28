@@ -95,6 +95,7 @@ from .model import (
     manga_bindings,
     snapshot_record,
 )
+from .tokens import TokenStore
 
 logger = logging.getLogger(__name__)
 
@@ -1184,7 +1185,7 @@ def drain(
         reread=set(reread),
         complete=dict(complete or {}),
         stop=stop,
-        token_store=token_store,
+        token_store=token_store or TokenStore(state.config_dir),
         transports=transports or {},
         clock=clock,
         monotonic=monotonic,
@@ -1414,6 +1415,7 @@ def preview(
     interrupted.
     """
     transports = transports or {}
+    token_store = token_store or TokenStore(state.config_dir)
     library = _library(config)
     if target is not None:
         if target not in library:

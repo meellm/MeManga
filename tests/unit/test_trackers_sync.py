@@ -49,6 +49,9 @@ class _SystemKeyringUsed(BaseException):
     pass
 
 
+_real_system_keyring = tokens._system_keyring
+
+
 @pytest.fixture(autouse=True)
 def _guards(monkeypatch):
     def refuse_keyring():
@@ -930,6 +933,27 @@ def test_nothing_marked_means_no_request_and_no_save(make_lib, monkeypatch):
 
 
 # ── Overview ────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("step", ["drain", "preview"])
+def test_a_refused_window_is_the_only_one_of_a_sync_of_two_trackers(make_lib, monkeypatch, step):
+    lib = make_lib(series("A", MID))
+    lib.read("A", "3")
+    for provider in PROVIDERS:
+        lib.mark("A", provider)
+    asked = []
+
+    def locked(service, key, *, wait, prompt):
+        asked.append(prompt)
+        raise tokens.keyring_access.KeyringFailed("refused", locked=True)
+    monkeypatch.setattr(tokens, "_system_keyring", _real_system_keyring)
+    monkeypatch.setattr(tokens.keyring_access, "get_password", locked)
+    run = {"drain": lambda: sync.drain(lib.config, lib.state, "auto"),
+           "preview": lambda: sync.preview(lib.config, lib.state)}[step]
+    run()
+    assert asked == [True, False]
+    run()
+    assert asked == [True, False] * 2
+
 
 def test_overview_counts(make_lib):
     lib = make_lib(series("P", {ANILIST: 1}), series("R", {ANILIST: 2}),

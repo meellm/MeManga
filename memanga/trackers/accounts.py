@@ -73,6 +73,10 @@ UNKNOWN = "unknown"
 # Why a connection needs attention, when it is local.
 NOT_FOUND = "sign-in not found"
 STORE_UNAVAILABLE = "token store unavailable"
+CHECK_STORE = (
+    "make sure that the system keyring is unlocked and that "
+    f"{TOKEN_FILE_NAME}, if there is one, can be read"
+)
 
 # What a connect does to the current connection.
 NEW = "new"

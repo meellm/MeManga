@@ -431,7 +431,7 @@ def test_status_with_a_locked_keyring_does_not_ask_for_a_new_sign_in(
     capsys.readouterr()
     assert run_cli("tracker", "status") == 0
     out = " ".join(capsys.readouterr().out.split())
-    assert "Unlock the system keyring and check again." in out
+    assert "Make sure that the system keyring is unlocked and that tracker_tokens.json" in out
     assert "tracker connect anilist" not in out
 
 
