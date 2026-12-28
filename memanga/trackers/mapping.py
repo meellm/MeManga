@@ -33,7 +33,7 @@ import math
 from dataclasses import dataclass
 from typing import Any, Iterable, List, Optional
 
-from ..chapters import chapter_value, format_chapter_value
+from ..chapters import chapter_sort_key, chapter_value, format_chapter_value
 from .model import ANILIST, MAL, check_provider
 
 # ── Statuses ────────────────────────────────────────────────────────────
@@ -268,6 +268,39 @@ def read_elsewhere_marks(
         if text not in done:
             done.add(text)
             marks.append(text)
+    return marks
+
+
+def _list(value: Any) -> List[Any]:
+    return value if isinstance(value, list) else []
+
+
+def mark_read_elsewhere(
+    entry: Any, chapters: Optional[Iterable[Any]] = None
+) -> List[str]:
+    """Add :func:`read_elsewhere_marks` to a series' state ``entry``, and
+    return them. ``chapters`` are the labels to consider, by default the
+    listed ones. Whoever writes ``read_elsewhere_upto`` or the list calls
+    this, so that a listed chapter up to it is always read. Only
+    ``external_chapters`` changes; an entry of another shape, as an old
+    file may hold, stays as it is."""
+    if not isinstance(entry, dict):
+        return []
+    if chapters is None:
+        chapters = [
+            c.get("number")
+            for c in _list(entry.get("available_chapters"))
+            if isinstance(c, dict) and c.get("number") not in (None, "")
+        ]
+    external = _list(entry.get("external_chapters"))
+    marks = read_elsewhere_marks(
+        entry.get("read_elsewhere_upto"),
+        chapters,
+        _list(entry.get("read_chapters")),
+        external,
+    )
+    if marks:
+        entry["external_chapters"] = sorted([*external, *marks], key=chapter_sort_key)
     return marks
 
 

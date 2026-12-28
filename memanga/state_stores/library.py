@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from ..backup import merge_backup_state, without_remote_state
 from ..chapters import chapter_sort_key, chapter_value
 from ..trackers.mapping import (MAX_PROGRESS, download_baseline, local_target,
-                                read_elsewhere_marks, valid_progress)
+                                mark_read_elsewhere, valid_progress)
 from ._base import StateDomain, snapshot
 
 
@@ -161,7 +161,8 @@ class LibraryStore(StateDomain):
             self._backend._entry_value(manga_title, "read_elsewhere_upto"))
 
     def raise_read_elsewhere_upto(self, manga_title: str, upto: int) -> bool:
-        """Record that chapters up to ``upto`` were read elsewhere.
+        """Record that chapters up to ``upto`` were read elsewhere, and
+        mark the listed ones.
 
         Only ever raises the recorded value. Returns whether it changed.
         Marks the state dirty.
@@ -176,7 +177,9 @@ class LibraryStore(StateDomain):
             if value == 0 or (current is not None and value <= current):
                 return False
             self._backend._ensure_manga_entry(manga_title)
-            data["manga"][manga_title]["read_elsewhere_upto"] = value
+            entry = data["manga"][manga_title]
+            entry["read_elsewhere_upto"] = value
+            mark_read_elsewhere(entry)
             self._backend._mark_dirty()
             return True
 
@@ -269,16 +272,8 @@ class LibraryStore(StateDomain):
             entry = data.get("manga", {}).get(manga_title)
             if not isinstance(entry, dict):
                 return []
-            if chapters is None:
-                chapters = [c.get("number") for c in entry.get("available_chapters") or []
-                            if isinstance(c, dict) and c.get("number") not in (None, "")]
-            marks = read_elsewhere_marks(entry.get("read_elsewhere_upto"), chapters,
-                                         entry.get("read_chapters") or [],
-                                         entry.get("external_chapters") or [])
+            marks = mark_read_elsewhere(entry, chapters)
             if marks:
-                external = entry.setdefault("external_chapters", [])
-                external.extend(marks)
-                external.sort(key=chapter_sort_key)
                 self._backend._mark_dirty()
             return marks
 

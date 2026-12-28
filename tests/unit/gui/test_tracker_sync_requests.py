@@ -401,6 +401,19 @@ def test_an_anilist_last_chapter_is_sent_only_when_ticked_and_unchanged(last, ca
     last.assert_threads()
 
 
+@pytest.mark.parametrize("pull, told", [(True, [{"action": "tracker_sync"}]), (False, [])])
+def test_the_pages_are_told_only_when_something_was_raised(pulled, pull, told):
+    rid, _data = pulled.read()
+    assert pulled.svc.sync_apply(rid, pull, True, []) is True
+    assert pulled.until(rid, ts.STEP_DONE)[-1].step == ts.STEP_DONE
+    assert [d for t, d in pulled.pump() if t == "library_updated"] == told
+    assert pulled.state.library.get_read_elsewhere_upto("Pulled") == (50 if pull else 12)
+    assert pulled.fake.writes(ANILIST) == []
+    assert [body(w) for w in pulled.fake.writes(MAL)] == (
+        [update_body(MAL, 40001, 50)] if pull else [])
+    pulled.assert_threads()
+
+
 @pytest.mark.parametrize("change", ["expired", "connection", "library", "progress"])
 def test_a_plan_outdated_at_apply_changes_nothing(pulled, change):
     rid, _data = pulled.read()

@@ -1346,6 +1346,8 @@ class TrackerService:
             payload["raised"] = len(result.pulled)
             payload["stopped"] = done["stopped"]
             self._end(req, STEP_DONE, None, done)
+            if result.pulled:
+                self._events.publish("library_updated", {"action": "tracker_sync"})
         self._events.publish(EVENT_FINISHED, payload)
 
     def _import_fetch_job(self, req: _Request) -> None:

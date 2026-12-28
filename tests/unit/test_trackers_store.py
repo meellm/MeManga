@@ -236,10 +236,10 @@ class TestReadElsewhere:
             state.library.raise_read_elsewhere_upto("A", value)
 
     def test_resolve_marks_read_elsewhere_never_downloaded(self, state):
-        state.set_available_chapters("A", [
-            {"number": n} for n in ("1", "2", "2.5", "3", "Extra", "4")])
         state.mark_chapter_read("A", "1")
         state.library.raise_read_elsewhere_upto("A", 3)
+        state.set_available_chapters("A", [
+            {"number": n} for n in ("1", "2", "2.5", "3", "Extra", "4")])
         state.flush()
 
         assert state.library.resolve_read_elsewhere("A") == ["2", "2.5", "3"]
@@ -251,6 +251,18 @@ class TestReadElsewhere:
         assert state._dirty is True
         # Idempotent.
         assert state.library.resolve_read_elsewhere("A") == []
+
+    def test_raising_marks_the_listed_chapters(self, state):
+        state.set_available_chapters("A", [
+            {"number": n} for n in ("1", "2", "10", "2.5", "3", "Extra")])
+        state.mark_chapter_read("A", "1")
+        state.library.raise_read_elsewhere_upto("A", 2)
+        assert state.get_external_chapters("A") == ["2"]
+        state.library.raise_read_elsewhere_upto("A", 3)
+        assert state.get_external_chapters("A") == ["2", "2.5", "3"]
+        assert state.get_read_chapters("A") == ["1"]
+        assert state.get_downloaded_chapters("A") == []
+        assert state.get_read_counts("A") == (4, 6)
 
     def test_resolve_with_explicit_chapters_and_without_progress(self, state):
         assert state.library.resolve_read_elsewhere("missing") == []

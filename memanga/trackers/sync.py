@@ -1907,8 +1907,8 @@ def apply(
     counted.
 
     The fetched entries are stored; with ``pull``, the progress here is
-    raised (``read_elsewhere_upto``, then the cached chapter list is
-    marked read elsewhere: never downloads, mode, sources, status or the
+    raised (``read_elsewhere_upto``, which marks the cached chapter
+    list read elsewhere: never downloads, mode, sources, status or the
     last chapter); with ``push``, the push rows are marked (``after the
     pull`` ones only when the pull was confirmed), together with the
     confirmed ``held`` rows: an "add again" clears the old record first,
@@ -1943,8 +1943,7 @@ def apply(
     pulled: List[SyncRow] = []
     if pull:
         for row in plan.pull:
-            if state.library.raise_read_elsewhere_upto(row.title, row.send):
-                state.library.resolve_read_elsewhere(row.title)
+            state.library.raise_read_elsewhere_upto(row.title, row.send)
             pulled.append(row)
     held_keys = {row.key for row in held}
     pushes, offered_held = offered(plan, pull=pull, push=push)

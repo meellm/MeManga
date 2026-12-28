@@ -595,6 +595,33 @@ class TestTrackerBackups:
                  for v in (local, imported)]
         assert merge_manga_state(*sides)["read_elsewhere_upto"] == expected
 
+    @pytest.mark.parametrize("brings", ["read_elsewhere_upto", "available_chapters"])
+    def test_a_merge_marks_the_listed_chapters_read_elsewhere(self, state, brings):
+        whole = {"available_chapters": [{"number": str(n)} for n in range(1, 21)],
+                 "read_elsewhere_upto": 12, "read_chapters": ["1", "20"]}
+        local = {key: value for key, value in whole.items() if key != brings}
+        state.set("manga", {"A": local})
+        state.merge_missing_manga_state({"A": {brings: whole[brings]}},
+                                        merge_existing_downloaded=True)
+        assert state.get_read_counts("A") == (13, 20)
+        assert state.get_external_chapters("A") == [str(n) for n in range(2, 13)]
+        assert state.get_read_chapters("A") == ["1", "20"]
+        assert state.get_downloaded_chapters("A") == []
+
+    @pytest.mark.parametrize("read_file", [
+        lambda state: validate_backup_contents({"manga": [], "state": state})[1],
+        lambda state: validate_tracker_fields([], state)], ids=["cli", "app"])
+    def test_an_older_file_gets_the_marks_it_lacks(self, read_file):
+        given = {"A": {"available_chapters": [{"number": "1"}, {"number": "3"}],
+                       "read_elsewhere_upto": 2}}
+        assert read_file(given)["A"]["external_chapters"] == ["1"]
+        assert "external_chapters" not in given["A"]
+
+    def test_the_app_still_reads_a_file_with_entries_of_another_shape(self):
+        odd = {"A": None, "B": {"read_elsewhere_upto": 2, "available_chapters": 5,
+                                "external_chapters": "1"}}
+        assert validate_tracker_fields([], odd) == odd
+
     def test_merge_without_read_elsewhere_upto_adds_none(self):
         assert "read_elsewhere_upto" not in merge_manga_state(
             {"downloaded": ["1"]}, {"downloaded": ["2"]})
