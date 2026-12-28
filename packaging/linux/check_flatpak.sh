@@ -231,14 +231,15 @@ fi
 report="$(mktemp)"
 xvfb=0
 with_session_bus xvfb-run -a -s "-ac -screen 0 1280x800x24" \
-  sh -c 'report=$1; shift; "$@"; echo "$?" >"$report"' sh "$report" \
-  timeout 20 flatpak run --user --nosocket=wayland --unset-env=WAYLAND_DISPLAY "$app_id" \
+  sh -c 'report=$1; shift; "$@"; status=$?; echo "$status" >"$report"; exit "$status"' \
+  sh "$report" timeout 20 flatpak run --user --nosocket=wayland --unset-env=WAYLAND_DISPLAY "$app_id" \
   || xvfb=$?
 status="$(cat "$report")"
 [ -n "$status" ] || fail "the app did not start in the Flatpak (xvfb-run exited with $xvfb)"
 if [ "$status" -ne 124 ]; then
   fail "the app did not keep running in the Flatpak (exit $status, expected 124)"
 fi
+[ "$xvfb" -eq 124 ] || [ "$xvfb" -eq 5 ] || fail "the X display was lost (xvfb-run exited with $xvfb)"
 
 # Ending flatpak run ends the sandbox; an instance left running is shown
 # and stopped before uninstalling.

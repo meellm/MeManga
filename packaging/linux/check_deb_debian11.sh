@@ -97,11 +97,12 @@ DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y \
 home="$(mktemp -d)"
 report="$(mktemp)"
 xvfb=0
-HOME="$home" xvfb-run -a sh -c 'report=$1; shift; "$@"; echo "$?" >"$report"' sh "$report" \
-  timeout 20 memanga-desktop || xvfb=$?
+HOME="$home" xvfb-run -a sh -c 'report=$1; shift; "$@"; status=$?; echo "$status" >"$report"; exit "$status"' \
+  sh "$report" timeout 20 memanga-desktop || xvfb=$?
 status="$(cat "$report")"
 find "$home" -type f \( -name runtime.log -o -name crash.log \) \
   -exec sh -c 'for f; do echo "----- $f -----"; cat "$f"; done' sh {} +
 [ -n "$status" ] || fail "memanga-desktop did not start (xvfb-run exited with $xvfb)"
 [ "$status" -eq 124 ] || fail "memanga-desktop exited with $status within 20 seconds"
+[ "$xvfb" -eq 124 ] || [ "$xvfb" -eq 5 ] || fail "the X display was lost (xvfb-run exited with $xvfb)"
 echo "OK: memanga-desktop is still running after 20 seconds on Debian 11"

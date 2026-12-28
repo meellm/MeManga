@@ -956,13 +956,15 @@ def _stand_in(folder, name, text):
     (3, '"$@"; exit $?', False, "3"),
     (0, '"$@"; exit 124', False, "0"),
     (124, "exit 1", False, "did not start"),
-], ids=["runs", "cleanup-fails", "app-ends", "app-closes", "never-started"])
+    (124, '"$@"; exit 1', False, "display was lost"),
+], ids=["runs", "cleanup-fails", "app-ends", "app-closes", "never-started", "no-display"])
 def test_the_gates_judge_the_app_by_its_own_exit_status(
         tmp_path, gate, app, app_exit, display, passes, said):
-    """xvfb-run reports 5 when it cannot clean up after a good run."""
+    """xvfb-run reports 5 when it cannot clean up after a good run, and 1
+    when Xvfb never started or died; the app can go on without a window."""
     code = _code(gate)
     launch = code[code.rindex('report="$('):]
-    launch = launch[:re.search(r'^(\[ "\$status" -eq 124 .*|fi)$', launch, re.MULTILINE).end()]
+    launch = launch[:re.search(r'^.*the X display was lost.*$', launch, re.MULTILINE).end()]
     _stand_in(tmp_path, app, f"exit {app_exit}\n")
     _stand_in(tmp_path, "timeout", 'shift\n"$@"\n')
     _stand_in(tmp_path, "xvfb-run",
