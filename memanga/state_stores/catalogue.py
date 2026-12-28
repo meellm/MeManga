@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from ..trackers.mapping import covered, mark_read_elsewhere
-from ._base import StateDomain, snapshot
+from ._base import StateDomain, snapshot, without_groups
 
 
 class CatalogueStore(StateDomain):
@@ -46,6 +46,11 @@ class CatalogueStore(StateDomain):
     def get_available(self, manga_title: str) -> List[Dict[str, Any]]:
         """Get the cached chapter list for a manga (empty list if never checked)."""
         return self._backend._entry_value(manga_title, "available_chapters", [])
+
+    def get_listed(self, manga_title: str) -> List[Dict[str, Any]]:
+        """The cached chapters a user can open: numbered, and not of a
+        translation group in ``hidden_groups``."""
+        return without_groups(self.get_available(manga_title), self._backend.hidden_groups())
 
     def get_available_count(self, manga_title: str) -> int:
         """Number of cached available chapters, without snapshotting them.

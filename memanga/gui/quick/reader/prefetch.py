@@ -35,7 +35,7 @@ def next_entry(state: Any, title: str, chapter: str) -> Any:
     None when the list is missing or ends at or before it (it may be
     stale); SKIP when ``chapter`` has no number or that entry is
     downloaded."""
-    available = state.get_available_chapters(title)
+    available = state.get_listed_chapters(title)
     if not available:
         return None
     current = sort_key(chapter)

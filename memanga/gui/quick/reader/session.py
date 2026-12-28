@@ -490,7 +490,7 @@ class ReaderSession(QObject):
         current = sort_key(self.chapter)
         if not self._series or current is None or self._controller is None:
             return False
-        available = self._controller.state.get_available_chapters(self._series)
+        available = self._controller.state.get_listed_chapters(self._series)
         for entry in available or []:
             number = sort_key(entry.get("number")) if isinstance(entry, dict) else None
             if number is not None and number > current:

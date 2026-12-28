@@ -11,6 +11,8 @@ import pytest
 from memanga.gui import tracker_service
 from memanga.gui.quick.core.batches import DownloadBatches
 from memanga.gui.quick.core.controller import AppController
+from memanga.gui.quick.reader.prefetch import next_entry
+from memanga.gui.quick.viewmodels import chapter_rows, library_home
 from memanga.gui.workers import source_hold_message
 
 from .conftest import FakeNetwork, FakeToasts, FakeTrackers, FakeWorker
@@ -462,3 +464,22 @@ def test_network_recovery_is_ignored_while_closing(controller):
     assert controller.toasts.shown == []
     assert controller._tracker_online_timer.isActive() is False
     assert recorder.count == 0
+
+
+def test_a_blocked_group_is_out_of_every_list(controller, state, config):
+    state.set_available_chapters("A", [
+        {"number": str(n), "group_ids": ["gone"] if n in (2, 5) else []} for n in range(1, 6)])
+    manga = {"title": "A", "url": "https://mangadex.org/title/a", "source": "mangadex.org"}
+    online = SimpleNamespace(can_read=lambda _manga, _entry: True)
+    state.mark_chapter_read("A", "1")
+
+    def seen():
+        rows = chapter_rows.context(manga, state, config, lambda _task: False)["merged"]
+        return (len(rows), state.get_read_counts("A"), next_entry(state, "A", "1")["number"],
+                library_home.resume_target(manga, state, "", online))
+
+    assert seen() == (5, (1, 5), "2", ("reader", "2"))
+    config.set("mangadex.removed_group_ids", ["gone"])
+    assert seen() == (3, (1, 3), "3", ("reader", "3"))
+    config.set("mangadex.removed_group_ids", [])
+    assert seen() == (5, (1, 5), "2", ("reader", "2"))

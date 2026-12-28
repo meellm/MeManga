@@ -502,7 +502,7 @@ class DetailViewModel(QObject):
         on_device = self._device[1] if self._device[0] == self._key else None
         facts = detail_facts.facts(
             read=read, total=total,
-            latest=detail_facts.latest_listed(state.get_available_chapters(title)),
+            latest=detail_facts.latest_listed(state.get_listed_chapters(title)),
             downloaded=downloaded, device=device_files.label(on_device, downloaded),
             last_check=state.get("last_check"), next_due=self._next_due(), now=now,
             online=self._reads_online())

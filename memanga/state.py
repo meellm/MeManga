@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime
-from typing import List, Optional, Dict, Any, Mapping, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from .config import default_config_dir
 from .perf import timed
@@ -130,6 +130,7 @@ class State:
         self.activity = ActivityStore(self)
         self.source_health = SourceHealthStore(self)
         self.trackers = TrackerStore(self)
+        self.hidden_groups: Callable[[], Iterable[str]] = tuple
         self._data, restored = self._load()
         if restored:
             self._write_back_restored()
@@ -790,6 +791,10 @@ class State:
     def get_available_chapters(self, manga_title: str) -> List[Dict[str, Any]]:
         """See :meth:`CatalogueStore.get_available`."""
         return self.catalogue.get_available(manga_title)
+
+    def get_listed_chapters(self, manga_title: str) -> List[Dict[str, Any]]:
+        """See :meth:`CatalogueStore.get_listed`."""
+        return self.catalogue.get_listed(manga_title)
 
     def get_available_chapter_count(self, manga_title: str) -> int:
         """See :meth:`CatalogueStore.get_available_count`."""

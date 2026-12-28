@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import copy
 from contextlib import AbstractContextManager
-from typing import Any, Dict, Protocol
+from typing import Any, Callable, Dict, Iterable, List, Protocol
 
 
 class StateBackend(Protocol):
@@ -22,6 +22,8 @@ class StateBackend(Protocol):
     call time, so a replaced lock or dirty hook on a ``State`` instance
     applies to every store.
     """
+
+    hidden_groups: Callable[[], Iterable[str]]
 
     def _locked(self) -> AbstractContextManager[Dict[str, Any]]:
         """Hold the shared lock and yield the live state data."""
@@ -37,6 +39,19 @@ class StateBackend(Protocol):
 
     def _entry_value(self, manga_title: str, key: str, default: Any = None) -> Any:
         """Snapshot of one field of a manga entry, read under the lock."""
+
+
+def without_groups(chapters: Any, hidden: Iterable[str]) -> List[Dict[str, Any]]:
+    """The numbered entries of a stored chapter list, less those of the
+    ``hidden`` translation groups."""
+    hidden = set(hidden)
+    return [
+        chapter
+        for chapter in chapters or []
+        if isinstance(chapter, dict)
+        and chapter.get("number") not in (None, "")
+        and not (hidden and hidden & set(chapter.get("group_ids") or []))
+    ]
 
 
 class StateDomain:

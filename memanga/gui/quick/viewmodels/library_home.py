@@ -138,7 +138,7 @@ def resume_target(manga: dict, state, chapter: str = "",
     title = _title(manga)
     listed = {}
     if read_online is not None:
-        for entry in state.get_available_chapters(title) or []:
+        for entry in state.get_listed_chapters(title) or []:
             if isinstance(entry, dict) and str(entry.get("number", "")):
                 listed[str(entry["number"])] = entry
 

@@ -27,7 +27,7 @@ def _next_turn(fn: Callable[[], None]) -> None:
 def listed_entries(state: Any, series: str) -> dict[str, dict]:
     """The series' listed chapters by number."""
     entries = {}
-    for entry in state.get_available_chapters(series) or []:
+    for entry in state.get_listed_chapters(series) or []:
         if isinstance(entry, dict) and str(entry.get("number", "")):
             entries[str(entry["number"])] = entry
     return entries

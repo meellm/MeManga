@@ -10,7 +10,7 @@ from ..backup import merge_backup_state, without_remote_state
 from ..chapters import chapter_sort_key, chapter_value
 from ..trackers.mapping import (MAX_PROGRESS, covered, download_baseline, local_target,
                                 mark_read_elsewhere, valid_progress)
-from ._base import StateDomain, snapshot
+from ._base import StateDomain, snapshot, without_groups
 
 
 @lru_cache(maxsize=4096)
@@ -208,14 +208,15 @@ class LibraryStore(StateDomain):
         ``total`` is the read chapters and the unread ones (listed or
         downloaded), so ``total - read`` is always the number unread, also
         when the source no longer lists what was read; it is 0 while there
-        is no chapter list.
+        is no chapter list. Chapters of ``hidden_groups`` are not listed.
         """
+        hidden = self._backend.hidden_groups()
         with self._backend._locked() as data:
             entry = data.get("manga", {}).get(manga_title) or {}
             done = {str(label) for key in ("read_chapters", "external_chapters")
                     for label in entry.get(key) or []}
-            listed = {str(chapter["number"]) for chapter in entry.get("available_chapters") or []
-                      if isinstance(chapter, dict) and chapter.get("number") not in (None, "")}
+            listed = {str(chapter["number"])
+                      for chapter in without_groups(entry.get("available_chapters"), hidden)}
             if listed:
                 listed.update(str(label) for label in entry.get("downloaded") or [])
             unread = listed - done

@@ -86,6 +86,7 @@ WRAPPERS = {
     "decrement_new_chapters": ("catalogue", "decrement_new_count"),
     "set_available_chapters": ("catalogue", "set_available"),
     "get_available_chapters": ("catalogue", "get_available"),
+    "get_listed_chapters": ("catalogue", "get_listed"),
     "get_available_chapter_count": ("catalogue", "get_available_count"),
     "get_catalogue_baseline": ("catalogue", "get_baseline"),
     "set_catalogue_baseline": ("catalogue", "set_baseline"),
@@ -902,6 +903,24 @@ class TestReadCounts:
         assert state._dirty is False
         state.save()
         assert state.state_path.read_bytes() == saved
+
+    def test_the_chapters_of_a_hidden_group_are_not_listed(self, state):
+        state.set_available_chapters("T", [
+            {"number": "1", "group_ids": ["a"]}, {"number": "2", "group_ids": ["a", "b"]},
+            {"number": "3", "group_ids": ["b"]}, {"number": "4"}, {"number": ""}])
+        state.mark_chapter_read("T", "1")
+
+        def listed():
+            return [chapter["number"] for chapter in state.get_listed_chapters("T")]
+
+        assert (listed(), state.get_read_counts("T")) == (["1", "2", "3", "4"], (1, 4))
+        state.hidden_groups = lambda: {"b"}
+        assert (listed(), state.get_read_counts("T")) == (["1", "4"], (1, 2))
+        state.add_downloaded_chapter("T", "3")
+        assert state.get_read_counts("T") == (1, 3)
+        assert len(state.get_available_chapters("T")) == 5
+        state.hidden_groups = lambda: {"a", "b"}
+        assert (listed(), state.get_read_counts("T")) == (["4"], (1, 3))
 
     def test_a_chapter_marked_unread_is_not_one_of_those_read_elsewhere(self, state):
         state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 20)])
