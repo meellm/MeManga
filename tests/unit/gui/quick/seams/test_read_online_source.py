@@ -153,9 +153,12 @@ def test_reading_online_needs_the_setting_the_network_and_an_address(seam, contr
     assert seam.can_read(MANGA, {"number": "3"}) is False
     controller.network.is_online = False
     assert seam.can_read(MANGA, ENTRY) is False
+    assert seam.offered(MANGA, ENTRY) is True
+    assert seam.offered(MANGA, {"number": "3"}) is False
     controller.network.is_online = True
     controller.config.set(ro.SETTING, False)
     assert seam.can_read(MANGA, ENTRY) is False
+    assert seam.offered(MANGA, ENTRY) is False
 
 
 def test_the_source_is_the_entry_s_else_the_primary(seam):

@@ -10,7 +10,7 @@ from typing import Callable
 
 from memanga.gui.quick.seams import add_by_name, scraper_updates, tracker_matches
 from memanga.gui.quick.seams.languages import Languages, host, primary
-from memanga.gui.quick.seams.read_online import Done, Ended, Failed, Page, Progress
+from memanga.gui.quick.seams.read_online import OFFLINE, Done, Ended, Failed, Page, Progress
 from memanga.gui.quick.seams.tracker_matches import Match
 
 
@@ -100,11 +100,12 @@ class FakeLanguages(Languages):
 class FakeReadOnline:
     """Tests: ``folder`` for every open, its pages and then the answer given
     at once (or held in ``pending`` with ``hold``); ``on``, ``up`` and
-    ``source`` answer the questions; records ``opens``, ``cancelled`` and
-    ``released``, and keeps the last open's ``progress`` callback. With
-    ``hold``, ``give_page`` and ``end`` play the last open's pages and its
-    failure after them; ``release_pending`` gives the rest. ``firsts``:
-    each open's ``first``."""
+    ``source`` answer the questions (an open without ``up`` answers
+    ``OFFLINE``); records ``opens``, ``cancelled`` and ``released``, and
+    keeps the last open's ``progress`` callback. With ``hold``,
+    ``give_page`` and ``end`` play the last open's pages and its failure
+    after them; ``release_pending`` gives the rest. ``firsts``: each
+    open's ``first``."""
 
     STUB = False
     available = True
@@ -136,9 +137,12 @@ class FakeReadOnline:
     def enabled(self) -> bool:
         return self.on
 
-    def can_read(self, manga: dict, entry: dict) -> bool:
+    def offered(self, manga: dict, entry: dict) -> bool:
         entry = entry if isinstance(entry, dict) else {}
-        return self.on and self.up and bool(entry.get("url") or entry.get("source_url"))
+        return self.on and bool(entry.get("url") or entry.get("source_url"))
+
+    def can_read(self, manga: dict, entry: dict) -> bool:
+        return self.up and self.offered(manga, entry)
 
     def source_of(self, manga: dict, entry: dict) -> str:
         return self.source
@@ -151,8 +155,9 @@ class FakeReadOnline:
         self.opens.append((str(manga.get("title", "")), str(entry.get("number", ""))))
         self.firsts.append(first)
         self.progress = progress
-        if self.fail_text:
-            answer = (lambda: failed(token, self.fail_text))
+        if self.fail_text or not self.up:
+            text = OFFLINE if not self.up else self.fail_text
+            answer = (lambda: failed(token, text))
         else:
             given = self._given = set()
 
