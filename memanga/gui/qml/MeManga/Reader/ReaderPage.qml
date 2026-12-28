@@ -191,13 +191,15 @@ FocusScope {
         ReaderInput {
             anchors.fill: parent
             vm: root.vm
-            overflow: stripLoader.item ? (stripLoader.item as ReaderStrip).overflow : false
+            overflow: stripLoader.strip ? stripLoader.strip.overflow : false
             zones: root.vm.clickZones
         }
 
         // The open chapter's pages; the message otherwise.
         Loader {
             id: stripLoader
+
+            readonly property var strip: item
 
             objectName: "readerStripLoader"
             anchors.fill: parent

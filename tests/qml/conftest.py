@@ -170,6 +170,20 @@ def dispose_engine():
         _dispose(engine)
 
 
+@pytest.fixture
+def second_engine(quick_window, dispose_engine):
+    """Loads Main.qml in one more engine, which stays alive. Qt keeps one type
+    per QML file for the process, so from then on a cast to such a type
+    (``item as SourceTile``) gives null in the first window."""
+    from memanga.gui.quick import launch
+
+    def load():
+        engine, _warnings = launch.build_engine()
+        engine.rootObjects()[0].hide()
+        dispose_engine(engine)
+    return load
+
+
 def _find(window, name):
     # PySide makes the result a Python child of `window`'s wrapper and marks
     # it deleted when that wrapper is freed: call this on a wrapper that

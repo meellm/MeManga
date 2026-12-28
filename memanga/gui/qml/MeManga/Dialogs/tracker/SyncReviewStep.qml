@@ -15,7 +15,7 @@ StepBody {
     required property TrackerSyncFlow sync
     readonly property Item firstHeld: {
         for (let i = 0; i < held.count; ++i) {
-            const row = held.itemAt(i) as SyncHeldRow
+            const row = root.heldRow(i)
             if (row && row.box)
                 return row.box
         }
@@ -24,6 +24,10 @@ StepBody {
 
     firstControl: root.sync.raiseShown ? raiseBox
                                        : root.sync.sendShown ? sendBox : root.firstHeld
+
+    function heldRow(index): var {
+        return held.itemAt(index)
+    }
 
     // A section's tick follows the flow again after each press.
     component SectionBox: CheckBox {

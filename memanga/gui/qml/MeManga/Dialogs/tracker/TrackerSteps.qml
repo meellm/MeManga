@@ -15,6 +15,7 @@ Loader {
     readonly property TrackerSyncFlow sync: tr ? tr.sync : null
     readonly property TrackerLinksFlow links: tr ? tr.links : null
     readonly property string step: tr ? tr.step : ""
+    readonly property var body: item
 
     objectName: "trackerStep_" + root.step
     width: parent ? parent.width : 0
