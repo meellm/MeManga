@@ -780,7 +780,8 @@ def test_a_failed_apply_is_told_as_unfinished_also_after_its_dialog_closed(
     pulled.assert_threads()
 
 
-def test_a_read_with_nothing_to_do_is_kept(home):
+def test_a_read_with_nothing_to_do_is_kept(home, monkeypatch):
+    monkeypatch.setattr(ts, "next_due", lambda config, state: 1_900_000_000.0)
     h = home(series("Planned", {ANILIST: 30001}), series("Unlisted", {ANILIST: 30002}))
     h.fake.add(ANILIST, 30001, "PLANNING", 0)
     config = h.files()["config.yaml"]
@@ -793,6 +794,7 @@ def test_a_read_with_nothing_to_do_is_kept(home):
     [data] = h.finished()
     assert (data["reason"], data["pairs"], data["raised"], data["error"]) == ("sync", [], 0, None)
     assert set(data["summary"]) == set(PROVIDERS)
+    assert data["next_due"] == 1_900_000_000.0
     assert ts.notices(data, set()) == ([], None)
     assert h.files()["config.yaml"] == config
     assert h.fake.writes() == []
