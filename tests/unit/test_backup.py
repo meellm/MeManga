@@ -611,11 +611,23 @@ class TestTrackerBackups:
     @pytest.mark.parametrize("read_file", [
         lambda state: validate_backup_contents({"manga": [], "state": state})[1],
         lambda state: validate_tracker_fields([], state)], ids=["cli", "app"])
-    def test_an_older_file_gets_the_marks_it_lacks(self, read_file):
+    def test_a_file_is_taken_as_it_is(self, read_file):
         given = {"A": {"available_chapters": [{"number": "1"}, {"number": "3"}],
-                       "read_elsewhere_upto": 2}}
-        assert read_file(given)["A"]["external_chapters"] == ["1"]
-        assert "external_chapters" not in given["A"]
+                       "read_elsewhere_upto": 2, "external_chapters": []}}
+        assert read_file(given) == given
+
+    @pytest.mark.parametrize("merge", [True, False], ids=["merge", "new title"])
+    def test_a_chapter_marked_unread_stays_so_in_its_own_backup(self, state, merge):
+        state.library.raise_read_elsewhere_upto("A", 12)
+        state.set_available_chapters("A", [{"number": str(n)} for n in range(1, 21)])
+        state.unmark_chapter_read("A", "3")
+        given = export_payload([{"title": "A", "sources": []}], state.get("manga"))["state"]
+        if not merge:
+            state.remove_manga("A")
+        state.merge_missing_manga_state(validate_tracker_fields([], given),
+                                        merge_existing_downloaded=True)
+        assert state.get_read_counts("A") == (11, 20)
+        assert not state.is_external_chapter("A", "3")
 
     def test_the_app_still_reads_a_file_with_entries_of_another_shape(self):
         odd = {"A": None, "B": {"read_elsewhere_upto": 2, "available_chapters": 5,

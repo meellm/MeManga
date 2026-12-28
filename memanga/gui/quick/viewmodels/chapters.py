@@ -366,7 +366,10 @@ class ChaptersViewModel(QObject):
         return network is None or bool(network.is_online)
 
     def _mark_read(self, num: str) -> None:
-        read_marks.offer_mark_all(self._controller, self._title, [num], self.refresh)
+        ctx = self._ctx
+        if ctx is not None:
+            read_marks.offer_mark_all(self._controller, self._title,
+                                      chapter_rows.unread(ctx, [num]), self.refresh)
 
     def _mark_unread(self, num: str) -> None:
         read_marks.offer_unmark(self._controller, self._title, [num], self.refresh)

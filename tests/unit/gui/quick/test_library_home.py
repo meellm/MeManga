@@ -158,7 +158,6 @@ def test_just_added_series_read_elsewhere_is_started(state):
     assert (found["line"], found["progress"]) == ("12 chapters read", 0.0)
 
     state.set_available_chapters("Akira", _chapters(*range(1, 21)))
-    state.library.resolve_read_elsewhere("Akira")
     found = home.hero(akira, state)
     assert (found["eyebrow"], found["line"], found["button"]) == (
         "Just added", "12 chapters read", "Start reading")
@@ -223,7 +222,6 @@ def test_start_reading_goes_past_chapters_read_elsewhere(state):
     manga = _sourced("Akira")
     state.set_available_chapters("Akira", _chapters(*range(1, 21)))
     state.library.raise_read_elsewhere_upto("Akira", 12)
-    state.library.resolve_read_elsewhere("Akira")
     assert home.resume_target(manga, state, "", FakeReadOnline()) == ("reader", "13")
     state.mark_chapter_read("Akira", "13")
     assert home.resume_target(manga, state, "", FakeReadOnline()) == ("reader", "14")

@@ -18,8 +18,9 @@ MeManga three things are kept apart:
   ``external_chapters``: the local progress is the highest of them;
 - ``read_elsewhere_upto``, the progress a tracker reported when it was
   imported or pulled: "chapters up to N were read elsewhere". It counts
-  as progress and becomes ``external_chapters`` once the series' chapter
-  list is known. It never marks anything downloaded.
+  as progress, and each chapter becomes one of ``external_chapters``
+  when it is first both listed and up to N. It never marks anything
+  downloaded.
 
 A chapter label counts by its chapter value (``memanga.chapters``):
 "12.5" is chapter 12 for progress, "10 Part 1" is 10, and a label with no
@@ -31,7 +32,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Iterable, List, Optional
+from typing import Any, Iterable, List, Optional, Set
 
 from ..chapters import chapter_sort_key, chapter_value, format_chapter_value
 from .model import ANILIST, MAL, check_provider
@@ -275,33 +276,38 @@ def _list(value: Any) -> List[Any]:
     return value if isinstance(value, list) else []
 
 
-def mark_read_elsewhere(
-    entry: Any, chapters: Optional[Iterable[Any]] = None
-) -> List[str]:
-    """Add :func:`read_elsewhere_marks` to a series' state ``entry``, and
-    return them. ``chapters`` are the labels to consider, by default the
-    listed ones. Whoever writes ``read_elsewhere_upto`` or the list calls
-    this, so that a listed chapter up to it is always read. Only
-    ``external_chapters`` changes; an entry of another shape, as an old
-    file may hold, stays as it is."""
+def _listed(entry: Any) -> List[Any]:
+    return [
+        chapter.get("number")
+        for chapter in _list(entry.get("available_chapters"))
+        if isinstance(chapter, dict) and chapter.get("number") not in (None, "")
+    ]
+
+
+def covered(entry: Any) -> Set[str]:
+    """The listed chapters of a series' state ``entry`` that
+    ``read_elsewhere_upto`` reaches, read or not; none for an entry of
+    another shape, as an old file may hold."""
     if not isinstance(entry, dict):
-        return []
-    if chapters is None:
-        chapters = [
-            c.get("number")
-            for c in _list(entry.get("available_chapters"))
-            if isinstance(c, dict) and c.get("number") not in (None, "")
-        ]
+        return set()
+    return set(read_elsewhere_marks(entry.get("read_elsewhere_upto"), _listed(entry)))
+
+
+def mark_read_elsewhere(entry: Any, before: Set[str]) -> None:
+    """Mark the chapters of ``entry`` that are :func:`covered` now and were
+    not ``before`` the number rose or the list changed. One that was
+    covered before and has no mark was marked unread by the reader, and
+    stays so. Only ``external_chapters`` changes."""
     external = _list(entry.get("external_chapters"))
     marks = read_elsewhere_marks(
         entry.get("read_elsewhere_upto"),
-        chapters,
+        _listed(entry),
         _list(entry.get("read_chapters")),
         external,
     )
-    if marks:
-        entry["external_chapters"] = sorted([*external, *marks], key=chapter_sort_key)
-    return marks
+    new = [label for label in marks if label not in before]
+    if new:
+        entry["external_chapters"] = sorted([*external, *new], key=chapter_sort_key)
 
 
 def download_baseline(upto: Any, last_chapter: Any) -> Optional[str]:

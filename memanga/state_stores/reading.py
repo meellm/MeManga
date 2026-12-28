@@ -121,16 +121,18 @@ class ReadingStore(StateDomain):
             return True
 
     def unmark_read(self, manga_title: str, chapter) -> None:
-        """Remove `chapter` from the per-manga read set (no-op if absent)."""
+        """Make `chapter` unread: remove it from the per-manga read set and
+        from the chapters read elsewhere (no-op if in neither). The
+        progress a tracker reported stays."""
         with self._backend._locked() as data:
             entry = data.get("manga", {}).get(manga_title)
             if not entry:
                 return
-            read_list = entry.get("read_chapters", [])
             ch = str(chapter)
-            if ch in read_list:
-                read_list.remove(ch)
-                self._backend._mark_dirty()
+            for key in ("read_chapters", "external_chapters"):
+                if ch in (entry.get(key) or []):
+                    entry[key].remove(ch)
+                    self._backend._mark_dirty()
 
     def is_read(self, manga_title: str, chapter) -> bool:
         """Whether `chapter` is in the per-manga read set."""

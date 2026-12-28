@@ -9,7 +9,7 @@ import pytest
 
 from memanga.trackers import mapping, model
 from memanga.trackers.mapping import (ImportProjection, add_status,
-                                      chapter_progress, clamp_progress,
+                                      chapter_progress, clamp_progress, covered,
                                       download_baseline, export_status,
                                       import_projection, is_repeating,
                                       local_target, needs_push,
@@ -218,6 +218,17 @@ def test_read_elsewhere_marks_up_to_and_including_n():
                  "Extra", "-1", ".5"]
     assert read_elsewhere_marks(10, available) == [
         "0", "1", "2", "10", "10 Part 1", "10 Part 2", ".5"]
+
+
+@pytest.mark.parametrize("entry", [None, [], {}, {"read_elsewhere_upto": 2},
+                                   {"read_elsewhere_upto": 2, "available_chapters": 5}])
+def test_nothing_is_covered_without_a_list(entry):
+    assert covered(entry) == set()
+
+
+def test_covered_chapters_are_the_listed_ones_up_to_n_read_or_not():
+    assert covered({"read_elsewhere_upto": 2, "external_chapters": ["1"], "available_chapters": [
+        {"number": n} for n in ("1", "2", "2.5", None, "")] + ["3"]}) == {"1", "2"}
 
 
 def test_read_elsewhere_marks_skip_read_and_marked_and_duplicates():

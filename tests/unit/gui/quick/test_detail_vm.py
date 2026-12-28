@@ -112,7 +112,6 @@ def test_the_top_counts_chapters_read_elsewhere(make_vm, controller, nav):
     assert vm.property("progress")["a11y"] == "12 chapters read"
 
     state.set_available_chapters("Berserk", [{"number": str(n)} for n in range(1, 21)])
-    state.library.resolve_read_elsewhere("Berserk")
     vm.refresh()
     assert vm.property("progress")["a11y"] == "12 of 20 chapters read, 60 percent"
     assert vm.property("facts")[0]["value"] == "8 unread"

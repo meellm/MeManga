@@ -276,12 +276,6 @@ class AppController(QObject):
                     for c in all_chapters
                 ]
                 self.state.set_available_chapters(title, cached)
-                # Progress a tracker reported ("read up to N") becomes
-                # per-chapter "read elsewhere" marks now that the chapter
-                # list is known. Adds only; marks nothing downloaded and
-                # queues no tracker update.
-                if self.state.library.get_read_elsewhere_upto(title) is not None:
-                    self.state.library.resolve_read_elsewhere(title)
 
             # Resolve "I'm on chapter N" onboarding sentinel. Done after
             # caching available_chapters so we always have something to walk.

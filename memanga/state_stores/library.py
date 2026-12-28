@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from ..backup import merge_backup_state, without_remote_state
 from ..chapters import chapter_sort_key, chapter_value
-from ..trackers.mapping import (MAX_PROGRESS, download_baseline, local_target,
+from ..trackers.mapping import (MAX_PROGRESS, covered, download_baseline, local_target,
                                 mark_read_elsewhere, valid_progress)
 from ._base import StateDomain, snapshot
 
@@ -162,7 +162,7 @@ class LibraryStore(StateDomain):
 
     def raise_read_elsewhere_upto(self, manga_title: str, upto: int) -> bool:
         """Record that chapters up to ``upto`` were read elsewhere, and
-        mark the listed ones.
+        mark the listed ones the rise adds.
 
         Only ever raises the recorded value. Returns whether it changed.
         Marks the state dirty.
@@ -178,8 +178,9 @@ class LibraryStore(StateDomain):
                 return False
             self._backend._ensure_manga_entry(manga_title)
             entry = data["manga"][manga_title]
+            before = covered(entry)
             entry["read_elsewhere_upto"] = value
-            mark_read_elsewhere(entry)
+            mark_read_elsewhere(entry, before)
             self._backend._mark_dirty()
             return True
 
@@ -261,24 +262,6 @@ class LibraryStore(StateDomain):
                         entry[key] = old
                 raise
             return value
-
-    def resolve_read_elsewhere(self, manga_title: str,
-                               chapters: Optional[List[Any]] = None) -> List[str]:
-        """Mark the chapters covered by ``read_elsewhere_upto`` as read
-        elsewhere, and return the newly marked ones.
-
-        ``chapters`` are the chapter labels to consider; by default the
-        cached ``available_chapters``. Chapters already read or marked
-        are left alone; nothing is marked downloaded. Idempotent.
-        """
-        with self._backend._locked() as data:
-            entry = data.get("manga", {}).get(manga_title)
-            if not isinstance(entry, dict):
-                return []
-            marks = mark_read_elsewhere(entry, chapters)
-            if marks:
-                self._backend._mark_dirty()
-            return marks
 
     # ── Whole-entry operations ─────────────────────────────────────────
 

@@ -413,7 +413,8 @@ def _labels(items) -> list[str]:
     ({"downloaded": {"1", "2"}, "read": {"1"}}, "2", ["Read", "-", "Mark as read"]),
     ({"downloaded": {"2"}, "external": {"1"}}, "2", ["Read", "-", "Mark as read"]),
     ({"downloaded": {"1", "2"}, "external": {"2"}}, "2",
-     ["Read", "-", "Mark as read", "Mark previous as read"]),
+     ["Read", "-", "Mark as unread", "Mark previous as read"]),
+    ({"external": {"1"}}, "1", ["Mark as unread", "-", "Download"]),
     # Every place of the menu is taken.
     ({"downloaded": {"1", "2"}, "partials": {"2": {"total_pages": 9}},
       "undelivered": {"2": UNSENT}}, "2",
@@ -421,7 +422,7 @@ def _labels(items) -> list[str]:
       "Send to Kindle again"]),
 ], ids=["on-disk", "read", "reading", "online", "remote", "failed", "queued", "unavailable",
         "read-with-unread-before", "nothing-unread-before", "read-elsewhere-before",
-        "elsewhere-with-unread-before", "all"])
+        "elsewhere-with-unread-before", "elsewhere-not-on-disk", "all"])
 def test_the_menu_lists_what_applies(over, num, labels):
     assert _labels(_menu(_ctx(**over), num, sending=set())) == labels
 

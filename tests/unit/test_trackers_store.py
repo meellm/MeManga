@@ -209,9 +209,8 @@ class TestSnapshots:
         connected.trackers.update_account("anilist", auth_state="ok")
         connected.trackers.clear_snapshot("A", "anilist")
         connected.library.raise_read_elsewhere_upto("A", 3)
-        connected.library.resolve_read_elsewhere("A", ["1"])
         connected.trackers.disconnect("anilist")
-        assert len(entries) == 6
+        assert len(entries) == 5
 
     def test_unknown_provider_is_refused(self, state):
         for call in (lambda: state.trackers.get_account("kitsu"),
@@ -235,22 +234,58 @@ class TestReadElsewhere:
         with pytest.raises(ValueError):
             state.library.raise_read_elsewhere_upto("A", value)
 
-    def test_resolve_marks_read_elsewhere_never_downloaded(self, state):
+    def test_a_new_list_is_marked_up_to_the_progress_never_downloaded(self, state):
         state.mark_chapter_read("A", "1")
         state.library.raise_read_elsewhere_upto("A", 3)
         state.set_available_chapters("A", [
             {"number": n} for n in ("1", "2", "2.5", "3", "Extra", "4")])
-        state.flush()
-
-        assert state.library.resolve_read_elsewhere("A") == ["2", "2.5", "3"]
 
         assert state.get_external_chapters("A") == ["2", "2.5", "3"]
         assert state.get_downloaded_chapters("A") == []
         assert state.get_read_chapters("A") == ["1"]
         assert state.get_reading_progress("A")["last_chapter"] is None
-        assert state._dirty is True
-        # Idempotent.
-        assert state.library.resolve_read_elsewhere("A") == []
+
+    def test_a_list_without_progress_marks_nothing(self, state):
+        state.mark_external_chapter("A", "1")
+        state.set_available_chapters("A", [{"number": "1"}, {"number": "2"}])
+        assert state.get_external_chapters("A") == ["1"]
+
+    def test_a_chapter_marked_unread_stays_so(self, state):
+        """Marked read elsewhere once, when it is first both listed and
+        up to the progress: a check, a sync, a restart or a higher
+        progress does not mark it again."""
+        listed = [{"number": str(n)} for n in range(1, 21)]
+
+        def seen(state):
+            return state.is_external_chapter("A", "3"), state.get_read_counts("A")
+
+        state.library.raise_read_elsewhere_upto("A", 12)
+        state.set_available_chapters("A", listed)
+        assert seen(state) == (True, (12, 20))
+        state.unmark_chapter_read("A", "3")
+        assert seen(state) == (False, (11, 20))
+        state.set_available_chapters("A", listed)
+        assert seen(state) == (False, (11, 20))
+        assert state.library.raise_read_elsewhere_upto("A", 12) is False
+        assert seen(state) == (False, (11, 20))
+        state = _reload(state)
+        state.set_available_chapters("A", listed)
+        assert seen(state) == (False, (11, 20))
+        state.library.raise_read_elsewhere_upto("A", 15)
+        assert seen(state) == (False, (14, 20))
+        assert state.is_external_chapter("A", "15")
+        state.set_available_chapters("A", [*listed, {"number": "10.5"}, {"number": "15.5"}])
+        assert seen(state) == (False, (15, 22))
+        assert state.is_external_chapter("A", "10.5")
+        assert not state.is_external_chapter("A", "15.5")
+
+    def test_marking_the_last_one_unread_keeps_the_progress(self, state):
+        state.library.raise_read_elsewhere_upto("A", 12)
+        state.set_available_chapters("A", [{"number": str(n)} for n in range(1, 21)])
+        state.unmark_chapter_read("A", "12")
+        assert state.get_read_counts("A") == (11, 20)
+        assert state.library.get_progress("A") == 12
+        assert '"pending"' not in json.dumps(state.get("manga"))
 
     def test_raising_marks_the_listed_chapters(self, state):
         state.set_available_chapters("A", [
@@ -263,14 +298,6 @@ class TestReadElsewhere:
         assert state.get_read_chapters("A") == ["1"]
         assert state.get_downloaded_chapters("A") == []
         assert state.get_read_counts("A") == (4, 6)
-
-    def test_resolve_with_explicit_chapters_and_without_progress(self, state):
-        assert state.library.resolve_read_elsewhere("missing") == []
-        state.mark_external_chapter("A", "1")
-        assert state.library.resolve_read_elsewhere("A", ["1", "2"]) == []
-        state.library.raise_read_elsewhere_upto("A", 2)
-        assert state.library.resolve_read_elsewhere("A", ["1", "2", "3"]) == ["2"]
-        assert state.get_external_chapters("A") == ["1", "2"]
 
 
 class TestCompatibility:

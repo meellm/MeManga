@@ -894,7 +894,6 @@ class TestReadCounts:
         for number in downloaded:
             state.add_downloaded_chapter("T", number)
         state.library.raise_read_elsewhere_upto("T", upto)
-        state.library.resolve_read_elsewhere("T")
         state.save()
         saved = state.state_path.read_bytes()
 
@@ -912,6 +911,8 @@ class TestReadCounts:
         assert state.get_read_counts("T") == (12, 20)
         state.unmark_chapter_read("T", "3")
         assert state.get_read_counts("T") == (11, 20)
+        state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 20)])
+        assert state.get_read_counts("T") == (11, 20)
 
     @pytest.mark.parametrize(("listed", "on_disk", "expected"), [
         pytest.param(["3", *_numbers(13, 20)], [], (11, 20), id="3 is unread, the rest dropped"),
@@ -925,7 +926,7 @@ class TestReadCounts:
         assert state.get_read_counts("T") == expected
 
     def test_total_less_read_is_the_unread_rows_of_any_mix(self, state, config):
-        """1,000 random entries, marked as the app marks them or not. While
+        """1,000 random entries, the progress saved in them or raised. While
         every chapter up to the progress has a row, read is exact too."""
         pytest.importorskip("PySide6")
         from memanga.gui.quick.viewmodels import chapter_rows
@@ -939,19 +940,33 @@ class TestReadCounts:
                 return rng.sample(labels, rng.randint(0, len(labels)))
             listed = list(dict.fromkeys([*rng.choice([[], whole]), *some(), "1"]))
             entry = {"available_chapters": [{"number": n} for n in listed], "downloaded": some(),
-                     "read_chapters": some(), "external_chapters": some(),
-                     "read_elsewhere_upto": rng.randint(0, 25)}
-            state.set("manga", {"T": entry})
-            if rng.random() < 0.5:
-                state.library.resolve_read_elsewhere("T")
+                     "read_chapters": some(), "external_chapters": some()}
+            upto = rng.randint(0, 25)
+            if raised := rng.random() < 0.5:
+                state.set("manga", {"T": entry})
+                state.library.raise_read_elsewhere_upto("T", upto)
+            else:
+                state.set("manga", {"T": entry | {"read_elsewhere_upto": upto}})
 
             read, total = state.get_read_counts("T")
 
             rows = chapter_rows.context({"title": "T"}, state, config, lambda _id: False)
-            assert total - read == chapter_rows.counts(rows)["unread"], (seed, entry)
-            assert read >= len(rows["read"] | rows["external"]), (seed, entry)
+            assert total - read == chapter_rows.counts(rows)["unread"], (seed, upto, raised, entry)
+            assert read >= len(rows["read"] | rows["external"]), (seed, upto, raised, entry)
             if set(whole) <= set(listed):
-                assert read == len(rows["read"] | rows["external"]), (seed, entry)
+                assert read == len(rows["read"] | rows["external"]), (seed, upto, raised, entry)
+
+    @pytest.mark.parametrize("lists", [
+        ["read_chapters"], ["external_chapters"], ["read_chapters", "external_chapters"], []],
+        ids=["here", "elsewhere", "both", "neither"])
+    def test_a_chapter_is_unread_in_both_lists_or_none(self, state, lists):
+        entry = {"read_chapters": ["1"], "external_chapters": ["2"], "downloaded": ["3"]}
+        marked = entry | {key: [*entry[key], "3"] for key in lists}
+        state.set("manga", {"T": marked})
+        state.save()
+        state.unmark_chapter_read("T", "3")
+        assert state.get_manga_state("T") == entry
+        assert state._dirty is bool(lists)
 
     def test_read_chapters_the_source_dropped_stay_counted(self, state):
         state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 12)])

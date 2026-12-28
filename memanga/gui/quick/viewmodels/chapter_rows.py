@@ -291,7 +291,7 @@ def menu(ctx: dict, values: dict, network_up: bool) -> list[dict]:
     opening = []
     if available and values["canOpen"]:
         opening.append(("open", "Read" if num in ctx["downloaded"] else "Read online", True))
-    marking = [("markUnread", "Mark as unread", True) if num in ctx["read"]
+    marking = [("markUnread", "Mark as unread", True) if is_read(ctx, num)
                else ("markRead", "Mark as read", True)]
     if any(n != num for n in unread(ctx, up_to(ctx, num))):
         marking.append(("markPrevious", "Mark previous as read", True))

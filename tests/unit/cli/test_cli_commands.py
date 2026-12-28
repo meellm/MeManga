@@ -8514,6 +8514,21 @@ class TestReadUnread:
         assert run_cli("unread", "One Piece", "--all") == 0
         assert self._read() == []
 
+    @pytest.mark.parametrize("argv, left", [(("3", "4"), ["0"]), (("--all",), [])])
+    def test_unread_reaches_chapters_read_elsewhere(
+            self, run_cli, library, cli_state, capsys, argv, left):
+        cli_state.mark_chapter_read("One Piece", "3")
+        for ch in ("3", "4"):
+            cli_state.mark_external_chapter("One Piece", ch)
+        cli_state.save()
+        capsys.readouterr()
+        assert run_cli("unread", "One Piece", *argv) == 0
+        out = capsys.readouterr().out
+        assert f"Marked {3 - len(left)} chapters of One Piece unread" in out
+        assert "Already" not in out
+        assert self._read() == []
+        assert _disk_state().get_external_chapters("One Piece") == left
+
     def test_state_matches_gui_reader_helpers(self, run_cli, library):
         assert run_cli("read", "One Piece", "3") == 0
         disk = _disk_state()

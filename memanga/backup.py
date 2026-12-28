@@ -20,12 +20,11 @@ can't plant remote state. Tracker accounts are never in the ``manga``
 part of state, so they are never exported.
 """
 
-import copy
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from .chapters import chapter_order_key
-from .trackers.mapping import MAX_PROGRESS, mark_read_elsewhere, valid_progress
+from .trackers.mapping import MAX_PROGRESS, covered, mark_read_elsewhere, valid_progress
 from .trackers.model import LINKS_KEY, binding_problem, bindings_value, parse_bindings
 
 EXPORT_VERSION = 1
@@ -130,7 +129,7 @@ def validate_backup_contents(data: dict) -> Tuple[List[dict], Dict[str, dict]]:
                     f"Invalid backup: state for {title!r}: {key} must be {expected}"
                 )
 
-    return manga, _state_from_file(manga_state)
+    return manga, strip_remote_state(manga_state)
 
 
 # Per-series state that describes a remote account's list, not the
@@ -150,17 +149,6 @@ def strip_remote_state(manga_state: Dict[str, Any]) -> Dict[str, Any]:
     """The ``state`` part of a backup without remote snapshots."""
     return {title: without_remote_state(entry)
             for title, entry in manga_state.items()}
-
-
-def _state_from_file(manga_state: Dict[str, Any]) -> Dict[str, Any]:
-    """The ``state`` part of a backup as every import takes it: without
-    remote snapshots, and with the listed chapters up to
-    ``read_elsewhere_upto`` marked, which an older library may lack. The
-    given state is not changed."""
-    state = {title: copy.copy(entry) for title, entry in strip_remote_state(manga_state).items()}
-    for entry in state.values():
-        mark_read_elsewhere(entry)
-    return state
 
 
 def validate_tracker_fields(manga: Any, manga_state: Any) -> Dict[str, Any]:
@@ -189,7 +177,7 @@ def validate_tracker_fields(manga: Any, manga_state: Any) -> Dict[str, Any]:
                 f"Invalid backup: state for {title!r}: read_elsewhere_upto "
                 f"must be {expected}"
             )
-    return _state_from_file(manga_state)
+    return strip_remote_state(manga_state)
 
 
 def export_manga_entry(entry: Any) -> Any:
@@ -518,7 +506,7 @@ def merge_manga_state(local: Dict[str, Any], imported: Dict[str, Any]) -> Dict[s
             if v is not None]
     if upto:
         merged["read_elsewhere_upto"] = max(upto)
-        mark_read_elsewhere(merged)
+        mark_read_elsewhere(merged, covered(local) | covered(imported))
 
     if "last_chapter" in imported or "last_chapter" in local:
         merged["last_chapter"] = _max_chapter(
