@@ -208,7 +208,8 @@ Item {
                     scroller.scrollToTop()
                 else if (target === count - 1)
                     scroller.scrollBy(scroller.maxContentY)
-                showCurrent()
+                else
+                    showCurrent()
             }
 
             objectName: "sourcesGrid"

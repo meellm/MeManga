@@ -405,21 +405,30 @@ def test_the_current_tile_goes_with_the_page_keys(qtbot, page, sourcing, quick_w
     assert_quiet(quick_window)
 
 
-def test_end_shows_the_foot_of_the_page_and_home_its_top(qtbot, page, quick_window, find,
-                                                         assert_quiet):
+@pytest.mark.parametrize("height", [750, 420])
+def test_end_shows_the_foot_of_the_page_and_home_its_top(qtbot, page, sourcing, quick_window,
+                                                         find, assert_quiet, height):
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
+    _resize(qtbot, quick_window, 1100, height)
     grid = find(page, "sourcesGrid")
+    qtbot.waitUntil(lambda: grid.property("height") < height, timeout=2000)
     scroller = find(page, "pageScroller")
     grid.forceActiveFocus(Qt.FocusReason.TabFocusReason)
     _key(quick_window, Qt.Key.Key_End)
     qtbot.waitUntil(lambda: scroller.property("contentY")
                     == pytest.approx(scroller.property("maxContentY"), abs=1), timeout=2000)
-    assert _inside_window(find(page, "supportedShown"))
+    assert _inside_window(find(page, "supportedShown"), height)
     _key(quick_window, Qt.Key.Key_Home)
-    qtbot.waitUntil(lambda: scroller.property("contentY") < 300, timeout=2000)
-    assert _inside_window(grid.property("currentItem"))
+    qtbot.waitUntil(lambda: scroller.property("contentY") == pytest.approx(0, abs=1),
+                    timeout=2000)
+    first = grid.property("currentItem")
+    assert _inside_window(first, height) is (height == 750)
+    _key(quick_window, Qt.Key.Key_Space)
+    _wait_switch(qtbot, sourcing, first, False)
+    _wait_for(qtbot, lambda: _inside_window(first, height),
+              grid.property("contentItem").yChanged, first.yChanged)
     assert_quiet(quick_window)
 
 
