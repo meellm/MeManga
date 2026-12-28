@@ -144,9 +144,20 @@ def _dispose(engine):
 
 
 @pytest.fixture
-def quick_window(quick_services):
+def dispose_engine():
+    """Deletes the engines a test hands to it, after the test."""
+    engines = []
+    yield engines.append
+    for engine in engines:
+        _dispose(engine)
+
+
+@pytest.fixture
+def quick_window(quick_services, dispose_engine):
     """Main.qml loaded in a fresh engine (the App singleton binds to the
-    services of its engine)."""
+    services of its engine). It is deleted before the engines handed to
+    ``dispose_engine``: Qt 6.8 crashes when the engine that loaded the same
+    QML files last goes first."""
     from memanga.gui.quick import launch
 
     launch.load_fonts()
@@ -162,12 +173,22 @@ def quick_window(quick_services):
 
 
 @pytest.fixture
-def dispose_engine():
-    """Deletes the engines a test hands to it, after the test."""
-    engines = []
-    yield engines.append
-    for engine in engines:
-        _dispose(engine)
+def second_engine(qtbot, quick_window, dispose_engine):
+    """Loads Main.qml in one more engine, which stays alive. Qt keeps one type
+    per QML file for the process, so from then on a cast to such a type
+    (``item as SourceTile``) gives null in the first window. The first window ends up active again,
+    with the focus where it was."""
+    from memanga.gui.quick import launch
+
+    def load():
+        engine, _warnings = launch.build_engine()
+        other = engine.rootObjects()[0]
+        dispose_engine(engine)
+        qtbot.waitUntil(other.isActive, timeout=2000)
+        other.hide()
+        quick_window.window.requestActivate()
+        qtbot.waitUntil(quick_window.window.isActive, timeout=2000)
+    return load
 
 
 def _find(window, name):

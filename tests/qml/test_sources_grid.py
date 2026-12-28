@@ -339,8 +339,9 @@ def test_the_language_menu_filters_and_focus_returns(qtbot, page, sourcing, quic
 
 
 # 27
+@pytest.mark.parametrize("engines", [1, 2])
 def test_arrow_keys_and_space_work_in_the_grid(qtbot, page, sourcing, quick_window, find,
-                                               assert_quiet):
+                                               assert_quiet, second_engine, engines):
     from PySide6.QtCore import Qt
 
     _activate(qtbot, quick_window)
@@ -359,6 +360,8 @@ def test_arrow_keys_and_space_work_in_the_grid(qtbot, page, sourcing, quick_wind
     assert current.property("current") is True
     assert current.property("canToggle") is True
     domain = current.property("domain")
+    if engines == 2:
+        second_engine()
     _key(quick_window, Qt.Key.Key_Space)
     _wait_switch(qtbot, sourcing, current, False)
     assert domain in sourcing.controller.config.values["sources.disabled"]

@@ -48,6 +48,22 @@ def test_every_qml_file_belongs_to_a_module(path):
     assert _module_of(path) is not None, f"{path.relative_to(QML)} is in no module"
 
 
+def test_no_cast_to_a_type_made_of_a_qml_file():
+    """``item as SourceTile`` is null for a real SourceTile once another
+    engine of the process has loaded that file. Read such an item through a
+    ``var`` property; casts to Qt's and Python's types are safe."""
+    files = _qml_files()
+    inline = {name for path in files
+              for name in re.findall(r"^\s*component (\w+)\s*:", path.read_text("utf-8"), re.M)}
+    ours = "|".join(sorted({path.stem for path in files} | inline))
+    cast = re.compile(rf"\b(?:as|instanceof) (?:{ours})\b")
+    found = [f"{path.relative_to(QML)}: {line.strip()}" for path in files
+             for line in path.read_text(encoding="utf-8").splitlines()
+             if cast.search(line.split("//")[0])
+             and not line.startswith("import ")]
+    assert found == []
+
+
 @pytest.mark.parametrize("folder", _module_folders(), ids=lambda p: p.relative_to(QML).as_posix())
 def test_every_qml_module_lists_all_its_files(folder):
     """A module lists every QML file whose nearest module it is, by its path

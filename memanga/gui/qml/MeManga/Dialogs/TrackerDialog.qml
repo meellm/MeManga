@@ -51,7 +51,7 @@ Dialog {
             return stop.visible ? stop : null
         if (root.step === "sync_outdated")
             return readAgain
-        const body = stepLoader.item as StepBody
+        const body = stepLoader.body
         if (body && body.firstControl)
             return body.firstControl
         if (root.doneShown)
@@ -181,7 +181,7 @@ Dialog {
                 variant: "primary"
                 text: qsTr("Link")
                 Accessible.name: root.links ? qsTr("Link to %1").arg(root.links.name) : ""
-                onClicked: (stepLoader.item as EnterStep).submit()
+                onClicked: stepLoader.body.submit()
             }
 
             FooterPill {

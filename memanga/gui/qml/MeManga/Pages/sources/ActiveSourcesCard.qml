@@ -15,7 +15,7 @@ Card {
     readonly property real checkedColumn: {
         let widest = 0
         for (let i = 0; i < rows.count; ++i) {
-            const row = rows.itemAt(i) as ActiveSourceRow
+            const row = root.rowAt(i)
             if (row)
                 widest = Math.max(widest, row.checkedWidth)
         }
@@ -24,10 +24,14 @@ Card {
 
     signal menuRequested(string domain, bool excluded, Item anchor, bool fromKeyboard)
 
+    function rowAt(index): var {
+        return rows.itemAt(index)
+    }
+
     // Puts the focus back on a row's "more" button (after its menu).
     function focusMore(domain, byKey) {
         for (let i = 0; i < rows.count; ++i) {
-            const row = rows.itemAt(i) as ActiveSourceRow
+            const row = root.rowAt(i)
             if (row && row.domain === domain) {
                 row.focusMore(byKey ? Qt.TabFocusReason : Qt.OtherFocusReason)
                 return true

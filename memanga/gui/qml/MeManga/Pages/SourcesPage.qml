@@ -62,7 +62,7 @@ Item {
     }
 
     function focusFilter() {
-        const top = grid.headerItem as PageTop
+        const top = grid.pageTop
         const field = top ? top.filterField : null
         if (!field)
             return
@@ -73,7 +73,7 @@ Item {
 
     // Tab and Backtab with the grid itself focused go on from its stop.
     function leaveGrid(event, forward) {
-        const top = grid.headerItem as PageTop
+        const top = grid.pageTop
         event.accepted = top !== null && root.Window.activeFocusItem === grid
                 && !(event.modifiers & (Qt.ControlModifier | Qt.AltModifier))
                 && top.sourcesTop.leaveGrid(forward)
@@ -81,7 +81,7 @@ Item {
 
     // Flips the current tile's switch (Space and Enter in the grid).
     function flipCurrent() {
-        const tile = grid.currentItem as SourceTile
+        const tile = grid.currentTile
         if (tile && tile.canToggle)
             root.vm.setOn(tile.domain, !tile.on)
     }
@@ -226,6 +226,8 @@ Item {
             readonly property int columns: Math.max(1, Math.floor((pageWidth + 10) / 260))
             // The grid itself has the keys, not a control above it that it holds.
             readonly property bool ownsKeys: activeFocus && Window.activeFocusItem === grid
+            readonly property var currentTile: currentItem
+            readonly property var pageTop: headerItem
             readonly property HeaderAnchor keepsHeaderStill: HeaderAnchor { view: grid }
 
             objectName: "sourcesGrid"

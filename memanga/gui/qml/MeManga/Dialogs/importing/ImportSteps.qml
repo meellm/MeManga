@@ -16,8 +16,9 @@ Loader {
     required property TrackerImportViewModel vm
     property real windowHeight: 750
     readonly property string step: vm ? vm.step : ""
+    readonly property var body: item
     readonly property Item firstControl: {
-        const body = root.item as ImportStepBody
+        const body = root.body
         return body ? body.firstControl : null
     }
 
