@@ -7,6 +7,8 @@ import json
 import os
 import re
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -315,7 +317,8 @@ def test_rerun_follows_failed_release_ci_and_desktop_runs_up_to_attempt_12(
         "types": ["completed"]}}
     (job,) = rerun["jobs"].values()
     condition = " ".join(job["if"].split())
-    for part in ("github.event.workflow_run.conclusion == 'failure'",
+    for part in ("(github.event.workflow_run.conclusion == 'failure' ||"
+                 " github.event.workflow_run.conclusion == 'cancelled') &&",
                  "github.event.workflow_run.head_repository.full_name"
                  " == github.repository",
                  "github.event.workflow_run.run_attempt < 12"):
@@ -334,17 +337,40 @@ def test_rerun_only_reads_and_reruns_runs(rerun):
     assert job["env"]["GH_TOKEN"] == "${{ github.token }}"
 
 
-def test_rerun_only_when_no_failed_job_got_a_runner(rerun):
+def test_rerun_only_when_no_failed_job_completed_a_step(rerun):
     (job,) = rerun["jobs"].values()
     check, again = job["steps"]
-    # A job that did not pass and got a runner or ran a step stops it.
     assert ('select(.conclusion != "success" and .conclusion != "skipped")'
             in check["run"])
-    assert (r'select(.conclusion != \"cancelled\" or (.runner_id // 0) != 0'
-            r' or (.steps | length) > 0)' in check["run"])
+    for part in ('(.conclusion == "cancelled" and all(.steps[]; .status != "completed"))',
+                 '((.runner_id // 0) == 0 and env.RUN_CONCLUSION == "failure")',
+                 "((.completed_at | fromdate) - (.started_at | fromdate) >= 29 * 60)",
+                 "select(($nothing_ran and ($no_runner or $frozen)) | not)"):
+        assert part in check["run"], part
     assert "/attempts/$RUN_ATTEMPT/jobs" in check["run"]
     assert again["if"] == f"steps.{check['id']}.outputs.rerun == 'true'"
     assert again["run"].splitlines()[-1] == 'gh run rerun "$RUN_ID" --failed'
+
+
+def test_a_job_is_called_frozen_only_near_its_time_limit(ci):
+    jobs = [ci["jobs"][name] for name in ("compat-macos", "qml-compat")]
+    assert min(job["timeout-minutes"] for job in jobs) >= 30
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the step runs in bash on Linux")
+@pytest.mark.parametrize(("event", "newest", "again"), [
+    ("pull_request", "7", True), ("pull_request", "8", False), ("push", "8", True)])
+def test_a_replaced_pull_request_run_is_left_alone(rerun, tmp_path, event, newest, again):
+    (job,) = rerun["jobs"].values()
+    script = tmp_path / "step.sh"
+    script.write_text("sleep() { :; }\n"
+                      'gh() { [ "$1" = api ] && echo "$NEWEST" || echo "gh $*"; }\n'
+                      + job["steps"][1]["run"], encoding="utf-8")
+    done = subprocess.run(
+        ["bash", "-eo", "pipefail", str(script)], capture_output=True, text=True, check=True,
+        env={"PATH": os.environ["PATH"], "RUN_ID": "7", "RUN_ATTEMPT": "1", "NEWEST": newest,
+             "GH_REPO": "o/r", "WORKFLOW_ID": "1", "RUN_BRANCH": "b", "RUN_EVENT": event})
+    assert ("gh run rerun 7 --failed" in done.stdout) is again
 
 
 def test_test_jobs_install_the_hashed_dev_lock(ci):
