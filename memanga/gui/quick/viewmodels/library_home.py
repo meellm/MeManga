@@ -50,9 +50,11 @@ def _meta(manga: dict, state) -> str:
     return f"{unread}{SEP}{source}" if source else unread
 
 
-def _last_chapter(title: str, state) -> str:
+def last_chapter(title: str, state) -> str:
+    """The chapter reading stopped in; "" for none, or when it is one of a
+    blocked group, which cannot be opened."""
     value = (state.get_reading_progress(title) or {}).get("last_chapter")
-    return "" if value is None else str(value)
+    return "" if value is None or str(value) in state.get_hidden_chapters(title) else str(value)
 
 
 def resume_candidates(manga_list, state) -> list[dict]:
@@ -66,7 +68,7 @@ def resume_candidates(manga_list, state) -> list[dict]:
         if strings.status_key(manga.get("status")) in ("completed", "dropped"):
             continue
         progress = state.get_reading_progress(title) or {}
-        if not progress.get("last_chapter"):
+        if not last_chapter(title, state):
             continue
         found.append((str(progress.get("last_read") or ""), manga))
     found.sort(key=lambda pair: pair[0], reverse=True)
@@ -92,7 +94,7 @@ def hero(manga_list, state) -> dict | None:
     if candidates:
         manga = candidates[0]
         title = _title(manga)
-        chapter = _last_chapter(title, state)
+        chapter = last_chapter(title, state)
         read, total = state.get_read_counts(title)
         position = _position(title, chapter, state)
         if position is not None:
@@ -149,7 +151,9 @@ def resume_target(manga: dict, state, chapter: str = "",
         if state.is_chapter_downloaded(title, chapter) or online(chapter):
             return "reader", chapter
         return "detail", ""
-    downloaded = [str(c) for c in state.get_downloaded_chapters(title) or []]
+    hidden = state.get_hidden_chapters(title)
+    downloaded = [str(c) for c in state.get_downloaded_chapters(title) or []
+                  if str(c) not in hidden]
     if downloaded:
         return "reader", min(downloaded, key=chapter_order_key)
     if listed:

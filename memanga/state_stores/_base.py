@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import copy
 from contextlib import AbstractContextManager
-from typing import Any, Callable, Dict, Iterable, List, Protocol
+from typing import Any, Callable, Dict, Iterable, List, Protocol, Set
 
 
 class StateBackend(Protocol):
@@ -41,6 +41,11 @@ class StateBackend(Protocol):
         """Snapshot of one field of a manga entry, read under the lock."""
 
 
+def in_groups(record: Any, groups: Set[str]) -> bool:
+    """Whether a chapter's record names one of the translation ``groups``."""
+    return bool(groups and groups & set(record.get("group_ids") or []))
+
+
 def without_groups(chapters: Any, hidden: Iterable[str]) -> List[Dict[str, Any]]:
     """The numbered entries of a stored chapter list, less those of the
     ``hidden`` translation groups."""
@@ -50,7 +55,7 @@ def without_groups(chapters: Any, hidden: Iterable[str]) -> List[Dict[str, Any]]
         for chapter in chapters or []
         if isinstance(chapter, dict)
         and chapter.get("number") not in (None, "")
-        and not (hidden and hidden & set(chapter.get("group_ids") or []))
+        and not in_groups(chapter, hidden)
     ]
 
 

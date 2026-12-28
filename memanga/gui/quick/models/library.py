@@ -85,7 +85,9 @@ def build_row(manga: dict, state) -> tuple:
     label = strings.status_label(status)
     new = int(state.get_new_chapters(title))
     read, total = state.get_read_counts(title)
-    last = _last_read((state.get_reading_progress(title) or {}).get("last_chapter"))
+    stopped = (state.get_reading_progress(title) or {}).get("last_chapter")
+    last = _last_read(stopped)
+    ended = last is None or str(stopped) in state.get_hidden_chapters(title)
     has_progress = total > 0
     progress = min(1.0, read / total) if has_progress else 0.0
     finished = status in ("completed", "dropped")
@@ -93,7 +95,7 @@ def build_row(manga: dict, state) -> tuple:
             strings.status_tone(status), sub_line(label, last, total),
             badge_text(new, read, last), has_progress, progress,
             a11y_name(title, label, read, total, new), primary_source(manga),
-            read_text(read, total), "" if finished or last is None else last)
+            read_text(read, total), "" if finished or ended else last)
 
 
 def filter_and_sort(manga_list, state, status_filter: str, query: str,

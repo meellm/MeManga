@@ -219,9 +219,8 @@ class DetailViewModel(QObject):
         if manga is None:
             return
         state = self._controller.state
-        chapter = (state.get_reading_progress(manga["title"]) or {}).get("last_chapter")
-        page, target = library_home.resume_target(
-            manga, state, "" if chapter is None else str(chapter), self._read_online)
+        chapter = library_home.last_chapter(manga["title"], state)
+        page, target = library_home.resume_target(manga, state, chapter, self._read_online)
         if page == "reader" and self._nav is not None:
             self._nav.openReader(manga["title"], target)
         else:
@@ -497,7 +496,7 @@ class DetailViewModel(QObject):
         new = int(state.get_new_chapters(title))
         status = strings.status_key(manga.get("status"))
         now = self._now()
-        reading = (state.get_reading_progress(title) or {}).get("last_chapter")
+        reading = library_home.last_chapter(title, state)
         downloaded = len(state.get_downloaded_chapters(title) or [])
         on_device = self._device[1] if self._device[0] == self._key else None
         facts = detail_facts.facts(

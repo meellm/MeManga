@@ -97,6 +97,15 @@ class NewChapters:
                 and (stated is None or chapter_sort_key(c.number) >= stated)
             ]
 
+    def settle_hidden(self, title: str) -> None:
+        """Keep the badge as it is shown, before a check that leaves it alone
+        replaces the chapter list: the chapters of a blocked group are not
+        among the new ones of a later list."""
+        state = self._state_of()
+        shown = state.get_new_chapters(title)
+        if shown != state.catalogue.get_counted_new(title):
+            state.set_new_chapters(title, shown)
+
     def resolve_external_threshold(self, manga, threshold_raw, all_chapters) -> bool:
         """Walk cached chapters and mark anything below the user's stated
         "I'm on chapter N" as external (read elsewhere). Bumps last_chapter

@@ -275,9 +275,8 @@ class LibraryViewModel(QObject):
         manga = self._entry(key)
         if manga is None:
             return
-        progress = self._controller.state.get_reading_progress(manga["title"]) or {}
-        chapter = progress.get("last_chapter")
-        self._resume(manga["title"], "" if chapter is None else str(chapter))
+        title = manga["title"]
+        self._resume(title, library_home.last_chapter(title, self._controller.state))
 
     @Slot(str)
     @guarded

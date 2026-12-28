@@ -267,6 +267,8 @@ class AppController(QObject):
             # re-scraping. Done for BOTH modes — lets users freely toggle
             # auto↔manual without losing visibility.
             all_chapters = r.get("all_chapters") or []
+            if all_chapters and (count == 0 or correlated):
+                self.new_chapters.settle_hidden(title)
             if all_chapters:
                 cached = [
                     {

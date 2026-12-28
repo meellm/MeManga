@@ -208,7 +208,8 @@ class LibraryStore(StateDomain):
         ``total`` is the read chapters and the unread ones (listed or
         downloaded), so ``total - read`` is always the number unread, also
         when the source no longer lists what was read; it is 0 while there
-        is no chapter list. Chapters of ``hidden_groups`` are not listed.
+        is no chapter list. Chapters of ``hidden_groups`` count only when
+        they are read or downloaded.
         """
         hidden = self._backend.hidden_groups()
         with self._backend._locked() as data:
@@ -217,7 +218,8 @@ class LibraryStore(StateDomain):
                     for label in entry.get(key) or []}
             listed = {str(chapter["number"])
                       for chapter in without_groups(entry.get("available_chapters"), hidden)}
-            if listed:
+            has_list = bool(without_groups(entry.get("available_chapters"), ()))
+            if has_list:
                 listed.update(str(label) for label in entry.get("downloaded") or [])
             unread = listed - done
             read = len(done)
@@ -227,7 +229,7 @@ class LibraryStore(StateDomain):
                 skipped = sum(1 for v in map(_label_value, unread)
                               if v is not None and 0 <= v <= upto)
                 read = max(read, upto - skipped + past)
-            return read, read + len(unread) if listed else 0
+            return read, read + len(unread) if has_list else 0
 
     def ensure_download_baseline(self, manga_title: str) -> Optional[str]:
         """Record where automatic downloads of a series start, from the

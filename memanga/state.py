@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 from .config import default_config_dir
 from .perf import timed
@@ -795,6 +795,10 @@ class State:
     def get_listed_chapters(self, manga_title: str) -> List[Dict[str, Any]]:
         """See :meth:`CatalogueStore.get_listed`."""
         return self.catalogue.get_listed(manga_title)
+
+    def get_hidden_chapters(self, manga_title: str) -> Set[str]:
+        """See :meth:`CatalogueStore.get_hidden`."""
+        return self.catalogue.get_hidden(manga_title)
 
     def get_available_chapter_count(self, manga_title: str) -> int:
         """See :meth:`CatalogueStore.get_available_count`."""

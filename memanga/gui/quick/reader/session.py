@@ -482,7 +482,9 @@ class ReaderSession(QObject):
         state = self._controller.state
         downloaded = [str(c) for c in state.get_downloaded_chapters(self._series) or []]
         online = self._online.readable(state, self._manga, self._series, set(downloaded))
-        return self._order.neighbour(direction, downloaded + online, self.chapter)
+        hidden = state.get_hidden_chapters(self._series)
+        chapters = [c for c in downloaded if c not in hidden] + online
+        return self._order.neighbour(direction, chapters, self.chapter)
 
     def has_later(self) -> bool:
         """Whether the series has a chapter numbered above the open one
