@@ -96,10 +96,13 @@ if ! grep -q '^\[Verify\] PASS: QML interface loaded' <<<"$output"; then
 fi
 echo "OK: the Qt Quick interface loads on Debian 13"
 
-set +e
-as_user xvfb-run -a timeout 20 memanga-desktop
-status=$?
-set -e
+report="$(as_user mktemp)"
+xvfb=0
+as_user xvfb-run -a sh -c 'report=$1; shift; "$@"; status=$?; echo "$status" >"$report"; exit "$status"' \
+  sh "$report" timeout 20 memanga-desktop || xvfb=$?
+status="$(cat "$report")"
 print_logs
+[ -n "$status" ] || fail "memanga-desktop did not start (xvfb-run exited with $xvfb)"
 [ "$status" -eq 124 ] || fail "memanga-desktop exited with $status within 20 seconds"
+[ "$xvfb" -eq 124 ] || [ "$xvfb" -eq 5 ] || fail "the X display was lost (xvfb-run exited with $xvfb)"
 echo "OK: memanga-desktop is still running after 20 seconds on Debian 13"
