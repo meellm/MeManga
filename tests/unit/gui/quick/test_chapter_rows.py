@@ -148,19 +148,40 @@ def test_context_without_a_source(state, config):
     assert ctx["has_source"] is False
 
 
+def test_a_chapter_read_elsewhere_is_not_the_current_one(state, config):
+    state.add_downloaded_chapter(TITLE, "7")
+    state.set_reading_progress(TITLE, "7")
+    state.set_reader_position(TITLE, "7", "single", page_index=11, page_count=21)
+    state.mark_external_chapter(TITLE, "7")
+    ctx = chapter_rows.context({"title": TITLE}, state, config, lambda _id: False)
+    assert (ctx["current"], ctx["position"]) == ("", None)
+
+
 # 3
-def test_counts_are_the_widget_numbers():
-    ctx = _ctx(merged={n: {"number": n} for n in ("1", "2", "3", "4", "5", "6")},
-               downloaded={"1", "2", "3"}, read={"1", "5"}, external={"5"},
-               partials={"3": {"total_pages": 9, "failed_pages": [1]}})
-    assert chapter_rows.counts(ctx) == {"all": 6, "downloaded": 3, "partial": 1,
-                                        "not_downloaded": 3, "unread": 4}
+def test_a_filter_counts_the_rows_it_shows():
+    read, on_disk_read_elsewhere, partial, failed = "1", "2", "3", "4"
+    read_in_both, read_elsewhere, partial_without_its_file, new = "5", "6", "7", "8"
+    pages_missing = {"total_pages": 9, "failed_pages": [1]}
+    ctx = _ctx(merged={new: {"number": new},
+                       partial_without_its_file: {"number": partial_without_its_file}},
+               downloaded={read, on_disk_read_elsewhere, partial},
+               read={read, read_in_both},
+               external={on_disk_read_elsewhere, read_in_both, read_elsewhere},
+               failed={failed: {"error": "x"}},
+               partials={partial: pages_missing, partial_without_its_file: pages_missing})
+    counts = chapter_rows.counts(ctx)
+    assert counts == {"all": 8, "downloaded": 3, "partial": 1, "not_downloaded": 5,
+                      "unread": 4}
+    assert counts == {flt: len(chapter_rows.visible(ctx, flt, "newest"))
+                      for flt in chapter_rows.FILTERS}
+    assert [n for n in chapter_rows.visible(ctx, "all", "oldest")
+            if _row(ctx, n)["mark"] == "unread"] == chapter_rows.visible(ctx, "unread", "oldest")
 
 
 # 4
 def test_filters_and_order():
     ctx = _ctx(merged={n: {"number": n} for n in ("1", "2", "3", "4", "5", "6")},
-               downloaded={"1", "2", "3"}, read={"1", "5"}, external={"5", "6"},
+               downloaded={"1", "2", "3"}, read={"1", "5"}, external={"2", "5", "6"},
                partials={"3": {"total_pages": 9}})
     visible = chapter_rows.visible
     assert visible(ctx, "all", "newest") == ["6", "5", "4", "3", "2", "1"]
@@ -168,8 +189,8 @@ def test_filters_and_order():
     assert visible(ctx, "downloaded", "newest") == ["3", "2", "1"]
     assert visible(ctx, "partial", "newest") == ["3"]
     assert visible(ctx, "not_downloaded", "newest") == ["6", "5", "4"]
-    # Read (1, 5) and read elsewhere without the file (6) are not unread.
-    assert visible(ctx, "unread", "newest") == ["4", "3", "2"]
+    # Read (1, 5) and read elsewhere, with the file (2) or without (6).
+    assert visible(ctx, "unread", "newest") == ["4", "3"]
 
 
 def test_order_follows_the_library_rule():
@@ -198,6 +219,10 @@ def test_order_follows_the_library_rule():
     ({"downloaded": {"1"}, "current": "1"}, "1", {},
      ("current", "continue", "", "Reading", "ink3")),
     ({"downloaded": {"1"}, "read": {"1"}}, "1", {},
+     ("read", "open", "", "Read · on this device", "ink3")),
+    ({"downloaded": {"1"}, "external": {"1"}}, "1", {},
+     ("read", "open", "", "Read elsewhere · on this device", "ink3")),
+    ({"downloaded": {"1"}, "external": {"1"}, "read": {"1"}}, "1", {},
      ("read", "open", "", "Read · on this device", "ink3")),
     ({"downloaded": {"1"}}, "1", {}, ("unread", "open", "", "Unread · on this device", "ink3")),
     ({"external": {"1"}}, "1", {}, ("external", "download", "", "Read elsewhere", "ink3")),
@@ -230,8 +255,11 @@ def test_marks_and_weight():
     current = _row(_ctx(downloaded={"1"}, current="1"), "1")
     assert (current["mark"], current["strong"]) == ("unread", True)
     # Busy and failed rows mark by read.
-    queued = _row(_ctx(read={"1"}, pending={"1"}), "1")
-    assert (queued["mark"], queued["strong"]) == ("read", False)
+    for where in ("read", "external"):
+        for over in ({"pending": {"1"}}, {"failed": {"1": {"error": "x"}}},
+                     {"downloaded": {"1"}, "partials": {"1": {"total_pages": 9}}}):
+            busy = _row(_ctx(**{where: {"1"}}, **over), "1")
+            assert (busy["mark"], busy["strong"]) == ("read", False)
 
 
 def test_failed_tooltip_is_redacted_and_bounded():
@@ -383,13 +411,17 @@ def _labels(items) -> list[str]:
     ({"downloaded": {"1", "2"}, "read": {"2"}}, "2",
      ["Read", "-", "Mark as unread", "Mark previous as read"]),
     ({"downloaded": {"1", "2"}, "read": {"1"}}, "2", ["Read", "-", "Mark as read"]),
+    ({"downloaded": {"2"}, "external": {"1"}}, "2", ["Read", "-", "Mark as read"]),
+    ({"downloaded": {"1", "2"}, "external": {"2"}}, "2",
+     ["Read", "-", "Mark as read", "Mark previous as read"]),
     # Every place of the menu is taken.
     ({"downloaded": {"1", "2"}, "partials": {"2": {"total_pages": 9}},
       "undelivered": {"2": UNSENT}}, "2",
      ["Read", "-", "Mark as read", "Mark previous as read", "-", "Retry download",
       "Send to Kindle again"]),
 ], ids=["on-disk", "read", "reading", "online", "remote", "failed", "queued", "unavailable",
-        "read-with-unread-before", "nothing-unread-before", "all"])
+        "read-with-unread-before", "nothing-unread-before", "read-elsewhere-before",
+        "elsewhere-with-unread-before", "all"])
 def test_the_menu_lists_what_applies(over, num, labels):
     assert _labels(_menu(_ctx(**over), num, sending=set())) == labels
 

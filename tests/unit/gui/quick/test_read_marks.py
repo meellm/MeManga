@@ -86,6 +86,42 @@ def test_nothing_unread_does_nothing(make_vm, controller, trackers, event_bus, e
     assert make_vm(0, title="Claymore").property("canMarkAllRead") is False
 
 
+def test_chapters_read_elsewhere_are_left_alone(make_vm, controller, trackers, event_bus, events):
+    vm = make_vm(3)
+    for n in ("1", "2", "3"):
+        controller.state.mark_external_chapter(TITLE, n)
+    vm.refresh()
+    assert (vm.property("canMarkAllRead"), vm.property("unreadText")) == (False, "0 unread")
+    vm.markAllRead()
+    vm.act("3", "markPrevious")
+    controller.undo.flush()
+    event_bus.poll()
+    assert _read(controller, 3) == []
+    assert (controller.toasts.shown, trackers.finished, events) == ([], [], [])
+
+
+@pytest.mark.parametrize("mark", [lambda vm: vm.markAllRead(),
+                                  lambda vm: vm.act("5", "markPrevious")],
+                         ids=["all", "previous"])
+def test_only_unread_chapters_are_marked_and_told(make_vm, controller, trackers, mark):
+    vm = make_vm(5)
+    for n in ("1", "2"):
+        controller.state.mark_external_chapter(TITLE, n)
+    controller.state.mark_chapter_read(TITLE, "3")
+    vm.refresh()
+
+    mark(vm)
+    controller.toasts.act()
+    assert controller.toasts.shown[-1] == ("2 chapters are unread again.", "info")
+    assert _read(controller, 5) == ["3"]
+    assert controller.state.get_external_chapters(TITLE) == ["1", "2"]
+
+    mark(vm)
+    controller.toasts.leave()
+    assert _read(controller, 5) == ["3", "4", "5"]
+    assert trackers.finished == [(TITLE, ["4", "5"])]
+
+
 def test_undo_unmarks_exactly_the_newly_marked(make_vm, controller, trackers):
     vm = make_vm(5)
     controller.state.mark_chapter_read(TITLE, "3")
