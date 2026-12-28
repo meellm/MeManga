@@ -16,8 +16,10 @@ from collections import namedtuple
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
+import keyring
 import pytest
 import requests
+from keyring.errors import KeyringLocked
 from requests.structures import CaseInsensitiveDict
 
 from memanga.config import Config
@@ -940,19 +942,43 @@ def test_a_refused_window_is_the_only_one_of_a_sync_of_two_trackers(make_lib, mo
     lib.read("A", "3")
     for provider in PROVIDERS:
         lib.mark("A", provider)
-    asked = []
+    windows = []
 
-    def locked(service, key, *, wait, prompt):
-        asked.append(prompt)
-        raise tokens.keyring_access.KeyringFailed("refused", locked=True)
+    def refused(service, key):
+        windows.append(key)
+        raise KeyringLocked("Failed to unlock the collection!")
     monkeypatch.setattr(tokens, "_system_keyring", _real_system_keyring)
-    monkeypatch.setattr(tokens.keyring_access, "get_password", locked)
+    monkeypatch.setattr(tokens.keyring_access, "_store_of", lambda backend: "locked")
+    monkeypatch.setattr(keyring, "get_password", refused)
     run = {"drain": lambda: sync.drain(lib.config, lib.state, "auto"),
            "preview": lambda: sync.preview(lib.config, lib.state)}[step]
     run()
-    assert asked == [True, False]
+    assert len(windows) == 1
     run()
-    assert asked == [True, False] * 2
+    assert len(windows) == (1 if step == "drain" else 2)
+
+
+def test_after_a_refusal_an_automatic_sync_reads_once_the_store_is_open(make_lib, monkeypatch):
+    lib = make_lib(series("A", MID))
+    lib.read("A", "3")
+    lib.mark("A", ANILIST)
+    state = {"store": "locked"}
+
+    def answer(service, key):
+        if state["store"] == "locked":
+            raise KeyringLocked("Failed to unlock the collection!")
+        return ANILIST_TOKEN if key.endswith("access") else None
+    monkeypatch.setattr(tokens, "_system_keyring", _real_system_keyring)
+    monkeypatch.setattr(tokens.keyring_access, "_store_of", lambda backend: state["store"])
+    monkeypatch.setattr(keyring, "get_password", answer)
+    lib.fake.add(ANILIST, MID[ANILIST], "CURRENT", 1)
+
+    def drain():
+        return outcomes(sync.drain(lib.config, lib.state, "auto", transports=lib.transports,
+                                   clock=lib.clock, monotonic=lib.clock, sleep=lib.clock.sleep))
+    assert drain() == [("A", ANILIST, sync.WAITING)]
+    state["store"] = "ready"
+    assert drain() == [("A", ANILIST, sync.SENT)]
 
 
 def test_overview_counts(make_lib):

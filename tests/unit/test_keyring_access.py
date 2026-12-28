@@ -12,7 +12,7 @@ import types
 import keyring
 import pytest
 from keyring.backend import KeyringBackend
-from keyring.errors import InitError, KeyringLocked, NoKeyringError
+from keyring.errors import InitError, KeyringLocked, NoKeyringError, PasswordDeleteError
 
 from memanga import keyring_access
 
@@ -204,6 +204,86 @@ def test_a_read_that_may_prompt_reads_a_locked_keyring(gated, monkeypatch):
     gated.values[("memanga", "app_password")] = "kept"
     monkeypatch.setattr(keyring_access, "_store_of", lambda backend: "locked")
     assert keyring_access.get_password("memanga", "app_password", wait=30) == "kept"
+
+
+def test_a_refused_question_is_remembered_until_one_is_answered(gated, monkeypatch):
+    gated.gated = False
+    monkeypatch.setattr(keyring_access, "_store_of", lambda backend: "locked")
+
+    def ask(prompt):
+        keyring_access.get_password("memanga", "app_password", wait=30, prompt=prompt)
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        ask(False)
+    assert not keyring_access.refused(), "nobody was asked"
+    read = keyring.get_password
+
+    def dismissed(service, key):
+        raise KeyringLocked("Failed to unlock the collection!")
+    monkeypatch.setattr(keyring, "get_password", dismissed)
+    with pytest.raises(keyring_access.KeyringFailed):
+        ask(True)
+    assert keyring_access.refused()
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        ask(False)
+    assert keyring_access.refused()
+    monkeypatch.setattr(keyring, "get_password", read)
+    monkeypatch.setattr(keyring_access, "_store_of", lambda backend: "ready")
+    ask(True)
+    assert keyring_access.refused(), "an open store asked nothing"
+    monkeypatch.setattr(keyring_access, "_store_of", lambda backend: "locked")
+    ask(True)
+    assert not keyring_access.refused()
+
+
+@pytest.mark.parametrize("name", ["set_password", "delete_password"])
+@pytest.mark.parametrize(("error", "refused"), [
+    (KeyringLocked("dismissed"), True), (PasswordDeleteError("no such password"), False)])
+def test_a_refused_change_counts_and_a_missing_password_does_not(gated, monkeypatch, name,
+                                                                 error, refused):
+    def fail(*args):
+        raise error
+    monkeypatch.setattr(keyring, name, fail)
+    args = ("memanga", "app_password") + (("new",) if name == "set_password" else ())
+    with pytest.raises(keyring_access.KeyringFailed):
+        getattr(keyring_access, name)(*args, wait=30, prompt=False)
+    assert not keyring_access.refused()
+    with pytest.raises(keyring_access.KeyringFailed):
+        getattr(keyring_access, name)(*args, wait=30)
+    assert keyring_access.refused() is refused
+
+
+@pytest.mark.parametrize("module", ["macOS", "kwallet", "libsecret"])
+def test_a_keyring_that_asks_by_itself_is_left_alone_after_a_refusal(monkeypatch, module):
+    backend = type("Keyring", (), {"__module__": f"keyring.backends.{module}"})()
+    monkeypatch.setattr(keyring, "get_keyring", lambda: backend)
+    answers, questions = ["kept", KeyringLocked("denied"), "kept", "kept"], []
+
+    def get(service, key):
+        questions.append(key)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+    monkeypatch.setattr(keyring, "get_password", get)
+    for name in ("set_password", "delete_password"):
+        monkeypatch.setattr(keyring, name, lambda *args, name=name: questions.append(name))
+
+    def read(prompt):
+        return keyring_access.get_password("memanga", "k", wait=30, prompt=prompt)
+    assert read(False) == "kept"
+    with pytest.raises(keyring_access.KeyringFailed):
+        read(True)
+    for silent in (lambda: read(False),
+                   lambda: keyring_access.set_password("memanga", "k", "v", wait=30, prompt=False),
+                   lambda: keyring_access.delete_password("memanga", "k", wait=30, prompt=False)):
+        with pytest.raises(keyring_access.KeyringUnanswered):
+            silent()
+    assert questions == ["k", "k"]
+    assert (read(True), read(False)) == ("kept", "kept")
+    answers += [KeyringLocked("denied")]
+    with pytest.raises(keyring_access.KeyringFailed):
+        read(False)
+    assert keyring_access.refused(), "it asked although it was only to look"
 
 
 @pytest.mark.parametrize("change", [
