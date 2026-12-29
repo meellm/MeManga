@@ -216,13 +216,13 @@ class TestFallbackDelayMechanic:
         )
 
     @pytest.mark.parametrize("asked, found, waiting", [
-        ({}, ["10", "12.5", "14"], 2), ({"read_elsewhere": True}, ["10", "11", "12.5", "13", "14"], 3),
-        ({"from_chapter": 10}, ["10", "11", "12.5", "13", "14"], 3)])
-    def test_chapters_read_elsewhere_are_not_new(self, state, monkeypatch, asked, found, waiting):
+        ({}, ["10", "12.5", "14"], 2), ({"read_elsewhere": True}, ["10", "11", "12.5", "13", "14", "14.5"], 3),
+        ({"from_chapter": 10}, ["10", "11", "12.5", "13", "14", "14.5"], 3)])
+    def test_chapters_read_already_are_not_new(self, state, monkeypatch, asked, found, waiting):
         import memanga.downloader as dl
         from memanga.scrapers.base import Chapter
 
-        listed = {"primary.test": ["10", "11", "12.5", "13", "14"], "backup.test": ["11.5", "15", "16"]}
+        listed = {"primary.test": ["10", "11", "12.5", "13", "14", "14.5"], "backup.test": ["11.5", "15", "16"]}
         monkeypatch.setattr(dl.updates, "get_scraper", lambda name: types.SimpleNamespace(
             get_chapters=lambda url: [Chapter(number, "", f"u/{number}") for number in listed[name]]))
         state.set_available_chapters("X", [{"number": "9"}, {"number": "10"}])
@@ -230,6 +230,7 @@ class TestFallbackDelayMechanic:
         state.unmark_chapter_read("X", "10")
         state.set_last_chapter("X", "9")
         state.mark_external_chapter("X", "13")
+        state.mark_chapter_read("X", "14.5")
         report = {}
         new = dl.check_for_updates({"title": "X", "fallback_delay_days": 2, "sources": [
             {"source": name, "url": f"https://{name}/x"} for name in listed]}, state, report=report, **asked)
