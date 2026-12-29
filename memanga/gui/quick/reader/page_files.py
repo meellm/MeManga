@@ -976,7 +976,8 @@ def _page_render_size(ref_or_size, doc, index: int) -> Tuple[int, int]:
 
 
 def _on_white(page: QImage) -> QImage:
-    """Qt PDF leaves every part of the page nothing paints transparent."""
+    """*page* on white paper: Qt PDF leaves every part nothing paints
+    transparent, and an image can be see-through itself."""
     img = QImage(page.size(), QImage.Format.Format_RGB32)
     img.fill(Qt.GlobalColor.white)
     painter = QPainter(img)
@@ -1120,8 +1121,9 @@ def decode_failure_reason() -> str:
 
 
 def decode_page(ref: PageRef) -> QImage:
-    """Decode one page at full resolution. Null image on failure, which
-    is logged as a warning with its cause.
+    """Decode one page at full resolution, on white where it is
+    see-through. Null image on failure, which is logged as a warning with
+    its cause.
 
     Each call opens and closes its own handle, so concurrent decodes never
     share a file object and no handle outlives the call."""
@@ -1145,7 +1147,7 @@ def decode_page(ref: PageRef) -> QImage:
     if img.isNull():
         logger.warning("Couldn't decode reader page %s (%s): not a "
                        "readable image", ref.source, where)
-    return img
+    return _on_white(img) if img.hasAlphaChannel() else img
 
 
 def scale_page(img: QImage, ref: PageRef, target_w: int,

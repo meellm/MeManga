@@ -448,6 +448,34 @@ class TestFormatFromTheBytes:
 # ── Decode / scale ───────────────────────────────────────────────────────
 
 
+@pytest.mark.parametrize("name, mode", [
+    ("RGBA.png", "RGBA"), ("LA.png", "LA"), ("palette.gif", "P"), ("RGBA.webp", "RGBA"),
+    ("half.png", "half"), ("RGB.png", "RGB")])
+def test_a_see_through_page_lies_on_white(qapp, tmp_path, name, mode):
+    """The reader's background is dark: black ink on nothing was unreadable."""
+    from PIL import Image
+
+    from memanga.gui.quick.reader.page_files import decode_page, index_chapter_folder
+
+    page = Image.new("RGBA", (40, 60), (0, 0, 0, 128 if mode == "half" else 0))
+    page.paste((0, 0, 0, 255), (0, 0, 20, 60))
+    if mode == "P":
+        page = page.convert("P", palette=Image.Palette.ADAPTIVE)
+        page.info["transparency"] = page.getpixel((30, 30))
+    elif mode == "RGB":
+        page = Image.new("RGB", (40, 60), "white")
+        page.paste("black", (0, 0, 20, 60))
+    elif mode == "LA":
+        page = page.convert(mode)
+    options = {"lossless": True} if name.endswith("webp") else {}
+    page.save(tmp_path / name, **options)
+    (ref,) = index_chapter_folder(tmp_path)
+    image = decode_page(ref)
+    assert not image.hasAlphaChannel()
+    ink, paper = (image.pixelColor(x, 30).lightness() for x in (10, 30))
+    assert ink <= 2 and abs(paper - (127 if mode == "half" else 255)) <= 2
+
+
 class TestRenderPage:
     def test_page_is_scaled_to_exactly_the_requested_size(self, qapp,
                                                           tmp_path):
