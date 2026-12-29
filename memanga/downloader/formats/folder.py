@@ -47,7 +47,8 @@ def _images_to_folder(image_paths: List[Path], output_dir: Path, img_format: str
                 img.close()
                 img = converted
             elif pil_format in ("PNG", "WEBP") and img.mode not in ('RGB', 'RGBA'):
-                converted = img.convert('RGB')
+                see_through = img.mode in ('LA', 'PA') or 'transparency' in img.info
+                converted = img.convert('RGBA' if see_through else 'RGB')
                 img.close()
                 img = converted
 

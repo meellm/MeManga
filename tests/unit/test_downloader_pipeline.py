@@ -839,6 +839,34 @@ class TestImagesToFolder:
         names = [f.name for f in files]
         assert names == sorted(names)
 
+    @pytest.mark.parametrize("form", ["png", "webp"])
+    @pytest.mark.parametrize("mode, clear", [
+        ("RGBA", True), ("LA", True), ("P", True), ("L", True), ("P", False), ("L", False), ("1", False)])
+    def test_a_see_through_page_stays_readable(self, tmp_path, mode, clear, form):
+        """Black ink on nothing: the page keeps what is see-through."""
+        from memanga.downloader import _images_to_folder
+
+        options = {}
+        if mode in ("RGBA", "LA"):
+            page = Image.new("RGBA", (40, 60), (0, 0, 0, 0))
+            page.paste((0, 0, 0, 255), (0, 0, 20, 60))
+            page = page.convert(mode)
+        else:
+            page = Image.new(mode, (40, 60), 1 if mode in ("P", "1") else 200 if clear else 255)
+            page.paste(0, (0, 0, 20, 60))
+            if mode == "P":
+                page.putpalette([0, 0, 0, *([9, 9, 9] if clear else [255, 255, 255])])
+            if clear:
+                options["transparency"] = 1 if mode == "P" else 200
+        page.save(tmp_path / "page.png", **options)
+        _images_to_folder([tmp_path / "page.png"], tmp_path / "out", img_format=form)
+        with Image.open(tmp_path / f"out/000.{form}") as saved:
+            assert saved.mode == ("RGBA" if clear else "RGB")
+            shown = Image.new("RGBA", saved.size, "white")
+            shown.alpha_composite(saved.convert("RGBA"))
+        assert max(shown.getpixel((5, 30))[:3]) < 10
+        assert min(shown.getpixel((35, 30))[:3]) > 245
+
     def test_jpg_folder_scales_a_page_taller_than_a_jpeg(self, tmp_path):
         from memanga.downloader import _images_to_folder
         tall = _tall_png(tmp_path)
