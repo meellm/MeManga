@@ -244,6 +244,19 @@ def test_a_removed_groups_chapter_fails_without_an_index(make_session, library, 
     assert session.credit == "MangaDex · Group A"
 
 
+def test_next_and_previous_pass_a_saved_chapter_of_a_removed_group(make_session, library, state):
+    for number in ("1", "2", "3"):
+        state.add_downloaded_chapter(TITLE, number)
+    state.set_chapter_groups(TITLE, "2", "mangadex.org", [GROUP_A], [])
+    session = make_session()
+    session.open(MANGA, TITLE, "1", entering=True)
+    assert session.neighbour(+1) == "2"
+    state.hidden_groups = lambda: {GROUP_A}
+    assert session.neighbour(+1) == "3"
+    session.open(MANGA, TITLE, "3", entering=True)
+    assert session.neighbour(-1) == "1"
+
+
 def test_a_corrupt_archive_fails_with_one_warning(make_session, library, qtbot, caplog):
     library.files["1"].write_bytes(b"not a zip file")
     session = make_session()

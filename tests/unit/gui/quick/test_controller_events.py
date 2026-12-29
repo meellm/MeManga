@@ -11,6 +11,9 @@ import pytest
 from memanga.gui import tracker_service
 from memanga.gui.quick.core.batches import DownloadBatches
 from memanga.gui.quick.core.controller import AppController
+from memanga.gui.quick.models.library import build_row
+from memanga.gui.quick.reader.prefetch import next_entry
+from memanga.gui.quick.viewmodels import chapter_rows, library_home
 from memanga.gui.workers import source_hold_message
 
 from .conftest import FakeNetwork, FakeToasts, FakeTrackers, FakeWorker
@@ -462,3 +465,84 @@ def test_network_recovery_is_ignored_while_closing(controller):
     assert controller.toasts.shown == []
     assert controller._tracker_online_timer.isActive() is False
     assert recorder.count == 0
+
+
+def test_a_blocked_group_is_out_of_every_list(controller, state, config):
+    state.set_available_chapters("A", [
+        {"number": str(n), "group_ids": ["gone"] if n in (2, 5) else []} for n in range(1, 6)])
+    manga = {"title": "A", "url": "https://mangadex.org/title/a", "source": "mangadex.org"}
+    online = SimpleNamespace(can_read=lambda _manga, _entry: True)
+    state.mark_chapter_read("A", "1")
+
+    def seen():
+        rows = chapter_rows.context(manga, state, config, lambda _task: False)["merged"]
+        return (len(rows), state.get_read_counts("A"), next_entry(state, "A", "1")["number"],
+                library_home.resume_target(manga, state, "", online))
+
+    assert seen() == (5, (1, 5), "2", ("reader", "2"))
+    config.set("mangadex.removed_group_ids", ["gone"])
+    assert seen() == (3, (1, 3), "3", ("reader", "3"))
+    config.set("mangadex.removed_group_ids", [])
+    assert seen() == (5, (1, 5), "2", ("reader", "2"))
+
+
+@pytest.mark.parametrize("blocked, left", [((4, 5), 0), ((5,), 1), ((1, 2), 2), ((), 2)])
+def test_a_check_that_finds_nothing_brings_no_blocked_chapter_back(controller, state, config, blocked, left):
+    def listed(*numbers):
+        return [SimpleNamespace(number=str(n), url=f"https://example.test/{n}", group_ids=["gone"] if n in blocked else ["kept"])
+                for n in numbers]
+    manga = {"title": "M", "mode": "manual"}
+    config.set("manga", [manga])
+    for number in ("1", "2", "3"):
+        state.add_downloaded_chapter("M", number)
+    controller.on_check_complete({"results": [{"manga": manga, "chapters": listed(4, 5), "all_chapters": listed(1, 2, 3, 4, 5)}]})
+    assert state.get_new_chapters("M") == 2
+
+    config.set("mangadex.removed_group_ids", ["gone"])
+    assert state.get_new_chapters("M") == left
+    kept = [n for n in range(1, 6) if n not in blocked]
+    controller.on_check_complete({"results": [{"manga": manga, "chapters": [], "all_chapters": listed(*kept)}]})
+    assert state.get_new_chapters("M") == left
+    config.set("mangadex.removed_group_ids", [])
+    assert state.get_new_chapters("M") == 2, "unblocked before the next check"
+
+
+def test_a_blocked_chapter_found_on_a_backup_source_leaves_the_badge(controller, state, config):
+    manga = {"title": "M", "mode": "manual"}
+    config.set("manga", [manga])
+    first, second = (SimpleNamespace(number=n, url=f"https://example.test/{n}", group_ids=["gone"]) for n in "12")
+    controller.on_check_complete({"results": [{"manga": manga, "chapters": [second], "all_chapters": [first]}]})
+    assert state.get_new_chapters("M") == 1
+    config.set("mangadex.removed_group_ids", ["gone"])
+    assert state.get_new_chapters("M") == 0
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_a_place_in_a_blocked_chapter_is_not_resumed(controller, state, config, saved):
+    chapters = [{"number": str(n), "group_ids": ["gone"] if n < 4 else ["kept"]} for n in range(1, 6)]
+    state.set_available_chapters("A", chapters)
+    manga = {"title": "A", "source": "mangadex.org"}
+    if saved:
+        for number in ("3", "4", "5"):
+            state.add_downloaded_chapter("A", number)
+            state.set_chapter_groups("A", number, "mangadex.org", chapters[int(number) - 1]["group_ids"], [])
+    state.set_reading_progress("A", "3")
+    online = SimpleNamespace(can_read=lambda _manga, _entry: True)
+
+    def place():
+        chapter = library_home.last_chapter("A", state)
+        return (chapter, library_home.resume_target(manga, state, chapter, online),
+                library_home.hero([manga], state)["button"], build_row(manga, state)[-1])
+
+    assert place() == ("3", ("reader", "3"), "Resume reading", "3")
+    config.set("mangadex.removed_group_ids", ["gone"])
+    for available in (chapters, chapters[3:]):
+        state.set_available_chapters("A", available)
+        assert place() == ("", ("reader", "4"), "Start reading", "")
+    if saved:
+        state.set_available_chapters("A", [{"number": "3", "group_ids": ["kept"]}, *chapters[3:]])
+        state.mark_chapter_read("A", "4")
+        state.mark_chapter_read("A", "5")
+        assert place()[1] == ("reader", "4"), "not the saved copy of 3"
+    config.set("mangadex.removed_group_ids", [])
+    assert place() == ("3", ("reader", "3"), "Resume reading", "3")

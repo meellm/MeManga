@@ -58,6 +58,7 @@ def test_context_merges_hides_removed_groups_and_asks_pending_sparingly(state, c
     state.mark_chapter_read(TITLE, "1")
     state.set_reading_progress(TITLE, "1")
     config.set("mangadex.removed_group_ids", ["gone"])
+    state.hidden_groups = lambda: {"gone"}
     asked = []
 
     def is_pending(task_id):

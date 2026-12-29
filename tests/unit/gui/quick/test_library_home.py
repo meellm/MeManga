@@ -188,6 +188,8 @@ def test_start_reading_opens_the_lowest_downloaded_chapter(state):
     for chapter in ("10", "2", "11"):
         state.add_downloaded_chapter("Akira", chapter)
     assert home.resume_target(manga, state) == ("reader", "2")
+    state.mark_chapter_read("Akira", "2")
+    assert home.resume_target(manga, state) == ("reader", "10"), "the first one not read"
 
 
 def test_continue_reads_online_when_it_can(state):
@@ -214,6 +216,10 @@ def test_continue_reads_online_when_it_can(state):
     assert home.resume_target(manga, state, "", seam) == ("detail", "")
     state.add_downloaded_chapter("Akira", "3")
     assert home.resume_target(manga, state, "", seam) == ("reader", "3")
+    state.set_available_chapters("Akira", _chapters(*range(1, 6)))
+    assert home.resume_target(manga, state, "", seam) == ("reader", "3")
+    seam.up = True
+    assert home.resume_target(manga, state, "", seam) == ("reader", "4")
 
 
 def test_start_reading_goes_past_chapters_read_elsewhere(state):

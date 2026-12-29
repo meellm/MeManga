@@ -507,6 +507,7 @@ class TestValidateBackupContents:
         ("reader_positions", None),
         ("new_chapters_available", "3"),
         ("new_chapters_available", True),
+        ("new_chapters", ["4"]),
         ("last_chapter", {}),
         ("last_updated", 1),
         ("created", []),
