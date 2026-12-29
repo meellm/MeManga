@@ -246,6 +246,15 @@ def test_a_labelled_chapter_read_elsewhere_is_left_out(new):
     assert [c.number for c in check["results"][0]["chapters"]] == ["3", "Chapter 4"]
 
 
+def test_a_new_chapter_the_trackers_progress_covers_is_left_out(controller, new):
+    controller.state.set_available_chapters(TITLE, [{"number": "9"}, {"number": "10"}])
+    controller.state.library.raise_read_elsewhere_upto(TITLE, 12)
+    controller.state.unmark_chapter_read(TITLE, "10")
+    check = {"results": [{"manga": {"title": TITLE}, "chapters": _chapters("9", "10", "11", "12.5", "13")}]}
+    new.leave_out_read_elsewhere(check)
+    assert [c.number for c in check["results"][0]["chapters"]] == ["10", "12.5", "13"]
+
+
 def test_the_readers_own_lookup_keeps_its_chapters(new):
     result = {"manga": {"title": TITLE, "external_threshold": "3"}, "chapters": _chapters("1", "3")}
     new.leave_out_read_elsewhere({"request_id": "r1", "results": [result]})

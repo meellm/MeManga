@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from ....chapters import chapter_sort_key, chapter_value, format_chapter_value
+from ....chapters import format_chapter_value
+from ....read_elsewhere import not_read_elsewhere
 
 
 class NewChapters:
@@ -73,22 +74,13 @@ class NewChapters:
 
     def leave_out_read_elsewhere(self, check) -> None:
         """Take the chapters read elsewhere out of a library check's results:
-        those marked so, and those below the "I'm on chapter N" a series was
-        added with. A download asked for by hand and the reader's own
-        lookups keep them."""
+        see :func:`memanga.read_elsewhere.not_read_elsewhere`. A download
+        asked for by hand and the reader's own lookups keep them."""
         if check.get("queue_all") or check.get("request_id") is not None:
             return
         for result in check.get("results", []):
-            result["chapters"] = self._not_read_elsewhere(result["manga"], result["chapters"])
-
-    def _not_read_elsewhere(self, manga, chapters) -> list:
-        marked = set(self._state_of().get_external_chapters(manga.get("title", "")))
-        stated = chapter_value(manga.get("external_threshold"))
-        return [
-            c for c in chapters
-            if str(c.number) not in marked
-            and (stated is None or chapter_sort_key(c.number) >= stated)
-        ]
+            result["chapters"] = not_read_elsewhere(
+                self._state_of(), result["manga"], result["chapters"])
 
     def count_found(self, manga, chapters, check) -> None:
         """Set the badge to the ``chapters`` a check found. A download asked
@@ -100,7 +92,7 @@ class NewChapters:
         if asked:
             if check.get("retry_failed"):
                 return
-            chapters = self._not_read_elsewhere(manga, chapters)
+            chapters = not_read_elsewhere(state, manga, chapters)
         if chapters:
             state.set_new_chapters(title, len(chapters), [
                 {"number": str(c.number), "group_ids": list(getattr(c, "group_ids", None) or [])}

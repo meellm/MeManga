@@ -57,6 +57,7 @@ from .state import State, StateError
 from .downloader import DEFAULT_FALLBACK_DELAY_DAYS, DEFAULT_PAGE_RETRIES, check_for_updates, download_chapter, get_supported_sources, DownloaderError, restart_browsers, _find_chapter_on_backup, _get_sources_from_manga, _configure_mangadex
 from .downloader.errors import SourceUnavailableError
 from .downloader.sources import manga_has_source
+from .read_elsewhere import not_read_elsewhere
 from .trackers.model import PROVIDERS, manga_bindings
 from .scrapers import UnsupportedSourceError, get_scraper
 from .scrapers.catalog import source_catalog, source_coverage
@@ -1998,6 +1999,8 @@ def cmd_check(args):
             if dry_run:
                 check_kwargs.update(dry_run=True)
             new_chapters = check_for_updates(manga, state, **check_kwargs)
+            if from_chapter is None:
+                new_chapters = not_read_elsewhere(state, manga, new_chapters)
 
             # A batch that doesn't fit this manga's history was withheld
             # because it couldn't be confirmed by a backup source. A dry run
