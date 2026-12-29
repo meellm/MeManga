@@ -418,6 +418,13 @@ def test_a_backup_made_the_primary_keeps_its_rows_while_it_is_down(controller, c
     assert [number for number, _url, _backup in _listed(state)] == ["1", "2", "3"]
 
 
+def test_a_swap_during_a_check_keeps_the_rows_of_the_backup(controller, config, state):
+    result = _with_backup(new=(3,), listed=(1, 2))
+    config.set("manga", [{**result["manga"], "sources": result["manga"]["sources"][::-1]}])
+    controller.on_check_complete({"results": [result], "errors": []})
+    assert [number for number, _url, _backup in _listed(state)] == ["1", "2", "3"]
+
+
 def test_the_chapter_i_am_on_waits_for_the_primary(controller, config, state):
     result = _with_backup(new=(3,), listed=(1, 2))
     result["manga"]["external_threshold"] = "3"
