@@ -125,7 +125,8 @@ def home(quick_services, tmp_path, library_data, new_counts):
 
     state = State(config_dir=tmp_path / "state")
     if library_data:
-        state.set_available_chapters("Akira", _chapters(*range(1, 13)))
+        last = max(12, 3 + new_counts.get("Akira", 0))
+        state.set_available_chapters("Akira", _chapters(*range(1, last + 1)))
         for chapter in ("1", "2", "3"):
             state.mark_chapter_read("Akira", chapter)
         state.set_reading_progress("Akira", "3")
