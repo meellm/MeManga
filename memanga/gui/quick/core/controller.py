@@ -282,11 +282,10 @@ class AppController(QObject):
             # toggle auto↔manual without losing visibility.
             all_chapters = r.get("all_chapters") or []
             on_backup = [c for c in r["chapters"] if getattr(c, "is_backup", False)]
-            if all_chapters or on_backup:
-                self.state.set_available_chapters(
-                    title, [_listed_entry(c) for c in all_chapters] or None,
-                    [_listed_entry(c) for c in on_backup],
-                    [s["url"] for s in _get_sources_from_manga(manga)[1:]])
+            self.state.set_available_chapters(
+                title, [_listed_entry(c) for c in all_chapters] or None,
+                [_listed_entry(c) for c in on_backup],
+                [s["url"] for s in _get_sources_from_manga(manga)[1:]])
 
             # Resolve "I'm on chapter N" onboarding sentinel. Done after
             # caching available_chapters so we always have something to walk.

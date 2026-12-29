@@ -392,6 +392,12 @@ def test_the_rows_of_a_removed_backup_go(controller, state):
     assert _listed(state) == [("1", "s", False), ("2", "s", False)]
 
 
+def test_the_rows_of_a_replaced_backup_go_while_the_primary_is_down(controller, state):
+    controller.on_check_complete({"results": [_with_backup(new=(3,), listed=(1, 2))], "errors": []})
+    controller.on_check_complete({"results": [_with_backup(backup="https://c.test/m")], "errors": []})
+    assert _listed(state) == [("1", "s", False), ("2", "s", False)]
+
+
 def test_the_chapter_i_am_on_waits_for_the_primary(controller, config, state):
     result = _with_backup(new=(3,), listed=(1, 2))
     result["manga"]["external_threshold"] = "3"
