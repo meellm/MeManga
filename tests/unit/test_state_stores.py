@@ -1050,7 +1050,8 @@ class TestReadCounts:
         """The main source lists 7 and 9; 8 is new on the backup source."""
         def check():
             state.set_new_chapters("T", 2, [{"number": "8"}, {"number": "9"}])
-            state.set_available_chapters("T", [{"number": "7"}, {"number": "9"}])
+            state.set_available_chapters("T", [
+                {"number": "7"}, {"number": "8", "is_backup": True}, {"number": "9"}])
             return state.get_new_chapters("T")
         assert check() == 2
         state.library.raise_read_elsewhere_upto("T", 8)
@@ -1059,6 +1060,16 @@ class TestReadCounts:
         assert (check(), state.get_external_chapters("T")) == (2, ["7"])
         state.library.raise_read_elsewhere_upto("T", 9)
         assert (state.get_new_chapters("T"), state.get_external_chapters("T")) == (1, ["7", "9"])
+
+    def test_a_new_chapter_that_left_the_list_is_not_counted(self, state):
+        state.set_new_chapters("T", 2, [{"number": "8"}, {"number": "9"}])
+        assert state.get_new_chapters("T") == 2, "no list saved yet"
+        state.set_available_chapters("T", [{"number": "8"}, {"number": "9", "is_backup": True}])
+        assert state.get_new_chapters("T") == 2
+        state.set_available_chapters("T", [{"number": "8"}])
+        assert state.get_new_chapters("T") == 1
+        state.set_available_chapters("T", [{"number": "8"}, {"number": "9"}])
+        assert state.get_new_chapters("T") == 2, "it came back"
 
     def test_a_chapter_marked_unread_is_not_one_of_those_read_elsewhere(self, state):
         state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 20)])

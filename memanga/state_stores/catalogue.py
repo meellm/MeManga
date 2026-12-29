@@ -169,8 +169,9 @@ class CatalogueStore(StateDomain):
     def get_new_count(self, manga_title: str) -> int:
         """Get the number of new chapters available: those a check counted,
         less the ones downloaded or read, here or elsewhere, and those of
-        ``hidden_groups``. A bare number stands for the highest chapters
-        that were not downloaded: those of them read since are taken off."""
+        ``hidden_groups`` or no longer in a saved chapter list. A bare
+        number stands for the highest chapters that were not downloaded:
+        those of them read since are taken off."""
         hidden = self._backend.hidden_groups()
         with self._backend._locked() as data:
             entry = data.get("manga", {}).get(manga_title) or {}
@@ -185,7 +186,10 @@ class CatalogueStore(StateDomain):
                 number for key in ("downloaded", "external_chapters", "read_chapters")
                 for number in entry.get(key) or []}
             counted = without_groups(entry["new_chapters"], hidden)
-            return sum(chapter["number"] not in settled for chapter in counted)
+            rows = {str(chapter.get("number")) for chapter in entry.get("available_chapters") or []}
+            return sum(
+                chapter["number"] not in settled and (not rows or str(chapter["number"]) in rows)
+                for chapter in counted)
 
     def decrement_new_count(self, manga_title: str) -> None:
         """Take one downloaded chapter off a bare number of new chapters. The
