@@ -13,6 +13,7 @@ import keyring
 import pytest
 from keyring.backend import KeyringBackend
 from keyring.errors import (
+    KeyringError,
     InitError,
     KeyringLocked,
     NoKeyringError,
@@ -514,6 +515,23 @@ def test_a_next_keyring_that_may_ask_is_left_alone(monkeypatch):
         assert keyring_access.set_password("memanga", "k", value, wait=30) == value
     keyring_access.delete_password("memanga", "k", wait=30)
     assert (saved, asks.reads) == ({}, 0)
+
+
+def test_a_copy_beside_a_next_keyring_that_cannot_be_read_is_still_cleared(monkeypatch):
+    """The unreadable one is passed over; a store without its default is
+    cleared where it is open."""
+    def refuse(*_key):
+        raise KeyringError("no")
+
+    entries, last = ["open", "locked"], _Copies()
+    unreadable, gone = _Copies(), _Copies()
+    monkeypatch.setattr(unreadable, "get_password", refuse)
+    _secret_service(monkeypatch, chained=[unreadable, gone, last], entries=entries)
+    monkeypatch.setattr(keyring_access, "_store_of", lambda backend: "other" if backend is gone else "ready")
+    for name, answer in (("set_password", None), ("get_password", "")):
+        monkeypatch.setattr(keyring, name, lambda *args, answer=answer: answer)
+    assert keyring_access.set_password("memanga", "app_password", "", wait=30) == ""
+    assert (entries, gone.reads, last.held) == (["locked"], 0, None)
 
 
 def test_a_secret_only_the_next_keyring_holds_is_deleted(monkeypatch):
