@@ -277,11 +277,9 @@ def _list(value: Any) -> List[Any]:
 
 
 def _listed(entry: Any) -> List[Any]:
-    """The numbers a check found: on the main source, or new on another."""
     return [
         chapter.get("number")
-        for key in ("available_chapters", "new_chapters")
-        for chapter in _list(entry.get(key))
+        for chapter in _list(entry.get("available_chapters"))
         if isinstance(chapter, dict) and chapter.get("number") not in (None, "")
     ]
 

@@ -913,20 +913,19 @@ class TestReadCounts:
         state.library.raise_read_elsewhere_upto("T", upto)
         assert state.get_new_chapters("T") == new
 
-    @pytest.mark.parametrize("pulled_first", [False, True])
-    def test_a_new_chapter_of_a_backup_source_is_read_elsewhere_too(self, state, pulled_first):
+    def test_a_new_chapter_of_a_backup_source_is_read_elsewhere_too(self, state):
         """The main source lists 7 and 9; 8 is new on the backup source."""
         def check():
             state.set_new_chapters("T", 2, [{"number": "8"}, {"number": "9"}])
             state.set_available_chapters("T", [{"number": "7"}, {"number": "9"}])
-        steps = [check, lambda: state.library.raise_read_elsewhere_upto("T", 8)]
-        for step in reversed(steps) if pulled_first else steps:
-            step()
-        assert state.get_new_chapters("T") == 1
-        assert state.get_external_chapters("T") == ["7", "8"]
+            return state.get_new_chapters("T")
+        assert check() == 2
+        state.library.raise_read_elsewhere_upto("T", 8)
+        assert (state.get_new_chapters("T"), state.get_external_chapters("T")) == (1, ["7", "8"])
         state.unmark_chapter_read("T", "8")
-        check()
-        assert state.get_new_chapters("T") == 2, "marked unread by hand"
+        assert (check(), state.get_external_chapters("T")) == (2, ["7"])
+        state.library.raise_read_elsewhere_upto("T", 9)
+        assert (state.get_new_chapters("T"), state.get_external_chapters("T")) == (1, ["7", "9"])
 
     def test_a_chapter_marked_unread_is_not_one_of_those_read_elsewhere(self, state):
         state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 20)])

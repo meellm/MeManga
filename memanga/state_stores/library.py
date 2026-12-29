@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from ..backup import merge_backup_state, without_remote_state
 from ..chapters import chapter_sort_key, chapter_value
 from ..trackers.mapping import (MAX_PROGRESS, covered, download_baseline, local_target,
-                                mark_read_elsewhere, valid_progress)
+                                mark_read_elsewhere, read_elsewhere_marks, valid_progress)
 from ._base import StateDomain, snapshot
 
 
@@ -166,7 +166,7 @@ class LibraryStore(StateDomain):
 
     def raise_read_elsewhere_upto(self, manga_title: str, upto: int) -> bool:
         """Record that chapters up to ``upto`` were read elsewhere, and
-        mark the listed ones the rise adds.
+        mark the listed and the new ones the rise adds.
 
         Only ever raises the recorded value. Returns whether it changed.
         Marks the state dirty.
@@ -185,6 +185,10 @@ class LibraryStore(StateDomain):
             before = covered(entry)
             entry["read_elsewhere_upto"] = value
             mark_read_elsewhere(entry, before)
+            new = [c.get("number") for c in entry.get("new_chapters") or []]
+            earlier = [*read_elsewhere_marks(current, new), *(entry.get("read_chapters") or [])]
+            for number in read_elsewhere_marks(value, new, earlier):
+                self.mark_external(manga_title, number)
             self._backend._mark_dirty()
             return True
 

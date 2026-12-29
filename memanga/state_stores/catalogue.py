@@ -107,7 +107,6 @@ class CatalogueStore(StateDomain):
             known = entry.get("new_chapters")
             if add and known is None and entry.get("new_chapters_available", 0) >= count:
                 return
-            before = covered(entry)
             entry.pop("new_chapters", None)
             if chapters is not None:
                 found = {chapter["number"] for chapter in chapters}
@@ -115,7 +114,6 @@ class CatalogueStore(StateDomain):
                     chapter for chapter in known or [] if add and chapter.get("number") not in found]
                 count = len(entry["new_chapters"])
             entry["new_chapters_available"] = count
-            mark_read_elsewhere(entry, before)
             self._backend._mark_dirty()
 
     def get_new_count(self, manga_title: str) -> int:
