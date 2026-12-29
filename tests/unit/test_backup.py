@@ -656,6 +656,14 @@ class TestTrackerBackups:
         assert merged["external_chapters"] == ["7"]
         assert "unread_chapters" not in merge_manga_state({}, {})
 
+    @pytest.mark.parametrize("mark", ["read_chapters", "external_chapters"])
+    def test_an_older_backup_does_not_undo_an_unread_mark(self, mark):
+        local = {"read_elsewhere_upto": 9, "unread_chapters": ["8"], "read_chapters": ["7"]}
+        merged = merge_manga_state(local, {"read_elsewhere_upto": 9, mark: ["6", "8"]})
+        assert sorted(merged["read_chapters"] + merged["external_chapters"]) == ["6", "7"]
+        read_again = merge_manga_state({**local, mark: ["8"]}, {})
+        assert "8" in read_again[mark]
+
     def test_the_app_still_reads_a_file_with_entries_of_another_shape(self):
         odd = {"A": None, "B": {"read_elsewhere_upto": 2, "available_chapters": 5,
                                 "external_chapters": "1"}}

@@ -479,8 +479,12 @@ def merge_manga_state(local: Dict[str, Any], imported: Dict[str, Any]) -> Dict[s
 
     merged = {**imported, **local}
 
-    for key in ("downloaded", "read_chapters", "external_chapters"):
-        merged[key] = _merge_unique_chapters(local.get(key), imported.get(key))
+    unread_here = {str(ch) for ch in local.get("unread_chapters") or []}
+    merged["downloaded"] = _merge_unique_chapters(
+        local.get("downloaded"), imported.get("downloaded"))
+    for key in ("read_chapters", "external_chapters"):
+        merged[key] = _merge_unique_chapters(local.get(key), [
+            ch for ch in imported.get(key) or [] if str(ch) not in unread_here])
 
     for key in ("available_chapters",):
         merged[key] = _merge_chapter_records(local.get(key), imported.get(key))
