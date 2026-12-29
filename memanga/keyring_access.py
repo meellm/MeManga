@@ -22,6 +22,7 @@ import logging
 import queue
 import threading
 import time
+from importlib import import_module
 from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
@@ -30,9 +31,10 @@ WAIT_S = 120.0
 _STEP_S = 0.25
 THREAD_NAME = "memanga-keyring"
 _SECRET_SERVICE = "keyring.backends.SecretService.Keyring"
+_KWALLET = "keyring.backends.kwallet"
 _ASK_UNTOLD = (
     "keyring.backends.macOS",
-    "keyring.backends.kwallet",
+    _KWALLET,
     "keyring.backends.libsecret",
 )
 _SESSION_COLLECTION = "/org/freedesktop/secrets/collection/session"
@@ -60,6 +62,12 @@ class KeyringUnanswered(KeyringFailed):
         super().__init__(message, locked=True)
 
 
+class KeyringNotAsked(KeyringUnanswered):
+    """A password may be saved, and nobody was asked for it: its store is
+    gone, it is locked behind the one in use, or asking was not allowed.
+    That is no refusal, so a later call may still ask."""
+
+
 class _Job:
     def __init__(self, fn: Callable[[], Any], undo: Callable[[], Any] | None) -> None:
         self.fn, self.undo = fn, undo
@@ -76,7 +84,8 @@ _state: dict[str, Any] = {
     "jobs": None,
     "stuck": None,
     "running": None,
-    "refused": False,
+    "refused": set(),
+    "asked": "",
 }
 _settled = threading.Event()  # set while no call is unanswered
 _settled.set()
@@ -106,7 +115,7 @@ def reset() -> None:
     with _lock:
         _state["wait"] = WAIT_S
         _state["stuck"] = None
-        _state["refused"] = False
+        _state["refused"] = set()
         _settled.set()
         _closing.clear()
         running = _state["running"]
@@ -217,32 +226,55 @@ def get_password(
     service: str, key: str, *, wait: float | None = None, prompt: bool = True
 ) -> str | None:
     """The stored secret, or None. With ``prompt=False`` a keyring that
-    would ask the user first raises KeyringUnanswered without reading. A
+    would ask the user first raises KeyringNotAsked without reading. A
     Secret Service that holds no collection yet is not read: reading it
-    would ask the user to create one."""
+    would ask the user to create one. One whose default collection is gone
+    raises KeyringNotAsked if another still holds the secret, or with
+    ``prompt=False`` if the next keyring cannot tell whether it would ask.
+    A Secret Service after the keyring in use is read only if it holds the
+    secret, and asked only if its entry is locked: KeePassXC locks each one
+    of an open database."""
     asks = prompt
 
     def read() -> str | None:
         nonlocal asks
         import keyring
 
-        store = _first_store()
-        if store == "missing":
-            found = (other.get_password(service, key) for other in _backends()[1:])
-            return next((secret for secret in found if secret is not None), None)
-        if not prompt and _would_ask(store):
-            raise KeyringUnanswered("the keyring would ask first")
-        asks = prompt or store == "unsure"
-        secret = keyring.get_password(service, key)
-        if store != "ready":
-            _state["refused"] = False
-        return secret
+        backends, gone, in_use = _backends() or [keyring], False, False
+        for backend in backends:
+            store = _store_of(backend)
+            if store == "missing":
+                continue
+            if store == "other":
+                if _left_entries(backend, service, key) != (0, 0):
+                    raise KeyringNotAsked("the default collection is gone")
+                gone = True
+                continue
+            if in_use and _is_secret_service(backend):
+                unlocked, left = _left_entries(backend, service, key)
+                if unlocked + left == 0:
+                    continue
+                store = "ready" if unlocked else "locked"
+            if not prompt and _would_ask(store, backend, gone=gone):
+                raise KeyringNotAsked("the keyring would ask first")
+            asks = prompt or store == "unsure"
+            _state["asked"] = type(backend).__module__
+            source = keyring if len(backends) == 1 else backend
+            secret = source.get_password(service, key)
+            if store != "ready":
+                _state["refused"].discard(_state["asked"])
+            if secret is not None:
+                return secret
+            in_use = True
+        return None
 
     try:
         return call(read, wait=wait, ends_at_close=True)
+    except KeyringNotAsked:
+        raise
     except KeyringFailed as error:
         if prompt or (asks and error.locked):
-            _state["refused"] = True
+            _state["refused"].add(_state["asked"])
         raise
 
 
@@ -250,11 +282,17 @@ def refused() -> bool:
     """Whether the user refused, or did not answer, the last question a call
     could open. Work the user did not start then uses ``prompt=False``. It
     ends when a keyring that asks is read, not when an open one is."""
-    return _state["refused"]
+    return bool(_state["refused"])
 
 
-def _would_ask(store: str) -> bool:
-    return store in ("locked", "missing") or (store == "unsure" and refused())
+def _would_ask(store: str, backend: Any = None, *, gone: bool = False) -> bool:
+    """Whether ``backend``, else the first keyring, would ask the user. One
+    that cannot tell does so once its own question was refused, whatever
+    another one was told, or behind one whose default store is ``gone``."""
+    kind = _first_kind() if backend is None else type(backend).__module__
+    return store in ("locked", "missing", "other") or (
+        store == "unsure" and (gone or kind in _state["refused"])
+    )
 
 
 def set_password(
@@ -268,7 +306,7 @@ def set_password(
     """Store a secret and return what the keyring gives back for it (a
     backend that discards secrets does not raise). A write that lands after
     its caller stopped waiting is deleted again. With ``prompt=False`` a
-    keyring that would ask the user first raises KeyringUnanswered. An empty
+    keyring that would ask the user first raises KeyringNotAsked. An empty
     value takes the secret away: a Secret Service that holds no collection
     has none and is not asked to create one for it, and neither is a keyring
     beside it that holds no secret (libsecret uses the same service)."""
@@ -277,15 +315,18 @@ def set_password(
         import keyring
 
         store = _first_store()
-        if store == "missing" and not value:
-            for other in _backends()[1:]:
-                if other.get_password(service, key):
-                    other.set_password(service, key, value)
+        if not value and store in ("missing", "other"):
+            _clear_rest(service, key, prompt, first=store)
             return value
         if not prompt and _would_ask(store):
-            raise KeyringUnanswered("the keyring would ask first")
+            raise KeyringNotAsked("the keyring would ask first")
+        _state["asked"] = _first_kind()
+        _open_wallet(service, key)
         keyring.set_password(service, key, value)
-        return keyring.get_password(service, key)
+        kept = keyring.get_password(service, key)
+        if not value:
+            _clear_rest(service, key, prompt)
+        return kept
 
     def take_back() -> None:
         import keyring
@@ -294,9 +335,11 @@ def set_password(
 
     try:
         return call(write, wait=wait, undo=take_back)
+    except KeyringNotAsked:
+        raise
     except KeyringFailed as error:
         if prompt and error.locked:
-            _state["refused"] = True
+            _state["refused"].add(_state["asked"])
         raise
 
 
@@ -305,25 +348,36 @@ def delete_password(
 ) -> None:
     """Remove a stored secret (KeyringFailed when there is none). With
     ``prompt=False`` a keyring that would ask the user first raises
-    KeyringUnanswered. A Secret Service without a collection is not asked."""
+    KeyringNotAsked. A Secret Service without a collection is not asked."""
 
     def delete() -> None:
         import keyring
 
         store = _first_store()
-        if store == "missing":
-            for other in _backends()[1:]:
-                other.delete_password(service, key)
+        if store in ("missing", "other"):
+            _clear_rest(service, key, prompt, first=store)
             return
         if not prompt and _would_ask(store):
-            raise KeyringUnanswered("the keyring would ask first")
-        keyring.delete_password(service, key)
+            raise KeyringNotAsked("the keyring would ask first")
+        _state["asked"] = _first_kind()
+        opened = _open_wallet(service, key)
+        try:
+            keyring.delete_password(service, key)
+        except keyring.errors.PasswordDeleteError:
+            if not (opened or store == "ready") or not _clear_rest(
+                service, key, prompt
+            ):
+                raise
+        else:
+            _clear_rest(service, key, prompt)
 
     try:
         call(delete, wait=wait)
+    except KeyringNotAsked:
+        raise
     except KeyringFailed as error:
         if prompt and error.locked:
-            _state["refused"] = True
+            _state["refused"].add(_state["asked"])
         raise
 
 
@@ -362,25 +416,130 @@ def _backends() -> list[Any]:
     return list(backend.backends) if isinstance(backend, ChainerBackend) else [backend]
 
 
+def _open_wallet(service: str, key: str) -> bool:
+    """Read a KWallet before it is changed. Its change reports a refused
+    window as any other failure, a read as a locked wallet; without that the
+    next call would open the window again. Only the wallet is read: a chain
+    would go on to keyrings that may ask. Whether there was one."""
+    if _first_kind() != _KWALLET:
+        return False
+    _backends()[0].get_password(service, key)
+    return True
+
+
+def _clear_rest(
+    service: str, key: str, prompt: bool, *, first: str | None = None
+) -> bool:
+    """Take the secret out of the keyrings after the first, or with
+    ``first``, the state of one without a default store, out of that one too;
+    whether one held it. The first keyring that has a store is the one in
+    use and may ask the user. Those after it are cleared where nothing asks:
+    one that cannot tell beforehand is left alone. KeyringNotAsked if a
+    locked Secret Service still holds the secret."""
+    from keyring.errors import KeyringError
+
+    in_use, cleared, locked, gone = first is None, False, 0, first == "other"
+    for backend in _backends()[1 if first is None else 0 :]:
+        store, first = first or _store_of(backend), None
+        if store == "other" or (
+            in_use and store != "missing" and _is_secret_service(backend)
+        ):
+            unlocked, left = _left_entries(backend, service, key, delete=True)
+            locked += left
+            cleared = cleared or unlocked > 0
+            in_use = in_use or unlocked + left > 0
+        elif store == "ready" or (store != "missing" and not in_use):
+            if not prompt and _would_ask(store, backend, gone=gone):
+                raise KeyringNotAsked("the keyring would ask first")
+            if not in_use:
+                _state["asked"] = type(backend).__module__
+            try:
+                held = backend.get_password(service, key)
+            except KeyringError as error:
+                if not in_use:
+                    raise
+                logger.debug("The next keyring was not read (%s)", type(error).__name__)
+                continue
+            in_use = True
+            if held:
+                backend.delete_password(service, key)
+                cleared = True
+    if locked:
+        raise KeyringNotAsked("a locked keyring still holds it")
+    return cleared
+
+
+def _left_entries(
+    backend: Any, service: str, key: str, *, delete: bool = False
+) -> tuple[int, int]:
+    """How many entries for the secret the unlocked and the locked
+    collections of a Secret Service hold; a locked one that does not tell
+    counts as one. Looking asks the user nothing. ``delete`` removes the
+    unlocked ones."""
+    import secretstorage
+
+    connection = secretstorage.dbus_init()
+    try:
+        names = backend.schemes[backend.scheme]
+        entry_of = {names["service"]: service, names["username"]: key}
+        collections = list(secretstorage.get_all_collections(connection))
+        closed = [each for each in collections if each.is_locked()]
+        silent = 0
+        if not _tells_while_locked(connection):
+            silent = len(closed) if collections else 1
+            collections = [each for each in collections if each not in closed]
+        entries = [
+            entry for each in collections for entry in each.search_items(entry_of)
+        ]
+        unlocked = [entry for entry in entries if not entry.is_locked()]
+        for entry in unlocked if delete else ():
+            entry.delete()
+        return len(unlocked), len(entries) - len(unlocked) + silent
+    finally:
+        connection.close()
+
+
+def _tells_while_locked(connection: Any) -> bool:
+    """Whether the Secret Service lists what a locked collection holds, as
+    GNOME Keyring does. KeePassXC lists nothing, and no collection at all
+    while its database is closed; searching it may open its window."""
+    message_bus = import_module("jeepney").message_bus
+    secrets, gnome = (
+        connection.send_and_get_reply(message_bus.GetNameOwner(name)).body
+        for name in ("org.freedesktop.secrets", "org.gnome.keyring")
+    )
+    return bool(secrets == gnome)
+
+
+def _first_kind() -> str:
+    backends = _backends()
+    return type(backends[0]).__module__ if backends else ""
+
+
 def _first_store() -> str:
     """:func:`_store_of` the keyring that is asked first."""
     backends = _backends()
     return _store_of(backends[0]) if backends else "ready"
 
 
+def _is_secret_service(backend: Any) -> bool:
+    kind = type(backend)
+    return f"{kind.__module__}.{kind.__qualname__}" == _SECRET_SERVICE
+
+
 def _store_of(backend: Any) -> str:
     """The state of a Secret Service's collection. "missing": the service
-    holds none but the session's own, so nothing can be saved. "locked":
-    reading it would open a prompt, also when the collection is gone but
-    a password may be in another one or in a closed database (KeePassXC
-    lists nothing then). "unsure" for a keyring that asks by itself and
-    cannot tell beforehand (Keychain, KWallet, libsecret). "ready"
-    otherwise, also when the service cannot be asked: the read stays
-    bounded."""
-    kind = type(backend)
-    if kind.__module__.startswith(_ASK_UNTOLD):
+    holds none but the session's own, so nothing can be saved. "other":
+    the default one is gone and another is left, which may hold a password
+    this app cannot read; a read would ask to create a new, empty default.
+    "locked": reading it would open a prompt, also when nothing is listed
+    (the closed database of KeePassXC). "unsure" for a keyring that asks by
+    itself and cannot tell beforehand (Keychain, KWallet, libsecret).
+    "ready" otherwise, also when the service cannot be asked: the read
+    stays bounded."""
+    if type(backend).__module__.startswith(_ASK_UNTOLD):
         return "unsure"
-    if f"{kind.__module__}.{kind.__qualname__}" != _SECRET_SERVICE:
+    if not _is_secret_service(backend):
         return "ready"
     try:
         import secretstorage
@@ -405,7 +564,9 @@ def _store_of(backend: Any) -> str:
             unsure = "locked"
             found = secretstorage.get_all_collections(connection)
             paths = [each.collection_path for each in found]
-            return "missing" if paths == [_SESSION_COLLECTION] else "locked"
+            if paths == [_SESSION_COLLECTION]:
+                return "missing"
+            return "other" if paths else "locked"
     except Exception:
         return unsure
     finally:

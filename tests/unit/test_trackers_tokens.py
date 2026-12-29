@@ -139,7 +139,8 @@ def test_anilist_tokens_have_no_refresh_key(tmp_path):
     store, keyring = make_store(tmp_path)
     assert store.save(ANILIST, CID_A, Tokens(OLD.access)) == KEYRING
     assert store.load(ANILIST, CID_A) == Tokens(OLD.access)
-    assert (KEYRING_SERVICE, key_name(ANILIST, CID_A, "refresh")) not in keyring.values
+    store.delete(ANILIST, CID_A)
+    assert set(keyring.keys()) == {key_name(ANILIST, CID_A, "access")}
 
 
 # ── Two config folders, one keyring ─────────────────────────────────────

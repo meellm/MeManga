@@ -44,7 +44,14 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from .. import keyring_access
 from ..output import register_secret
 from ..persist import atomic_write_text
-from .model import PROVIDER_LABELS, AuthRequired, Transient, check_provider
+from .model import (
+    ANILIST,
+    MAL,
+    PROVIDER_LABELS,
+    AuthRequired,
+    Transient,
+    check_provider,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +65,7 @@ FILE = "file"
 
 ACCESS = "access"
 REFRESH = "refresh"
+GIVEN_BY = {ANILIST: (ACCESS,), MAL: (ACCESS, REFRESH)}
 LEFT_IN_KEYRING = "left_in_keyring"
 
 MAX_TOKEN_LENGTH = 8192
@@ -173,7 +181,7 @@ class _SystemKeyring:
     """The system keyring through :mod:`memanga.keyring_access`. It asks the
     user (to unlock or create the password store) until one call fails; the
     calls after it that would ask fail at once, so a refused window is not
-    followed by the next."""
+    followed by the next, nor a deletion by a question about a locked copy."""
 
     def __init__(self) -> None:
         self.asks = True
@@ -181,6 +189,8 @@ class _SystemKeyring:
     def _call(self, fn: Callable[..., Any], *args: str) -> Any:
         try:
             return fn(*args, wait=keyring_access.WAIT_S, prompt=self.asks)
+        except keyring_access.KeyringNotAsked:
+            raise
         except keyring_access.KeyringFailed:
             self.asks = False
             raise
@@ -192,7 +202,11 @@ class _SystemKeyring:
         self._call(keyring_access.set_password, service, key, value)
 
     def delete_password(self, service: str, key: str) -> None:
-        self._call(keyring_access.delete_password, service, key)
+        try:
+            self._call(keyring_access.delete_password, service, key)
+        except keyring_access.KeyringNotAsked:
+            self.asks = False
+            raise
 
 
 def _system_keyring() -> Any:
@@ -321,15 +335,17 @@ class TokenStore:
     def _keyring_load(
         self, provider: str, connection_id: str, *, asks: bool
     ) -> Optional[Tokens]:
+        """The tokens ``provider`` gives out and no other: looking for one
+        that cannot be there goes on to the next keyring, which may ask."""
         label = PROVIDER_LABELS[provider]
         try:
             backend = self._backend(asks=asks)
-            access = backend.get_password(
-                KEYRING_SERVICE, key_name(provider, connection_id, ACCESS)
-            )
-            refresh = backend.get_password(
-                KEYRING_SERVICE, key_name(provider, connection_id, REFRESH)
-            )
+            found = {
+                kind: backend.get_password(
+                    KEYRING_SERVICE, key_name(provider, connection_id, kind)
+                )
+                for kind in GIVEN_BY[provider]
+            }
         except Exception as e:
             # The type only: a backend's message is not worth the risk.
             failure = type(e).__name__
@@ -341,6 +357,7 @@ class TokenStore:
                 f"could not read the {label} sign-in from the system keyring",
                 provider=provider,
             )
+        access, refresh = found[ACCESS], found.get(REFRESH)
         if not valid_token(access):
             return None
         return Tokens(access, refresh if valid_token(refresh) else None)
@@ -465,7 +482,7 @@ class TokenStore:
             logger.debug("Keyring unavailable (%s)", type(e).__name__)
             return False
         keys = {
-            kind: key_name(provider, connection_id, kind) for kind in (ACCESS, REFRESH)
+            kind: key_name(provider, connection_id, kind) for kind in GIVEN_BY[provider]
         }
         previous: Optional[Dict[str, Optional[str]]]
         try:
@@ -481,6 +498,8 @@ class TokenStore:
             # refresh token with the old access token, which still works
             # (the next refresh uses the new one), never the reverse.
             for kind, value in ((REFRESH, tokens.refresh), (ACCESS, tokens.access)):
+                if kind not in keys:
+                    continue
                 failing = kind
                 key = keys[kind]
                 if value is None:
@@ -625,7 +644,7 @@ class TokenStore:
         except Exception:
             return False
         gone = True
-        for kind in (ACCESS, REFRESH):
+        for kind in GIVEN_BY[provider]:
             key = key_name(provider, connection_id, kind)
             _delete_quietly(backend, key)
             if not verify:
