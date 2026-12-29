@@ -24,15 +24,30 @@ no signature (TGA, WBMP) and text formats (SVG, XPM, XBM) are not read.
 ``QImage.fromData`` / ``loadFromData`` without a format probe the same
 way and are not used off the GUI thread.
 
+A format this Qt has no reader for is read with Pillow
+(:func:`pillow_image`), which makes no Qt call. WebP is one on ARM
+Linux: Qt's plugin for it needs libwebp.so.6 there, which current
+systems no longer have.
+
 No QtQuick import: the engine-free tests use this module directly.
 """
 
 from __future__ import annotations
 
 import os
+from io import BytesIO
 
+from PIL import Image
 from PySide6.QtCore import QCoreApplication, QIODevice, Qt
 from PySide6.QtGui import QGuiApplication, QImage, QImageReader, QPainter
+
+from ....image_limits import open_image
+
+_PIL_QT_FORMATS = {
+    "L": QImage.Format.Format_Grayscale8,
+    "RGB": QImage.Format.Format_RGB888,
+    "RGBA": QImage.Format.Format_RGBA8888,
+}
 
 # The formats this Qt can read, read once on the GUI thread; None until
 # warm_image_loader has run.
@@ -90,6 +105,14 @@ def _leading_bytes(source) -> bytes | None:
         return None
 
 
+def _named_format(source, head: bytes | None) -> str | None:
+    from ....downloader.formats.cbz import sniff_format
+
+    if head is None:
+        head = _leading_bytes(source)
+    return sniff_format(head) if head else None
+
+
 def pinned_reader(source, head: bytes | None = None) -> QImageReader | None:
     """A reader of the image in ``source`` (a file name or an open
     QIODevice) told its format, or None when the leading bytes name no
@@ -98,11 +121,7 @@ def pinned_reader(source, head: bytes | None = None) -> QImageReader | None:
     ``head``: the image's first bytes when the caller has them; otherwise
     they are read here (from the file, or peeked from the device without
     moving it)."""
-    from ....downloader.formats.cbz import sniff_format
-
-    if head is None:
-        head = _leading_bytes(source)
-    image_format = sniff_format(head) if head else None
+    image_format = _named_format(source, head)
     if image_format is None or image_format not in readable_formats():
         return None
     reader = QImageReader(source if isinstance(source, QIODevice) else os.fspath(source))
@@ -110,3 +129,46 @@ def pinned_reader(source, head: bytes | None = None) -> QImageReader | None:
     reader.setAutoDetectImageFormat(False)
     reader.setDecideFormatFromContent(False)
     return reader
+
+
+def pillow_image(source, head: bytes | None = None) -> Image.Image | None:
+    """The image in ``source`` (as for :func:`pinned_reader`) opened with
+    Pillow, its pixels not decoded yet, when its leading bytes name a
+    format this Qt has no reader for. None for any other source and when
+    Pillow cannot open it either. Raises ImageTooLargeError over the pixel
+    limit. The device is not moved. The caller closes the image."""
+    image_format = _named_format(source, head)
+    if image_format is None or image_format in readable_formats():
+        return None
+    if isinstance(source, QIODevice):
+        file = BytesIO(bytes(source.peek(source.bytesAvailable()).data()))
+    else:
+        file = os.fspath(source)
+    try:
+        return open_image(file)
+    except (OSError, SyntaxError):
+        return None
+
+
+def qimage_from_pil(pil_img: Image.Image) -> QImage:
+    """Copy a Pillow image's pixels into a QImage, without re-encoding; a
+    mode QImage does not take as it is becomes grey, RGB or RGBA first.
+    Closes ``pil_img``."""
+    try:
+        if pil_img.mode not in _PIL_QT_FORMATS:
+            alpha = (pil_img.mode in ("LA", "La", "PA", "RGBa")
+                     or "transparency" in pil_img.info)
+            target = "RGBA" if alpha else ("L" if pil_img.mode == "1"
+                                           else "RGB")
+            converted = pil_img.convert(target)
+            pil_img.close()
+            pil_img = converted
+        width, height = pil_img.size
+        data = pil_img.tobytes()
+        img = QImage(data, width, height,
+                     width * len(pil_img.getbands()),
+                     _PIL_QT_FORMATS[pil_img.mode])
+        # Deep copy: QImage doesn't own *data*.
+        return img.copy()
+    finally:
+        pil_img.close()

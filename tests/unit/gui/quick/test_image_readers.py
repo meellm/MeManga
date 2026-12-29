@@ -125,6 +125,46 @@ def test_no_reader_for_a_format_this_qt_cannot_read(qapp, tmp_path, monkeypatch)
     assert image_readers.pinned_reader(path) is not None
 
 
+def _webp(size=(30, 20), mode="RGB") -> bytes:
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.effect_noise(size, 90).convert(mode).save(buf, "WEBP", quality=100)
+    return buf.getvalue()
+
+
+def test_pillow_opens_only_what_qt_cannot_read(qapp, tmp_path, monkeypatch):
+    path = tmp_path / "page.jpg"
+    path.write_bytes(_webp())
+    monkeypatch.setattr(image_readers, "_formats", frozenset({"png", "webp"}))
+    assert image_readers.pillow_image(path) is None
+    monkeypatch.setattr(image_readers, "_formats", frozenset({"png"}))
+    image = image_readers.pillow_image(path)
+    assert image.size == (30, 20)
+    drawn = image_readers.qimage_from_pil(image)
+    assert (drawn.width(), drawn.height()) == (30, 20)
+    path.write_bytes(_png())
+    assert image_readers.pillow_image(path) is None
+    path.write_bytes(b"<html>blocked</html>")
+    assert image_readers.pillow_image(path) is None
+    path.write_bytes(_webp()[:20])
+    assert image_readers.pillow_image(path) is None
+
+
+def test_pillow_reads_a_device_without_moving_it(qapp, monkeypatch):
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+
+    monkeypatch.setattr(image_readers, "_formats", frozenset({"png"}))
+    buf = QBuffer()
+    buf.setData(QByteArray(_webp()))
+    buf.open(QIODevice.OpenModeFlag.ReadOnly)
+    try:
+        with image_readers.pillow_image(buf) as image:
+            assert image.size == (30, 20)
+        assert buf.pos() == 0
+    finally:
+        buf.close()
+
+
 def test_the_warm_up_reads_the_formats_once(qapp, monkeypatch):
     reads = []
     real = image_readers._read_formats
