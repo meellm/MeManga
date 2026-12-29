@@ -1031,7 +1031,7 @@ class TestCheckCommand:
         monkeypatch.setattr(cli, "download_chapter", fake_download)
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **kw: sent.append(kw["pdf_path"].name))
-        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "app_password_reader", lambda cfg: lambda: "pw")
 
         rc = run_cli("check", "--download", *argv)
         return rc, sent, before[0], capsys.readouterr().err
@@ -1116,13 +1116,13 @@ class TestCheckCommand:
         path.write_bytes(b"data")
         sent = []
 
-        def unread(cfg):
+        def unread():
             raise AppPasswordUnread(APP_PASSWORD_UNREAD)
 
         monkeypatch.setattr(cli, "check_for_updates", lambda *a, **k: [chapter])
         monkeypatch.setattr(cli, "download_chapter", lambda *a, **k: path)
         monkeypatch.setattr(cli, "send_to_kindle", lambda **kw: sent.append(kw))
-        monkeypatch.setattr(cli, "delivery_app_password", unread)
+        monkeypatch.setattr(cli, "app_password_reader", lambda cfg: unread)
         capsys.readouterr()
 
         rc = run_cli("check", "--download")
@@ -1181,7 +1181,7 @@ class TestCheckCommand:
 
         monkeypatch.setattr(cli, "download_chapter", fake_download)
         monkeypatch.setattr(cli, "send_to_kindle", fake_send_to_kindle)
-        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "app_password_reader", lambda cfg: lambda: "pw")
 
         rc = run_cli("check", "--auto", "--quiet")
 
@@ -1245,7 +1245,7 @@ class TestCheckCommand:
 
         monkeypatch.setattr(cli, "download_chapter", fake_download)
         monkeypatch.setattr(cli, "send_to_kindle", fake_send_to_kindle)
-        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "app_password_reader", lambda cfg: lambda: "pw")
 
         rc = run_cli("check", "--auto", "--quiet")
 
@@ -4878,7 +4878,7 @@ class TestFailedSubcommands:
         monkeypatch.setattr(cli, "download_chapter", fake_download)
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **kwargs: sent.append(kwargs["pdf_path"]))
-        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "app_password_reader", lambda cfg: lambda: "pw")
 
         assert run_cli("failed", "retry") == 0
         assert sent == [backup_path]
@@ -5101,7 +5101,7 @@ class TestSendPending:
             for i, t in enumerate(("Berserk", "Vinland Saga"))
         ])
         config.save()
-        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "app_password_reader", lambda cfg: lambda: "pw")
 
     @pytest.fixture
     def pending(self, cli_state, tmp_path):
@@ -5176,8 +5176,8 @@ class TestSendPending:
         config.set("email.smtp_timeout", 9)
         config.save()
         lookups, calls = [], []
-        monkeypatch.setattr(cli, "delivery_app_password",
-                            lambda cfg: lookups.append(cfg) or "pw")
+        monkeypatch.setattr(cli, "app_password_reader",
+                            lambda cfg: lambda: lookups.append(cfg) or "pw")
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **kw: calls.append(kw))
 
@@ -5435,7 +5435,7 @@ class TestSendChapters:
             for i, t in enumerate(("Berserk", "Berserk Deluxe", "Vinland Saga"))
         ])
         config.save()
-        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "app_password_reader", lambda cfg: lambda: "pw")
 
     @pytest.fixture
     def saved(self, cli_state, downloads):
@@ -7251,7 +7251,7 @@ class TestChapterCheckpoint:
         sent = []
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **kw: sent.append(kw["pdf_path"].name))
-        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "pw")
+        monkeypatch.setattr(cli, "app_password_reader", lambda cfg: lambda: "pw")
         return sent
 
     @staticmethod
@@ -7598,7 +7598,7 @@ class TestCheckModes:
         monkeypatch.setattr(cli, "download_chapter", _download)
         monkeypatch.setattr(cli, "send_to_kindle",
                             lambda **k: rec["email"].append(k["pdf_path"]))
-        monkeypatch.setattr(cli, "delivery_app_password", lambda cfg: "x")
+        monkeypatch.setattr(cli, "app_password_reader", lambda cfg: lambda: "x")
         monkeypatch.setattr(cli, "_find_chapter_on_backup", lambda *a, **k: None)
         monkeypatch.setattr(cli, "restart_browsers", _restart)
         monkeypatch.setattr(cli.Confirm, "ask", _prompt)

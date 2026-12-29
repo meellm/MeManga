@@ -303,12 +303,17 @@ def delete_password(
 
 def _says_locked(error: BaseException) -> bool:
     """Whether ``error`` is the keyring refusing because it is locked
-    (the user dismissed its unlock prompt, or access was denied)."""
+    (the user dismissed its unlock prompt, or access was denied). A
+    dismissed prompt to open or create a store (KeePassXC with no database
+    open) arrives as the cause of an InitError."""
     try:
         from keyring.errors import KeyringLocked
     except ImportError:
         return False
-    return isinstance(error, KeyringLocked)
+    return (
+        isinstance(error, KeyringLocked)
+        or type(error.__cause__).__name__ == "PromptDismissedException"
+    )
 
 
 def _says_missing(error: BaseException) -> bool:

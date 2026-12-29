@@ -122,11 +122,18 @@ class BackendsOwnError(Exception):
     """Like pywin32's or D-Bus's: no type of the keyring package."""
 
 
+def _keepassxc_without_a_database(text):
+    error = InitError(text)
+    error.__cause__ = type("PromptDismissedException", (Exception,), {})("Prompt dismissed.")
+    return error
+
+
 @pytest.mark.parametrize("error, locked, missing", [
     (KeyringLocked("pw in the text"), True, False),  # a dismissed unlock prompt
     (NoKeyringError("pw in the text"), False, True),
     (ImportError("pw in the text"), False, True),
     (InitError("pw in the text"), False, False),
+    (_keepassxc_without_a_database("pw in the text"), True, False),
     (RuntimeError("pw in the text"), False, False),
     (BackendsOwnError("pw in the text"), False, False),
 ])
