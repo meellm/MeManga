@@ -110,8 +110,9 @@ class NewChapters:
         "I'm on chapter N" as external (read elsewhere). Bumps last_chapter
         so future check_for_updates calls don't surface the same chapters as
         new. The sentinel stays until the source lists chapter N itself: the
-        ones it adds before that were read elsewhere too. Returns True if
-        config was mutated (sentinel popped).
+        ones it adds before that were read elsewhere too. How far the marks
+        went is kept beside it, so one undone by hand stays undone. Returns
+        True if config was mutated.
         """
         title = manga.get("title", "")
         try:
@@ -122,9 +123,8 @@ class NewChapters:
             return True
 
         state = self._state_of()
-        seen = float("-inf")
-        if state.get_external_chapters(title):
-            seen = chapter_sort_key(state.get_last_chapter(title) or "")
+        marked_to = chapter_value(manga.get("external_threshold_marked"))
+        seen = float("-inf") if marked_to is None else marked_to
         marked_max = None
         reached = False
         for c in all_chapters:
@@ -143,16 +143,20 @@ class NewChapters:
         # chapter numbers come back from scrapers.
         if marked_max is not None:
             state.set_last_chapter(title, format_chapter_value(marked_max))
+            for entry in self._config_of().get("manga", []):
+                if entry.get("title") == title:
+                    entry["external_threshold_marked"] = format_chapter_value(marked_max)
 
-        return reached and self.pop_external_threshold(title)
+        popped = reached and self.pop_external_threshold(title)
+        return popped or marked_max is not None
 
     def pop_external_threshold(self, title: str) -> bool:
         manga_list = self._config_of().get("manga", [])
         mutated = False
         for entry in manga_list:
             if entry.get("title") == title and "external_threshold" in entry:
-                entry.pop("external_threshold", None)
-                entry.pop("external_threshold_attempts", None)
+                for key in ("", "_attempts", "_marked"):
+                    entry.pop(f"external_threshold{key}", None)
                 mutated = True
         return mutated
 
@@ -165,12 +169,14 @@ class NewChapters:
         permanently-broken source. A source that has listed chapters before
         N is not one.
         """
-        if not title or self._state_of().get_external_chapters(title):
+        if not title:
             return False
         manga_list = self._config_of().get("manga", [])
         for entry in manga_list:
             if entry.get("title") != title or "external_threshold" not in entry:
                 continue
+            if "external_threshold_marked" in entry:
+                return False
             attempts = int(entry.get("external_threshold_attempts", 0)) + 1
             if attempts >= 2:
                 entry.pop("external_threshold", None)
