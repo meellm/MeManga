@@ -1343,7 +1343,7 @@ def _internal_error(error: BaseException, what: str) -> None:
 
 def mark_after_read(title: str, labels: list) -> list:
     """Mark the trackers the chapters ``labels``, just marked read in
-    ``title``, put the series ahead of. In memory; the caller's save writes
+    ``title``, may move. In memory; the caller's save writes
     the read set and the marks together. Never raises: a fault here must
     not lose the read set."""
     try:
