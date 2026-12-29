@@ -205,6 +205,21 @@ def test_save_is_disabled_until_something_changed(qtbot, editing, page, quick_wi
     assert_quiet(quick_window)
 
 
+def test_a_typed_wait_can_be_saved_with_a_click(qtbot, editing, page, quick_window, find,
+                                                 assert_quiet):
+    _activate(qtbot, quick_window)
+    editing.controller.config.get("manga")[0]["sources"].append(
+        {"url": PILL, "source": "mangapill.com"})
+    dialog = open_edit(qtbot, quick_window, find, editing)
+    save, delay = find(dialog, "editSave"), find(dialog, "editDelay")
+    _clear_field(qtbot, quick_window, delay)
+    assert save.property("enabled") is False
+    _type(quick_window, "0")
+    qtbot.waitUntil(lambda: save.property("enabled") is True, timeout=2000)
+    assert editing.vm.delay == 0
+    assert_quiet(quick_window)
+
+
 # 31
 def test_the_note_follows_the_address(qtbot, editing, page, quick_window, find, assert_quiet):
     _activate(qtbot, quick_window)

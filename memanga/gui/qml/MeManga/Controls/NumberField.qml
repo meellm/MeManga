@@ -1,5 +1,5 @@
-// A small whole-number field. Shows `value` unless being edited; a finished
-// edit is clamped to from..to and reported by `edited` when it differs.
+// A small whole-number field. Shows `value` unless being edited; what is typed
+// is clamped to from..to and reported by `edited` when it differs.
 // Up / Down report value ± 1. The owner applies `edited`; the field never
 // changes `value` itself.
 import QtQuick
@@ -11,22 +11,20 @@ TextField {
     property int from: 0
     property int to: 99
     property int value: 0
+    property int lastShown: 0
 
     signal edited(int value)
 
     function show() {
         root.text = String(root.value)
+        root.lastShown = root.value
     }
-    function commit() {
+    function report() {
         const parsed = parseInt(root.text, 10)
-        if (root.text.trim() === "" || isNaN(parsed)) {
-            show()
-            return
-        }
-        const clamped = Math.max(root.from, Math.min(root.to, parsed))
-        show()
-        if (clamped !== root.value)
-            root.edited(clamped)
+        const number = isNaN(parsed) ? root.lastShown
+                                     : Math.max(root.from, Math.min(root.to, parsed))
+        if (number !== root.value)
+            root.edited(number)
     }
 
     shape: "field"
@@ -45,7 +43,11 @@ TextField {
         if (!root.activeFocus)
             show()
     }
-    onEditingFinished: commit()
+    onTextEdited: report()
+    onEditingFinished: {
+        report()
+        show()
+    }
     onActiveFocusChanged: {
         if (!root.activeFocus)
             show()
