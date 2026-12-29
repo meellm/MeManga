@@ -62,8 +62,8 @@ from .scrapers import UnsupportedSourceError, get_scraper
 from .scrapers.catalog import source_catalog, source_coverage
 from .search import compute_search_sources, probe_chapter_counts, sweep
 from .source_failure import SourceFailed, asking
-from .email_settings import (EmailSettings, kindle_scope, manga_sends_to_kindle,
-                             proposed_kindle_scope)
+from .email_settings import (EmailSettings, app_password_reader, kindle_scope,
+                             manga_sends_to_kindle, proposed_kindle_scope)
 from .emailer import (TEST_DELIVERY_NOTE, EmailError, email_size_limit,
                       kindle_file_error, kindle_format_error,
                       raw_attachment_limit, send_test_document, send_to_kindle,
@@ -1673,6 +1673,7 @@ def _chapter_pipeline(output_format=None, max_retries=DEFAULT_PAGE_RETRIES,
     Partial-chapter tolerance (issue #86) comes from config unless the
     caller overrides it for a single run.
     """
+    assert config is not None
     if allow_partial is None:
         allow_partial = config.partial_enabled
     if partial_threshold is None:
@@ -1698,7 +1699,7 @@ def _chapter_pipeline(output_format=None, max_retries=DEFAULT_PAGE_RETRIES,
         download=download_chapter,
         find_backup=_find_chapter_on_backup,
         send=send_to_kindle,
-        app_password=lambda: delivery_app_password(config),
+        app_password=app_password_reader(config),
     )
 
 

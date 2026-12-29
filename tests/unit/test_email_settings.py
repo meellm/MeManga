@@ -8,6 +8,8 @@ import dataclasses
 import pytest
 
 from memanga import config as config_mod
+from memanga import keyring_access
+from memanga.config import AppPasswordUnread, Config
 from memanga.email_settings import (DEFAULT_SMTP_PORT, DEFAULT_SMTP_SERVER,
                                     DEFAULT_SMTP_TLS, EmailSettings,
                                     app_password_reader,
@@ -188,7 +190,6 @@ class TestKindleDeliverySettings:
     @pytest.fixture
     def keyring_reads(self, monkeypatch):
         """Reads through the keyring gateway; each answers "keyring-pw"."""
-        from memanga import keyring_access
         reads = []
 
         def get_password(service, key, **kwargs):
@@ -212,8 +213,6 @@ class TestKindleDeliverySettings:
         assert keyring_reads == []
         assert reader() == "keyring-pw"
         assert len(keyring_reads) == 1
-        assert reader.func is config_mod.delivery_app_password
-        assert reader.args == (config,)
 
     def test_pipeline_reexports_the_manga_check(self):
         from memanga import chapter_pipeline
@@ -254,3 +253,24 @@ class TestKindleScope:
         if stored is not None:
             config.set("email.kindle_scope", stored)
         assert proposed_kindle_scope(config) == expected
+
+
+def test_the_chapters_of_one_request_ask_for_the_password_once(tmp_path, monkeypatch):
+    asked, answers = [], [None, None, "app-pw", None]
+
+    def get_password(_service, _key, *, wait=None, prompt=True):
+        asked.append(prompt)
+        answer = answers.pop(0)
+        if answer is None:
+            raise keyring_access.KeyringUnanswered("locked")
+        return answer
+    monkeypatch.setattr(keyring_access, "get_password", get_password)
+    config = Config(config_dir=tmp_path)
+    read = app_password_reader(config)
+    for _chapter in range(2):
+        with pytest.raises(AppPasswordUnread):
+            read()
+    assert read() == "app-pw", "unlocked elsewhere meanwhile"
+    with pytest.raises(AppPasswordUnread):
+        app_password_reader(config)()
+    assert asked == [True, False, False, True], "the next request asks again"
