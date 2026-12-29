@@ -519,7 +519,24 @@ def test_mark_finished_follows_the_remote_progress(make_lib):
     # MyAnimeList is not connected: no mark.
     assert lib.state.trackers.get_pending("A", MAL, 40001) is None
     # No snapshot counts as 0.
+    assert sync.mark_finished(lib.config, lib.state, "B", ["0"], now=NOW) == []
     assert sync.mark_finished(lib.config, lib.state, "B", ["1"], now=NOW) == [ANILIST]
+
+
+@pytest.mark.parametrize("stored, total, finished, marked", [
+    (50, None, "13", True),
+    (50, None, "11", False),
+    (13, None, "13", False),
+    (12, 12, "13", False),
+], ids=["furthest here", "read before", "equal", "all read there"])
+def test_a_tracker_further_than_here_is_asked_for_the_furthest_chapter(
+        make_lib, stored, total, finished, marked):
+    lib = make_lib(series("A", {ANILIST: 30001}))
+    lib.snap("A", ANILIST, "CURRENT", stored, total=total)
+    for number in ("12", "13"):
+        lib.state.mark_chapter_read("A", number)
+    found = sync.mark_finished(lib.config, lib.state, "A", [finished], now=NOW)
+    assert found == ([ANILIST] if marked else [])
 
 
 def test_a_new_completion_re_arms_only_marks_that_could_not_reach(make_lib):

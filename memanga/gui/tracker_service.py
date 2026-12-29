@@ -373,7 +373,7 @@ class TrackerService:
 
     def chapter_finished(self, title: str, labels: Iterable[Any]) -> bool:
         """The reader newly finished ``labels`` of ``title``. Marks the
-        trackers they put the series ahead of, in memory (no disk, keyring
+        trackers they may move, in memory (no disk, keyring
         or network), and queues a ``finish`` job when there is something
         to send. Never raises. Returns whether a job is queued."""
         config, state = self._get_config(), self._get_state()

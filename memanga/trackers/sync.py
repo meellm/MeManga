@@ -9,8 +9,8 @@ retry bookkeeping, never a progress value: what is sent is the series'
 local progress when it is sent, so any number of finished chapters make
 one write. There is no queue of operations.
 
-- :func:`mark_finished` marks the trackers a newly finished chapter is
-  ahead of; ``memanga read`` calls it for the chapters it marks read.
+- :func:`mark_finished` marks the trackers a newly finished chapter may
+  move; ``memanga read`` calls it for the chapters it marks read.
 - :func:`drain` sends the marked series: for each one it fetches the
   tracker's entry first, then writes at most once, progress only and
   only upward, with a status in the few cases the rules allow. Failures
@@ -409,6 +409,18 @@ def _drain_lock(state: Any, provider: str) -> threading.Lock:
 # ── Marks ───────────────────────────────────────────────────────────────
 
 
+def _may_move(progress: Any, remote: Any, total: Any, furthest: bool) -> bool:
+    """Whether a finished chapter is worth asking the tracker about, whose
+    last known progress is ``remote``. Above it, yes. Below it only when
+    the chapter is the furthest read here: the entry there may have been
+    set back since, and the send reads it before it writes."""
+    sent = clamp_progress(progress, total)
+    if needs_push(sent, remote):
+        return True
+    known = valid_progress(remote)
+    return furthest and known is not None and sent < known
+
+
 def mark_finished(
     config: Any,
     state: Any,
@@ -418,12 +430,14 @@ def mark_finished(
     now: Optional[float] = None,
 ) -> List[str]:
     """Mark the trackers that the chapters ``labels``, newly finished in
-    ``title``, put the series ahead of. Returns the providers marked.
+    ``title`` and already marked read here, may move. Returns the
+    providers marked.
 
     For each tracker the series is linked to and connected (a connection
     that needs a new sign-in included): the highest progress among the
     labels, clamped to the tracker's known total, must be above the
-    tracker's last known progress (unknown counts as 0). A mark already
+    tracker's last known progress (unknown counts as 0), or below it and
+    the furthest read here, as the list may have changed. A mark already
     waiting stays as it is; one that needed attention after repeated
     failures to reach the tracker starts again; a failed one, or one for
     an entry removed from the list, is left alone. In memory only: the
@@ -437,6 +451,8 @@ def mark_finished(
     if not values:
         return []
     progress = max(values)
+    here = state.library.get_progress(title)
+    furthest = here is not None and progress >= here
     marked: List[str] = []
     for provider, media_id in manga_bindings(entry).items():
         if state.trackers.get_account(provider) is None:
@@ -446,7 +462,7 @@ def mark_finished(
         if state.trackers.record_state(title, provider, media_id) == RECORD_SNAPSHOT:
             snap = state.trackers.get_snapshot(title, provider) or {}
             remote, total = snap.get("remote_progress"), snap.get("remote_total")
-        if not needs_push(clamp_progress(progress, total), remote):
+        if not _may_move(progress, remote, total, furthest):
             continue
         mark = state.trackers.get_pending(title, provider, media_id)
         if mark is not None:

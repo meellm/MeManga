@@ -954,3 +954,22 @@ def test_an_empty_a_failed_and_a_broken_read_release_the_request(home, monkeypat
     [again] = h.until(rid, ts.STEP_PREVIEW)
     assert again.step == ts.STEP_PREVIEW  # not busy: the broken read let go
     h.assert_threads()
+
+
+@pytest.mark.parametrize("there, sent", [(12, [13]), (50, [])],
+                         ids=["set back there", "still ahead there"])
+def test_a_chapter_finished_after_a_closed_review_asks_the_tracker(home, there, sent):
+    h = home(series("Reading", {ANILIST: 30001}))
+    h.upto("Reading", 12)
+    h.fake.add(ANILIST, 30001, "CURRENT", 50)
+    rid, data = h.read()
+    assert [row["send"] for row in data["pull"]] == [50]
+    assert h.svc.cancel(rid)
+    h.idle()
+
+    h.fake.add(ANILIST, 30001, "CURRENT", there)
+    h.state.mark_chapter_read("Reading", "13")
+    assert h.svc.chapter_finished("Reading", ["13"]) is True
+    h.idle()
+    assert [body(call)["progress"] for call in h.fake.writes()] == sent
+    assert h.pending("Reading", ANILIST) is None

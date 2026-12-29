@@ -1764,8 +1764,8 @@ def test_read_sends_the_highest_new_chapter_once(run_cli, cfg_dir, remote, readi
 def test_read_marks_nothing_it_does_not_move(run_cli, cfg_dir, remote, reading, capsys,
                                              labels):
     if labels == ("41",):
-        _snapshot(reading, "Reading", "anilist", 30001, "CURRENT", 45)
-        _snapshot(reading, "Reading", "mal", 40001, "reading", 45)
+        _snapshot(reading, "Reading", "anilist", 30001, "CURRENT", 41)
+        _snapshot(reading, "Reading", "mal", 40001, "reading", 41)
         reading.save()
     assert run_cli("read", "Reading", *labels) == 0
     out, err = _out(capsys)
