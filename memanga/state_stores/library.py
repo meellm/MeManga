@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from ..backup import merge_backup_state, without_remote_state
 from ..chapters import chapter_sort_key, chapter_value
 from ..trackers.mapping import (MAX_PROGRESS, covered, download_baseline, local_target,
-                                mark_read_elsewhere, valid_progress)
+                                mark_read_elsewhere, read_elsewhere_marks, valid_progress)
 from ._base import StateDomain, snapshot
 
 
@@ -69,6 +69,10 @@ class LibraryStore(StateDomain):
                 entry["downloaded"].append(chapter_str)
                 entry["downloaded"].sort(key=chapter_sort_key)
 
+            if entry.get("new_chapters"):
+                entry["new_chapters"] = [
+                    c for c in entry["new_chapters"] if c.get("number") != chapter_str]
+                entry["new_chapters_available"] = len(entry["new_chapters"])
             entry["last_chapter"] = chapter_str
             entry["last_updated"] = datetime.now().isoformat()
             self._backend._mark_dirty()
@@ -162,7 +166,7 @@ class LibraryStore(StateDomain):
 
     def raise_read_elsewhere_upto(self, manga_title: str, upto: int) -> bool:
         """Record that chapters up to ``upto`` were read elsewhere, and
-        mark the listed ones the rise adds.
+        mark the listed and the new ones the rise adds.
 
         Only ever raises the recorded value. Returns whether it changed.
         Marks the state dirty.
@@ -181,6 +185,12 @@ class LibraryStore(StateDomain):
             before = covered(entry)
             entry["read_elsewhere_upto"] = value
             mark_read_elsewhere(entry, before)
+            new = [c.get("number") for c in entry.get("new_chapters") or []]
+            earlier = [*read_elsewhere_marks(current, new), *(entry.get("read_chapters") or [])]
+            external = entry.get("external_chapters") or []
+            risen = read_elsewhere_marks(value, new, earlier, external)
+            if risen:
+                entry["external_chapters"] = sorted([*external, *risen], key=chapter_sort_key)
             self._backend._mark_dirty()
             return True
 

@@ -31,13 +31,8 @@ class NewChapters:
             return
 
         state = self._state_of()
-        if already_resolved > 0:
-            current = state.get_new_chapters(title)
-            remaining = max(0, current - int(already_resolved))
-            if remaining:
-                state.set_new_chapters(title, remaining)
-            else:
-                state.clear_new_chapters(title)
+        for _ in range(already_resolved):
+            state.decrement_new_chapters(title)
 
         accepted = set(task_ids)
         if not accepted:
@@ -71,19 +66,10 @@ class NewChapters:
                 return
 
             self._new_chapter_batches.pop(title, None)
-            if not state.get_new_chapters(title):
-                state.clear_new_chapters(title)
             return
 
-        if not counted:
-            return
-
-        # Non-batch fallback: manual downloads are one-offs; auto paths
-        # that bypass a registered batch keep the clear-on-success behavior.
-        if self.manga_mode(title) == "manual" and not failed:
+        if counted and not failed:
             state.decrement_new_chapters(title)
-        elif not failed:
-            state.clear_new_chapters(title)
 
     def leave_out_read_elsewhere(self, check) -> None:
         """Take the chapters read elsewhere out of a library check's results:
@@ -110,14 +96,14 @@ class NewChapters:
         saved chapter does), and only raises it for chapters not read
         elsewhere. "Retry failed" leaves it alone."""
         state, title = self._state_of(), manga.get("title", "")
-        count = len(chapters)
-        if check.get("queue_all"):
+        asked = bool(check.get("queue_all"))
+        if asked:
             if check.get("retry_failed"):
                 return
-            count = max(len(self._not_read_elsewhere(manga, chapters)),
-                        state.get_new_chapters(title))
-        if count > 0:
-            state.set_new_chapters(title, count)
+            chapters = self._not_read_elsewhere(manga, chapters)
+        if chapters:
+            state.set_new_chapters(
+                title, len(chapters), [{"number": str(c.number)} for c in chapters], add=asked)
 
     def resolve_external_threshold(self, manga, threshold_raw, all_chapters) -> bool:
         """Walk cached chapters and mark anything below the user's stated
