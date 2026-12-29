@@ -109,7 +109,9 @@ class NewChapters:
         """Walk cached chapters and mark anything below the user's stated
         "I'm on chapter N" as external (read elsewhere). Bumps last_chapter
         so future check_for_updates calls don't surface the same chapters as
-        new. Returns True if config was mutated (sentinel popped).
+        new. The sentinel stays until the source lists chapter N itself: the
+        ones it adds before that were read elsewhere too. Returns True if
+        config was mutated (sentinel popped).
         """
         title = manga.get("title", "")
         try:
@@ -120,13 +122,18 @@ class NewChapters:
             return True
 
         state = self._state_of()
+        seen = float("-inf")
+        if state.get_external_chapters(title):
+            seen = chapter_sort_key(state.get_last_chapter(title) or "")
         marked_max = None
+        reached = False
         for c in all_chapters:
             try:
                 num_f = float(c.number)
             except (ValueError, TypeError):
                 continue
-            if num_f < threshold:
+            reached = reached or num_f >= threshold
+            if seen < num_f < threshold:
                 state.mark_external_chapter(title, c.number)
                 if marked_max is None or num_f > marked_max:
                     marked_max = num_f
@@ -137,9 +144,7 @@ class NewChapters:
         if marked_max is not None:
             state.set_last_chapter(title, format_chapter_value(marked_max))
 
-        # One-shot: pop the sentinel from config so we don't redo this on
-        # every subsequent check.
-        return self.pop_external_threshold(title)
+        return reached and self.pop_external_threshold(title)
 
     def pop_external_threshold(self, title: str) -> bool:
         manga_list = self._config_of().get("manga", [])
@@ -157,9 +162,10 @@ class NewChapters:
         Returns True if the config was mutated (caller should save).
         After 2 failed attempts (i.e. checks where the scraper returned
         no chapters), pops the sentinel so we don't keep retrying a
-        permanently-broken source.
+        permanently-broken source. A source that has listed chapters before
+        N is not one.
         """
-        if not title:
+        if not title or self._state_of().get_external_chapters(title):
             return False
         manga_list = self._config_of().get("manga", [])
         for entry in manga_list:

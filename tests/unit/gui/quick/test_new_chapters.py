@@ -260,6 +260,23 @@ def test_threshold_last_chapter_is_a_whole_number_when_it_is_one(controller, new
     assert controller.state.get_external_chapters(TITLE) == ["45", "46"]
 
 
+def test_the_stated_chapter_is_kept_until_the_source_lists_it(controller, new):
+    _library(controller, external_threshold=135.0)
+    state = controller.state
+
+    def listed(*numbers):
+        manga = controller.config.get("manga")[0]
+        dropped = new.resolve_external_threshold(manga, manga["external_threshold"], _chapters(*numbers))
+        return dropped, state.get_external_chapters(TITLE), state.get_last_chapter(TITLE)
+    assert listed("129", "130") == (False, ["129", "130"], "130")
+    state.unmark_chapter_read(TITLE, "129")
+    assert listed("129", "130") == (False, ["130"], "130")
+    assert [new.increment_threshold_attempts(TITLE) for _ in range(3)] == [False] * 3
+    assert listed("129", "130", "134") == (False, ["130", "134"], "134")
+    assert listed("129", "130", "134", "135", "136") == (True, ["130", "134"], "134")
+    assert "external_threshold" not in controller.config.get("manga")[0]
+
+
 def test_unreadable_threshold_is_dropped(controller, new):
     _library(controller, external_threshold="soon", external_threshold_attempts=1)
     manga = controller.config.get("manga")[0]
