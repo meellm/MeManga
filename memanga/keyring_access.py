@@ -203,14 +203,16 @@ def get_password(
     Secret Service that holds no collection yet is not read: reading it
     would ask the user to create one. One whose default collection is gone
     raises KeyringNotAsked if another still holds the secret, or with
-    ``prompt=False`` if the next keyring cannot tell whether it would ask."""
+    ``prompt=False`` if the next keyring cannot tell whether it would ask.
+    A locked Secret Service after the keyring in use is asked only if it
+    holds the secret."""
     asks = prompt
 
     def read() -> str | None:
         nonlocal asks
         import keyring
 
-        backends, gone = _backends() or [keyring], False
+        backends, gone, in_use = _backends() or [keyring], False, False
         for backend in backends:
             store = _store_of(backend)
             if store == "missing":
@@ -220,9 +222,13 @@ def get_password(
                     raise KeyringNotAsked("the default collection is gone")
                 gone = True
                 continue
-            if not prompt and (
-                _would_ask(store, backend) or (gone and store == "unsure")
+            if (
+                in_use
+                and store == "locked"
+                and _left_entries(backend, service, key) == (0, 0)
             ):
+                continue
+            if not prompt and _would_ask(store, backend, gone=gone):
                 raise KeyringNotAsked("the keyring would ask first")
             asks = prompt or store == "unsure"
             _state["asked"] = type(backend).__module__
@@ -232,6 +238,7 @@ def get_password(
                 _state["refused"].discard(_state["asked"])
             if secret is not None:
                 return secret
+            in_use = True
         return None
 
     try:
@@ -251,13 +258,13 @@ def refused() -> bool:
     return bool(_state["refused"])
 
 
-def _would_ask(store: str, backend: Any = None) -> bool:
+def _would_ask(store: str, backend: Any = None, *, gone: bool = False) -> bool:
     """Whether ``backend``, else the first keyring, would ask the user. One
     that cannot tell does so once its own question was refused, whatever
-    another one was told."""
+    another one was told, or behind one whose default store is ``gone``."""
     kind = _first_kind() if backend is None else type(backend).__module__
     return store in ("locked", "missing", "other") or (
-        store == "unsure" and kind in _state["refused"]
+        store == "unsure" and (gone or kind in _state["refused"])
     )
 
 
@@ -399,7 +406,7 @@ def _clear_rest(
     locked Secret Service still holds the secret."""
     from keyring.errors import KeyringError
 
-    in_use, cleared, locked = first is None, False, 0
+    in_use, cleared, locked, gone = first is None, False, 0, first == "other"
     for backend in _backends()[1 if first is None else 0 :]:
         store, first = first or _store_of(backend), None
         if store == "other" or (in_use and store == "locked"):
@@ -408,7 +415,7 @@ def _clear_rest(
             cleared = cleared or unlocked > 0
             in_use = in_use or unlocked + left > 0
         elif store == "ready" or (store != "missing" and not in_use):
-            if not prompt and _would_ask(store, backend):
+            if not prompt and _would_ask(store, backend, gone=gone):
                 raise KeyringNotAsked("the keyring would ask first")
             if not in_use:
                 _state["asked"] = type(backend).__module__

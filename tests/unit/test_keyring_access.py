@@ -600,6 +600,14 @@ def test_a_locked_second_store_is_no_refusal_of_an_open_wallet(monkeypatch, chan
     assert keyring_access.get_password("memanga", "k", wait=30, prompt=False) == "kept"
 
 
+def test_a_locked_second_store_that_holds_nothing_is_not_asked(monkeypatch):
+    """An AniList sign-in has no refresh token: looking for one goes on to the next store."""
+    wallet = _Wallet(opens=True)
+    _secret_service(monkeypatch, locked=True)
+    _chain(monkeypatch, wallet, keyring.get_keyring())
+    assert keyring_access.get_password("memanga", "app_password", wait=30) is None
+
+
 def test_a_sign_in_is_deleted_without_a_question_about_a_locked_copy(monkeypatch):
     from memanga.trackers.tokens import _SystemKeyring
 
@@ -637,14 +645,19 @@ def test_a_wallet_is_opened_only_when_it_is_the_keyring_in_use(monkeypatch, entr
     assert (entries, wallet.windows) == ([], asked)
 
 
-def test_a_wallet_behind_a_store_that_is_gone_is_opened_only_on_request(monkeypatch):
-    wallet = _Wallet(opens=True)
-    wallet.values[("memanga", "app_password")] = "kept"
+@pytest.mark.parametrize("call, after", [
+    (keyring_access.get_password, "kept"),
+    (lambda *key, **how: keyring_access.set_password(*key, "", **how), None),
+    (keyring_access.delete_password, None)], ids=["read", "clear", "delete"])
+def test_a_wallet_behind_a_store_that_is_gone_is_opened_only_on_request(monkeypatch, call, after):
+    wallet, key = _Wallet(opens=True), ("memanga", "app_password")
+    wallet.values[key] = "kept"
     _secret_service(monkeypatch, missing=True, collections=(SESSION, LOGIN), chained=[wallet])
     with pytest.raises(keyring_access.KeyringNotAsked):
-        keyring_access.get_password("memanga", "app_password", wait=30, prompt=False)
+        call(*key, wait=30, prompt=False)
     assert (wallet.windows, keyring_access.refused()) == (0, False)
-    assert keyring_access.get_password("memanga", "app_password", wait=30) == "kept"
+    call(*key, wait=30)
+    assert wallet.values.get(key) == after
 
 
 def test_a_store_that_is_gone_is_no_refusal(monkeypatch, library_reads):
