@@ -3,11 +3,9 @@
 from pathlib import Path
 from typing import List
 
-from PIL import Image
-
 from ...image_limits import open_image
 from ..errors import DownloaderError
-from .images import _fit_jpeg
+from .images import _fit_jpeg, _to_rgb
 
 
 def _images_to_folder(image_paths: List[Path], output_dir: Path, img_format: str):
@@ -34,24 +32,7 @@ def _images_to_folder(image_paths: List[Path], output_dir: Path, img_format: str
     for i, img_path in enumerate(image_paths):
         img = open_image(img_path)
         try:
-            # JPEG requires RGB (no alpha channel)
-            if pil_format == "JPEG" and img.mode in ('RGBA', 'P', 'LA', 'PA'):
-                rgba = img.convert('RGBA')
-                bg = Image.new('RGB', img.size, (255, 255, 255))
-                bg.paste(rgba, mask=rgba.split()[3])
-                rgba.close()
-                img.close()
-                img = bg
-            elif pil_format == "JPEG" and img.mode != 'RGB':
-                converted = img.convert('RGB')
-                img.close()
-                img = converted
-            elif pil_format in ("PNG", "WEBP") and img.mode not in ('RGB', 'RGBA'):
-                see_through = img.mode in ('LA', 'PA') or 'transparency' in img.info
-                converted = img.convert('RGBA' if see_through else 'RGB')
-                img.close()
-                img = converted
-
+            img = _to_rgb(img, keep_clear=pil_format != "JPEG")
             if pil_format == "JPEG":
                 _fit_jpeg(img, Path(img_path).name)
             out_path = output_dir / f"{i:03d}{ext}"

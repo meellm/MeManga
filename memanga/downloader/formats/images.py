@@ -26,6 +26,25 @@ def _fit_jpeg(img, name=""):
     return img
 
 
+def _to_rgb(img, keep_clear=False):
+    """*img* as RGB, for a writer that takes no other mode; *img* itself is
+    closed if that is another image. What is see-through, in an alpha band
+    or as one colour named by ``transparency``, lies on white; with
+    *keep_clear* it stays so, in an RGBA image."""
+    if img.mode in ('RGBA', 'LA', 'PA') or 'transparency' in img.info:
+        converted = img.convert('RGBA')
+        if not keep_clear:
+            clear, converted = converted, Image.new('RGB', img.size, (255, 255, 255))
+            converted.paste(clear, mask=clear.getchannel('A'))
+            clear.close()
+    elif img.mode == 'RGB':
+        return img
+    else:
+        converted = img.convert('RGB')
+    img.close()
+    return converted
+
+
 def _image_to_jpeg_bytes(img_path: Path) -> tuple:
     """Convert any image to JPEG bytes suitable for EPUB/Kindle.
 
@@ -35,18 +54,7 @@ def _image_to_jpeg_bytes(img_path: Path) -> tuple:
     """
     img = open_image(img_path)
     try:
-        # Flatten transparency onto white background
-        if img.mode in ('RGBA', 'P', 'LA', 'PA'):
-            rgba = img.convert('RGBA')
-            bg = Image.new('RGB', img.size, (255, 255, 255))
-            bg.paste(rgba, mask=rgba.split()[3])
-            rgba.close()
-            img.close()
-            img = bg
-        elif img.mode != 'RGB':
-            converted = img.convert('RGB')
-            img.close()
-            img = converted
+        img = _to_rgb(img)
         _fit_jpeg(img, Path(img_path).name)
         width, height = img.size
         buf = io.BytesIO()
