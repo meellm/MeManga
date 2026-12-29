@@ -225,7 +225,7 @@ def test_a_range_request_reads_no_keyring(controller, admitting, keyring_reads):
     assert len(admitting.made) == 3
     for _, options in admitting.made:
         assert options["kindle_cfg"].app_password is None
-        assert isinstance(options["app_password"], AppPasswordReader)
+        assert options["app_password"] is admitting.made[0][1]["app_password"], "one reader per request"
     read_on_a_thread(admitting.made[0][1]["app_password"], keyring_reads)
 
 
