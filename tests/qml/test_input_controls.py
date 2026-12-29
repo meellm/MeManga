@@ -315,16 +315,46 @@ def test_number_field_shows_value_and_accepts_digits_only(qtbot, quick_window, m
     assert_quiet(quick_window)
 
 
+def test_number_field_reports_a_number_as_it_is_typed(qtbot, quick_window, make_item,
+                                                      assert_quiet):
+    from PySide6.QtCore import Qt
+
+    field = _number(make_item, 5, owner=True)
+    _retype(qtbot, quick_window, field, "12")
+    assert (field.property("value"), field.property("text")) == (12, "12")
+    _type(quick_window, "0")
+    assert (field.property("value"), field.property("text")) == (99, "120")
+    _key(quick_window, Qt.Key.Key_Return)
+    assert (field.property("value"), field.property("text")) == (99, "99")
+    assert_quiet(quick_window)
+
+
+def test_an_emptied_number_field_goes_back_to_the_old_number(qtbot, quick_window, make_item,
+                                                             assert_quiet):
+    from PySide6.QtCore import Qt
+
+    field = _number(make_item, 5, owner=True)
+    _retype(qtbot, quick_window, field, "12")
+    _key(quick_window, Qt.Key.Key_Backspace)
+    assert (field.property("value"), field.property("text")) == (1, "1")
+    _key(quick_window, Qt.Key.Key_Backspace)
+    assert (field.property("value"), field.property("text")) == (5, "")
+    field.setProperty("focus", False)
+    assert (field.property("value"), field.property("text")) == (5, "5")
+    assert_quiet(quick_window)
+
+
 def test_number_field_commits_clamped_values_once(qtbot, quick_window, make_item, assert_quiet):
     from PySide6.QtCore import Qt
 
     field = _number(make_item, 5)
     _retype(qtbot, quick_window, field, "250")
     assert field.property("text") == "250"
+    typed = field.property("edits")
     _key(quick_window, Qt.Key.Key_Return)
-    assert (field.property("edits"), field.property("last")) == (1, 99)
+    assert (field.property("edits"), field.property("last")) == (typed + 1, 99)
     quick_window.window.contentItem().forceActiveFocus()  # leave the field
-    assert field.property("edits") == 1
+    assert field.property("edits") == typed + 1
     assert field.property("text") == "5"  # the owner did not apply it
     assert_quiet(quick_window)
 
@@ -365,7 +395,7 @@ def test_number_field_does_not_change_value_itself(qtbot, quick_window, make_ite
     field = _number(make_item, 5)
     _retype(qtbot, quick_window, field, "7")
     _key(quick_window, Qt.Key.Key_Return)
-    assert (field.property("edits"), field.property("last")) == (1, 7)
+    assert field.property("last") == 7
     assert field.property("value") == 5
     _key(quick_window, Qt.Key.Key_Up)
     assert field.property("value") == 5
