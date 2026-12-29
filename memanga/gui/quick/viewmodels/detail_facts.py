@@ -57,7 +57,7 @@ def not_readable(state: Any, title: str, last_chapter: Any, *, offline: bool) ->
         if offline:
             return f"You're offline. {missing}"
         listed = any(isinstance(entry, dict) and chapter_text(entry.get("number")) == chapter
-                     for entry in state.get_available_chapters(title) or [])
+                     for entry in state.get_listed_chapters(title) or [])
         return f"{missing} Download it to read it." if listed else missing
     return ("You're offline. Nothing is downloaded yet." if offline
             else "Nothing downloaded yet. Download a chapter to start reading.")

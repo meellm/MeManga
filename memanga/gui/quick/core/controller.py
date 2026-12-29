@@ -96,6 +96,7 @@ class AppController(QObject):
         super().__init__(parent)
         self.config = config
         self.state = state
+        state.hidden_groups = self._blocked_groups
         self.events = events
         self.worker = worker
         self.network = network
@@ -238,6 +239,10 @@ class AppController(QObject):
         # Then what the check queues and its one toast (the widget's
         # Downloads page did this after the window's own handling).
         guarded(self.admission.on_check_complete)(data)
+
+    def _blocked_groups(self) -> set:
+        from ....scrapers.mangadex import removed_group_ids
+        return removed_group_ids(self.config)
 
     def _handle_check_complete(self, data) -> None:
         if self.closing:

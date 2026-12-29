@@ -75,13 +75,7 @@ def context(manga: dict, state: Any, config: Any, is_pending: Callable[[str], bo
     downloaded = _strings(state.get_downloaded_chapters(title))
     external = _strings(state.get_external_chapters(title))
     removed = _removed_groups(config)
-    merged: dict[str, dict] = {}
-    for entry in state.get_available_chapters(title) or []:
-        if not isinstance(entry, dict):
-            continue
-        num = str(entry.get("number", ""))
-        if num and not (removed & set(entry.get("group_ids") or [])):
-            merged[num] = entry
+    merged = {str(entry["number"]): entry for entry in state.get_listed_chapters(title)}
     for num in downloaded + external:
         merged.setdefault(num, {"number": num})
     downloaded_set = set(downloaded)

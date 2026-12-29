@@ -478,10 +478,10 @@ def test_a_held_n_while_a_chapter_opens_online_moves_one_chapter(controller, tmp
 
 
 @pytest.mark.parametrize("key, chapter", [(N, "13"), (P, "11")])
-@pytest.mark.parametrize("state", [OPENING, OPEN])
-def test_a_quick_second_n_or_p_is_held(controller, key, chapter, state):
-    r = (_opening if state == OPENING else _reader)(controller, neighbours=NEIGHBOURS)
-    assert r.vm.state == state
+@pytest.mark.parametrize("reader_state", [OPENING, OPEN])
+def test_a_quick_second_n_or_p_is_held(controller, key, chapter, reader_state):
+    r = (_opening if reader_state == OPENING else _reader)(controller, neighbours=NEIGHBOURS)
+    assert r.vm.state == reader_state
     assert r.vm.key(key, NONE, False) is True
     r.now[0] += 0.04
     assert r.vm.key(key, NONE, False) is False

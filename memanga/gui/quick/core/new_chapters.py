@@ -102,8 +102,9 @@ class NewChapters:
                 return
             chapters = self._not_read_elsewhere(manga, chapters)
         if chapters:
-            state.set_new_chapters(
-                title, len(chapters), [{"number": str(c.number)} for c in chapters], add=asked)
+            state.set_new_chapters(title, len(chapters), [
+                {"number": str(c.number), "group_ids": list(getattr(c, "group_ids", None) or [])}
+                for c in chapters], add=asked)
 
     def resolve_external_threshold(self, manga, threshold_raw, all_chapters) -> bool:
         """Walk cached chapters and mark anything below the user's stated

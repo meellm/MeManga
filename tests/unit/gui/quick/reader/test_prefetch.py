@@ -182,10 +182,10 @@ def test_unparseable_current_chapter_skips(setup, state):
 
 def test_next_entry():
     available, downloaded = [], []
-    state = SimpleNamespace(get_available_chapters=lambda _title: available,
+    state = SimpleNamespace(get_listed_chapters=lambda _title: available,
                             get_downloaded_chapters=lambda _title: downloaded)
     assert next_entry(state, TITLE, "1") is None  # no list
-    available[:] = [*_avail(1, 4, 3), "junk", {"number": "Extra"}, {"title": "no number"}]
+    available[:] = [*_avail(1, 4, 3), {"number": "Extra"}, {"title": "no number"}]
     assert next_entry(state, TITLE, "1")["number"] == "3"
     assert next_entry(state, TITLE, "4") is None  # it ends there: maybe stale
     downloaded.append("3")
