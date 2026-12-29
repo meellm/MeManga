@@ -885,6 +885,35 @@ class TestImagesToFolder:
         with Image.open(tmp_path / "png" / "000.png") as img:
             assert img.size == (8, 65535)
 
+    def test_a_page_too_tall_for_webp_is_saved_as_png(self, tmp_path):
+        from memanga.downloader import _images_to_folder
+        pages = [_tall_png(tmp_path, size=(8, side), name=f"{side}.png") for side in (16383, 16384, 20)]
+        _images_to_folder(pages, tmp_path / "out", img_format="webp")
+        saved = sorted((tmp_path / "out").iterdir())
+        assert [path.name for path in saved] == ["000.webp", "001.png", "002.webp"]
+        sizes = []
+        for path in saved:
+            with Image.open(path) as img:
+                sizes.append(img.size)
+        assert sizes == [(8, 16383), (8, 16384), (8, 20)]
+
+    @pytest.mark.parametrize(("sides", "name"), [((20, 16384), "000.png"), ((16384, 20), "000.webp")])
+    def test_a_webp_chapter_saved_again_holds_a_page_once(self, tmp_path, sides, name):
+        from memanga.downloader import _images_to_folder
+        for side in sides:
+            _images_to_folder([_tall_png(tmp_path, size=(8, side))], tmp_path / "out", img_format="webp")
+        assert [path.name for path in (tmp_path / "out").iterdir()] == [name]
+
+    @pytest.mark.parametrize("damaged", [False, True])
+    def test_a_png_page_that_webp_could_hold_is_left_alone(self, tmp_path, damaged):
+        from memanga.downloader import _images_to_folder
+        page = _tall_png(tmp_path, size=(8, 20))
+        _images_to_folder([page], tmp_path / "out", img_format="png")
+        if damaged:
+            (tmp_path / "out" / "000.png").write_bytes(b"no image")
+        _images_to_folder([page], tmp_path / "out", img_format="webp")
+        assert sorted(path.name for path in (tmp_path / "out").iterdir()) == ["000.png", "000.webp"]
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # Filename helpers
