@@ -187,8 +187,10 @@ class LibraryStore(StateDomain):
             mark_read_elsewhere(entry, before)
             new = [c.get("number") for c in entry.get("new_chapters") or []]
             earlier = [*read_elsewhere_marks(current, new), *(entry.get("read_chapters") or [])]
-            for number in read_elsewhere_marks(value, new, earlier):
-                self.mark_external(manga_title, number)
+            external = entry.get("external_chapters") or []
+            risen = read_elsewhere_marks(value, new, earlier, external)
+            if risen:
+                entry["external_chapters"] = sorted([*external, *risen], key=chapter_sort_key)
             self._backend._mark_dirty()
             return True
 
