@@ -509,10 +509,12 @@ class TestSmtp:
         assert result.status == doctor.FAIL
         assert "did not respond within 7 seconds" in result.message
 
-    def test_missing_credentials_fail_without_network(self, config, monkeypatch):
-        monkeypatch.setattr(doctor, "stored_app_password", lambda cfg: ("", False))
+    @pytest.mark.parametrize("unread, said", [(False, "are required"), (True, "could not be read")])
+    def test_missing_credentials_fail_without_network(self, config, monkeypatch, unread, said):
+        monkeypatch.setattr(doctor, "stored_app_password", lambda cfg: ("", unread))
         monkeypatch.setattr(doctor, "_smtp_login", lambda *a, **k: pytest.fail("network"))
-        assert doctor.check_smtp(config, live=True).status == doctor.FAIL
+        result = doctor.check_smtp(config, live=True)
+        assert result.status == doctor.FAIL and said in result.message
 
 
 class TestScheduler:

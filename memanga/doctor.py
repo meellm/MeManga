@@ -530,7 +530,7 @@ def check_smtp(config, state=None, live: bool = False) -> CheckResult:
         return CheckResult("smtp", SKIP, "Login test not run; pass --smtp to try it", details)
     sender = email.sender_email
     password, unread = stored_app_password(config)
-    if sender and unread:
+    if unread:
         return CheckResult("smtp", FAIL, PASSWORD_UNREAD, details)
     if not sender or not password:
         return CheckResult("smtp", FAIL,
