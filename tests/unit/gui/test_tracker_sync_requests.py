@@ -269,7 +269,7 @@ def two_ahead(home, provider=ANILIST):
     return h
 
 
-def test_the_read_runs_on_the_tracker_thread_and_stores_nothing(pulled):
+def test_the_read_runs_on_the_tracker_thread_and_stores_only_what_it_read(pulled):
     before = pulled.files()
     rid, data = pulled.read()
     assert set(data) == S4_PREVIEW
@@ -279,8 +279,11 @@ def test_the_read_runs_on_the_tracker_thread_and_stores_nothing(pulled):
     assert (push["key"], push["needs_pull"], push["needs_push"]) == (
         ["push", "Pulled", MAL], True, False)
     assert [d for t, d in pulled.events if t == ts.EVENT_REQUEST] == [{"request": rid}]
-    assert {t for t, _d in pulled.events} == {ts.EVENT_REQUEST}
-    assert pulled.files() == before
+    assert {t for t, _d in pulled.events} == {ts.EVENT_REQUEST, "library_updated"}
+    stored = State(config_dir=pulled.root)
+    assert [stored.trackers.get_snapshot("Pulled", p)["remote_progress"] for p in PROVIDERS] == [50, 40]
+    assert stored.library.get_progress("Pulled") == 12
+    assert pulled.files()["config.yaml"] == before["config.yaml"]
     assert pulled.fake.writes() == []
     pulled.assert_threads()
 
@@ -404,6 +407,7 @@ def test_an_anilist_last_chapter_is_sent_only_when_ticked_and_unchanged(last, ca
 @pytest.mark.parametrize("pull, told", [(True, [{"action": "tracker_sync"}]), (False, [])])
 def test_the_pages_are_told_only_when_something_was_raised(pulled, pull, told):
     rid, _data = pulled.read()
+    pulled.events.clear()
     assert pulled.svc.sync_apply(rid, pull, True, []) is True
     assert pulled.until(rid, ts.STEP_DONE)[-1].step == ts.STEP_DONE
     assert [d for t, d in pulled.pump() if t == "library_updated"] == told
@@ -438,7 +442,7 @@ def test_a_plan_outdated_at_apply_changes_nothing(pulled, change):
     pulled.assert_threads()
 
 
-def test_each_cancel_before_the_apply_started_stores_nothing(pulled):
+def test_each_cancel_before_the_apply_started_sends_nothing(pulled):
     # Queued behind a running status job.
     pulled.keyring.gate.clear()
     pulled.keyring.started.clear()
@@ -464,6 +468,7 @@ def test_each_cancel_before_the_apply_started_stores_nothing(pulled):
 
     # In review.
     rid, _data = pulled.read()
+    before = pulled.files()
     assert pulled.svc.cancel(rid) is True
     assert pulled.svc.sync_apply(rid, True, True, []) is False
     pulled.idle()
@@ -471,6 +476,7 @@ def test_each_cancel_before_the_apply_started_stores_nothing(pulled):
 
     # Apply asked, not started (the thread is busy with a status job).
     rid, _data = pulled.read()
+    before = pulled.files()
     pulled.keyring.gate.clear()
     pulled.keyring.started.clear()
     pulled.svc.request_status()
@@ -820,16 +826,21 @@ def test_a_read_that_cannot_be_saved_is_kept_for_the_next_save(home, monkeypatch
     assert stored.record_state("Planned", ANILIST, 30001) == "snapshot"
 
 
-def test_a_read_with_something_to_do_is_not_kept_before_apply(home):
+def test_a_review_closed_without_apply_keeps_what_it_read(home):
     h = home(series("Planned", {ANILIST: 30001}), series("Ahead", {ANILIST: 30003}))
     h.upto("Ahead", 5)
     h.fake.add(ANILIST, 30001, "PLANNING", 0)
     h.fake.add(ANILIST, 30003, "CURRENT", 1)
-    before = h.files()
     rid, _data = h.read()
     h.svc.cancel(rid)
     h.idle()
-    assert h.files() == before and h.finished() == []
+    stored = State(config_dir=h.root)
+    assert stored.trackers.record_state("Planned", ANILIST, 30001) == "snapshot"
+    assert stored.trackers.get_snapshot("Ahead", ANILIST)["remote_progress"] == 1
+    assert stored.library.get_progress("Ahead") == 5
+    assert (h.fake.writes(), h.finished()) == ([], [])
+    rid, data = h.read()
+    assert [(row["title"], row["send"]) for row in data["push"]] == [("Ahead", 5)], "still to send"
 
 
 @pytest.fixture
@@ -943,3 +954,22 @@ def test_an_empty_a_failed_and_a_broken_read_release_the_request(home, monkeypat
     [again] = h.until(rid, ts.STEP_PREVIEW)
     assert again.step == ts.STEP_PREVIEW  # not busy: the broken read let go
     h.assert_threads()
+
+
+@pytest.mark.parametrize("stored, there, sent", [(50, 12, [13]), (13, 12, [13]), (50, 50, [])],
+                         ids=["set back there", "one set back there", "still ahead there"])
+def test_a_chapter_finished_after_a_closed_review_asks_the_tracker(home, stored, there, sent):
+    h = home(series("Reading", {ANILIST: 30001}))
+    h.upto("Reading", 12)
+    h.fake.add(ANILIST, 30001, "CURRENT", stored)
+    rid, data = h.read()
+    assert [row["send"] for row in data["pull"]] == [stored]
+    assert h.svc.cancel(rid)
+    h.idle()
+
+    h.fake.add(ANILIST, 30001, "CURRENT", there)
+    h.state.mark_chapter_read("Reading", "13")
+    assert h.svc.chapter_finished("Reading", ["13"]) is True
+    h.idle()
+    assert [body(call)["progress"] for call in h.fake.writes()] == sent
+    assert h.pending("Reading", ANILIST) is None

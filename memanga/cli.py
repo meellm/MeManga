@@ -1178,7 +1178,7 @@ def cmd_read(args):
             state.mark_chapter_read(title, ch)
             # A finished chapter reopens at its start, as in the reader.
             state.clear_reader_position(title, ch)
-        # The trackers these chapters put the series ahead of are marked
+        # The trackers these chapters may move are marked
         # here, so the read set and the marks reach disk in one save,
         # before any request.
         tracked = bool(changed) and bool(manga_bindings(found))
