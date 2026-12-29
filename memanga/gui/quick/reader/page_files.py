@@ -69,7 +69,8 @@ from PySide6.QtGui import QImage, QImageReader, QPainter, QPixmap
 
 from ....image_limits import (MAX_PAGE_PIXELS, ImageTooLargeError,
                               check_image_size, exceeds_pixel_limit)
-from ..providers.image_readers import pinned_reader, warm_image_loader
+from ..providers.image_readers import (pillow_image, pinned_reader, qimage_from_pil,
+                                       warm_image_loader)
 
 logger = logging.getLogger(__name__)
 
@@ -271,9 +272,16 @@ def _probe_size(device, head: Optional[bytes] = None
     """Natural size of the image on *device* (a file name or an open
     QIODevice; *head*: its first bytes, when known), read from its header.
 
-    None when Qt can't read it as an image at all (no signature, or no
-    reader for it); (0, 0) when it is an image whose size the header
-    doesn't give away."""
+    None when it can't be read as an image at all (no signature, or no
+    reader for it in Qt or Pillow); (0, 0) when it is an image whose size
+    the header doesn't give away, or one Pillow refuses as too large."""
+    try:
+        pil_img = pillow_image(device, head)
+    except ImageTooLargeError:
+        return (0, 0)
+    if pil_img is not None:
+        with pil_img:
+            return pil_img.size
     reader = pinned_reader(device, head)
     if reader is None or not reader.canRead():
         return None
@@ -323,7 +331,7 @@ def _index_zip(filepath: Path, names: Iterable[str],
             try:
                 head = _read_member(zf, name, head=_HEADER_BYTES)
                 size = _probe_bytes(head)
-                if size == (0, 0) and len(head) >= _HEADER_BYTES:
+                if size in (None, (0, 0)) and len(head) >= _HEADER_BYTES:
                     size = _probe_bytes(_read_member(zf, name))
             except _MEMBER_ERRORS as e:
                 # Left out like a non-image. In a .cbz or .zip the reader
@@ -730,14 +738,6 @@ def index_chapter(path: Path, is_folder: bool,
 # ── Decoding (worker threads) ────────────────────────────────────────────
 
 
-# Pillow modes whose pixel bytes QImage takes as they are.
-_PIL_QT_FORMATS = {
-    "L": QImage.Format.Format_Grayscale8,
-    "RGB": QImage.Format.Format_RGB888,
-    "RGBA": QImage.Format.Format_RGBA8888,
-}
-
-
 def _is_plain_jpeg(pdf_image) -> bool:
     """True when the PDF image stream is a standard JPEG file as stored:
     a lone DCTDecode filter, gray or YCbCr-coded RGB, and no /Decode
@@ -759,28 +759,6 @@ def _is_plain_jpeg(pdf_image) -> bool:
     parms = pdf_image.filter_decodeparms[0][1]
     transform = 1 if parms is None else parms.get("/ColorTransform", 1)
     return int(transform) == 1
-
-
-def _qimage_from_pil(pil_img) -> QImage:
-    """Copy a Pillow image's pixels into a QImage, without re-encoding."""
-    try:
-        if pil_img.mode not in _PIL_QT_FORMATS:
-            alpha = (pil_img.mode in ("LA", "La", "PA", "RGBa")
-                     or "transparency" in pil_img.info)
-            target = "RGBA" if alpha else ("L" if pil_img.mode == "1"
-                                           else "RGB")
-            converted = pil_img.convert(target)
-            pil_img.close()
-            pil_img = converted
-        width, height = pil_img.size
-        data = pil_img.tobytes()
-        img = QImage(data, width, height,
-                     width * len(pil_img.getbands()),
-                     _PIL_QT_FORMATS[pil_img.mode])
-        # Deep copy: QImage doesn't own *data*.
-        return img.copy()
-    finally:
-        pil_img.close()
 
 
 def _decode_pdf_image(raw) -> QImage:
@@ -805,7 +783,7 @@ def _decode_pdf_image(raw) -> QImage:
             buf.close()
         if not img.isNull():
             return img
-    img = _qimage_from_pil(pdf_image.as_pil_image())
+    img = qimage_from_pil(pdf_image.as_pil_image())
     if img.isNull():
         raise ValueError(f"unsupported PDF image {pdf_image!r}")
     return img
@@ -1010,7 +988,11 @@ def _on_white(page: QImage) -> QImage:
 def _read_image(device) -> QImage:
     """The image on *device* (a file name or an open QIODevice), refused
     before decoding when its header declares more than the pixel limit.
-    A null image when its leading bytes name no format Qt reads."""
+    A null image when its leading bytes name no format Qt or Pillow
+    reads."""
+    pil_img = pillow_image(device)
+    if pil_img is not None:
+        return qimage_from_pil(pil_img)
     reader = pinned_reader(device)
     if reader is None:
         return QImage()

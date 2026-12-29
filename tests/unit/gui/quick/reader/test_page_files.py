@@ -1270,3 +1270,54 @@ class TestBoundedMemberReads:
         # The declared cover equals the first page, so it is shown once.
         assert [p.member for p in index_chapter_file(epub)] == [
             "OEBPS/img/a.jpg", "OEBPS/img/b.jpg"]
+
+
+class TestFormatsQtCannotRead:
+    @pytest.fixture(autouse=True)
+    def _qt_without_webp(self, monkeypatch):
+        from memanga.gui.quick.providers import image_readers
+
+        monkeypatch.setattr(image_readers, "_formats", frozenset({"png", "jpeg"}))
+
+    @staticmethod
+    def _page(size=(300, 200)) -> bytes:
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.effect_noise(size, 90).convert("RGB").save(buf, "WEBP", quality=100)
+        return buf.getvalue()
+
+    def test_a_webp_archive_opens(self, qapp, tmp_path):
+        from memanga.gui.quick.reader import page_files
+
+        big = self._page((500, 400))
+        assert len(big) > page_files._HEADER_BYTES
+        path = tmp_path / "chapter.cbz"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("001.webp", self._page())
+            archive.writestr("002.webp", big)
+        pages = page_files.index_chapter_file(path)
+        assert [(p.width, p.height) for p in pages] == [(300, 200), (500, 400)]
+        for page in pages:
+            image = page_files._decode(page)
+            assert (image.width(), image.height()) == (page.width, page.height)
+
+    def test_a_webp_folder_opens(self, qapp, tmp_path):
+        from memanga.gui.quick.reader import page_files
+
+        (tmp_path / "001.webp").write_bytes(self._page())
+        (tmp_path / "002.webp").write_bytes(b"RIFF\x24\x00\x00\x00WEBPVP8 ")
+        pages = page_files.index_chapter_folder(tmp_path)
+        assert (pages[0].width, pages[0].height) == (300, 200)
+        assert page_files._decode(pages[0]).width() == 300
+
+    def test_a_page_over_the_limit_is_listed_and_refused(self, qapp, tmp_path, monkeypatch):
+        from memanga.gui.quick.reader import page_files
+        from memanga import image_limits
+
+        monkeypatch.setattr(image_limits, "MAX_PAGE_PIXELS", 1000)
+        path = tmp_path / "001.webp"
+        path.write_bytes(self._page())
+        assert page_files.page_file_size(path) == (0, 0)
+        with pytest.raises(image_limits.ImageTooLargeError):
+            page_files._read_image(str(path))
