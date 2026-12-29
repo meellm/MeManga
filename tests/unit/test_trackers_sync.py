@@ -526,10 +526,10 @@ def test_mark_finished_follows_the_remote_progress(make_lib):
 @pytest.mark.parametrize("stored, total, finished, marked", [
     (50, None, "13", True),
     (50, None, "11", False),
-    (13, None, "13", False),
-    (12, 12, "13", False),
+    (13, None, "13", True),
+    (12, 12, "13", True),
 ], ids=["furthest here", "read before", "equal", "all read there"])
-def test_a_tracker_further_than_here_is_asked_for_the_furthest_chapter(
+def test_the_furthest_chapter_always_asks_the_tracker(
         make_lib, stored, total, finished, marked):
     lib = make_lib(series("A", {ANILIST: 30001}))
     lib.snap("A", ANILIST, "CURRENT", stored, total=total)

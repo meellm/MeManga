@@ -956,14 +956,14 @@ def test_an_empty_a_failed_and_a_broken_read_release_the_request(home, monkeypat
     h.assert_threads()
 
 
-@pytest.mark.parametrize("there, sent", [(12, [13]), (50, [])],
-                         ids=["set back there", "still ahead there"])
-def test_a_chapter_finished_after_a_closed_review_asks_the_tracker(home, there, sent):
+@pytest.mark.parametrize("stored, there, sent", [(50, 12, [13]), (13, 12, [13]), (50, 50, [])],
+                         ids=["set back there", "one set back there", "still ahead there"])
+def test_a_chapter_finished_after_a_closed_review_asks_the_tracker(home, stored, there, sent):
     h = home(series("Reading", {ANILIST: 30001}))
     h.upto("Reading", 12)
-    h.fake.add(ANILIST, 30001, "CURRENT", 50)
+    h.fake.add(ANILIST, 30001, "CURRENT", stored)
     rid, data = h.read()
-    assert [row["send"] for row in data["pull"]] == [50]
+    assert [row["send"] for row in data["pull"]] == [stored]
     assert h.svc.cancel(rid)
     h.idle()
 

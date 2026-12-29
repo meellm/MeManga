@@ -1766,10 +1766,22 @@ def test_read_marks_nothing_it_does_not_move(run_cli, cfg_dir, remote, reading, 
     if labels == ("41",):
         _snapshot(reading, "Reading", "anilist", 30001, "CURRENT", 41)
         _snapshot(reading, "Reading", "mal", 40001, "reading", 41)
+        reading.mark_chapter_read("Reading", "45")
         reading.save()
     assert run_cli("read", "Reading", *labels) == 0
     out, err = _out(capsys)
     assert remote.kinds == [] and "AniList" not in out + err
+    assert '"pending"' not in (cfg_dir / "state.json").read_text()
+
+
+def test_read_asks_a_tracker_that_already_has_the_chapter(run_cli, cfg_dir, remote, reading, capsys):
+    remote.add("anilist", 30001, "CURRENT", 41)
+    _snapshot(reading, "Reading", "anilist", 30001, "CURRENT", 41)
+    reading.trackers.disconnect("mal")
+    reading.save()
+    assert run_cli("read", "Reading", "41") == 0
+    assert remote.kinds == [("anilist", "entry")]
+    assert "already up to date" in _out(capsys)[0]
     assert '"pending"' not in (cfg_dir / "state.json").read_text()
 
 

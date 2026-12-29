@@ -411,14 +411,12 @@ def _drain_lock(state: Any, provider: str) -> threading.Lock:
 
 def _may_move(progress: Any, remote: Any, total: Any, furthest: bool) -> bool:
     """Whether a finished chapter is worth asking the tracker about, whose
-    last known progress is ``remote``. Above it, yes. Below it only when
-    the chapter is the furthest read here: the entry there may have been
-    set back since, and the send reads it before it writes."""
-    sent = clamp_progress(progress, total)
-    if needs_push(sent, remote):
+    last known progress is ``remote``. Above it, yes. The furthest chapter
+    read here always, as the entry there may have been set back since; the
+    send reads it before it writes."""
+    if needs_push(clamp_progress(progress, total), remote):
         return True
-    known = valid_progress(remote)
-    return furthest and known is not None and sent < known
+    return furthest and valid_progress(remote) is not None
 
 
 def mark_finished(
@@ -436,8 +434,8 @@ def mark_finished(
     For each tracker the series is linked to and connected (a connection
     that needs a new sign-in included): the highest progress among the
     labels, clamped to the tracker's known total, must be above the
-    tracker's last known progress (unknown counts as 0), or below it and
-    the furthest read here, as the list may have changed. A mark already
+    tracker's last known progress (unknown counts as 0), or the furthest
+    read here, as the list may have changed. A mark already
     waiting stays as it is; one that needed attention after repeated
     failures to reach the tracker starts again; a failed one, or one for
     an entry removed from the list, is left alone. In memory only: the
