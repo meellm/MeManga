@@ -462,6 +462,29 @@ def _merge_deliveries(merged: Dict[str, Any], local: Dict[str, Any],
             merged[key] = value
 
 
+def _merge_read_marks(merged: Dict[str, Any], local: Dict[str, Any],
+                      imported: Dict[str, Any]) -> None:
+    """Merge the read marks and the chapters marked unread by hand.
+
+    A chapter stays in ``unread_chapters`` when it is read again, so a side
+    that has it there and read has read it after the mark. A read mark of
+    the file is therefore left out for a chapter marked unread here only if
+    the file does not have it there: it was made before the mark. An unread
+    mark of the file is left out for a chapter that is read here, or the
+    next export from here would claim that it was read after the mark."""
+    unread_here, unread_there = (
+        {str(ch) for ch in side.get("unread_chapters") or []} for side in (local, imported))
+    older = unread_here - unread_there
+    read_here: set[str] = set()
+    for key in ("read_chapters", "external_chapters"):
+        read_here.update(str(ch) for ch in local.get(key) or [])
+        merged[key] = _merge_unique_chapters(local.get(key), [
+            ch for ch in imported.get(key) or [] if str(ch) not in older])
+    if unread_here or unread_there:
+        merged["unread_chapters"] = _merge_unique_chapters(
+            local.get("unread_chapters"), unread_there - read_here)
+
+
 def merge_manga_state(local: Dict[str, Any], imported: Dict[str, Any]) -> Dict[str, Any]:
     """Merge one manga's imported backup state into local state.
 
@@ -479,12 +502,9 @@ def merge_manga_state(local: Dict[str, Any], imported: Dict[str, Any]) -> Dict[s
 
     merged = {**imported, **local}
 
-    unread_here = {str(ch) for ch in local.get("unread_chapters") or []}
     merged["downloaded"] = _merge_unique_chapters(
         local.get("downloaded"), imported.get("downloaded"))
-    for key in ("read_chapters", "external_chapters"):
-        merged[key] = _merge_unique_chapters(local.get(key), [
-            ch for ch in imported.get(key) or [] if str(ch) not in unread_here])
+    _merge_read_marks(merged, local, imported)
 
     for key in ("available_chapters",):
         merged[key] = _merge_chapter_records(local.get(key), imported.get(key))
@@ -516,9 +536,6 @@ def merge_manga_state(local: Dict[str, Any], imported: Dict[str, Any]) -> Dict[s
     upto = [v for v in (valid_progress(local.get("read_elsewhere_upto")),
                         valid_progress(imported.get("read_elsewhere_upto")))
             if v is not None]
-    if "unread_chapters" in merged:
-        merged["unread_chapters"] = _merge_unique_chapters(
-            local.get("unread_chapters"), imported.get("unread_chapters"))
     if upto:
         merged["read_elsewhere_upto"] = max(upto)
         mark_read_elsewhere(merged, covered(local) | covered(imported))
