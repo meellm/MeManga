@@ -11,6 +11,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional
 
+from . import keyring_access
 from .config import AppPasswordUnread, Config, delivery_app_password, get_app_password
 
 DEFAULT_SMTP_SERVER = "smtp.gmail.com"
@@ -118,8 +119,10 @@ class AppPasswordReader:
     """Reads the app password when it is called (see
     :func:`memanga.config.delivery_app_password`), for the thread that
     sends: a queued chapter is sent with the password stored when it is
-    sent. One reader serves the chapters of one request: once the keyring
-    did not give the password, it is read without asking the user again."""
+    sent. The user gets the full time to unlock the keyring, also in the
+    desktop app, whose own reads give up sooner. One reader serves the
+    chapters of one request: once the keyring did not give the password, it
+    is read without asking the user again."""
 
     def __init__(self, cfg: Config) -> None:
         self.config = cfg
@@ -129,7 +132,8 @@ class AppPasswordReader:
     def __call__(self) -> str:
         with self._lock:
             try:
-                return delivery_app_password(self.config, prompt=self._asks)
+                return delivery_app_password(
+                    self.config, prompt=self._asks, wait=keyring_access.WAIT_S)
             except AppPasswordUnread:
                 self._asks = False
                 raise

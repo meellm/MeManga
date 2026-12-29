@@ -256,10 +256,11 @@ class TestKindleScope:
 
 
 def test_the_chapters_of_one_request_ask_for_the_password_once(tmp_path, monkeypatch):
-    asked, answers = [], [None, None, "app-pw", None]
+    asked, waits, answers = [], [], [None, None, "app-pw", None]
 
     def get_password(_service, _key, *, wait=None, prompt=True):
         asked.append(prompt)
+        waits.append(wait)
         answer = answers.pop(0)
         if answer is None:
             raise keyring_access.KeyringUnanswered("locked")
@@ -274,3 +275,4 @@ def test_the_chapters_of_one_request_ask_for_the_password_once(tmp_path, monkeyp
     with pytest.raises(AppPasswordUnread):
         app_password_reader(config)()
     assert asked == [True, False, False, True], "the next request asks again"
+    assert set(waits) == {keyring_access.WAIT_S}, "not the window's short wait"

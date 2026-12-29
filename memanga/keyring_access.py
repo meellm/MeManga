@@ -21,11 +21,13 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import time
 from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
 WAIT_S = 120.0
+_STEP_S = 0.25
 THREAD_NAME = "memanga-keyring"
 _SECRET_SERVICE = "keyring.backends.SecretService.Keyring"
 _ASK_UNTOLD = (
@@ -78,11 +80,18 @@ _state: dict[str, Any] = {
 }
 _settled = threading.Event()  # set while no call is unanswered
 _settled.set()
+_closing = threading.Event()
 
 
 def set_default_wait(seconds: float) -> None:
     """How long a call without its own ``wait`` waits for an answer."""
     _state["wait"] = float(seconds)
+
+
+def stop_waiting() -> None:
+    """The app closes: a read that waits for the user, now or later, waits
+    the default time at most from here. A write keeps its own time."""
+    _closing.set()
 
 
 def settled(timeout: float | None = None) -> bool:
@@ -99,6 +108,7 @@ def reset() -> None:
         _state["stuck"] = None
         _state["refused"] = False
         _settled.set()
+        _closing.clear()
         running = _state["running"]
         if running is not None:
             running.abandoned = True
@@ -110,11 +120,13 @@ def call(
     *,
     wait: float | None = None,
     undo: Callable[[], Any] | None = None,
+    ends_at_close: bool = False,
 ) -> Any:
     """``fn()`` on the keyring thread: its value, or KeyringFailed from
     its exception. Raises KeyringUnanswered after ``wait`` seconds, or at once
     while an earlier call is unanswered. ``undo`` runs on that thread if
-    ``fn`` ends without an exception after its caller stopped waiting."""
+    ``fn`` ends without an exception after its caller stopped waiting.
+    ``ends_at_close``: :func:`stop_waiting` shortens the wait."""
     seconds = _state["wait"] if wait is None else wait
     job = _Job(fn, undo)
     with _lock:
@@ -132,7 +144,7 @@ def call(
                 raise KeyringFailed("no thread for the keyring") from refused
             _state["jobs"] = jobs
         jobs.put(job)
-    if not job.done.wait(seconds):
+    if not _answered(job, seconds, ends_at_close):
         with _lock:
             if not job.done.is_set():
                 job.abandoned = True
@@ -150,6 +162,20 @@ def call(
     if error is not None:
         raise error
     return job.value
+
+
+def _answered(job: _Job, seconds: float, ends_at_close: bool) -> bool:
+    """Wait up to ``seconds`` for the end of ``job``: whether it ended."""
+    now = time.monotonic()
+    deadline = now + seconds
+    while not job.done.wait(max(0.0, min(_STEP_S, deadline - now))):
+        now = time.monotonic()
+        if ends_at_close and _closing.is_set():
+            ends_at_close = False
+            deadline = min(deadline, now + _state["wait"])
+        if now >= deadline:
+            return False
+    return True
 
 
 def _serve(jobs: queue.SimpleQueue) -> None:
@@ -213,7 +239,7 @@ def get_password(
         return secret
 
     try:
-        return call(read, wait=wait)
+        return call(read, wait=wait, ends_at_close=True)
     except KeyringFailed as error:
         if prompt or (asks and error.locked):
             _state["refused"] = True
