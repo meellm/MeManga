@@ -140,6 +140,18 @@ class ReadingStore(StateDomain):
             if marked:
                 self._backend._mark_dirty()
 
+    def drop_unread_marks(self, manga_title: str, chapters: List[str]) -> None:
+        """Take ``chapters`` out of ``unread_chapters``: the Undo of the
+        action that put them there. One that is read again stays in it, or
+        an import could not tell that it was read after the mark."""
+        with self._backend._locked() as data:
+            entry = data.get("manga", {}).get(manga_title) or {}
+            marked = entry.get("unread_chapters") or []
+            kept = [ch for ch in marked if ch not in chapters]
+            if len(kept) < len(marked):
+                entry["unread_chapters"] = kept
+                self._backend._mark_dirty()
+
     def is_read(self, manga_title: str, chapter) -> bool:
         """Whether `chapter` is in the per-manga read set."""
         return str(chapter) in self.get_read(manga_title)
