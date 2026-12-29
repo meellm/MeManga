@@ -320,30 +320,22 @@ class TestIndexing:
             assert not img.isNull()
             assert (img.width(), img.height()) == (p.width, p.height)
 
-    def test_writer_archive_tiff_page_is_read_when_qt_can(
+    def test_writer_archive_tiff_page_is_read(
             self, qapp, tmp_path):
-        from PySide6.QtGui import QImageReader
         from memanga.gui.quick.reader.page_files import (decode_page,
                                                     index_chapter_file)
-        if b"tiff" not in [bytes(f) for f in
-                           QImageReader.supportedImageFormats()]:
-            pytest.skip("this Qt build has no TIFF image reader")
         cbz = self._archive(tmp_path, [("TIFF", (25, 35), "p.jpg")])
         (page,) = index_chapter_file(cbz)
         assert page.member == "page_000.tif"
         assert (page.width, page.height) == (25, 35)
         assert not decode_page(page).isNull()
 
-    def test_writer_archive_ppm_page_is_read_when_qt_can(
+    def test_writer_archive_ppm_page_is_read(
             self, qapp, tmp_path):
         """PPM passes the page check (Pillow decodes it) and is archived
         as .ppm; the reader must index and decode it like any page."""
-        from PySide6.QtGui import QImageReader
         from memanga.gui.quick.reader.page_files import (decode_page,
                                                     index_chapter_file)
-        if b"ppm" not in [bytes(f) for f in
-                          QImageReader.supportedImageFormats()]:
-            pytest.skip("this Qt build has no PPM image reader")
         cbz = self._archive(tmp_path, [("PPM", (26, 34), "p.jpg"),
                                        ("JPEG", (40, 60), "p.png")])
         pages = index_chapter_file(cbz)
