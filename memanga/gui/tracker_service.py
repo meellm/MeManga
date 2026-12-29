@@ -1796,7 +1796,7 @@ def _import_read_failure(
     class name only."""
     from ..trackers.importer import FetchRefused
     from ..trackers.model import AuthRequired, RateLimited, TrackerError, Transient
-    from ..trackers.tokens import TokenStoreError
+    from ..trackers.tokens import KeyringUnread
 
     name = type(error).__name__
     provider = getattr(error, "provider", None) or provider
@@ -1806,7 +1806,7 @@ def _import_read_failure(
         code = SIGN_IN
     elif isinstance(error, RateLimited):  # ProviderBlocked included
         code = TRY_LATER
-    elif isinstance(error, TokenStoreError):
+    elif isinstance(error, KeyringUnread):
         code = STORE_UNREAD
     elif isinstance(error, Transient):  # offline, timeout, 5xx
         code = UNREACHABLE
