@@ -601,12 +601,13 @@ def test_a_locked_second_store_is_no_refusal_of_an_open_wallet(monkeypatch, chan
     assert keyring_access.get_password("memanga", "k", wait=30, prompt=False) == "kept"
 
 
-def test_a_locked_second_store_that_holds_nothing_is_not_asked(monkeypatch):
+@pytest.mark.parametrize("prompt", [True, False])
+def test_a_locked_second_store_that_holds_nothing_is_not_asked(monkeypatch, prompt):
     """An AniList sign-in has no refresh token: looking for one goes on to the next store."""
     wallet = _Wallet(opens=True)
-    _secret_service(monkeypatch, locked=True)
+    _secret_service(monkeypatch, locked=True, collections=(LOGIN,))
     _chain(monkeypatch, wallet, keyring.get_keyring())
-    assert keyring_access.get_password("memanga", "app_password", wait=30) is None
+    assert keyring_access.get_password("memanga", "app_password", wait=30, prompt=prompt) is None
 
 
 @pytest.mark.parametrize("change", [
@@ -677,6 +678,17 @@ def test_a_secret_only_behind_an_open_wallet_is_deleted(monkeypatch):
     monkeypatch.setattr(keyring, "delete_password", wallet.delete_password)
     keyring_access.delete_password("memanga", "k", wait=30)
     assert second.held is None
+
+
+def test_a_delete_that_failed_in_the_first_keyring_leaves_the_next_one_alone(monkeypatch):
+    first, second = _Copies(), _Copies()
+    first.set_password = None
+    _chain(monkeypatch, first, second)
+    monkeypatch.setattr(keyring_access, "_store_of", lambda backend: "unsure" if backend is first else "ready")
+    monkeypatch.setattr(keyring, "delete_password", lambda *_key: _missing())
+    with pytest.raises(keyring_access.KeyringFailed):
+        keyring_access.delete_password("memanga", "k", wait=30)
+    assert second.held is not None
 
 
 def _asked(*_key):
