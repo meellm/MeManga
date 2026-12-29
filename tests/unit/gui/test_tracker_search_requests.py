@@ -17,12 +17,14 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
+from keyring.errors import KeyringLocked
 
 from memanga.gui import tracker_service as ts
 from memanga.gui import tracker_texts as tt
 from memanga.state import State
 from memanga.trackers import anilist
 from memanga.trackers.model import ANILIST, MAL
+from memanga.trackers.tokens import TokenStoreError
 
 from test_trackers_sync import SENTINELS, body, reply, series
 
@@ -177,6 +179,18 @@ def _internal(h, monkeypatch):
     monkeypatch.setattr(anilist.AniListClient, "search_manga", broken)
 
 
+def _locked(h, monkeypatch):
+    def refused(*_args):
+        raise KeyringLocked("sentinel-backend-words")
+    monkeypatch.setattr(h.keyring, "get_password", refused)
+
+
+def _unsaved(h, monkeypatch):
+    def full(*_args, **_kwargs):
+        raise TokenStoreError("could not save the new sign-in")
+    monkeypatch.setattr(anilist.AniListClient, "search_manga", full)
+
+
 def _reauth(h, monkeypatch):
     h.state.trackers.update_account(MAL, auth_state="reauth_required")
     h.state.save()
@@ -201,6 +215,8 @@ FAILURES = {
     "malformed": (ANILIST, ts.REQUEST_FAILED, True, lambda h, m: h.fake.script(
         ANILIST, "search", reply({"data": {"Page": None}, "note": BODY}))),
     "token_gone": (ANILIST, ts.SIGN_IN, False, lambda h, m: h.keyring.values.clear()),
+    "locked": (ANILIST, ts.STORE_UNREAD, False, _locked),
+    "disk_full": (ANILIST, ts.UNREACHABLE, False, _unsaved),
     "reauth_required": (MAL, ts.SIGN_IN, False, _reauth),
     "internal": (ANILIST, ts.INTERNAL, False, _internal),
 }

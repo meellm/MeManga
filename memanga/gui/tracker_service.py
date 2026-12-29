@@ -185,6 +185,7 @@ SIGN_IN_REFUSED = "sign_in_refused"
 REQUEST_FAILED = "request_failed"
 CONFLICT = "conflict"
 STORE_FAILED = "store_failed"
+STORE_UNREAD = "store_unread"
 # A save that may have stopped part way (a disconnect after its tokens
 # went, a reconnect of the same account): nothing is claimed either way.
 UNFINISHED = "unfinished"
@@ -1795,6 +1796,7 @@ def _import_read_failure(
     class name only."""
     from ..trackers.importer import FetchRefused
     from ..trackers.model import AuthRequired, RateLimited, TrackerError, Transient
+    from ..trackers.tokens import KeyringUnread
 
     name = type(error).__name__
     provider = getattr(error, "provider", None) or provider
@@ -1804,6 +1806,8 @@ def _import_read_failure(
         code = SIGN_IN
     elif isinstance(error, RateLimited):  # ProviderBlocked included
         code = TRY_LATER
+    elif isinstance(error, KeyringUnread):
+        code = STORE_UNREAD
     elif isinstance(error, Transient):  # offline, timeout, 5xx
         code = UNREACHABLE
     elif isinstance(error, TrackerError):

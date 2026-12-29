@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from .tracker_texts import LABELS, label, status_words
+from .tracker_texts import LABELS, label, status_words, store_unread_text
 
 NO_SOURCE = "None"
 KEPT = "Not changed"
@@ -309,6 +309,8 @@ def fetch_failed_text(code: Optional[str], data: Dict[str, Any]) -> str:
         return f"{name} asked MeManga to wait. Try again later."
     if code == "unreachable":
         return f"{name} could not be reached. Nothing was changed."
+    if code == "store_unread":
+        return store_unread_text(name) + " Nothing was changed."
     if code == "request_failed":
         return f"{name} could not be read ({error}). Nothing was changed."
     if code == "connection_changed":

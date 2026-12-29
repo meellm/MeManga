@@ -29,7 +29,7 @@ from memanga.trackers.http import RateLimiter, Transport
 from memanga.trackers.importer import Fetched
 from memanga.trackers.model import (ANILIST, MAL, PROVIDERS, MangaList,
                                     RemoteEntry, snapshot_record)
-from memanga.trackers.tokens import Tokens, TokenStore
+from memanga.trackers.tokens import KeyringUnread, Tokens, TokenStore, TokenStoreError
 
 ACCOUNT_IDS = {ANILIST: 424242, MAL: 434343}
 ACCOUNT_NAME = "sentinel-reader-name"
@@ -2104,6 +2104,8 @@ def test_the_read_error_codes_and_the_cli_preview_json_keep_their_shape(every):
         (sync.AuthRequired("x", provider=ANILIST), sync.NOTE_SIGN_IN),
         (ValueError("no client"), sync.NOTE_SETTINGS),
         (sync.TrackerError("boom", provider=ANILIST), sync.NOTE_READ_FAILED),
+        (KeyringUnread("could not read it", provider=ANILIST), sync.NOTE_STORE),
+        (TokenStoreError("could not save it", provider=ANILIST), sync.NOTE_READ_FAILED),
     ]
     for error, code in cases:
         text, found = sync._read_error(state, ANILIST, error, NOW)

@@ -173,7 +173,7 @@ class ReaderChaptersMixin:
             read_text = "Marked as read"
             syncing = list(getattr(session, "syncing", []) or [])
             if syncing:
-                read_text += " · syncing to " + " and ".join(syncing)
+                read_text += " · queued for " + " and ".join(syncing)
         return {
             "boundary": boundary,
             # Not while pages are to come: the chapter is not read yet.

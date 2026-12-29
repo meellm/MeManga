@@ -95,7 +95,7 @@ from .model import (
     manga_bindings,
     snapshot_record,
 )
-from .tokens import TokenStore
+from .tokens import KeyringUnread, TokenStore
 
 logger = logging.getLogger(__name__)
 
@@ -1290,6 +1290,7 @@ NOTE_NOT_CONNECTED = "not_connected"
 NOTE_SIGN_IN = "sign_in"
 NOTE_BACKOFF = "backoff"
 NOTE_SETTINGS = "settings"
+NOTE_STORE = "store_unread"
 NOTE_READ_FAILED = "read_failed"
 NOTE_STOPPED = "stopped"
 NOTE_UNCONFIRMED = "unconfirmed"
@@ -1395,6 +1396,8 @@ def _read_error(
             f"(trackers.{provider}.client_id)",
             NOTE_SETTINGS,
         )
+    if isinstance(error, KeyringUnread):
+        return str(error), NOTE_STORE
     return str(error) or f"{label} could not be read", NOTE_READ_FAILED
 
 
