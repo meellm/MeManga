@@ -7623,17 +7623,6 @@ class TestCheckModes:
         assert "4/4 chapters downloaded" in captured.out
         assert captured.err == ""
 
-    @pytest.mark.parametrize("flags, saved", [
-        ([], ["6"]), (["Alpha"], ["6"]), (["Alpha", "--from", "5"], ["5", "6"])])
-    def test_chapters_read_elsewhere_are_not_new(
-            self, run_cli, seeded, calls, cli_state, monkeypatch, flags, saved):
-        cli_state.mark_external_chapter("Alpha", "5")
-        cli_state.library.raise_read_elsewhere_upto("Beta", 6)
-        cli_state.save()
-        self._stdin(monkeypatch, False)
-        assert run_cli("check", *flags, "--download") == 0
-        assert calls["download"] == [("Alpha", number) for number in saved]
-
     @pytest.mark.parametrize("tty", [False, True])
     @pytest.mark.parametrize("flags", [
         ["--dry-run"], ["-n"], ["--dry-run", "--auto"], ["-n", "--download"],

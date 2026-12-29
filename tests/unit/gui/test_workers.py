@@ -2102,7 +2102,10 @@ class TestCheckUpdates:
         import time
         import memanga.downloader as downloader
 
-        def _fake_check(_manga, _state, return_all=False, **_kw):
+        asked = []
+
+        def _fake_check(_manga, _state, return_all=False, **kw):
+            asked.append(kw.get("read_elsewhere"))
             return ([], []) if return_all else []
 
         monkeypatch.setattr(downloader, "check_for_updates", _fake_check)
@@ -2126,6 +2129,7 @@ class TestCheckUpdates:
         assert progress
         assert progress[0]["request_id"] == "Correlated one:1"
         assert done[0]["request_id"] == "Correlated one:1"
+        assert asked == [True]
 
     @staticmethod
     def _series(title, status="reading", source=True):

@@ -870,12 +870,9 @@ class BackgroundWorker:
                 # Filled by the check: how each source answered.
                 report = {}
                 try:
-                    # A normal check makes the same call as before; only an
-                    # explicit request carries its start.
-                    range_kwargs = ({} if from_chapter is None
-                                    else {"from_chapter": from_chapter})
                     new_chapters, all_chapters = check_for_updates(
-                        manga, state, return_all=True, report=report, **range_kwargs,
+                        manga, state, return_all=True, report=report,
+                        from_chapter=from_chapter, read_elsewhere=request_id is not None,
                     )
                     counts = {}
                     if only_failed:
