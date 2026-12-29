@@ -290,9 +290,10 @@ class AppController(QObject):
             all_chapters = r.get("all_chapters") or []
             on_backup = [c for c in r["chapters"] if getattr(c, "is_backup", False)]
             listed = [_listed_entry(c) for c in all_chapters]
-            self.state.set_available_chapters(
-                title, listed or None, [_listed_entry(c) for c in on_backup],
-                self._sources_now(manga) - {entry["source_url"] for entry in listed})
+            if listed or on_backup or self.state.get_available_chapters(title):
+                self.state.set_available_chapters(
+                    title, listed or None, [_listed_entry(c) for c in on_backup],
+                    self._sources_now(manga) - {entry["source_url"] for entry in listed})
 
             # Resolve "I'm on chapter N" onboarding sentinel. Done after
             # caching available_chapters so we always have something to walk.

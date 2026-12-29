@@ -425,6 +425,14 @@ def test_a_swap_during_a_check_keeps_the_rows_of_the_backup(controller, config, 
     assert [number for number, _url, _backup in _listed(state)] == ["1", "2", "3"]
 
 
+def test_a_late_check_without_news_leaves_a_renamed_series_alone(controller, state):
+    result = _with_backup(new=(3,), listed=(1, 2))
+    controller.on_check_complete({"results": [result], "errors": []})
+    state.rename_manga("M", "Renamed")
+    controller.on_check_complete({"results": [_with_backup()], "errors": []})
+    assert not state.has_manga_history("M")
+
+
 def test_the_chapter_i_am_on_waits_for_the_primary(controller, config, state):
     result = _with_backup(new=(3,), listed=(1, 2))
     result["manga"]["external_threshold"] = "3"
