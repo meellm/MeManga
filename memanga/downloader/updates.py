@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..chapters import Chapter, ChapterWithSource, chapter_value
+from ..read_elsewhere import not_read_elsewhere
 from ..scrapers import UnsupportedSourceError, get_scraper
 from ..state import State
 from .errors import DownloaderError
@@ -53,6 +54,7 @@ def check_for_updates(
     to_chapter: Optional[float] = None,
     dry_run: bool = False,
     report: Optional[Dict[str, Any]] = None,
+    read_elsewhere: bool = False,
 ):
     """
     Check if a manga has new chapters, with backup source support.
@@ -115,6 +117,8 @@ def check_for_updates(
             ``sources``: one ``{"source", "ok", "error"}`` per source tried,
             in order, also when every source failed and this raises. A
             source that answered without any chapter is not ok.
+        read_elsewhere: Return chapters read elsewhere too, as the reader's
+            next chapter needs. A call with ``from_chapter`` always does.
 
     Returns:
         ``List[ChapterWithSource]`` (default) or
@@ -376,6 +380,12 @@ def check_for_updates(
             num: entry for num, entry in backup_chapters.items()
             if in_range(entry[0])
         }
+
+    if from_chapter is None and not read_elsewhere:
+        found = [*primary_chapters.values(), *(entry[0] for entry in backup_chapters.values())]
+        keep = {ch.number for ch in not_read_elsewhere(state, manga, found)}
+        primary_chapters = {num: ch for num, ch in primary_chapters.items() if num in keep}
+        backup_chapters = {num: entry for num, entry in backup_chapters.items() if num in keep}
 
     # Process primary chapters first (always download these)
     for ch_num, ch in primary_chapters.items():
