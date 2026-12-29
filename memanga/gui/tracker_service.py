@@ -22,9 +22,9 @@ Jobs:
   start, when the network is back, after a library check, after a new
   connection, and on a timer.
 - ``sync_preview`` / ``sync_apply``: Sync now on Settings → Trackers. The
-  read stores, besides connection upkeep, only which linked series are
-  not on the list; the apply does what the user ticked, after the engine
-  checked that the read is still current. From the read until the request
+  read is stored at once (each linked series' entry, or that it is not on
+  the list), and nothing here or there changes; the apply does what the
+  user ticked, after the engine checked that the read is still current. From the read until the request
   ends no automatic job starts, so Apply finds what the read saw.
 - ``import_fetch`` / ``import_apply``: Import from the trackers. The read
   stores nothing but connection upkeep and leaves the plan's session in
@@ -1252,10 +1252,9 @@ class TrackerService:
         }
 
     def _sync_preview_job(self, req: _Request) -> None:
-        """The read. The plan stays in the request, never in a result. A
-        plan with nothing to apply ends the request, and what was read is
-        kept at once. One with something to review stores, besides
-        connection upkeep, only which linked series are not on the list."""
+        """The read. The plan stays in the request, never in a result. What
+        was read is kept at once; a plan with nothing to apply also ends the
+        request."""
         config, state = self._get_config(), self._get_state()
         try:
             from ..trackers import sync
@@ -1283,19 +1282,19 @@ class TrackerService:
             if plan.read:
                 self._keep_read(req, plan)
         else:
-            noted = self._keep_absences(plan)
+            kept = self._keep_review(plan)
             self._post(req, STEP_PREVIEW, data=data)
-            if noted:
+            if kept:
                 self._events.publish("library_updated", {"action": "tracker_sync"})
 
-    def _keep_absences(self, plan: Any) -> bool:
-        """Store which linked series the read did not find, whatever is
-        ticked in the review. Returns whether that changed."""
+    def _keep_review(self, plan: Any) -> bool:
+        """Store what the read found, whatever is ticked in the review.
+        Returns whether that changed anything."""
         from ..state import StateError
         from ..trackers import sync
 
         state = self._get_state()
-        changed = sync.note_not_on_list(self._get_config(), state, plan)
+        changed = sync.keep_read(self._get_config(), state, plan)
         if changed:
             try:
                 state.save()

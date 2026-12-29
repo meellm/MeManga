@@ -1906,6 +1906,29 @@ def note_not_on_list(config: Any, state: Any, plan: SyncPlan) -> bool:
     return changed
 
 
+def keep_read(config: Any, state: Any, plan: SyncPlan) -> bool:
+    """Store what the plan's read found: the entry of each linked series
+    on a list, and which are not on it. Progress here, marks and sends are
+    left alone. Returns whether anything changed; the state is not saved
+    here."""
+    store = state.trackers
+    library = _library(config)
+    changed = False
+    for (title, provider), entry in plan.entries.items():
+        media_id = manga_bindings(library.get(title, {})).get(provider)
+        if entry is None or media_id != entry.media_id:
+            continue
+        block = store.get_account(provider)
+        if block is None or block.get("connection_id") != plan.connections.get(
+            provider
+        ):
+            continue
+        record = snapshot_record(entry, _iso(plan.fetched_at))
+        store.set_snapshot(title, provider, record)
+        changed = True
+    return note_not_on_list(config, state, plan) or changed
+
+
 def apply(
     config: Any,
     state: Any,
@@ -1956,19 +1979,7 @@ def apply(
     store = state.trackers
     library = _library(config)
     now = clock()
-    for (title, provider), entry in plan.entries.items():
-        media_id = manga_bindings(library.get(title, {})).get(provider)
-        if entry is None or media_id != entry.media_id:
-            continue
-        block = store.get_account(provider)
-        if block is None or block.get("connection_id") != plan.connections.get(
-            provider
-        ):
-            continue
-        store.set_snapshot(
-            title, provider, snapshot_record(entry, _iso(plan.fetched_at))
-        )
-    note_not_on_list(config, state, plan)
+    keep_read(config, state, plan)
     pulled: List[SyncRow] = []
     if pull:
         for row in plan.pull:
