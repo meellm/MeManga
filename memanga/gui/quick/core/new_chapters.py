@@ -142,7 +142,8 @@ class NewChapters:
         # Format as int when whole-numbered ("47" not "47.0") to match how
         # chapter numbers come back from scrapers.
         if marked_max is not None:
-            state.set_last_chapter(title, format_chapter_value(marked_max))
+            if marked_to is None or marked_max > chapter_sort_key(state.get_last_chapter(title)):
+                state.set_last_chapter(title, format_chapter_value(marked_max))
             for entry in self._config_of().get("manga", []):
                 if entry.get("title") == title:
                     entry["external_threshold_marked"] = format_chapter_value(marked_max)

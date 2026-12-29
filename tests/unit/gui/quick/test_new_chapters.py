@@ -275,7 +275,9 @@ def test_the_stated_chapter_is_kept_until_the_source_lists_it(controller, new):
     assert listed("129", "130") == (False, [], "130")
     assert [new.increment_threshold_attempts(TITLE) for _ in range(3)] == [False] * 3
     assert listed("129", "130", "134") == (True, ["134"], "134")
-    assert listed("129", "130", "134", "135", "136") == (True, ["134"], "134")
+    state.set_last_chapter(TITLE, "135")
+    assert listed("129", "130", "134", "134.5") == (True, ["134", "134.5"], "135")
+    assert listed("129", "130", "134", "134.5", "135", "136") == (True, ["134", "134.5"], "135")
     assert not [key for key in controller.config.get("manga")[0] if key.startswith("external_threshold")]
 
 
