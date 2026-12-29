@@ -284,7 +284,7 @@ class AppController(QObject):
 
             # Resolve "I'm on chapter N" onboarding sentinel. Done after
             # caching available_chapters so we always have something to walk.
-            # One-shot: pop the sentinel and re-save config.
+            # The sentinel goes once the source lists chapter N.
             threshold_raw = manga.get("external_threshold")
             if threshold_raw is not None and not correlated:
                 if all_chapters:
