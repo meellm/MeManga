@@ -205,8 +205,9 @@ def get_password(
     would ask the user to create one. One whose default collection is gone
     raises KeyringNotAsked if another still holds the secret, or with
     ``prompt=False`` if the next keyring cannot tell whether it would ask.
-    A locked Secret Service after the keyring in use is asked only if it
-    holds the secret."""
+    A Secret Service after the keyring in use is read only if it holds the
+    secret, and asked only if its entry is locked: KeePassXC locks each one
+    of an open database."""
     asks = prompt
 
     def read() -> str | None:
@@ -223,12 +224,11 @@ def get_password(
                     raise KeyringNotAsked("the default collection is gone")
                 gone = True
                 continue
-            if (
-                in_use
-                and store == "locked"
-                and _left_entries(backend, service, key) == (0, 0)
-            ):
-                continue
+            if in_use and _is_secret_service(backend):
+                unlocked, left = _left_entries(backend, service, key)
+                if unlocked + left == 0:
+                    continue
+                store = "ready" if unlocked else "locked"
             if not prompt and _would_ask(store, backend, gone=gone):
                 raise KeyringNotAsked("the keyring would ask first")
             asks = prompt or store == "unsure"
@@ -410,7 +410,9 @@ def _clear_rest(
     in_use, cleared, locked, gone = first is None, False, 0, first == "other"
     for backend in _backends()[1 if first is None else 0 :]:
         store, first = first or _store_of(backend), None
-        if store == "other" or (in_use and store == "locked"):
+        if store == "other" or (
+            in_use and store != "missing" and _is_secret_service(backend)
+        ):
             unlocked, left = _left_entries(backend, service, key, delete=True)
             locked += left
             cleared = cleared or unlocked > 0
@@ -489,6 +491,11 @@ def _first_store() -> str:
     return _store_of(backends[0]) if backends else "ready"
 
 
+def _is_secret_service(backend: Any) -> bool:
+    kind = type(backend)
+    return f"{kind.__module__}.{kind.__qualname__}" == _SECRET_SERVICE
+
+
 def _store_of(backend: Any) -> str:
     """The state of a Secret Service's collection. "missing": the service
     holds none but the session's own, so nothing can be saved. "other":
@@ -499,10 +506,9 @@ def _store_of(backend: Any) -> str:
     itself and cannot tell beforehand (Keychain, KWallet, libsecret).
     "ready" otherwise, also when the service cannot be asked: the read
     stays bounded."""
-    kind = type(backend)
-    if kind.__module__.startswith(_ASK_UNTOLD):
+    if type(backend).__module__.startswith(_ASK_UNTOLD):
         return "unsure"
-    if f"{kind.__module__}.{kind.__qualname__}" != _SECRET_SERVICE:
+    if not _is_secret_service(backend):
         return "ready"
     try:
         import secretstorage

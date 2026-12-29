@@ -622,6 +622,27 @@ def test_a_locked_keepassxc_behind_an_open_wallet_may_hold_a_copy(monkeypatch, c
         change()
 
 
+def test_an_open_keepassxc_behind_an_open_wallet_is_not_asked_for_its_entry(monkeypatch):
+    """Its database is open; each entry stays locked until its window is answered."""
+    wallet, entries = _Wallet(opens=True), ["locked"]
+    _secret_service(monkeypatch, collections=(LOGIN,), entries=entries, owners=("keepassxc", "nobody"))
+    _chain(monkeypatch, wallet, keyring.get_keyring())
+    monkeypatch.setattr(type(keyring_access._backends()[1]), "get_password", _asked, raising=False)
+    with pytest.raises(keyring_access.KeyringNotAsked):
+        keyring_access.get_password("memanga", "app_password", wait=30, prompt=False)
+    wallet.values[("memanga", "app_password")] = "token"
+    with pytest.raises(keyring_access.KeyringNotAsked):
+        keyring_access.delete_password("memanga", "app_password", wait=30)
+    assert entries == ["locked"]
+
+
+def test_an_open_second_store_is_read(monkeypatch):
+    _secret_service(monkeypatch, collections=(LOGIN,), entries=["open"])
+    _chain(monkeypatch, _Wallet(opens=True), keyring.get_keyring())
+    monkeypatch.setattr(type(keyring_access._backends()[1]), "get_password", lambda *_key: "there", raising=False)
+    assert keyring_access.get_password("memanga", "app_password", wait=30, prompt=False) == "there"
+
+
 def test_only_the_open_part_of_keepassxc_is_searched(monkeypatch):
     entries = ["open"]
     _secret_service(monkeypatch, locked=True, collections=(SESSION, LOGIN), entries=entries,
@@ -656,6 +677,10 @@ def test_a_secret_only_behind_an_open_wallet_is_deleted(monkeypatch):
     monkeypatch.setattr(keyring, "delete_password", wallet.delete_password)
     keyring_access.delete_password("memanga", "k", wait=30)
     assert second.held is None
+
+
+def _asked(*_key):
+    raise AssertionError("its window opened")
 
 
 def _missing():
