@@ -28,9 +28,10 @@ logger = logging.getLogger(__name__)
 WAIT_S = 120.0
 THREAD_NAME = "memanga-keyring"
 _SECRET_SERVICE = "keyring.backends.SecretService.Keyring"
+_KWALLET = "keyring.backends.kwallet"
 _ASK_UNTOLD = (
     "keyring.backends.macOS",
-    "keyring.backends.kwallet",
+    _KWALLET,
     "keyring.backends.libsecret",
 )
 _SESSION_COLLECTION = "/org/freedesktop/secrets/collection/session"
@@ -204,6 +205,8 @@ def get_password(
         if store == "missing":
             found = (other.get_password(service, key) for other in _backends()[1:])
             return next((secret for secret in found if secret is not None), None)
+        if store == "other":
+            raise KeyringUnanswered("the default collection is gone")
         if not prompt and _would_ask(store):
             raise KeyringUnanswered("the keyring would ask first")
         asks = prompt or store == "unsure"
@@ -228,7 +231,7 @@ def refused() -> bool:
 
 
 def _would_ask(store: str) -> bool:
-    return store in ("locked", "missing") or (store == "unsure" and refused())
+    return store in ("locked", "missing", "other") or (store == "unsure" and refused())
 
 
 def set_password(
@@ -251,13 +254,15 @@ def set_password(
         import keyring
 
         store = _first_store()
-        if store == "missing" and not value:
+        if not value:
             for other in _backends()[1:]:
                 if other.get_password(service, key):
                     other.set_password(service, key, value)
-            return value
+            if store in ("missing", "other"):
+                return value
         if not prompt and _would_ask(store):
             raise KeyringUnanswered("the keyring would ask first")
+        _open_wallet(service, key)
         keyring.set_password(service, key, value)
         return keyring.get_password(service, key)
 
@@ -285,12 +290,13 @@ def delete_password(
         import keyring
 
         store = _first_store()
-        if store == "missing":
+        if store in ("missing", "other"):
             for other in _backends()[1:]:
                 other.delete_password(service, key)
             return
         if not prompt and _would_ask(store):
             raise KeyringUnanswered("the keyring would ask first")
+        _open_wallet(service, key)
         keyring.delete_password(service, key)
 
     try:
@@ -331,6 +337,17 @@ def _backends() -> list[Any]:
     return list(backend.backends) if isinstance(backend, ChainerBackend) else [backend]
 
 
+def _open_wallet(service: str, key: str) -> None:
+    """Read a KWallet before it is changed. Its change reports a refused
+    window as any other failure, a read as a locked wallet; without that the
+    next call would open the window again."""
+    import keyring
+
+    backends = _backends()
+    if backends and type(backends[0]).__module__ == _KWALLET:
+        keyring.get_password(service, key)
+
+
 def _first_store() -> str:
     """:func:`_store_of` the keyring that is asked first."""
     backends = _backends()
@@ -339,10 +356,11 @@ def _first_store() -> str:
 
 def _store_of(backend: Any) -> str:
     """The state of a Secret Service's collection. "missing": the service
-    holds none but the session's own, so nothing can be saved. "locked":
-    reading it would open a prompt, also when the collection is gone but
-    a password may be in another one or in a closed database (KeePassXC
-    lists nothing then). "unsure" for a keyring that asks by itself and
+    holds none but the session's own, so nothing can be saved. "other":
+    the default one is gone and another is left, which may hold a password
+    this app cannot read; a read would ask to create a new, empty default.
+    "locked": reading it would open a prompt, also when nothing is listed
+    (the closed database of KeePassXC). "unsure" for a keyring that asks by itself and
     cannot tell beforehand (Keychain, KWallet, libsecret). "ready"
     otherwise, also when the service cannot be asked: the read stays
     bounded."""
@@ -374,7 +392,9 @@ def _store_of(backend: Any) -> str:
             unsure = "locked"
             found = secretstorage.get_all_collections(connection)
             paths = [each.collection_path for each in found]
-            return "missing" if paths == [_SESSION_COLLECTION] else "locked"
+            if paths == [_SESSION_COLLECTION]:
+                return "missing"
+            return "other" if paths else "locked"
     except Exception:
         return unsure
     finally:

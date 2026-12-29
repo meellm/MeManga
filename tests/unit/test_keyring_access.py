@@ -12,7 +12,13 @@ import types
 import keyring
 import pytest
 from keyring.backend import KeyringBackend
-from keyring.errors import InitError, KeyringLocked, NoKeyringError, PasswordDeleteError
+from keyring.errors import (
+    InitError,
+    KeyringLocked,
+    NoKeyringError,
+    PasswordDeleteError,
+    PasswordSetError,
+)
 
 from memanga import keyring_access
 
@@ -286,6 +292,53 @@ def test_a_keyring_that_asks_by_itself_is_left_alone_after_a_refusal(monkeypatch
     assert keyring_access.refused(), "it asked although it was only to look"
 
 
+class _Wallet:
+    """KWallet: any call opens the window while it is closed; only a read
+    says that the user refused it."""
+
+    def __init__(self, opens=False):
+        self.opens, self.windows, self.values = opens, 0, {("memanga", "k"): "kept"}
+
+    def _open(self, refusal):
+        self.windows += 1
+        if not self.opens:
+            raise refusal
+
+    def get_password(self, service, key):
+        self._open(KeyringLocked("Failed to unlock the keyring!"))
+        return self.values.get((service, key))
+
+    def set_password(self, service, key, value):
+        self._open(PasswordSetError("Cancelled by user"))
+        self.values[(service, key)] = value
+
+    def delete_password(self, service, key):
+        self._open(PasswordDeleteError("Cancelled by user"))
+        del self.values[(service, key)]
+
+
+_Wallet.__module__ = "keyring.backends.kwallet"
+
+
+@pytest.mark.parametrize(("change", "left"), [
+    (lambda: keyring_access.set_password("memanga", "k", "new", wait=30), {("memanga", "k"): "new"}),
+    (lambda: keyring_access.delete_password("memanga", "k", wait=30), {})], ids=["set", "delete"])
+def test_a_wallet_refused_for_a_change_is_not_asked_again(monkeypatch, change, left):
+    wallet = _Wallet()
+    monkeypatch.setattr(keyring, "get_keyring", lambda: wallet)
+    for name in ("get_password", "set_password", "delete_password"):
+        monkeypatch.setattr(keyring, name, getattr(wallet, name))
+    with pytest.raises(keyring_access.KeyringFailed) as failed:
+        change()
+    assert failed.value.locked
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        keyring_access.get_password("memanga", "k", wait=30, prompt=False)
+    assert (wallet.windows, wallet.values) == (1, {("memanga", "k"): "kept"})
+    wallet.opens = True
+    change()
+    assert wallet.values == left
+
+
 @pytest.mark.parametrize("change", [
     lambda **ask: keyring_access.set_password("memanga", "app_password", "new", wait=30, **ask),
     lambda **ask: keyring_access.delete_password("memanga", "app_password", wait=30, **ask),
@@ -372,11 +425,8 @@ def test_a_service_that_holds_nothing_yet_is_not_read(monkeypatch, library_reads
 
 @pytest.mark.parametrize(("collections", "preferred"), [
     ((), None),
-    ((SESSION, LOGIN), None),
-    ((LOGIN,), None),
     (None, None),
-    ((SESSION, LOGIN), "/org/freedesktop/secrets/collection/gone"),
-], ids=["closed database", "other collection", "no session", "listing fails", "preferred gone"])
+], ids=["closed database", "listing fails"])
 def test_a_password_that_may_be_elsewhere_is_unread_not_none(monkeypatch, library_reads,
                                                              collections, preferred):
     _secret_service(monkeypatch, missing=True, collections=collections, preferred=preferred)
@@ -384,6 +434,37 @@ def test_a_password_that_may_be_elsewhere_is_unread_not_none(monkeypatch, librar
         keyring_access.get_password("memanga", "app_password", wait=30, prompt=False)
     assert library_reads == []
     assert keyring_access.get_password("memanga", "app_password", wait=30) == "asked"
+
+
+@pytest.mark.parametrize("prompt", [True, False])
+@pytest.mark.parametrize(("collections", "preferred"), [
+    ((SESSION, LOGIN), None),
+    ((LOGIN,), None),
+    ((SESSION, LOGIN), "/org/freedesktop/secrets/collection/gone"),
+], ids=["other collection", "no session", "preferred gone"])
+def test_no_new_default_collection_is_asked_for_beside_another(monkeypatch, library_reads,
+                                                               collections, preferred, prompt):
+    _secret_service(monkeypatch, missing=True, collections=collections, preferred=preferred)
+    changes = []
+    monkeypatch.setattr(keyring, "set_password", lambda *args: changes.append("set"))
+    monkeypatch.setattr(keyring, "delete_password", lambda *args: changes.append("delete"))
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        keyring_access.get_password("memanga", "app_password", wait=30, prompt=prompt)
+    keyring_access.set_password("memanga", "app_password", "", wait=30, prompt=prompt)
+    keyring_access.delete_password("memanga", "app_password", wait=30, prompt=prompt)
+    assert (library_reads, changes) == ([], [])
+
+
+@pytest.mark.parametrize("held, written", [("old", [""]), (None, []), ("", [])])
+def test_an_empty_value_clears_the_copy_of_the_next_keyring(monkeypatch, held, written):
+    first, second = [], []
+    other = types.SimpleNamespace(get_password=lambda *args: held,
+                                  set_password=lambda _s, _k, value: second.append(value))
+    _secret_service(monkeypatch, chained=[other])
+    monkeypatch.setattr(keyring, "set_password", lambda _s, _k, value: first.append(value))
+    monkeypatch.setattr(keyring, "get_password", lambda *args: "")
+    keyring_access.set_password("memanga", "app_password", "", wait=30)
+    assert (first, second) == ([""], written)
 
 
 def test_the_next_keyring_of_a_chain_is_read_when_the_first_has_no_collection(monkeypatch):
