@@ -69,6 +69,61 @@ def test_auto_batch_cancelled_uses_task_id_title_fallback(controller, sample_man
     assert title not in controller.new_chapters._new_chapter_batches
 
 
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+def test_a_download_read_elsewhere_leaves_the_badge(controller, mode):
+    _library(controller, mode)
+    controller.state.set_new_chapters(TITLE, 5)
+    controller.state.mark_external_chapter(TITLE, "1")
+
+    controller.batches.on_download_complete({"title": TITLE, "chapter": "1", "task_id": f"{TITLE}:1"})
+    assert controller.state.get_new_chapters(TITLE) == 5
+    controller.batches.on_download_complete({"title": TITLE, "chapter": "7", "task_id": f"{TITLE}:7"})
+    assert controller.state.get_new_chapters(TITLE) == 4
+
+
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+@pytest.mark.parametrize("asked, badge, found, during, after", [
+    ({}, 3, ["1", "5", "6", "7"], 3, 0),
+    ({}, 0, ["1", "5", "6"], 2, 0),
+    ({}, 9, ["5", "6"], 9, 7),
+    ({"retry_failed": True}, 3, ["1"], 3, 3),
+    ({"retry_failed": True}, 3, ["5"], 3, 2),
+], ids=["all", "all, never checked", "a range", "retry one read elsewhere", "retry a new one"])
+def test_a_download_asked_for_counts_only_what_was_not_read_elsewhere(
+        controller, mode, asked, badge, found, during, after):
+    _library(controller, mode)
+    manga = controller.config.get("manga")[0]
+    controller.state.mark_external_chapter(TITLE, "1")
+    controller.state.set_new_chapters(TITLE, badge)
+    controller._handle_check_complete({"queue_all": True, **asked, "results": [
+        {"manga": manga, "chapters": _chapters(*found), "all_chapters": []}]})
+    assert controller.state.get_new_chapters(TITLE) == during
+    controller.new_chapters.register_new_chapter_batch(TITLE, [f"{TITLE}:{n}" for n in found])
+    for number in found:
+        controller.state.add_downloaded_chapter(TITLE, number)
+        controller.batches.on_download_complete(
+            {"title": TITLE, "chapter": number, "task_id": f"{TITLE}:{number}"})
+    assert controller.state.get_new_chapters(TITLE) == after
+
+
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+def test_a_range_asked_for_leaves_the_chapters_found_before(controller, mode):
+    _library(controller, mode)
+    manga = controller.config.get("manga")[0]
+
+    def check(*found, **asked):
+        controller._handle_check_complete({**asked, "results": [
+            {"manga": manga, "chapters": _chapters(*found), "all_chapters": []}]})
+        return controller.state.get_new_chapters(TITLE)
+
+    assert [check("3", "4"), check("4", "8", "9", queue_all=True)] == [2, 4]
+    for number in ("8", "9"):
+        controller.state.add_downloaded_chapter(TITLE, number)
+        controller.batches.on_download_complete({"title": TITLE, "chapter": number, "task_id": f"{TITLE}:{number}"})
+    assert controller.state.get_new_chapters(TITLE) == 2
+    assert check("5") == 1, "a library check replaces what was known"
+
+
 # ── register and settle ─────────────────────────────────────────────
 
 def test_auto_batch_clears_the_badge_when_all_members_saved(controller, new):

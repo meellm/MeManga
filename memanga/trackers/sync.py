@@ -1881,6 +1881,31 @@ class SyncResult:
     drained: DrainResult
 
 
+def note_not_on_list(config: Any, state: Any, plan: SyncPlan) -> bool:
+    """Note the linked series the plan's read did not find on a list, and
+    drop the note of those it found, on the connection that was read.
+    Returns whether a note changed; the state is not saved here."""
+    library = _library(config)
+    changed = False
+    for provider, connection in plan.connections.items():
+        if not _same_connection(state, provider, connection):
+            continue
+        links = {t: manga_bindings(e).get(provider) for t, e in library.items()}
+        missing: Set[int] = set()
+        found: Set[int] = set()
+        for (title, name), entry in plan.entries.items():
+            media_id = links.get(title)
+            if name != provider or media_id is None:
+                continue
+            if media_id == plan.links.get((title, name)):
+                (missing if entry is None else found).add(media_id)
+        linked = {media_id for media_id in links.values() if media_id is not None}
+        changed |= state.trackers.set_not_on_list(
+            provider, missing, linked - found, _iso(plan.fetched_at)
+        )
+    return changed
+
+
 def apply(
     config: Any,
     state: Any,
@@ -1908,7 +1933,8 @@ def apply(
     stop leaves the series not yet started ``waiting``, with no attempt
     counted.
 
-    The fetched entries are stored; with ``pull``, the progress here is
+    The fetched entries are stored, and which linked series are not on
+    the list; with ``pull``, the progress here is
     raised (``read_elsewhere_upto``, which marks the cached chapter
     list read elsewhere: never downloads, mode, sources, status or the
     last chapter); with ``push``, the push rows are marked (``after the
@@ -1942,6 +1968,7 @@ def apply(
         store.set_snapshot(
             title, provider, snapshot_record(entry, _iso(plan.fetched_at))
         )
+    note_not_on_list(config, state, plan)
     pulled: List[SyncRow] = []
     if pull:
         for row in plan.pull:

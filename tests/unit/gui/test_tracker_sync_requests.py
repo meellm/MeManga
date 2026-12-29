@@ -832,6 +832,71 @@ def test_a_read_with_something_to_do_is_not_kept_before_apply(home):
     assert h.files() == before and h.finished() == []
 
 
+@pytest.fixture
+def gone(home):
+    """Two series that left the list after chapter 5, one with nothing
+    more read here and one ahead, and one never listed: an update to
+    review, and nothing to apply without a tick."""
+    h = home(*(series(t, {MAL: i}) for t, i in GONE.items()))
+    for title, value in (("Level", 5), ("Further", 6), ("Never", 7)):
+        h.upto(title, value)
+    for title in ("Level", "Further"):
+        entry = RemoteEntry(MAL, GONE[title], "reading", 5, None, False, None, None)
+        h.state.trackers.set_snapshot(title, MAL, snapshot_record(entry, FETCHED))
+    h.state.save()
+    return h
+
+
+GONE = {"Level": 40001, "Further": 40002, "Never": 40003}
+
+
+def told(h):
+    return [d for t, d in h.pump() if t == "library_updated"]
+
+
+def absent(h):
+    store = State(config_dir=h.root).trackers
+    return {t for t, i in GONE.items() if store.not_on_list_at(MAL, i)}
+
+
+def test_a_review_closed_without_apply_keeps_what_is_not_on_the_list(gone):
+    before = State(config_dir=gone.root)
+    rid, _data = gone.read()
+    assert absent(gone) == set(GONE)
+    assert told(gone) == [{"action": "tracker_sync"}]
+    gone.svc.cancel(rid)
+    gone.idle()
+    after = State(config_dir=gone.root)
+    for title, media_id in GONE.items():
+        assert after.library.get_progress(title) == before.library.get_progress(title)
+        for read in (after.trackers.get_snapshot, after.trackers.get_pending):
+            args = (title, MAL) if read == after.trackers.get_snapshot else (title, MAL, media_id)
+            assert read(*args) == getattr(before.trackers, read.__name__)(*args)
+    assert (gone.fake.writes(), gone.finished()) == ([], [])
+    rid, _data = gone.read()
+    assert {row.kind for row in gone.svc._active.slot.held} == {"add_again"}
+    gone.assert_threads()
+
+
+def test_a_review_closed_without_apply_drops_the_note_of_a_found_series(gone):
+    rid, _data = gone.read()
+    gone.svc.cancel(rid)
+    gone.idle()
+    gone.fake.add(MAL, GONE["Never"], "reading", 2)
+    gone.read()
+    assert absent(gone) == {"Level", "Further"}
+
+
+def test_a_note_that_cannot_be_saved_still_opens_the_review(gone, monkeypatch, caplog):
+    def full(*args, **kwargs):
+        raise OSError("sentinel-disk-words")
+    monkeypatch.setattr(gone.state, "save", full)
+    _rid, data = gone.read()
+    assert data["read"] == [MAL]
+    assert "Tracker read not saved (OSError)" in caplog.text
+    assert "sentinel-disk-words" not in caplog.text
+
+
 def test_an_empty_a_failed_and_a_broken_read_release_the_request(home, monkeypatch):
     h = home(series("Level", {ANILIST: 30003}))
     h.upto("Level", 5)

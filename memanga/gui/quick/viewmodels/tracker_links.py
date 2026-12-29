@@ -59,7 +59,8 @@ LAST_SYNCED = "Last synced {}"
 LINK, MANAGE_LABEL = "Link", "Manage"
 # The row's line under the tracker's name, by sync state of a linked pair.
 SUBS = {"queued": "Linked · queued to send", "needs_attention": "Linked · needs attention",
-        "failed": "Linked · needs attention", "damaged": "Linked · not read yet"}
+        "failed": "Linked · needs attention", "damaged": "Linked · not read yet",
+        "not_on_list": "Linked · not on your list there"}
 
 
 def _value(name: str) -> Callable[[Any], Any]:
@@ -539,6 +540,8 @@ class TrackerLinksFlow(QObject):
         name = TT.label(self._provider)
         if view.record == "damaged":
             line = DAMAGED
+        elif view.absent:
+            line = TT.not_on_list(self._provider)
         elif view.record == "snapshot":
             chapter = TT.tracker_chapter(view)
             line = f"{chapter[0].upper()}{chapter[1:]} · {TT._tracker_status(view)}"

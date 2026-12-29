@@ -496,6 +496,7 @@ class TestValidateBackupContents:
         ("read_chapters", [None]),
         ("external_chapters", {}),
         ("available_chapters", [1]),
+        ("new_chapters", ["4"]),
         ("failed_chapters", []),
         ("pending_backup", "x"),
         ("partial_chapters", 1),

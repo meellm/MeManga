@@ -954,25 +954,18 @@ class TestReadCounts:
         state.hidden_groups = lambda: {"b"}
         assert state.get_hidden_chapters("T") == {"1"}
 
-    @pytest.mark.parametrize("saved, removed, expected", [
-        (["5"], [], 0), (["4"], [], 1), (["4"], ["4"], 1), (["5"], ["5"], 0), ([], [], 1)])
-    def test_the_new_chapters_are_known_by_number(self, state, saved, removed, expected):
-        """4 of a group blocked later and 5 are new; one may be downloaded first."""
-        state.set_available_chapters("T", [{"number": n, "group_ids": ["b"] if n == "4" else ["a"]} for n in "12345"])
-        state.set_new_chapters("T", 2, [
-            {"number": "4", "group_ids": ["b"]}, {"number": "5", "group_ids": ["a"]}])
+    @pytest.mark.parametrize("saved, blocked, unblocked", [("", 1, 2), ("5", 0, 1), ("4", 1, 1)])
+    def test_the_new_chapters_of_a_hidden_group_are_not_counted(self, state, saved, blocked, unblocked):
+        state.set_new_chapters("T", 2, [{"number": "4", "group_ids": ["b"]}, {"number": "5", "group_ids": ["a"]}])
         for number in saved:
             state.add_downloaded_chapter("T", number)
-            state.decrement_new_chapters("T")
-        for number in removed:
-            state.library.remove_downloaded("T", number)
         state.hidden_groups = lambda: {"b"}
-        assert state.get_new_chapters("T") == expected
+        assert state.get_new_chapters("T") == blocked
         state.hidden_groups = tuple
-        assert state.get_new_chapters("T") == 2 - len(saved), "unblocking brings it back"
+        assert state.get_new_chapters("T") == unblocked
 
     @pytest.mark.parametrize("upto, new", [(2, 3), (3, 3), (4, 2), (6, 1), (9, 0)])
-    def test_the_new_chapters_read_elsewhere_later_leave_the_badge(self, state, upto, new):
+    def test_the_new_chapters_settled_later_leave_the_badge(self, state, upto, new):
         """4 to 7 were found; 6 is downloaded, and 1, which was not new."""
         state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 7)])
         state.set_new_chapters("T", 4, [{"number": n} for n in _numbers(4, 7)])
@@ -997,6 +990,20 @@ class TestReadCounts:
         state.set_available_chapters("T", [{"number": n, "source_url": "https://new.test"} for n in "12"])
         state.hidden_groups = tuple
         assert [c["number"] for c in state.get_listed_chapters("T")] == ["1", "2"]
+
+    def test_a_new_chapter_of_a_backup_source_is_read_elsewhere_too(self, state):
+        """The main source lists 7 and 9; 8 is new on the backup source."""
+        def check():
+            state.set_new_chapters("T", 2, [{"number": "8"}, {"number": "9"}])
+            state.set_available_chapters("T", [{"number": "7"}, {"number": "9"}])
+            return state.get_new_chapters("T")
+        assert check() == 2
+        state.library.raise_read_elsewhere_upto("T", 8)
+        assert (state.get_new_chapters("T"), state.get_external_chapters("T")) == (1, ["7", "8"])
+        state.unmark_chapter_read("T", "8")
+        assert (check(), state.get_external_chapters("T")) == (2, ["7"])
+        state.library.raise_read_elsewhere_upto("T", 9)
+        assert (state.get_new_chapters("T"), state.get_external_chapters("T")) == (1, ["7", "9"])
 
     def test_a_chapter_marked_unread_is_not_one_of_those_read_elsewhere(self, state):
         state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 20)])

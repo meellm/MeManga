@@ -258,11 +258,8 @@ class AppController(QObject):
         for r in results:
             manga = r["manga"]
             title = manga.get("title", "")
-            count = len(r["chapters"])
-            if count > 0 and not correlated:
-                self.state.set_new_chapters(title, count, [
-                    {"number": str(c.number), "group_ids": list(getattr(c, "group_ids", None) or [])}
-                    for c in r["chapters"]])
+            if not correlated:
+                self.new_chapters.count_found(manga, r["chapters"], data)
 
             # Cache the full chapter list from the primary source so the
             # Detail page can render every chapter as Read/Download without

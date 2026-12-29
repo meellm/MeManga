@@ -237,7 +237,7 @@ conversion. For `state.json` it is currently `1`.
 | `notifications` | list | The desktop app's notifications; see [Notifications](#notifications). The newest 100 are kept. |
 | `source_health` | object | The result of the last tests of each source, by domain; see [Source state](#source-state). |
 | `search_history` | list of text | Recent searches in the desktop app, newest first. Missing until the first search. The newest 8 are kept. |
-| `trackers` | object | The connected tracker accounts, by tracker (`anilist`, `mal`): `account` (`id` and `name`), `connection_id`, `connected_at`, the connection's status and, while a tracker asked MeManga to wait, `backoff_until`. Never exported. Missing until a tracker is connected. |
+| `trackers` | object | The connected tracker accounts, by tracker (`anilist`, `mal`): `account` (`id` and `name`), `connection_id`, `connected_at`, the connection's status and, while a tracker asked MeManga to wait, `backoff_until`. May also hold `not_on_list`: linked series a sync did not find on the tracker's list, by media id, with the time of that read. Each record is removed when the series is found there, sent or unlinked, or another account is connected. Never exported. Missing until a tracker is connected. |
 
 ### Each series
 
@@ -283,7 +283,7 @@ history, so adding it again later continues where it was. `memanga remove
 |---|---|---|
 | `available_chapters` | list | The chapter list from the last check in the desktop app. Each item has `number`, `title`, `source`, `source_url`, `is_backup`, `url`, `group_ids` and `group_names`. Chapters of a blocked MangaDex group stay in the list when later checks of the same source leave them out, and are shown again when the group is unblocked. |
 | `new_chapters_available` | number | The number of new chapters shown on the series. |
-| `new_chapters` | list | The chapters counted in `new_chapters_available`, each with `number` and `group_ids`. A chapter is removed when downloaded; chapters of a blocked group are left out of the displayed count. |
+| `new_chapters` | list | The chapters counted in `new_chapters_available`, each with its `number` and `group_ids`. A chapter is removed when downloaded, and is not counted once read elsewhere or while its group is blocked. |
 | `catalogue_baseline` | number | The highest chapter number the sources have shown that was not held back. MeManga compares new chapters with it to recognise suspicious jumps. |
 
 **Problems and holds**

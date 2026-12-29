@@ -220,6 +220,11 @@ def _done(title, number, task_id=None):
             "chapter": number, "path": ""}
 
 
+def _finish(controller, title, number, task_id=None):
+    controller.state.add_downloaded_chapter(title, number)
+    controller.batches.on_download_complete(_done(title, number, task_id))
+
+
 def test_auto_badge_clears_after_batch_finishes(controller, sample_manga, queued):
     manga = {**sample_manga, "mode": "auto"}
     title = manga["title"]
@@ -228,9 +233,9 @@ def test_auto_badge_clears_after_batch_finishes(controller, sample_manga, queued
     assert queued == ["1", "2"]
     state = controller.state
     assert state.get_new_chapters(title) == 2
-    controller.batches.on_download_complete(_done(title, "1"))
+    _finish(controller, title, "1")
     assert state.get_new_chapters(title) == 1
-    controller.batches.on_download_complete(_done(title, "2"))
+    _finish(controller, title, "2")
     assert state.get_new_chapters(title) == 0
 
 
@@ -239,7 +244,7 @@ def test_auto_badge_keeps_failed_batch_count(controller, sample_manga, queued):
     title = manga["title"]
     controller.config.set("manga", [manga])
     _complete(controller, {"results": [_result(manga, "1", "2")]})
-    controller.batches.on_download_complete(_done(title, "1"))
+    _finish(controller, title, "1")
     controller.batches.on_download_error({"title": title, "chapter": "2",
                                           "task_id": f"{title}:2", "error": "boom"})
     assert controller.state.get_new_chapters(title) == 1
@@ -253,7 +258,7 @@ def test_auto_badge_accounts_for_skipped_downloaded_chapters(controller, sample_
     _complete(controller, {"results": [_result(manga, "1", "2")]})
     assert queued == ["2"]
     assert controller.state.get_new_chapters(title) == 1
-    controller.batches.on_download_complete(_done(title, "2"))
+    _finish(controller, title, "2")
     assert controller.state.get_new_chapters(title) == 0
 
 
@@ -273,7 +278,7 @@ def test_overlapping_duplicate_check_waits_for_original_terminal_event(controlle
     batches = controller.new_chapters._new_chapter_batches
     assert batches[title]["pending"] == {task_id}
     # The original download's terminal event still owns and settles it.
-    controller.batches.on_download_complete(_done(title, "1"))
+    _finish(controller, title, "1")
     assert controller.state.get_new_chapters(title) == 0
     assert title not in batches
 
@@ -285,8 +290,7 @@ def test_immediate_terminal_event_settles_pre_registered_task(controller, sample
     controller.config.set("manga", [manga])
 
     def complete_immediately(**kw):
-        controller.batches.on_download_complete(
-            _done(title, str(kw["chapter"].number), task_id))
+        _finish(controller, title, str(kw["chapter"].number), task_id)
         return task_id
 
     controller.worker.download_chapter = complete_immediately
@@ -301,9 +305,9 @@ def test_unrelated_same_title_completion_does_not_consume_batch(controller, samp
     title = manga["title"]
     controller.config.set("manga", [manga])
     _complete(controller, {"results": [_result(manga, "1")]})
-    controller.batches.on_download_complete(_done(title, "99", f"manual-{title}:99"))
+    _finish(controller, title, "99", f"manual-{title}:99")
     assert controller.state.get_new_chapters(title) == 1
-    controller.batches.on_download_complete(_done(title, "1"))
+    _finish(controller, title, "1")
     assert controller.state.get_new_chapters(title) == 0
 
 
