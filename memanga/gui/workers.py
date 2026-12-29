@@ -431,6 +431,7 @@ class BackgroundWorker:
     def __init__(self, event_bus: EventBus):
         self._events = event_bus
         self._pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="memanga-worker")
+        self._send_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="kindle-send")
         # Chapter downloads run on their own pool, sized for the highest
         # limit: a started chapter never waits for a thread, and checks,
         # searches and other work on `_pool` never wait for downloads.
@@ -519,6 +520,7 @@ class BackgroundWorker:
         """Clean up the thread pool."""
         self._shutdown = True
         self._pool.shutdown(wait=False)
+        self._send_pool.shutdown(wait=False)
         # Running chapters finish as before; nothing queued starts.
         self._download_pool.shutdown(wait=False)
         # No source reopens after this.
@@ -572,9 +574,9 @@ class BackgroundWorker:
                 return None
         return thread
 
-    def _submit_writer(self, fn, *args, listing=False):
-        """Run ``fn(*args)`` on the shared pool as a job that may write
-        state or config; returns its future, or None when refused.
+    def _submit_writer(self, fn, *args, listing=False, pool=None):
+        """Run ``fn(*args)`` on ``pool`` (the shared one) as a job that may
+        write state or config; returns its future, or None when refused.
 
         Counted under `_lock` from submission until the job has ended, in
         its own thread after everything it published (so closing can wait
@@ -591,7 +593,7 @@ class BackgroundWorker:
             if listing:
                 self._listings += 1
             try:
-                future = self._pool.submit(self._run_writer, fn, args, listing)
+                future = (pool or self._pool).submit(self._run_writer, fn, args, listing)
             except RuntimeError:
                 self._writer_jobs -= 1
                 if listing:
@@ -1240,7 +1242,7 @@ class BackgroundWorker:
             return None
         return self._submit_writer(self._run_send_pending, manga, number,
                                    state, kindle_cfg, delete_after_send,
-                                   app_password)
+                                   app_password, pool=self._send_pool)
 
     def _run_send_pending(self, manga, number, state, kindle_cfg,
                           delete_after_send, app_password=None):
