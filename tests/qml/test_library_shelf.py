@@ -326,6 +326,7 @@ def test_badges(page, quick_window, named_items, assert_quiet):
 # 7
 def test_filter_field_no_matches_and_clear(qtbot, page, quick_window, shelf, find, named_items,
                                            assert_quiet):
+    shelf._filter_timer.setInterval(60_000)
     _activate(qtbot, quick_window)
     field = find(page, "shelfFilter")
     field.forceActiveFocus()
