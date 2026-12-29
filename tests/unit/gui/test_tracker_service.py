@@ -345,9 +345,10 @@ def test_nothing_to_send_queues_nothing(folder, monkeypatch):
     monkeypatch.setattr(sync, "mark_finished", record)
     assert f.finish("Plain", "1") is False  # not linked: the engine is not asked
     assert asked == []
-    assert f.finish("Reading", "41") is False  # at or below the tracker
+    f.state.mark_chapter_read("Reading", "44")
+    assert f.finish("Reading", "41") is False
     assert f.finish("Reading", "Extra") is False  # no chapter number
-    assert asked == ["Reading", "Reading"]
+    assert asked == ["Reading"] * 2
     assert f.svc._thread is None and f.remote.calls == []
 
 
