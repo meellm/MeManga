@@ -31,7 +31,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import yaml
 
 from . import __version__
-from .config import (AppPasswordError, app_password_override, get_app_password,
+from .config import (AppPasswordError, app_password_override,
                      stored_app_password)
 from .cron import WINDOWS_TASK_NAME, console_output_kwargs, is_managed_line
 from .email_settings import EmailSettings
@@ -529,7 +529,9 @@ def check_smtp(config, state=None, live: bool = False) -> CheckResult:
     if not live:
         return CheckResult("smtp", SKIP, "Login test not run; pass --smtp to try it", details)
     sender = email.sender_email
-    password = get_app_password(config)
+    password, unread = stored_app_password(config)
+    if sender and unread:
+        return CheckResult("smtp", FAIL, PASSWORD_UNREAD, details)
     if not sender or not password:
         return CheckResult("smtp", FAIL,
                            "Sender email and app password are required for the login test", details)

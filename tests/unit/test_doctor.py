@@ -431,7 +431,7 @@ class TestEmailAndKeyring:
 class TestSmtp:
     def _email_config(self, config, monkeypatch, password="secret-pw"):
         config.set("email.sender_email", "me@gmail.com")
-        monkeypatch.setattr(doctor, "get_app_password", lambda cfg: password)
+        monkeypatch.setattr(doctor, "stored_app_password", lambda cfg: (password, False))
 
     def test_skipped_unless_live(self, config, monkeypatch):
         def boom(*a, **k):
@@ -510,7 +510,7 @@ class TestSmtp:
         assert "did not respond within 7 seconds" in result.message
 
     def test_missing_credentials_fail_without_network(self, config, monkeypatch):
-        monkeypatch.setattr(doctor, "get_app_password", lambda cfg: "")
+        monkeypatch.setattr(doctor, "stored_app_password", lambda cfg: ("", False))
         monkeypatch.setattr(doctor, "_smtp_login", lambda *a, **k: pytest.fail("network"))
         assert doctor.check_smtp(config, live=True).status == doctor.FAIL
 
