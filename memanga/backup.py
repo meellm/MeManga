@@ -258,6 +258,7 @@ _STATE_FIELD_CHECKS: Dict[str, Tuple[str, Callable[[Any], bool]]] = {
     "downloaded": ("a list of chapter numbers", _is_label_list),
     "read_chapters": ("a list of chapter numbers", _is_label_list),
     "external_chapters": ("a list of chapter numbers", _is_label_list),
+    "unread_chapters": ("a list of chapter numbers", _is_label_list),
     "available_chapters": ("a list of objects", _is_record_list),
     "new_chapters": ("a list of objects", _is_record_list),
     "failed_chapters": ("an object", lambda v: isinstance(v, dict)),
@@ -511,6 +512,9 @@ def merge_manga_state(local: Dict[str, Any], imported: Dict[str, Any]) -> Dict[s
     upto = [v for v in (valid_progress(local.get("read_elsewhere_upto")),
                         valid_progress(imported.get("read_elsewhere_upto")))
             if v is not None]
+    if "unread_chapters" in merged:
+        merged["unread_chapters"] = _merge_unique_chapters(
+            local.get("unread_chapters"), imported.get("unread_chapters"))
     if upto:
         merged["read_elsewhere_upto"] = max(upto)
         mark_read_elsewhere(merged, covered(local) | covered(imported))

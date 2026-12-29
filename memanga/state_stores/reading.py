@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
+from ..trackers.mapping import read_elsewhere_marks
 from ._base import StateDomain, snapshot
 
 
@@ -123,16 +124,21 @@ class ReadingStore(StateDomain):
     def unmark_read(self, manga_title: str, chapter) -> None:
         """Make `chapter` unread: remove it from the per-manga read set and
         from the chapters read elsewhere (no-op if in neither). The
-        progress a tracker reported stays."""
+        progress a tracker reported stays, and does not mark it again."""
         with self._backend._locked() as data:
             entry = data.get("manga", {}).get(manga_title)
             if not entry:
                 return
             ch = str(chapter)
-            for key in ("read_chapters", "external_chapters"):
-                if ch in (entry.get(key) or []):
-                    entry[key].remove(ch)
-                    self._backend._mark_dirty()
+            marked = [key for key in ("read_chapters", "external_chapters")
+                      if ch in (entry.get(key) or [])]
+            for key in marked:
+                entry[key].remove(ch)
+            if marked and read_elsewhere_marks(
+                    entry.get("read_elsewhere_upto"), [ch], entry.get("unread_chapters") or []):
+                entry["unread_chapters"] = [*(entry.get("unread_chapters") or []), ch]
+            if marked:
+                self._backend._mark_dirty()
 
     def is_read(self, manga_title: str, chapter) -> bool:
         """Whether `chapter` is in the per-manga read set."""

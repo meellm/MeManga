@@ -12,8 +12,8 @@ def not_read(state: Any, manga: Any, chapters: Iterable[Any]) -> List[Any]:
     """The ``chapters`` of a check without those read already: read
     here, marked read elsewhere, below the "I'm on chapter N" the series was
     added with, or reached by a tracker's progress and not in the chapter
-    list yet. A listed one that the progress reaches and that has no mark was
-    marked unread by hand."""
+    list yet. One marked unread by hand is not read, nor is a listed one that
+    the progress reaches and that has no mark."""
     title = manga.get("title", "")
     chapters = list(chapters)
     listed = {
@@ -28,6 +28,7 @@ def not_read(state: Any, manga: Any, chapters: Iterable[Any]) -> List[Any]:
                 for chapter in chapters
                 if str(chapter.number) not in listed
             ],
+            state.library.get_marked_unread(title),
         )
     )
     stated = chapter_value(manga.get("external_threshold"))

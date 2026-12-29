@@ -495,6 +495,7 @@ class TestValidateBackupContents:
         ("downloaded", [True]),
         ("read_chapters", [None]),
         ("external_chapters", {}),
+        ("unread_chapters", 5),
         ("available_chapters", [1]),
         ("new_chapters", ["4"]),
         ("failed_chapters", []),
@@ -645,6 +646,15 @@ class TestTrackerBackups:
                                         merge_existing_downloaded=True)
         assert state.get_read_counts("A") == (11, 20)
         assert not state.is_external_chapter("A", "3")
+
+    def test_one_marked_unread_before_it_is_listed_stays_so_after_an_import(self):
+        local = {"read_elsewhere_upto": 9, "unread_chapters": ["4"]}
+        imported = {"unread_chapters": ["8"],
+                    "available_chapters": [{"number": n} for n in ("4", "7", "8")]}
+        merged = merge_manga_state(local, imported)
+        assert merged["unread_chapters"] == ["4", "8"]
+        assert merged["external_chapters"] == ["7"]
+        assert "unread_chapters" not in merge_manga_state({}, {})
 
     def test_the_app_still_reads_a_file_with_entries_of_another_shape(self):
         odd = {"A": None, "B": {"read_elsewhere_upto": 2, "available_chapters": 5,
