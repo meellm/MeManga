@@ -102,7 +102,10 @@ class NewChapters:
         """Walk cached chapters and mark anything below the user's stated
         "I'm on chapter N" as external (read elsewhere). Bumps last_chapter
         so future check_for_updates calls don't surface the same chapters as
-        new. Returns True if config was mutated (sentinel popped).
+        new. The sentinel stays until the source lists chapter N itself: the
+        ones it adds before that were read elsewhere too. How far the marks
+        went is kept beside it, so one undone by hand stays undone. Returns
+        True if config was mutated.
         """
         title = manga.get("title", "")
         try:
@@ -113,13 +116,17 @@ class NewChapters:
             return True
 
         state = self._state_of()
+        marked_to = chapter_value(manga.get("external_threshold_marked"))
+        seen = float("-inf") if marked_to is None else marked_to
         marked_max = None
+        reached = False
         for c in all_chapters:
             try:
                 num_f = float(c.number)
             except (ValueError, TypeError):
                 continue
-            if num_f < threshold:
+            reached = reached or num_f >= threshold
+            if seen < num_f < threshold:
                 state.mark_external_chapter(title, c.number)
                 if marked_max is None or num_f > marked_max:
                     marked_max = num_f
@@ -128,19 +135,22 @@ class NewChapters:
         # Format as int when whole-numbered ("47" not "47.0") to match how
         # chapter numbers come back from scrapers.
         if marked_max is not None:
-            state.set_last_chapter(title, format_chapter_value(marked_max))
+            if marked_to is None or marked_max > chapter_sort_key(state.get_last_chapter(title)):
+                state.set_last_chapter(title, format_chapter_value(marked_max))
+            for entry in self._config_of().get("manga", []):
+                if entry.get("title") == title:
+                    entry["external_threshold_marked"] = format_chapter_value(marked_max)
 
-        # One-shot: pop the sentinel from config so we don't redo this on
-        # every subsequent check.
-        return self.pop_external_threshold(title)
+        popped = reached and self.pop_external_threshold(title)
+        return popped or marked_max is not None
 
     def pop_external_threshold(self, title: str) -> bool:
         manga_list = self._config_of().get("manga", [])
         mutated = False
         for entry in manga_list:
             if entry.get("title") == title and "external_threshold" in entry:
-                entry.pop("external_threshold", None)
-                entry.pop("external_threshold_attempts", None)
+                for key in ("", "_attempts", "_marked"):
+                    entry.pop(f"external_threshold{key}", None)
                 mutated = True
         return mutated
 
@@ -150,7 +160,8 @@ class NewChapters:
         Returns True if the config was mutated (caller should save).
         After 2 failed attempts (i.e. checks where the scraper returned
         no chapters), pops the sentinel so we don't keep retrying a
-        permanently-broken source.
+        permanently-broken source. A source that has listed chapters before
+        N is not one.
         """
         if not title:
             return False
@@ -158,6 +169,8 @@ class NewChapters:
         for entry in manga_list:
             if entry.get("title") != title or "external_threshold" not in entry:
                 continue
+            if "external_threshold_marked" in entry:
+                return False
             attempts = int(entry.get("external_threshold_attempts", 0)) + 1
             if attempts >= 2:
                 entry.pop("external_threshold", None)
