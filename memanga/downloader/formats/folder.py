@@ -1,11 +1,27 @@
 """Image-folder writer (jpg, png, webp output formats)."""
 
+from contextlib import suppress
 from pathlib import Path
 from typing import List
 
 from ...image_limits import open_image
 from ..errors import DownloaderError
 from .images import WEBP_MAX_SIDE, _fit_jpeg, _to_rgb
+
+
+def _drop_former_page(saved: Path) -> None:
+    """Remove what an earlier save of a WebP chapter left for this page,
+    when the page was over WEBP_MAX_SIDE then and is not now, or the other
+    way round. A PNG that fits in WebP is from a chapter saved as PNG."""
+    if saved.suffix == ".png":
+        saved.with_suffix(".webp").unlink(missing_ok=True)
+        return
+    former = saved.with_suffix(".png")
+    with suppress(OSError, ValueError):
+        with open_image(former) as img:
+            too_large = max(img.size) > WEBP_MAX_SIDE
+        if too_large:
+            former.unlink()
 
 
 def _images_to_folder(image_paths: List[Path], output_dir: Path, img_format: str):
@@ -41,5 +57,7 @@ def _images_to_folder(image_paths: List[Path], output_dir: Path, img_format: str
                 _fit_jpeg(img, Path(img_path).name)
             out_path = output_dir / f"{i:03d}{ext}"
             img.save(out_path, format=pil_format, **save_kwargs)
+            if img_format == "webp":
+                _drop_former_page(out_path)
         finally:
             img.close()
