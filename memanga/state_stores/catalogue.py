@@ -30,7 +30,7 @@ class CatalogueStore(StateDomain):
         ``chapters`` is the primary source's list; None, if it did not
         answer, keeps the one saved before. Where that has no chapter of a
         number, the one in ``found_on_backup`` is listed, then one saved
-        from a backup before, as long as its address is in ``backups``.
+        from a backup before; both only from an address in ``backups``.
         """
         hidden = set(self._backend.hidden_groups())
         with self._backend._locked() as data:
@@ -56,7 +56,7 @@ class CatalogueStore(StateDomain):
                        for chapter in (of_primary if chapters is None else chapters)}
             listed = without_groups(of_primary, hidden) if chapters is None else list(chapters)
             for more in (
-                    found_on_backup,
+                    [new for new in found_on_backup if new.get("source_url") in backups],
                     [old for old in saved
                      if old.get("is_backup") and old.get("source_url") in backups],
                     [old for old in of_primary

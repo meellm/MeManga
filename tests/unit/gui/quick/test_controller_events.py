@@ -371,7 +371,8 @@ def _listed(state):
 
 
 def test_a_chapter_only_the_backup_has_is_listed(controller, state):
-    controller.on_check_complete({"results": [_with_backup(new=(3,), listed=(1, 2))], "errors": []})
+    for _ in range(2):
+        controller.on_check_complete({"results": [_with_backup(new=(3,), listed=(1, 2))], "errors": []})
     expected = [("1", "s", False), ("2", "s", False), ("3", "https://b.test/m", True)]
     assert (_listed(state), state.get_new_chapters("M")) == (expected, 1)
     assert state.get_available_chapters("M")[2]["url"] == "https://b.test/m/3"
@@ -396,6 +397,25 @@ def test_the_rows_of_a_replaced_backup_go_while_the_primary_is_down(controller, 
     controller.on_check_complete({"results": [_with_backup(new=(3,), listed=(1, 2))], "errors": []})
     controller.on_check_complete({"results": [_with_backup(backup="https://c.test/m")], "errors": []})
     assert _listed(state) == [("1", "s", False), ("2", "s", False)]
+
+
+def test_a_late_check_goes_by_the_sources_saved_now(controller, config, state):
+    late = _with_backup(new=(4,))
+    now = _with_backup(new=(3,), listed=(1, 2), backup="https://c.test/m")
+    config.set("manga", [now["manga"]])
+    for result in (now, late):
+        controller.on_check_complete({"results": [result], "errors": [], "request_id": 4})
+    assert _listed(state) == [("1", "s", False), ("2", "s", False), ("3", "https://c.test/m", True)]
+
+
+def test_a_backup_made_the_primary_keeps_its_rows_while_it_is_down(controller, config, state):
+    before = _with_backup(new=(3,), listed=(1, 2))
+    controller.on_check_complete({"results": [before], "errors": []})
+    swapped = {**before["manga"], "sources": before["manga"]["sources"][::-1]}
+    config.set("manga", [swapped])
+    controller.on_check_complete({"results": [{"manga": swapped, "chapters": [], "all_chapters": []}],
+                                  "errors": []})
+    assert [number for number, _url, _backup in _listed(state)] == ["1", "2", "3"]
 
 
 def test_the_chapter_i_am_on_waits_for_the_primary(controller, config, state):

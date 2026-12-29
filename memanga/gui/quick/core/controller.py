@@ -259,6 +259,13 @@ class AppController(QObject):
         from ....scrapers.mangadex import removed_group_ids
         return removed_group_ids(self.config)
 
+    def _sources_now(self, manga) -> list:
+        """The addresses of a checked series' sources, the primary first, as
+        saved now: they can be edited while a check runs."""
+        saved = next((m for m in self.config.get("manga", [])
+                      if m.get("title") == manga.get("title")), manga)
+        return [source["url"] for source in _get_sources_from_manga(saved)]
+
     def _handle_check_complete(self, data) -> None:
         if self.closing:
             # A result left over from before the stop: nothing is queued,
@@ -285,7 +292,7 @@ class AppController(QObject):
             self.state.set_available_chapters(
                 title, [_listed_entry(c) for c in all_chapters] or None,
                 [_listed_entry(c) for c in on_backup],
-                [s["url"] for s in _get_sources_from_manga(manga)[1:]])
+                self._sources_now(manga)[1 if all_chapters else 0:])
 
             # Resolve "I'm on chapter N" onboarding sentinel. Done after
             # caching available_chapters so we always have something to walk.
