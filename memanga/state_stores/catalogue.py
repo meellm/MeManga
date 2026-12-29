@@ -150,14 +150,16 @@ class CatalogueStore(StateDomain):
 
     def get_new_count(self, manga_title: str) -> int:
         """Get the number of new chapters available: those a check counted,
-        less the ones downloaded or read elsewhere since and those of
+        less the ones downloaded or read, here or elsewhere, and those of
         ``hidden_groups``. A bare number is given as it is."""
         hidden = self._backend.hidden_groups()
         with self._backend._locked() as data:
             entry = data.get("manga", {}).get(manga_title) or {}
             if entry.get("new_chapters") is None:
                 return entry.get("new_chapters_available", 0)
-            settled = {*entry.get("downloaded", []), *entry.get("external_chapters", [])}
+            settled = {
+                number for key in ("downloaded", "external_chapters", "read_chapters")
+                for number in entry.get(key) or []}
             counted = without_groups(entry["new_chapters"], hidden)
             return sum(chapter["number"] not in settled for chapter in counted)
 

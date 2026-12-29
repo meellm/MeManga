@@ -975,6 +975,16 @@ class TestReadCounts:
         state.library.raise_read_elsewhere_upto("T", upto)
         assert state.get_new_chapters("T") == new
 
+    def test_a_new_chapter_read_here_leaves_the_badge(self, state):
+        state.set_new_chapters("A", 3, [{"number": str(n), "group_ids": []} for n in (1, 2, 3)])
+        state.mark_chapter_read("A", "2")
+        assert state.get_new_chapters("A") == 2
+        state.add_downloaded_chapter("A", "2")
+        assert state.get_new_chapters("A") == 2
+        state.mark_chapter_read("A", "1")
+        state.unmark_chapter_read("A", "1")
+        assert state.get_new_chapters("A") == 2
+
     def test_a_find_keeps_the_new_chapters_of_a_hidden_group(self, state):
         state.set_new_chapters("T", 3, [{"number": n, "group_ids": ["b"] if n < "4" else ["a"]} for n in "234"])
         state.hidden_groups = lambda: {"b"}
