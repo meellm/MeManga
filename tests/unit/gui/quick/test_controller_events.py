@@ -539,5 +539,10 @@ def test_a_place_in_a_blocked_chapter_is_not_resumed(controller, state, config, 
     for available in (chapters, chapters[3:]):
         state.set_available_chapters("A", available)
         assert place() == ("", ("reader", "4"), "Start reading", "")
+    if saved:
+        state.set_available_chapters("A", [{"number": "3", "group_ids": ["kept"]}, *chapters[3:]])
+        state.mark_chapter_read("A", "4")
+        state.mark_chapter_read("A", "5")
+        assert place()[1] == ("reader", "4"), "not the saved copy of 3"
     config.set("mangadex.removed_group_ids", [])
     assert place() == ("3", ("reader", "3"), "Resume reading", "3")

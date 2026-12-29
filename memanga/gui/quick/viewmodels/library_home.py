@@ -139,10 +139,11 @@ def resume_target(manga: dict, state, chapter: str = "",
     else, with all of them read, the lowest downloaded or listed chapter;
     else the series page."""
     title = _title(manga)
+    hidden = state.get_hidden_chapters(title)
     listed = {}
     if read_online is not None:
         for entry in state.get_listed_chapters(title) or []:
-            if isinstance(entry, dict) and str(entry.get("number", "")):
+            if isinstance(entry, dict) and str(entry.get("number", "")) not in {"", *hidden}:
                 listed[str(entry["number"])] = entry
 
     def online(num: str) -> bool:
@@ -152,7 +153,6 @@ def resume_target(manga: dict, state, chapter: str = "",
         if state.is_chapter_downloaded(title, chapter) or online(chapter):
             return "reader", chapter
         return "detail", ""
-    hidden = state.get_hidden_chapters(title)
     downloaded = [str(c) for c in state.get_downloaded_chapters(title) or []
                   if str(c) not in hidden]
     read = {str(c) for chapters in (state.get_read_chapters(title),
