@@ -135,8 +135,9 @@ def resume_target(manga: dict, state, chapter: str = "",
     """Where resuming ``chapter`` goes: ("reader", chapter) when it is on
     disk or can be read online (``read_online``, the seam), else ("detail",
     ""). Without a chapter (no reading position): the lowest downloaded
-    chapter not read yet (the lowest when all are read); else, read online, the first unread listed chapter (the first
-    listed when all are read); else the series page."""
+    chapter not read yet; else the first unread listed one, read online;
+    else, with all of them read, the lowest downloaded or listed chapter;
+    else the series page."""
     title = _title(manga)
     listed = {}
     if read_online is not None:
@@ -157,13 +158,9 @@ def resume_target(manga: dict, state, chapter: str = "",
     read = {str(c) for chapters in (state.get_read_chapters(title),
                                     state.get_external_chapters(title))
             for c in chapters or []}
-    if downloaded:
-        unread = [num for num in downloaded if num not in read]
-        return "reader", min(unread or downloaded, key=chapter_order_key)
-    if listed:
-        numbers = sorted(listed, key=chapter_order_key)
-        first = next((num for num in numbers if num not in read), numbers[0])
-        if online(first):
+    for numbers in (set(downloaded) - read, set(listed) - read, downloaded, listed):
+        first = min(numbers, key=chapter_order_key, default="")
+        if first in downloaded or online(first):
             return "reader", first
     return "detail", ""
 

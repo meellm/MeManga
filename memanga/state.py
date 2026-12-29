@@ -777,10 +777,6 @@ class State:
         """See :meth:`CatalogueStore.get_new_count`."""
         return self.catalogue.get_new_count(manga_title)
 
-    def clear_new_chapters(self, manga_title: str) -> None:
-        """See :meth:`CatalogueStore.clear_new_count`."""
-        self.catalogue.clear_new_count(manga_title)
-
     def decrement_new_chapters(self, manga_title: str) -> None:
         """See :meth:`CatalogueStore.decrement_new_count`."""
         self.catalogue.decrement_new_count(manga_title)

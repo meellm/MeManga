@@ -130,13 +130,13 @@ def test_manual_mode_decrements_by_one_and_never_below_zero(controller, new):
     assert controller.state.get_new_chapters(TITLE) == 0
 
 
-def test_auto_mode_without_a_batch_clears_on_success_only(controller, new):
+def test_auto_mode_without_a_batch_takes_off_the_saved_one(controller, new):
     _library(controller)
     controller.state.set_new_chapters(TITLE, 3)
     new.settle_new_chapter_download(TITLE, "M:1", failed=True)
     assert controller.state.get_new_chapters(TITLE) == 3
     new.settle_new_chapter_download(TITLE, "M:1", failed=False)
-    assert controller.state.get_new_chapters(TITLE) == 0
+    assert controller.state.get_new_chapters(TITLE) == 2
 
 
 def test_an_empty_title_changes_nothing(controller, new):

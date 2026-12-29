@@ -72,6 +72,7 @@ class LibraryStore(StateDomain):
             if entry.get("new_chapters"):
                 entry["new_chapters"] = [
                     c for c in entry["new_chapters"] if c.get("number") != chapter_str]
+                entry["new_chapters_available"] = len(entry["new_chapters"])
             entry["last_chapter"] = chapter_str
             entry["last_updated"] = datetime.now().isoformat()
             self._backend._mark_dirty()

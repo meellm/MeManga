@@ -324,6 +324,21 @@ class TestMergeMangaState:
         assert merged["reading_progress"]["last_chapter"] == "5"
         assert merged["new_chapters_available"] == 4
 
+    @pytest.mark.parametrize("local, imported, expected", [
+        ((1, "2"), (2, "34"), (3, "234")),
+        ((1, "2"), (4, None), (1, "2")),
+        ((3, None), (2, "34"), (3, None)),
+        ((0, None), (2, "34"), (2, "34")),
+        ((1, None), (4, None), (4, None)),
+    ])
+    def test_the_merged_badge_names_its_chapters(self, local, imported, expected):
+        def entry(count, numbers):
+            named = {} if numbers is None else {"new_chapters": [{"number": n} for n in numbers]}
+            return {"new_chapters_available": count, **named}
+
+        merged = merge_manga_state(entry(*local), entry(*imported))
+        assert {k: v for k, v in merged.items() if k.startswith("new_")} == entry(*expected)
+
     def test_merge_backup_state_adds_new_titles(self):
         merged = merge_backup_state(
             {"Local": {"downloaded": ["1"]}},

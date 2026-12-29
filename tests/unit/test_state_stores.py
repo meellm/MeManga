@@ -82,7 +82,6 @@ WRAPPERS = {
     # state.catalogue
     "set_new_chapters": ("catalogue", "set_new_count"),
     "get_new_chapters": ("catalogue", "get_new_count"),
-    "clear_new_chapters": ("catalogue", "clear_new_count"),
     "decrement_new_chapters": ("catalogue", "decrement_new_count"),
     "set_available_chapters": ("catalogue", "set_available"),
     "get_available_chapters": ("catalogue", "get_available"),
@@ -640,7 +639,7 @@ class TestCliFlow:
         state.backups.clear_pending(t, "11")
         state.activity.add_download(t, "11", "pdf", "c11.pdf", 1, source="backup.test",
                                     from_backup=True, partial=True)
-        state.catalogue.clear_new_count(t)
+        state.catalogue.set_new_count(t, 0)
         state.source_health.update("src.test", True, latency_ms=300)
 
         s = _reload(state)
@@ -971,6 +970,25 @@ class TestReadCounts:
         assert state.get_new_chapters("T") == expected
         state.hidden_groups = tuple
         assert state.get_new_chapters("T") == 2 - len(saved), "unblocking brings it back"
+
+    @pytest.mark.parametrize("upto, new", [(2, 3), (3, 3), (4, 2), (6, 1), (9, 0)])
+    def test_the_new_chapters_read_elsewhere_later_leave_the_badge(self, state, upto, new):
+        """4 to 7 were found; 6 is downloaded, and 1, which was not new."""
+        state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 7)])
+        state.set_new_chapters("T", 4, [{"number": n} for n in _numbers(4, 7)])
+        for number in "61":
+            state.add_downloaded_chapter("T", number)
+            state.decrement_new_chapters("T")
+        state.library.raise_read_elsewhere_upto("T", upto)
+        assert state.get_new_chapters("T") == new
+
+    def test_a_find_keeps_the_new_chapters_of_a_hidden_group(self, state):
+        state.set_new_chapters("T", 3, [{"number": n, "group_ids": ["b"] if n < "4" else ["a"]} for n in "234"])
+        state.hidden_groups = lambda: {"b"}
+        state.set_new_chapters("T", 2, [{"number": "3"}, {"number": "5"}])
+        assert state.get_new_chapters("T") == 2
+        state.hidden_groups = tuple
+        assert state.get_new_chapters("T") == 3, "2 is back; 4 was not found again"
 
     def test_a_blocked_chapter_of_a_removed_source_is_not_listed(self, state):
         state.set_available_chapters("T", [

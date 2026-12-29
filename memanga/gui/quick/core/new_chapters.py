@@ -31,13 +31,8 @@ class NewChapters:
             return
 
         state = self._state_of()
-        if already_resolved > 0:
-            current = state.get_new_chapters(title)
-            remaining = max(0, current - int(already_resolved))
-            if remaining:
-                state.set_new_chapters(title, remaining)
-            else:
-                state.clear_new_chapters(title)
+        for _ in range(already_resolved):
+            state.decrement_new_chapters(title)
 
         accepted = set(task_ids)
         if not accepted:
@@ -69,16 +64,10 @@ class NewChapters:
                 return
 
             self._new_chapter_batches.pop(title, None)
-            if not state.get_new_chapters(title):
-                state.clear_new_chapters(title)
             return
 
-        # Non-batch fallback: manual downloads are one-offs; auto paths
-        # that bypass a registered batch keep the clear-on-success behavior.
-        if self.manga_mode(title) == "manual" and not failed:
+        if not failed:
             state.decrement_new_chapters(title)
-        elif not failed:
-            state.clear_new_chapters(title)
 
     def leave_out_read_elsewhere(self, check) -> None:
         """Take the chapters read elsewhere out of a library check's results:

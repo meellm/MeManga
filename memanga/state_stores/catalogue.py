@@ -127,43 +127,42 @@ class CatalogueStore(StateDomain):
     def set_new_count(
         self, manga_title: str, count: int, chapters: Optional[List[Dict[str, Any]]] = None
     ) -> None:
-        """Set the number of new chapters available for a manga, and with
-        ``chapters`` (number, group_ids) which ones those are."""
+        """Set the number of new chapters available for a manga, or with
+        ``chapters`` (number, group_ids) which ones those are. A check leaves
+        out those of ``hidden_groups``: the ones counted before stay."""
+        hidden = set(self._backend.hidden_groups())
         with self._backend._locked() as data:
             self._backend._ensure_manga_entry(manga_title)
             entry = data["manga"][manga_title]
-            entry["new_chapters_available"] = count
+            counted = entry.pop("new_chapters", None)
             if chapters is not None:
-                entry["new_chapters"] = snapshot(chapters)
+                found = {chapter["number"] for chapter in chapters}
+                entry["new_chapters"] = snapshot(chapters) + [
+                    chapter for chapter in without_groups(counted, ())
+                    if in_groups(chapter, hidden) and chapter["number"] not in found]
+                count = len(entry["new_chapters"])
+            entry["new_chapters_available"] = count
             self._backend._mark_dirty()
 
     def get_new_count(self, manga_title: str) -> int:
-        """Get the number of new chapters available, less those counted
-        before their translation group was in ``hidden_groups``."""
+        """Get the number of new chapters available: those counted, less the
+        ones downloaded or read elsewhere since and those of
+        ``hidden_groups``. A bare number is given as it is."""
         hidden = self._backend.hidden_groups()
         with self._backend._locked() as data:
             entry = data.get("manga", {}).get(manga_title) or {}
-            count = entry.get("new_chapters_available", 0)
-            counted = without_groups(entry.get("new_chapters"), ())
-            if count <= 0 or not hidden or not counted:
-                return count
+            if entry.get("new_chapters") is None:
+                return entry.get("new_chapters_available", 0)
             settled = {*entry.get("downloaded", []), *entry.get("external_chapters", [])}
-            left = [chapter for chapter in counted if chapter["number"] not in settled]
-            return max(0, count - len(left) + len(without_groups(left, hidden)))
-
-    def clear_new_count(self, manga_title: str) -> None:
-        """Clear the new chapters badge (e.g. after downloading)."""
-        with self._backend._locked() as data:
-            entry = data.get("manga", {}).get(manga_title, {})
-            if entry.get("new_chapters_available", 0) > 0:
-                entry["new_chapters_available"] = 0
-                self._backend._mark_dirty()
+            counted = without_groups(entry["new_chapters"], hidden)
+            return sum(chapter["number"] not in settled for chapter in counted)
 
     def decrement_new_count(self, manga_title: str) -> None:
-        """Decrement the new chapters badge by 1 (used by manual single downloads)."""
+        """Decrement the new chapters badge by 1 (used by manual single
+        downloads). Counted chapters leave it themselves, once downloaded."""
         with self._backend._locked() as data:
             entry = data.get("manga", {}).get(manga_title, {})
             current = entry.get("new_chapters_available", 0)
-            if current > 0:
+            if current > 0 and entry.get("new_chapters") is None:
                 entry["new_chapters_available"] = current - 1
                 self._backend._mark_dirty()

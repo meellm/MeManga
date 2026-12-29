@@ -501,6 +501,12 @@ def merge_manga_state(local: Dict[str, Any], imported: Dict[str, Any]) -> Dict[s
         local.get("new_chapters_available", 0),
         imported.get("new_chapters_available", 0),
     ) or 0
+    if "new_chapters" not in local and local.get("new_chapters_available"):
+        merged.pop("new_chapters", None)
+    elif "new_chapters" in merged:
+        merged["new_chapters"] = _merge_chapter_records(
+            local.get("new_chapters"), imported.get("new_chapters"))
+        merged["new_chapters_available"] = len(merged["new_chapters"])
 
     upto = [v for v in (valid_progress(local.get("read_elsewhere_upto")),
                         valid_progress(imported.get("read_elsewhere_upto")))
