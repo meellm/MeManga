@@ -36,6 +36,17 @@ def _extract_source(url: str) -> str:
     return netloc
 
 
+def source_name(item: Any) -> str:
+    """The domain of an item of a series' ``sources``: the one saved with
+    it, else the host of its address, as ``memanga add --backup`` saves the
+    address alone. "" for anything else."""
+    if isinstance(item, str):
+        return _extract_source(item)
+    if not isinstance(item, dict):
+        return ""
+    return str(item.get("source") or _extract_source(str(item.get("url") or "")))
+
+
 def _get_sources_from_manga(manga: Dict[str, Any]) -> List[Dict[str, str]]:
     """
     Get list of sources from manga config.
@@ -53,13 +64,12 @@ def _get_sources_from_manga(manga: Dict[str, Any]) -> List[Dict[str, str]]:
                     # Skip blank-URL entries — they'd crash downstream
                     # in get_chapters("") with no useful error.
                     continue
-                source = s.get("source") or _extract_source(url)
-                sources.append({"source": source, "url": url})
+                sources.append({"source": source_name(s), "url": url})
             elif isinstance(s, str):
                 if not s:
                     continue
                 # Just a URL string
-                sources.append({"source": _extract_source(s), "url": s})
+                sources.append({"source": source_name(s), "url": s})
         return sources
     
     # Old format: single source/url

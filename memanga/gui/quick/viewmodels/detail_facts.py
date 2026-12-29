@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any, Callable
 
 from ....chapters import chapter_value
+from ....downloader.sources import source_name
 from ....downloader.updates import DEFAULT_FALLBACK_DELAY_DAYS
 from ..core import strings
 from . import library_home
@@ -188,15 +189,12 @@ def status_pills(current: Any) -> list[dict]:
 
 
 def source_pair(manga: dict) -> tuple[str, str]:
-    """(primary, backup) source domains, as the widget series page reads
-    them: the first source (its URL when it names no domain), the second;
-    without a list, the entry's single source."""
+    """(primary, backup) source domains: the first two of the list;
+    without one, the entry's single source."""
     sources = manga.get("sources")
     if isinstance(sources, list) and sources:
-        first = sources[0] if isinstance(sources[0], dict) else {}
-        second = sources[1] if len(sources) > 1 and isinstance(sources[1], dict) else {}
-        primary = first.get("source", first.get("url", ""))
-        return str(primary or ""), str(second.get("source", "") or "")
+        primary, backup, *_ = [*map(source_name, sources), ""]
+        return primary, backup
     return str(manga.get("source", "") or ""), ""
 
 

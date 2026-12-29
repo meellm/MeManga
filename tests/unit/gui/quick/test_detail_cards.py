@@ -74,7 +74,9 @@ def _handler(vm, event):
 @pytest.mark.parametrize("manga, pair", [
     ({"sources": [{"source": "mangadex.org"}]}, ("mangadex.org", "")),
     ({"sources": [{"source": "a.org"}, {"source": "b.org"}]}, ("a.org", "b.org")),
-    ({"sources": [{"url": "https://a.org/x"}]}, ("https://a.org/x", "")),
+    ({"sources": [{"url": "https://a.org/x"}]}, ("a.org", "")),
+    ({"sources": [{"url": "https://a.org/x"}, {"url": "https://www.b.org/x"}]}, ("a.org", "b.org")),
+    ({"sources": ["https://a.org/x", None]}, ("a.org", "")),
     ({"source": "legacy.org"}, ("legacy.org", "")),
     ({}, ("", "")),
 ])

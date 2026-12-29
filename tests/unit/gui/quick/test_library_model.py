@@ -249,6 +249,8 @@ def test_source_role_is_the_first_source_then_the_single_one(state):
     assert _row(sourced, state)["source"] == "mangapill.com"
     assert _row({"title": "B", "source": "mangadex.org"}, state)["source"] == "mangadex.org"
     assert _row({"title": "C", "sources": []}, state)["source"] == ""
+    added = {"title": "D", "sources": [{"url": "https://www.a.org/x"}, {"url": "https://b.org/x"}]}
+    assert _row(added, state)["source"] == "a.org"
 
 
 @pytest.mark.parametrize("status, chapter", [("reading", "7"), ("plan", "7"),
