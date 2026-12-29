@@ -260,15 +260,15 @@ class AppController(QObject):
             title = manga.get("title", "")
             count = len(r["chapters"])
             if count > 0 and not correlated:
-                self.state.set_new_chapters(title, count)
+                self.state.set_new_chapters(title, count, [
+                    {"number": str(c.number), "group_ids": list(getattr(c, "group_ids", None) or [])}
+                    for c in r["chapters"]])
 
             # Cache the full chapter list from the primary source so the
             # Detail page can render every chapter as Read/Download without
             # re-scraping. Done for BOTH modes — lets users freely toggle
             # auto↔manual without losing visibility.
             all_chapters = r.get("all_chapters") or []
-            if all_chapters and (count == 0 or correlated):
-                self.new_chapters.settle_hidden(title)
             if all_chapters:
                 cached = [
                     {

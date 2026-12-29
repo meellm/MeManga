@@ -767,9 +767,11 @@ class State:
 
     # ── Available chapters, baseline, badges: state.catalogue ──────────
 
-    def set_new_chapters(self, manga_title: str, count: int) -> None:
+    def set_new_chapters(
+        self, manga_title: str, count: int, chapters: Optional[List[Dict[str, Any]]] = None
+    ) -> None:
         """See :meth:`CatalogueStore.set_new_count`."""
-        self.catalogue.set_new_count(manga_title, count)
+        self.catalogue.set_new_count(manga_title, count, chapters)
 
     def get_new_chapters(self, manga_title: str) -> int:
         """See :meth:`CatalogueStore.get_new_count`."""

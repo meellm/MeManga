@@ -188,6 +188,8 @@ def test_start_reading_opens_the_lowest_downloaded_chapter(state):
     for chapter in ("10", "2", "11"):
         state.add_downloaded_chapter("Akira", chapter)
     assert home.resume_target(manga, state) == ("reader", "2")
+    state.mark_chapter_read("Akira", "2")
+    assert home.resume_target(manga, state) == ("reader", "10"), "the first one not read"
 
 
 def test_continue_reads_online_when_it_can(state):

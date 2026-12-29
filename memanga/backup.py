@@ -259,6 +259,7 @@ _STATE_FIELD_CHECKS: Dict[str, Tuple[str, Callable[[Any], bool]]] = {
     "read_chapters": ("a list of chapter numbers", _is_label_list),
     "external_chapters": ("a list of chapter numbers", _is_label_list),
     "available_chapters": ("a list of objects", _is_record_list),
+    "new_chapters": ("a list of objects", _is_record_list),
     "failed_chapters": ("an object", lambda v: isinstance(v, dict)),
     "pending_backup": ("an object", lambda v: isinstance(v, dict)),
     "partial_chapters": ("an object", lambda v: isinstance(v, dict)),

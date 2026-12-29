@@ -281,8 +281,9 @@ history, so adding it again later continues where it was. `memanga remove
 
 | Field | Type | What it holds |
 |---|---|---|
-| `available_chapters` | list | The chapter list from the last check in the desktop app. Each item has `number`, `title`, `source`, `source_url`, `is_backup`, `url`, `group_ids` and `group_names`. An item may also have `kept: true`: a chapter listed before its MangaDex group was blocked, kept when later checks leave it out and shown again when the group is unblocked. |
+| `available_chapters` | list | The chapter list from the last check in the desktop app. Each item has `number`, `title`, `source`, `source_url`, `is_backup`, `url`, `group_ids` and `group_names`. Chapters of a blocked MangaDex group stay in the list when later checks of the same source leave them out, and are shown again when the group is unblocked. |
 | `new_chapters_available` | number | The number of new chapters shown on the series. |
+| `new_chapters` | list | The chapters counted in `new_chapters_available`, each with `number` and `group_ids`. A chapter is removed when downloaded; chapters of a blocked group are left out of the displayed count. |
 | `catalogue_baseline` | number | The highest chapter number the sources have shown that was not held back. MeManga compares new chapters with it to recognise suspicious jumps. |
 
 **Problems and holds**

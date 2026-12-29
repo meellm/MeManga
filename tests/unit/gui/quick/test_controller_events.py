@@ -503,6 +503,18 @@ def test_a_check_that_finds_nothing_brings_no_blocked_chapter_back(controller, s
     kept = [n for n in range(1, 6) if n not in blocked]
     controller.on_check_complete({"results": [{"manga": manga, "chapters": [], "all_chapters": listed(*kept)}]})
     assert state.get_new_chapters("M") == left
+    config.set("mangadex.removed_group_ids", [])
+    assert state.get_new_chapters("M") == 2, "unblocked before the next check"
+
+
+def test_a_blocked_chapter_found_on_a_backup_source_leaves_the_badge(controller, state, config):
+    manga = {"title": "M", "mode": "manual"}
+    config.set("manga", [manga])
+    first, second = (SimpleNamespace(number=n, url=f"https://example.test/{n}", group_ids=["gone"]) for n in "12")
+    controller.on_check_complete({"results": [{"manga": manga, "chapters": [second], "all_chapters": [first]}]})
+    assert state.get_new_chapters("M") == 1
+    config.set("mangadex.removed_group_ids", ["gone"])
+    assert state.get_new_chapters("M") == 0
 
 
 @pytest.mark.parametrize("saved", [False, True])
