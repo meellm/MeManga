@@ -41,7 +41,7 @@ from .config import (CONFIG_DIR_ENV, CONFIG_KEYS, AppPasswordError,
                      ConfigError, UnknownConfigKey, app_password_override,
                      config_key_spec, config_problems, default_config_dir,
                      default_root_moved, delivery_app_password,
-                     explicit_config_dir, get_app_password, parse_config_value,
+                     explicit_config_dir, parse_config_value,
                      plaintext_password_notice, saved_group_ids, set_app_password,
                      stored_app_password)
 from .cron import (CONTAINER_SCHEDULING_TEXT, ScheduleStatus, install_schedule,
@@ -2363,7 +2363,12 @@ def _config_get(args):
         return _config_error(f"unknown config key '{args.key}'; "
                              "see `memanga config get --help` for the keys")
     if spec.get("secret"):
-        print("****" if get_app_password(config) else "")
+        assert config is not None
+        password, unread = stored_app_password(config)
+        if unread:
+            return _config_error("the app password could not be read: the system keyring is "
+                                 "locked or did not answer. Unlock it and try again")
+        print("****" if password else "")
         return
     print(_config_value_text(config.get(args.key)))
 
@@ -2596,11 +2601,11 @@ def _send_test_document():
                 settings.sender_email,
                 settings.smtp_server,
                 settings.smtp_port,
-                get_app_password(config),
+                delivery_app_password(config),
                 timeout=settings.smtp_timeout,
                 smtp_tls=settings.smtp_tls,
             )
-    except EmailError as e:
+    except (EmailError, AppPasswordError) as e:
         return _error(f"[red]Test PDF not sent: {_esc(e)}[/red]")
     except (TypeError, ValueError) as e:
         return _error(f"[red]Test PDF not sent: invalid SMTP setting "
