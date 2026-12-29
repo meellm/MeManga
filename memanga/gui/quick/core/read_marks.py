@@ -99,7 +99,8 @@ def offer_mark_all(controller: Any, title: str, numbers: list[str],
 def offer_unmark(controller: Any, title: str, numbers: list[str],
                  after: Callable[[], None] | None = None) -> list[str]:
     """Mark ``numbers`` unread and offer Undo, which marks them read again,
-    here or elsewhere as they were; the trackers hear of neither.
+    here or elsewhere as they were, and forgets that they were marked
+    unread; the trackers hear of neither.
     ``after`` as in :func:`offer_mark_all`. Returns the chapters that were
     read."""
     state = controller.state
@@ -108,6 +109,7 @@ def offer_unmark(controller: Any, title: str, numbers: list[str],
     were_read = [str(n) for n in numbers if str(n) in here or str(n) in elsewhere]
     if not were_read:
         return []
+    before = state.library.get_marked_unread(title)
     unmark(controller, title, were_read)
     if after is not None:
         after()
@@ -117,6 +119,7 @@ def offer_unmark(controller: Any, title: str, numbers: list[str],
             state.mark_chapter_read(title, number)
         for number in elsewhere:
             state.mark_external_chapter(title, number)
+        state.reading.drop_unread_marks(title, [n for n in were_read if n not in before])
         _tell(controller, title, were_read)
         if after is not None:
             after()

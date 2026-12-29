@@ -291,6 +291,35 @@ def test_undo_puts_a_chapter_back_in_the_lists_it_was_in(
     assert trackers.finished == []
 
 
+def test_undo_forgets_the_unread_mark_of_its_own_action_only(make_vm, controller, trackers):
+    state = controller.state
+    state.library.raise_read_elsewhere_upto(TITLE, 4)
+    vm = make_vm(5)
+    vm.act("2", "markUnread")
+    vm.act("2", "markRead")
+    vm.act("3", "markUnread")
+    controller.toasts.act()
+    vm.act("2", "markUnread")
+    controller.toasts.act()
+    assert state.library.get_marked_unread(TITLE) == ["2"], "2 was read again, 3 never unread"
+    assert {vm.model.byKey(n)["mark"] for n in ("2", "3")} == {"read"}
+
+
+def test_a_backup_made_after_an_undo_does_not_undo_a_later_unread_mark(
+        make_vm, controller, trackers):
+    state = controller.state
+    state.library.raise_read_elsewhere_upto(TITLE, 4)
+    vm = make_vm(5)
+    vm.act("3", "markUnread")
+    controller.toasts.act()
+    backup = {TITLE: state.get_manga_state(TITLE)}
+    vm.act("3", "markUnread")
+    controller.toasts.leave()
+    state.merge_missing_manga_state(backup, merge_existing_downloaded=True)
+    vm.refresh()
+    assert vm.model.byKey("3")["mark"] == "unread"
+
+
 def test_marking_one_read_elsewhere_as_read_does_nothing(make_vm, controller, trackers):
     controller.state.mark_external_chapter(TITLE, "1")
     make_vm(2).act("1", "markRead")

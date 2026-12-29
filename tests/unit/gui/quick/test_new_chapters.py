@@ -118,6 +118,19 @@ def test_a_chapter_read_here_is_not_found_again(controller):
     assert controller.state.get_new_chapters(TITLE) == 2
 
 
+def test_one_a_tracker_reached_is_found_again_once_marked_unread(controller):
+    """Neither 5 nor 6 is in the chapter list: a backup source has them."""
+    _library(controller, "manual")
+    manga = controller.config.get("manga")[0]
+    state = controller.state
+    state.set_new_chapters(TITLE, 2, [{"number": "5"}, {"number": "6"}])
+    state.library.raise_read_elsewhere_upto(TITLE, 6)
+    state.unmark_chapter_read(TITLE, "6")
+    results = [{"manga": manga, "chapters": _chapters("5", "6", "7"), "all_chapters": []}]
+    controller._handle_check_complete({"results": results})
+    assert [c.number for c in results[0]["chapters"]] == ["6", "7"]
+
+
 def test_a_chapter_marked_unread_after_a_check_counts_again(controller):
     _library(controller, "manual")
     manga = controller.config.get("manga")[0]

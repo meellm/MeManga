@@ -20,7 +20,9 @@ MeManga three things are kept apart:
   imported or pulled: "chapters up to N were read elsewhere". It counts
   as progress, and each chapter becomes one of ``external_chapters``
   when it is first both listed and up to N. It never marks anything
-  downloaded.
+  downloaded;
+- ``unread_chapters``, those up to N marked unread by hand: N does not
+  mark them again when a source lists them later.
 
 A chapter label counts by its chapter value (``memanga.chapters``):
 "12.5" is chapter 12 for progress, "10 Part 1" is 10, and a label with no
@@ -285,12 +287,14 @@ def _listed(entry: Any) -> List[Any]:
 
 
 def covered(entry: Any) -> Set[str]:
-    """The listed chapters of a series' state ``entry`` that
-    ``read_elsewhere_upto`` reaches, read or not; none for an entry of
-    another shape, as an old file may hold."""
+    """The chapters of a series' state ``entry`` that
+    ``read_elsewhere_upto`` has nothing more to say about: the listed ones
+    it reaches, read or not, and those marked unread by hand. None for an
+    entry of another shape, as an old file may hold."""
     if not isinstance(entry, dict):
         return set()
-    return set(read_elsewhere_marks(entry.get("read_elsewhere_upto"), _listed(entry)))
+    reached = read_elsewhere_marks(entry.get("read_elsewhere_upto"), _listed(entry))
+    return {*reached, *map(str, _list(entry.get("unread_chapters")))}
 
 
 def mark_read_elsewhere(entry: Any, before: Set[str]) -> None:
