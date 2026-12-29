@@ -19,6 +19,7 @@ from ... import tracker_service
 from ...counts import plural
 from ...events import EventBus
 from ...workers import check_failed_outright, source_hold_message
+from ....downloader.sources import _get_sources_from_manga
 from ....perf import timed
 from ..seams.primary_swap import PrimarySwap
 from ..seams.undo import Undo
@@ -39,6 +40,20 @@ SHUTDOWN_WAIT_S = 10.0
 SHUTDOWN_STEP_S = 0.05
 DRAIN_ROUNDS = 20
 FLUSH_MS = 5000
+
+
+def _listed_entry(chapter: Any) -> dict:
+    """A chapter a check found, as the state keeps it."""
+    return {
+        "number": chapter.number,
+        "title": getattr(chapter, "title", "") or "",
+        "source": getattr(chapter, "source", ""),
+        "source_url": getattr(chapter, "source_url", ""),
+        "is_backup": getattr(chapter, "is_backup", False),
+        "url": chapter.url,
+        "group_ids": getattr(chapter, "group_ids", []),
+        "group_names": getattr(chapter, "group_names", []),
+    }
 
 
 class EventPump(QObject):
@@ -244,6 +259,13 @@ class AppController(QObject):
         from ....scrapers.mangadex import removed_group_ids
         return removed_group_ids(self.config)
 
+    def _sources_now(self, manga) -> set:
+        """The addresses of a checked series' sources as saved now: they
+        can be edited or swapped while a check runs."""
+        saved = next((m for m in self.config.get("manga", [])
+                      if m.get("title") == manga.get("title")), manga)
+        return {source["url"] for source in _get_sources_from_manga(saved)}
+
     def _handle_check_complete(self, data) -> None:
         if self.closing:
             # A result left over from before the stop: nothing is queued,
@@ -261,26 +283,17 @@ class AppController(QObject):
             if not correlated:
                 self.new_chapters.count_found(manga, r["chapters"], data)
 
-            # Cache the full chapter list from the primary source so the
-            # Detail page can render every chapter as Read/Download without
-            # re-scraping. Done for BOTH modes — lets users freely toggle
-            # auto↔manual without losing visibility.
+            # Cache the primary source's list and what a backup adds to it,
+            # so the Detail page can render every chapter as Read/Download
+            # without re-scraping. Done for BOTH modes — lets users freely
+            # toggle auto↔manual without losing visibility.
             all_chapters = r.get("all_chapters") or []
-            if all_chapters:
-                cached = [
-                    {
-                        "number": c.number,
-                        "title": getattr(c, "title", "") or "",
-                        "source": getattr(c, "source", ""),
-                        "source_url": getattr(c, "source_url", ""),
-                        "is_backup": getattr(c, "is_backup", False),
-                        "url": c.url,
-                        "group_ids": getattr(c, "group_ids", []),
-                        "group_names": getattr(c, "group_names", []),
-                    }
-                    for c in all_chapters
-                ]
-                self.state.set_available_chapters(title, cached)
+            on_backup = [c for c in r["chapters"] if getattr(c, "is_backup", False)]
+            listed = [_listed_entry(c) for c in all_chapters]
+            if listed or on_backup or self.state.get_available_chapters(title):
+                self.state.set_available_chapters(
+                    title, listed or None, [_listed_entry(c) for c in on_backup],
+                    self._sources_now(manga) - {entry["source_url"] for entry in listed})
 
             # Resolve "I'm on chapter N" onboarding sentinel. Done after
             # caching available_chapters so we always have something to walk.

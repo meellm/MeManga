@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 from datetime import datetime
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Set, Tuple
+from typing import Any, Callable, Collection, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 from .config import default_config_dir
 from .perf import timed
@@ -783,9 +783,11 @@ class State:
         self.catalogue.decrement_new_count(manga_title)
 
     def set_available_chapters(self, manga_title: str,
-                               chapters: List[Dict[str, Any]]) -> None:
+                               chapters: Optional[List[Dict[str, Any]]],
+                               found_on_backup: Iterable[Dict[str, Any]] = (),
+                               backups: Collection[str] = ()) -> None:
         """See :meth:`CatalogueStore.set_available`."""
-        self.catalogue.set_available(manga_title, chapters)
+        self.catalogue.set_available(manga_title, chapters, found_on_backup, backups)
 
     def get_available_chapters(self, manga_title: str) -> List[Dict[str, Any]]:
         """See :meth:`CatalogueStore.get_available`."""

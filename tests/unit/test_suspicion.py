@@ -734,6 +734,11 @@ class TestManualBacklogNotSuspicious:
         # The baseline is now persisted at the current catalogue high.
         assert state.get_catalogue_baseline("Blue Lock") == 353.0
 
+    def test_a_saved_backup_chapter_does_not_raise_the_height(self):
+        from memanga.downloader import _max_cached_chapter
+
+        assert _max_cached_chapter([{"number": "3"}, {"number": "90", "is_backup": True}]) == 3
+
     def test_growth_beyond_baseline_is_still_scored(self, state, monkeypatch):
         # A genuine bogus jump beyond the known catalogue is still caught,
         # even when an old backlog sits below the baseline.

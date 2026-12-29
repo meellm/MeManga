@@ -947,6 +947,38 @@ class TestReadCounts:
         state.set_available_chapters("T", [{"number": "1"}])
         assert listed() == ["1"]
 
+    def test_backup_chapters_fill_the_gaps_of_the_primary(self, state):
+        def entry(number, url="p", group="a"):
+            return {"number": number, "source_url": url, "is_backup": url != "p", "group_ids": [group]}
+
+        def listed():
+            return [(c["number"], c["source_url"]) for c in state.get_listed_chapters("T")]
+        primary = [("1", "p"), ("2", "p")]
+
+        state.set_available_chapters("T", [entry("1"), entry("2")],
+                                     [entry("2", "b"), entry("3", "b"), entry("4", "b", "gone")], ["b"])
+        assert listed() == [*primary, ("3", "b"), ("4", "b")]
+        state.hidden_groups = lambda: {"gone"}
+        state.set_available_chapters("T", [entry("1"), entry("2")], (), ["b"])
+        assert listed() == [*primary, ("3", "b")]
+        state.set_available_chapters("T", None, [entry("5", "b")], ["b"])
+        assert listed() == [*primary, ("5", "b"), ("3", "b")]
+        state.hidden_groups = tuple
+        assert listed() == [*primary, ("5", "b"), ("3", "b"), ("4", "b")]
+        state.set_available_chapters("T", [entry("1"), entry("2"), entry("3")], (), ["b"])
+        assert listed() == [*primary, ("3", "p"), ("5", "b"), ("4", "b")]
+        state.set_available_chapters("T", [entry("1"), entry("2")], [entry("6", "c")], ["c"])
+        assert listed() == [*primary, ("6", "c")]
+        state.set_available_chapters("T", [], (), ["c"])
+        assert listed() == [("6", "c")]
+
+    def test_a_blocked_chapter_of_a_silent_primary_does_not_hide_the_backups(self, state):
+        state.set_available_chapters("T", [{"number": "1", "source_url": "p", "group_ids": ["gone"]}])
+        state.hidden_groups = lambda: {"gone"}
+        found = {"number": "1", "source_url": "b", "is_backup": True}
+        state.set_available_chapters("T", None, [found], ["b"])
+        assert state.get_listed_chapters("T") == [found]
+
     def test_the_group_of_a_saved_file_decides_whether_it_is_hidden(self, state):
         state.set_available_chapters("T", [{"number": "1", "group_ids": ["a"]}, {"number": "2", "group_ids": ["b"]}])
         state.set_chapter_groups("T", "1", "mangadex.org", ["b"], [])
