@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+from importlib import import_module
 from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
@@ -439,21 +440,42 @@ def _left_entries(
     backend: Any, service: str, key: str, *, delete: bool = False
 ) -> tuple[int, int]:
     """How many entries for the secret the unlocked and the locked
-    collections of a Secret Service hold. Looking asks the user nothing.
-    ``delete`` removes the unlocked ones."""
+    collections of a Secret Service hold; a locked one that does not tell
+    counts as one. Looking asks the user nothing. ``delete`` removes the
+    unlocked ones."""
     import secretstorage
 
     connection = secretstorage.dbus_init()
     try:
         names = backend.schemes[backend.scheme]
         entry_of = {names["service"]: service, names["username"]: key}
-        entries = list(secretstorage.search_items(connection, entry_of))
+        collections = list(secretstorage.get_all_collections(connection))
+        closed = [each for each in collections if each.is_locked()]
+        silent = 0
+        if not _tells_while_locked(connection):
+            silent = len(closed) if collections else 1
+            collections = [each for each in collections if each not in closed]
+        entries = [
+            entry for each in collections for entry in each.search_items(entry_of)
+        ]
         unlocked = [entry for entry in entries if not entry.is_locked()]
         for entry in unlocked if delete else ():
             entry.delete()
-        return len(unlocked), len(entries) - len(unlocked)
+        return len(unlocked), len(entries) - len(unlocked) + silent
     finally:
         connection.close()
+
+
+def _tells_while_locked(connection: Any) -> bool:
+    """Whether the Secret Service lists what a locked collection holds, as
+    GNOME Keyring does. KeePassXC lists nothing, and no collection at all
+    while its database is closed; searching it may open its window."""
+    message_bus = import_module("jeepney").message_bus
+    secrets, gnome = (
+        connection.send_and_get_reply(message_bus.GetNameOwner(name)).body
+        for name in ("org.freedesktop.secrets", "org.gnome.keyring")
+    )
+    return bool(secrets == gnome)
 
 
 def _first_kind() -> str:

@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 import types
+from functools import partial
 
 import keyring
 import pytest
@@ -608,6 +609,31 @@ def test_a_locked_second_store_that_holds_nothing_is_not_asked(monkeypatch):
     assert keyring_access.get_password("memanga", "app_password", wait=30) is None
 
 
+@pytest.mark.parametrize("change", [
+    lambda: keyring_access.get_password("memanga", "app_password", wait=30, prompt=False),
+    lambda: keyring_access.delete_password("memanga", "app_password", wait=30)], ids=["read", "delete"])
+@pytest.mark.parametrize("collections", [(LOGIN,), ()], ids=["locked", "closed"])
+def test_a_locked_keepassxc_behind_an_open_wallet_may_hold_a_copy(monkeypatch, change, collections):
+    wallet = _Wallet(opens=True)
+    _secret_service(monkeypatch, locked=True, collections=collections, owners=("keepassxc", "nobody"))
+    _chain(monkeypatch, wallet, keyring.get_keyring())
+    wallet.values[("memanga", "app_password")] = None
+    with pytest.raises(keyring_access.KeyringNotAsked):
+        change()
+
+
+def test_only_the_open_part_of_keepassxc_is_searched(monkeypatch):
+    entries = ["open"]
+    _secret_service(monkeypatch, locked=True, collections=(SESSION, LOGIN), entries=entries,
+                    owners=("keepassxc", "gnome"))
+    wallet = _Wallet(opens=True)
+    wallet.values[("memanga", "app_password")] = "token"
+    _chain(monkeypatch, wallet, keyring.get_keyring())
+    with pytest.raises(keyring_access.KeyringNotAsked):
+        keyring_access.delete_password("memanga", "app_password", wait=30)
+    assert entries == []
+
+
 def test_a_sign_in_is_deleted_without_a_question_about_a_locked_copy(monkeypatch):
     from memanga.trackers.tokens import _SystemKeyring
 
@@ -698,15 +724,20 @@ class ItemNotFoundException(Exception):
 
 
 def _secret_service(monkeypatch, *, locked=False, missing=False, no_bus=False, broken=False,
-                    preferred=None, chained=None, collections=(SESSION,), entries=()):
+                    preferred=None, chained=None, collections=(SESSION,), entries=(),
+                    owners=("gnome", "gnome")):
     """Make the active backend look like keyring's Secret Service backend
     (or a chain starting with it) over a stand-in secretstorage. ``entries``
-    holds "locked" or "open" for each entry its collections have."""
+    holds "locked" or "open" for each entry its first collection has.
+    ``owners``: the programs behind the Secret Service and GNOME Keyring."""
     seen = SimpleRecord()
 
     class Connection:
         def close(self):
             seen.closed += 1
+
+        def send_and_get_reply(self, message):
+            return types.SimpleNamespace(body=(message,))
 
     def dbus_init():
         if no_bus:
@@ -728,11 +759,13 @@ def _secret_service(monkeypatch, *, locked=False, missing=False, no_bus=False, b
         if collections is None:
             raise RuntimeError("the service went away")
         for path in collections:
-            yield types.SimpleNamespace(collection_path=path)
+            yield types.SimpleNamespace(collection_path=path, search_items=partial(search_items, path),
+                                        is_locked=lambda path=path: locked and path != SESSION)
 
-    def search_items(connection, attributes):
+    def search_items(path, attributes):
         assert attributes == {"service": "memanga", "username": "app_password"}
-        for entry in list(entries):
+        assert owners[0] == owners[1] or not locked or path == SESSION
+        for entry in list(entries) if path == collections[0] else ():
             yield types.SimpleNamespace(is_locked=lambda entry=entry: entry == "locked",
                                         delete=lambda entry=entry: entries.remove(entry))
 
@@ -740,7 +773,11 @@ def _secret_service(monkeypatch, *, locked=False, missing=False, no_bus=False, b
     exceptions.ItemNotFoundException = ItemNotFoundException
     module = types.ModuleType("secretstorage")
     module.dbus_init, module.Collection, module.exceptions = dbus_init, Collection, exceptions
-    module.get_all_collections, module.search_items = get_all_collections, search_items
+    module.get_all_collections = get_all_collections
+    jeepney = types.ModuleType("jeepney")
+    jeepney.message_bus = types.SimpleNamespace(GetNameOwner=dict(zip(
+        ("org.freedesktop.secrets", "org.gnome.keyring"), owners)).__getitem__)
+    monkeypatch.setitem(sys.modules, "jeepney", jeepney)
     monkeypatch.setitem(sys.modules, "secretstorage", module)
     monkeypatch.setitem(sys.modules, "secretstorage.exceptions", exceptions)
 
