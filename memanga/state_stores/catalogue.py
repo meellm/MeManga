@@ -94,30 +94,46 @@ class CatalogueStore(StateDomain):
 
     # ── New-chapter badges ─────────────────────────────────────────────
 
-    def set_new_count(self, manga_title: str, count: int) -> None:
-        """Set the number of new chapters available for a manga."""
+    def set_new_count(
+        self, manga_title: str, count: int,
+        chapters: Optional[List[Dict[str, Any]]] = None, add: bool = False,
+    ) -> None:
+        """Set the number of new chapters available for a manga, or with
+        ``chapters`` (their "number") which ones those are. ``add`` keeps the
+        ones known before, and a bare number that is not lower."""
         with self._backend._locked() as data:
             self._backend._ensure_manga_entry(manga_title)
-            data["manga"][manga_title]["new_chapters_available"] = count
+            entry = data["manga"][manga_title]
+            known = entry.get("new_chapters")
+            if add and known is None and entry.get("new_chapters_available", 0) >= count:
+                return
+            entry.pop("new_chapters", None)
+            if chapters is not None:
+                found = {chapter["number"] for chapter in chapters}
+                entry["new_chapters"] = snapshot(chapters) + [
+                    chapter for chapter in known or [] if add and chapter.get("number") not in found]
+                count = len(entry["new_chapters"])
+            entry["new_chapters_available"] = count
             self._backend._mark_dirty()
 
     def get_new_count(self, manga_title: str) -> int:
-        """Get the number of new chapters available."""
-        return self._backend._entry_value(manga_title, "new_chapters_available", 0)
-
-    def clear_new_count(self, manga_title: str) -> None:
-        """Clear the new chapters badge (e.g. after downloading)."""
+        """Get the number of new chapters available: those a check counted,
+        less the ones downloaded or read elsewhere since. A bare number is
+        given as it is."""
         with self._backend._locked() as data:
-            entry = data.get("manga", {}).get(manga_title, {})
-            if entry.get("new_chapters_available", 0) > 0:
-                entry["new_chapters_available"] = 0
-                self._backend._mark_dirty()
+            entry = data.get("manga", {}).get(manga_title) or {}
+            counted = entry.get("new_chapters")
+            if counted is None:
+                return entry.get("new_chapters_available", 0)
+            settled = {*entry.get("downloaded", []), *entry.get("external_chapters", [])}
+            return sum(chapter.get("number") not in settled for chapter in counted)
 
     def decrement_new_count(self, manga_title: str) -> None:
-        """Decrement the new chapters badge by 1 (used by manual single downloads)."""
+        """Take one downloaded chapter off a bare number of new chapters. The
+        known ones leave the badge themselves, once downloaded."""
         with self._backend._locked() as data:
             entry = data.get("manga", {}).get(manga_title, {})
             current = entry.get("new_chapters_available", 0)
-            if current > 0:
+            if current > 0 and entry.get("new_chapters") is None:
                 entry["new_chapters_available"] = current - 1
                 self._backend._mark_dirty()

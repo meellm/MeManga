@@ -69,8 +69,8 @@ def test_auto_batch_cancelled_uses_task_id_title_fallback(controller, sample_man
     assert title not in controller.new_chapters._new_chapter_batches
 
 
-@pytest.mark.parametrize("mode, left", [("manual", 4), ("auto", 0)])
-def test_a_download_read_elsewhere_leaves_the_badge(controller, mode, left):
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+def test_a_download_read_elsewhere_leaves_the_badge(controller, mode):
     _library(controller, mode)
     controller.state.set_new_chapters(TITLE, 5)
     controller.state.mark_external_chapter(TITLE, "1")
@@ -78,7 +78,7 @@ def test_a_download_read_elsewhere_leaves_the_badge(controller, mode, left):
     controller.batches.on_download_complete({"title": TITLE, "chapter": "1", "task_id": f"{TITLE}:1"})
     assert controller.state.get_new_chapters(TITLE) == 5
     controller.batches.on_download_complete({"title": TITLE, "chapter": "7", "task_id": f"{TITLE}:7"})
-    assert controller.state.get_new_chapters(TITLE) == left
+    assert controller.state.get_new_chapters(TITLE) == 4
 
 
 @pytest.mark.parametrize("mode", ["manual", "auto"])
@@ -100,9 +100,28 @@ def test_a_download_asked_for_counts_only_what_was_not_read_elsewhere(
     assert controller.state.get_new_chapters(TITLE) == during
     controller.new_chapters.register_new_chapter_batch(TITLE, [f"{TITLE}:{n}" for n in found])
     for number in found:
+        controller.state.add_downloaded_chapter(TITLE, number)
         controller.batches.on_download_complete(
             {"title": TITLE, "chapter": number, "task_id": f"{TITLE}:{number}"})
     assert controller.state.get_new_chapters(TITLE) == after
+
+
+@pytest.mark.parametrize("mode", ["manual", "auto"])
+def test_a_range_asked_for_leaves_the_chapters_found_before(controller, mode):
+    _library(controller, mode)
+    manga = controller.config.get("manga")[0]
+
+    def check(*found, **asked):
+        controller._handle_check_complete({**asked, "results": [
+            {"manga": manga, "chapters": _chapters(*found), "all_chapters": []}]})
+        return controller.state.get_new_chapters(TITLE)
+
+    assert [check("3", "4"), check("4", "8", "9", queue_all=True)] == [2, 4]
+    for number in ("8", "9"):
+        controller.state.add_downloaded_chapter(TITLE, number)
+        controller.batches.on_download_complete({"title": TITLE, "chapter": number, "task_id": f"{TITLE}:{number}"})
+    assert controller.state.get_new_chapters(TITLE) == 2
+    assert check("5") == 1, "a library check replaces what was known"
 
 
 # ── register and settle ─────────────────────────────────────────────
@@ -166,13 +185,13 @@ def test_manual_mode_decrements_by_one_and_never_below_zero(controller, new):
     assert controller.state.get_new_chapters(TITLE) == 0
 
 
-def test_auto_mode_without_a_batch_clears_on_success_only(controller, new):
+def test_auto_mode_without_a_batch_takes_off_the_saved_one(controller, new):
     _library(controller)
     controller.state.set_new_chapters(TITLE, 3)
     new.settle_new_chapter_download(TITLE, "M:1", failed=True)
     assert controller.state.get_new_chapters(TITLE) == 3
     new.settle_new_chapter_download(TITLE, "M:1", failed=False)
-    assert controller.state.get_new_chapters(TITLE) == 0
+    assert controller.state.get_new_chapters(TITLE) == 2
 
 
 def test_an_empty_title_changes_nothing(controller, new):

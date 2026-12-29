@@ -82,7 +82,6 @@ WRAPPERS = {
     # state.catalogue
     "set_new_chapters": ("catalogue", "set_new_count"),
     "get_new_chapters": ("catalogue", "get_new_count"),
-    "clear_new_chapters": ("catalogue", "clear_new_count"),
     "decrement_new_chapters": ("catalogue", "decrement_new_count"),
     "set_available_chapters": ("catalogue", "set_available"),
     "get_available_chapters": ("catalogue", "get_available"),
@@ -638,7 +637,7 @@ class TestCliFlow:
         state.backups.clear_pending(t, "11")
         state.activity.add_download(t, "11", "pdf", "c11.pdf", 1, source="backup.test",
                                     from_backup=True, partial=True)
-        state.catalogue.clear_new_count(t)
+        state.catalogue.set_new_count(t, 0)
         state.source_health.update("src.test", True, latency_ms=300)
 
         s = _reload(state)
@@ -902,6 +901,17 @@ class TestReadCounts:
         assert state._dirty is False
         state.save()
         assert state.state_path.read_bytes() == saved
+
+    @pytest.mark.parametrize("upto, new", [(2, 3), (3, 3), (4, 2), (6, 1), (9, 0)])
+    def test_the_new_chapters_settled_later_leave_the_badge(self, state, upto, new):
+        """4 to 7 were found; 6 is downloaded, and 1, which was not new."""
+        state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 7)])
+        state.set_new_chapters("T", 4, [{"number": n} for n in _numbers(4, 7)])
+        for number in "61":
+            state.add_downloaded_chapter("T", number)
+            state.decrement_new_chapters("T")
+        state.library.raise_read_elsewhere_upto("T", upto)
+        assert state.get_new_chapters("T") == new
 
     def test_a_chapter_marked_unread_is_not_one_of_those_read_elsewhere(self, state):
         state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 20)])

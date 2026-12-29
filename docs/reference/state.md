@@ -283,6 +283,7 @@ history, so adding it again later continues where it was. `memanga remove
 |---|---|---|
 | `available_chapters` | list | The chapter list from the last check in the desktop app. Each item has `number`, `title`, `source`, `source_url`, `is_backup`, `url`, `group_ids` and `group_names`. |
 | `new_chapters_available` | number | The number of new chapters shown on the series. |
+| `new_chapters` | list | The chapters counted in `new_chapters_available`, each with its `number`. A chapter is removed when downloaded, and is not counted once read elsewhere. |
 | `catalogue_baseline` | number | The highest chapter number the sources have shown that was not held back. MeManga compares new chapters with it to recognise suspicious jumps. |
 
 **Problems and holds**
