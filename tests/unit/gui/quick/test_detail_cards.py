@@ -110,11 +110,15 @@ def test_sources_map():
 
 # 19
 @pytest.mark.parametrize("days, span", [
-    (1, "1 day"), (4, "4 days"), (None, "2 days"), ("3", "2 days"), (0, "2 days"),
+    (1, "1 day"), (4, "4 days"), (None, "2 days"), ("3", "2 days"), (-1, "2 days"),
     (True, "2 days"), (2.5, "2 days"),
 ])
 def test_backup_line(days, span):
     assert df.backup_line(days) == f"Takes over if the primary fails for {span} in a row."
+
+
+def test_a_backup_without_a_wait_says_so():
+    assert df.backup_line(0) == "Takes over at the next check if the primary fails."
 
 
 def test_sources_and_layout_values_of_the_view_model(make_vm, controller):

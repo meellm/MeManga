@@ -234,9 +234,12 @@ def health_line(health: dict, now: datetime) -> tuple[str, str]:
 
 def backup_line(days: Any) -> str:
     """When the backup takes over (``fallback_delay_days``; the default
-    for a missing or invalid value)."""
-    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+    for a missing or invalid value). The check that finds the primary
+    lacking starts the wait, so without one the next check uses the backup."""
+    if isinstance(days, bool) or not isinstance(days, int) or days < 0:
         days = DEFAULT_FALLBACK_DELAY_DAYS
+    if days == 0:
+        return "Takes over at the next check if the primary fails."
     span = "1 day" if days == 1 else f"{days} days"
     return f"Takes over if the primary fails for {span} in a row."
 
