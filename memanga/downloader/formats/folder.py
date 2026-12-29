@@ -5,11 +5,14 @@ from typing import List
 
 from ...image_limits import open_image
 from ..errors import DownloaderError
-from .images import _fit_jpeg, _to_rgb
+from .images import WEBP_MAX_SIDE, _fit_jpeg, _to_rgb
 
 
 def _images_to_folder(image_paths: List[Path], output_dir: Path, img_format: str):
     """Save images to a folder, converting to the specified format.
+
+    A page with a side over WEBP_MAX_SIDE is saved as PNG among WebP pages:
+    scaled down to fit, a long strip would be too narrow to read.
 
     Args:
         image_paths: Downloaded source images
@@ -27,11 +30,12 @@ def _images_to_folder(image_paths: List[Path], output_dir: Path, img_format: str
         "webp": ("WEBP", ".webp", {"quality": 90}),
     }
 
-    pil_format, ext, save_kwargs = pillow_format_map[img_format]
-
     for i, img_path in enumerate(image_paths):
+        pil_format, ext, save_kwargs = pillow_format_map[img_format]
         img = open_image(img_path)
         try:
+            if pil_format == "WEBP" and max(img.size) > WEBP_MAX_SIDE:
+                pil_format, ext, save_kwargs = pillow_format_map["png"]
             img = _to_rgb(img, keep_clear=pil_format != "JPEG")
             if pil_format == "JPEG":
                 _fit_jpeg(img, Path(img_path).name)

@@ -13,6 +13,8 @@ logger = logging.getLogger(__name__)
 # libjpeg, which Pillow writes JPEG files with, stops at 65,500 pixels a
 # side, a little under the 65,535 of the JPEG format.
 JPEG_MAX_SIDE = 65500
+# https://developers.google.com/speed/webp/faq#what_is_the_maximum_size_a_webp_image_can_be
+WEBP_MAX_SIDE = 16383
 
 
 def _fit_jpeg(img, name=""):

@@ -885,6 +885,18 @@ class TestImagesToFolder:
         with Image.open(tmp_path / "png" / "000.png") as img:
             assert img.size == (8, 65535)
 
+    def test_a_page_too_tall_for_webp_is_saved_as_png(self, tmp_path):
+        from memanga.downloader import _images_to_folder
+        pages = [_tall_png(tmp_path, size=(8, side), name=f"{side}.png") for side in (16383, 16384, 20)]
+        _images_to_folder(pages, tmp_path / "out", img_format="webp")
+        saved = sorted((tmp_path / "out").iterdir())
+        assert [path.name for path in saved] == ["000.webp", "001.png", "002.webp"]
+        sizes = []
+        for path in saved:
+            with Image.open(path) as img:
+                sizes.append(img.size)
+        assert sizes == [(8, 16383), (8, 16384), (8, 20)]
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # Filename helpers
