@@ -24,7 +24,10 @@ before any snapshot (a series not fetched yet), as a record holding only
 ``connection_id``, ``media_id`` and ``pending``. Stored errors are codes
 from a closed set; no provider text is kept. The account block may hold
 the provider's back-off (``backoff_until``, ``backoff_kind``,
-``backoff_step``), set through :meth:`TrackerStore.update_account`.
+``backoff_step``), set through :meth:`TrackerStore.update_account`, and
+``not_on_list``: the linked series a whole read of the list did not find,
+as ``{"media id": "time of the read"}``. A snapshot of the series, or
+unlinking it, removes it there.
 """
 
 from __future__ import annotations
@@ -32,7 +35,7 @@ from __future__ import annotations
 import re
 import secrets
 from datetime import datetime
-from typing import Any, Dict, List, Mapping, Optional, Tuple, TypeGuard
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, TypeGuard
 
 from ..trackers.model import (
     SNAPSHOT_FIELDS,
@@ -45,6 +48,7 @@ from ._base import StateDomain, snapshot
 ACCOUNTS_KEY = "trackers"
 SNAPSHOTS_KEY = "tracker_sync"
 PENDING_KEY = "pending"
+NOT_ON_LIST_KEY = "not_on_list"
 
 # What a record is for the linked series (record_state).
 RECORD_NONE = "none"
@@ -253,6 +257,7 @@ class TrackerStore(StateDomain):
             new = {**kept, **{k: snapshot(record.get(k)) for k in SNAPSHOT_FIELDS}}
             new["connection_id"] = connection
             records[provider] = new
+            _forget_absence(block, new["media_id"])
             self._backend._mark_dirty()
             return True
 
@@ -296,6 +301,52 @@ class TrackerStore(StateDomain):
                 and isinstance(entry.get(SNAPSHOTS_KEY), dict)
                 and provider in entry[SNAPSHOTS_KEY]
             )
+
+    def set_not_on_list(
+        self, provider: str, missing: Iterable[int], keep: Iterable[int], when: str
+    ) -> bool:
+        """Note that a whole read of the list at ``when`` (an ISO time with
+        a zone) did not hold the series ``missing``. What was noted for a
+        series not in ``keep`` is dropped. Returns whether that changed
+        anything, and then marks the state dirty; an account that is not
+        connected stores nothing."""
+        check_provider(provider)
+        if _iso(when) is None:
+            raise ValueError("when must be an ISO time with a zone")
+        with self._backend._locked() as data:
+            block = _accounts(data).get(provider)
+            if not _is_account(block):
+                return False
+            kept = {str(media_id) for media_id in keep}
+            noted = {k: v for k, v in _absences(block).items() if k in kept}
+            noted.update((str(media_id), when) for media_id in missing)
+            if noted == block.get(NOT_ON_LIST_KEY, {}):
+                return False
+            if noted:
+                block[NOT_ON_LIST_KEY] = noted
+            else:
+                block.pop(NOT_ON_LIST_KEY, None)
+            self._backend._mark_dirty()
+            return True
+
+    def not_on_list_at(self, provider: str, media_id: int) -> Optional[str]:
+        """When a read of the list last did not find the series, as an ISO
+        time, or None. Anything malformed reads as missing."""
+        check_provider(provider)
+        with self._backend._locked() as data:
+            block = _accounts(data).get(provider)
+            if not _is_account(block):
+                return None
+            return _iso(_absences(block).get(str(media_id)))
+
+    def clear_not_on_list(self, provider: str, media_id: int) -> None:
+        """Forget that the series was not on the list (for example after
+        unlinking it). Marks the state dirty."""
+        check_provider(provider)
+        with self._backend._locked() as data:
+            block = _accounts(data).get(provider)
+            if _is_account(block) and _forget_absence(block, media_id):
+                self._backend._mark_dirty()
 
     # ── Pending marks ──────────────────────────────────────────────────
 
@@ -436,6 +487,21 @@ def _is_account(block: Any) -> TypeGuard[Dict[str, Any]]:
         and isinstance(block.get("account"), dict)
         and isinstance(block.get("connection_id"), str)
     )
+
+
+def _absences(block: Dict[str, Any]) -> Dict[str, Any]:
+    noted = block.get(NOT_ON_LIST_KEY)
+    return noted if isinstance(noted, dict) else {}
+
+
+def _forget_absence(block: Dict[str, Any], media_id: Any) -> bool:
+    """Remove what ``block`` notes about ``media_id``; whether it did."""
+    noted = _absences(block)
+    if noted.pop(str(media_id), None) is None:
+        return False
+    if not noted:
+        del block[NOT_ON_LIST_KEY]
+    return True
 
 
 def _is_mine(data: Dict[str, Any], provider: str, record: Any, media_id: Any) -> bool:

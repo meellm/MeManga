@@ -728,6 +728,16 @@ def test_the_card_without_a_record_and_damaged(world):
     assert made.flow.card["line"] == "The stored details cannot be read."
 
 
+def test_the_card_of_a_series_not_on_the_list(world):
+    ids = {30001}
+    made = world(setup=lambda s: s.trackers.set_not_on_list("anilist", ids, ids, iso(120)))
+    assert rows(made)["anilist"]["sub"] == "Linked · not on your list there"
+    made.flow.open("anilist")
+    assert made.flow.card["line"] == "Not on your AniList list."
+    assert made.flow.card["synced"].startswith("Last synced ")
+    assert made.flow.card["state"] == ""
+
+
 def test_open_site_opens_the_stored_page(world):
     made = world()
     made.flow.open("anilist")

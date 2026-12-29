@@ -40,6 +40,7 @@ DAMAGED = "damaged"
 AHEAD = "ahead"
 BEHIND = "behind"
 UP_TO_DATE = "up_to_date"
+NOT_ON_LIST = "not_on_list"
 # The states that mean an update waits to be sent.
 WAITING = (QUEUED, RETRYING, NEEDS_ATTENTION, FAILED)
 
@@ -48,7 +49,9 @@ WAITING = (QUEUED, RETRYING, NEEDS_ATTENTION, FAILED)
 class PairView:
     """One series on one tracker. ``record`` is ``none``, ``snapshot`` or
     ``damaged``; the stored entry's fields are None unless it is a
-    snapshot. ``here`` is the read progress here. ``sync`` is one of the
+    snapshot. ``absent`` means that the last read did not find the series on
+    the list; ``fetched_at`` is the time of that read then, and the other
+    fields of the entry are None. ``here`` is the read progress here. ``sync`` is one of the
     states above, or None."""
 
     provider: str
@@ -63,6 +66,7 @@ class PairView:
     progress: Optional[int] = None
     total: Optional[int] = None
     fetched_at: Optional[str] = None
+    absent: bool = False
     here: Optional[int] = None
     sync: Optional[str] = None
     retry_at: Optional[float] = None
@@ -114,6 +118,7 @@ def _sync(
     here: Optional[int],
     progress: Optional[int],
     total: Optional[int],
+    absent: bool,
 ) -> Tuple[Optional[str], Optional[float], Optional[str]]:
     """``(sync, retry_at, error)``, decided in the order of the table: a
     waiting mark first, then the stored record, then the progress."""
@@ -133,13 +138,30 @@ def _sync(
             return state, None, error if isinstance(error, str) else None
     if record == RECORD_DAMAGED:
         return DAMAGED, None, None
+    if absent and record == RECORD_SNAPSHOT:
+        return NOT_ON_LIST, None, None
     if here is not None and needs_push(clamp_progress(here, total), progress):
         return AHEAD, None, None
+    if absent:
+        return NOT_ON_LIST, None, None
     if record == RECORD_SNAPSHOT and progress is not None and progress > (here or 0):
         return BEHIND, None, None
     if record == RECORD_SNAPSHOT:
         return UP_TO_DATE, None, None
     return None, None, None
+
+
+def _absent_at(
+    state: Any, provider: str, media_id: int, fetched_at: Optional[str]
+) -> Optional[str]:
+    """When the series was last found missing on the list, or None when it
+    was not, or when the stored entry was read later. Storing an entry
+    drops the time, so with the same second the entry is the older one."""
+    noted = state.trackers.not_on_list_at(provider, media_id)
+    missing, read = _timestamp(noted), _timestamp(fetched_at)
+    if missing is None or (read is not None and read > missing):
+        return None
+    return noted
 
 
 def pair_view(entry: Dict[str, Any], state: Any, provider: str) -> PairView:
@@ -166,8 +188,13 @@ def pair_view(entry: Dict[str, Any], state: Any, provider: str) -> PairView:
             fetched_at = fetched if isinstance(fetched, str) else None
         else:
             record = RECORD_DAMAGED
+    missing = _absent_at(state, provider, media_id, fetched_at)
+    absent = missing is not None and record != RECORD_DAMAGED
+    if absent:
+        status = progress = total = None
+        repeating, fetched_at = False, missing
     mark = state.trackers.get_pending(title, provider, media_id) if connected else None
-    sync, retry_at, error = _sync(linked, connected, record, mark, here, progress, total)
+    sync, retry_at, error = _sync(linked, connected, record, mark, here, progress, total, absent)
     return PairView(
         provider,
         linked=True,
@@ -181,6 +208,7 @@ def pair_view(entry: Dict[str, Any], state: Any, provider: str) -> PairView:
         progress=progress,
         total=total,
         fetched_at=fetched_at,
+        absent=absent,
         here=here,
         sync=sync,
         retry_at=retry_at,

@@ -1857,8 +1857,12 @@ def _commit(
     background state save finishes before state.json is read, and none
     can publish an older snapshot during the commit or its rollback.
     """
-    with config._lock, state._lock, config.writes_held() as config_restored, \
-            state.writes_held():
+    with (
+        config._lock,
+        state._lock,
+        config.writes_held() as config_restored,
+        state.writes_held(),
+    ):
         if config.load_error or state.load_error:
             raise PlanError(
                 "The config or state file could not be loaded. Nothing was changed.",
@@ -2253,6 +2257,7 @@ def link(
             target = _entry_of(new_manga, title)
             assert target is not None
             set_binding(target, provider, media_id)
+            state.trackers.clear_not_on_list(provider, media_id)
             record = _raw_snapshot(state, title, provider)
             if record is not None and (
                 not isinstance(record, dict) or record.get("media_id") != media_id
@@ -2281,6 +2286,9 @@ def unlink(config: Any, state: Any, title: str, provider: str) -> bool:
         def change(new_manga: List[Any]) -> None:
             target = _entry_of(new_manga, title)
             assert target is not None
+            media_id = manga_bindings(target).get(provider)
+            if media_id is not None:
+                state.trackers.clear_not_on_list(provider, media_id)
             remove_binding(target, provider)
             state.trackers.clear_snapshot(title, provider)
 

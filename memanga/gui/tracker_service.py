@@ -22,10 +22,10 @@ Jobs:
   start, when the network is back, after a library check, after a new
   connection, and on a timer.
 - ``sync_preview`` / ``sync_apply``: Sync now on Settings → Trackers. The
-  read stores nothing but connection upkeep; the apply does what the user
-  ticked, after the engine checked that the read is still current. From
-  the read until the request ends no automatic job starts, so Apply finds
-  what the read saw.
+  read stores, besides connection upkeep, only which linked series are
+  not on the list; the apply does what the user ticked, after the engine
+  checked that the read is still current. From the read until the request
+  ends no automatic job starts, so Apply finds what the read saw.
 - ``import_fetch`` / ``import_apply``: Import from the trackers. The read
   stores nothing but connection upkeep and leaves the plan's session in
   the request; Import runs the engine's ``apply_plan`` unchanged, sends
@@ -745,7 +745,8 @@ class TrackerService:
     def cancel(self, rid: int) -> bool:
         """End request ``rid``: its sign-in stops, its queued jobs are
         dropped and nothing more is delivered for it. True when no save
-        of it had started, so nothing is stored, now or later; False when
+        of it had started, so nothing is stored, now or later (what a
+        finished sync read did not find on the list stays); False when
         its save started (it runs to its end; tracker_accounts_changed
         reports the outcome). For an import: True while no Import of it
         runs (nothing is stored but upkeep); False while it runs, and the
@@ -1251,9 +1252,10 @@ class TrackerService:
         }
 
     def _sync_preview_job(self, req: _Request) -> None:
-        """The read. It stores nothing but connection upkeep; the plan
-        stays in the request, never in a result. A plan with nothing to
-        apply ends the request, and what was read is kept at once."""
+        """The read. The plan stays in the request, never in a result. A
+        plan with nothing to apply ends the request, and what was read is
+        kept at once. One with something to review stores, besides
+        connection upkeep, only which linked series are not on the list."""
         config, state = self._get_config(), self._get_state()
         try:
             from ..trackers import sync
@@ -1281,7 +1283,25 @@ class TrackerService:
             if plan.read:
                 self._keep_read(req, plan)
         else:
+            noted = self._keep_absences(plan)
             self._post(req, STEP_PREVIEW, data=data)
+            if noted:
+                self._events.publish("library_updated", {"action": "tracker_sync"})
+
+    def _keep_absences(self, plan: Any) -> bool:
+        """Store which linked series the read did not find, whatever is
+        ticked in the review. Returns whether that changed."""
+        from ..state import StateError
+        from ..trackers import sync
+
+        state = self._get_state()
+        changed = sync.note_not_on_list(self._get_config(), state, plan)
+        if changed:
+            try:
+                state.save()
+            except (StateError, OSError) as e:
+                logger.warning("Tracker read not saved (%s)", type(e).__name__)
+        return changed
 
     def _finished_sync(self, req: _Request) -> Dict[str, Any]:
         """The ``tracker_sync_finished`` payload of a Sync now that did

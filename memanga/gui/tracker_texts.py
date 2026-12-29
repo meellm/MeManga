@@ -813,6 +813,10 @@ def tracker_chapter(view: Any) -> str:
     return f"{chapter} of {view.total}" if view.total else chapter
 
 
+def not_on_list(provider: str) -> str:
+    return f"Not on your {label(provider)} list."
+
+
 def pair_line(view: Any) -> str:
     name = label(view.provider)
     if not view.linked:
@@ -821,6 +825,9 @@ def pair_line(view: Any) -> str:
         return f"{name}: linked (id {view.media_id}). {name} is not connected."
     if view.record == "damaged":
         return f"{name}: linked (id {view.media_id}). The stored details cannot be read."
+    if view.absent:
+        return (f"{name}: linked (id {view.media_id}). {not_on_list(view.provider)[:-1]} "
+                f"when read on {_iso_date(view.fetched_at)}.")
     if view.record != "snapshot":
         return f"{name}: linked (id {view.media_id}). Not read from {name} yet."
     parts = [_tracker_status(view), tracker_chapter(view)]
