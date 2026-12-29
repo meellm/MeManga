@@ -975,6 +975,29 @@ class TestReadCounts:
         state.library.raise_read_elsewhere_upto("T", upto)
         assert state.get_new_chapters("T") == new
 
+    def test_a_new_chapter_read_here_leaves_the_badge(self, state):
+        state.set_new_chapters("A", 3, [{"number": str(n), "group_ids": []} for n in (1, 2, 3)])
+        state.mark_chapter_read("A", "2")
+        assert state.get_new_chapters("A") == 2
+        state.add_downloaded_chapter("A", "2")
+        assert state.get_new_chapters("A") == 2
+        state.mark_chapter_read("A", "1")
+        state.unmark_chapter_read("A", "1")
+        assert state.get_new_chapters("A") == 2
+
+    @pytest.mark.parametrize("count, downloaded, read, new", [
+        (3, "12345", "12345", 3), (3, "12345", "12345678", 0), (3, "12345", "1234578", 1),
+        (2, "123458", "8", 2), (2, "", "1234567", 1), (9, "12345", "6", 8)])
+    def test_a_bare_number_stands_for_the_highest_chapters_not_downloaded(self, state, count, downloaded, read, new):
+        """As 1.0.1 saved it: 1 to 8 are listed."""
+        state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 8)])
+        state.set_new_chapters("T", count)
+        for number in downloaded:
+            state.add_downloaded_chapter("T", number)
+        for number in read:
+            state.mark_chapter_read("T", number)
+        assert state.get_new_chapters("T") == new
+
     def test_a_find_keeps_the_new_chapters_of_a_hidden_group(self, state):
         state.set_new_chapters("T", 3, [{"number": n, "group_ids": ["b"] if n < "4" else ["a"]} for n in "234"])
         state.hidden_groups = lambda: {"b"}

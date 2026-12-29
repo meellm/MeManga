@@ -700,6 +700,9 @@ def test_every_sync_sentence(monkeypatch):
     assert notes[1] == "AniList needs a new sign-in. Reconnect it in Settings → Trackers."
     assert notes[2] == "AniList asked MeManga to wait until HH:MM."
     assert notes[-1] == "AniList could not be read. Try again later."
+    assert tt.note_line({"code": "store_unread", "provider": "mal"}) == (
+        "The saved MyAnimeList sign-in could not be read. Unlock the system keyring, "
+        "then try again.")
     pairs = [
         {"provider": "mal", "title": "T", "outcome": "sent", "progress": 17,
          "at_total": True},

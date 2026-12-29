@@ -85,6 +85,11 @@ class TokenStoreError(Transient):
     token or a backend's own error text."""
 
 
+class KeyringUnread(TokenStoreError):
+    """The system keyring did not give the tokens: it is locked, its
+    window was refused, or it did not answer."""
+
+
 def valid_token(value: Any) -> bool:
     """Whether ``value`` has the shape of an access or refresh token."""
     return (
@@ -348,7 +353,7 @@ class TokenStore:
             failure = None
         if failure is not None:
             logger.debug("Keyring read failed (%s)", failure)
-            raise TokenStoreError(
+            raise KeyringUnread(
                 f"could not read the {label} sign-in from the system keyring",
                 provider=provider,
             )

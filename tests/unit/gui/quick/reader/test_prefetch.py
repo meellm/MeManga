@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from memanga.config import delivery_app_password
+from memanga.email_settings import AppPasswordReader
 from memanga.gui.quick.core import chapter_download
 from memanga.gui.quick.reader.prefetch import SKIP, Prefetch, next_entry
 
@@ -206,9 +206,9 @@ def test_prefetch_uses_configured_delivery_settings(setup, config, state):
                                                  manga)
     expected.update(delete_after_send=False, explicit=False)
     # The password reader is a new one each time: compared on its own.
-    assert expected.pop("app_password").func is delivery_app_password
-    assert call["app_password"].func is delivery_app_password
-    assert call["app_password"].args == (config,)
+    assert isinstance(expected.pop("app_password"), AppPasswordReader)
+    assert isinstance(call["app_password"], AppPasswordReader)
+    assert call["app_password"].config is config
     left_out = ("manga", "chapter", "app_password")
     assert {key: value for key, value in call.items() if key not in left_out} \
         == expected

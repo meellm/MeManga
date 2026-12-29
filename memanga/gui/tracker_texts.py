@@ -554,6 +554,15 @@ def held_box_name(row: Dict[str, Any]) -> str:
     return f"Send chapter {n} of {title} to {name}"
 
 
+def store_unread_text(name: str) -> str:
+    """The saved sign-in could not be read: the keyring is locked, its
+    window was cancelled, or it did not answer."""
+    return (
+        f"The saved {name} sign-in could not be read. Unlock the system keyring, "
+        "then try again."
+    )
+
+
 def note_line(
     note: Dict[str, Any], *, backoff_until: Any = None
 ) -> str:
@@ -571,6 +580,8 @@ def note_line(
         return f"{name} asked MeManga to wait. Try again later."
     if code == "settings":
         return f"{name} cannot be used with the saved client ID."
+    if code == "store_unread":
+        return store_unread_text(name)
     if code == "stopped":
         return f"{name} was not read."
     if code == "unconfirmed":
@@ -973,6 +984,8 @@ def search_failure_text(code: Optional[str], provider: Any, data: Dict[str, Any]
         return f"{name} asked MeManga to wait. Try again later."
     if code == "unreachable":
         return f"{name} could not be reached."
+    if code == "store_unread":
+        return store_unread_text(name)
     if code == "busy":
         return SYNC_BUSY
     return f"{name} could not be searched ({data.get('error') or 'error'})."

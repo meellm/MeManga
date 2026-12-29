@@ -297,7 +297,7 @@ def build_services(config, state, settings=None, *, backend: bool = False,
             services.controller, services.dialogs,
             save_reading_position=services.reader.save_reading_position,
             close_window=services.chrome.close,
-            stop_work=(services.seams.read_online.stop_all,),
+            stop_work=(services.seams.read_online.stop_all, keyring_access.stop_waiting),
             settings_draft_dirty=partial(getattr, services.settings_page, "dirty"),
             open_settings=partial(services.nav.openSettings, ""))
     register_reloads(services)

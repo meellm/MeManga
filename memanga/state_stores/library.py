@@ -153,6 +153,11 @@ class LibraryStore(StateDomain):
         """Whether a chapter was previously marked as read-elsewhere."""
         return str(chapter) in self.get_external(manga_title)
 
+    def get_marked_unread(self, manga_title: str) -> List[str]:
+        """Get the chapters marked unread by hand that
+        ``read_elsewhere_upto`` reaches."""
+        return self._backend._entry_value(manga_title, "unread_chapters", []) or []
+
     # ── Progress read elsewhere, from a tracker ────────────────────────
     # ``read_elsewhere_upto`` is the user's reading progress as a tracker
     # reported it ("chapters up to N were read elsewhere"). It is reading

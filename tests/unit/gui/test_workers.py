@@ -2764,6 +2764,83 @@ class TestSharedChapterPipeline:
             time.sleep(0.02)
         return events
 
+    def test_sends_that_wait_for_the_password_hold_up_nothing_else(
+            self, worker, state, monkeypatch, tmp_path):
+        import memanga.emailer as emailer
+        sent, asked, answer = [], threading.Semaphore(0), threading.Event()
+        monkeypatch.setattr(emailer, "send_to_kindle",
+                            lambda **kwargs: sent.append(kwargs["pdf_path"]))
+
+        def read():
+            asked.release()
+            assert answer.wait(10)
+            return "pw"
+        numbers = ["1", "2", "3", "4"]
+        jobs = []
+        for number in numbers:
+            file = tmp_path / f"{number}.pdf"
+            file.write_bytes(b"%PDF")
+            state.failures.add_undelivered("Vinland Saga", number, str(file), "SMTP down")
+            jobs.append(worker.send_pending(self._MANGA, number, state, self._KINDLE,
+                                            app_password=read))
+        try:
+            assert all(asked.acquire(timeout=5) for _ in range(3))
+            assert worker.submit_task(lambda: "ran").result(timeout=5) == "ran"
+            assert worker.owned_jobs()[1] >= len(numbers)
+            worker.stop_downloads()
+        finally:
+            answer.set()
+        for job in jobs:
+            job.result(timeout=5)
+        assert sorted(path.stem for path in sent) == ["1", "2", "3"], "4 had not begun"
+        assert set(state.failures.get_undelivered("Vinland Saga")) == {"4"}
+        assert worker.owned_jobs() == (0, 0)
+
+    def test_a_download_cancelled_during_the_shared_read_is_not_sent(
+            self, worker, event_bus, state, config, monkeypatch, tmp_path):
+        import memanga.downloader as dl
+        import memanga.emailer as emailer
+        from memanga import keyring_access
+        from memanga.downloader import ChapterWithSource
+        from memanga.email_settings import app_password_reader
+        from memanga.scrapers.base import Chapter
+        asked, entered, answer, ended = [], threading.Event(), threading.Event(), []
+
+        def get_password(_service, _key, *, wait=None, prompt=True):
+            asked.append(prompt)
+            entered.set()
+            assert answer.wait(10)
+            return "pw"
+
+        def download(manga, chapter, *args, **kwargs):
+            path = tmp_path / f"{chapter.number}.pdf"
+            path.write_bytes(b"%PDF")
+            return path
+        sent = []
+        monkeypatch.setattr(keyring_access, "get_password", get_password)
+        monkeypatch.setattr(dl, "download_chapter", download)
+        monkeypatch.setattr(emailer, "send_to_kindle",
+                            lambda **kwargs: sent.append(kwargs["pdf_path"].stem))
+        event_bus.subscribe("download_complete", ended.append)
+        read = app_password_reader(config)
+        for number in ("71", "72"):
+            worker.download_chapter(
+                self._MANGA, ChapterWithSource(
+                    Chapter(number=number, url=f"https://primary.test/c/{number}"),
+                    "primary.test", "https://primary.test/vs"),
+                str(tmp_path), "pdf", state, kindle_cfg=self._KINDLE, app_password=read)
+        assert entered.wait(5)
+        worker.cancel_download("Vinland Saga:71")
+        answer.set()
+        for _ in range(250):
+            event_bus.poll()
+            if len(ended) == 2:
+                break
+            threading.Event().wait(0.02)
+        assert (sent, asked[0], len(ended)) == (["72"], True, 2)
+        assert set(state.failures.get_undelivered("Vinland Saga")) == {"71"}
+        assert worker.owned_jobs()[0] == 0
+
     def test_send_pending_sends_deletes_and_clears_record(
             self, worker, event_bus, state, monkeypatch, tmp_path):
         pdf = tmp_path / "ch71.pdf"

@@ -178,6 +178,10 @@ class ChapterReporter:
         """Nothing could be saved; the failure has been recorded."""
 
 
+SEND_STOPPED = ("The send was stopped before it began. The chapter is saved "
+                "and can be sent later.")
+
+
 def _no_app_password() -> Optional[str]:
     return None
 
@@ -218,7 +222,8 @@ class ChapterPipeline:
     The collaborators default to the real downloader and emailer; a caller
     may substitute its own (the CLI passes the names it imported, so they
     can be replaced in one place). Setting ``cancel_event`` aborts the
-    download in progress with :class:`InterruptedError`.
+    download in progress with :class:`InterruptedError`; a chapter that
+    is saved by then is kept and not sent.
     """
 
     options: PipelineOptions
@@ -536,6 +541,19 @@ class ChapterPipeline:
             return False
         return opts.delivery_mode == "email" and bool(opts.email.kindle_email)
 
+    def _password_to_send(self) -> Optional[str]:
+        """The app password, or EmailError once the run was cancelled: the
+        keyring may have waited for the user meanwhile, and a cancelled
+        chapter is not sent."""
+        if not self._cancelled():
+            password = self.app_password()
+            if not self._cancelled():
+                return password
+        raise EmailError(SEND_STOPPED)
+
+    def _cancelled(self) -> bool:
+        return self.cancel_event is not None and self.cancel_event.is_set()
+
     def _deliver(self, path: Path, manga: Optional[Dict[str, Any]] = None,
                  progress: Optional[Dict[str, Any]] = None
                  ) -> Tuple[DeliveryStatus, Optional[str], bool,
@@ -565,7 +583,7 @@ class ChapterPipeline:
                 smtp_server=email.smtp_server,
                 smtp_port=email.smtp_port,
                 smtp_tls=email.smtp_tls,
-                app_password=self.app_password(),
+                app_password=self._password_to_send(),
                 timeout=email.smtp_timeout,
                 max_email_mb=email.max_email_mb,
                 progress=progress,

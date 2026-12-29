@@ -7,11 +7,12 @@ the app password lookup and when delivery applies cannot drift between
 them.
 """
 
-import functools
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Optional
 
-from .config import Config, delivery_app_password, get_app_password
+from . import keyring_access
+from .config import AppPasswordUnread, Config, delivery_app_password, get_app_password
 
 DEFAULT_SMTP_SERVER = "smtp.gmail.com"
 DEFAULT_SMTP_PORT = 587
@@ -114,9 +115,30 @@ def kindle_delivery_settings(
     return EmailSettings.from_config(cfg, resolve_password=resolve_password)
 
 
-def app_password_reader(cfg: Config) -> Callable[[], str]:
+class AppPasswordReader:
     """Reads the app password when it is called (see
     :func:`memanga.config.delivery_app_password`), for the thread that
     sends: a queued chapter is sent with the password stored when it is
-    sent, not when it was queued."""
-    return functools.partial(delivery_app_password, cfg)
+    sent. The user gets the full time to unlock the keyring, also in the
+    desktop app, whose own reads give up sooner. One reader serves the
+    chapters of one request: once the keyring did not give the password, it
+    is read without asking the user again."""
+
+    def __init__(self, cfg: Config) -> None:
+        self.config = cfg
+        self._asks = True
+        self._lock = threading.Lock()
+
+    def __call__(self) -> str:
+        with self._lock:
+            try:
+                return delivery_app_password(
+                    self.config, prompt=self._asks, wait=keyring_access.WAIT_S)
+            except AppPasswordUnread:
+                self._asks = False
+                raise
+
+
+def app_password_reader(cfg: Config) -> Callable[[], str]:
+    """An :class:`AppPasswordReader` for the chapters of one request."""
+    return AppPasswordReader(cfg)

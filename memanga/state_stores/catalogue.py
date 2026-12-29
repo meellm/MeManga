@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Set
 
+from ..chapters import chapter_sort_key
 from ..trackers.mapping import covered, mark_read_elsewhere
 from ._base import StateDomain, in_groups, snapshot, without_groups
 
@@ -130,7 +131,8 @@ class CatalogueStore(StateDomain):
         """Set the number of new chapters available for a manga, or with
         ``chapters`` (number, group_ids) which ones those are. ``add`` keeps
         the ones known before, and a bare number that is not lower. Those of
-        ``hidden_groups`` always stay: a check leaves them out."""
+        ``hidden_groups`` and those read here always stay: a check leaves
+        them out, and they count again once shown or marked unread."""
         hidden = set(self._backend.hidden_groups())
         with self._backend._locked() as data:
             self._backend._ensure_manga_entry(manga_title)
@@ -140,24 +142,33 @@ class CatalogueStore(StateDomain):
                 return
             entry.pop("new_chapters", None)
             if chapters is not None:
+                read = set(entry.get("read_chapters") or [])
                 found = {chapter["number"] for chapter in chapters}
                 entry["new_chapters"] = snapshot(chapters) + [
                     chapter for chapter in without_groups(known, ())
-                    if (add or in_groups(chapter, hidden)) and chapter["number"] not in found]
+                    if (add or in_groups(chapter, hidden) or chapter["number"] in read) and chapter["number"] not in found]
                 count = len(entry["new_chapters"])
             entry["new_chapters_available"] = count
             self._backend._mark_dirty()
 
     def get_new_count(self, manga_title: str) -> int:
         """Get the number of new chapters available: those a check counted,
-        less the ones downloaded or read elsewhere since and those of
-        ``hidden_groups``. A bare number is given as it is."""
+        less the ones downloaded or read, here or elsewhere, and those of
+        ``hidden_groups``. A bare number stands for the highest chapters
+        that were not downloaded: those of them read since are taken off."""
         hidden = self._backend.hidden_groups()
         with self._backend._locked() as data:
             entry = data.get("manga", {}).get(manga_title) or {}
             if entry.get("new_chapters") is None:
-                return entry.get("new_chapters_available", 0)
-            settled = {*entry.get("downloaded", []), *entry.get("external_chapters", [])}
+                count = entry.get("new_chapters_available", 0)
+                gone = {*entry.get("downloaded", []), *entry.get("external_chapters", [])}
+                listed = sorted(
+                    {str(chapter.get("number")) for chapter in entry.get("available_chapters") or []} - gone,
+                    key=chapter_sort_key, reverse=True)
+                return max(0, count - len(set(entry.get("read_chapters") or []).intersection(listed[:count])))
+            settled = {
+                number for key in ("downloaded", "external_chapters", "read_chapters")
+                for number in entry.get(key) or []}
             counted = without_groups(entry["new_chapters"], hidden)
             return sum(chapter["number"] not in settled for chapter in counted)
 

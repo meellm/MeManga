@@ -156,7 +156,9 @@ on both sides:
 
 | Field | After the merge |
 |---|---|
-| `downloaded`, `read_chapters`, `external_chapters` | Every chapter from both sides, in chapter order. |
+| `downloaded` | Every chapter from both sides, in chapter order. |
+| `read_chapters`, `external_chapters` | Every chapter from both sides, in chapter order. A chapter marked unread here stays unread unless the file also records it as marked unread and then read again. |
+| `unread_chapters` | Every chapter from both sides, except chapters from the file that are already read here; they stay read. |
 | `available_chapters` | Both lists; a chapter with the same number, address, source and backup flag only once. |
 | `failed_chapters`, `partial_chapters`, `pending_backup`, `saved_chapter_groups` | Records of both sides, by chapter. When both have a record for the same chapter, the one here is kept. |
 | `undelivered_chapters`, `resolved_deliveries` | A Kindle delivery that was sent or dismissed on either side stays done. A failed delivery stays queued only when it provably failed after that; when the order cannot be told, it is dropped rather than risk sending the chapter twice. |
@@ -270,6 +272,7 @@ history, so adding it again later continues where it was. `memanga remove
 | `reader_positions` | object | By chapter: where reading stopped inside it, as `mode` (the reader layout), `updated_at`, `page_index`, `page_count` and, in continuous scroll, `scroll_ratio` and `page_offset` (each 0 to 1). Removed when the chapter is finished or marked read. |
 | `external_chapters` | list of chapters | Chapters you marked as read somewhere else. They are not downloaded. |
 | `read_elsewhere_upto` | number | Progress a tracker reported: chapters up to this number were read elsewhere. They become `external_chapters` once the chapter list is known. |
+| `unread_chapters` | list of chapters | Chapters up to `read_elsewhere_upto` that you marked unread. Tracker progress does not mark them read again. A chapter stays in this list after you read it again. |
 
 **Trackers**
 
@@ -283,7 +286,7 @@ history, so adding it again later continues where it was. `memanga remove
 |---|---|---|
 | `available_chapters` | list | The chapter list from the last check in the desktop app. Each item has `number`, `title`, `source`, `source_url`, `is_backup`, `url`, `group_ids` and `group_names`. Chapters of a blocked MangaDex group stay in the list when later checks of the same source leave them out, and are shown again when the group is unblocked. |
 | `new_chapters_available` | number | The number of new chapters shown on the series. |
-| `new_chapters` | list | The chapters counted in `new_chapters_available`, each with its `number` and `group_ids`. A chapter is removed when downloaded, and is not counted once read elsewhere or while its group is blocked. |
+| `new_chapters` | list | The chapters counted in `new_chapters_available`, each with its `number` and `group_ids`. A chapter is removed when downloaded, and is not counted once read, here or elsewhere, or while its group is blocked. |
 | `catalogue_baseline` | number | The highest chapter number the sources have shown that was not held back. MeManga compares new chapters with it to recognise suspicious jumps. |
 
 **Problems and holds**

@@ -495,6 +495,7 @@ class TestValidateBackupContents:
         ("downloaded", [True]),
         ("read_chapters", [None]),
         ("external_chapters", {}),
+        ("unread_chapters", 5),
         ("available_chapters", [1]),
         ("new_chapters", ["4"]),
         ("failed_chapters", []),
@@ -645,6 +646,39 @@ class TestTrackerBackups:
                                         merge_existing_downloaded=True)
         assert state.get_read_counts("A") == (11, 20)
         assert not state.is_external_chapter("A", "3")
+
+    def test_one_marked_unread_before_it_is_listed_stays_so_after_an_import(self):
+        local = {"read_elsewhere_upto": 9, "unread_chapters": ["4"]}
+        imported = {"unread_chapters": ["8"],
+                    "available_chapters": [{"number": n} for n in ("4", "7", "8")]}
+        merged = merge_manga_state(local, imported)
+        assert merged["unread_chapters"] == ["4", "8"]
+        assert merged["external_chapters"] == ["7"]
+        assert "unread_chapters" not in merge_manga_state({}, {})
+
+    @pytest.mark.parametrize("mark", ["read_chapters", "external_chapters"])
+    def test_an_older_backup_does_not_undo_an_unread_mark(self, mark):
+        local = {"read_elsewhere_upto": 9, "unread_chapters": ["8"], "read_chapters": ["7"]}
+        merged = merge_manga_state(local, {"read_elsewhere_upto": 9, mark: ["6", "8"]})
+        assert sorted(merged["read_chapters"] + merged["external_chapters"]) == ["6", "7"]
+        read_again = merge_manga_state({**local, mark: ["8"]}, {})
+        assert "8" in read_again[mark]
+
+    @pytest.mark.parametrize("mark", ["read_chapters", "external_chapters"])
+    def test_one_read_on_another_computer_after_the_mark_comes_back_read(self, mark):
+        desk = {"read_elsewhere_upto": 9, "unread_chapters": ["8"], "read_chapters": ["7"]}
+        laptop = merge_manga_state({}, desk)
+        laptop[mark] = [*(laptop.get(mark) or []), "8"]
+        assert "8" in merge_manga_state(desk, laptop)[mark]
+
+    @pytest.mark.parametrize("mark", ["read_chapters", "external_chapters"])
+    def test_one_read_on_another_computer_before_the_mark_stays_unread(self, mark):
+        desk = {"read_elsewhere_upto": 9, "unread_chapters": ["8"]}
+        laptop = merge_manga_state({"read_elsewhere_upto": 9, mark: ["8"]}, desk)
+        assert laptop[mark] == ["8"]
+        again = merge_manga_state(desk, laptop)
+        assert again["read_chapters"] == again["external_chapters"] == []
+        assert again["unread_chapters"] == ["8"]
 
     def test_the_app_still_reads_a_file_with_entries_of_another_shape(self):
         odd = {"A": None, "B": {"read_elsewhere_upto": 2, "available_chapters": 5,

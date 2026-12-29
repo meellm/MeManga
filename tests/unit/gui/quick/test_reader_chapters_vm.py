@@ -202,7 +202,7 @@ def test_strip_panel_values(controller):
     assert vm.stripEnd == 40 * 1080
     session.sync_names = ["AniList", "MyAnimeList"]
     vm.key(END, NONE, False)
-    assert vm.endText == "Marked as read · syncing to AniList and MyAnimeList"
+    assert vm.endText == "Marked as read · queued for AniList and MyAnimeList"
     vm.close()
     r = _reader(controller)
     r.vm.key(END, NONE, False)

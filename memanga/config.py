@@ -1028,7 +1028,9 @@ def get_app_password(cfg: Config) -> str:
     return stored_app_password(cfg)[0]
 
 
-def delivery_app_password(cfg: Config, *, wait: Optional[float] = None) -> str:
+def delivery_app_password(
+    cfg: Config, *, prompt: bool = True, wait: Optional[float] = None
+) -> str:
     """The app password to send with, read now. Raises AppPasswordUnread
     when a saved one may exist and the keyring did not give it; "" when
     there is none (the emailer then says it is not configured). An
@@ -1036,9 +1038,10 @@ def delivery_app_password(cfg: Config, *, wait: Optional[float] = None) -> str:
 
     May wait for the keyring up to ``wait`` seconds (the default wait of
     memanga.keyring_access): call it on the thread that sends, never on
-    the GUI thread.
+    the GUI thread. With ``prompt=False`` a keyring that would first ask
+    the user counts as not answering.
     """
-    password, unread = stored_app_password(cfg, wait=wait)
+    password, unread = stored_app_password(cfg, prompt=prompt, wait=wait)
     if unread:
         raise AppPasswordUnread(APP_PASSWORD_UNREAD)
     return password

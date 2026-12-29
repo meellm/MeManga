@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
 from ..chapters import Chapter, ChapterWithSource, chapter_value
-from ..read_elsewhere import not_read_elsewhere
+from ..read_elsewhere import not_read
 from ..scrapers import UnsupportedSourceError, get_scraper
 from ..state import State
 from .errors import DownloaderError
@@ -383,7 +383,7 @@ def check_for_updates(
 
     if from_chapter is None and not read_elsewhere:
         found = [*primary_chapters.values(), *(entry[0] for entry in backup_chapters.values())]
-        keep = {ch.number for ch in not_read_elsewhere(state, manga, found)}
+        keep = {ch.number for ch in not_read(state, manga, found)}
         primary_chapters = {num: ch for num, ch in primary_chapters.items() if num in keep}
         backup_chapters = {num: entry for num, entry in backup_chapters.items() if num in keep}
 

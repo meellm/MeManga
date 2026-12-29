@@ -320,30 +320,22 @@ class TestIndexing:
             assert not img.isNull()
             assert (img.width(), img.height()) == (p.width, p.height)
 
-    def test_writer_archive_tiff_page_is_read_when_qt_can(
+    def test_writer_archive_tiff_page_is_read(
             self, qapp, tmp_path):
-        from PySide6.QtGui import QImageReader
         from memanga.gui.quick.reader.page_files import (decode_page,
                                                     index_chapter_file)
-        if b"tiff" not in [bytes(f) for f in
-                           QImageReader.supportedImageFormats()]:
-            pytest.skip("this Qt build has no TIFF image reader")
         cbz = self._archive(tmp_path, [("TIFF", (25, 35), "p.jpg")])
         (page,) = index_chapter_file(cbz)
         assert page.member == "page_000.tif"
         assert (page.width, page.height) == (25, 35)
         assert not decode_page(page).isNull()
 
-    def test_writer_archive_ppm_page_is_read_when_qt_can(
+    def test_writer_archive_ppm_page_is_read(
             self, qapp, tmp_path):
         """PPM passes the page check (Pillow decodes it) and is archived
         as .ppm; the reader must index and decode it like any page."""
-        from PySide6.QtGui import QImageReader
         from memanga.gui.quick.reader.page_files import (decode_page,
                                                     index_chapter_file)
-        if b"ppm" not in [bytes(f) for f in
-                          QImageReader.supportedImageFormats()]:
-            pytest.skip("this Qt build has no PPM image reader")
         cbz = self._archive(tmp_path, [("PPM", (26, 34), "p.jpg"),
                                        ("JPEG", (40, 60), "p.png")])
         pages = index_chapter_file(cbz)
@@ -454,6 +446,34 @@ class TestFormatFromTheBytes:
 
 
 # ── Decode / scale ───────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("name, mode", [
+    ("RGBA.png", "RGBA"), ("LA.png", "LA"), ("palette.gif", "P"), ("RGBA.webp", "RGBA"),
+    ("half.png", "half"), ("RGB.png", "RGB")])
+def test_a_see_through_page_lies_on_white(qapp, tmp_path, name, mode):
+    """The reader's background is dark: black ink on nothing was unreadable."""
+    from PIL import Image
+
+    from memanga.gui.quick.reader.page_files import decode_page, index_chapter_folder
+
+    page = Image.new("RGBA", (40, 60), (0, 0, 0, 128 if mode == "half" else 0))
+    page.paste((0, 0, 0, 255), (0, 0, 20, 60))
+    if mode == "P":
+        page = page.convert("P", palette=Image.Palette.ADAPTIVE)
+        page.info["transparency"] = page.getpixel((30, 30))
+    elif mode == "RGB":
+        page = Image.new("RGB", (40, 60), "white")
+        page.paste("black", (0, 0, 20, 60))
+    elif mode == "LA":
+        page = page.convert(mode)
+    options = {"lossless": True} if name.endswith("webp") else {}
+    page.save(tmp_path / name, **options)
+    (ref,) = index_chapter_folder(tmp_path)
+    image = decode_page(ref)
+    assert not image.hasAlphaChannel()
+    ink, paper = (image.pixelColor(x, 30).lightness() for x in (10, 30))
+    assert ink <= 2 and abs(paper - (127 if mode == "half" else 255)) <= 2
 
 
 class TestRenderPage:
@@ -1270,3 +1290,54 @@ class TestBoundedMemberReads:
         # The declared cover equals the first page, so it is shown once.
         assert [p.member for p in index_chapter_file(epub)] == [
             "OEBPS/img/a.jpg", "OEBPS/img/b.jpg"]
+
+
+class TestFormatsQtCannotRead:
+    @pytest.fixture(autouse=True)
+    def _qt_without_webp(self, monkeypatch):
+        from memanga.gui.quick.providers import image_readers
+
+        monkeypatch.setattr(image_readers, "_formats", frozenset({"png", "jpeg"}))
+
+    @staticmethod
+    def _page(size=(300, 200)) -> bytes:
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.effect_noise(size, 90).convert("RGB").save(buf, "WEBP", quality=100)
+        return buf.getvalue()
+
+    def test_a_webp_archive_opens(self, qapp, tmp_path):
+        from memanga.gui.quick.reader import page_files
+
+        big = self._page((500, 400))
+        assert len(big) > page_files._HEADER_BYTES
+        path = tmp_path / "chapter.cbz"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("001.webp", self._page())
+            archive.writestr("002.webp", big)
+        pages = page_files.index_chapter_file(path)
+        assert [(p.width, p.height) for p in pages] == [(300, 200), (500, 400)]
+        for page in pages:
+            image = page_files._decode(page)
+            assert (image.width(), image.height()) == (page.width, page.height)
+
+    def test_a_webp_folder_opens(self, qapp, tmp_path):
+        from memanga.gui.quick.reader import page_files
+
+        (tmp_path / "001.webp").write_bytes(self._page())
+        (tmp_path / "002.webp").write_bytes(b"RIFF\x24\x00\x00\x00WEBPVP8 ")
+        pages = page_files.index_chapter_folder(tmp_path)
+        assert (pages[0].width, pages[0].height) == (300, 200)
+        assert page_files._decode(pages[0]).width() == 300
+
+    def test_a_page_over_the_limit_is_listed_and_refused(self, qapp, tmp_path, monkeypatch):
+        from memanga.gui.quick.reader import page_files
+        from memanga import image_limits
+
+        monkeypatch.setattr(image_limits, "MAX_PAGE_PIXELS", 1000)
+        path = tmp_path / "001.webp"
+        path.write_bytes(self._page())
+        assert page_files.page_file_size(path) == (0, 0)
+        with pytest.raises(image_limits.ImageTooLargeError):
+            page_files._read_image(str(path))

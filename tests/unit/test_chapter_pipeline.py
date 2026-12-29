@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import errno
 import os
+import threading
 from dataclasses import replace
 
 import pytest
 
 from memanga import emailer
-from memanga.chapter_pipeline import (ChapterPipeline, ChapterReporter,
+from memanga.chapter_pipeline import (SEND_STOPPED, ChapterPipeline, ChapterReporter,
                                       ChapterStatus, DeliveryStatus,
                                       PipelineOptions, manga_auto_downloads,
                                       manga_sends_to_kindle)
@@ -392,6 +393,29 @@ class TestDelivery:
         assert not pdf.exists()
         assert pipeline.reporter.events[-1] == ("deleted_after_send",)
         assert state.is_chapter_downloaded(TITLE, "71")
+
+    @pytest.mark.parametrize("when", ["before the password is read", "while it is read"])
+    def test_a_cancelled_chapter_is_kept_and_not_sent(self, state, tmp_path, pdf, when):
+        sent, asked, cancel = [], [], threading.Event()
+        pipeline = _pipeline(state, tmp_path, _Downloads({("primary.test", False): pdf}),
+                             sent=sent, delivery_mode="email", email=EMAIL,
+                             delete_after_send=True)
+        pipeline.cancel_event = cancel
+        if when == "before the password is read":
+            cancel.set()
+
+        def read():
+            asked.append(when)
+            cancel.set()
+            return "pw"
+        pipeline.app_password = read
+
+        outcome = pipeline.process(SINGLE, _primary())
+
+        assert (outcome.delivery, sent) == (DeliveryStatus.FAILED, [])
+        assert asked == (["while it is read"] if when == "while it is read" else [])
+        assert pdf.exists() and state.is_chapter_downloaded(TITLE, "71")
+        assert state.failures.get_undelivered(TITLE)["71"]["error"] == SEND_STOPPED
 
     def test_sent_without_delete_keeps_local_copy(self, state, tmp_path, pdf):
         downloads = _Downloads({("primary.test", False): pdf})

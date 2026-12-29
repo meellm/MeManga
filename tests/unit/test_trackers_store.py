@@ -279,6 +279,41 @@ class TestReadElsewhere:
         assert state.is_external_chapter("A", "10.5")
         assert not state.is_external_chapter("A", "15.5")
 
+    def test_one_marked_unread_before_it_is_listed_stays_so(self, state):
+        """Chapter 8 is on a backup source only; the main one lists it later."""
+        state.set_available_chapters("A", [{"number": "7"}, {"number": "9"}])
+        state.set_new_chapters("A", 2, [{"number": "8"}, {"number": "9"}])
+        state.library.raise_read_elsewhere_upto("A", 8)
+        assert state.get_external_chapters("A") == ["7", "8"]
+        for _again in range(2):
+            state.unmark_chapter_read("A", "8")
+        assert state.library.get_marked_unread("A") == ["8"]
+        state = _reload(state)
+        state.library.raise_read_elsewhere_upto("A", 10)
+        state.set_available_chapters("A", [{"number": n} for n in ("7", "8", "9", "10")])
+        assert state.get_external_chapters("A") == ["7", "9", "10"]
+        state.mark_chapter_read("A", "8")
+        state.unmark_chapter_read("A", "8")
+        assert state.library.get_marked_unread("A") == ["8"]
+
+    def test_one_marked_unread_stays_so_when_listed_again(self, state):
+        listed = [{"number": n} for n in ("1", "2", "3")]
+        state.library.raise_read_elsewhere_upto("A", 3)
+        state.set_available_chapters("A", listed)
+        state.unmark_chapter_read("A", "2")
+        state.set_available_chapters("A", [listed[0], listed[2]])
+        state.set_available_chapters("A", listed)
+        assert state.get_external_chapters("A") == ["1", "3"]
+
+    def test_a_later_progress_marks_one_it_did_not_reach_before(self, state):
+        state.library.raise_read_elsewhere_upto("A", 3)
+        state.mark_chapter_read("A", "5")
+        state.unmark_chapter_read("A", "5")
+        assert state.library.get_marked_unread("A") == []
+        state.library.raise_read_elsewhere_upto("A", 5)
+        state.set_available_chapters("A", [{"number": "5"}])
+        assert state.is_external_chapter("A", "5")
+
     def test_marking_the_last_one_unread_keeps_the_progress(self, state):
         state.library.raise_read_elsewhere_upto("A", 12)
         state.set_available_chapters("A", [{"number": str(n)} for n in range(1, 21)])

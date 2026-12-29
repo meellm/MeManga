@@ -23,11 +23,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from PIL import ImageOps
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt
 from PySide6.QtGui import (QBrush, QColor, QFont, QGradient, QImage, QImageIOHandler,
                            QLinearGradient, QPainter)
 
-from .image_readers import pinned_reader
+from .image_readers import pillow_image, pinned_reader, qimage_from_pil
 
 STRIPE = 12.0  # logical px per band; period 24
 CHROMA = 0.05
@@ -230,6 +231,13 @@ def read_scaled(path: str, spec: CoverSpec) -> QImage | None:
     says, then :func:`fitted`. None when it is missing or not an image.
     Cover files are named .jpg whatever they hold (PNG, WebP): the format
     comes from the file's leading bytes."""
+    try:
+        pil_img = pillow_image(path)
+        if pil_img is not None:
+            with pil_img:
+                return fitted(qimage_from_pil(ImageOps.exif_transpose(pil_img)), spec)
+    except (OSError, ValueError):
+        return None
     reader = pinned_reader(path)
     if reader is None:
         return None
