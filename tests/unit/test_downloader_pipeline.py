@@ -839,6 +839,40 @@ class TestImagesToFolder:
         names = [f.name for f in files]
         assert names == sorted(names)
 
+    @pytest.mark.parametrize("form", ["png", "webp", "jpg", "pdf and epub"])
+    @pytest.mark.parametrize("mode, clear", [
+        ("RGBA", True), ("LA", True), ("P", True), ("L", True), ("RGB", True), ("1", True),
+        ("P", False), ("L", False), ("RGB", False), ("1", False)])
+    def test_a_see_through_page_stays_readable(self, tmp_path, mode, clear, form):
+        """Black ink on nothing, in an alpha band or as one see-through colour."""
+        from memanga.downloader import _image_to_jpeg_bytes, _images_to_folder
+
+        source, options = tmp_path / "page.png", {}
+        if mode in ("RGBA", "LA"):
+            page = Image.new("RGBA", (40, 60), (0, 0, 0, 0))
+            page.paste((0, 0, 0, 255), (0, 0, 20, 60))
+            page = page.convert(mode)
+        else:
+            paper = {"P": 1, "1": 1, "L": 9 if clear else 255, "RGB": (9, 9, 9) if clear else (255, 255, 255)}[mode]
+            page = Image.new(mode, (40, 60), paper)
+            page.paste(0 if mode != "RGB" else (0, 0, 0), (0, 0, 20, 60))
+            if mode == "P":
+                page.putpalette([0, 0, 0, *([9, 9, 9] if clear else [255, 255, 255])])
+            if clear:
+                options["transparency"] = paper
+        page.save(source, **options)
+        if form == "pdf and epub":
+            saved = Image.open(io.BytesIO(_image_to_jpeg_bytes(source)[0]))
+        else:
+            _images_to_folder([source], tmp_path / "out", img_format=form)
+            saved = Image.open(tmp_path / f"out/000.{form}")
+        with saved:
+            assert saved.mode == ("RGBA" if clear and form in ("png", "webp") else "RGB")
+            shown = Image.new("RGBA", saved.size, "white")
+            shown.alpha_composite(saved.convert("RGBA"))
+        assert max(shown.getpixel((5, 30))[:3]) < 10
+        assert min(shown.getpixel((35, 30))[:3]) > 245
+
     def test_jpg_folder_scales_a_page_taller_than_a_jpeg(self, tmp_path):
         from memanga.downloader import _images_to_folder
         tall = _tall_png(tmp_path)
