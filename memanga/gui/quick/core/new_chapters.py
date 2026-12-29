@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
-from ....chapters import format_chapter_value
+from ....chapters import chapter_sort_key, chapter_value, format_chapter_value
 from ....read_elsewhere import not_read_elsewhere
 
 
