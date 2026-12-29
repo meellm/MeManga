@@ -10,6 +10,7 @@ from __future__ import annotations
 from PySide6.QtQml import QmlElement, QmlUncreatable
 
 from ....chapters import format_chapter_value
+from ....downloader.sources import source_name
 from ..core import strings
 from ..core.text_fold import fold
 from .base import RoleListModel
@@ -54,10 +55,8 @@ def a11y_name(title: str, status_text: str, read: int, total: int, new: int) -> 
 def primary_source(manga: dict) -> str:
     """The series' first source domain, else its single source, else ""."""
     sources = manga.get("sources")
-    if isinstance(sources, list) and sources and isinstance(sources[0], dict):
-        source = sources[0].get("source")
-        if source:
-            return str(source)
+    if isinstance(sources, list) and sources and source_name(sources[0]):
+        return source_name(sources[0])
     return str(manga.get("source") or "")
 
 
