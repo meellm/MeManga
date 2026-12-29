@@ -176,6 +176,8 @@ class _SystemKeyring:
     def _call(self, fn: Callable[..., Any], *args: str) -> Any:
         try:
             return fn(*args, wait=keyring_access.WAIT_S, prompt=self.asks)
+        except keyring_access.KeyringNotAsked:
+            raise
         except keyring_access.KeyringFailed:
             self.asks = False
             raise
