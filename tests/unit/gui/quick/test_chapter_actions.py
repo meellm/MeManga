@@ -145,6 +145,19 @@ def test_download_queues_and_marks_the_row_at_once(make_vm, controller, requests
     assert controller.toasts.shown == [("Queued Chapter 35", "info")]
 
 
+def test_download_of_a_chapter_of_the_backup(make_vm, controller, requests_made):
+    vm = make_vm()
+    controller.state.set_available_chapters(TITLE, None, [
+        {"number": "41", "url": "https://b.test/41", "source": "b.test",
+         "source_url": "https://b.test/m", "is_backup": True}], ["https://b.test/m"])
+    vm.refresh()
+    vm.download("41")
+    (request,) = requests_made
+    chapter = request["chapter"]
+    assert (chapter.number, chapter.url, chapter.source, chapter.is_backup) == (
+        "41", "https://b.test/41", "b.test", True)
+
+
 def test_retry_of_a_partial_and_a_failed_chapter(make_vm, controller, requests_made):
     vm = make_vm()
     vm.toggleAll()

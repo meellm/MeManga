@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Collection, Dict, Iterable, List, Optional, Set
 
 from ..chapters import chapter_sort_key
 from ..trackers.mapping import covered, mark_read_elsewhere
@@ -15,7 +15,9 @@ class CatalogueStore(StateDomain):
 
     __slots__ = ()
 
-    def set_available(self, manga_title: str, chapters: List[Dict[str, Any]]) -> None:
+    def set_available(self, manga_title: str, chapters: Optional[List[Dict[str, Any]]],
+                      found_on_backup: Iterable[Dict[str, Any]] = (),
+                      backups: Collection[str] = ()) -> None:
         """Cache the full list of chapters from the last check (for both modes).
 
         Each entry should contain: number, title, source, source_url, is_backup.
@@ -24,6 +26,11 @@ class CatalogueStore(StateDomain):
         list are marked read elsewhere up to ``read_elsewhere_upto``.
         A source leaves out the chapters of ``hidden_groups``: those it
         listed before stay, for when their group is shown again.
+
+        ``chapters`` is the primary source's list; None, if it did not
+        answer, keeps the one saved before. Where that has no chapter of a
+        number, the one in ``found_on_backup`` is listed, then one saved
+        from a backup before, as long as its address is in ``backups``.
         """
         hidden = set(self._backend.hidden_groups())
         with self._backend._locked() as data:
@@ -43,12 +50,20 @@ class CatalogueStore(StateDomain):
                         "group_names": list(old.get("group_names", [])),
                     }
             before = covered(entry)
-            numbers = {str(chapter.get("number")) for chapter in chapters}
-            sources = {chapter.get("source_url") for chapter in chapters}
-            kept = [old for old in without_groups(entry.get("available_chapters"), ())
-                    if in_groups(old, hidden) and old.get("source_url") in sources
-                    and str(old["number"]) not in numbers]
-            entry["available_chapters"] = snapshot([*chapters, *kept])
+            saved = without_groups(entry.get("available_chapters"), ())
+            of_primary = [old for old in saved if not old.get("is_backup")]
+            sources = {chapter.get("source_url")
+                       for chapter in (of_primary if chapters is None else chapters)}
+            listed = without_groups(of_primary, hidden) if chapters is None else list(chapters)
+            for more in (
+                    found_on_backup,
+                    [old for old in saved
+                     if old.get("is_backup") and old.get("source_url") in backups],
+                    [old for old in of_primary
+                     if in_groups(old, hidden) and old.get("source_url") in sources]):
+                numbers = {str(chapter.get("number")) for chapter in listed}
+                listed += [chapter for chapter in more if str(chapter["number"]) not in numbers]
+            entry["available_chapters"] = snapshot(listed)
             mark_read_elsewhere(entry, before)
             self._backend._mark_dirty()
 

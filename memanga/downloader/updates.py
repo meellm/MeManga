@@ -27,12 +27,13 @@ def _max_cached_chapter(cached: List[Dict[str, Any]]) -> float:
 
     Used to bootstrap the catalogue baseline for manga that predate the
     stored ``catalogue_baseline`` field (#102). Entries are the dicts the
-    GUI persists via ``set_available_chapters`` (``{"number": ...}``).
+    GUI persists via ``set_available_chapters`` (``{"number": ...}``);
+    those of a backup source say nothing of the primary's height.
     Returns 0.0 when nothing usable is present.
     """
     best = 0.0
     for entry in cached or []:
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or entry.get("is_backup"):
             continue
         num = entry.get("number")
         if num is None:
