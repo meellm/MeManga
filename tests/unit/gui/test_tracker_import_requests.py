@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 
 import pytest
 import requests
+from keyring.errors import KeyringLocked
 
 from memanga.config import Config
 from memanga.gui import tracker_import as ti
@@ -727,6 +728,10 @@ def test_shutdown_during_a_read_returns_within_the_grace(full):
 
 # ── Failures by cause, and no secret anywhere ───────────────────────────
 
+def _refused(*_args):
+    raise KeyringLocked("sentinel-backend-words")
+
+
 FAILURES = {
     "not_connected": lambda h: h.state.trackers.disconnect(ANILIST),
     "sign_in": lambda h: h.fake.script(ANILIST, "viewer", reply(
@@ -736,6 +741,7 @@ FAILURES = {
                                          reply({}, 429, {"Retry-After": "86400"})),
     "unreachable": lambda h: h.fake.script(ANILIST, "viewer",
                                            requests.ConnectionError("offline")),
+    "store_unread": lambda h: setattr(h.keyring, "get_password", _refused),
     "request_failed": lambda h: h.fake.script(ANILIST, "viewer", reply(
         {"errors": [{"message": BODY, "status": 400}], "data": None}, 400)),
 }
@@ -917,6 +923,8 @@ def test_every_text_of_the_import():
         "settings": "AniList cannot be used with the saved client ID.",
         "try_later": "AniList asked MeManga to wait. Try again later.",
         "unreachable": "AniList could not be reached. Nothing was changed.",
+        "store_unread": "The saved AniList sign-in could not be read. Unlock the system "
+                        "keyring, then try again. Nothing was changed.",
         "request_failed": "AniList could not be read (Permanent). Nothing was changed.",
         "connection_changed": "The AniList connection changed while its list was read. "
                               "Nothing was changed.",

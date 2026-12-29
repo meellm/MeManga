@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import requests
+from keyring.errors import KeyringLocked
 
 from memanga.gui import tracker_service as ts
 from memanga.gui import tracker_texts as tt
@@ -177,6 +178,12 @@ def _internal(h, monkeypatch):
     monkeypatch.setattr(anilist.AniListClient, "search_manga", broken)
 
 
+def _locked(h, monkeypatch):
+    def refused(*_args):
+        raise KeyringLocked("sentinel-backend-words")
+    monkeypatch.setattr(h.keyring, "get_password", refused)
+
+
 def _reauth(h, monkeypatch):
     h.state.trackers.update_account(MAL, auth_state="reauth_required")
     h.state.save()
@@ -201,6 +208,7 @@ FAILURES = {
     "malformed": (ANILIST, ts.REQUEST_FAILED, True, lambda h, m: h.fake.script(
         ANILIST, "search", reply({"data": {"Page": None}, "note": BODY}))),
     "token_gone": (ANILIST, ts.SIGN_IN, False, lambda h, m: h.keyring.values.clear()),
+    "locked": (ANILIST, ts.STORE_UNREAD, False, _locked),
     "reauth_required": (MAL, ts.SIGN_IN, False, _reauth),
     "internal": (ANILIST, ts.INTERNAL, False, _internal),
 }
