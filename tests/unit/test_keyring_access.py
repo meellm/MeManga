@@ -584,6 +584,36 @@ def test_a_refused_keyring_does_not_silence_another(monkeypatch):
     assert second.reads == 1
 
 
+@pytest.mark.parametrize("change", [
+    lambda: keyring_access.get_password("memanga", "app_password", wait=30, prompt=False),
+    lambda: keyring_access.set_password("memanga", "app_password", "", wait=30),
+    lambda: keyring_access.delete_password("memanga", "app_password", wait=30)], ids=["read", "clear", "delete"])
+def test_a_locked_second_store_is_no_refusal_of_an_open_wallet(monkeypatch, change):
+    """Tracker sign-ins in the wallet stay readable for automatic syncs."""
+    wallet = _Wallet(opens=True)
+    _secret_service(monkeypatch, locked=True, entries=["locked"])
+    _chain(monkeypatch, wallet, keyring.get_keyring())
+    wallet.values[("memanga", "app_password")] = None
+    with pytest.raises(keyring_access.KeyringUnanswered):
+        change()
+    assert not keyring_access.refused()
+    assert keyring_access.get_password("memanga", "k", wait=30, prompt=False) == "kept"
+
+
+def test_a_sign_in_is_deleted_without_a_question_about_a_locked_copy(monkeypatch):
+    from memanga.trackers.tokens import _SystemKeyring
+
+    wallet = _Wallet(opens=True)
+    _secret_service(monkeypatch, locked=True, entries=["locked"])
+    _chain(monkeypatch, wallet, keyring.get_keyring())
+    wallet.values[("memanga", "app_password")] = "token"
+    backend = _SystemKeyring()
+    for call in (backend.delete_password, backend.get_password):
+        with pytest.raises(keyring_access.KeyringUnanswered):
+            call("memanga", "app_password")
+    assert (wallet.values, backend.asks) == ({("memanga", "k"): "kept"}, False)
+
+
 def test_a_secret_only_behind_an_open_wallet_is_deleted(monkeypatch):
     wallet, second = _Wallet(opens=True), _Copies()
     wallet.values.clear()
@@ -605,6 +635,16 @@ def test_a_wallet_is_opened_only_when_it_is_the_keyring_in_use(monkeypatch, entr
     _secret_service(monkeypatch, missing=True, collections=(SESSION, LOGIN), chained=[wallet], entries=entries)
     keyring_access.set_password("memanga", "app_password", "", wait=30)
     assert (entries, wallet.windows) == ([], asked)
+
+
+def test_a_wallet_behind_a_store_that_is_gone_is_opened_only_on_request(monkeypatch):
+    wallet = _Wallet(opens=True)
+    wallet.values[("memanga", "app_password")] = "kept"
+    _secret_service(monkeypatch, missing=True, collections=(SESSION, LOGIN), chained=[wallet])
+    with pytest.raises(keyring_access.KeyringNotAsked):
+        keyring_access.get_password("memanga", "app_password", wait=30, prompt=False)
+    assert (wallet.windows, keyring_access.refused()) == (0, False)
+    assert keyring_access.get_password("memanga", "app_password", wait=30) == "kept"
 
 
 def test_a_store_that_is_gone_is_no_refusal(monkeypatch, library_reads):

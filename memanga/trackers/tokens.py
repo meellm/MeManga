@@ -168,7 +168,7 @@ class _SystemKeyring:
     """The system keyring through :mod:`memanga.keyring_access`. It asks the
     user (to unlock or create the password store) until one call fails; the
     calls after it that would ask fail at once, so a refused window is not
-    followed by the next."""
+    followed by the next, nor a deletion by a question about a locked copy."""
 
     def __init__(self) -> None:
         self.asks = True
@@ -189,7 +189,11 @@ class _SystemKeyring:
         self._call(keyring_access.set_password, service, key, value)
 
     def delete_password(self, service: str, key: str) -> None:
-        self._call(keyring_access.delete_password, service, key)
+        try:
+            self._call(keyring_access.delete_password, service, key)
+        except keyring_access.KeyringNotAsked:
+            self.asks = False
+            raise
 
 
 def _system_keyring() -> Any:
