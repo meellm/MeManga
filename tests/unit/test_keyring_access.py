@@ -151,6 +151,60 @@ def test_every_keyring_error_becomes_one_type_without_its_text(gated, error, loc
     assert keyring_access.get_password("memanga", "app_password", wait=30) is None
 
 
+def _outcome_of(call, *args):
+    """Run ``call`` on a thread; a list that gets its result or its error."""
+    got = []
+
+    def run():
+        try:
+            got.append(call("memanga", "app_password", *args, wait=30))
+        except keyring_access.KeyringFailed as error:
+            got.append(error)
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return got, thread
+
+
+def test_a_read_that_waits_ends_soon_once_the_app_closes(gated):
+    keyring_access.set_default_wait(0.1)
+    got, thread = _outcome_of(keyring_access.get_password)
+    assert gated.entered.wait(5)
+    keyring_access.stop_waiting()
+    thread.join(5)
+    assert [type(answer) for answer in got] == [keyring_access.KeyringUnanswered]
+    keyring_access.reset()
+    got, thread = _outcome_of(keyring_access.get_password)
+    thread.join(0.6)
+    assert not got, "the next run waits its full time again"
+
+
+def test_a_read_that_starts_while_the_app_closes_waits_the_default_time(gated):
+    keyring_access.set_default_wait(0.1)
+    keyring_access.stop_waiting()
+    got, thread = _outcome_of(keyring_access.get_password)
+    thread.join(5)
+    assert [type(answer) for answer in got] == [keyring_access.KeyringUnanswered]
+
+
+def test_a_read_answered_while_the_app_closes_is_used(gated):
+    gated.gated = False
+    gated.values[("memanga", "app_password")] = "pw"
+    keyring_access.stop_waiting()
+    assert keyring_access.get_password("memanga", "app_password", wait=30) == "pw"
+
+
+def test_a_write_keeps_its_time_while_the_app_closes(gated):
+    keyring_access.set_default_wait(0.1)
+    got, thread = _outcome_of(keyring_access.set_password, "pw")
+    assert gated.entered.wait(5)
+    keyring_access.stop_waiting()
+    thread.join(0.8)
+    assert not got
+    gated.release.set()
+    thread.join(5)
+    assert got == ["pw"]
+
+
 def test_an_unanswered_keyring_may_hold_a_password():
     assert keyring_access.KeyringUnanswered("x").locked is True
 
