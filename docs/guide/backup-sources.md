@@ -66,6 +66,12 @@ Every check reads the chapter list of the main source and of each backup.
 3. If the main source shows the chapter before that, it comes from the
    main source and the wait ends.
 
+After a check, the desktop app also lists chapters found only on a backup
+as read if you marked them read, tracker progress covers them or they
+come before the chapter you are on, so you can open them again in the
+reader. The check does not download them, and a chapter still waiting
+for the backup is not listed yet.
+
 A check with `--dry-run` shows what it would do, but does not start the
 waiting time. While the main source cannot be reached, the waiting time
 still applies to chapters found on the backup. When no source of a series

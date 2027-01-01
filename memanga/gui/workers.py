@@ -902,6 +902,7 @@ class BackgroundWorker:
                         "manga": manga,
                         "chapters": new_chapters,
                         "all_chapters": all_chapters,
+                        "only_on_backup": report.get("only_on_backup", []),
                         **counts,
                     })
                     _record_source_health(state, report.get("sources", ()))

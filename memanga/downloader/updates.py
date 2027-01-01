@@ -3,7 +3,7 @@
 import logging
 import math
 from datetime import datetime, timedelta
-from typing import Any, Container, Dict, List, Optional, Set, Tuple
+from typing import Any, Container, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from ..chapters import Chapter, ChapterWithSource, chapter_value
 from ..read_elsewhere import not_read
@@ -118,7 +118,9 @@ def check_for_updates(
             ``waiting`` (chapters seen only on a backup whose delay has not
             passed: ``days`` is that delay and ``chapters`` has for each
             its source and the datetime it can be used, or None when a dry
-            run saw it first and began no delay; else None) and
+            run saw it first and began no delay; else None),
+            ``only_on_backup`` (the numbered chapters that a backup lists
+            and the primary, which answered, does not; read or not) and
             ``sources``: one ``{"source", "ok", "error"}`` per source tried,
             in order, also when every source failed and this raises. A
             source that answered without any chapter is not ok.
@@ -149,6 +151,7 @@ def check_for_updates(
     report["withheld"] = None
     report["forced"] = 0
     report["waiting"] = None
+    report["only_on_backup"] = []
     outcomes: List[Dict[str, Any]] = []
     report["sources"] = outcomes
     fallback_delay_days = manga.get("fallback_delay_days", DEFAULT_FALLBACK_DELAY_DAYS)
@@ -201,6 +204,7 @@ def check_for_updates(
     # Used by the GUI Detail page when return_all=True so it can render every
     # chapter as Read or Download without re-scraping.
     primary_all: List[ChapterWithSource] = []
+    backup_lists: List[List[ChapterWithSource]] = []
 
     # Check each source
     source_errors = []
@@ -235,8 +239,7 @@ def check_for_updates(
                          "error": "" if all_chapters else NO_CHAPTERS})
 
         # Capture the full chapter list from the primary source for the
-        # Detail-page cache. Backup sources are intentionally skipped here —
-        # we don't want backup-only chapters polluting the canonical list.
+        # Detail-page cache. What only a backup has goes into the report.
         if is_primary:
             primary_checked = True
             primary_all = [
@@ -246,6 +249,8 @@ def check_for_updates(
         else:
             backup_sources_checked += 1
             backup_all_numbers.update(round(ch.numeric, 3) for ch in all_chapters)
+            backup_lists.append([ChapterWithSource(ch, source, url, is_backup=True)
+                                 for ch in all_chapters])
 
         # Filter to new chapters
         new_chapters = [
@@ -269,6 +274,8 @@ def check_for_updates(
         raise DownloaderError(
             f"All sources failed for '{title}': " + "; ".join(source_errors)
         )
+
+    report["only_on_backup"] = _only_on_backup(primary_all, backup_lists)
 
     # Suspicious-batch guard.
     #
@@ -448,6 +455,27 @@ def check_for_updates(
     if return_all:
         return new_sorted, sorted(primary_all)
     return new_sorted
+
+
+def _only_on_backup(primary: Sequence[ChapterWithSource],
+                    backups: Iterable[Sequence[ChapterWithSource]]) -> List[ChapterWithSource]:
+    """The numbered chapters that only a backup lists, each value from the
+    first backup that has it. Sites can split or label one chapter
+    differently: 5.1 is the primary's 5 unless the backup lists 5 as well,
+    and "001" is its 1. An empty ``primary`` proves nothing missing."""
+    if not primary:
+        return []
+    taken = {value for ch in primary if (value := chapter_value(ch.number)) is not None}
+    whole = {math.floor(value) for value in taken}
+    only: List[ChapterWithSource] = []
+    for listed in backups:
+        numbered = [(value, ch) for ch in listed if (value := chapter_value(ch.number)) is not None]
+        both = taken & {value for value, _ in numbered}
+        found = [(value, ch) for value, ch in numbered if value not in taken
+                 and (math.floor(value) not in whole or math.floor(value) in both)]
+        only.extend(ch for _, ch in found)
+        taken.update(value for value, _ in found)
+    return sorted(only)
 
 
 def _kept_waits(state: State, title: str) -> Set[str]:

@@ -277,6 +277,16 @@ class AppController(QObject):
                     sources[0]["url"] if sources else "")
         return asked(manga) == asked(saved)
 
+    def _listed_numbers(self, title: str) -> set:
+        return {entry["number"] for entry in self.state.get_available_chapters(title)}
+
+    def _mark_read_rows(self, title: str, numbers: set) -> None:
+        """Mark the new rows among ``numbers`` read elsewhere. An older row
+        can have been marked unread by hand."""
+        for number in numbers & self._listed_numbers(title):
+            if not self.state.is_chapter_read(title, number):
+                self.state.mark_external_chapter(title, number)
+
     def _handle_check_complete(self, data) -> None:
         if self.closing:
             # A result left over from before the stop: nothing is queued,
@@ -300,11 +310,16 @@ class AppController(QObject):
             # toggle auto↔manual without losing visibility.
             all_chapters = r.get("all_chapters") or []
             on_backup = [c for c in r["chapters"] if getattr(c, "is_backup", False)]
+            found = {c.number for c in on_backup}
+            read = self.new_chapters.read_on_backup(
+                manga, [c for c in r.get("only_on_backup") or [] if c.number not in found])
             listed = [_listed_entry(c) for c in all_chapters]
-            if listed or on_backup or self.state.get_available_chapters(title):
+            before = self._listed_numbers(title)
+            if listed or on_backup or before:
                 self.state.set_available_chapters(
-                    title, listed or None, [_listed_entry(c) for c in on_backup],
+                    title, listed or None, [_listed_entry(c) for c in (*on_backup, *read)],
                     self._sources_now(manga) - {entry["source_url"] for entry in listed})
+                self._mark_read_rows(title, {c.number for c in read} - before)
 
             # Resolve "I'm on chapter N" onboarding sentinel. Done after
             # caching available_chapters so we always have something to walk.

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Iterable
 
-from ....chapters import chapter_value, format_chapter_value
+from ....chapters import chapter_sort_key, chapter_value, format_chapter_value
 from ....read_elsewhere import not_read
 
 _THRESHOLD_KEYS = ("external_threshold", "external_threshold_attempts",
@@ -120,6 +120,14 @@ class NewChapters:
         for result in check.get("results", []):
             result["chapters"] = not_read(
                 self._state_of(), self.saved_entry(result["manga"]), result["chapters"])
+
+    def read_on_backup(self, manga, chapters) -> list[Any]:
+        """Of the ``chapters`` only a backup has, those read already or
+        below the chapter the reader is on."""
+        entry = self.saved_entry(manga)
+        stated = stated_chapter(entry) or 0
+        unread = {c.number for c in not_read(self._state_of(), entry, chapters)}
+        return [c for c in chapters if c.number not in unread or chapter_sort_key(c.number) < stated]
 
     def count_found(self, manga, chapters, check) -> None:
         """Set the badge to the ``chapters`` a check found. A download asked
