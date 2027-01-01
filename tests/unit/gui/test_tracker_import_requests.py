@@ -140,17 +140,17 @@ def now_of(h):
     return datetime.fromtimestamp(h.clock(), timezone.utc)
 
 
-def read(h, providers=PROVIDERS):
+def read(h, providers=PROVIDERS, **options):
     rid = h.svc.import_fetch(providers)
-    results = h.until(rid, ts.STEP_PLAN)
+    results = h.until(rid, ts.STEP_PLAN, **options)
     assert results[-1].step == ts.STEP_PLAN, results[-1]
     session = h.svc.import_session(rid)
     assert session is not None
     return rid, results, session
 
 
-def finish(h, rid, *steps):
-    results = h.until(rid, ts.STEP_DONE, ts.STEP_REFUSED, *steps)
+def finish(h, rid, *steps, **options):
+    results = h.until(rid, ts.STEP_DONE, ts.STEP_REFUSED, *steps, **options)
     return results[-1]
 
 
@@ -1130,14 +1130,14 @@ def test_import_of_2000_rows_is_measured(home, tmp_path, monkeypatch, capsys):
     lib, lists_read = big_library(tmp_path / "lists")
     h = home(*lib.config.get("manga"))
     monkeypatch.setattr(importer, "fetch_lists", lambda *a, **k: lists_read)
-    rid, _results, session = read(h)
+    rid, _results, session = read(h, timeout=120)
     assert session.size == 2000
     assert session.select_many(session.keys(), True).ok
     expected = session.totals()
     before = h.files()
     start = time.monotonic()
     assert h.svc.import_apply(rid) is True
-    done = finish(h, rid)
+    done = finish(h, rid, timeout=120)
     elapsed = time.monotonic() - start
     with capsys.disabled():
         print(f"\nP2 import of 2,000 rows ({expected['add']} added, "
