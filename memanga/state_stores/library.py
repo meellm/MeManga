@@ -46,7 +46,7 @@ class LibraryStore(StateDomain):
         """Get the last downloaded chapter number for a manga."""
         return self._backend._entry_value(manga_title, "last_chapter")
 
-    def set_last_chapter(self, manga_title: str, chapter: str) -> None:
+    def set_last_chapter(self, manga_title: str, chapter: Optional[str]) -> None:
         """Set the last downloaded chapter for a manga.
 
         Marks dirty rather than syncing — the app's 5s flush timer + the
@@ -289,19 +289,16 @@ class LibraryStore(StateDomain):
                 raise
             return value
 
-    def move_stated_chapter(self, manga_title: str, stated: Optional[float],
-                            raised: bool) -> Callable[[], None]:
-        """Undo what an earlier "I'm on chapter N" did from chapter
-        ``stated`` on (everywhere, for None), and save the state.
+    def drop_read_elsewhere_from(self, manga_title: str,
+                                 stated: Optional[float]) -> Callable[[], None]:
+        """Take back the "read elsewhere" marks from chapter ``stated`` on
+        (all of them, for None), and save the state.
 
-        Chapters from ``stated`` on are no longer marked read elsewhere,
-        unless a tracker's progress covers them; a label without a number
-        keeps its mark. ``last_chapter`` goes back to the highest listed
-        chapter below ``stated``, unless the number was ``raised``. What was
-        read or marked unread here, and the downloads, stay. Returns a call
-        that puts the old values back; if the save raises they are back.
+        A chapter that a tracker's progress covers keeps its mark, and so
+        does a label without a number. Nothing else changes. Returns a call
+        that puts the marks back; if the save raises they are back.
         """
-        keys = ("external_chapters", "last_chapter", "last_updated")
+        keys = ("external_chapters", "last_updated")
         start = float("-inf") if stated is None else stated
         with self._backend._locked() as data:
             entry = data.get("manga", {}).get(manga_title)
@@ -314,13 +311,6 @@ class LibraryStore(StateDomain):
                 label for label in marked
                 if (value := chapter_value(label)) is None or value < start
                 or str(label) in tracked]
-            if not raised and chapter_sort_key(entry.get("last_chapter")) >= start:
-                listed = [str(chapter.get("number"))
-                          for chapter in entry.get("available_chapters") or []]
-                entry["last_chapter"] = max(
-                    (label for label in listed
-                     if chapter_value(label) is not None and chapter_sort_key(label) < start),
-                    key=chapter_sort_key, default=None)
             entry["last_updated"] = datetime.now().isoformat()
 
             def put_back() -> None:

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Iterable
 
-from ....chapters import chapter_sort_key, chapter_value, format_chapter_value
+from ....chapters import chapter_value, format_chapter_value
 from ....read_elsewhere import not_read
 
 _THRESHOLD_KEYS = ("external_threshold", "external_threshold_attempts",
@@ -25,14 +25,15 @@ def stated_chapter(entry: Any) -> float | None:
 def restate_chapter(entry: dict, stated: float | None, listed: Iterable[Any]) -> None:
     """Give ``entry`` another "I'm on chapter N" (None: none). The ``listed``
     chapters below it that the old number handled are not marked again, so
-    one marked unread by hand stays unread."""
+    one marked unread by hand stays unread. None is kept as 0 until the next
+    check, which then starts at the beginning."""
     handled = chapter_value(entry.get("external_threshold_marked"))
     reached = chapter_value(entry.get("external_threshold_reached"))
     for key in _THRESHOLD_KEYS:
         entry.pop(key, None)
+    entry["external_threshold"] = stated or 0
     if stated is None:
         return
-    entry["external_threshold"] = stated
     below = [value for value in map(chapter_value, listed) if value is not None and value < stated]
     if reached is not None:
         below = [0.0, *(value for value in below if value < reached)]
@@ -136,13 +137,13 @@ class NewChapters:
 
     def resolve_external_threshold(self, manga, threshold_raw, all_chapters) -> bool:
         """Walk cached chapters and mark anything below the user's stated
-        "I'm on chapter N" as external (read elsewhere). Bumps last_chapter
-        so future check_for_updates calls don't surface the same chapters as
-        new. The sentinel stays until the source lists chapter N itself: the
-        ones it adds before that were read elsewhere too. How far the marks
-        went is kept beside it, so one undone by hand stays undone; the
-        number reached is kept for the edit form. Returns True if config
-        was mutated.
+        "I'm on chapter N" as external (read elsewhere). ``last_chapter``
+        becomes the highest listed chapter below N, so later checks start
+        there. The sentinel stays until the source lists chapter N itself:
+        the ones it adds before that were read elsewhere too. How far the
+        marks went is kept beside it, so one undone by hand stays undone; the
+        number reached is kept for the edit form. 0 is a number taken away
+        again: nothing is marked or kept. Returns True if config was mutated.
         """
         title = manga.get("title", "")
         try:
@@ -156,7 +157,7 @@ class NewChapters:
         marked_to = chapter_value(manga.get("external_threshold_marked"))
         seen = float("-inf") if marked_to is None else marked_to
         marked_max = None
-        reached = False
+        reached = not threshold
         for c in all_chapters:
             try:
                 num_f = float(c.number)
@@ -168,17 +169,19 @@ class NewChapters:
                 if marked_max is None or num_f > marked_max:
                     marked_max = num_f
 
-        # Bump last_chapter so subsequent checks treat these as already-seen.
         # Format as int when whole-numbered ("47" not "47.0") to match how
         # chapter numbers come back from scrapers.
+        below = [value for c in all_chapters
+                 if (value := chapter_value(c.number)) is not None and value < threshold]
+        last = format_chapter_value(max(below)) if below else None
+        if state.get_last_chapter(title) != last:
+            state.set_last_chapter(title, last)
         if marked_max is not None:
-            if marked_to is None or marked_max > chapter_sort_key(state.get_last_chapter(title)):
-                state.set_last_chapter(title, format_chapter_value(marked_max))
             for entry in self._config_of().get("manga", []):
                 if entry.get("title") == title:
                     entry["external_threshold_marked"] = format_chapter_value(marked_max)
 
-        popped = reached and self.pop_external_threshold(title, reached=threshold)
+        popped = reached and self.pop_external_threshold(title, reached=threshold or None)
         return popped or marked_max is not None
 
     def pop_external_threshold(self, title: str, reached: float | None = None) -> bool:
@@ -192,32 +195,6 @@ class NewChapters:
                     entry["external_threshold_reached"] = reached
                 mutated = True
         return mutated
-
-    def increment_threshold_attempts(self, title: str) -> bool:
-        """Bump the attempt counter for the external_threshold sentinel.
-
-        Returns True if the config was mutated (caller should save).
-        After 2 failed attempts (i.e. checks where the scraper returned
-        no chapters), pops the sentinel so we don't keep retrying a
-        permanently-broken source. A source that has listed chapters before
-        N is not one.
-        """
-        if not title:
-            return False
-        manga_list = self._config_of().get("manga", [])
-        for entry in manga_list:
-            if entry.get("title") != title or "external_threshold" not in entry:
-                continue
-            if "external_threshold_marked" in entry:
-                return False
-            attempts = int(entry.get("external_threshold_attempts", 0)) + 1
-            if attempts >= 2:
-                entry.pop("external_threshold", None)
-                entry.pop("external_threshold_attempts", None)
-            else:
-                entry["external_threshold_attempts"] = attempts
-            return True
-        return False
 
     def manga_mode(self, title: str) -> str:
         """Look up a manga's mode from config. Defaults to 'auto' for legacy entries."""

@@ -15,6 +15,7 @@ from memanga.scrapers.base import Chapter
 
 TITLE = "One Piece"
 URL = "https://mangapill.com/manga/2/one-piece"
+DEX = "https://mangadex.org/title/abc/one-piece"
 
 
 class Shelf:
@@ -81,18 +82,21 @@ def test_a_waiting_number_typed_wrong_can_be_lowered(shelf):
     assert edit_series.draft_of(shelf.entry)["chapter"] == "1350"
     entry, problem = shelf.change("135")
     assert (problem, entry) == ("", shelf.entry)
-    assert (shelf.marks(), shelf.last()) == (("1", "134", 134), "134")
-    assert shelf.check(201) == ("135", "201", 67)
     assert shelf.marks() == ("1", "134", 134)
+    for _ in range(2):
+        assert shelf.check(201) == ("135", "201", 67)
+        assert (shelf.marks(), shelf.last()) == (("1", "134", 134), "134")
 
 
 def test_a_waiting_number_can_be_cleared(shelf):
     shelf.add(external_threshold=1350.0)
     shelf.check(200)
     shelf.change("")
-    assert (shelf.marks(), shelf.last(), shelf.number()) == ((), None, {})
-    assert shelf.check() == ("1", "200", 200)
     assert shelf.marks() == ()
+    assert edit_series.draft_of(shelf.entry)["chapter"] == ""
+    for _ in range(2):
+        assert shelf.check() == ("1", "200", 200)
+        assert (shelf.marks(), shelf.last(), shelf.number()) == ((), None, {})
 
 
 def test_a_series_added_without_a_number_can_get_one(shelf):
@@ -155,8 +159,9 @@ def test_a_number_saved_while_a_check_runs_is_the_one_used(shelf):
     running = shelf.begin()
     shelf.change("135")
     assert shelf.finish(running) == ()
-    assert shelf.marks() == ("1", "134", 134)
+    assert shelf.marks() == ()
     assert shelf.check() == ("135", "200", 66)
+    assert shelf.marks() == ("1", "134", 134)
 
 
 def test_a_number_cleared_while_a_check_runs_marks_nothing(shelf):
@@ -217,9 +222,8 @@ def test_a_number_the_source_had_reached_can_be_corrected(shelf):
     assert edit_series.draft_of(shelf.entry)["chapter"] == "120"
     shelf.state.unmark_chapter_read(TITLE, "5")
     shelf.change("12")
-    assert (shelf.marks(), shelf.last()) == (("1", "11", 10), "11")
     assert shelf.check() == ("12", "150", 139)
-    assert shelf.marks() == ("1", "11", 10)
+    assert (shelf.marks(), shelf.last()) == (("1", "11", 10), "11")
     assert shelf.number() == {"external_threshold_reached": 12.0}
 
 
@@ -227,8 +231,8 @@ def test_a_number_the_source_had_reached_can_be_cleared(shelf):
     shelf.add(external_threshold=120.0)
     shelf.check(150)
     shelf.change("")
-    assert (shelf.marks(), shelf.number()) == ((), {})
     assert shelf.check() == ("1", "150", 150)
+    assert (shelf.marks(), shelf.number()) == ((), {})
 
 
 def test_later_checks_do_not_use_the_number_reached(shelf):
@@ -240,16 +244,79 @@ def test_later_checks_do_not_use_the_number_reached(shelf):
 
 
 @pytest.mark.parametrize("first", [12.0, 1.0])
-def test_a_number_raised_after_downloads_keeps_where_checks_start(shelf, first):
+def test_a_number_raised_after_downloads_counts_from_it(shelf, first):
     shelf.add(external_threshold=first)
     shelf.check(150)
     shelf.state.add_downloaded_chapter(TITLE, "150")
     shelf.change("50")
-    assert shelf.check(151) == ("151", "151", 1)
-    assert (shelf.marks(), shelf.last()) == (("1", "49", 49), "150")
+    assert shelf.check(151) == ("50", "151", 101)
+    assert (shelf.marks(), shelf.last()) == (("1", "49", 49), "49")
 
 
 @pytest.mark.parametrize("key", ["external_threshold", "external_threshold_reached"])
 def test_a_number_that_cannot_be_read_leaves_the_field_blank(shelf, key):
     shelf.add(**{key: "soon"})
     assert edit_series.draft_of(shelf.entry)["chapter"] == ""
+
+
+@pytest.mark.parametrize("typed, found", [("12", ("12", "149", 138)), ("", ("1", "149", 149))])
+def test_a_download_that_ends_after_the_edit_does_not_move_the_start(shelf, typed, found):
+    shelf.add(external_threshold=120.0)
+    shelf.check(150)
+    shelf.change(typed)
+    shelf.state.add_downloaded_chapter(TITLE, "150")
+    assert [shelf.check(), shelf.check()] == [found, found]
+
+
+def test_a_check_begun_before_the_edit_leaves_the_number_to_the_next(shelf, controller):
+    controller.worker.download_chapter = lambda **job: None
+    shelf.add(external_threshold=120.0, mode="auto")
+    shelf.check(150)
+    running = shelf.begin()
+    shelf.change("12")
+    marks = shelf.marks()
+    assert shelf.finish(running) == ("120", "150", 31)
+    assert (shelf.marks(), edit_series.draft_of(shelf.entry)["chapter"]) == (marks, "12")
+    shelf.state.add_downloaded_chapter(TITLE, "130")
+    assert shelf.check() == ("12", "150", 138)
+    assert shelf.marks() == ("1", "11", 11)
+
+
+def test_the_old_sources_check_marks_nothing_for_the_new_one(shelf):
+    shelf.add(external_threshold=120.0)
+    shelf.top = 2
+    running = shelf.begin()
+    shelf.change("120", primary=DEX)
+    shelf.finish(running)
+    assert shelf.marks() == ()
+    shelf.check(130)
+    assert shelf.marks() == ("1", "119", 119)
+
+
+def test_a_download_asked_for_leaves_the_number_waiting(shelf, controller):
+    controller.worker.download_chapter = lambda **job: None
+    shelf.add(external_threshold=12.0)
+    shelf.top = 20
+    shelf.finish({**shelf.begin(), "queue_all": True})
+    assert (shelf.marks(), shelf.number()) == ((), {"external_threshold": 12.0})
+
+
+def test_checks_that_list_nothing_keep_the_number(shelf):
+    shelf.add(external_threshold=12.0)
+    for _ in range(3):
+        assert shelf.check() == ()
+    assert edit_series.draft_of(shelf.entry)["chapter"] == "12"
+    assert shelf.check(20) == ("12", "20", 9)
+    assert shelf.marks() == ("1", "11", 11)
+
+
+@pytest.mark.parametrize("typed, found, marks", [
+    ("12", ("12", "150", 139), ("1", "11", 11)), ("1", ("1", "150", 150), ())])
+def test_marks_of_a_number_no_longer_known_can_be_corrected(shelf, typed, found, marks):
+    shelf.add()
+    for n in range(1, 120):
+        shelf.state.mark_external_chapter(TITLE, str(n))
+    shelf.state.set_last_chapter(TITLE, "119")
+    shelf.check(150)
+    shelf.change(typed)
+    assert (shelf.check(), shelf.marks()) == (found, marks)

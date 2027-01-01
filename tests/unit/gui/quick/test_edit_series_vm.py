@@ -524,4 +524,6 @@ def test_the_chapter_i_am_on_can_be_cleared(vm, controller):
     vm.open("One Piece")
     vm.setChapter("")
     assert vm.save() is True
-    assert _entry(controller, "One Piece") == ONE_PIECE
+    assert _entry(controller, "One Piece") == {**ONE_PIECE, "external_threshold": 0}
+    vm.open("One Piece")
+    assert (_p(vm, "chapter"), _p(vm, "canSave")) == ("", False)

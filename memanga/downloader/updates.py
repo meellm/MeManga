@@ -161,6 +161,9 @@ def check_for_updates(
         last_chapter = state.get_last_chapter(title)
         has_last_chapter = bool(last_chapter)
         last_num = Chapter(number=str(last_chapter)).numeric if has_last_chapter else 0.0
+        stated = chapter_value(manga.get("external_threshold"))
+        if stated is not None:
+            last_num = min(last_num, max(stated - 0.001, 0.0))
     
     def in_range(ch: Chapter) -> bool:
         """Inside the requested ``[from_chapter, to_chapter]`` interval."""

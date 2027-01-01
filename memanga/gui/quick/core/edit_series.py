@@ -177,12 +177,11 @@ def _move_state(controller: Any, entry: dict, edited: dict) -> str:
     the chapter the user is on, then the title. Returns what to tell the
     user; :class:`NotSaved` leaves the state as it was."""
     state, old_title, new_title = controller.state, entry["title"], edited["title"]
-    was, stated = stated_chapter(entry), stated_chapter(edited)
+    stated = stated_chapter(edited)
     put_chapter_back = None
-    if stated != was:
-        raised = was is not None and stated is not None and stated > was
+    if stated != stated_chapter(entry):
         try:
-            put_chapter_back = state.library.move_stated_chapter(old_title, stated, raised)
+            put_chapter_back = state.library.drop_read_elsewhere_from(old_title, stated)
         except (StateError, OSError) as error:
             logger.warning("Could not change the chapter of %r", old_title, exc_info=error)
             raise NotSaved("The chapter you are on could not be changed: "
