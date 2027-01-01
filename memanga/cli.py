@@ -852,6 +852,14 @@ def cmd_add(args):
         console.print(f"   [dim]Backup:[/dim] {_esc(backup_source)} (after {fallback_days} days)")
     else:
         console.print(f"\n[green]Added:[/green] {_esc(title)} ({_esc(source)})")
+    if (
+        not getattr(args, "log_quiet", False)
+        and _stdin_is_tty()
+        and not is_plain_console(console)
+    ):
+        console.print(
+            f"[dim]Next:[/dim] memanga check -t {_esc(_quoted_title(title))} --dry-run"
+        )
 
 
 def _is_ascii_number(text: str) -> bool:

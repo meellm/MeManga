@@ -315,6 +315,53 @@ class TestAddCommand:
         # Same title shouldn't appear twice.
         assert titles.count("Dup") == 1
 
+    def test_add_next_step_hint_shown_on_terminal(
+            self, run_cli, monkeypatch):
+        from memanga import cli
+        from rich.console import Console
+        buf = io.StringIO()
+        terminal = Console(file=buf, width=120, force_terminal=True,
+                           color_system=None)
+        monkeypatch.setattr(cli, "console", terminal)
+        monkeypatch.setattr(cli, "_stdin_is_tty", lambda: True)
+        monkeypatch.setattr(cli, "stream_is_plain",
+                            lambda stream, plain=False: plain)
+
+        rc = run_cli("add", "--url", "https://mangadex.org/title/abc/x",
+                     "--title", "Blue Lock")
+
+        assert rc == 0
+        expected_title = cli._quoted_title("Blue Lock")
+        assert f"Next: memanga check -t {expected_title} --dry-run" in buf.getvalue()
+
+    @pytest.mark.parametrize("global_flags, stdin_tty, plain_stream", [
+        ([], False, False),
+        ([], True, True),
+        (["--plain"], True, False),
+        (["-q"], True, False),
+    ])
+    def test_add_next_step_hint_suppressed_when_non_interactive_or_quiet(
+            self, run_cli, monkeypatch, capsys, global_flags, stdin_tty,
+            plain_stream):
+        from memanga import cli
+        from rich.console import Console
+        buf = io.StringIO()
+        terminal = Console(file=buf, width=120, force_terminal=True,
+                           color_system=None)
+        monkeypatch.setattr(cli, "console", terminal)
+        monkeypatch.setattr(cli, "_stdin_is_tty", lambda: stdin_tty)
+        monkeypatch.setattr(cli, "stream_is_plain",
+                            lambda stream, plain=False: plain or plain_stream)
+
+        rc = run_cli(*global_flags, "add",
+                     "--url", "https://mangadex.org/title/abc/x",
+                     "--title", "Blue Lock")
+
+        assert rc == 0
+        out = buf.getvalue() + capsys.readouterr().out
+        assert "Added:" in out
+        assert "Next:" not in out
+
 
 # ─────────────────────────────────────────────────────────────────────────
 # `add --fallback-days` — validate before writing config (#420)
