@@ -194,10 +194,10 @@ def test_a_preview_from_a_later_chapter_changes_no_wait(shelf):
     assert shelf.state.get_all_pending_backups(TITLE) == before
 
 
-def test_any_other_older_chapter_still_becomes_the_last_one(shelf):
+def test_an_older_chapter_without_a_mark_does_not_become_the_last_one(shelf):
     shelf.state.set_pending_backup(TITLE, "100", "back.test", "https://back.test/m")
     _save(shelf, "100")
-    assert shelf.state.get_last_chapter(TITLE) == "100"
+    assert shelf.state.get_last_chapter(TITLE) == "227"
 
 
 @pytest.mark.parametrize("handle", ["add_downloaded_chapter", "mark_chapter_read",

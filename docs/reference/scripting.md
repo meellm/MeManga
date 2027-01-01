@@ -205,7 +205,7 @@ Each entry in `manga`:
 | `source_display` | The source as the table shows it |
 | `url` | Address at the first source, or `null` |
 | `sources` | All sources of the series, first one first |
-| `last_chapter` | Last downloaded chapter, or `null` |
+| `last_chapter` | The latest chapter downloaded, by number, or `null` |
 | `downloaded_count` | Number of downloaded chapters |
 | `mode` | `auto` or `manual` |
 | `send_to_kindle` | `true` or `false` |

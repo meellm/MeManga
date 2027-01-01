@@ -258,7 +258,7 @@ history, so adding it again later continues where it was. `memanga remove
 | Field | Type | What it holds |
 |---|---|---|
 | `downloaded` | list of chapters | Chapters saved in the download folder. When the desktop reader moves a chapter's file to the trash after reading, the chapter leaves this list and stays read. |
-| `last_chapter` | chapter or `null` | The chapter saved last. |
+| `last_chapter` | chapter or `null` | The latest chapter saved, by number. Checks look for new chapters after it. Saving an older chapter does not change it. |
 | `last_updated` | time or `null` | When the downloads of this series last changed. |
 | `created` | time | When the entry was made. |
 | `saved_chapter_groups` | object | By chapter: the scanlation groups a saved chapter came from, as `source`, `group_ids` and `group_names`, where the source names them. |
