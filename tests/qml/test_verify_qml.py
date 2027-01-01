@@ -159,22 +159,29 @@ def test_verify_prints_each_phase_in_order(qapp, capsys):
 
 
 def test_a_stuck_phase_is_reported_and_ends_the_run(qapp, capsys, monkeypatch):
+    """The countdown starts once the engine is reached: a slow machine must
+    not run out of time in an earlier phase."""
     import threading
 
     from memanga.gui.quick import launch
+    from memanga.gui.quick.core.deadline import Deadline
 
     ended = threading.Event()
     codes = []
+    waiting = []
+    count_down = Deadline.start
 
     def exit_process(code):
         codes.append(code)
         ended.set()
 
     def stuck():
+        count_down(waiting.pop())
         # Blocked until the deadline "ends the process".
         assert ended.wait(30)
         raise RuntimeError("the engine never returned")
 
+    monkeypatch.setattr(Deadline, "start", lambda self: waiting.append(self))
     monkeypatch.setattr(launch, "build_engine", stuck)
     with pytest.raises(SystemExit) as end:
         launch.verify(deadline_seconds=0.2, exit_process=exit_process)

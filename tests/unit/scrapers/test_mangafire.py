@@ -1008,7 +1008,7 @@ class TestMangaFireRequestPolicy:
         assert scraper.search("one piece") == []
 
         assert scraper.session.calls == 2
-        assert 7.0 in request_sleeps
+        assert pytest.approx(7) in request_sleeps
         # One signed request, retried as-is.
         assert scraper.session.urls[0] == scraper.session.urls[1]
         assert "&vrf=" in scraper.session.urls[0]
@@ -1179,7 +1179,7 @@ class TestMangaFireDownloadImage:
         assert scraper.download_image("https://cdn.example/3.png",
                                       tmp_path / "p.png") is True
         assert scraper.session.calls == 2
-        assert 4.0 in request_sleeps
+        assert pytest.approx(4) in request_sleeps
 
     def test_image_404_is_not_retried(self, tmp_path):
         scraper = self._scraper([_Response(status_code=404)])
