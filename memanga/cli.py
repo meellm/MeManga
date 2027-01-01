@@ -680,6 +680,13 @@ def _ask_fallback_days() -> int:
         console.print("[prompt.invalid]Please enter 0 or more days")
 
 
+def _ask_address(question: str) -> str:
+    """A series address, asked again until it can work; "" for none."""
+    while (address := (Prompt.ask(question) or "").strip()) and not _is_http_url(address):
+        console.print("[prompt.invalid]Please enter a full address that starts with https://")
+    return address
+
+
 def cmd_add(args):
     """Add a manga to track."""
     from urllib.parse import urlparse
@@ -711,23 +718,26 @@ def cmd_add(args):
         if not title:
             return
         
-        url = Prompt.ask("Primary source URL")
+        url = _ask_address("Primary source URL")
         if not url:
             return
         
         # Ask for backup source
         if Confirm.ask("Add a backup source?", default=False):
-            backup_url = Prompt.ask("Backup source URL (e.g., MangaDex)")
+            backup_url = _ask_address("Backup source URL (e.g., MangaDex)")
             if backup_url:
                 fallback_days = _ask_fallback_days()
     else:
         title = args.title
-        url = args.url
-        backup_url = getattr(args, 'backup', None)
+        url = (args.url or "").strip()
+        backup_url = (getattr(args, 'backup', None) or "").strip()
         fallback_days = getattr(args, 'fallback_days', None)
         
         if not title or not url:
             return _error("[red]Error:[/red] --title and --url required (or use --interactive)")
+        for flag, address in (("--url", url), ("--backup", backup_url)):
+            if address and not _is_http_url(address):
+                return _error(f"[red]Error:[/red] {flag} needs an http(s) URL, got {_esc(repr(address))}")
         if fallback_days is not None and not backup_url:
             return _error(
                 "[red]Error:[/red] --fallback-days needs a backup source "
@@ -735,7 +745,7 @@ def cmd_add(args):
             )
         if fallback_days is None:
             fallback_days = DEFAULT_FALLBACK_DELAY_DAYS
-    
+
     # Extract source from URL
     parsed = urlparse(url)
     source = parsed.netloc.lower()
