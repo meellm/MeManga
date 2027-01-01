@@ -304,7 +304,7 @@ def test_card_layout(page, quick_window, named_items, assert_quiet):
 
 def test_progress_line_hidden_without_a_chapter_list(page, quick_window, named_items,
                                                      assert_quiet):
-    card = _cards(named_items, page)[1]  # Berserk: no chapter list
+    card = _cards(named_items, page)[2]  # Claymore: no chapter list
     assert _one(named_items, card, "shelfProgress").property("visible") is False
     assert_quiet(quick_window)
 
