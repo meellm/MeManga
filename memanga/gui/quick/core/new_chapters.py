@@ -6,10 +6,36 @@ interfaces settle badges alike. Runs on the GUI thread only.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from ....chapters import chapter_sort_key, chapter_value, format_chapter_value
 from ....read_elsewhere import not_read
+
+_THRESHOLD_KEYS = ("external_threshold", "external_threshold_attempts",
+                   "external_threshold_marked")
+
+
+def stated_chapter(entry: Any) -> float | None:
+    """The "I'm on chapter N" of a library entry, None without one."""
+    return chapter_value(entry.get("external_threshold")) or None
+
+
+def restate_chapter(entry: dict, stated: float | None, listed: Iterable[Any]) -> None:
+    """Give ``entry`` another "I'm on chapter N" (None: none). The ``listed``
+    chapters below it that the old number handled are not marked again, so
+    one marked unread by hand stays unread."""
+    handled = chapter_value(entry.get("external_threshold_marked"))
+    for key in _THRESHOLD_KEYS:
+        entry.pop(key, None)
+    if stated is None:
+        return
+    entry["external_threshold"] = stated
+    if handled is None:
+        return
+    below = [value for value in map(chapter_value, listed)
+             if value is not None and value < stated and value <= handled]
+    if below:
+        entry["external_threshold_marked"] = format_chapter_value(max(below))
 
 
 class NewChapters:
@@ -72,6 +98,12 @@ class NewChapters:
         if counted and not failed:
             state.decrement_new_chapters(title)
 
+    def saved_entry(self, manga) -> Any:
+        """A checked series as saved now: it can be edited while a check
+        runs."""
+        return next((entry for entry in self._config_of().get("manga", [])
+                     if entry.get("title") == manga.get("title")), manga)
+
     def leave_out_read_elsewhere(self, check) -> None:
         """Take the chapters read already out of a library check's results:
         see :func:`memanga.read_elsewhere.not_read`. A download
@@ -80,7 +112,7 @@ class NewChapters:
             return
         for result in check.get("results", []):
             result["chapters"] = not_read(
-                self._state_of(), result["manga"], result["chapters"])
+                self._state_of(), self.saved_entry(result["manga"]), result["chapters"])
 
     def count_found(self, manga, chapters, check) -> None:
         """Set the badge to the ``chapters`` a check found. A download asked
@@ -92,7 +124,7 @@ class NewChapters:
         if asked:
             if check.get("retry_failed"):
                 return
-            chapters = not_read(state, manga, chapters)
+            chapters = not_read(state, self.saved_entry(manga), chapters)
         if chapters:
             state.set_new_chapters(title, len(chapters), [
                 {"number": str(c.number), "group_ids": list(getattr(c, "group_ids", None) or [])}
@@ -149,8 +181,8 @@ class NewChapters:
         mutated = False
         for entry in manga_list:
             if entry.get("title") == title and "external_threshold" in entry:
-                for key in ("", "_attempts", "_marked"):
-                    entry.pop(f"external_threshold{key}", None)
+                for key in _THRESHOLD_KEYS:
+                    entry.pop(key, None)
                 mutated = True
         return mutated
 

@@ -262,8 +262,7 @@ class AppController(QObject):
     def _sources_now(self, manga) -> set:
         """The addresses of a checked series' sources as saved now: they
         can be edited or swapped while a check runs."""
-        saved = next((m for m in self.config.get("manga", [])
-                      if m.get("title") == manga.get("title")), manga)
+        saved = self.new_chapters.saved_entry(manga)
         return {source["url"] for source in _get_sources_from_manga(saved)}
 
     def _handle_check_complete(self, data) -> None:
@@ -298,11 +297,12 @@ class AppController(QObject):
             # Resolve "I'm on chapter N" onboarding sentinel. Done after
             # caching available_chapters so we always have something to walk.
             # The sentinel goes once the source lists chapter N.
-            threshold_raw = manga.get("external_threshold")
+            saved = self.new_chapters.saved_entry(manga)
+            threshold_raw = saved.get("external_threshold")
             if threshold_raw is not None and not correlated:
                 if all_chapters:
                     if self.new_chapters.resolve_external_threshold(
-                            manga, threshold_raw, all_chapters):
+                            saved, threshold_raw, all_chapters):
                         config_dirty = True
                 else:
                     # No chapters returned (scrape failure or empty source).

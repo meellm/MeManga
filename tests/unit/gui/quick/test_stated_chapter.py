@@ -1,0 +1,211 @@
+"""Correcting "I'm currently on chapter" in the edit form: what is marked
+read elsewhere, and what the next library check finds."""
+
+from __future__ import annotations
+
+import copy
+from types import SimpleNamespace
+
+import pytest
+
+from memanga.chapters import chapter_value
+from memanga.downloader import updates
+from memanga.gui.quick.core import edit_series
+from memanga.scrapers.base import Chapter
+
+TITLE = "One Piece"
+URL = "https://mangapill.com/manga/2/one-piece"
+
+
+class Shelf:
+    """One series, its source, and the library checks of it."""
+
+    def __init__(self, controller, monkeypatch):
+        self.controller, self.state, self.top = controller, controller.state, 0
+        monkeypatch.setattr(updates, "get_scraper",
+                            lambda *args, **kwargs: SimpleNamespace(get_chapters=self._chapters))
+
+    def _chapters(self, *_args, **_kwargs):
+        return [Chapter(number=str(n), title="", url=f"u{n}") for n in range(1, self.top + 1)]
+
+    def add(self, **extra):
+        self.controller.config.set("manga", [{
+            "title": TITLE, "status": "reading", "mode": "manual", "url": URL,
+            "source": "mangapill.com", **extra}])
+
+    @property
+    def entry(self):
+        return self.controller.config.get("manga")[0]
+
+    def begin(self):
+        """What a check of the source gives, before the window handles it."""
+        manga = copy.deepcopy(self.entry)
+        new, listed = updates.check_for_updates(manga, self.state, return_all=True)
+        return {"results": [{"manga": manga, "chapters": new, "all_chapters": listed}],
+                "errors": []}
+
+    def finish(self, data):
+        """The first, the last and the number of chapters found as new."""
+        self.controller.on_check_complete(data)
+        found = [c.number for c in data["results"][0]["chapters"]]
+        return (found[0], found[-1], len(found)) if found else ()
+
+    def check(self, top=None):
+        self.top = top or self.top
+        return self.finish(self.begin())
+
+    def change(self, chapter, **draft):
+        return edit_series.save(self.controller, self.entry["title"],
+                                {**edit_series.draft_of(self.entry), "chapter": chapter, **draft})
+
+    def marks(self):
+        """``(first, last, how many)`` marked read elsewhere."""
+        marked = sorted(self.state.get_external_chapters(self.entry["title"]), key=chapter_value)
+        return (marked[0], marked[-1], len(marked)) if marked else ()
+
+    def last(self):
+        return self.state.get_last_chapter(self.entry["title"])
+
+    def number(self):
+        return {key: value for key, value in self.entry.items() if key.startswith("external")}
+
+
+@pytest.fixture
+def shelf(controller, monkeypatch):
+    return Shelf(controller, monkeypatch)
+
+
+def test_a_waiting_number_typed_wrong_can_be_lowered(shelf):
+    shelf.add(external_threshold=1350.0)
+    assert (shelf.check(200), shelf.marks()) == ((), ("1", "200", 200))
+    assert edit_series.draft_of(shelf.entry)["chapter"] == "1350"
+    entry, problem = shelf.change("135")
+    assert (problem, entry) == ("", shelf.entry)
+    assert (shelf.marks(), shelf.last()) == (("1", "134", 134), "134")
+    assert shelf.check(201) == ("135", "201", 67)
+    assert shelf.marks() == ("1", "134", 134)
+
+
+def test_a_waiting_number_can_be_cleared(shelf):
+    shelf.add(external_threshold=1350.0)
+    shelf.check(200)
+    shelf.change("")
+    assert (shelf.marks(), shelf.last(), shelf.number()) == ((), None, {})
+    assert shelf.check() == ("1", "200", 200)
+    assert shelf.marks() == ()
+
+
+def test_a_series_added_without_a_number_can_get_one(shelf):
+    shelf.add()
+    assert shelf.check(20) == ("1", "20", 20)
+    assert edit_series.draft_of(shelf.entry)["chapter"] == ""
+    shelf.change("12")
+    assert shelf.check() == ("12", "20", 9)
+    assert shelf.marks() == ("1", "11", 11)
+
+
+def test_a_raised_number_marks_up_to_it(shelf):
+    shelf.add(external_threshold=300.0)
+    shelf.check(200)
+    shelf.change("400")
+    assert (shelf.marks(), shelf.last()) == (("1", "200", 200), "200")
+    assert shelf.check(350) == ()
+    assert (shelf.marks(), shelf.last()) == (("1", "350", 350), "350")
+
+
+def test_what_was_read_here_or_by_a_tracker_stays(shelf):
+    shelf.add(external_threshold=50.0)
+    state = shelf.state
+    shelf.check(40)
+    state.mark_chapter_read(TITLE, "30")
+    state.add_downloaded_chapter(TITLE, "25")
+    state.library.raise_read_elsewhere_upto(TITLE, 20)
+    state.unmark_chapter_read(TITLE, "5")
+    shelf.change("12")
+    marked = set(state.get_external_chapters(TITLE))
+    assert marked == {str(n) for n in range(1, 21)} - {"5"}
+    assert state.get_read_chapters(TITLE) == ["30"]
+    assert state.library.get_marked_unread(TITLE) == ["5"]
+    assert state.is_chapter_downloaded(TITLE, "25")
+    shelf.check()
+    assert set(state.get_external_chapters(TITLE)) == marked
+
+
+@pytest.mark.parametrize("same", ["1350", "1350.0", " 1350 "])
+def test_the_same_number_changes_nothing(shelf, same):
+    shelf.add(external_threshold=1350.0)
+    shelf.check(200)
+    shelf.state.mark_external_chapter(TITLE, "1400")
+    before = shelf.number(), shelf.last(), shelf.state.get_external_chapters(TITLE)
+    shelf.change(same, title="Two Piece")
+    assert shelf.entry["title"] == "Two Piece"
+    assert (shelf.number(), shelf.last(),
+            shelf.state.get_external_chapters("Two Piece")) == before
+
+
+def test_a_draft_without_the_number_leaves_it(shelf):
+    shelf.add(external_threshold=1350.0)
+    edit_series.save(shelf.controller, TITLE, {"title": TITLE, "primary": URL})
+    assert shelf.number() == {"external_threshold": 1350.0}
+
+
+def test_a_number_saved_while_a_check_runs_is_the_one_used(shelf):
+    shelf.add(external_threshold=1350.0)
+    shelf.top = 200
+    running = shelf.begin()
+    shelf.change("135")
+    assert shelf.finish(running) == ()
+    assert shelf.marks() == ("1", "134", 134)
+    assert shelf.check() == ("135", "200", 66)
+
+
+def test_a_number_cleared_while_a_check_runs_marks_nothing(shelf):
+    shelf.add(external_threshold=1350.0)
+    shelf.top = 20
+    running = shelf.begin()
+    shelf.change("")
+    shelf.finish(running)
+    assert shelf.marks() == ()
+    assert shelf.check() == ("1", "20", 20)
+
+
+def test_a_new_title_and_a_new_number_together(shelf):
+    shelf.add(external_threshold=1350.0)
+    shelf.check(200)
+    entry, problem = shelf.change("135", title="Two Piece")
+    assert (entry["title"], problem) == ("Two Piece", "")
+    assert shelf.marks() == ("1", "134", 134)
+    assert shelf.check() == ("135", "200", 66)
+
+
+@pytest.mark.parametrize("broken", ["save", "rename"])
+def test_a_failed_save_changes_nothing(shelf, monkeypatch, broken):
+    shelf.add(external_threshold=1350.0)
+    shelf.check(200)
+    before = shelf.number(), shelf.last(), shelf.state.get_external_chapters(TITLE)
+    backend = type(shelf.state)
+    real, calls = backend.save, []
+
+    def save(state):
+        calls.append(1)
+        if broken == "save" or len(calls) == 2:
+            raise OSError("disk full")
+        real(state)
+
+    monkeypatch.setattr(backend, "save", save)
+    entry, problem = shelf.change("135", title="Two Piece")
+    monkeypatch.setattr(backend, "save", real)
+    assert entry is None and "could not be" in problem.lower()
+    assert shelf.entry["title"] == TITLE
+    assert shelf.number() == before[0]
+    title = TITLE if shelf.state.has_manga_history(TITLE) else "Two Piece"
+    assert (shelf.state.get_last_chapter(title),
+            shelf.state.get_external_chapters(title)) == before[1:]
+
+
+def test_labels_without_a_number_keep_their_mark(shelf):
+    shelf.add(external_threshold=50.0)
+    shelf.check(40)
+    shelf.state.mark_external_chapter(TITLE, "Extra")
+    shelf.change("12")
+    assert "Extra" in shelf.state.get_external_chapters(TITLE)

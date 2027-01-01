@@ -288,10 +288,10 @@ def test_tab_order(qtbot, editing, page, quick_window, find, assert_quiet):
     title = find(dialog, "editTitle")
     qtbot.waitUntil(lambda: title.property("activeFocus") is True, timeout=2000)
     seen = []
-    for _ in range(10):
+    for _ in range(11):
         _key(quick_window, Qt.Key.Key_Tab)
         seen.append(focused(quick_window))
-    assert seen == ["editPrimary", "editPrimaryFind", "editBackupToggle", "editBackup",
+    assert seen == ["editChapter", "editPrimary", "editPrimaryFind", "editBackupToggle", "editBackup",
                     "editBackupFind", "editDelay", "editCancel", "editSave", "dialogClose",
                     "editTitle"]
     assert_quiet(quick_window)
@@ -306,6 +306,6 @@ def test_the_tab_walk_stays_in_the_dialog(qtbot, editing, page, quick_window, fi
     title = find(dialog, "editTitle")
     qtbot.waitUntil(lambda: title.property("activeFocus") is True, timeout=2000)
     assert dialog_walk(quick_window, dialog) == [
-        "editTitle", "editPrimary", "editPrimaryFind", "editBackupToggle", "editBackup",
+        "editTitle", "editChapter", "editPrimary", "editPrimaryFind", "editBackupToggle", "editBackup",
         "editBackupFind", "editDelay", "editCancel", "editSave", "dialogClose"]
     assert_quiet(quick_window)

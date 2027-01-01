@@ -1,13 +1,13 @@
 pragma ComponentBehavior: Bound
-// "Edit series" (App.editSeries): the title, the primary source and the
+// "Edit series" (App.editSeries): the title, the chapter, the primary source and the
 // backup card, each address with "Find a source…", which opens the finder
 // on top of this dialog. The fields start from the draft and report
 // edits; an address the finder found is written into its field here.
 // Enter in a single-line field or "Save changes" saves when it can; the
 // view model then closes the dialog. Esc, Cancel and the close button
 // close without saving.
-// Tab order: the close button, the title, the primary address, its "Find
-// a source…", the backup toggle, address, "Find a source…" and delay,
+// Tab order: the close button, the title, the chapter, the primary address,
+// its "Find a source…", the backup toggle, address, "Find a source…" and delay,
 // Cancel, Save changes.
 import QtQuick
 import MeManga.Backend
@@ -106,6 +106,24 @@ Dialog {
                 wrapMode: Text.WordWrap
                 text: root.vm.titleProblem
                 Accessible.role: Accessible.AlertMessage
+            }
+        }
+
+        ChapterField {
+            width: parent.width
+            pal: root.pal
+            fieldName: "editChapter"
+            startText: root.vm.chapter
+            onEdited: text => root.vm.setChapter(text)
+
+            Label {
+                objectName: "editChapterNote"
+                width: parent.width
+                pal: root.pal
+                tone: "ink3"
+                font: Theme.sans(12.5, Font.Medium)
+                wrapMode: Text.WordWrap
+                text: qsTr("Chapters before this one count as read elsewhere.")
             }
         }
 

@@ -501,3 +501,27 @@ def test_an_edit_that_keeps_the_primary_keeps_the_pending_records(vm, controller
     vm.setDelay(5)
     assert vm.save() is True
     assert list(controller.state.get_all_pending_backups("One Piece")) == ["7"]
+
+
+def test_the_chapter_i_am_on_is_shown_and_saved(vm, controller):
+    _library(controller, {**ONE_PIECE, "external_threshold": 1350.0})
+    vm.open("One Piece")
+    assert (_p(vm, "chapter"), _p(vm, "canSave")) == ("1350", False)
+    vm.setChapter("1350.0")
+    assert _p(vm, "canSave") is False
+    vm.setChapter(".")
+    assert _p(vm, "canSave") is False
+    vm.setTitle("Two Piece")
+    assert _p(vm, "canSave") is False
+    vm.setChapter("135.5")
+    assert _p(vm, "canSave") is True
+    assert vm.save() is True
+    assert _entry(controller, "Two Piece")["external_threshold"] == 135.5
+
+
+def test_the_chapter_i_am_on_can_be_cleared(vm, controller):
+    _library(controller, {**ONE_PIECE, "external_threshold": 1350.0})
+    vm.open("One Piece")
+    vm.setChapter("")
+    assert vm.save() is True
+    assert _entry(controller, "One Piece") == ONE_PIECE
