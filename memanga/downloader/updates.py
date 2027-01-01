@@ -3,7 +3,7 @@
 import logging
 import math
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Container, Dict, List, Optional, Tuple
 
 from ..chapters import Chapter, ChapterWithSource, chapter_value
 from ..read_elsewhere import not_read
@@ -56,6 +56,7 @@ def check_for_updates(
     dry_run: bool = False,
     report: Optional[Dict[str, Any]] = None,
     read_elsewhere: bool = False,
+    no_wait: Container[str] = (),
 ):
     """
     Check if a manga has new chapters, with backup source support.
@@ -120,6 +121,8 @@ def check_for_updates(
             source that answered without any chapter is not ok.
         read_elsewhere: Return chapters read elsewhere too, as the reader's
             next chapter needs. A call with ``from_chapter`` always does.
+        no_wait: Numbers taken from a backup without the delay, as a failed
+            download is (``Retry failed``).
 
     Returns:
         ``List[ChapterWithSource]`` (default) or
@@ -406,6 +409,9 @@ def check_for_updates(
         if ch_num in primary_chapters:
             continue
         
+        if ch_num in no_wait:
+            chapters_to_download.append(ChapterWithSource(ch, backup_source, backup_url, is_backup=True))
+            continue
         pending = state.get_pending_backup(title, ch_num)
         delay = timedelta(days=math.ceil(min(fallback_delay_days, LONGEST_DELAY_DAYS)))
         first_seen = datetime.fromisoformat(pending["first_seen"]) if pending else now

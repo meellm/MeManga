@@ -2415,14 +2415,21 @@ class TestRetryFailedSelection:
         assert [(c.number, c.source) for c in result["chapters"]] == [("2", "mock.test"), ("3", "backup.test")]
         assert result["not_listed"] == 1, "chapter 9"
 
-    def test_a_failed_chapter_still_waiting_on_the_backup_is_left(
-            self, worker, event_bus, state, patch_get_scraper, monkeypatch):
+    @pytest.mark.parametrize("seen", [True, False])
+    def test_a_failed_chapter_does_not_wait_for_the_backup(
+            self, worker, event_bus, state, patch_get_scraper, monkeypatch, seen):
+        """Chapter 4 did not fail: it waits its days, as in every check."""
         self._with_a_backup(patch_get_scraper, monkeypatch, 3)
         for n in ("2", "3"):
             state.add_failed_chapter(self.TITLE, n, "mock.test", "boom")
-        state.set_pending_backup(self.TITLE, "3", "backup.test", "https://backup.test/m/3")
+        if seen:
+            state.set_pending_backup(self.TITLE, "3", "backup.test", "https://backup.test/m/3")
         payload, _ = self._check(worker, event_bus, state, only_failed=True)
-        assert self._numbers(payload) == ["2"]
+        assert self._numbers(payload) == ["2", "3"]
+        assert payload["results"][0]["not_listed"] == 0
+        assert state.get_pending_backup(self.TITLE, "4")
+        payload, _ = self._check(worker, event_bus, state)
+        assert self._numbers(payload) == ["1", "2"], "an ordinary check leaves 3 and 4 waiting"
 
     _numbers = staticmethod(TestExplicitDownloadRange._numbers)
 
