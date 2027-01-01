@@ -327,20 +327,34 @@ class LibraryStore(StateDomain):
         its history later finds them. A manga added under the old title
         afterwards logs new rows, which stay its own. The rows move even
         without a state entry (history kept from an earlier removal);
-        returns whether anything moved.
+        returns whether anything moved. A rename that cannot be saved is
+        undone before the error goes on.
         """
         with self._backend._locked() as data:
             manga = data.get("manga", {})
-            moved = old_title in manga
-            if moved:
-                manga[new_title] = manga.pop(old_title)
-            for entry in data.get("download_history", []):
-                if entry.get("title") == old_title:
-                    entry["title"] = new_title
-                    moved = True
-            if moved:
+            rows = [row for row in data.get("download_history", [])
+                    if row.get("title") == old_title]
+            entry, replaced = manga.pop(old_title, None), manga.get(new_title)
+            if entry is None and not rows:
+                return False
+            if entry is not None:
+                manga[new_title] = entry
+            for row in rows:
+                row["title"] = new_title
+            saved = False
+            try:
                 self._backend.save()
-            return moved
+                saved = True
+            finally:
+                if not saved:
+                    for row in rows:
+                        row["title"] = old_title
+                    for title, value in ((old_title, entry), (new_title, replaced)):
+                        manga.pop(title, None)
+                        if value is not None:
+                            manga[title] = value
+                    self._backend._mark_dirty()
+            return True
 
     def has_history(self, manga_title: str) -> bool:
         """Whether anything is still saved under ``manga_title``: a state

@@ -10,6 +10,7 @@ These exercise behaviors the GUI + CLI both depend on:
 
 from __future__ import annotations
 
+import copy
 import errno
 import json
 import logging
@@ -551,6 +552,35 @@ class TestGetterIsolation:
         assert state.get_manga_state("Old") == {}
         assert state.get_downloaded_chapters("New") == ["1"]
         assert "New" in json.loads(state.state_path.read_text())["manga"]
+
+    @pytest.mark.parametrize("entry", [True, False])
+    @pytest.mark.parametrize("taken", [True, False])
+    def test_a_rename_that_cannot_be_saved_changes_nothing(self, state, monkeypatch, entry, taken):
+        import memanga.state as state_module
+
+        if entry:
+            state.add_downloaded_chapter("Old", "1")
+            state.mark_chapter_read("Old", "1")
+        if taken:
+            state.add_downloaded_chapter("New", "5")
+        state.add_download_history("Old", "1", "pdf")
+        state.add_download_history("Other", "7", "pdf")
+        state.save()
+        before, on_disk = copy.deepcopy(state._data), state.state_path.read_text()
+
+        def full(*args, **kwargs):
+            raise OSError("No space left on device")
+
+        with monkeypatch.context() as disk:
+            disk.setattr(state_module, "atomic_write_text", full)
+            with pytest.raises(OSError):
+                state.rename_manga("Old", "New")
+        assert state._data == before
+        assert state.state_path.read_text() == on_disk
+        state.flush()
+        assert type(state)(config_dir=state.config_dir)._data == before
+        assert state.rename_manga("Old", "New") is True
+        assert state.library.has_history("New") and not state.library.has_history("Old")
 
     def test_rename_manga_returns_false_for_missing_entry(self, state):
         assert state.rename_manga("Missing", "New") is False
