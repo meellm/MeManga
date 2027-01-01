@@ -96,13 +96,14 @@ which chapters of one series are new:
    `get_chapters(url)` the chapter list. A failing source is noted and
    skipped. When every source fails, the check of that series fails with
    `DownloaderError`.
-3. A chapter is new when its number is above the last downloaded chapter
-   and it is not downloaded yet.
+3. A chapter not downloaded yet is new if its number is above the last
+   downloaded chapter or an automatic check kept it waiting for a backup.
 4. New chapters from the primary source are checked by the suspicious
    batch guard (below). Chapters it holds back are not returned.
 5. A chapter that only a backup source has is returned only after it has
    waited `fallback_delay_days` (2 by default); until then a pending backup
-   record keeps the date it was first seen. When the primary source gets
+   record keeps the date it was first seen and, in automatic mode, can
+   keep it due after a newer chapter is saved. When the primary source gets
    the chapter, the record is cleared.
 
 The callers decide what happens next:

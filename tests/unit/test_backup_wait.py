@@ -88,9 +88,10 @@ def test_an_older_chapter_that_never_waited_is_not_offered(shelf):
 def test_a_range_asked_for_keeps_its_ends(shelf):
     shelf.check()
     _days_pass(shelf.state)
-    assert shelf.check(from_chapter=229) == ["229", "230"]
     shelf.state.add_downloaded_chapter(TITLE, "229")
     assert shelf.check(to_chapter=228) == ["228"]
+    assert shelf.check(from_chapter=229) == ["230"]
+    assert shelf.check(from_chapter=228) == ["228", "230"]
 
 
 def test_a_preview_offers_the_same(shelf):
@@ -100,3 +101,100 @@ def test_a_preview_offers_the_same(shelf):
     before = shelf.state.get_all_pending_backups(TITLE)
     assert shelf.check(dry_run=True) == ["228", "230"]
     assert shelf.state.get_all_pending_backups(TITLE) == before
+
+
+def _save(shelf, *numbers):
+    """Save chapters as a download does: saved first, then the wait ends."""
+    for number in numbers:
+        shelf.state.add_downloaded_chapter(TITLE, number)
+        shelf.state.clear_pending_backup(TITLE, number)
+
+
+def _from_the_start(shelf, *saved):
+    """A series the main site lists from 1 to 97, with 1.7 and 89.1 on the
+    backup only."""
+    shelf.state.remove_manga(TITLE)
+    shelf.main = [str(n) for n in range(1, 98)]
+    shelf.back = [*shelf.main, "1.7", "89.1"]
+    _save(shelf, *saved)
+
+
+def test_saving_the_older_chapter_leaves_the_start_of_the_next_check(shelf):
+    shelf.check()
+    _save(shelf, "229")
+    _days_pass(shelf.state)
+    _save(shelf, "228")
+    assert shelf.state.get_last_chapter(TITLE) == "229"
+    assert shelf.check() == ["230"]
+
+
+@pytest.mark.parametrize("saved", [(), ("5",)])
+def test_a_start_at_a_later_chapter_leaves_out_what_it_jumps_over(shelf, saved):
+    _from_the_start(shelf, *saved)
+    shelf.check()
+    assert shelf.check(from_chapter=96) == ["96", "97"]
+    _save(shelf, "96", "97")
+    _days_pass(shelf.state)
+    assert shelf.check() == []
+
+
+def test_a_jump_leaves_a_chapter_kept_before_the_last_saved_one(shelf):
+    _from_the_start(shelf)
+    shelf.check()
+    _save(shelf, "5")
+    shelf.check(from_chapter=96)
+    _save(shelf, "96", "97")
+    _days_pass(shelf.state)
+    assert shelf.check() == ["1.7"]
+
+
+@pytest.mark.parametrize("options", [{}, {"from_chapter": 0}])
+def test_a_new_series_keeps_its_waiting_chapters(shelf, options):
+    _from_the_start(shelf)
+    shelf.check(**options)
+    _save(shelf, *shelf.main)
+    _days_pass(shelf.state)
+    assert shelf.check() == ["1.7", "89.1"]
+
+
+def test_waits_of_an_older_version_count_only_ahead_of_the_last_saved_one(shelf):
+    for number in ("225", "228"):
+        shelf.state.set_pending_backup(TITLE, number, "back.test", "https://back.test/m")
+    shelf.back.append("225")
+    _days_pass(shelf.state)
+    assert shelf.check() == ["228"]
+    _save(shelf, "229")
+    assert shelf.check() == ["228"]
+
+
+def test_a_look_from_a_later_chapter_does_not_start_the_days_again(shelf):
+    _from_the_start(shelf)
+    shelf.check()
+    _days_pass(shelf.state)
+    before = shelf.state.get_all_pending_backups(TITLE)
+    shelf.check(from_chapter=96)
+    assert shelf.state.get_all_pending_backups(TITLE) != before
+    shelf.check()
+    assert shelf.state.get_all_pending_backups(TITLE) == before
+
+
+def test_looking_at_everything_does_not_bring_old_waits_back(shelf):
+    shelf.state.set_pending_backup(TITLE, "225", "back.test", "https://back.test/m")
+    shelf.back.append("225")
+    _days_pass(shelf.state)
+    assert "225" in shelf.check(from_chapter=0)
+    assert shelf.check() == []
+
+
+def test_a_preview_from_a_later_chapter_changes_no_wait(shelf):
+    _from_the_start(shelf)
+    shelf.check()
+    before = shelf.state.get_all_pending_backups(TITLE)
+    shelf.check(from_chapter=96, dry_run=True)
+    assert shelf.state.get_all_pending_backups(TITLE) == before
+
+
+def test_any_other_older_chapter_still_becomes_the_last_one(shelf):
+    shelf.state.set_pending_backup(TITLE, "100", "back.test", "https://back.test/m")
+    _save(shelf, "100")
+    assert shelf.state.get_last_chapter(TITLE) == "100"

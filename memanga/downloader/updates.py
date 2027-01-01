@@ -71,8 +71,9 @@ def check_for_updates(
          - No → skip (still waiting)
        - Not in pending_backup? Add it, skip (start waiting)
     5. If primary gets the chapter later, we prefer primary
-    6. In automatic mode a chapter that waits is found until it is saved,
-       also once a newer one was downloaded
+    6. In automatic mode a chapter that waits is kept: it is found until it
+       is saved, also once a newer one was downloaded. A check from a later
+       chapter (``from_chapter``) ends that for the ones it jumps over
 
     Suspicious batches: when the primary source suddenly exposes a batch
     of "new" chapters that doesn't fit the manga's history (huge count,
@@ -156,6 +157,8 @@ def check_for_updates(
         raise DownloaderError(f"No sources configured for '{title}'")
     
     # Get starting chapter - use from_chapter if provided, else last downloaded
+    last_chapter = state.get_last_chapter(title)
+    saved_num = Chapter(number=str(last_chapter)).numeric if last_chapter else None
     has_last_chapter = False
     if from_chapter is not None:
         # Subtract small amount so --from 1 includes chapter 1
@@ -163,13 +166,12 @@ def check_for_updates(
     else:
         # Stored labels such as "10 Part 1" or "Extra" are parsed the same
         # way as the scraped chapters they are compared against (#228).
-        last_chapter = state.get_last_chapter(title)
-        has_last_chapter = bool(last_chapter)
-        last_num = Chapter(number=str(last_chapter)).numeric if has_last_chapter else 0.0
+        has_last_chapter = saved_num is not None
+        last_num = saved_num or 0.0
     
     automatic = manga.get("mode", "auto") == "auto"
-    waits = (state.get_all_pending_backups(title)
-             if automatic and from_chapter is None else {})
+    waits = {num for num, record in state.get_all_pending_backups(title).items()
+             if record.get("kept") and automatic and from_chapter is None}
 
     def in_range(ch: Chapter) -> bool:
         """Inside the requested ``[from_chapter, to_chapter]`` interval."""
@@ -405,7 +407,7 @@ def check_for_updates(
             ChapterWithSource(ch, primary_src["source"], primary_src["url"], is_backup=False)
         )
         # Clear any pending backup for this chapter (primary caught up)
-        if not dry_run and (ch.numeric > last_num or not automatic):
+        if not dry_run and ch.numeric > last_num:
             state.clear_pending_backup(title, ch_num)
     
     # Process backup chapters
@@ -434,6 +436,10 @@ def check_for_updates(
             # First time seeing this on backup, start waiting
             state.set_pending_backup(title, ch_num, backup_source, ch.url)
         waiting.append((backup_source, first_seen + delay if pending or not dry_run else None))
+    if not dry_run:
+        ahead = [num for num, (ch, _, _) in backup_chapters.items()
+                 if saved_num is None or ch.numeric > saved_num]
+        _keep_waits(state, title, ahead if automatic else [], saved_num, from_chapter)
     if waiting:
         report["waiting"] = {"days": delay.days, "chapters": waiting}
 
@@ -441,6 +447,19 @@ def check_for_updates(
     if return_all:
         return new_sorted, sorted(primary_all)
     return new_sorted
+
+
+def _keep_waits(state: State, title: str, ahead: List[str], saved_num: Optional[float],
+                from_chapter: Optional[float]) -> None:
+    """Keep the waits of the chapters ``ahead`` of the last saved one, and no
+    longer those that a check from ``from_chapter`` jumps over."""
+    state.keep_pending_backups(title, ahead, True)
+    if from_chapter is None:
+        return
+    jumped = [num for num in state.get_all_pending_backups(title)
+              if (saved_num is None or Chapter(number=num).numeric > saved_num)
+              and Chapter(number=num).numeric < from_chapter]
+    state.keep_pending_backups(title, jumped, False)
 
 
 def _find_chapter_on_backup(
