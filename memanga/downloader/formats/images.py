@@ -28,11 +28,24 @@ def _fit_jpeg(img, name=""):
     return img
 
 
+def _eight_bits(img):
+    """The 16-bit grey *img*, which is closed, with its shades scaled to 8
+    bits: Pillow's own conversion cuts every shade over 255 off to white."""
+    grey = img.convert('I').point(lambda shade: shade * (1 / 257) + 0.5).convert('L')
+    clear = img.info.get('transparency')
+    if isinstance(clear, int):
+        grey.info['transparency'] = round(clear / 257)
+    img.close()
+    return grey
+
+
 def _to_rgb(img, keep_clear=False):
     """*img* as RGB, for a writer that takes no other mode; *img* itself is
     closed if that is another image. What is see-through, in an alpha band
     or as one colour named by ``transparency``, lies on white; with
     *keep_clear* it stays so, in an RGBA image."""
+    if img.mode.startswith('I'):
+        img = _eight_bits(img)
     if img.mode in ('RGBA', 'LA', 'PA') or 'transparency' in img.info:
         converted = img.convert('RGBA')
         if not keep_clear:

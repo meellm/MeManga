@@ -873,6 +873,27 @@ class TestImagesToFolder:
         assert max(shown.getpixel((5, 30))[:3]) < 10
         assert min(shown.getpixel((35, 30))[:3]) > 245
 
+    @pytest.mark.parametrize("clear", [None, 65535])
+    @pytest.mark.parametrize("mode", ["I;16", "I"])
+    def test_a_16_bit_grey_page_keeps_its_shades(self, mode, clear):
+        """Pillow opens such a PNG as "I;16", before 10.3 as "I"."""
+        from memanga.downloader.formats.images import _to_rgb
+        page = Image.frombytes("I;16", (256, 256), b"".join(n.to_bytes(2, "little") for n in range(65536))).convert(mode)
+        if clear:
+            page.info["transparency"] = clear
+        with _to_rgb(page) as saved:
+            shades = saved.convert("L").tobytes()
+        assert saved.mode == "RGB"
+        assert max(abs(shade - n / 257) for n, shade in enumerate(shades)) <= 0.5
+
+    @pytest.mark.parametrize("form", ["png", "webp", "jpg"])
+    def test_a_16_bit_grey_file_is_not_saved_white(self, tmp_path, form):
+        from memanga.downloader import _images_to_folder
+        Image.new("I;16", (40, 60), 128 * 257).save(tmp_path / "page.png")
+        _images_to_folder([tmp_path / "page.png"], tmp_path / "out", img_format=form)
+        with Image.open(tmp_path / f"out/000.{form}") as saved:
+            assert abs(saved.convert("L").getpixel((20, 30)) - 128) <= 2
+
     def test_jpg_folder_scales_a_page_taller_than_a_jpeg(self, tmp_path):
         from memanga.downloader import _images_to_folder
         tall = _tall_png(tmp_path)
