@@ -735,7 +735,12 @@ def cmd_add(args):
             )
         if fallback_days is None:
             fallback_days = DEFAULT_FALLBACK_DELAY_DAYS
-    
+
+    url, backup_url = url.strip(), (backup_url or "").strip()
+    for flag, address in (("--url", url), ("--backup", backup_url)):
+        if not _is_http_url(address) and (address or flag == "--url"):
+            return _error(f"[red]Error:[/red] {flag} needs an http(s) URL, got {_esc(repr(address))}")
+
     # Extract source from URL
     parsed = urlparse(url)
     source = parsed.netloc.lower()

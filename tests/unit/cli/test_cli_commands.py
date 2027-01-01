@@ -356,6 +356,22 @@ class TestAddFallbackDays:
         else:
             assert not path.exists()
 
+    @pytest.mark.parametrize(("url", "backup", "named"), [
+        ("https://mangadex.org/title/a/x", "mangapill.com/manga/1/x", "--backup"),
+        ("https://mangadex.org/title/a/x", "https://bad host.com/x", "--backup"),
+        ("mangadex.org/title/a/x", "https://mangapill.com/manga/1/x", "--url"),
+    ])
+    def test_an_address_that_cannot_work_is_refused(self, run_cli, config, capsys, url, backup, named):
+        assert run_cli("add", "--title", "T", "--url", url, "--backup", backup, "--force") == 1
+        assert f"{named} needs an http(s) URL" in capsys.readouterr().err
+        assert not config.get("manga")
+
+    def test_spaces_around_an_address_are_dropped(self, run_cli, config):
+        assert not run_cli("add", "--title", "T", "--url", " https://mangadex.org/title/a/x",
+                           "--backup", "https://mangapill.com/manga/1/x ")
+        assert [s["url"] for s in config.get("manga")[0]["sources"]] == [
+            "https://mangadex.org/title/a/x", "https://mangapill.com/manga/1/x"]
+
     def test_delay_without_backup_rejected(self, run_cli, isolated_home,
                                            config, capsys):
         # Issue #246: the delay used to be silently ignored without --backup.
@@ -6707,6 +6723,14 @@ class TestAddPrompts:
             "Unsafe\nhttps://unsupported.example/manga\nn\ny\n"))
         assert run_cli("add", "--interactive") == 0
         assert "Unsafe" in self._titles(config)
+
+    def test_interactive_refuses_an_address_that_cannot_work(self, run_cli, config, monkeypatch, capsys):
+        """It asks for title, url, a backup, and how many days to wait for it."""
+        monkeypatch.setattr(sys, "stdin", _TtyInput(
+            "T\nhttps://mangadex.org/title/a/x\ny\nmangapill.com/manga/1/x\n2\n"))
+        assert run_cli("add", "--interactive") == 1
+        assert "--backup needs an http(s) URL, got 'mangapill.com/manga/1/x'" in capsys.readouterr().err
+        assert self._titles(config) == []
 
     def test_interactive_does_not_dump_source_list(self, run_cli, config,
                                                    monkeypatch, capsys):
