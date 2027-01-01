@@ -334,7 +334,7 @@ class LibraryStore(StateDomain):
             manga = data.get("manga", {})
             rows = [row for row in data.get("download_history", [])
                     if row.get("title") == old_title]
-            entry, replaced = manga.pop(old_title, None), manga.get(new_title)
+            replaced, entry = manga.get(new_title), manga.pop(old_title, None)
             if entry is None and not rows:
                 return False
             if entry is not None:

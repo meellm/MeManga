@@ -8,6 +8,8 @@ import sys
 import pytest
 
 from memanga import cli
+from memanga.config import Config
+from memanga.state import State
 
 URL = "https://mangadex.org/title/a/x"
 
@@ -94,3 +96,36 @@ def test_a_move_that_stops_halfway_can_be_tried_again(run_cli, downloads, capsys
     run_cli("edit", "New Name", "--title", "Old Name")
     run_cli("edit", "Old Name", "--title", "New Name")
     assert len(list(downloads.glob("New Name/New Name - Chapter ?.cbz"))) == 2
+
+
+@pytest.mark.parametrize("broken", ["config.yaml", "state.json"])
+def test_a_rename_that_cannot_be_saved_can_be_tried_again(
+        run_cli, downloads, config, monkeypatch, broken):
+    import memanga.persist as persist
+
+    folder = config.config_path.parent
+    state = State(config_dir=folder)
+    state.mark_chapter_read("Old Name", "1")
+    state.add_download_history("Old Name", "1", "cbz")
+    state.save()
+    replace = persist.os.replace
+
+    def full(source, target, *args, **kwargs):
+        if str(target).endswith(broken) and "New Name" in open(source, encoding="utf-8").read():
+            raise OSError(28, "No space left on device")
+        return replace(source, target, *args, **kwargs)
+
+    def titles():
+        library = Config(folder).get("manga")
+        saved = State(config_dir=folder)
+        rows = {row["title"] for row in saved.get_download_history()}
+        return [entry["title"] for entry in library], rows, [
+            title for title in ("Old Name", "New Name") if saved.get_read_chapters(title)]
+
+    with monkeypatch.context() as disk:
+        disk.setattr(persist.os, "replace", full)
+        assert run_cli("edit", "Old Name", "--title", "New Name") == 1
+    assert titles() == (["Old Name"], {"Old Name"}, ["Old Name"])
+    assert (downloads / "Old Name" / "Old Name - Chapter 1.cbz").is_file()
+    assert run_cli("edit", "Old Name", "--title", "New Name") == 0
+    assert titles() == (["New Name"], {"New Name"}, ["New Name"])

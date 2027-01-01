@@ -582,6 +582,19 @@ class TestGetterIsolation:
         assert state.rename_manga("Old", "New") is True
         assert state.library.has_history("New") and not state.library.has_history("Old")
 
+    def test_an_unchanged_title_that_cannot_be_saved_keeps_its_state(self, state, monkeypatch):
+        import memanga.state as state_module
+
+        state.add_downloaded_chapter("X", "1")
+
+        def full(*args, **kwargs):
+            raise OSError("No space left on device")
+
+        monkeypatch.setattr(state_module, "atomic_write_text", full)
+        with pytest.raises(OSError):
+            state.rename_manga("X", "X")
+        assert state.get_downloaded_chapters("X") == ["1"]
+
     def test_rename_manga_returns_false_for_missing_entry(self, state):
         assert state.rename_manga("Missing", "New") is False
         assert state.get_manga_state("New") == {}
