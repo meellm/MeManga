@@ -425,3 +425,15 @@ def test_a_waiting_chapter_below_the_number_never_comes_later(waiting, backup_an
         waiting.state.add_downloaded_chapter(TITLE, number)
     assert waiting.finish(waiting.begin()) == ()
     assert waiting.state.is_external_chapter(TITLE, "228")
+
+
+def test_one_whose_wait_the_number_ended_stays_unread_when_marked_so(waiting):
+    waiting.lists["mangapill.com"] = [*range(1, 228), 229, 230]
+    waiting.change("229")
+    waiting.finish(waiting.begin())
+    waiting.state.unmark_chapter_read(TITLE, "228")
+    assert waiting.finish(waiting.begin()) == ("229", "230", 2)
+    waiting.change("230")
+    for _ in range(2):
+        assert waiting.finish(waiting.begin()) == ("230", "230", 1)
+    assert not waiting.state.is_external_chapter(TITLE, "228")
