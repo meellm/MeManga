@@ -1038,6 +1038,14 @@ class TestReadCounts:
         state.set_new_chapters("T", 3)
         assert state.get_new_chapters("T") == 0
 
+    def test_a_bare_number_leaves_out_a_hidden_group(self, state):
+        state.set_available_chapters("T", [
+            {"number": n, "group_ids": ["b"] if n == "4" else ["a"]} for n in "1234"])
+        state.set_new_chapters("T", 2)
+        assert state.get_new_chapters("T") == 2
+        state.hidden_groups = lambda: {"b"}
+        assert state.get_new_chapters("T") == 1, "of 3 and 4, 3 is left"
+
     def test_a_find_keeps_the_new_chapters_of_a_hidden_group(self, state):
         found = [{"number": n, "group_ids": ["b"] if n < "4" else ["a"]} for n in "234"]
         state.set_new_chapters("T", 3, found)
