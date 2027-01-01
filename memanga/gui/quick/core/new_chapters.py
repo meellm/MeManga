@@ -22,17 +22,19 @@ def stated_chapter(entry: Any) -> float | None:
             or chapter_value(entry.get("external_threshold_reached")) or None)
 
 
-def restate_chapter(entry: dict, stated: float | None, listed: Iterable[Any]) -> None:
+def restate_chapter(entry: dict, stated: float | None, listed: Iterable[Any], *,
+                    same_source: bool = True) -> None:
     """Give ``entry`` another "I'm on chapter N" (None: none). The ``listed``
     chapters below it that the old number handled are not marked again, so
-    one marked unread by hand stays unread. None is kept as 0 until the next
+    one marked unread by hand stays unread; the list of another source is
+    marked from its beginning. None is kept as 0 until the next
     check, which then starts at the beginning."""
     handled = chapter_value(entry.get("external_threshold_marked"))
     reached = chapter_value(entry.get("external_threshold_reached"))
     for key in _THRESHOLD_KEYS:
         entry.pop(key, None)
     entry["external_threshold"] = stated or 0
-    if stated is None:
+    if stated is None or not same_source:
         return
     below = [value for value in map(chapter_value, listed) if value is not None and value < stated]
     if reached is not None:
@@ -156,33 +158,26 @@ class NewChapters:
         state = self._state_of()
         marked_to = chapter_value(manga.get("external_threshold_marked"))
         seen = float("-inf") if marked_to is None else marked_to
-        marked_max = None
-        reached = not threshold
-        for c in all_chapters:
-            try:
-                num_f = float(c.number)
-            except (ValueError, TypeError):
-                continue
-            reached = reached or num_f >= threshold
-            if seen < num_f < threshold:
-                state.mark_external_chapter(title, c.number)
-                if marked_max is None or num_f > marked_max:
-                    marked_max = num_f
+        listed = [(value, c.number) for c in all_chapters
+                  if (value := chapter_value(c.number)) is not None]
+        reached = not threshold or any(value >= threshold for value, _ in listed)
+        below = [(value, number) for value, number in listed if value < threshold]
+        fresh = [(value, number) for value, number in below if value > seen]
+        for _, number in fresh:
+            state.mark_external_chapter(title, number)
 
         # Format as int when whole-numbered ("47" not "47.0") to match how
         # chapter numbers come back from scrapers.
-        below = [value for c in all_chapters
-                 if (value := chapter_value(c.number)) is not None and value < threshold]
-        last = format_chapter_value(max(below)) if below else None
+        last = format_chapter_value(max(below)[0]) if below else None
         if state.get_last_chapter(title) != last:
             state.set_last_chapter(title, last)
-        if marked_max is not None:
+        if fresh:
             for entry in self._config_of().get("manga", []):
                 if entry.get("title") == title:
-                    entry["external_threshold_marked"] = format_chapter_value(marked_max)
+                    entry["external_threshold_marked"] = format_chapter_value(max(fresh)[0])
 
         popped = reached and self.pop_external_threshold(title, reached=threshold or None)
-        return popped or marked_max is not None
+        return popped or bool(fresh)
 
     def pop_external_threshold(self, title: str, reached: float | None = None) -> bool:
         manga_list = self._config_of().get("manga", [])

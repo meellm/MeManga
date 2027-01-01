@@ -1002,14 +1002,19 @@ def mode_hint(facts: Any) -> str:
             "accepted from the command line, not in the app."
         )
     if not facts.has_source:
+        if facts.from_chapter:
+            return ("Auto: once a source is chosen, the next check downloads chapters from "
+                    f"{facts.from_chapter} on")
         start = facts.last_chapter or facts.baseline
         if start:
             return f"Auto: once a source is chosen, the next check downloads chapters after {start}"
         return "Auto: once a source is chosen, the next check downloads every chapter it finds"
     if not facts.downloaded:
-        if facts.last_chapter:
+        if facts.from_chapter or facts.last_chapter:
+            start = (f"from {facts.from_chapter} on" if facts.from_chapter
+                     else f"after {facts.last_chapter}")
             return (
-                f"Auto: the next check downloads chapters after {facts.last_chapter}. "
+                f"Auto: the next check downloads chapters {start}. "
                 "A first batch that looks too large is held back instead."
             )
         return "Auto: the next check downloads every chapter the source lists"

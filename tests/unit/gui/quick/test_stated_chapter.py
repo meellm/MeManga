@@ -11,6 +11,8 @@ import pytest
 from memanga.chapters import chapter_value
 from memanga.downloader import updates
 from memanga.gui.quick.core import edit_series
+from memanga.gui.tracker_detail import progress_facts
+from memanga.gui.tracker_texts import mode_hint
 from memanga.scrapers.base import Chapter
 
 TITLE = "One Piece"
@@ -23,11 +25,13 @@ class Shelf:
 
     def __init__(self, controller, monkeypatch):
         self.controller, self.state, self.top = controller, controller.state, 0
+        self.numbers = None
         monkeypatch.setattr(updates, "get_scraper",
                             lambda *args, **kwargs: SimpleNamespace(get_chapters=self._chapters))
 
     def _chapters(self, *_args, **_kwargs):
-        return [Chapter(number=str(n), title="", url=f"u{n}") for n in range(1, self.top + 1)]
+        return [Chapter(number=str(n), title="", url=f"u{n}")
+                for n in self.numbers or range(1, self.top + 1)]
 
     def add(self, **extra):
         self.controller.config.set("manga", [{
@@ -63,6 +67,10 @@ class Shelf:
         """``(first, last, how many)`` marked read elsewhere."""
         marked = sorted(self.state.get_external_chapters(self.entry["title"]), key=chapter_value)
         return (marked[0], marked[-1], len(marked)) if marked else ()
+
+    def hint(self):
+        """What the page says the next check downloads, in automatic mode."""
+        return mode_hint(progress_facts({**self.entry, "mode": "auto"}, self.state))
 
     def last(self):
         return self.state.get_last_chapter(self.entry["title"])
@@ -320,3 +328,51 @@ def test_marks_of_a_number_no_longer_known_can_be_corrected(shelf, typed, found,
     shelf.check(150)
     shelf.change(typed)
     assert (shelf.check(), shelf.marks()) == (found, marks)
+
+
+@pytest.mark.parametrize("number, reached", [(12, True), (1350, False)])
+def test_another_source_and_number_mark_all_of_the_new_list(shelf, number, reached):
+    shelf.add(external_threshold=float(number))
+    shelf.numbers = [1, 2, *range(8, 21)]
+    shelf.check()
+    assert ("external_threshold_reached" in shelf.entry) is reached
+    shelf.change("9", primary=DEX)
+    shelf.numbers = range(0, 21)
+    assert shelf.check() == ("9", "20", 12)
+    assert shelf.marks() == ("0", "8", 9)
+
+
+def test_a_labelled_chapter_is_marked_and_reached_by_its_number(shelf):
+    shelf.add(external_threshold=9.0)
+    shelf.numbers = ["7", "8 Part 1", "Extra"]
+    shelf.check()
+    assert shelf.marks() == ("7", "8 Part 1", 2)
+    assert "external_threshold" in shelf.entry
+    shelf.numbers = [*shelf.numbers, "Chapter 9"]
+    shelf.check()
+    assert shelf.marks() == ("7", "8 Part 1", 2)
+    assert "external_threshold" not in shelf.entry
+
+
+def test_the_page_names_the_chapter_the_next_check_starts_at(shelf):
+    shelf.add(external_threshold=120.0)
+    assert "downloads chapters from 120 on." in shelf.hint()
+    shelf.check(150)
+    assert "downloads chapters after 119." in shelf.hint()
+    shelf.change("12")
+    assert "downloads chapters from 12 on." in shelf.hint()
+    shelf.change("")
+    assert shelf.hint() == "Auto: the next check downloads every chapter the source lists"
+    shelf.change("12")
+    assert shelf.check() == ("12", "150", 139)
+    assert "downloads chapters after 11." in shelf.hint()
+
+
+@pytest.mark.parametrize("typed", ["12", ""])
+def test_the_page_names_the_trackers_chapter_when_it_is_further(shelf, typed):
+    shelf.add(external_threshold=120.0)
+    shelf.check(150)
+    shelf.state.library.raise_read_elsewhere_upto(TITLE, 20)
+    shelf.change(typed)
+    assert "downloads chapters after 20." in shelf.hint()
+    assert shelf.check()[0] == "21"

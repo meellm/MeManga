@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
 
+from ..chapters import chapter_value, format_chapter_value
 from ..state_stores.trackers import (
     MARK_FAILED,
     MARK_NEEDS_ATTENTION,
@@ -80,7 +81,9 @@ class ProgressFacts:
     tracker reported. ``baseline`` is what
     ``LibraryStore.ensure_download_baseline`` would write, for a series
     with nothing downloaded, else None. ``held`` is the size of a first
-    batch held back as suspicious, or None."""
+    batch held back as suspicious, or None. ``from_chapter`` is the "I'm on
+    chapter N" the next check starts at, or None when the start is
+    ``last_chapter``."""
 
     downloaded: int
     last_chapter: Optional[str]
@@ -90,6 +93,7 @@ class ProgressFacts:
     auto: bool
     baseline: Optional[str]
     held: Optional[int]
+    from_chapter: Optional[str] = None
 
 
 def page_url(provider: str, media_id: Any) -> Optional[str]:
@@ -235,6 +239,11 @@ def progress_facts(entry: Dict[str, Any], state: Any) -> ProgressFacts:
     last = library.get_last_chapter(title)
     last_chapter = str(last) if last not in (None, "") else None
     upto = library.get_read_elsewhere_upto(title)
+    waiting, from_chapter = chapter_value(entry.get("external_threshold")), None
+    if waiting and waiting > (upto or 0):
+        from_chapter = format_chapter_value(waiting)
+    elif waiting is not None:
+        last_chapter = str(upto) if upto else None
     held_record = state.backups.get_suspicious_batch(title)
     held = held_record.get("count") if isinstance(held_record, dict) else None
     held = held if isinstance(held, int) and not isinstance(held, bool) and held > 0 else None
@@ -247,4 +256,5 @@ def progress_facts(entry: Dict[str, Any], state: Any) -> ProgressFacts:
         auto=is_auto(entry),
         baseline=download_baseline(upto, last) if downloaded == 0 else None,
         held=held,
+        from_chapter=from_chapter,
     )

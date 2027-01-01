@@ -229,9 +229,11 @@ def save(controller: Any, old_title: str, draft: dict) -> tuple[dict | None, str
         except Exception as error:
             return None, tracker_texts.baseline_not_saved(type(error).__name__)
     edited = apply_edit(entry, draft)
+    moved = draft_of(edited)["primary"] != draft_of(entry)["primary"]
     if "chapter" in draft and chapter_typed(draft) != stated_chapter(entry):
         restate_chapter(edited, chapter_typed(draft), [
-            chapter.get("number") for chapter in state.get_available_chapters(old_title)])
+            chapter.get("number") for chapter in state.get_available_chapters(old_title)],
+            same_source=not moved)
     try:
         config.set("manga", [*old[:index], edited, *old[index + 1:]])
         config.save()
@@ -244,7 +246,7 @@ def save(controller: Any, old_title: str, draft: dict) -> tuple[dict | None, str
     except NotSaved as error:
         _put_back(config, old)
         return None, str(error)
-    if draft_of(edited)["primary"] != draft_of(entry)["primary"]:
+    if moved:
         # The waits of the backup were for the old primary (as after a swap).
         try:
             state.clear_all_pending_backups(edited["title"])
