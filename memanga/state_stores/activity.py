@@ -33,7 +33,7 @@ class ActivityStore(StateDomain):
 
             data["check_history"] = data["check_history"][-self.MAX_CHECKS:]
 
-            self._backend.save()
+            self._backend.save_soon()
 
     def get_check_history(self, limit: int = 10) -> List[Dict[str, Any]]:
         """Get recent check history."""

@@ -257,11 +257,18 @@ go on.
 
 **Saving state.**
 
-- Most changes only mark the state as changed. A few, such as the time of
-  the last check, are saved at once.
-- The desktop app saves changed state every 5 seconds and when the window
-  closes. On closing, it first saves the reader position, then the state,
-  and then shuts the pools down without waiting. Downloads still in its own
+- `State.save` copies the data under its lock and writes after releasing
+  it, so reading state does not wait for the disk unless the caller
+  already holds that lock. Most changes only mark state as changed; the
+  app writes them in the background every 5 seconds. Records of checks
+  and failed, partial, undelivered and waiting chapters do the same while
+  the window is open, but the command line writes those at once. Rename
+  and remove are saved at once.
+
+- On closing, the app saves the reader position and waits up to 60 seconds
+  each for `config.yaml` and `state.json`, showing a note after one second
+  and asking whether to keep MeManga open if a save fails or takes longer.
+  It then shuts the pools down without waiting. Downloads still in its own
   queue are not started. Chapters being saved and jobs that may write are
   waited for. Anything else a pool has started, such as a search, a cover or
   a page in a browser, gets two seconds once the app has ended; then the

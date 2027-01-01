@@ -136,7 +136,7 @@ def test_no_chapter_goes_to_the_trash_after_close_without_saving():
 
     finished, flushes = [], []
     removals = SimpleNamespace(waiting=True, finish=lambda saved: finished.append(saved))
-    state = SimpleNamespace(load_error=None, flush_pending=lambda: flushes.append(1) or True)
+    state = SimpleNamespace(load_error=None, flush_pending=lambda _timeout: flushes.append(1) or True)
     me = SimpleNamespace(_controller=SimpleNamespace(state=state),
                          _session=SimpleNamespace(removals=removals))
     ReaderChaptersMixin._finish_removals(me, left_unsaved=True)
