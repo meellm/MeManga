@@ -2395,6 +2395,37 @@ class TestRetryFailedSelection:
         assert state.get_last_chapter(self.TITLE) == "3"
         assert state.get_failed_chapters(self.TITLE) == records
 
+    def _with_a_backup(self, patch_get_scraper, monkeypatch, days):
+        """The main source lists 1 and 2, the backup 1 to 4."""
+        from memanga.scrapers.base import Chapter
+        backup = "https://backup.test/m"
+        monkeypatch.setattr(self, "MANGA", {**self.MANGA, "fallback_delay_days": days, "sources": [
+            *self.MANGA["sources"], {"url": backup, "source": "backup.test"}]}, raising=False)
+        monkeypatch.setattr(patch_get_scraper, "get_chapters", lambda url: [
+            Chapter(number=n, url=f"{url}/{n}") for n in ("1", "2", "3", "4")[:4 if url == backup else 2]])
+
+    def test_a_failed_chapter_only_the_backup_has_is_selected(
+            self, worker, event_bus, state, patch_get_scraper, monkeypatch):
+        self._with_a_backup(patch_get_scraper, monkeypatch, 0)
+        for n in ("2", "3", "9"):
+            state.add_failed_chapter(self.TITLE, n, "mock.test", "boom")
+        state.set_pending_backup(self.TITLE, "3", "backup.test", "https://backup.test/m/3")
+        payload, _ = self._check(worker, event_bus, state, only_failed=True)
+        [result] = payload["results"]
+        assert [(c.number, c.source) for c in result["chapters"]] == [("2", "mock.test"), ("3", "backup.test")]
+        assert result["not_listed"] == 1, "chapter 9"
+
+    def test_a_failed_chapter_still_waiting_on_the_backup_is_left(
+            self, worker, event_bus, state, patch_get_scraper, monkeypatch):
+        self._with_a_backup(patch_get_scraper, monkeypatch, 3)
+        for n in ("2", "3"):
+            state.add_failed_chapter(self.TITLE, n, "mock.test", "boom")
+        state.set_pending_backup(self.TITLE, "3", "backup.test", "https://backup.test/m/3")
+        payload, _ = self._check(worker, event_bus, state, only_failed=True)
+        assert self._numbers(payload) == ["2"]
+
+    _numbers = staticmethod(TestExplicitDownloadRange._numbers)
+
     def test_failed_listing_selects_nothing(self, worker, event_bus, state,
                                             patch_get_scraper):
         self._catalogue(patch_get_scraper, ["1", "2"])

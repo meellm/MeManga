@@ -416,7 +416,8 @@ def _range_counts(listed, from_chapter, title, state, count_saved=True):
 
 def _failed_listed(listed, title, state):
     """The listed chapters with a failed record (one per number, sorted),
-    and how many failed records the source no longer lists."""
+    and how many failed records no source lists any more. Of two with the
+    same number the first is taken: the primary source's come first."""
     failed = set(state.get_failed_chapters(title))
     chosen = {}
     for ch in listed:
@@ -879,7 +880,7 @@ class BackgroundWorker:
                     counts = {}
                     if only_failed:
                         new_chapters, counts["not_listed"] = _failed_listed(
-                            all_chapters, title, state)
+                            [*all_chapters, *new_chapters], title, state)
                     elif redownload:
                         new_chapters = _with_downloaded_in_range(
                             new_chapters, all_chapters, from_chapter,
