@@ -38,6 +38,7 @@ logger = logging.getLogger("memanga.gui.quick")
 
 POLL_MS = 100
 SHUTDOWN_WAIT_S = 10.0
+QUIT_SAVE_S = 60.0
 SHUTDOWN_STEP_S = 0.05
 DRAIN_ROUNDS = 20
 FLUSH_MS = 5000
@@ -338,7 +339,7 @@ class AppController(QObject):
         if config_dirty:
             # Persist the popped sentinels and the freshly-set last_chapter.
             self.config.set("manga", self.config.get("manga", []))
-            self.config.save()
+            self.config.save_later()
 
         if check_failed_outright(data):
             # Nothing was checked; the error is already reported. Keep
@@ -518,6 +519,7 @@ class AppController(QObject):
             self.network.start()
         # Queued tracker updates that are due go out shortly after start.
         self._tracker_start_timer.start(tracker_service.START_DELAY_MS)
+        self.state.batch_saves(True)
         self._flush_timer.start()
         self.auto_check.start()
         if self.daily_check is not None:
@@ -586,13 +588,13 @@ class AppController(QObject):
             logger.exception("Closing: %s failed", name)
 
     def _save_config(self) -> None:
-        if not self.config.flush_pending():
+        if not self.config.flush_pending(QUIT_SAVE_S):
             logger.error("The settings could not be saved to %s",
                          self.config.config_path.name)
 
     def _save_state(self) -> None:
         state = self.state
-        if not state.load_error and not state.flush_pending():
+        if not state.load_error and not state.flush_pending(QUIT_SAVE_S):
             logger.error("The state could not be saved to %s", state.state_path.name)
 
     def _stop_downloads(self) -> None:
@@ -630,6 +632,7 @@ class AppController(QObject):
         for timer in (self._tracker_timer, self._tracker_start_timer,
                       self._tracker_online_timer, self._flush_timer):
             timer.stop()
+        self.state.batch_saves(False)
         self.auto_check.stop()
         if self.daily_check is not None:
             self.daily_check.stop()
@@ -642,8 +645,10 @@ class AppController(QObject):
             self.trackers.shutdown()
 
     def _final_save(self) -> None:
+        """Wait up to ``QUIT_SAVE_S`` for a slow disk; a save that failed
+        ends the wait at once."""
         state = self.state
-        if not state.load_error and not state.flush_pending():
+        if not state.load_error and not state.flush_pending(QUIT_SAVE_S):
             self.last_save_failed = True
             logger.error("The last changes could not be saved to %s", state.state_path.name)
             late = len(self.batches.saved_while_closing)

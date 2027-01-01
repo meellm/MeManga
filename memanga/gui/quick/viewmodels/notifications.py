@@ -186,11 +186,7 @@ class NotificationsViewModel(QObject):
             return
         state = controller.state
         state.mark_notifications_read()
-        try:
-            # On disk at once, so a quick restart does not show the dot.
-            state.flush()
-        except Exception:
-            logger.exception("The read notifications could not be saved")
+        state.flush_later()
         self._tinted.clear()
         controller.notifier.changed()
         self._build()

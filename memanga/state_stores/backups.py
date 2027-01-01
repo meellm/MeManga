@@ -36,7 +36,7 @@ class BackupStore(StateDomain):
                     "backup_source": backup_source,
                     "backup_url": backup_url,
                 }
-                self._backend.save()
+                self._backend.save_soon()
 
     def keep_pending(self, manga_title: str, chapters: Iterable[str], keep: bool) -> None:
         """Say whether the waiting ``chapters`` stay due once a newer one is
@@ -51,7 +51,7 @@ class BackupStore(StateDomain):
                 else:
                     del record["kept"]
             if changed:
-                self._backend.save()
+                self._backend.save_soon()
 
     def clear_pending(self, manga_title: str, chapter: str) -> None:
         """Clear pending backup for a chapter (downloaded from primary or backup)."""
@@ -61,14 +61,14 @@ class BackupStore(StateDomain):
             chapter_str = str(chapter)
             if chapter_str in pending:
                 del pending[chapter_str]
-                self._backend.save()
+                self._backend.save_soon()
 
     def clear_all_pending(self, manga_title: str) -> None:
         """Clear all pending backups for a manga."""
         with self._backend._locked() as data:
             if manga_title in data.get("manga", {}):
                 data["manga"][manga_title]["pending_backup"] = {}
-                self._backend.save()
+                self._backend.save_soon()
 
     def get_all_pending(self, manga_title: str) -> Dict[str, Dict[str, Any]]:
         """Get all pending backup chapters for a manga."""
@@ -83,7 +83,7 @@ class BackupStore(StateDomain):
         with self._backend._locked() as data:
             self._backend._ensure_manga_entry(manga_title)
             data["manga"][manga_title]["suspicious_batch"] = snapshot(info)
-            self._backend.save()
+            self._backend.save_soon()
 
     def get_suspicious_batch(self, manga_title: str) -> Optional[Dict[str, Any]]:
         """Get the held-back suspicious batch for a manga, if any."""
@@ -95,4 +95,4 @@ class BackupStore(StateDomain):
             manga_state = data.get("manga", {}).get(manga_title, {})
             if "suspicious_batch" in manga_state:
                 del manga_state["suspicious_batch"]
-                self._backend.save()
+                self._backend.save_soon()

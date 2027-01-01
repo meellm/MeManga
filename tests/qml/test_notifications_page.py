@@ -51,7 +51,7 @@ class State:
     def clear_notifications(self):
         self.log.clear()
 
-    def flush(self):
+    def flush_later(self):
         pass
 
 

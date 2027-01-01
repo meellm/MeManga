@@ -162,7 +162,7 @@ def test_what_late_work_changed_is_saved(qapp, config, state, event_bus, calls, 
     made.worker.jobs = [(0, 0)]
     state.mark_chapter_read("Late", "7")
     config_saves = []
-    monkeypatch.setattr(config, "flush_pending", lambda: config_saves.append(1) or True)
+    monkeypatch.setattr(config, "flush_pending", lambda _timeout: config_saves.append(1) or True)
     made.wait_for_jobs()
     assert type(state)(state.config_dir).is_chapter_read("Late", "7") is outlived
     assert bool(config_saves) is outlived

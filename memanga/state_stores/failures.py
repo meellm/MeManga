@@ -51,7 +51,7 @@ class FailureStore(StateDomain):
                 "failed_pages": snapshot(failed_pages or []),
                 "attempts": existing.get("attempts", 0) + 1,
             }
-            self._backend.save()
+            self._backend.save_soon()
 
     def get_failed(self, manga_title: str) -> Dict[str, Any]:
         """Get all failed chapter records for a manga."""
@@ -74,7 +74,7 @@ class FailureStore(StateDomain):
             failed = data.get("manga", {}).get(manga_title, {}).get("failed_chapters", {})
             if chapter_str in failed:
                 del failed[chapter_str]
-                self._backend.save()
+                self._backend.save_soon()
 
     # ── Accepted partial chapters ──────────────────────────────────────
 
@@ -101,7 +101,7 @@ class FailureStore(StateDomain):
                 "path": path,
                 "from_backup": bool(from_backup),
             }
-            self._backend.save()
+            self._backend.save_soon()
 
     def get_partials(self, manga_title: str) -> Dict[str, Any]:
         """Get accepted partial chapter records for a manga."""
@@ -128,7 +128,7 @@ class FailureStore(StateDomain):
             partials = data.get("manga", {}).get(manga_title, {}).get("partial_chapters", {})
             if chapter_str in partials:
                 del partials[chapter_str]
-                self._backend.save()
+                self._backend.save_soon()
 
     # ── Chapters saved but not delivered to Kindle (issue #360) ────────
 
@@ -169,7 +169,7 @@ class FailureStore(StateDomain):
             resolved = entry.get("resolved_deliveries")
             if isinstance(resolved, dict):
                 resolved.pop(chapter_str, None)
-            self._backend.save()
+            self._backend.save_soon()
 
     def get_undelivered(self, manga_title: str) -> Dict[str, Any]:
         """Undelivered chapter records for a manga."""
@@ -208,4 +208,4 @@ class FailureStore(StateDomain):
                     "resolved_at": delivery_timestamp(),
                     "reason": reason,
                 }
-                self._backend.save()
+                self._backend.save_soon()

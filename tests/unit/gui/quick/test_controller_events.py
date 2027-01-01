@@ -520,6 +520,7 @@ def test_threshold_is_resolved_and_saved(controller, config, state):
         "errors": []})
     assert state.get_external_chapters("M") == ["1", "2"]
     assert state.get_last_chapter("M") == "2"
+    assert config.flush_pending() is True
     (saved,) = Config(config_dir=config.config_dir).get("manga")
     assert "external_threshold" not in saved
 

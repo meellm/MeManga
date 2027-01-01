@@ -129,7 +129,7 @@ def downloads(quick_services):
     work, changed by the test. Ask for it before ``quick_window``."""
     counts = {"running": 0, "waiting": 0, "listing": 0}
 
-    def saved():
+    def saved(_timeout):
         return True
 
     controller = SimpleNamespace(
