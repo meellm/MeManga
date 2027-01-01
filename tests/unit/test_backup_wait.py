@@ -198,3 +198,32 @@ def test_any_other_older_chapter_still_becomes_the_last_one(shelf):
     shelf.state.set_pending_backup(TITLE, "100", "back.test", "https://back.test/m")
     _save(shelf, "100")
     assert shelf.state.get_last_chapter(TITLE) == "100"
+
+
+@pytest.mark.parametrize("handle", ["add_downloaded_chapter", "mark_chapter_read",
+                                    "mark_external_chapter"])
+def test_a_number_the_backup_writes_differently_is_not_offered_again(shelf, handle):
+    shelf.main, shelf.back = ["227"], ["0228", "0229", "0230"]
+    shelf.check()
+    getattr(shelf.state, handle)(TITLE, "228")
+    _save(shelf, "229")
+    _days_pass(shelf.state)
+    assert shelf.check() == ["0230"]
+
+
+def test_an_older_wait_survives_a_backup_that_does_not_answer(shelf):
+    shelf.state.set_pending_backup(TITLE, "228", "back.test", "https://back.test/m")
+    shelf.main, shelf.back = ["227", "229"], None
+    assert shelf.check() == ["229"]
+    _save(shelf, "229")
+    shelf.back = ["228"]
+    _days_pass(shelf.state)
+    assert shelf.check() == ["228"]
+
+
+def test_a_chapter_asked_for_and_declined_is_offered_again(shelf):
+    shelf.check()
+    _save(shelf, "229")
+    shelf.main = ["226", "227", "228"]
+    assert shelf.check(from_chapter=228, to_chapter=228) == ["228"]
+    assert shelf.check() == ["228"]
