@@ -1,0 +1,33 @@
+name: Dependency review
+
+# Checks pull requests for newly introduced vulnerable dependencies
+# (issue #282). Unlike dependency-audit.yml (which reports advisories
+# already present in the pinned locks), this inspects only the dependency
+# diff of a pull request and fails on newly added high or critical
+# advisories. Requires GitHub's Dependency Graph to be enabled on the
+# repository.
+
+on:
+  pull_request:
+    branches: [main, "release/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-review-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Dependency review
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          show-patched-versions: true
