@@ -176,6 +176,11 @@ The workflows in `.github/workflows/` run on GitHub:
   pinned in the workflow as `NEWEST_PYSIDE6` and raised by hand at each
   release; the other jobs use the locked one.
 
+**Pinned actions:** Third-party actions in `.github/workflows/` are pinned to
+full commit SHAs with trailing version comments (e.g. `# v6`). Dependabot
+(`.github/dependabot.yml`) opens weekly PRs to bump them; when updating one by
+hand, resolve the tag to its underlying commit SHA (peeling annotated tags).
+
 ## Local quality checks
 
 The dev install includes Ruff, mypy and pre-commit. With that environment
