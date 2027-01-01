@@ -13,7 +13,7 @@ from memanga.scrapers.base import Chapter
 from memanga.state import State
 
 TITLE = "M"
-MANGA = {"title": TITLE, "mode": "manual", "fallback_delay_days": 5,
+MANGA = {"title": TITLE, "mode": "auto", "fallback_delay_days": 5,
          "sources": [{"url": "https://main.test/m", "source": "main.test"},
                      {"url": "https://back.test/m", "source": "back.test"}]}
 
@@ -66,6 +66,14 @@ def test_a_waiting_chapter_saved_or_read_meanwhile_is_not_offered(shelf, handle)
     shelf.check()
     shelf.state.add_downloaded_chapter(TITLE, "229")
     getattr(shelf.state, handle)(TITLE, "228")
+    _days_pass(shelf.state)
+    assert shelf.check() == ["230"]
+
+
+def test_in_manual_mode_only_what_comes_after_the_last_saved_one_is_new(shelf, monkeypatch):
+    monkeypatch.setitem(MANGA, "mode", "manual")
+    shelf.check()
+    shelf.state.add_downloaded_chapter(TITLE, "229")
     _days_pass(shelf.state)
     assert shelf.check() == ["230"]
 
