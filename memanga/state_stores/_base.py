@@ -34,6 +34,9 @@ class StateBackend(Protocol):
     def save(self) -> None:
         """Write the state file now."""
 
+    def save_soon(self) -> None:
+        """Save a routine record. Caller holds the lock."""
+
     def _ensure_manga_entry(self, manga_title: str) -> None:
         """Create the manga entry if missing. Caller holds the lock."""
 

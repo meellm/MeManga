@@ -291,9 +291,11 @@ class CloseFlow(QObject):
         self._ask_state()
 
     def _ask_state(self) -> None:
+        """Ask only when the save failed. One still running on a slow disk
+        is waited for by the final save."""
         state = self._controller.state
         if not getattr(state, "load_error", False) and self._attempt(
-                "saving the state", state.flush_pending, True) is False:
+                "saving the state", state.flush_pending, True) is False and not state.save_running:
             logger.info("Close: asking, the library state could not be saved")
             self._ask(ASKING_STATE, state_text(getattr(state, "state_path", "")),
                       KEEP_OPEN_LABEL, CLOSE_UNSAVED_LABEL, self._close_unsaved)

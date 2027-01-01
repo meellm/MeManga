@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from ..core.controller import QUIT_SAVE_S
 from ..reader import options as reader_options
 from ..reader.online import READS_ONLINE
 from ..reader.prefetch import Prefetch
@@ -149,7 +150,7 @@ class ReaderChaptersMixin:
                 removals.finish(saved=True)  # nothing to save first
                 return
             state = controller.state
-            saved = not state.load_error and state.flush_pending()
+            saved = not state.load_error and state.flush_pending(QUIT_SAVE_S)
             removals.finish(saved=bool(saved))
         except Exception:
             logger.exception("The reader could not finish the removals after reading")

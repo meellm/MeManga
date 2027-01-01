@@ -100,6 +100,7 @@ class State:
         # _write_lock; the background writer never holds both. Reentrant:
         # a caller inside writes_held() may still save().
         self._write_lock = threading.RLock()
+        self._batching = False
         # The one background writer (flush_later) and its failure count.
         # A leaf lock: nothing else is acquired while it is held.
         self._flush_cv = threading.Condition(threading.Lock())
@@ -366,6 +367,20 @@ class State:
         with self._lock, self._write_lock:
             yield
 
+    def save_soon(self):
+        """Save a routine record: at once, or with the next periodic save
+        while ``batch_saves`` is on. Call it inside ``_locked()``."""
+        if self._batching:
+            self._mark_dirty()
+        else:
+            self.save()
+
+    def batch_saves(self, on: bool) -> None:
+        """Whether ``save_soon`` leaves the writing to the caller's periodic
+        ``flush_later``, so a slow disk never holds up who records."""
+        with self._lock:
+            self._batching = on
+
     def flush_later(self) -> bool:
         """Write marked changes on a background thread (the GUI's periodic
         save). Never waits for a lock: returns at once. False when there
@@ -377,6 +392,11 @@ class State:
             if self._flusher is not None:
                 return False
             return self._start_flusher()
+
+    @property
+    def save_running(self) -> bool:
+        """Whether the background writer is at work."""
+        return self._flusher is not None
 
     def flush_pending(self, timeout: Optional[float] = None) -> bool:
         """Wait, at most *timeout* seconds (FLUSH_TIMEOUT by default), until

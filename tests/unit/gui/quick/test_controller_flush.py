@@ -127,3 +127,40 @@ def test_a_failing_tick_is_logged_not_raised(controller, state, monkeypatch, cap
     with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
         controller.flush_tick()
     assert any(r.exc_info for r in caplog.records)
+
+
+def test_a_check_writes_nothing_on_the_window_thread(controller, config, state, writes,
+                                                     monkeypatch):
+    import memanga.config as config_mod
+
+    threads = []
+    real = config_mod.atomic_write_text
+    entry = {"title": "M", "mode": "manual", "source": "mock.test", "url": "u",
+             "external_threshold": "3"}
+    config.set("manga", [entry])
+    config.save()
+    controller.start()
+    monkeypatch.setattr(config_mod, "atomic_write_text", lambda *a, **k: (
+        threads.append(threading.current_thread().name), real(*a, **k)))
+    controller.on_check_complete({
+        "results": [{"manga": entry, "chapters": [], "all_chapters": []}], "errors": []})
+    assert len(state.get_check_history()) == 1
+    assert threading.current_thread().name not in writes.threads()
+    controller.flush_tick()
+    assert state.flush_pending() is True and config.flush_pending() is True
+    assert set(writes.threads()) == {WRITER}
+    assert threading.current_thread().name not in threads
+    assert len(_on_disk(state)["check_history"]) == 1
+
+
+def test_batching_lasts_from_the_start_to_the_final_save(controller, state, monkeypatch):
+    assert state._batching is False
+    controller.start()
+    assert state._batching is True
+    seen = []
+    real = state.flush_pending
+    monkeypatch.setattr(state, "flush_pending",
+                        lambda *a: seen.append((state._batching, a)) or real(*a))
+    controller.shutdown()
+    from memanga.gui.quick.core.controller import QUIT_SAVE_S
+    assert seen[-1] == (False, (QUIT_SAVE_S,))

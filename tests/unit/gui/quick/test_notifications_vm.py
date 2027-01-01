@@ -87,7 +87,6 @@ class State:
         self.log = [dict(e) for e in entries]
         self.notifications = Store()
         self.flushes = 0
-        self.fail_flush = False
         self.fail_clear = False
         self.calls = []
 
@@ -115,9 +114,7 @@ class State:
             raise OSError("disk full")
         self.log.clear()
 
-    def flush(self):
-        if self.fail_flush:
-            raise OSError("read-only file system")
+    def flush_later(self):
         self.flushes += 1
 
     def unread(self):
@@ -318,15 +315,6 @@ def test_mark_all_read_flushes_clears_the_tint_and_announces(made):
     made.send()
     assert made.published == [{}, {}]
     assert said == ["All notifications marked as read"]
-
-
-def test_a_failing_flush_is_logged_only(made, caplog):
-    made.show()
-    made.state.fail_flush = True
-    made.vm.markAllRead()
-    assert made.vm.unreadShown == 0
-    assert made.toasts == []
-    assert "could not be saved" in caplog.text
 
 
 # 15

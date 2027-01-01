@@ -2000,6 +2000,71 @@ class TestDrainWaitsForTheStateLock:
         assert state._dirty is False
 
 
+def _records():
+    """Every routine record: what must be there first, and the call."""
+    return {
+        "add_failed": (None, lambda s: s.failures.add_failed("X", "1", "src", "why")),
+        "clear_failed": ("add_failed", lambda s: s.failures.clear_failed("X", "1")),
+        "add_partial": (None, lambda s: s.failures.add_partial("X", "1", "src")),
+        "clear_partial": ("add_partial", lambda s: s.failures.clear_partial("X", "1")),
+        "add_undelivered": (None, lambda s: s.failures.add_undelivered("X", "1", "a.epub", "why")),
+        "clear_undelivered": ("add_undelivered", lambda s: s.failures.clear_undelivered("X", "1")),
+        "set_pending": (None, lambda s: s.backups.set_pending("X", "1", "src", "u")),
+        "keep_pending": ("set_pending", lambda s: s.backups.keep_pending("X", ["1"], True)),
+        "clear_pending": ("set_pending", lambda s: s.backups.clear_pending("X", "1")),
+        "clear_all_pending": ("set_pending", lambda s: s.backups.clear_all_pending("X")),
+        "set_suspicious_batch": (None, lambda s: s.backups.set_suspicious_batch("X", {"count": 9})),
+        "clear_suspicious_batch": ("set_suspicious_batch",
+                                   lambda s: s.backups.clear_suspicious_batch("X")),
+        "record_check": (None, lambda s: s.activity.record_check(3)),
+    }
+
+
+@pytest.mark.parametrize("name", sorted(_records()))
+class TestRoutineRecords:
+    """Saved at once by the command line; in the window, which saves every
+    few seconds, they never wait for the disk."""
+
+    def _ready(self, state, name):
+        before, record = _records()[name]
+        if before:
+            _records()[before][1](state)
+        return record
+
+    def test_without_batching_it_is_on_disk_when_the_call_returns(self, state, writes, name):
+        record = self._ready(state, name)
+        before = len(writes.calls)
+        record(state)
+        assert len(writes.calls) == before + 1
+        assert _on_disk(state.state_path) == _memory(state)
+
+    def test_without_batching_a_failed_save_is_raised(self, state, writes, name):
+        from memanga.persist import SaveError
+        record = self._ready(state, name)
+        writes.fail_all = True
+        with pytest.raises(SaveError):
+            record(state)
+        assert state._dirty is True
+
+    def test_with_batching_it_returns_while_the_disk_is_busy(self, state, writes, name):
+        record = self._ready(state, name)
+        state.batch_saves(True)
+        state.searches.add("busy")
+        entered, release = writes.hold_call(len(writes.calls) + 1)
+        assert state.flush_later() is True
+        assert entered.wait(timeout=5)
+        old = _memory(state)
+
+        recorder, errors = _run_on("recorder", record, state)
+        recorder.join(timeout=5)
+        assert not recorder.is_alive() and errors == []
+        assert _memory(state) != old
+
+        release.set()
+        assert state.flush_pending() is True
+        assert _on_disk(state.state_path) == _memory(state)
+
+
 class TestASaveLeavesTheLock:
     """A save copies under the state lock and writes after it."""
 
@@ -2106,3 +2171,36 @@ class TestASaveLeavesTheLock:
         assert held_errors == [] and errors == []
         assert _on_disk(state.state_path)["late"] is True
         assert state._dirty is False
+
+
+def test_what_a_person_asked_for_is_saved_at_once_also_with_batching(state, writes):
+    from memanga.persist import SaveError
+    state.add_downloaded_chapter("Old", "1")
+    state.batch_saves(True)
+    state.rename_manga("Old", "New")
+    assert "New" in _on_disk(state.state_path)["manga"]
+    writes.fail_all = True
+    with pytest.raises(SaveError):
+        state.rename_manga("New", "Newer")
+    assert state.is_chapter_downloaded("New", "1")
+    with pytest.raises(SaveError):
+        state.remove_manga("New")
+
+
+def test_records_made_while_batching_ends_are_all_saved(state):
+    state.batch_saves(True)
+    go = threading.Event()
+
+    def record(n):
+        go.wait(timeout=5)
+        for i in range(20):
+            state.add_failed_chapter("X", f"{n}-{i}", "src", "why")
+
+    threads = [_run_on(f"recorder-{n}", record, n) for n in range(4)]
+    go.set()
+    state.batch_saves(False)
+    for thread, errors in threads:
+        thread.join(timeout=20)
+        assert not thread.is_alive() and errors == []
+    assert state.flush_pending() is True
+    assert len(_on_disk(state.state_path)["manga"]["X"]["failed_chapters"]) == 80

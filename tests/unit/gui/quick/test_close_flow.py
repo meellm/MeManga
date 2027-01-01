@@ -79,6 +79,7 @@ class Saver:
         self.name = name
         self.answers = [True]
         self.load_error = None
+        self.save_running = False
         self.config_path = self.state_path = path
 
     def flush_pending(self):
@@ -389,6 +390,13 @@ def test_close_without_saving_the_settings_goes_on_without_asking_again(made):
 
 
 # 5
+def test_a_save_still_running_on_a_slow_disk_is_no_failure(made):
+    made.controller.state.answers = [False]
+    made.controller.state.save_running = True
+    made.flow.request()
+    assert (_state(made), made.flow.state_left_unsaved) == (ALLOWED, False)
+
+
 def test_a_state_that_cannot_be_saved_asks_and_only_closing_marks_it(made):
     made.controller.state.answers = [False]
     made.flow.request()
@@ -643,7 +651,7 @@ def test_owned_settled_needs_no_job_and_an_empty_queue(controller, event_bus):
 
 def test_a_failed_last_save_is_recorded(controller, state, monkeypatch, caplog):
     assert controller.last_save_failed is False
-    monkeypatch.setattr(state, "flush_pending", lambda: False)
+    monkeypatch.setattr(state, "flush_pending", lambda _timeout=None: False)
     with caplog.at_level(logging.ERROR, logger="memanga.gui.quick"):
         controller.shutdown()
     assert controller.last_save_failed is True
