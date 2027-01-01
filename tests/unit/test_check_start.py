@@ -52,6 +52,12 @@ def test_the_first_chapter_saved_is_the_start(series):
     assert series.check() == ["96", "97", "98", "99"]
 
 
+def test_a_first_chapter_below_zero_is_the_start_too(series):
+    series.listed = [-1, 0, 1]
+    series.save("-1")
+    assert series.check() == ["0", "1"]
+
+
 def test_a_start_asked_for_still_reaches_back(series):
     series.save("96", "97", "98", "50")
     assert series.check(from_chapter=93) == ["93", "94", "95", "99"]
