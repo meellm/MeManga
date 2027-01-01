@@ -35,7 +35,7 @@ class LibraryStore(StateDomain):
             return {k: snapshot(v) for k, v in entry.items()}
 
     def get_last_chapter(self, manga_title: str) -> Optional[str]:
-        """Get the last downloaded chapter number for a manga."""
+        """The latest chapter downloaded, whatever was downloaded after it."""
         return self._backend._entry_value(manga_title, "last_chapter")
 
     def set_last_chapter(self, manga_title: str, chapter: str) -> None:
@@ -56,10 +56,8 @@ class LibraryStore(StateDomain):
         return self._backend._entry_value(manga_title, "downloaded", [])
 
     def add_downloaded(self, manga_title: str, chapter: str) -> None:
-        """Mark a chapter as downloaded. It becomes the last chapter, unless
-        it waited for the backup while a newer one was saved: then later
-        checks still start at the newer one. So its wait is cleared after
-        this call, not before."""
+        """Mark a chapter as downloaded. It becomes the last chapter, where
+        later checks start, unless a later one is that already."""
         with self._backend._locked() as data:
             self._backend._ensure_manga_entry(manga_title)
             entry = data["manga"][manga_title]
@@ -76,9 +74,8 @@ class LibraryStore(StateDomain):
                 entry["new_chapters"] = [
                     c for c in entry["new_chapters"] if c.get("number") != chapter_str]
                 entry["new_chapters_available"] = len(entry["new_chapters"])
-            waited = entry.get("pending_backup", {}).get(chapter_str, {}).get("kept")
-            if not (waited and chapter_sort_key(chapter_str)
-                    < chapter_sort_key(entry.get("last_chapter"))):
+            last = entry.get("last_chapter")
+            if not last or chapter_sort_key(chapter_str) >= chapter_sort_key(last):
                 entry["last_chapter"] = chapter_str
             entry["last_updated"] = datetime.now().isoformat()
             self._backend._mark_dirty()
