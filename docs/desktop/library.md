@@ -169,9 +169,9 @@ first, with **Show** set to All or Failed.
   failed** removes those rows; **Dismiss** removes one. The chapters stay
   recorded as failed.
 - **Retry N failed** appears in **History** while chapters of your library
-  are recorded as failed, and downloads again those that the main source
-  still lists.
-  Failed chapters it no longer lists keep their records, and MeManga says
+  are recorded as failed. It uses the main source when it lists the chapter,
+  or a backup source with no waiting days when only a backup lists it.
+  Failed chapters that no source lists keep their records, and MeManga says
   how many. Partial chapters are not included: use **Retry** on their row
   in the chapter list.
 - **Open folder** opens your download folder.

@@ -416,7 +416,7 @@ def _range_counts(listed, from_chapter, title, state, count_saved=True):
 
 def _failed_listed(listed, title, state):
     """The listed chapters with a failed record (one per number, sorted),
-    and how many failed records no source lists any more. Of two with the
+    and how many failed records no source lists. Of two with the
     same number the first is taken: the primary source's come first."""
     failed = set(state.get_failed_chapters(title))
     chosen = {}
@@ -876,6 +876,7 @@ class BackgroundWorker:
                     new_chapters, all_chapters = check_for_updates(
                         manga, state, return_all=True, report=report,
                         from_chapter=from_chapter, read_elsewhere=request_id is not None,
+                        no_wait=state.get_failed_chapters(title) if only_failed else (),
                     )
                     counts = {}
                     if only_failed:
