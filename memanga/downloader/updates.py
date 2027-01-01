@@ -71,6 +71,8 @@ def check_for_updates(
          - No → skip (still waiting)
        - Not in pending_backup? Add it, skip (start waiting)
     5. If primary gets the chapter later, we prefer primary
+    6. A chapter that waits is found until it is saved, also once a newer
+       one was downloaded
 
     Suspicious batches: when the primary source suddenly exposes a batch
     of "new" chapters that doesn't fit the manga's history (huge count,
@@ -165,6 +167,8 @@ def check_for_updates(
         has_last_chapter = bool(last_chapter)
         last_num = Chapter(number=str(last_chapter)).numeric if has_last_chapter else 0.0
     
+    waits = state.get_all_pending_backups(title) if from_chapter is None else {}
+
     def in_range(ch: Chapter) -> bool:
         """Inside the requested ``[from_chapter, to_chapter]`` interval."""
         if to_chapter is None:
@@ -240,7 +244,8 @@ def check_for_updates(
         # Filter to new chapters
         new_chapters = [
             ch for ch in all_chapters
-            if ch.numeric > last_num and not state.is_chapter_downloaded(title, ch.number)
+            if (ch.numeric > last_num or ch.number in waits)
+            and not state.is_chapter_downloaded(title, ch.number)
         ]
 
         for ch in new_chapters:
@@ -398,7 +403,7 @@ def check_for_updates(
             ChapterWithSource(ch, primary_src["source"], primary_src["url"], is_backup=False)
         )
         # Clear any pending backup for this chapter (primary caught up)
-        if not dry_run:
+        if not dry_run and ch.numeric > last_num:
             state.clear_pending_backup(title, ch_num)
     
     # Process backup chapters
