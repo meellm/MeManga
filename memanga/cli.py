@@ -1397,6 +1397,50 @@ def _source_from_url(url: str) -> str:
     return host[4:] if host.startswith("www.") else host
 
 
+def _save_edited(manga_list, index, edited):
+    """Save the library with the ``edited`` entry; for a new title, then move
+    the series' state and files. When the state cannot be moved, the library
+    gets its old entry back before the error goes on."""
+    old_title, title = manga_list[index]["title"], edited["title"]
+    config.set("manga", [*manga_list[:index], edited, *manga_list[index + 1:]])
+    config.save()
+    if title == old_title:
+        return
+    moved = False
+    try:
+        state.rename_manga(old_title, title)
+        moved = True
+    finally:
+        if not moved:
+            config.set("manga", manga_list)
+            config.save()
+    _rename_files(old_title, title)
+
+
+def _rename_files(old_title, title):
+    """Move the downloaded files to the new title and say what stayed."""
+    from .downloader import _sanitize_filename, rename_manga_downloads
+    left, wanted = (config.download_dir / _sanitize_filename(name) for name in (old_title, title))
+    try:
+        stayed = rename_manga_downloads(config.download_dir, old_title, title)
+        if stayed:
+            names = sorted(entry.name for entry in stayed)
+            _diagnostic(
+                logging.WARNING,
+                f"[yellow]Not moved, because the new name is taken in {_esc(wanted)}:[/yellow]\n"
+                + "".join(f"  {_esc(name)}\n" for name in names)
+                + f"[dim]They are still in {_esc(left)}. The reader opens the ones in the new folder.[/dim]",
+                "Not moved from %s, because the new name is taken in %s: %s", left, wanted, ", ".join(names))
+    except OSError as e:
+        _diagnostic(
+            logging.WARNING,
+            f"[yellow]Could not move all downloaded files to the new name: {_esc(e)}[/yellow]\n"
+            f"[dim]Files not moved are still in {_esc(left)}; the reader looks in {_esc(wanted)}.\n"
+            "To try again, rename the series back and then to the new name.[/dim]",
+            "Could not move all downloaded files from %s to %s: %s. "
+            "To try again, rename the series back and then to the new name.", left, wanted, e)
+
+
 def cmd_update(args):
     """Edit a tracked manga's sources, title and per-manga settings (issue #350)."""
     import copy
@@ -1553,37 +1597,13 @@ def cmd_update(args):
     # Rename title
     if title is not None and title != old_title:
         edited["title"] = title
-        # Migrate state (download history) to new title
-        state.rename_manga(old_title, title)
-        from .downloader import _sanitize_filename, rename_manga_downloads
-        left, wanted = (config.download_dir / _sanitize_filename(name) for name in (old_title, title))
-        try:
-            stayed = rename_manga_downloads(config.download_dir, old_title, title)
-            if stayed:
-                names = sorted(entry.name for entry in stayed)
-                _diagnostic(
-                    logging.WARNING,
-                    f"[yellow]Not moved, because the new name is taken in {_esc(wanted)}:[/yellow]\n"
-                    + "".join(f"  {_esc(name)}\n" for name in names)
-                    + f"[dim]They are still in {_esc(left)}. The reader opens the ones in the new folder.[/dim]",
-                    "Not moved from %s, because the new name is taken in %s: %s", left, wanted, ", ".join(names))
-        except OSError as e:
-            _diagnostic(
-                logging.WARNING,
-                f"[yellow]Could not move all downloaded files to the new name: {_esc(e)}[/yellow]\n"
-                f"[dim]Files not moved are still in {_esc(left)}; the reader looks in {_esc(wanted)}.\n"
-                "To try again, rename the series back and then to the new name.[/dim]",
-                "Could not move all downloaded files from %s to %s: %s. "
-                "To try again, rename the series back and then to the new name.", left, wanted, e)
         changes.append(f"Title → {title}")
 
     if not changes:
         console.print(f"[dim]No changes: [cyan]{_esc(old_title)}[/cyan] already has those settings.[/dim]")
         return
 
-    manga_list[found_idx] = edited
-    config.set("manga", manga_list)
-    config.save()
+    _save_edited(manga_list, found_idx, edited)
 
     console.print(f"[green]Updated [cyan]{_esc(old_title)}[/cyan]:[/green]")
     for c in changes:
@@ -1998,7 +2018,7 @@ def cmd_check(args):
         
         try:
             force_suspicious = getattr(args, 'force_suspicious', False)
-            check_kwargs = dict(
+            check_kwargs: dict[str, Any] = dict(
                 from_chapter=from_chapter,
                 force_suspicious=force_suspicious,
             )

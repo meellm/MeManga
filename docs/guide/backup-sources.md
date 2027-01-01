@@ -60,6 +60,9 @@ Every check reads the chapter list of the main source and of each backup.
    check treats the chapter as new and takes it from the backup. In
    [manual mode](../desktop/library#auto-and-manual-mode) it is listed, not
    downloaded.
+   In automatic mode it is still fetched after the wait if a newer chapter
+   was saved meanwhile; starting at a later chapter with `--from` or in
+   the app leaves out the waiting chapters before it.
 3. If the main source shows the chapter before that, it comes from the
    main source and the wait ends.
 
@@ -72,7 +75,8 @@ can be read, the check of that series fails.
 
 When a chapter cannot be downloaded from the main source, MeManga looks for
 a chapter with the same label on the backup sources, in order, and
-downloads it from the first that has it. There is no waiting time. If that
+downloads it from the first that has it. There is no waiting time, including
+when retrying a failed chapter. If that
 fails too and [partial chapters](../reference/config#partial-chapters) are
 allowed, MeManga keeps a copy with a few missing pages when one is within
 the allowed share; otherwise the chapter is recorded as

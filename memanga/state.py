@@ -605,6 +605,11 @@ class State:
         """See :meth:`BackupStore.set_pending`."""
         self.backups.set_pending(manga_title, chapter, backup_source, backup_url)
 
+    def keep_pending_backups(self, manga_title: str, chapters: Iterable[str],
+                             keep: bool) -> None:
+        """See :meth:`BackupStore.keep_pending`."""
+        self.backups.keep_pending(manga_title, chapters, keep)
+
     def clear_pending_backup(self, manga_title: str, chapter: str) -> None:
         """See :meth:`BackupStore.clear_pending`."""
         self.backups.clear_pending(manga_title, chapter)

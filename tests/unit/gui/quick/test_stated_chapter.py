@@ -211,9 +211,7 @@ def test_a_failed_save_changes_nothing(shelf, monkeypatch, broken):
     assert entry is None and "could not be" in problem.lower()
     assert shelf.entry["title"] == TITLE
     assert shelf.number() == before[0]
-    title = TITLE if shelf.state.has_manga_history(TITLE) else "Two Piece"
-    assert (shelf.state.get_last_chapter(title),
-            shelf.state.get_external_chapters(title)) == before[1:]
+    assert (shelf.last(), shelf.state.get_external_chapters(TITLE)) == before[1:]
 
 
 def test_labels_without_a_number_keep_their_mark(shelf):
@@ -376,3 +374,38 @@ def test_the_page_names_the_trackers_chapter_when_it_is_further(shelf, typed):
     shelf.change(typed)
     assert "downloads chapters after 20." in shelf.hint()
     assert shelf.check()[0] == "21"
+
+
+@pytest.fixture
+def waiting(shelf, monkeypatch):
+    """An automatic series saved up to 227 whose chapters 228 to 230 wait
+    for the backup, already longer than they must."""
+    lists = {"mangapill.com": range(1, 228), "mangadex.org": range(1, 231)}
+    monkeypatch.setattr(updates, "get_scraper", lambda domain: SimpleNamespace(
+        get_chapters=lambda url: [Chapter(number=str(n), title="", url=f"u{n}")
+                                  for n in lists[domain]]))
+    shelf.add(mode="auto", fallback_delay_days=5, sources=[
+        {"url": URL, "source": "mangapill.com"}, {"url": DEX, "source": "mangadex.org"}])
+    for number in range(1, 228):
+        shelf.state.add_downloaded_chapter(TITLE, str(number))
+    shelf.finish(shelf.begin())
+    for record in shelf.state._data["manga"][TITLE]["pending_backup"].values():
+        record["first_seen"] = "2026-01-01T00:00:00"
+    shelf.lists = lists
+    return shelf
+
+
+def test_a_number_past_a_waiting_chapter_leaves_it_out(waiting):
+    waiting.change("230")
+    for _ in range(2):
+        assert waiting.finish(waiting.begin()) == ("230", "230", 1)
+    waiting.lists["mangapill.com"] = range(1, 232)
+    for _ in range(2):
+        assert waiting.finish(waiting.begin()) == ("230", "231", 2)
+
+
+def test_a_number_below_a_waiting_chapter_keeps_it_due(waiting):
+    waiting.state.add_downloaded_chapter(TITLE, "229")
+    waiting.change("200")
+    for _ in range(2):
+        assert waiting.finish(waiting.begin()) == ("228", "230", 2)

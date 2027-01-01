@@ -43,7 +43,7 @@ class LibraryStore(StateDomain):
             return {k: snapshot(v) for k, v in entry.items()}
 
     def get_last_chapter(self, manga_title: str) -> Optional[str]:
-        """Get the last downloaded chapter number for a manga."""
+        """The latest chapter downloaded, whatever was downloaded after it."""
         return self._backend._entry_value(manga_title, "last_chapter")
 
     def set_last_chapter(self, manga_title: str, chapter: Optional[str]) -> None:
@@ -64,7 +64,8 @@ class LibraryStore(StateDomain):
         return self._backend._entry_value(manga_title, "downloaded", [])
 
     def add_downloaded(self, manga_title: str, chapter: str) -> None:
-        """Mark a chapter as downloaded."""
+        """Mark a chapter as downloaded. It becomes the last chapter, where
+        later checks start, unless a later one is that already."""
         with self._backend._locked() as data:
             self._backend._ensure_manga_entry(manga_title)
             entry = data["manga"][manga_title]
@@ -81,7 +82,9 @@ class LibraryStore(StateDomain):
                 entry["new_chapters"] = [
                     c for c in entry["new_chapters"] if c.get("number") != chapter_str]
                 entry["new_chapters_available"] = len(entry["new_chapters"])
-            entry["last_chapter"] = chapter_str
+            last = entry.get("last_chapter")
+            if not last or chapter_sort_key(chapter_str) >= chapter_sort_key(last):
+                entry["last_chapter"] = chapter_str
             entry["last_updated"] = datetime.now().isoformat()
             self._backend._mark_dirty()
 
@@ -371,20 +374,34 @@ class LibraryStore(StateDomain):
         its history later finds them. A manga added under the old title
         afterwards logs new rows, which stay its own. The rows move even
         without a state entry (history kept from an earlier removal);
-        returns whether anything moved.
+        returns whether anything moved. A rename that cannot be saved is
+        undone before the error goes on.
         """
         with self._backend._locked() as data:
             manga = data.get("manga", {})
-            moved = old_title in manga
-            if moved:
-                manga[new_title] = manga.pop(old_title)
-            for entry in data.get("download_history", []):
-                if entry.get("title") == old_title:
-                    entry["title"] = new_title
-                    moved = True
-            if moved:
+            rows = [row for row in data.get("download_history", [])
+                    if row.get("title") == old_title]
+            replaced, entry = manga.get(new_title), manga.pop(old_title, None)
+            if entry is None and not rows:
+                return False
+            if entry is not None:
+                manga[new_title] = entry
+            for row in rows:
+                row["title"] = new_title
+            saved = False
+            try:
                 self._backend.save()
-            return moved
+                saved = True
+            finally:
+                if not saved:
+                    for row in rows:
+                        row["title"] = old_title
+                    for title, value in ((old_title, entry), (new_title, replaced)):
+                        manga.pop(title, None)
+                        if value is not None:
+                            manga[title] = value
+                    self._backend._mark_dirty()
+            return True
 
     def has_history(self, manga_title: str) -> bool:
         """Whether anything is still saved under ``manga_title``: a state

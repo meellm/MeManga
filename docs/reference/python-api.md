@@ -162,7 +162,7 @@ changes the library.
 | `status` | `str` | The status saved in `config.yaml`, `"reading"` when none is saved. The values MeManga writes are `"reading"`, `"plan"`, `"on-hold"`, `"dropped"` and `"completed"`; the API passes other text through unchanged. |
 | `mode` | `str` | The desktop app's download mode, `"auto"` when none is saved. MeManga writes `"auto"` or `"manual"`; other text is passed through unchanged. |
 | `sources` | `tuple[Source, ...]` | The primary source first, then the backup sources. Entries without a URL are left out, so the tuple can be empty. |
-| `last_chapter` | `str` or `None` | The last downloaded chapter as recorded in `state.json`, as text, or `None`. |
+| `last_chapter` | `str` or `None` | The latest chapter downloaded, by number, as recorded in `state.json`, as text, or `None`. |
 | `downloaded_chapters` | `tuple[str, ...]` | The downloaded chapters, in chapter order. |
 | `failed_chapters` | `tuple[str, ...]` | The chapters whose download failed and can be retried, in chapter order. |
 | `send_to_kindle` | `bool` | Whether the series takes part in Kindle delivery: its own choice, or the library's `email.kindle_scope` when it has none. It does not say whether email delivery is set up. |
