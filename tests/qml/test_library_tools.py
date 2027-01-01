@@ -7,6 +7,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from quick_fakes import count_new
 
 from .test_shell_status import _bus, fake_shell  # noqa: F401  (fixture)
 
@@ -64,7 +65,7 @@ def tools(quick_services, tmp_path):
     for chapter in ("1", "2", "3"):
         state.mark_chapter_read("Berserk", chapter)
     state.set_reading_progress("Berserk", "3")
-    state.set_new_chapters("Berserk", 2)
+    count_new(state, "Berserk", 2)
     toasts = []
     controller = SimpleNamespace(
         config=Config({"manga": [dict(m) for m in LIBRARY]}), state=state, events=EventBus(),

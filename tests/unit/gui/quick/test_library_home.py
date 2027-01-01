@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import datetime
 
 import pytest
+from quick_fakes import count_new
 
 from memanga.gui.quick.core.nav import Nav
 from memanga.gui.quick.viewmodels import library_home as home
@@ -64,7 +65,7 @@ def test_hero_skips_finished_series(state, status):
 def test_hero_skips_series_without_a_reading_position(state):
     library = [_sourced("Akira"), _sourced("Berserk")]
     _read(state, "Akira", "3", "2026-12-01T10:00:00")
-    state.set_new_chapters("Berserk", 2)  # an entry, but no reading position
+    count_new(state, "Berserk", 2)  # an entry, but no reading position
     assert home.hero(library, state)["key"] == "Akira"
 
 
@@ -240,7 +241,7 @@ def test_new_chapter_rows(state):
     library = [_sourced(title) for title in counts]
     library[3] = {"title": "Dorohedoro", "status": "reading"}  # no source
     for title, count in counts.items():
-        state.set_new_chapters(title, count)
+        count_new(state, title, count)
     rows, total = home.new_chapters(library, state, exclude_key="Eden")
     assert [r["key"] for r in rows] == ["Berserk", "Akira", "claymore", "Dorohedoro"]
     assert total == 13
@@ -254,14 +255,14 @@ def test_new_chapter_rows(state):
 def test_the_hero_s_series_has_its_row_when_it_is_the_only_one_with_new_chapters(state):
     # Left out, the card would say "You are caught up" beside "Download all".
     library = [_sourced("Eden"), _sourced("Akira")]
-    state.set_new_chapters("Eden", 26)
+    count_new(state, "Eden", 26)
     rows, total = home.new_chapters(library, state, exclude_key="Eden")
     assert ([r["key"] for r in rows], total) == (["Eden"], 26)
-    state.set_new_chapters("Akira", 1)
+    count_new(state, "Akira", 1)
     rows, total = home.new_chapters(library, state, exclude_key="Eden")
     assert ([r["key"] for r in rows], total) == (["Akira"], 27)
-    state.set_new_chapters("Eden", 0)
-    state.set_new_chapters("Akira", 0)
+    count_new(state, "Eden", 0)
+    count_new(state, "Akira", 0)
     assert home.new_chapters(library, state, exclude_key="Eden") == ([], 0)
 
 
@@ -345,8 +346,8 @@ def test_view_model_values_follow_a_refresh(make_vm, controller):
     assert vm.property("facts")["formats"] == "PDF · EPUB · CBZ · ZIP · images"
 
     _read(state, "Akira", "3", "2026-12-01T10:00:00")
-    state.set_new_chapters("Akira", 2)
-    state.set_new_chapters("Berserk", 4)
+    count_new(state, "Akira", 2)
+    count_new(state, "Berserk", 4)
     state.set("last_check", "2026-12-08T14:05:00")
     vm._now = lambda: datetime(2026, 12, 8, 18, 0)
     seen = Recorder()
@@ -415,7 +416,7 @@ def test_start_reading_opens_the_lowest_downloaded_chapter(make_vm, controller, 
 
 
 def test_get_new_asks_for_the_series_and_shows_the_downloads(make_vm, controller, nav):
-    controller.state.set_new_chapters("Berserk", 4)
+    count_new(controller.state, "Berserk", 4)
     vm = make_vm([_sourced("Akira"), _sourced("Berserk")])
     vm.getNew("Berserk")
     (manga, state, config, options), = controller.worker.checks
@@ -433,7 +434,7 @@ def test_get_new_of_an_unknown_series_does_nothing(make_vm, controller, nav):
 
 
 def test_offline_get_shows_a_warning_only(make_vm, controller, nav):
-    controller.state.set_new_chapters("Akira", 4)
+    count_new(controller.state, "Akira", 4)
     vm = make_vm([_sourced("Akira")])
     controller.network.is_online = False
     vm.getNew("Akira")
@@ -450,8 +451,8 @@ def test_get_all_new_passes_every_pending_series_in_one_call(make_vm, controller
     vm.getAllNew()
     assert controller.worker.checks == []
     assert nav.page == "library"
-    state.set_new_chapters("Akira", 1)
-    state.set_new_chapters("Claymore", 3)
+    count_new(state, "Akira", 1)
+    count_new(state, "Claymore", 3)
     vm.getAllNew()
     (manga, _state, _config, options), = controller.worker.checks
     assert [m["title"] for m in manga] == ["Akira", "Claymore"]

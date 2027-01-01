@@ -344,3 +344,11 @@ class FakeTrackerMatches:
         pending, self.pending = self.pending, []
         for answer in pending:
             answer()
+
+
+def count_new(state, title, count):
+    """Leave a series as a check by 1.0.1 did: ``count`` new chapters listed,
+    and only their number kept as new."""
+    if not state.get_available_chapters(title):
+        state.set_available_chapters(title, [{"number": str(901 + n)} for n in range(count)])
+    state.set_new_chapters(title, count)

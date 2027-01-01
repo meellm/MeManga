@@ -8,6 +8,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from quick_fakes import count_new
 
 STATUSES = {"Akira": "reading", "Berserk": "reading", "Claymore": "reading",
             "Dorohedoro": "plan", "Eden": "plan", "Fire Punch": "paused",
@@ -46,8 +47,8 @@ def shelf(quick_services, tmp_path, library_data):
     for chapter in ("1", "2", "3"):
         state.mark_chapter_read("Akira", chapter)
     state.set_reading_progress("Akira", "3")
-    state.set_new_chapters("Akira", 2)
-    state.set_new_chapters("Berserk", 5)
+    count_new(state, "Akira", 2)
+    count_new(state, "Berserk", 5)
     controller = SimpleNamespace(config=Config({"manga": [dict(m) for m in library_data]}),
                                  state=state, events=EventBus())
     quick_services.library.close()
@@ -303,7 +304,7 @@ def test_card_layout(page, quick_window, named_items, assert_quiet):
 
 def test_progress_line_hidden_without_a_chapter_list(page, quick_window, named_items,
                                                      assert_quiet):
-    card = _cards(named_items, page)[1]  # Berserk: no chapter list
+    card = _cards(named_items, page)[2]  # Claymore: no chapter list
     assert _one(named_items, card, "shelfProgress").property("visible") is False
     assert_quiet(quick_window)
 

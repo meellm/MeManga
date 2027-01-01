@@ -5,6 +5,7 @@ of the same names (`tests/unit/gui/test_app_download_batches.py`)."""
 from __future__ import annotations
 
 import logging
+from quick_fakes import count_new
 
 from memanga.gui.quick.core import batches as batches_mod
 
@@ -114,7 +115,7 @@ def test_a_partial_download_adds_no_second_warning(controller):
 def test_older_attempt_changes_no_batch_badge_or_notification(controller):
     controller.config.set("manga", [{"title": "M", "mode": "auto",
                               "source": "mock.test", "url": "u"}])
-    controller.state.set_new_chapters("M", 1)
+    count_new(controller.state, "M", 1)
     controller.new_chapters.register_new_chapter_batch("M", task_ids=["M:1"])
     _batch(controller, ("M:1", 2))
     controller.batches.note_attempt({"task_id": "M:1", "attempt": 2})
@@ -159,7 +160,7 @@ def test_an_attempt_has_one_owner(controller):
 def _auto_badge(controller, pending=("M:1",), count=1):
     controller.config.set("manga", [{"title": "M", "mode": "auto",
                               "source": "mock.test", "url": "u"}])
-    controller.state.set_new_chapters("M", count)
+    count_new(controller.state, "M", count)
     controller.new_chapters.register_new_chapter_batch("M", task_ids=list(pending))
 
 
@@ -185,7 +186,7 @@ def test_old_attempt_settles_its_own_batch_not_the_replacement(controller):
 def test_repeat_after_the_batch_is_gone_does_nothing(controller):
     controller.config.set("manga", [{"title": "M", "mode": "manual",
                               "source": "mock.test", "url": "u"}])
-    controller.state.set_new_chapters("M", 2)
+    count_new(controller.state, "M", 2)
     _batch(controller, ("M:1", 1))
     controller.batches.on_download_complete(_done(1, 1))
     assert controller.batches._download_batches == {}

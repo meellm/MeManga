@@ -591,13 +591,26 @@ def test_a_check_that_finds_nothing_brings_no_blocked_chapter_back(controller, s
 
 
 def test_a_blocked_chapter_found_on_a_backup_source_leaves_the_badge(controller, state, config):
-    manga = {"title": "M", "mode": "manual"}
-    config.set("manga", [manga])
-    first, second = (SimpleNamespace(number=n, url=f"https://example.test/{n}", group_ids=["gone"]) for n in "12")
-    controller.on_check_complete({"results": [{"manga": manga, "chapters": [second], "all_chapters": [first]}]})
+    result = _with_backup(new=(2,), listed=(1,))
+    config.set("manga", [result["manga"]])
+    controller.on_check_complete({"results": [result]})
     assert state.get_new_chapters("M") == 1
-    config.set("mangadex.removed_group_ids", ["gone"])
+    config.set("mangadex.removed_group_ids", ["g"])
     assert state.get_new_chapters("M") == 0
+
+
+def test_the_badge_leaves_out_the_chapters_of_a_removed_backup(controller, state):
+    controller.on_check_complete({"results": [_with_backup(new=(3, 4), listed=(1, 2))], "errors": []})
+    assert state.get_new_chapters("M") == 2
+    controller.on_check_complete({"results": [_result(listed=(1, 2, 3))], "errors": []})
+    assert state.get_new_chapters("M") == 1, "the main source lists 3 by now"
+
+
+def test_the_badge_goes_out_with_the_last_row(controller, state):
+    controller.on_check_complete({"results": [_with_backup(new=(3, 4))], "errors": []})
+    assert state.get_new_chapters("M") == 2
+    controller.on_check_complete({"results": [_result()], "errors": []})
+    assert (_listed(state), state.get_new_chapters("M")) == ([], 0)
 
 
 @pytest.mark.parametrize("saved", [False, True])
