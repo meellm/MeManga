@@ -366,6 +366,14 @@ class TestAddFallbackDays:
         assert f"{named} needs an http(s) URL" in capsys.readouterr().err
         assert not config.get("manga")
 
+    def test_a_blank_backup_is_no_backup(self, run_cli, config, capsys):
+        given = ("add", "--title", "T", "--url", "https://mangadex.org/title/a/x", "--backup", "   ")
+        assert run_cli(*given, "--fallback-days", "5") == 1
+        assert "--fallback-days needs a backup source" in capsys.readouterr().err
+        assert not config.get("manga")
+        assert not run_cli(*given)
+        assert "sources" not in config.get("manga")[0]
+
     def test_spaces_around_an_address_are_dropped(self, run_cli, config):
         assert not run_cli("add", "--title", "T", "--url", " https://mangadex.org/title/a/x",
                            "--backup", "https://mangapill.com/manga/1/x ")
@@ -6724,13 +6732,15 @@ class TestAddPrompts:
         assert run_cli("add", "--interactive") == 0
         assert "Unsafe" in self._titles(config)
 
-    def test_interactive_refuses_an_address_that_cannot_work(self, run_cli, config, monkeypatch, capsys):
+    def test_interactive_asks_again_for_an_address_that_cannot_work(self, run_cli, config, monkeypatch, capsys):
         """It asks for title, url, a backup, and how many days to wait for it."""
         monkeypatch.setattr(sys, "stdin", _TtyInput(
-            "T\nhttps://mangadex.org/title/a/x\ny\nmangapill.com/manga/1/x\n2\n"))
-        assert run_cli("add", "--interactive") == 1
-        assert "--backup needs an http(s) URL, got 'mangapill.com/manga/1/x'" in capsys.readouterr().err
-        assert self._titles(config) == []
+            "T\nmangadex.org/title/a/x\n https://mangadex.org/title/a/x\ny\n"
+            "mangapill.com/manga/1/x\nhttps://mangapill.com/manga/1/x \n2\n"))
+        assert not run_cli("add", "--interactive")
+        assert capsys.readouterr().out.count("starts with https://") == 2
+        assert [s["url"] for s in config.get("manga")[0]["sources"]] == [
+            "https://mangadex.org/title/a/x", "https://mangapill.com/manga/1/x"]
 
     def test_interactive_does_not_dump_source_list(self, run_cli, config,
                                                    monkeypatch, capsys):
