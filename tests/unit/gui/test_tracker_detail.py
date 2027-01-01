@@ -230,6 +230,11 @@ def facts(**changes):
                     "from the command line, not in the app."),
     (facts(last_chapter="40"), "Auto: the next check downloads chapters after 40. A first "
                                "batch that looks too large is held back instead."),
+    (facts(last_chapter="40", from_chapter="12"),
+     "Auto: the next check downloads chapters from 12 on. A first batch that looks too "
+     "large is held back instead."),
+    (facts(has_source=False, baseline="40", from_chapter="12"),
+     "Auto: once a source is chosen, the next check downloads chapters from 12 on"),
     (facts(), "Auto: the next check downloads every chapter the source lists"),
     (facts(downloaded=3, last_chapter="44"), "Auto: new chapters download after each check"),
 ])
@@ -244,6 +249,9 @@ def test_source_set_sentences():
     assert tt.source_set_text(facts(last_chapter="5")) == (
         "Source set. The next check downloads chapters after 5. A first batch that "
         "looks too large is held back instead.")
+    assert tt.source_set_text(facts(last_chapter="5", from_chapter="3")) == (
+        "Source set. The next check downloads chapters from 3 on. A first batch that "
+        "looks too large is held back instead.")
 
 
 def every_text():
@@ -252,6 +260,7 @@ def every_text():
                          fetched_at=FETCHED, here=7, sync=td.AHEAD)
     hints = [facts(auto=False), facts(has_source=False, baseline="40"),
              facts(has_source=False), facts(held=2), facts(last_chapter="9"), facts(),
+             facts(from_chapter="12"), facts(has_source=False, from_chapter="12"),
              facts(downloaded=1, last_chapter="9")]
     texts = [
         tt.LINKING, tt.UNLINKING, tt.LINK_WAITING,

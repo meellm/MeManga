@@ -19,6 +19,7 @@ from ... import tracker_service
 from ...counts import plural
 from ...events import EventBus
 from ...workers import check_failed_outright, source_hold_message
+from ....chapters import chapter_value
 from ....downloader.sources import _get_sources_from_manga
 from ....perf import timed
 from ..seams.primary_swap import PrimarySwap
@@ -262,9 +263,19 @@ class AppController(QObject):
     def _sources_now(self, manga) -> set:
         """The addresses of a checked series' sources as saved now: they
         can be edited or swapped while a check runs."""
-        saved = next((m for m in self.config.get("manga", [])
-                      if m.get("title") == manga.get("title")), manga)
+        saved = self.new_chapters.saved_entry(manga)
         return {source["url"] for source in _get_sources_from_manga(saved)}
+
+    @staticmethod
+    def _still_asked(manga, saved) -> bool:
+        """Whether a check of ``manga`` began with the "I'm on chapter N" and
+        the primary source that are ``saved`` now. One that began before they
+        were edited says nothing about the new ones."""
+        def asked(entry):
+            sources = _get_sources_from_manga(entry)
+            return (chapter_value(entry.get("external_threshold")),
+                    sources[0]["url"] if sources else "")
+        return asked(manga) == asked(saved)
 
     def _handle_check_complete(self, data) -> None:
         if self.closing:
@@ -298,19 +309,13 @@ class AppController(QObject):
             # Resolve "I'm on chapter N" onboarding sentinel. Done after
             # caching available_chapters so we always have something to walk.
             # The sentinel goes once the source lists chapter N.
-            threshold_raw = manga.get("external_threshold")
-            if threshold_raw is not None and not correlated:
-                if all_chapters:
-                    if self.new_chapters.resolve_external_threshold(
-                            manga, threshold_raw, all_chapters):
-                        config_dirty = True
-                else:
-                    # No chapters returned (scrape failure or empty source).
-                    # Track attempt count so a permanently-broken scraper
-                    # doesn't leave the sentinel forever; pop after the
-                    # second failure to keep config clean.
-                    if self.new_chapters.increment_threshold_attempts(manga.get("title", "")):
-                        config_dirty = True
+            saved = self.new_chapters.saved_entry(manga)
+            threshold_raw = saved.get("external_threshold")
+            if (threshold_raw is not None and all_chapters and not correlated
+                    and not data.get("queue_all") and self._still_asked(manga, saved)
+                    and self.new_chapters.resolve_external_threshold(
+                        saved, threshold_raw, all_chapters)):
+                config_dirty = True
 
         if correlated:
             return

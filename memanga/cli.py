@@ -2018,7 +2018,7 @@ def cmd_check(args):
         
         try:
             force_suspicious = getattr(args, 'force_suspicious', False)
-            check_kwargs = dict(
+            check_kwargs: dict[str, Any] = dict(
                 from_chapter=from_chapter,
                 force_suspicious=force_suspicious,
             )

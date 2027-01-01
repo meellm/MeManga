@@ -1,5 +1,5 @@
 """The "Edit series" dialog's view model (``App.editSeries``): the draft of
-one series' title, addresses and backup delay, what is wrong with it, and
+one series' title, chapter, addresses and backup delay, what is wrong with it, and
 its save, with the "Find a source" step (``finder``).
 
 The dialog's fields start from the draft and report edits; an address
@@ -75,7 +75,8 @@ def comparable(draft: dict) -> tuple:
     """What saving ``draft`` would write: a backup toggled off or empty is
     no backup, and the delay counts only with one."""
     backup = str(draft.get("backup") or "").strip() if draft.get("backup_on") else ""
-    return (str(draft.get("title") or "").strip(), str(draft.get("primary") or "").strip(),
+    return (str(draft.get("title") or "").strip(), edit_series.chapter_typed(draft),
+            str(draft.get("primary") or "").strip(),
             backup, int(draft.get("delay", 0)) if backup else None)
 
 
@@ -118,6 +119,7 @@ class EditSeriesViewModel(QObject):
     # ── what QML reads ──────────────────────────────────────────────
 
     title = Property(str, _value("title"), notify=changed)
+    chapter = Property(str, _value("chapter"), notify=changed)
     primary = Property(str, _value("primary"), notify=changed)
     backupOn = Property(bool, _value("backupOn"), notify=changed)
     backup = Property(str, _value("backup"), notify=changed)
@@ -200,6 +202,11 @@ class EditSeriesViewModel(QObject):
     @guarded
     def setTitle(self, text: str) -> None:
         self._set("title", str(text or ""))
+
+    @Slot(str)
+    @guarded
+    def setChapter(self, text: str) -> None:
+        self._set("chapter", str(text or ""))
 
     @Slot(str)
     @guarded
@@ -313,7 +320,7 @@ class EditSeriesViewModel(QObject):
 
     @staticmethod
     def _blank() -> dict:
-        return {"title": "", "primary": "", "backup_on": False, "backup": "",
+        return {"title": "", "chapter": "", "primary": "", "backup_on": False, "backup": "",
                 "delay": add_series.DEFAULT_DELAY}
 
     def _entry(self, key: str) -> dict | None:
@@ -343,10 +350,12 @@ class EditSeriesViewModel(QObject):
             title_problem = edit_series.title_problem(self._controller, self._key,
                                                       draft["title"])
         can_save = (entry is not None and not title_problem and p_tone != "red"
+                    and not edit_series.chapter_unreadable(draft)
                     and not (draft["backup_on"] and b_tone == "red")
                     and comparable(draft) != comparable(saved))
         return {
             "title": draft["title"],
+            "chapter": draft["chapter"],
             "primary": draft["primary"],
             "backupOn": draft["backup_on"],
             "backup": draft["backup"],
