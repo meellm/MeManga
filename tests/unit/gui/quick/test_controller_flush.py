@@ -148,19 +148,20 @@ def test_a_check_writes_nothing_on_the_window_thread(controller, config, state, 
     assert threading.current_thread().name not in writes.threads()
     controller.flush_tick()
     assert state.flush_pending() is True and config.flush_pending() is True
-    assert set(writes.threads()) == {WRITER}
-    assert threading.current_thread().name not in threads
+    assert threading.current_thread().name not in writes.threads() + threads
     assert len(_on_disk(state)["check_history"]) == 1
 
 
-def test_batching_lasts_from_the_start_to_the_final_save(controller, state, monkeypatch):
-    assert state._batching is False
+def test_records_wait_for_the_tick_only_while_the_window_is_open(controller, state):
+    def on_disk(chapter):
+        return f'"{chapter}"' in state.state_path.read_text(encoding="utf-8")
+
+    state.add_failed_chapter("M", "before", "src", "why")
+    assert on_disk("before")
     controller.start()
-    assert state._batching is True
-    seen = []
-    real = state.flush_pending
-    monkeypatch.setattr(state, "flush_pending",
-                        lambda *a: seen.append((state._batching, a)) or real(*a))
+    state.add_failed_chapter("M", "during", "src", "why")
+    assert not on_disk("during")
     controller.shutdown()
-    from memanga.gui.quick.core.controller import QUIT_SAVE_S
-    assert seen[-1] == (False, (QUIT_SAVE_S,))
+    assert on_disk("during")
+    state.add_failed_chapter("M", "after", "src", "why")
+    assert on_disk("after")

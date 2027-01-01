@@ -393,11 +393,6 @@ class State:
                 return False
             return self._start_flusher()
 
-    @property
-    def save_running(self) -> bool:
-        """Whether the background writer is at work."""
-        return self._flusher is not None
-
     def flush_pending(self, timeout: Optional[float] = None) -> bool:
         """Wait, at most *timeout* seconds (FLUSH_TIMEOUT by default), until
         every change marked before the call is on disk and no background

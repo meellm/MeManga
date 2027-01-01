@@ -2033,9 +2033,7 @@ class TestRoutineRecords:
 
     def test_without_batching_it_is_on_disk_when_the_call_returns(self, state, writes, name):
         record = self._ready(state, name)
-        before = len(writes.calls)
         record(state)
-        assert len(writes.calls) == before + 1
         assert _on_disk(state.state_path) == _memory(state)
 
     def test_without_batching_a_failed_save_is_raised(self, state, writes, name):

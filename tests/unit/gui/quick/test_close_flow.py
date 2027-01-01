@@ -6,18 +6,22 @@ reader-settings and state-save tests that go through `_close_window`."""
 
 from __future__ import annotations
 
+import importlib
 import logging
+import threading
 from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import QObject, Signal
 
+from memanga.config import Config
 from memanga.gui.quick.core import close as close_mod
 from memanga.gui.quick.core.close import (
     ALLOWED, ASKING_DOWNLOADS, ASKING_DRAFT, ASKING_SETTINGS, ASKING_STATE, DRAFT_TEXT, IDLE,
-    WAIT_KIND, WAITING, CloseFlow, last_save_text, settings_text, state_text)
+    SAVING, SAVING_TEXT, WAIT_KIND, WAITING, CloseFlow, last_save_text, settings_text, state_text)
 from memanga.gui.quick.core.dialogs import Dialogs
 from memanga.gui.workers import close_downloads_text, closing_wait_text
+from memanga.state import State
 
 NO_WORK = {"running": 0, "waiting": 0, "held": 0, "paused": False, "listing": 0,
            "stopped": False}
@@ -72,18 +76,19 @@ def _next(answers):
 
 class Saver:
     """A config or a state: ``flush_pending`` records ``name`` and answers
-    from ``answers`` (an exception is raised)."""
+    from ``answers`` (an exception is raised), once ``held`` is set."""
 
     def __init__(self, calls, name, path):
         self.calls = calls
         self.name = name
         self.answers = [True]
         self.load_error = None
-        self.save_running = False
+        self.held = None
         self.config_path = self.state_path = path
 
-    def flush_pending(self):
+    def flush_pending(self, timeout):
         self.calls.append(self.name)
+        assert self.held is None or self.held.wait(timeout)
         answer = _next(self.answers)
         if isinstance(answer, Exception):
             raise answer
@@ -350,7 +355,7 @@ def test_each_step_is_logged(made, caplog):
         "Close requested (idle)", draft, "Close: kept open",
         "Close requested (idle)", draft, "Close requested (asking_draft)",
         "Close: asking about downloads (1 running, 2 waiting, 0 listing)",
-        "Close: asking, the reader settings could not be saved",
+        "Close: asking, the settings could not be saved",
         "Close: asking, the library state could not be saved",
         "Close: waiting for 3", "Close: allowed"]
 
@@ -390,13 +395,6 @@ def test_close_without_saving_the_settings_goes_on_without_asking_again(made):
 
 
 # 5
-def test_a_save_still_running_on_a_slow_disk_is_no_failure(made):
-    made.controller.state.answers = [False]
-    made.controller.state.save_running = True
-    made.flow.request()
-    assert (_state(made), made.flow.state_left_unsaved) == (ALLOWED, False)
-
-
 def test_a_state_that_cannot_be_saved_asks_and_only_closing_marks_it(made):
     made.controller.state.answers = [False]
     made.flow.request()
@@ -505,8 +503,6 @@ def test_a_step_that_raises_is_logged_and_the_close_goes_on(made, caplog):
 
     controller = made.controller
     controller.download_work = broken
-    controller.config.answers = [OSError("disk")]
-    controller.state.answers = [OSError("disk")]
     controller.owned_settled = broken
     controller.worker.stop_downloads = broken
     made.flow._save_reading_position = broken
@@ -518,10 +514,150 @@ def test_a_step_that_raises_is_logged_and_the_close_goes_on(made, caplog):
         made.closer.fire()
     assert _state(made) == ALLOWED
     failed = [r.getMessage() for r in caplog.records]
-    for what in ("reading the downloads", "saving the settings", "saving the reading position",
-                 "saving the state", "stopping the downloads", "waiting for the work",
-                 "closing the window"):
+    for what in ("reading the downloads", "saving the reading position",
+                 "stopping the downloads", "waiting for the work", "closing the window"):
         assert f"Closing: {what} failed" in failed
+
+
+SAVES = [("config", ASKING_SETTINGS), ("state", ASKING_STATE)]
+
+
+@pytest.fixture
+def slow(made, monkeypatch):
+    """Both saves held until ``slow(name)`` lets one end."""
+    monkeypatch.setattr(close_mod, "SAVE_SHOWN_AFTER_S", 0)
+    savers = {"config": made.controller.config, "state": made.controller.state}
+    for saver in savers.values():
+        saver.held = threading.Event()
+
+    def end(name):
+        savers[name].held.set()
+        _tick_until(made, lambda: made.calls.count("save state")
+                    if name == "config" else _state(made) != SAVING)
+
+    yield end
+    for saver in savers.values():
+        saver.held.set()
+
+
+def _tick_until(made, done):
+    """Ticks after each save that ended, until ``done()`` or a question."""
+    for _ in SAVES:
+        if done() or made.dialogs.kind == "confirm":
+            return
+        for thread in threading.enumerate():
+            if thread.name == "memanga-close-save":
+                thread.join(10)
+        made.tick.fire()
+
+
+def test_slow_saves_are_waited_for_in_one_dialog_and_ask_nothing(made, slow):
+    made.dialogs.open("edit")
+    assert made.flow.request() is False
+    serial = made.dialogs.serial
+    assert (_state(made), made.dialogs.kind, made.flow.property("waitText")) == (
+        SAVING, WAIT_KIND, SAVING_TEXT)
+    made.tick.fire()
+    assert made.flow.request() is False
+    assert made.calls.count("save settings") == 1 and "save state" not in made.calls
+    slow("config")
+    assert (_state(made), made.dialogs.serial) == (SAVING, serial)
+    assert made.controller.closing is False
+    slow("state")
+    assert (_state(made), made.dialogs.depth) == (ALLOWED, 0)
+    assert made.flow.state_left_unsaved is False
+    assert made.calls.count("open " + WAIT_KIND) == 1
+    made.closer.fire()
+    assert made.calls[-1] == "close window"
+
+
+@pytest.mark.parametrize("answer", [False, OSError("disk")])
+@pytest.mark.parametrize("name, asking", SAVES)
+def test_a_slow_save_that_fails_in_the_end_asks(made, slow, name, asking, answer):
+    getattr(made.controller, name).answers = [answer]
+    made.flow.request()
+    slow("config")
+    if name == "state":
+        slow("state")
+    assert (_state(made), made.dialogs.depth, made.dialogs.cancelLabel) == (
+        asking, 1, "Keep MeManga open")
+    _answer(made, close=False)
+    assert (_state(made), made.dialogs.depth, made.controller.closing) == (IDLE, 0, False)
+    assert "stop downloads" not in made.calls and not made.tick.isActive()
+    before = made.calls.count("save settings")
+    made.flow.request()
+    _tick_until(made, lambda: False)
+    assert made.calls.count("save settings") == before + 1
+    _answer(made, close=True)
+    slow("state")
+    assert _state(made) == ALLOWED
+    assert made.flow.state_left_unsaved is (name == "state")
+
+
+@pytest.mark.parametrize("name, asking", SAVES)
+def test_a_save_that_raises_or_cannot_start_asks(made, monkeypatch, name, asking):
+    getattr(made.controller, name).answers = [OSError("disk")]
+    made.flow.request()
+    assert _state(made) == asking
+    _answer(made, close=False)
+    real = close_mod._Save.start
+    what = {"config": "saving the settings", "state": "saving the state"}[name]
+    getattr(made.controller, name).answers = [True]
+
+    def start(save):
+        if save._what == what:
+            raise RuntimeError("can't start new thread")
+        real(save)
+
+    monkeypatch.setattr(close_mod._Save, "start", start)
+    made.flow.request()
+    assert _state(made) == asking
+
+
+def test_a_dialog_opened_over_the_wait_stays_when_a_save_fails(made, slow):
+    made.controller.config.answers = [False]
+    made.flow.request()
+    made.dialogs.open("edit")
+    slow("config")
+    assert (_state(made), made.dialogs.depth) == (ASKING_SETTINGS, 2)
+    _answer(made, close=False)
+    assert (made.dialogs.kind, made.dialogs.depth) == ("edit", 1)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("name, asking", SAVES)
+def test_the_real_files_on_a_slow_disk(made, config, state, monkeypatch, name, asking, fails):
+    monkeypatch.setattr(close_mod, "SAVE_SHOWN_AFTER_S", 0)
+    assert config.flush_pending() and state.flush_pending()
+    module = importlib.import_module(f"memanga.{name}")
+    real, disk = module.atomic_write_text, threading.Event()
+
+    def write(*args, **kwargs):
+        assert disk.wait(10)
+        if fails:
+            raise OSError("No space left on device")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, "atomic_write_text", write)
+    made.controller.config, made.controller.state = config, state
+    config.set("gui.theme", "changed")
+    config.save_later()
+    state.mark_chapter_read("M", "1")
+    made.flow.request()
+    for _ in range(3):
+        made.tick.fire()
+    assert _state(made) == SAVING
+    disk.set()
+    _tick_until(made, lambda: _state(made) == ALLOWED)
+    assert _state(made) == (asking if fails else ALLOWED)
+    if fails:
+        _answer(made, close=False)
+        assert made.controller.closing is False and state.is_chapter_read("M", "1")
+        monkeypatch.setattr(module, "atomic_write_text", real)
+        made.flow.request()
+        _tick_until(made, lambda: _state(made) == ALLOWED)
+    assert Config(config_dir=config.config_dir).get("gui.theme") == "changed"
+    assert State(config_dir=state.config_dir).is_chapter_read("M", "1")
 
 
 def _flow_with(made, *stop_work):
@@ -606,7 +742,7 @@ def test_the_module_texts_and_labels():
     assert state_text("s.json").startswith(
         "MeManga could not finish saving your latest library and reading changes to s.json:")
     assert settings_text("c.yaml").startswith(
-        "Your latest reader settings could not be saved to c.yaml.")
+        "MeManga could not finish saving your latest settings to c.yaml.")
 
 
 # ── the controller's close helpers ─────────────────────────────────
