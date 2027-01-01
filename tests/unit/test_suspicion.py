@@ -466,12 +466,14 @@ class TestCheckForUpdatesDryRun:
         before = _state_snapshot(state)
 
         preview = check_for_updates(MULTI_SOURCE_MANGA, state, dry_run=True)
+        waiting = before["manga"]["Tomodachi"]["pending_backup"]
+        assert state._data["manga"]["Tomodachi"]["pending_backup"] == waiting
         real = check_for_updates(MULTI_SOURCE_MANGA, state)
 
         assert _numbers(preview) == _numbers(real) == ["11"]
         assert preview[0].is_backup
-        assert before["manga"]["Tomodachi"]["pending_backup"] == \
-            state._data["manga"]["Tomodachi"]["pending_backup"]
+        assert state._data["manga"]["Tomodachi"]["pending_backup"] == {
+            "11": {**waiting["11"], "kept": True}}
 
     def test_primary_catch_up_does_not_clear_pending(self, state, monkeypatch):
         from memanga.downloader import check_for_updates

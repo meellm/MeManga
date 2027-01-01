@@ -60,6 +60,9 @@ Every check reads the chapter list of the main source and of each backup.
    check treats the chapter as new and takes it from the backup. In
    [manual mode](../desktop/library#auto-and-manual-mode) it is listed, not
    downloaded.
+   In automatic mode it is still fetched after the wait if a newer chapter
+   was saved meanwhile; starting at a later chapter with `--from` or in
+   the app leaves out the waiting chapters before it.
 3. If the main source shows the chapter before that, it comes from the
    main source and the wait ends.
 

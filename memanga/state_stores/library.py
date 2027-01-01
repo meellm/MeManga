@@ -56,7 +56,10 @@ class LibraryStore(StateDomain):
         return self._backend._entry_value(manga_title, "downloaded", [])
 
     def add_downloaded(self, manga_title: str, chapter: str) -> None:
-        """Mark a chapter as downloaded."""
+        """Mark a chapter as downloaded. It becomes the last chapter, unless
+        it waited for the backup while a newer one was saved: then later
+        checks still start at the newer one. So its wait is cleared after
+        this call, not before."""
         with self._backend._locked() as data:
             self._backend._ensure_manga_entry(manga_title)
             entry = data["manga"][manga_title]
@@ -73,7 +76,10 @@ class LibraryStore(StateDomain):
                 entry["new_chapters"] = [
                     c for c in entry["new_chapters"] if c.get("number") != chapter_str]
                 entry["new_chapters_available"] = len(entry["new_chapters"])
-            entry["last_chapter"] = chapter_str
+            waited = entry.get("pending_backup", {}).get(chapter_str, {}).get("kept")
+            if not (waited and chapter_sort_key(chapter_str)
+                    < chapter_sort_key(entry.get("last_chapter"))):
+                entry["last_chapter"] = chapter_str
             entry["last_updated"] = datetime.now().isoformat()
             self._backend._mark_dirty()
 

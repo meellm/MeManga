@@ -295,7 +295,7 @@ history, so adding it again later continues where it was. `memanga remove
 |---|---|---|
 | `failed_chapters` | object | By chapter: a download that failed, with `failed_at`, `source`, `error` (up to 300 characters), `failed_pages` and `attempts`. `memanga failed` lists and retries them. |
 | `partial_chapters` | object | By chapter: a chapter kept with missing pages (see [partial chapters](./config#partial-chapters)), with `accepted_at`, `source`, `failed_pages`, `total_pages`, `path` and `from_backup`. It can be downloaded again in full. |
-| `pending_backup` | object | By chapter: a chapter so far found only on the backup source, with `first_seen`, `backup_source` and `backup_url`. MeManga waits for the primary source as long as the series' fallback delay says. |
+| `pending_backup` | object | By chapter: a chapter so far found only on the backup source, with `first_seen`, `backup_source` and `backup_url`. MeManga waits for the primary source as long as the series' fallback delay says. An optional `kept: true` means an automatic check found it above the last saved chapter, so it stays due after a newer chapter is saved; without it, it counts only above `last_chapter`. |
 | `suspicious_batch` | object | A batch of new chapters held back because it looks wrong, with `detected_at`, `chapters`, `count`, `last_chapter`, `highest`, `score`, `reasons` and `backup_status`. |
 
 **Kindle delivery**

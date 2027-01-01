@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterable, Optional
 
 from ._base import StateDomain, snapshot
 
@@ -36,6 +36,21 @@ class BackupStore(StateDomain):
                     "backup_source": backup_source,
                     "backup_url": backup_url,
                 }
+                self._backend.save()
+
+    def keep_pending(self, manga_title: str, chapters: Iterable[str], keep: bool) -> None:
+        """Say whether the waiting ``chapters`` stay due once a newer one is
+        saved (``kept``). Chapters that do not wait are passed over."""
+        with self._backend._locked() as data:
+            pending = data.get("manga", {}).get(manga_title, {}).get("pending_backup", {})
+            changed = [pending[c] for c in map(str, chapters)
+                       if c in pending and bool(pending[c].get("kept")) is not keep]
+            for record in changed:
+                if keep:
+                    record["kept"] = True
+                else:
+                    del record["kept"]
+            if changed:
                 self._backend.save()
 
     def clear_pending(self, manga_title: str, chapter: str) -> None:

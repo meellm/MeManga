@@ -45,6 +45,7 @@ WRAPPERS = {
     # state.backups
     "get_pending_backup": ("backups", "get_pending"),
     "set_pending_backup": ("backups", "set_pending"),
+    "keep_pending_backups": ("backups", "keep_pending"),
     "clear_pending_backup": ("backups", "clear_pending"),
     "clear_all_pending_backups": ("backups", "clear_all_pending"),
     "get_all_pending_backups": ("backups", "get_all_pending"),
