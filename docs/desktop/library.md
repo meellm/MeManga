@@ -87,6 +87,11 @@ treated as new and are not downloaded by a check.
 
 Leave the field empty to start from the beginning.
 
+Choose **Edit** on the series' page to change or clear **I'm currently on
+chapter**, which shows the number you gave when adding it. This updates
+the **Read elsewhere** marks and where the next check starts looking for
+new chapters; chapters you read or downloaded in MeManga keep their state.
+
 ## Trackers on a series' page
 
 The **Trackers** card shows what MeManga last read from AniList and
