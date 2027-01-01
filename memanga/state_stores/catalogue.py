@@ -169,9 +169,9 @@ class CatalogueStore(StateDomain):
     def get_new_count(self, manga_title: str) -> int:
         """Get the number of new chapters available: those a check counted
         that are on the series page (see ``get_listed``), less the ones
-        downloaded or read, here or elsewhere. A bare number stands for the
-        highest chapters that were not downloaded: those of them read since
-        are taken off."""
+        downloaded or read, here or elsewhere. A bare number, as 1.0.1 saved
+        it, stands for the highest listed chapters that were not downloaded:
+        those of them read since are taken off."""
         hidden = self._backend.hidden_groups()
         with self._backend._locked() as data:
             entry = data.get("manga", {}).get(manga_title) or {}
@@ -181,7 +181,7 @@ class CatalogueStore(StateDomain):
                 listed = sorted(
                     {str(chapter.get("number")) for chapter in entry.get("available_chapters") or []} - gone,
                     key=chapter_sort_key, reverse=True)
-                return max(0, count - len(set(entry.get("read_chapters") or []).intersection(listed[:count])))
+                return len(set(listed[:max(0, count)]).difference(entry.get("read_chapters") or []))
             settled = {
                 number for key in ("downloaded", "external_chapters", "read_chapters")
                 for number in entry.get(key) or []}

@@ -386,7 +386,7 @@ class TestSchemaCompatibility:
         assert s.library.get_chapter_groups(title, "1")["group_names"] == ["Group"]
         assert s.catalogue.get_available_count(title) == 1
         assert s.catalogue.get_baseline(title) == 4.0
-        assert s.catalogue.get_new_count(title) == 2
+        assert s.catalogue.get_new_count(title) == 1, "two were counted, one is listed"
         assert s.failures.get_failed(title)["5"]["attempts"] == 2
         assert s.failures.get_partial(title, "3")["total_pages"] == 20
         assert s.backups.get_pending(title, "6")["backup_source"] == "backup.test"
@@ -1023,7 +1023,7 @@ class TestReadCounts:
 
     @pytest.mark.parametrize("count, downloaded, read, new", [
         (3, "12345", "12345", 3), (3, "12345", "12345678", 0), (3, "12345", "1234578", 1),
-        (2, "123458", "8", 2), (2, "", "1234567", 1), (9, "12345", "6", 8)])
+        (2, "123458", "8", 2), (2, "", "1234567", 1), (9, "12345", "6", 2), (2, "12345678", "", 0)])
     def test_a_bare_number_stands_for_the_highest_chapters_not_downloaded(self, state, count, downloaded, read, new):
         """As 1.0.1 saved it: 1 to 8 are listed."""
         state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 8)])
@@ -1033,6 +1033,10 @@ class TestReadCounts:
         for number in read:
             state.mark_chapter_read("T", number)
         assert state.get_new_chapters("T") == new
+
+    def test_a_bare_number_counts_nothing_on_an_empty_page(self, state):
+        state.set_new_chapters("T", 3)
+        assert state.get_new_chapters("T") == 0
 
     def test_a_find_keeps_the_new_chapters_of_a_hidden_group(self, state):
         found = [{"number": n, "group_ids": ["b"] if n < "4" else ["a"]} for n in "234"]

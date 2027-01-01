@@ -4,6 +4,7 @@ filter and sort rules."""
 from __future__ import annotations
 
 import pytest
+from quick_fakes import count_new
 
 from memanga.gui.quick.models.library import (LibraryModel, a11y_name, badge_text, build_row,
                                               filter_and_sort, read_text, status_counts,
@@ -68,7 +69,7 @@ def test_build_row_fills_every_role(state):
     state.set_available_chapters(title, _chapters(*range(1, 13)))
     for chapter in ("1", "2", "3"):
         state.mark_chapter_read(title, chapter)
-    state.set_new_chapters(title, 2)
+    count_new(state, title, 2)
     state.set_reading_progress(title, "3")
     manga = {"title": title, "status": "paused", "cover_url": "https://covers.test/p.jpg"}
 
@@ -88,7 +89,7 @@ def test_build_row_counts_chapters_read_elsewhere(state):
     title = "Imported"
     state.set_available_chapters(title, _chapters(*range(1, 21)))
     state.library.raise_read_elsewhere_upto(title, 12)
-    state.set_new_chapters(title, 8)
+    count_new(state, title, 8)
 
     row = _row({"title": title, "status": "reading"}, state)
 
@@ -134,10 +135,10 @@ def test_build_row_caps_progress_and_formats_a_numeric_cursor(state):
 
 
 def test_build_row_new_series_shows_new(state):
-    state.set_new_chapters("Fresh", 5)
+    count_new(state, "Fresh", 5)
     row = _row({"title": "Fresh", "status": "plan"}, state)
     assert (row["badge"], row["statusTone"]) == ("New", "lilac")
-    assert row["a11yName"] == "Fresh, Plan to read, 5 new"
+    assert row["a11yName"] == "Fresh, Plan to read, read 0 of 5 chapters, 5 new"
 
 
 # 4

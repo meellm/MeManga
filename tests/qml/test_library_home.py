@@ -7,6 +7,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from quick_fakes import count_new
 
 from .test_library_shelf import _accessible
 
@@ -133,7 +134,7 @@ def home(quick_services, tmp_path, library_data, new_counts):
         state.set_reader_position("Akira", "3", "paged", page_index=4, page_count=20)
         state.add_downloaded_chapter("Akira", "3")
         for title, count in new_counts.items():
-            state.set_new_chapters(title, count)
+            count_new(state, title, count)
     toasts = []
     controller = SimpleNamespace(
         config=Config({"manga": [dict(m) for m in library_data]}), state=state,

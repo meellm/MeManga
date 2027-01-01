@@ -8,6 +8,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from quick_fakes import count_new
 
 STATUSES = {"Akira": "reading", "Berserk": "reading", "Claymore": "reading",
             "Dorohedoro": "plan", "Eden": "plan", "Fire Punch": "paused",
@@ -46,8 +47,8 @@ def shelf(quick_services, tmp_path, library_data):
     for chapter in ("1", "2", "3"):
         state.mark_chapter_read("Akira", chapter)
     state.set_reading_progress("Akira", "3")
-    state.set_new_chapters("Akira", 2)
-    state.set_new_chapters("Berserk", 5)
+    count_new(state, "Akira", 2)
+    count_new(state, "Berserk", 5)
     controller = SimpleNamespace(config=Config({"manga": [dict(m) for m in library_data]}),
                                  state=state, events=EventBus())
     quick_services.library.close()

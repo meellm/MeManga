@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 
 import pytest
+from quick_fakes import count_new
 
 from memanga.gui.quick.core.nav import Nav
 from memanga.gui.quick.models.base import FIRST_ROLE
@@ -345,6 +346,8 @@ def test_coming_back_without_changes_does_not_refresh(make_vm, nav, monkeypatch)
 
 # 7
 def test_a_count_change_updates_one_row_in_place(make_vm, controller):
+    count_new(controller.state, "Charlie", 4)
+    controller.state.set_new_chapters("Charlie", 0)
     vm = make_vm()
     seen = _record(vm)
     controller.state.set_new_chapters("Charlie", 4)
