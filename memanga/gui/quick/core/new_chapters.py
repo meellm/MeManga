@@ -147,7 +147,8 @@ class NewChapters:
 
     def resolve_external_threshold(self, manga, threshold_raw, all_chapters) -> bool:
         """Walk cached chapters and mark anything below the user's stated
-        "I'm on chapter N" as external (read elsewhere). ``last_chapter``
+        "I'm on chapter N", and the chapters below it that wait for a
+        backup, as external (read elsewhere). ``last_chapter``
         becomes the highest listed chapter below N, so later checks start
         there. The sentinel stays until the source lists chapter N itself:
         the ones it adds before that were read elsewhere too. How far the
@@ -171,7 +172,9 @@ class NewChapters:
         reached = not threshold or any(value >= threshold for value, _ in listed)
         below = [(value, number) for value, number in listed if value < threshold]
         fresh = [(value, number) for value, number in below if value > seen]
-        for _, number in fresh:
+        waiting = [number for number in state.get_all_pending_backups(title)
+                   if chapter_sort_key(number) < threshold]
+        for number in [*(number for _, number in fresh), *waiting]:
             state.mark_external_chapter(title, number)
 
         # Format as int when whole-numbered ("47" not "47.0") to match how

@@ -412,10 +412,14 @@ def test_a_number_below_a_waiting_chapter_keeps_it_due(waiting):
         assert waiting.finish(waiting.begin()) == ("228", "230", 2)
 
 
-def test_a_waiting_chapter_below_the_number_never_comes_later(waiting):
+@pytest.mark.parametrize("backup_answers", [True, False])
+def test_a_waiting_chapter_below_the_number_never_comes_later(waiting, backup_answers):
     waiting.lists["mangapill.com"] = [*range(1, 228), 229, 230]
     waiting.change("229")
+    listed = waiting.lists["mangadex.org"]
+    waiting.lists["mangadex.org"] = listed if backup_answers else []
     waiting.finish(waiting.begin())
+    waiting.lists["mangadex.org"] = listed
     assert "external_threshold" not in waiting.entry
     for number in ("229", "230"):
         waiting.state.add_downloaded_chapter(TITLE, number)
