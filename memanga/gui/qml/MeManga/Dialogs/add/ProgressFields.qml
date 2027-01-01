@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
-// "I'm currently on chapter" (digits and one dot only) and the reading
-// status, side by side while each column can be 200 px wide, else one
+// "I'm currently on chapter" and the reading status, side by side while each column can be 200 px wide, else one
 // under the other.
 import QtQuick
 import MeManga.Backend
@@ -16,33 +15,12 @@ Flow {
 
     spacing: 14
 
-    Column {
+    ChapterField {
         width: root.columnWidth
-        spacing: 6
-
-        FieldLabel {
-            pal: root.pal
-            text: qsTr("I'm currently on chapter")
-            note: qsTr("optional")
-        }
-
-        TextField {
-            objectName: "addChapter"
-            width: parent.width
-            pal: root.pal
-            label: qsTr("I'm currently on chapter")
-            shape: "field"
-            size: "m"
-            fill: "surface"
-            font: Theme.mono(13.5)
-            placeholderText: qsTr("blank = start fresh")
-            inputMethodHints: Qt.ImhFormattedNumbersOnly
-            validator: RegularExpressionValidator {
-                regularExpression: /^\d{0,5}(\.\d{0,2})?$/
-            }
-            Component.onCompleted: text = root.vm.chapter
-            onTextEdited: root.vm.setChapter(text)
-        }
+        pal: root.pal
+        fieldName: "addChapter"
+        startText: root.vm.chapter
+        onEdited: text => root.vm.setChapter(text)
     }
 
     Column {

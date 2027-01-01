@@ -532,7 +532,7 @@ class State:
         """See :meth:`LibraryStore.get_last_chapter`."""
         return self.library.get_last_chapter(manga_title)
 
-    def set_last_chapter(self, manga_title: str, chapter: str) -> None:
+    def set_last_chapter(self, manga_title: str, chapter: Optional[str]) -> None:
         """See :meth:`LibraryStore.set_last_chapter`."""
         self.library.set_last_chapter(manga_title, chapter)
 

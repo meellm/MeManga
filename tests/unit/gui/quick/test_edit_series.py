@@ -54,7 +54,7 @@ def renames(monkeypatch):
 def test_draft_of():
     legacy = {"title": "A", "source": "mangapill.com", "url": PILL}
     assert edit_series.draft_of(legacy) == {
-        "title": "A", "primary": PILL, "backup_on": False, "backup": "", "delay": 2}
+        "title": "A", "chapter": "", "primary": PILL, "backup_on": False, "backup": "", "delay": 2}
     one = {"title": "B", "sources": [{"url": PILL, "source": "mangapill.com"}]}
     assert edit_series.draft_of(one)["primary"] == PILL
     assert edit_series.draft_of(one)["backup_on"] is False
@@ -62,10 +62,10 @@ def test_draft_of():
            "sources": [{"url": PILL, "source": "mangapill.com"},
                        {"url": DEX, "source": "mangadex.org"}]}
     assert edit_series.draft_of(two) == {
-        "title": "C", "primary": PILL, "backup_on": True, "backup": DEX, "delay": 5}
+        "title": "C", "chapter": "", "primary": PILL, "backup_on": True, "backup": DEX, "delay": 5}
     none = {"title": "D", "sources": []}
     assert edit_series.draft_of(none) == {
-        "title": "D", "primary": "", "backup_on": False, "backup": "", "delay": 2}
+        "title": "D", "chapter": "", "primary": "", "backup_on": False, "backup": "", "delay": 2}
 
 
 # 2

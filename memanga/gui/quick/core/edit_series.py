@@ -15,8 +15,11 @@ import copy
 import logging
 from typing import Any
 
+from ....chapters import chapter_value, format_chapter_value
+from ....state import StateError
 from . import add_series
 from .errors import summarize_error
+from .new_chapters import restate_chapter, stated_chapter
 
 logger = logging.getLogger("memanga.gui.quick")
 
@@ -43,20 +46,34 @@ def _delay(value: Any) -> int:
 
 
 def draft_of(entry: dict) -> dict:
-    """``{title, primary, backup_on, backup, delay}`` of ``entry``."""
+    """``{title, chapter, primary, backup_on, backup, delay}`` of ``entry``."""
     sources = entry.get("sources") or []
     if not isinstance(sources, list):
         sources = []
     primary = _address(sources[0]) if sources else str(entry.get("url") or "")
     backup = _address(sources[1]) if len(sources) > 1 else ""
     delay = entry.get("fallback_delay_days")
+    stated = stated_chapter(entry)
     return {
         "title": str(entry.get("title") or ""),
+        "chapter": "" if stated is None else format_chapter_value(stated),
         "primary": primary,
         "backup_on": len(sources) > 1,
         "backup": backup,
         "delay": add_series.DEFAULT_DELAY if delay is None else _delay(delay),
     }
+
+
+def chapter_typed(draft: dict) -> float | None:
+    """The number in the draft's chapter field; None when it is blank, 0
+    or not a number (see :func:`chapter_unreadable`)."""
+    return chapter_value(str(draft.get("chapter") or "").strip()) or None
+
+
+def chapter_unreadable(draft: dict) -> bool:
+    """Whether the chapter field holds something that is not a number."""
+    text = str(draft.get("chapter") or "").strip()
+    return bool(text) and chapter_value(text) is None
 
 
 def _library(controller: Any) -> list:
@@ -151,6 +168,39 @@ def _put_back(config: Any, old: list) -> None:
         logger.warning("Could not save the library again", exc_info=True)
 
 
+class NotSaved(Exception):
+    """An edit that could not be finished; says why, for the dialog."""
+
+
+def _move_state(controller: Any, entry: dict, edited: dict) -> str:
+    """Bring the series' state and files in line with the ``edited`` entry:
+    the chapter the user is on, then the title. Returns what to tell the
+    user; :class:`NotSaved` leaves the state as it was."""
+    state, old_title, new_title = controller.state, entry["title"], edited["title"]
+    stated = stated_chapter(edited)
+    put_chapter_back = None
+    if stated != stated_chapter(entry):
+        try:
+            put_chapter_back = state.library.drop_read_elsewhere_from(old_title, stated)
+        except (StateError, OSError) as error:
+            logger.warning("Could not change the chapter of %r", old_title, exc_info=error)
+            raise NotSaved("The chapter you are on could not be changed: "
+                           f"{summarize_error(error)}") from error
+    if new_title == old_title:
+        return ""
+    try:
+        return rename_everywhere(controller, old_title, new_title)
+    except Exception as error:
+        logger.warning("Could not rename %r", old_title, exc_info=error)
+        if put_chapter_back is not None:
+            try:
+                put_chapter_back()
+            except (StateError, OSError):
+                logger.warning("Could not save the chapters of %r again", old_title,
+                               exc_info=True)
+        raise NotSaved(f"The series could not be renamed: {summarize_error(error)}") from error
+
+
 def save(controller: Any, old_title: str, draft: dict) -> tuple[dict | None, str]:
     """Save ``draft`` over the series ``old_title``: ``(new entry, note)``,
     or ``(None, problem)`` with nothing changed. The note says which
@@ -179,6 +229,11 @@ def save(controller: Any, old_title: str, draft: dict) -> tuple[dict | None, str
         except Exception as error:
             return None, tracker_texts.baseline_not_saved(type(error).__name__)
     edited = apply_edit(entry, draft)
+    moved = draft_of(edited)["primary"] != draft_of(entry)["primary"]
+    if "chapter" in draft and chapter_typed(draft) != stated_chapter(entry):
+        restate_chapter(edited, chapter_typed(draft), [
+            chapter.get("number") for chapter in state.get_available_chapters(old_title)],
+            same_source=not moved)
     try:
         config.set("manga", [*old[:index], edited, *old[index + 1:]])
         config.save()
@@ -186,15 +241,12 @@ def save(controller: Any, old_title: str, draft: dict) -> tuple[dict | None, str
         logger.warning("Could not save the edit of %r", old_title, exc_info=error)
         config.set("manga", old)
         return None, f"Could not save your library: {summarize_error(error)}"
-    note = ""
-    if edited["title"] != old_title:
-        try:
-            note = rename_everywhere(controller, old_title, edited["title"])
-        except Exception as error:
-            logger.warning("Could not rename %r", old_title, exc_info=error)
-            _put_back(config, old)
-            return None, f"The series could not be renamed: {summarize_error(error)}"
-    if draft_of(edited)["primary"] != draft_of(entry)["primary"]:
+    try:
+        note = _move_state(controller, entry, edited)
+    except NotSaved as error:
+        _put_back(config, old)
+        return None, str(error)
+    if moved:
         # The waits of the backup were for the old primary (as after a swap).
         try:
             state.clear_all_pending_backups(edited["title"])

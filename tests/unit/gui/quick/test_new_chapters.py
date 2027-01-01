@@ -324,12 +324,13 @@ def test_the_stated_chapter_is_kept_until_the_source_lists_it(controller, new):
     assert listed("129", "130") == (False, ["130"], "130")
     state.unmark_chapter_read(TITLE, "130")
     assert listed("129", "130") == (False, [], "130")
-    assert [new.increment_threshold_attempts(TITLE) for _ in range(3)] == [False] * 3
     assert listed("129", "130", "134") == (True, ["134"], "134")
     state.set_last_chapter(TITLE, "135")
-    assert listed("129", "130", "134", "134.5") == (True, ["134", "134.5"], "135")
-    assert listed("129", "130", "134", "134.5", "135", "136") == (True, ["134", "134.5"], "135")
-    assert not [key for key in controller.config.get("manga")[0] if key.startswith("external_threshold")]
+    assert listed("129", "130", "134", "134.5") == (True, ["134", "134.5"], "134.5")
+    assert listed("129", "130", "134", "134.5", "135", "136") == (True, ["134", "134.5"], "134.5")
+    entry = controller.config.get("manga")[0]
+    assert {key: value for key, value in entry.items() if key.startswith("external_threshold")} == {
+        "external_threshold_reached": 135.0}
 
 
 def test_unreadable_threshold_is_dropped(controller, new):
@@ -346,20 +347,3 @@ def test_pop_external_threshold_reports_a_change(controller, new):
     _library(controller, external_threshold="3")
     assert new.pop_external_threshold(TITLE) is True
     assert new.pop_external_threshold(TITLE) is False
-
-
-def test_no_chapters_drops_the_threshold_on_the_second_attempt(controller, new):
-    _library(controller, external_threshold="3")
-    assert new.increment_threshold_attempts(TITLE) is True
-    entry = controller.config.get("manga")[0]
-    assert entry["external_threshold"] == "3"
-    assert entry["external_threshold_attempts"] == 1
-    assert new.increment_threshold_attempts(TITLE) is True
-    entry = controller.config.get("manga")[0]
-    assert "external_threshold" not in entry
-    assert "external_threshold_attempts" not in entry
-    assert new.increment_threshold_attempts(TITLE) is False
-
-
-def test_threshold_attempts_need_a_title(controller, new):
-    assert new.increment_threshold_attempts("") is False

@@ -168,6 +168,9 @@ def check_for_updates(
         # way as the scraped chapters they are compared against (#228).
         has_last_chapter = saved_num is not None
         last_num = saved_num or 0.0
+        stated = chapter_value(manga.get("external_threshold"))
+        if stated is not None:
+            last_num = min(last_num, max(stated - 0.001, 0.0))
     
     automatic = manga.get("mode", "auto") == "auto"
     waits = _kept_waits(state, title) if automatic and from_chapter is None else set()

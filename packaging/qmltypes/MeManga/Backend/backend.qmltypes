@@ -1746,102 +1746,109 @@ Module {
             index: 0
         }
         Property {
-            name: "primary"
+            name: "chapter"
             type: "QString"
             isReadonly: true
             notify: "changed"
             index: 1
         }
         Property {
+            name: "primary"
+            type: "QString"
+            isReadonly: true
+            notify: "changed"
+            index: 2
+        }
+        Property {
             name: "backupOn"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 2
+            index: 3
         }
         Property {
             name: "backup"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 3
+            index: 4
         }
         Property {
             name: "delay"
             type: "int"
             isReadonly: true
             notify: "changed"
-            index: 4
+            index: 5
         }
         Property {
             name: "focusField"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 5
+            index: 6
         }
         Property {
             name: "primaryNote"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 6
+            index: 7
         }
         Property {
             name: "primaryTone"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 7
+            index: 8
         }
         Property {
             name: "backupNote"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 8
+            index: 9
         }
         Property {
             name: "backupTone"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 9
+            index: 10
         }
         Property {
             name: "titleProblem"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 10
+            index: 11
         }
         Property {
             name: "saveError"
             type: "QString"
             isReadonly: true
             notify: "changed"
-            index: 11
+            index: 12
         }
         Property {
             name: "canSave"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 12
+            index: 13
         }
         Property {
             name: "canSwap"
             type: "bool"
             isReadonly: true
             notify: "changed"
-            index: 13
+            index: 14
         }
         Property {
             name: "finder"
             type: "SourceFinderViewModel"
             isPointer: true
             isReadonly: true
-            index: 14
+            index: 15
         }
         Signal {
             name: "changed"
@@ -1861,6 +1868,10 @@ Module {
         }
         Method {
             name: "setTitle"
+            Parameter { name: "text"; type: "QString" }
+        }
+        Method {
+            name: "setChapter"
             Parameter { name: "text"; type: "QString" }
         }
         Method {
