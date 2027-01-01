@@ -12,12 +12,14 @@ from ....chapters import chapter_sort_key, chapter_value, format_chapter_value
 from ....read_elsewhere import not_read
 
 _THRESHOLD_KEYS = ("external_threshold", "external_threshold_attempts",
-                   "external_threshold_marked")
+                   "external_threshold_marked", "external_threshold_reached")
 
 
 def stated_chapter(entry: Any) -> float | None:
-    """The "I'm on chapter N" of a library entry, None without one."""
-    return chapter_value(entry.get("external_threshold")) or None
+    """The "I'm on chapter N" of a library entry, still waiting for the
+    source or reached by it; None without one."""
+    return (chapter_value(entry.get("external_threshold"))
+            or chapter_value(entry.get("external_threshold_reached")) or None)
 
 
 def restate_chapter(entry: dict, stated: float | None, listed: Iterable[Any]) -> None:
@@ -25,15 +27,17 @@ def restate_chapter(entry: dict, stated: float | None, listed: Iterable[Any]) ->
     chapters below it that the old number handled are not marked again, so
     one marked unread by hand stays unread."""
     handled = chapter_value(entry.get("external_threshold_marked"))
+    reached = chapter_value(entry.get("external_threshold_reached"))
     for key in _THRESHOLD_KEYS:
         entry.pop(key, None)
     if stated is None:
         return
     entry["external_threshold"] = stated
-    if handled is None:
-        return
-    below = [value for value in map(chapter_value, listed)
-             if value is not None and value < stated and value <= handled]
+    below = [value for value in map(chapter_value, listed) if value is not None and value < stated]
+    if reached is not None:
+        below = [0.0, *(value for value in below if value < reached)]
+    else:
+        below = [value for value in below if handled is not None and value <= handled]
     if below:
         entry["external_threshold_marked"] = format_chapter_value(max(below))
 
@@ -136,8 +140,9 @@ class NewChapters:
         so future check_for_updates calls don't surface the same chapters as
         new. The sentinel stays until the source lists chapter N itself: the
         ones it adds before that were read elsewhere too. How far the marks
-        went is kept beside it, so one undone by hand stays undone. Returns
-        True if config was mutated.
+        went is kept beside it, so one undone by hand stays undone; the
+        number reached is kept for the edit form. Returns True if config
+        was mutated.
         """
         title = manga.get("title", "")
         try:
@@ -173,16 +178,18 @@ class NewChapters:
                 if entry.get("title") == title:
                     entry["external_threshold_marked"] = format_chapter_value(marked_max)
 
-        popped = reached and self.pop_external_threshold(title)
+        popped = reached and self.pop_external_threshold(title, reached=threshold)
         return popped or marked_max is not None
 
-    def pop_external_threshold(self, title: str) -> bool:
+    def pop_external_threshold(self, title: str, reached: float | None = None) -> bool:
         manga_list = self._config_of().get("manga", [])
         mutated = False
         for entry in manga_list:
             if entry.get("title") == title and "external_threshold" in entry:
                 for key in _THRESHOLD_KEYS:
                     entry.pop(key, None)
+                if reached is not None:
+                    entry["external_threshold_reached"] = reached
                 mutated = True
         return mutated
 

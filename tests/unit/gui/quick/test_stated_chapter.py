@@ -209,3 +209,47 @@ def test_labels_without_a_number_keep_their_mark(shelf):
     shelf.state.mark_external_chapter(TITLE, "Extra")
     shelf.change("12")
     assert "Extra" in shelf.state.get_external_chapters(TITLE)
+
+
+def test_a_number_the_source_had_reached_can_be_corrected(shelf):
+    shelf.add(external_threshold=120.0)
+    assert shelf.check(150) == ("120", "150", 31)
+    assert edit_series.draft_of(shelf.entry)["chapter"] == "120"
+    shelf.state.unmark_chapter_read(TITLE, "5")
+    shelf.change("12")
+    assert (shelf.marks(), shelf.last()) == (("1", "11", 10), "11")
+    assert shelf.check() == ("12", "150", 139)
+    assert shelf.marks() == ("1", "11", 10)
+    assert shelf.number() == {"external_threshold_reached": 12.0}
+
+
+def test_a_number_the_source_had_reached_can_be_cleared(shelf):
+    shelf.add(external_threshold=120.0)
+    shelf.check(150)
+    shelf.change("")
+    assert (shelf.marks(), shelf.number()) == ((), {})
+    assert shelf.check() == ("1", "150", 150)
+
+
+def test_later_checks_do_not_use_the_number_reached(shelf):
+    shelf.add(external_threshold=12.0)
+    shelf.check(20)
+    shelf.state.unmark_chapter_read(TITLE, "5")
+    assert shelf.check(25) == ("12", "25", 14)
+    assert shelf.marks() == ("1", "11", 10)
+
+
+@pytest.mark.parametrize("first", [12.0, 1.0])
+def test_a_number_raised_after_downloads_keeps_where_checks_start(shelf, first):
+    shelf.add(external_threshold=first)
+    shelf.check(150)
+    shelf.state.add_downloaded_chapter(TITLE, "150")
+    shelf.change("50")
+    assert shelf.check(151) == ("151", "151", 1)
+    assert (shelf.marks(), shelf.last()) == (("1", "49", 49), "150")
+
+
+@pytest.mark.parametrize("key", ["external_threshold", "external_threshold_reached"])
+def test_a_number_that_cannot_be_read_leaves_the_field_blank(shelf, key):
+    shelf.add(**{key: "soon"})
+    assert edit_series.draft_of(shelf.entry)["chapter"] == ""
