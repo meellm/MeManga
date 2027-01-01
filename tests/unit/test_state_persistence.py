@@ -264,7 +264,7 @@ class TestAtomicSave:
         assert not old_save.is_alive()
         assert not newer_save.is_alive()
         assert thread_errors == []
-        assert publication_lock_held == [True, True]
+        assert publication_lock_held == [False, True]
         assert json.loads(state.state_path.read_text())["publication_order"] == "new"
 
 
@@ -631,9 +631,10 @@ class TestFlushMutationStress:
         @guarded
         def flusher():
             while True:
+                last = stop.is_set()
                 state.flush()
                 state.save()
-                if stop.is_set():
+                if last:
                     return
                 time.sleep(0.001)
 
@@ -1672,7 +1673,7 @@ class TestBackgroundFlush:
         assert not flusher.is_alive() and not b.is_alive()
         assert errors == []
         assert [c["thread"] for c in writes.calls] == [WRITER, "flusher-b"]
-        assert writes.calls[1]["lock_free"] is False
+        assert writes.calls[1]["lock_free"] is True
         assert _on_disk(state.state_path) == _memory(state)
         assert _on_disk(state.backup_path) == first
         assert state._dirty is False
@@ -1917,9 +1918,7 @@ class TestDrainWaitsForTheStateLock:
         entered, release = writes.hold_call(1)
         saver, saver_errors = _run_on("saver", state.set, "order", "saved")
         assert entered.wait(timeout=5)
-        # set() saves inside its own lock hold: nothing looks unsaved.
-        assert state._dirty is False
-        assert state._gen == state._written_gen
+        assert state._dirty is True
         results = []
 
         drain, drain_errors = _run_on(
@@ -1998,4 +1997,112 @@ class TestDrainWaitsForTheStateLock:
         assert _on_disk(state.state_path)["search_history"] == [
             "in the transaction"]
         assert state._flusher is None
+        assert state._dirty is False
+
+
+class TestASaveLeavesTheLock:
+    """A save copies under the state lock and writes after it."""
+
+    @pytest.mark.parametrize("save", ["save", "flush"])
+    @pytest.mark.parametrize("writing", [False, True])
+    def test_a_read_does_not_wait_for_a_save_on_another_thread(self, state, writes, save, writing):
+        state.searches.add("first")
+        entered, release = writes.hold_call(1)
+        if writing:
+            assert state.flush_later() is True
+            assert entered.wait(timeout=5)
+            state.searches.add("second")
+        write_lock = _AttemptLock(state._write_lock, "saver")
+        state._write_lock = write_lock
+        saver, errors = _run_on("saver", getattr(state, save))
+        assert write_lock.attempted.wait(timeout=5)
+        assert writing or entered.wait(timeout=5)
+
+        seen = []
+        reader, _ = _run_on("reader", lambda: seen.append(state.get_downloaded_chapters("X")))
+        reader.join(timeout=5)
+        assert not reader.is_alive() and seen == [[]]
+        assert saver.is_alive()
+
+        release.set()
+        saver.join(timeout=5)
+        assert not saver.is_alive() and errors == []
+        assert state.flush_pending() is True
+        assert _on_disk(state.state_path) == _memory(state)
+
+    def test_an_unmarked_change_is_on_disk_after_a_save_behind_the_writer(self, state, writes):
+        state.searches.add("first")
+        entered, release = writes.hold_call(1)
+        assert state.flush_later() is True
+        assert entered.wait(timeout=5)
+        with state._lock:
+            state._data["unmarked"] = "kept"
+        write_lock = _AttemptLock(state._write_lock, "saver")
+        state._write_lock = write_lock
+        saver, errors = _run_on("saver", state.save)
+        assert write_lock.attempted.wait(timeout=5)
+        release.set()
+        saver.join(timeout=5)
+        assert not saver.is_alive() and errors == []
+        assert _on_disk(state.state_path)["unmarked"] == "kept"
+
+    def test_an_older_copy_is_left_out_once_a_later_one_is_on_disk(self, state, writes):
+        """The older save has its copy, then a later save is written first."""
+        inner, late = state._write_lock, threading.Event()
+        copied = threading.Event()
+
+        class OlderWaits(_AttemptLock):
+            def __enter__(self):
+                if threading.current_thread().name == "older":
+                    copied.set()
+                    assert late.wait(timeout=5)
+                return super().__enter__()
+
+        state._write_lock = OlderWaits(inner, "older")
+        with state._lock:
+            state._data["order"] = "old"
+        older, errors = _run_on("older", state.save)
+        assert copied.wait(timeout=5)
+        with state._lock:
+            state._data["order"] = "new"
+        state.save()
+        late.set()
+        older.join(timeout=5)
+        assert not older.is_alive() and errors == []
+        assert len(writes.calls) == 1
+        assert _on_disk(state.state_path)["order"] == "new"
+        assert state._dirty is False
+
+    def test_a_failed_save_is_tried_again_by_the_next_periodic_one(self, state, writes):
+        from memanga.persist import SaveError
+        state.set("kept", "before")
+        before = state.state_path.read_bytes()
+        with state._lock:
+            state._data["kept"] = "after"
+        writes.fail.add(2)
+        with pytest.raises(SaveError):
+            state.save()
+        assert state.state_path.read_bytes() == before
+        assert state.flush_later() is True
+        assert state.flush_pending() is True
+        assert _on_disk(state.state_path)["kept"] == "after"
+
+    def test_a_save_waits_for_a_held_transaction_and_then_writes(self, state, writes):
+        inside, leave = threading.Event(), threading.Event()
+
+        def transaction():
+            with state.writes_held():
+                inside.set()
+                assert leave.wait(timeout=5)
+                state.save()
+
+        holder, held_errors = _run_on("transaction", transaction)
+        assert inside.wait(timeout=5)
+        saver, errors = _run_on("saver", state.set, "late", True)
+        leave.set()
+        for thread in (holder, saver):
+            thread.join(timeout=5)
+            assert not thread.is_alive()
+        assert held_errors == [] and errors == []
+        assert _on_disk(state.state_path)["late"] is True
         assert state._dirty is False

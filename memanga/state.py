@@ -300,6 +300,12 @@ class State:
     def save(self):
         """Save state to file atomically. Thread-safe.
 
+        The copy is made under ``_lock`` and written after it, so a slow
+        disk holds up no reader, unless the caller holds the lock itself
+        (to undo its change when the save fails). On return the file holds
+        every change made before the call: a write is only left out when a
+        later copy is already there.
+
         The previous file is kept as state.json.bak (issue #243). Raises
         StateError while ``load_error`` is set, so a state file that could
         not be loaded is never overwritten.
@@ -309,11 +315,11 @@ class State:
                 f"Refusing to overwrite {self.state_path}: {self.load_error}"
             )
         with self._lock:
-            data_snapshot = json.dumps(self._data, indent=None, default=str)
+            self._gen += 1
             gen = self._gen
-            # Waits for a background write in flight; this content is
-            # newer than its snapshot, so it is published after it.
-            with self._write_lock:
+            data_snapshot = json.dumps(self._data, indent=None, default=str)
+        with self._write_lock:
+            if gen > self._written_gen:
                 atomic_write_text(self.state_path, data_snapshot,
                                   backup_path=self.backup_path)
                 self._written_gen = gen
@@ -344,10 +350,10 @@ class State:
         """Write to disk only if state has been modified. Waits for a
         background write in flight first, so its content is not written
         twice."""
-        with self._lock:
-            with self._write_lock:
-                if self._gen != self._written_gen:
-                    self.save()
+        with self._write_lock:
+            unwritten = self._gen != self._written_gen
+        if unwritten:
+            self.save()
 
     @contextmanager
     def writes_held(self):
