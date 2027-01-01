@@ -181,7 +181,7 @@ def test_a_stuck_phase_is_reported_and_ends_the_run(qapp, capsys, monkeypatch):
         assert ended.wait(30)
         raise RuntimeError("the engine never returned")
 
-    monkeypatch.setattr(Deadline, "start", waiting.append)
+    monkeypatch.setattr(Deadline, "start", lambda self: waiting.append(self))
     monkeypatch.setattr(launch, "build_engine", stuck)
     with pytest.raises(SystemExit) as end:
         launch.verify(deadline_seconds=0.2, exit_process=exit_process)
