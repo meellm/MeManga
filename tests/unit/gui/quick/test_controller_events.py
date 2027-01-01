@@ -606,6 +606,13 @@ def test_the_badge_leaves_out_the_chapters_of_a_removed_backup(controller, state
     assert state.get_new_chapters("M") == 1, "the main source lists 3 by now"
 
 
+def test_the_badge_goes_out_with_the_last_row(controller, state):
+    controller.on_check_complete({"results": [_with_backup(new=(3, 4))], "errors": []})
+    assert state.get_new_chapters("M") == 2
+    controller.on_check_complete({"results": [_result()], "errors": []})
+    assert (_listed(state), state.get_new_chapters("M")) == ([], 0)
+
+
 @pytest.mark.parametrize("saved", [False, True])
 def test_a_place_in_a_blocked_chapter_is_not_resumed(controller, state, config, saved):
     chapters = [{"number": str(n), "group_ids": ["gone"] if n < 4 else ["kept"]} for n in range(1, 6)]

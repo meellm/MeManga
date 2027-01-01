@@ -20,7 +20,7 @@ def _library(controller, mode="auto", **extra):
 
 
 def _chapters(*numbers):
-    return [SimpleNamespace(number=n) for n in numbers]
+    return [SimpleNamespace(number=n, url=n) for n in numbers]
 
 
 # ── ported from tests/unit/gui/pages/test_pages.py::TestDownloadsQueueing ──
@@ -96,7 +96,7 @@ def test_a_download_asked_for_counts_only_what_was_not_read_elsewhere(
     controller.state.mark_external_chapter(TITLE, "1")
     controller.state.set_new_chapters(TITLE, badge)
     controller._handle_check_complete({"queue_all": True, **asked, "results": [
-        {"manga": manga, "chapters": _chapters(*found), "all_chapters": []}]})
+        {"manga": manga, "chapters": _chapters(*found), "all_chapters": _chapters(*"123456789")}]})
     assert controller.state.get_new_chapters(TITLE) == during
     controller.new_chapters.register_new_chapter_batch(TITLE, [f"{TITLE}:{n}" for n in found])
     for number in found:
@@ -112,7 +112,7 @@ def test_a_chapter_read_here_is_not_found_again(controller):
     for number in ("5", "6"):
         controller.state.mark_chapter_read(TITLE, number)
     controller.state.unmark_chapter_read(TITLE, "6")
-    results = [{"manga": manga, "chapters": _chapters("5", "6", "7"), "all_chapters": []}]
+    results = [{"manga": manga, "chapters": _chapters("5", "6", "7"), "all_chapters": _chapters(*"123456789")}]
     controller._handle_check_complete({"results": results})
     assert [c.number for c in results[0]["chapters"]] == ["6", "7"]
     assert controller.state.get_new_chapters(TITLE) == 2
@@ -137,7 +137,7 @@ def test_a_chapter_marked_unread_after_a_check_counts_again(controller):
 
     def check():
         controller._handle_check_complete({"results": [
-            {"manga": manga, "chapters": _chapters("5", "6", "7"), "all_chapters": []}]})
+            {"manga": manga, "chapters": _chapters("5", "6", "7"), "all_chapters": _chapters(*"123456789")}]})
         return controller.state.get_new_chapters(TITLE)
 
     found = check()
@@ -154,7 +154,7 @@ def test_a_range_asked_for_leaves_the_chapters_found_before(controller, mode):
 
     def check(*found, **asked):
         controller._handle_check_complete({**asked, "results": [
-            {"manga": manga, "chapters": _chapters(*found), "all_chapters": []}]})
+            {"manga": manga, "chapters": _chapters(*found), "all_chapters": _chapters(*"123456789")}]})
         return controller.state.get_new_chapters(TITLE)
 
     assert [check("3", "4"), check("4", "8", "9", queue_all=True)] == [2, 4]

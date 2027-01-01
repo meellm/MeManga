@@ -988,7 +988,9 @@ class TestReadCounts:
 
     @pytest.mark.parametrize("saved, blocked, unblocked", [("", 1, 2), ("5", 0, 1), ("4", 1, 1)])
     def test_the_new_chapters_of_a_hidden_group_are_not_counted(self, state, saved, blocked, unblocked):
-        state.set_new_chapters("T", 2, [{"number": "4", "group_ids": ["b"]}, {"number": "5", "group_ids": ["a"]}])
+        found = [{"number": "4", "group_ids": ["b"]}, {"number": "5", "group_ids": ["a"]}]
+        state.set_new_chapters("T", 2, found)
+        state.set_available_chapters("T", found)
         for number in saved:
             state.add_downloaded_chapter("T", number)
         state.hidden_groups = lambda: {"b"}
@@ -1008,7 +1010,9 @@ class TestReadCounts:
         assert state.get_new_chapters("T") == new
 
     def test_a_new_chapter_read_here_leaves_the_badge(self, state):
-        state.set_new_chapters("A", 3, [{"number": str(n), "group_ids": []} for n in (1, 2, 3)])
+        found = [{"number": str(n), "group_ids": []} for n in (1, 2, 3)]
+        state.set_new_chapters("A", 3, found)
+        state.set_available_chapters("A", found)
         state.mark_chapter_read("A", "2")
         assert state.get_new_chapters("A") == 2
         state.add_downloaded_chapter("A", "2")
@@ -1031,9 +1035,12 @@ class TestReadCounts:
         assert state.get_new_chapters("T") == new
 
     def test_a_find_keeps_the_new_chapters_of_a_hidden_group(self, state):
-        state.set_new_chapters("T", 3, [{"number": n, "group_ids": ["b"] if n < "4" else ["a"]} for n in "234"])
+        found = [{"number": n, "group_ids": ["b"] if n < "4" else ["a"]} for n in "234"]
+        state.set_new_chapters("T", 3, found)
+        state.set_available_chapters("T", found)
         state.hidden_groups = lambda: {"b"}
         state.set_new_chapters("T", 2, [{"number": "3"}, {"number": "5"}])
+        state.set_available_chapters("T", [{"number": n} for n in "345"])
         assert state.get_new_chapters("T") == 2
         state.hidden_groups = tuple
         assert state.get_new_chapters("T") == 3, "2 is back; 4 was not found again"
@@ -1061,15 +1068,18 @@ class TestReadCounts:
         state.library.raise_read_elsewhere_upto("T", 9)
         assert (state.get_new_chapters("T"), state.get_external_chapters("T")) == (1, ["7", "9"])
 
-    def test_a_new_chapter_that_left_the_list_is_not_counted(self, state):
-        state.set_new_chapters("T", 2, [{"number": "8"}, {"number": "9"}])
-        assert state.get_new_chapters("T") == 2, "no list saved yet"
-        state.set_available_chapters("T", [{"number": "8"}, {"number": "9", "is_backup": True}])
+    @pytest.mark.parametrize("listed, new", [
+        ([("8", "a"), ("9", "a")], 2), ([("8", "a")], 1), ([], 0),
+        ([("8", "a"), ("9", "blocked")], 1), ([("7", "a")], 0)])
+    def test_only_the_new_chapters_on_the_page_are_counted(self, state, listed, new):
+        """8 and 9 were found on a backup source, by an open group."""
+        found = [{"number": n, "group_ids": ["a"], "source_url": "b", "is_backup": True} for n in "89"]
+        state.set_new_chapters("T", 2, found)
+        state.set_available_chapters("T", None, found, ["b"])
         assert state.get_new_chapters("T") == 2
-        state.set_available_chapters("T", [{"number": "8"}])
-        assert state.get_new_chapters("T") == 1
-        state.set_available_chapters("T", [{"number": "8"}, {"number": "9"}])
-        assert state.get_new_chapters("T") == 2, "it came back"
+        state.set_available_chapters("T", [{"number": n, "group_ids": [group]} for n, group in listed])
+        state.hidden_groups = lambda: {"blocked"}
+        assert state.get_new_chapters("T") == new
 
     def test_a_chapter_marked_unread_is_not_one_of_those_read_elsewhere(self, state):
         state.set_available_chapters("T", [{"number": n} for n in _numbers(1, 20)])
