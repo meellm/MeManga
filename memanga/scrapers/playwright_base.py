@@ -11,7 +11,12 @@ from typing import Optional
 from concurrent.futures import ThreadPoolExecutor, wait
 import threading
 from ..first_run import browser_launch_error
-from .base import BaseScraper, _raise_if_cancelled, current_request_scope
+from .base import (
+    PLAYWRIGHT_FIREFOX_USER_AGENT,
+    BaseScraper,
+    _raise_if_cancelled,
+    current_request_scope,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -355,7 +360,7 @@ class PlaywrightScraper(BaseScraper):
                                     timeout=step_timeout_ms(180000))
         context = browser.new_context(
             viewport={'width': 1920, 'height': 1080},
-            user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0',
+            user_agent=PLAYWRIGHT_FIREFOX_USER_AGENT,
         )
         return browser, context
 

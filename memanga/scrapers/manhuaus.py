@@ -10,7 +10,7 @@ import re
 from typing import List
 from urllib.parse import quote_plus
 from pathlib import Path
-from .base import BaseScraper, Chapter, Manga
+from .base import BROWSER_USER_AGENT_SHORT, BaseScraper, Chapter, Manga
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +84,7 @@ class ManhuaUsScraper(BaseScraper):
     
     def download_image(self, url: str, path) -> bool:
         try:
-            headers = {"User-Agent": "Mozilla/5.0", "Referer": f"{self.base_url}/"}
+            headers = {"User-Agent": BROWSER_USER_AGENT_SHORT, "Referer": f"{self.base_url}/"}
             response = self.session.get(url, headers=headers, timeout=30)
             response.raise_for_status()
             Path(path).parent.mkdir(parents=True, exist_ok=True)

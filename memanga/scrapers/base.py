@@ -33,6 +33,10 @@ BROWSER_USER_AGENT = (
     BROWSER_USER_AGENT_SHORT
     + " (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
+# Firefox identity for Playwright's default stealth Firefox context.
+PLAYWRIGHT_FIREFOX_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:121.0) Gecko/20100101 Firefox/121.0"
+)
 
 # The cloudscraper browser profile most Cloudflare-fronted sources use.
 CLOUDSCRAPER_CHROME_DESKTOP = {"browser": "chrome", "platform": "windows", "desktop": True}
