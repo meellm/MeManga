@@ -155,10 +155,17 @@ The workflows in `.github/workflows/` run on GitHub:
 | Patterns (`patterns.yml`) | Every pull request | `python scripts/check_patterns.py` against the base branch (see [Local quality checks](#local-quality-checks)) |
 | Dependency locks (`dependency-locks.yml`) | Pushes and pull requests to `main`; by hand | `python scripts/lock_dependencies.py --check` |
 | Dependency audit (`dependency-audit.yml`) | Changes to `requirements/`, `pyproject.toml` or the audit settings on `main` and its pull requests; weekly; by hand; from the Docker Image workflow | Known vulnerabilities in the pinned packages; it reports only and never fails the run |
+| Dependency review (`dependency-review.yml`) | Pull requests to `main` and `release/**` | Newly introduced vulnerable dependencies in the PR diff; fails on `high` or `critical` advisories (requires GitHub Dependency Graph) |
 | Documentation site (`docs.yml`) | Pushes to `main` that change `docs/`, a file the site shows or the workflow itself ([full list](https://github.com/meellm/MeManga/blob/main/.github/workflows/docs.yml)) | Builds and publishes this site |
 | Scraper health (`scraper-health.yml`) | Weekly; by hand | The live probes; never on pushes or pull requests |
 | Build & Release, Docker Image | Version tags; the image also by hand | Release builds and the Docker image |
 | Re-run unstarted jobs (`rerun-unstarted.yml`) | After a failed Build & Release, CI or Desktop build run | Re-runs the failed jobs, up to the 12th attempt, when none of them got a runner |
+
+If a pull request intentionally introduces or keeps a package covered by a
+GitHub advisory that `dependency-review.yml` flags, add the advisory ID to
+`allow-ghsas` in `.github/workflows/dependency-review.yml` (comma-separated)
+and document why in the pull request; existing advisories in pinned locks
+remain tracked in `.github/osv-scanner.toml`.
 
 **The CI workflow:**
 
