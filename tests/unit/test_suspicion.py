@@ -307,6 +307,85 @@ class TestCheckForUpdatesGuard:
         assert state.get_suspicious_batch("Tomodachi") is None
 
 
+class TestSourceCatchesUpOnReadChapters:
+    """The source listed 40 chapters while the reader read on elsewhere."""
+
+    TITLE = "Tomodachi"
+
+    @pytest.fixture
+    def check(self, state, monkeypatch):
+        from memanga.downloader import check_for_updates
+
+        state.set_available_chapters(self.TITLE, [{"number": str(n)} for n in range(1, 41)])
+        state.add_downloaded_chapter(self.TITLE, "40")
+        state.set_last_chapter(self.TITLE, "40")
+        state.set_catalogue_baseline(self.TITLE, 40.0)
+
+        def run(numbers, **options):
+            _patch_scrapers(monkeypatch, {"primary.test": _scraper_returning(numbers)})
+            return [c.number for c in check_for_updates(SINGLE_SOURCE_MANGA, state, **options)]
+        return run
+
+    @pytest.mark.parametrize("read_by", ["tracker", "mark", "reader"])
+    def test_only_the_unread_one_is_new(self, state, check, read_by):
+        if read_by == "tracker":
+            state.library.raise_read_elsewhere_upto(self.TITLE, 100)
+        for number in range(41, 101):
+            if read_by == "mark":
+                state.mark_external_chapter(self.TITLE, str(number))
+            elif read_by == "reader":
+                state.mark_chapter_read(self.TITLE, str(number))
+
+        assert check(range(1, 102)) == ["101"]
+        assert state.get_suspicious_batch(self.TITLE) is None
+        assert state.get_notifications() == []
+        assert state.get_catalogue_baseline(self.TITLE) == 101.0
+
+    def test_a_batch_held_before_is_let_go(self, state, check):
+        assert check(range(1, 102)) == []
+        assert state.get_suspicious_batch(self.TITLE)["count"] == 61
+        state.library.raise_read_elsewhere_upto(self.TITLE, 100)
+        assert check(range(1, 102)) == ["101"]
+        assert state.get_suspicious_batch(self.TITLE) is None
+
+    def test_a_flood_behind_the_read_ones_is_held_back(self, state, check):
+        state.library.raise_read_elsewhere_upto(self.TITLE, 100)
+        assert check(range(1, 157)) == []
+        held = state.get_suspicious_batch(self.TITLE)
+        assert (held["chapters"][0], held["count"], held["last_chapter"]) == ("101", 56, 100.0)
+        assert state.get_catalogue_baseline(self.TITLE) == 40.0
+
+    def test_unread_ones_below_a_later_mark_are_held_back(self, state, check):
+        state.mark_external_chapter(self.TITLE, "99")
+        assert check(range(1, 102)) == []
+        assert state.get_suspicious_batch(self.TITLE)["count"] == 60
+
+    def test_one_left_unread_does_not_make_the_rest_a_flood(self, state, check):
+        for number in {*range(41, 101)} - {45}:
+            state.mark_external_chapter(self.TITLE, str(number))
+        assert check(range(1, 102)) == ["45", "101"]
+
+    @pytest.mark.parametrize("told", ["tracker", "stated"])
+    def test_a_source_that_lists_only_the_latest_is_believed(self, state, check, monkeypatch, told):
+        if told == "tracker":
+            state.library.raise_read_elsewhere_upto(self.TITLE, 100)
+        else:
+            monkeypatch.setitem(SINGLE_SOURCE_MANGA, "external_threshold", 100)
+        assert check([1, 2, 3, 101, 102]) == ["101", "102"]
+        assert state.get_suspicious_batch(self.TITLE) is None
+
+    def test_the_readers_next_chapter_raises_no_warning_either(self, state, check):
+        state.library.raise_read_elsewhere_upto(self.TITLE, 100)
+        assert check(range(1, 102), read_elsewhere=True) == [str(n) for n in range(41, 102)]
+        assert state.get_suspicious_batch(self.TITLE) is None
+        assert state.get_notifications() == []
+
+    def test_a_flood_is_held_back_from_the_reader_too(self, state, check):
+        state.library.raise_read_elsewhere_upto(self.TITLE, 100)
+        assert check(range(1, 157), read_elsewhere=True) == [str(n) for n in range(41, 101)]
+        assert state.get_suspicious_batch(self.TITLE)["count"] == 56
+
+
 # -------------------------------------------------------------------------
 # #351: check_for_updates(dry_run=True) previews without writing state
 # -------------------------------------------------------------------------
