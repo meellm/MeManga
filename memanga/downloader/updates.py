@@ -325,8 +325,7 @@ def check_for_updates(
                 num: ch for num, ch in primary_chapters.items()
                 if ch.numeric > guard_from
             }
-            if not read_elsewhere:
-                scored, guard_from = _unread_jump(state, manga, scored, guard_from)
+            scored, guard_from = _unread_jump(state, manga, scored, guard_from)
             suspicion = (
                 evaluate_new_chapters(
                     state, title,

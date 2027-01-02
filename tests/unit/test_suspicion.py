@@ -374,10 +374,16 @@ class TestSourceCatchesUpOnReadChapters:
         assert check([1, 2, 3, 101, 102]) == ["101", "102"]
         assert state.get_suspicious_batch(self.TITLE) is None
 
-    def test_read_ones_count_when_they_are_wanted_too(self, state, check):
+    def test_the_readers_next_chapter_raises_no_warning_either(self, state, check):
         state.library.raise_read_elsewhere_upto(self.TITLE, 100)
-        assert check(range(1, 102), read_elsewhere=True) == []
-        assert state.get_suspicious_batch(self.TITLE)["count"] == 61
+        assert check(range(1, 102), read_elsewhere=True) == [str(n) for n in range(41, 102)]
+        assert state.get_suspicious_batch(self.TITLE) is None
+        assert state.get_notifications() == []
+
+    def test_a_flood_is_held_back_from_the_reader_too(self, state, check):
+        state.library.raise_read_elsewhere_upto(self.TITLE, 100)
+        assert check(range(1, 157), read_elsewhere=True) == [str(n) for n in range(41, 101)]
+        assert state.get_suspicious_batch(self.TITLE)["count"] == 56
 
 
 # -------------------------------------------------------------------------
