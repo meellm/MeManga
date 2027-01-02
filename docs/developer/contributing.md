@@ -115,17 +115,22 @@ before you push:
 python -m pytest tests/unit/test_api.py
 python -m pytest tests/unit/test_api.py -k reload
 
-# The non-GUI unit tests
+# The non-GUI unit tests (or all non-GUI tests with `-m "not gui"`)
 python -m pytest tests/unit --ignore=tests/unit/gui
+python -m pytest -m "not gui"
 
 # Everything the default run includes, in parallel
 python -m pytest -n auto
+
+# Stop a hung test with stack traces (same flag CI uses)
+python -m pytest -o faulthandler_timeout=300 -n auto
 
 # The QML engine tests
 MEMANGA_QML_TESTS=1 python -m pytest tests/qml
 ```
 
-The other markers, `integration`, `slow`, `network` and `gui`, only label
+Tests under `tests/unit/gui` receive the `gui` marker automatically.
+The other markers, `integration`, `slow` and `network`, only label
 tests; the default run does not leave them out. Use
 `-m "not integration"` to skip the integration tests.
 
