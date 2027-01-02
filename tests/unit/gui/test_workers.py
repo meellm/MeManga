@@ -3423,6 +3423,15 @@ class TestImportedLibraryCheck:
         assert len(warnings) == 1
         assert lib.state.get_last_chapter(self.TITLE) == "5"
 
+    def test_a_source_that_catches_up_with_the_tracker_is_not_held_back(
+            self, worker, event_bus, tmp_path, monkeypatch):
+        lib = self._imported(tmp_path, 40)
+        self._check(worker, event_bus, monkeypatch, lib, range(1, 41))
+        lib.state.library.raise_read_elsewhere_upto(self.TITLE, 100)
+        results = self._check(worker, event_bus, monkeypatch, lib, range(1, 102))
+        assert [c.number for c in results[self.TITLE]["chapters"]] == ["101"]
+        assert lib.state.get_suspicious_batch(self.TITLE) is None
+
 
 def _wait(predicate, timeout=5.0):
     import time

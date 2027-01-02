@@ -325,6 +325,8 @@ def check_for_updates(
                 num: ch for num, ch in primary_chapters.items()
                 if ch.numeric > guard_from
             }
+            if not read_elsewhere:
+                scored, guard_from = _unread_jump(state, manga, scored, guard_from)
             suspicion = (
                 evaluate_new_chapters(
                     state, title,
@@ -455,6 +457,21 @@ def check_for_updates(
     if return_all:
         return new_sorted, sorted(primary_all)
     return new_sorted
+
+
+def _unread_jump(state: State, manga: Dict[str, Any], jump: Dict[str, Chapter],
+                 known: float) -> Tuple[Dict[str, Chapter], float]:
+    """The chapters of a catalogue jump that are not read yet, and how far
+    the reader had got before them. A source that lists what was read
+    elsewhere only catches up: a check downloads none of that. Read ones
+    count one by one, so a single mark far ahead hides no flood."""
+    unread = {ch.number for ch in not_read(state, manga, jump.values())}
+    left = {num: ch for num, ch in jump.items() if num in unread}
+    highest = max((ch.numeric for ch in left.values()), default=known)
+    read = {math.floor(ch.numeric) for num, ch in jump.items() if num not in left and ch.numeric < highest}
+    told = (state.library.get_read_elsewhere_upto(manga.get("title", "")),
+            chapter_value(manga.get("external_threshold")))
+    return left, max(known + len(read), *(float(value or 0) for value in told))
 
 
 def _only_on_backup(primary: Sequence[ChapterWithSource],
