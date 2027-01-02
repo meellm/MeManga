@@ -2238,6 +2238,7 @@ def cmd_check(args):
 
 def _status_payload() -> Dict[str, Any]:
     """`status --json` payload. Never includes the SMTP password."""
+    from .status_summary import status_summary_fields
     email = EmailSettings.from_config(config, resolve_password=False)
     delivery = config.delivery
     return {
@@ -2269,10 +2270,7 @@ def _status_payload() -> Dict[str, Any]:
             "enabled": config.partial_enabled,
             "threshold_percent": config.partial_threshold,
         },
-        "cron": {
-            "enabled": bool(config.get("cron.enabled")),
-            "time": config.get("cron.time", "06:00"),
-        },
+        **status_summary_fields(config, state),
         "last_check": state.get("last_check"),
     }
 
@@ -2314,9 +2312,8 @@ def cmd_status(args):
         f"[{'green' if pp_enabled else 'dim'}]{pp_status}[/]",
     )
 
-    cron_status = "enabled" if config.get("cron.enabled") else "disabled"
-    cron_time = config.get("cron.time", "06:00")
-    table.add_row("Cron", f"[{'green' if cron_status == 'enabled' else 'dim'}]{cron_status}[/] ({_esc(cron_time)})")
+    from .status_summary import add_status_summary_rows
+    add_status_summary_rows(table, config, state, _HEALTH_STYLES, _esc)
     
     console.print(table)
     

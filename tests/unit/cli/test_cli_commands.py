@@ -4415,6 +4415,40 @@ class TestStatusJson:
         assert payload["post_processing"]["enabled"] is False
         assert payload["last_check"] is None
         assert payload["paths"]["state"] == str(cli_state.state_path)
+        assert payload["source_health"] == {"ok": 0, "warning": 0, "error": 0}
+        assert payload["next_scheduled_run"] is not None
+
+    def test_status_reports_health_counts_and_next_run(self, run_cli, config, cli_state, capsys):
+        from datetime import datetime
+        from memanga.status_summary import next_scheduled_run
+
+        cli_state.update_source_health("ok-site.example", success=True, latency_ms=100)
+        cli_state.update_source_health("slow-site.example", success=True, latency_ms=5000)
+        for _ in range(3):
+            cli_state.update_source_health("bad-site.example", success=False, error_msg="boom")
+        cli_state.save()
+        config.set("cron.enabled", True)
+        config.set("cron.time", "07:30")
+        config.save()
+
+        assert next_scheduled_run(True, "07:30", now=datetime(2027, 1, 2, 6, 0)) == "2027-01-02 07:30"
+        assert next_scheduled_run(True, "07:30", now=datetime(2027, 1, 2, 7, 30)) == "2027-01-03 07:30"
+        assert next_scheduled_run(False, "07:30", now=datetime(2027, 1, 2, 6, 0)) is None
+        assert next_scheduled_run(True, "invalid", now=datetime(2027, 1, 2, 6, 0)) is None
+
+        capsys.readouterr()
+        assert run_cli("status", "--json") == 0
+        payload = json.loads(capsys.readouterr().out)
+        assert payload["source_health"] == {"ok": 1, "warning": 1, "error": 1}
+
+        capsys.readouterr()
+        assert run_cli("status") == 0
+        text = capsys.readouterr().out
+        assert "Next run" in text
+        assert "Source health" in text
+        assert "1 ok" in text
+        assert "1 warning" in text
+        assert "1 error" in text
 
 
 class TestConfigDir:
