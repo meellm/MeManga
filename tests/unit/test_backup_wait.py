@@ -227,3 +227,36 @@ def test_a_chapter_asked_for_and_declined_is_offered_again(shelf):
     shelf.main = ["226", "227", "228"]
     assert shelf.check(from_chapter=228, to_chapter=228) == ["228"]
     assert shelf.check() == ["228"]
+
+
+@pytest.mark.parametrize("main, back, only", [
+    (["5"], ["5.1", "5.2"], []),
+    (["5.1", "5.2"], ["5"], []),
+    (["5"], ["5", "5.5"], ["5.5"]),
+    (["001"], ["1", "2"], ["2"]),
+    (["10"], ["10 Part 1", "10 Part 2"], []),
+    (["1"], ["Extra", "3", "2"], ["2", "3"]),
+    ([], ["1"], []),
+])
+def test_what_only_the_backup_has_is_reported(shelf, main, back, only):
+    shelf.main, shelf.back, report = main, back, {}
+    updates.check_for_updates(MANGA, shelf.state, report=report)
+    assert [(c.number, c.source, c.is_backup) for c in report["only_on_backup"]] == [
+        (number, "back.test", True) for number in only]
+
+
+def test_two_backups_report_a_chapter_once(shelf, monkeypatch):
+    shelf.main, shelf.back, report = ["1"], ["2", "3"], {}
+    third = {"url": "https://back.test/other", "source": "back.test"}
+    monkeypatch.setitem(MANGA, "sources", [*MANGA["sources"], third])
+    updates.check_for_updates(MANGA, shelf.state, report=report)
+    assert [(c.number, c.source_url) for c in report["only_on_backup"]] == [
+        ("2", "https://back.test/m"), ("3", "https://back.test/m")]
+
+
+def test_reporting_them_changes_neither_the_list_nor_the_waits(shelf):
+    report = {}
+    new, listed = updates.check_for_updates(MANGA, shelf.state, return_all=True, report=report)
+    assert (new, [c.number for c in listed]) == ([], ["226", "227"])
+    assert [c.number for c in report["only_on_backup"]] == ["228", "229", "230"]
+    assert sorted(shelf.state.get_all_pending_backups(TITLE)) == ["228", "229", "230"]

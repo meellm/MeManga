@@ -44,9 +44,10 @@ class Shelf:
 
     def begin(self):
         """What a check of the source gives, before the window handles it."""
-        manga = copy.deepcopy(self.entry)
-        new, listed = updates.check_for_updates(manga, self.state, return_all=True)
-        return {"results": [{"manga": manga, "chapters": new, "all_chapters": listed}],
+        manga, report = copy.deepcopy(self.entry), {}
+        new, listed = updates.check_for_updates(manga, self.state, return_all=True, report=report)
+        return {"results": [{"manga": manga, "chapters": new, "all_chapters": listed,
+                             "only_on_backup": report["only_on_backup"]}],
                 "errors": []}
 
     def finish(self, data):
@@ -409,3 +410,30 @@ def test_a_number_below_a_waiting_chapter_keeps_it_due(waiting):
     waiting.change("200")
     for _ in range(2):
         assert waiting.finish(waiting.begin()) == ("228", "230", 2)
+
+
+@pytest.mark.parametrize("backup_answers", [True, False])
+def test_a_waiting_chapter_below_the_number_never_comes_later(waiting, backup_answers):
+    waiting.lists["mangapill.com"] = [*range(1, 228), 229, 230]
+    waiting.change("229")
+    listed = waiting.lists["mangadex.org"]
+    waiting.lists["mangadex.org"] = listed if backup_answers else []
+    waiting.finish(waiting.begin())
+    waiting.lists["mangadex.org"] = listed
+    assert "external_threshold" not in waiting.entry
+    for number in ("229", "230"):
+        waiting.state.add_downloaded_chapter(TITLE, number)
+    assert waiting.finish(waiting.begin()) == ()
+    assert waiting.state.is_external_chapter(TITLE, "228")
+
+
+def test_one_whose_wait_the_number_ended_stays_unread_when_marked_so(waiting):
+    waiting.lists["mangapill.com"] = [*range(1, 228), 229, 230]
+    waiting.change("229")
+    waiting.finish(waiting.begin())
+    waiting.state.unmark_chapter_read(TITLE, "228")
+    assert waiting.finish(waiting.begin()) == ("229", "230", 2)
+    waiting.change("230")
+    for _ in range(2):
+        assert waiting.finish(waiting.begin()) == ("230", "230", 1)
+    assert not waiting.state.is_external_chapter(TITLE, "228")

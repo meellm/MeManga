@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Iterable
 
-from ....chapters import chapter_value, format_chapter_value
+from ....chapters import chapter_sort_key, chapter_value, format_chapter_value
 from ....read_elsewhere import not_read
 
 _THRESHOLD_KEYS = ("external_threshold", "external_threshold_attempts",
@@ -121,6 +121,14 @@ class NewChapters:
             result["chapters"] = not_read(
                 self._state_of(), self.saved_entry(result["manga"]), result["chapters"])
 
+    def read_on_backup(self, manga, chapters) -> list[Any]:
+        """Of the ``chapters`` only a backup has, those read already or
+        below the chapter the reader is on."""
+        entry = self.saved_entry(manga)
+        stated = stated_chapter(entry) or 0
+        unread = {c.number for c in not_read(self._state_of(), entry, chapters)}
+        return [c for c in chapters if c.number not in unread or chapter_sort_key(c.number) < stated]
+
     def count_found(self, manga, chapters, check) -> None:
         """Set the badge to the ``chapters`` a check found. A download asked
         for by hand finds what it will fetch: it never lowers the badge (each
@@ -165,6 +173,7 @@ class NewChapters:
         fresh = [(value, number) for value, number in below if value > seen]
         for _, number in fresh:
             state.mark_external_chapter(title, number)
+        self._end_waits_below(title, threshold)
 
         # Format as int when whole-numbered ("47" not "47.0") to match how
         # chapter numbers come back from scrapers.
@@ -178,6 +187,18 @@ class NewChapters:
 
         popped = reached and self.pop_external_threshold(title, reached=threshold or None)
         return popped or bool(fresh)
+
+    def _end_waits_below(self, title: str, stated: float) -> None:
+        """End the waits for a backup below ``stated``, also while it does
+        not answer. Those chapters are read elsewhere, but one with a row can
+        have been marked unread by hand."""
+        state = self._state_of()
+        listed = {entry["number"] for entry in state.get_available_chapters(title)}
+        for number in state.get_all_pending_backups(title):
+            if chapter_sort_key(number) < stated:
+                state.clear_pending_backup(title, number)
+                if number not in listed:
+                    state.mark_external_chapter(title, number)
 
     def pop_external_threshold(self, title: str, reached: float | None = None) -> bool:
         manga_list = self._config_of().get("manga", [])

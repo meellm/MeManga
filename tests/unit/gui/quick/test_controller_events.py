@@ -381,6 +381,72 @@ def test_a_chapter_only_the_backup_has_is_listed(controller, state):
     assert _listed(state) == expected, "read elsewhere, on disk, or the backup is down"
 
 
+@pytest.fixture
+def aside(controller, config, state):
+    """A check whose primary lists 1, 2 and 5 and whose backup also has 3,
+    4 and 6, of which ``new`` are new."""
+    def check(new=(), **options):
+        result = _with_backup(new=new, listed=(1, 2, 5))
+        result["only_on_backup"] = _with_backup(new=(3, 4, 6))["chapters"]
+        result["manga"].update(config.get("manga")[0])
+        controller.on_check_complete({"results": [result], "errors": [], **options})
+        return sorted(number for number, _url, backup in _listed(state) if backup)
+
+    config.set("manga", [{**_with_backup()["manga"], "mode": "auto"}])
+    return check
+
+
+def _states(state, *numbers):
+    return [(state.is_chapter_read("M", n), state.is_external_chapter("M", n)) for n in numbers]
+
+
+def test_read_chapters_only_the_backup_has_are_listed(aside, controller, state):
+    state.library.raise_read_elsewhere_upto("M", 5)
+    for _ in range(2):
+        assert aside() == ["3", "4"]
+    assert _states(state, "3", "4") == [(False, True)] * 2
+    assert ("3", "https://b.test/m", True) in _listed(state)
+    assert (state.get_new_chapters("M"), controller.worker.downloads, state.get_notifications()) == (0, [], [])
+
+
+def test_those_below_the_chapter_you_are_on_are_read_elsewhere(aside, config, state):
+    config.get("manga")[0]["external_threshold"] = 5.0
+    for _ in range(2):
+        assert aside() == ["3", "4"]
+        assert sorted(state.get_external_chapters("M")) == ["1", "2", "3", "4"]
+    assert "external_threshold" not in config.get("manga")[0]
+
+
+def test_one_marked_unread_by_hand_stays_unread(aside, config, state):
+    config.get("manga")[0]["external_threshold"] = 5.0
+    aside()
+    state.unmark_chapter_read("M", "4")
+    assert aside() == ["3", "4"]
+    assert _states(state, "3", "4") == [(False, True), (False, False)]
+
+
+def test_one_read_here_is_listed_as_read_here(aside, state):
+    state.mark_chapter_read("M", "4")
+    assert aside() == ["4"]
+    assert _states(state, "4") == [(True, False)]
+
+
+def test_one_found_and_reported_is_listed_once(aside, state):
+    state.library.raise_read_elsewhere_upto("M", 5)
+    assert aside(new=(6,)) == ["3", "4", "6"]
+    assert state.get_new_chapters("M") == 1
+
+
+def test_a_backup_removed_during_the_check_leaves_no_row_and_no_mark(controller, config, state):
+    state.library.raise_read_elsewhere_upto("M", 5)
+    result = _with_backup(listed=(1, 2, 5))
+    result["only_on_backup"] = _with_backup(new=(3,))["chapters"]
+    config.set("manga", [_result()["manga"] | {"url": "s", "source": "example"}])
+    controller.on_check_complete({"results": [result], "errors": []})
+    assert [number for number, _url, _backup in _listed(state)] == ["1", "2", "5"]
+    assert not state.is_external_chapter("M", "3")
+
+
 def test_a_backup_find_is_listed_while_the_primary_is_down(controller, state):
     controller.on_check_complete({"results": [_result(listed=(1, 2))], "errors": []})
     controller.on_check_complete({"results": [_with_backup(new=(3,))], "errors": []})
