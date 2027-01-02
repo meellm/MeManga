@@ -319,4 +319,11 @@ def test_run_bat_runs_launcher_isolated_with_absolute_venv_python():
 
 
 def test_setup_bat_runs_bootstrap_by_script_path():
-    assert 'python "%~dp0..\\bootstrap.py"' in SETUP_BAT.read_text()
+    text = SETUP_BAT.read_text()
+    py_call = 'py -3 "%~dp0..\\bootstrap.py"'
+    python_call = 'python "%~dp0..\\bootstrap.py"'
+
+    assert py_call in text
+    assert python_call in text
+    assert text.index(py_call) < text.index(python_call)
+    assert "Python 3.10+ not found" in text

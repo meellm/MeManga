@@ -28,13 +28,18 @@ python -m pip install --no-deps -e .
 ```powershell [Windows]
 git clone https://github.com/meellm/MeManga.git
 cd MeManga
-python -m venv .venv
+py -3 -m venv .venv
 .venv\Scripts\Activate.ps1
 python -m pip install --require-hashes -r requirements/dev.txt
 python -m pip install --no-deps -e .
 ```
 
 :::
+
+On Windows, prefer the `py -3` launcher (also used first by
+`scripts\windows\setup.bat`) so the Microsoft Store `python` stub is skipped
+on fresh installs. Fall back to `python -m venv .venv` if the launcher is not
+installed.
 
 - `requirements/dev.txt` pins every package, the desktop app's Qt
   included, to an exact version with hashes, so pip checks every download.
